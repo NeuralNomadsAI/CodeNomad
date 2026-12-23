@@ -1,5 +1,5 @@
 //! Streaming validation and deferred-media projection for history RPC payloads.
-use crate::sessions::{media, user_files};
+use crate::sessions::{media, media_stream, user_files};
 use axum::{
     Json,
     http::StatusCode as Status,
@@ -131,6 +131,9 @@ pub(super) fn process_native_window_payload(
     process_window_output(body, 0..len, id, session, reference, defer, current)
 }
 
+/// Image URIs to defer: start and end in the output, and the replacement.
+type Patches = Vec<(usize, usize, String)>;
+
 fn process_window_output(
     mut body: Vec<u8>,
     raw_range: std::ops::Range<usize>,
@@ -140,189 +143,19 @@ fn process_window_output(
     defer: bool,
     current: impl Fn() -> bool + Copy,
 ) -> Result<(Bytes, bool), Response> {
-    use crate::sessions::media_stream;
-    let mut refs_valid = true;
-    let (raw_range, patches) = {
+    let (refs_valid, patches) = {
         let Ok(raw_str) = std::str::from_utf8(&body[raw_range.clone()]) else {
             return Err(blocked("unavailable"));
         };
-        let mut envelope_map = serde_json::Map::new();
-        let mut messages_raw: Option<&str> = None;
-        let mut envelope_ok = true;
-        if media_stream::for_each_json_object_field_while(raw_str, current, |k, v| {
-            if !envelope_ok {
-                return;
-            }
-            if k == "\0" {
-                envelope_ok = false;
-            } else if k == "messages" {
-                messages_raw = Some(v);
-            } else if envelope_map.len() >= 32
-                || v.len() > 8192
-                || !media_stream::json_node_count_within(v.as_bytes(), 1024)
-            {
-                envelope_ok = false;
-            } else if let Ok(val) = serde_json::from_str::<Value>(v) {
-                envelope_map.insert(k.to_owned(), val);
-            } else {
-                envelope_ok = false;
-            }
-        })
-        .is_none()
-            || !envelope_ok
-        {
-            return Err(blocked("unavailable"));
-        }
-        if envelope_map.get("status").and_then(Value::as_str) != Some("window") {
-            if messages_raw.is_some() {
-                envelope_map.insert("messages".into(), Value::Null);
-            }
-            if !crate::sessions::contracts::valid(
-                crate::sessions::contracts::get("window", true),
-                &Value::Object(envelope_map),
-            ) {
-                return Err(blocked("unavailable"));
-            }
-            (raw_range, Vec::new())
-        } else {
-            let user_files_marker = envelope_map.remove("userFiles");
-            if user_files_marker.as_ref().is_some_and(|v| v.as_str() != Some(user_files::REFERENCE)) {
-                return Err(blocked("unavailable"));
-            }
-            if reference && user_files_marker.is_none() {
-                refs_valid = false;
-            }
-            let Some(messages_str) = messages_raw else {
-                return Err(blocked("unavailable"));
-            };
-            let can_defer = defer
-                && media::valid_id(id)
-                && media::valid_id(session)
-                && media_stream::may_contain_image_uri(messages_str.as_bytes());
-            let (ws_enc, ses_enc) =
-                if can_defer { (media::encode(id), media::encode(session)) } else { (String::new(), String::new()) };
-            let raw_base = raw_str.as_ptr() as usize;
-            let mut patches: Vec<(usize, usize, String)> = Vec::new();
-            if media_stream::try_each_json_array_item(messages_str, 201, current, |index, msg_str| {
-                if index >= 200 {
-                    return false;
-                }
-                let (mut id_tok, mut type_tok, mut time_tok, mut files_tok) = (None, None, None, None);
-                if media_stream::for_each_json_object_field_while(msg_str, current, |k, v| match k {
-                    "id" => id_tok = Some(v),
-                    "type" => type_tok = Some(v),
-                    "time" => time_tok = Some(v),
-                    "files" => files_tok = Some(v),
-                    _ => {}
-                })
-                .is_none()
-                {
-                    return false;
-                }
-                let (Some(id_tok), Some(type_tok), Some(time_tok)) = (id_tok, type_tok, time_tok) else {
-                    return false;
-                };
-                if id_tok.len() > 2048 || type_tok.len() > 128 {
-                    return false;
-                }
-                let Some(id_str) = decode_short_json_str(id_tok) else {
-                    return false;
-                };
-                let id_utf16 = if id_str.is_ascii() { id_str.len() } else { id_str.encode_utf16().count() };
-                if !(1..=256).contains(&id_utf16) {
-                    return false;
-                }
-                let Some(type_str) = decode_short_json_str(type_tok) else {
-                    return false;
-                };
-                if !valid_window_message_type(type_str.as_ref()) {
-                    return false;
-                }
-                let mut created_tok = None;
-                if media_stream::for_each_json_object_field_while(time_tok, current, |k, v| {
-                    if k == "created" {
-                        created_tok = Some(v);
-                    }
-                })
-                .is_none()
-                {
-                    return false;
-                }
-                let Some(created_tok) = created_tok.filter(|t| t.len() <= 64) else {
-                    return false;
-                };
-                if serde_json::from_str::<serde_json::Number>(created_tok).is_err() {
-                    return false;
-                }
-                if reference
-                    && type_str.as_ref() == "user"
-                    && let Some(files_tok) = files_tok
-                    && !media_stream::valid_reference_files(files_tok, user_files::FILE_COUNT)
-                {
-                    // Defer rejecting invalid reference-v1 files until after `placement.current`
-                    // (matching TS `session-navigation.ts:86-91` so `blocked/conflict` takes priority).
-                    refs_valid = false;
-                }
-                if can_defer && type_str.as_ref() == "assistant" && msg_str.len() <= media::MESSAGE_LIMIT {
-                    let msg_offset = msg_str.as_ptr() as usize - raw_base;
-                    if let Some(item_patches) = media_stream::collect_item_patches(&ws_enc, &ses_enc, msg_str) {
-                        for (start, end, replacement) in item_patches {
-                            patches.push((msg_offset + start, msg_offset + end, replacement));
-                        }
-                    }
-                }
-                current()
-            })
-            .is_none()
-            {
-                return Err(blocked("unavailable"));
-            }
-            // Individual message items were already validated above against the pinned
-            // `window-output.json` item rules; validate the outer envelope via the pinned schema.
-            envelope_map.insert("messages".into(), Value::Array(Vec::new()));
-            if !crate::sessions::contracts::valid(
-                crate::sessions::contracts::get("window", true),
-                &Value::Object(envelope_map),
-            ) {
-                return Err(blocked("unavailable"));
-            }
-            (raw_range, patches)
-        }
+        check_window_output(raw_str, id, session, reference, defer, current)?
     };
     if !patches.is_empty() {
         if !current() {
             return Err(blocked("unavailable"));
         }
-        let mut patches = patches;
-        patches.sort_unstable_by_key(|(start, _, _)| *start);
-        // Splice all deferred image URIs in-place inside `body` with ZERO second buffer
-        // allocation: every deferred URI (`<= 4096` bytes) is strictly shorter than the `> 32 KiB`
-        // data URI it replaces.
-        let base = raw_range.start;
-        let raw_end = raw_range.end;
-        let mut read_pos = base;
-        let mut write_pos = 0usize;
-        for (rel_start, rel_end, replacement) in patches {
-            let start = base + rel_start;
-            let end = base + rel_end;
-            let rep = replacement.as_bytes();
-            if start < read_pos || end > raw_end || rep.len() > end - start {
-                return Err(blocked("unavailable"));
-            }
-            let prefix_len = start - read_pos;
-            if write_pos != read_pos && prefix_len > 0 {
-                body.copy_within(read_pos..start, write_pos);
-            }
-            write_pos += prefix_len;
-            body[write_pos..write_pos + rep.len()].copy_from_slice(rep);
-            write_pos += rep.len();
-            read_pos = end;
-        }
-        let tail_len = raw_end - read_pos;
-        if write_pos != read_pos && tail_len > 0 {
-            body.copy_within(read_pos..raw_end, write_pos);
-        }
-        write_pos += tail_len;
+        let Some(write_pos) = splice_patches(&mut body, raw_range, patches) else {
+            return Err(blocked("unavailable"));
+        };
         if reference && write_pos > 24 * 1024 * 1024 {
             return Err(blocked("unsupported_storage"));
         }
@@ -335,6 +168,189 @@ fn process_window_output(
         return Err(blocked("unsupported_storage"));
     }
     Ok((detach_or_slice(body.into(), raw_range), refs_valid))
+}
+
+/// The output's fields, `messages` left unparsed.
+fn window_envelope(
+    raw_str: &str,
+    current: impl Fn() -> bool + Copy,
+) -> Option<(serde_json::Map<String, Value>, Option<&str>)> {
+    let mut envelope_map = serde_json::Map::new();
+    let mut messages_raw: Option<&str> = None;
+    let mut envelope_ok = true;
+    media_stream::for_each_json_object_field_while(raw_str, current, |k, v| {
+        if !envelope_ok {
+            return;
+        }
+        if k == "\0" {
+            envelope_ok = false;
+        } else if k == "messages" {
+            messages_raw = Some(v);
+        } else if envelope_map.len() >= 32
+            || v.len() > 8192
+            || !media_stream::json_node_count_within(v.as_bytes(), 1024)
+        {
+            envelope_ok = false;
+        } else if let Ok(val) = serde_json::from_str::<Value>(v) {
+            envelope_map.insert(k.to_owned(), val);
+        } else {
+            envelope_ok = false;
+        }
+    })?;
+    envelope_ok.then_some((envelope_map, messages_raw))
+}
+
+fn valid_window_envelope(envelope: serde_json::Map<String, Value>) -> bool {
+    crate::sessions::contracts::valid(crate::sessions::contracts::get("window", true), &Value::Object(envelope))
+}
+
+/// The type and unparsed `files` of a message with a valid identity, type and creation time.
+fn window_message(
+    msg_str: &str,
+    current: impl Fn() -> bool + Copy,
+) -> Option<(std::borrow::Cow<'_, str>, Option<&str>)> {
+    let (mut id_tok, mut type_tok, mut time_tok, mut files_tok) = (None, None, None, None);
+    media_stream::for_each_json_object_field_while(msg_str, current, |k, v| match k {
+        "id" => id_tok = Some(v),
+        "type" => type_tok = Some(v),
+        "time" => time_tok = Some(v),
+        "files" => files_tok = Some(v),
+        _ => {}
+    })?;
+    let (Some(id_tok), Some(type_tok), Some(time_tok)) = (id_tok, type_tok, time_tok) else {
+        return None;
+    };
+    if id_tok.len() > 2048 || type_tok.len() > 128 {
+        return None;
+    }
+    let id_str = decode_short_json_str(id_tok)?;
+    let id_utf16 = if id_str.is_ascii() { id_str.len() } else { id_str.encode_utf16().count() };
+    if !(1..=256).contains(&id_utf16) {
+        return None;
+    }
+    let type_str = decode_short_json_str(type_tok)?;
+    if !valid_window_message_type(type_str.as_ref()) {
+        return None;
+    }
+    let mut created_tok = None;
+    media_stream::for_each_json_object_field_while(time_tok, current, |k, v| {
+        if k == "created" {
+            created_tok = Some(v);
+        }
+    })?;
+    let created_tok = created_tok.filter(|t| t.len() <= 64)?;
+    serde_json::from_str::<serde_json::Number>(created_tok).ok()?;
+    Some((type_str, files_tok))
+}
+
+/// Checks a `window` output; returns whether its `reference-v1` files hold and the image URIs
+/// to defer.
+fn check_window_output(
+    raw_str: &str,
+    id: &str,
+    session: &str,
+    reference: bool,
+    defer: bool,
+    current: impl Fn() -> bool + Copy,
+) -> Result<(bool, Patches), Response> {
+    let Some((mut envelope_map, messages_raw)) = window_envelope(raw_str, current) else {
+        return Err(blocked("unavailable"));
+    };
+    if envelope_map.get("status").and_then(Value::as_str) != Some("window") {
+        if messages_raw.is_some() {
+            envelope_map.insert("messages".into(), Value::Null);
+        }
+        if !valid_window_envelope(envelope_map) {
+            return Err(blocked("unavailable"));
+        }
+        return Ok((true, Vec::new()));
+    }
+    let user_files_marker = envelope_map.remove("userFiles");
+    if user_files_marker.as_ref().is_some_and(|v| v.as_str() != Some(user_files::REFERENCE)) {
+        return Err(blocked("unavailable"));
+    }
+    let mut refs_valid = !(reference && user_files_marker.is_none());
+    let Some(messages_str) = messages_raw else {
+        return Err(blocked("unavailable"));
+    };
+    let can_defer = defer
+        && media::valid_id(id)
+        && media::valid_id(session)
+        && media_stream::may_contain_image_uri(messages_str.as_bytes());
+    let (ws_enc, ses_enc) =
+        if can_defer { (media::encode(id), media::encode(session)) } else { (String::new(), String::new()) };
+    let raw_base = raw_str.as_ptr() as usize;
+    let mut patches = Patches::new();
+    let walked = media_stream::try_each_json_array_item(messages_str, 201, current, |index, msg_str| {
+        if index >= 200 {
+            return false;
+        }
+        let Some((type_str, files_tok)) = window_message(msg_str, current) else {
+            return false;
+        };
+        if reference
+            && type_str.as_ref() == "user"
+            && let Some(files_tok) = files_tok
+            && !media_stream::valid_reference_files(files_tok, user_files::FILE_COUNT)
+        {
+            // Defer rejecting invalid reference-v1 files until after `placement.current`
+            // (matching TS `session-navigation.ts:86-91` so `blocked/conflict` takes priority).
+            refs_valid = false;
+        }
+        if can_defer
+            && type_str.as_ref() == "assistant"
+            && msg_str.len() <= media::MESSAGE_LIMIT
+            && let Some(item_patches) = media_stream::collect_item_patches(&ws_enc, &ses_enc, msg_str)
+        {
+            let msg_offset = msg_str.as_ptr() as usize - raw_base;
+            for (start, end, replacement) in item_patches {
+                patches.push((msg_offset + start, msg_offset + end, replacement));
+            }
+        }
+        current()
+    });
+    // Individual message items were already validated above against the pinned
+    // `window-output.json` item rules; validate the outer envelope via the pinned schema.
+    if walked.is_none() {
+        return Err(blocked("unavailable"));
+    }
+    envelope_map.insert("messages".into(), Value::Array(Vec::new()));
+    if !valid_window_envelope(envelope_map) {
+        return Err(blocked("unavailable"));
+    }
+    Ok((refs_valid, patches))
+}
+
+/// Writes each deferred URI over the data URI it replaces, inside `body` with no second buffer:
+/// every replacement (`<= 4096` bytes) is strictly shorter than the `> 32 KiB` URI. Returns the
+/// spliced length, `None` when a patch does not fit.
+fn splice_patches(body: &mut [u8], raw_range: std::ops::Range<usize>, mut patches: Patches) -> Option<usize> {
+    patches.sort_unstable_by_key(|(start, _, _)| *start);
+    let base = raw_range.start;
+    let raw_end = raw_range.end;
+    let mut read_pos = base;
+    let mut write_pos = 0usize;
+    for (rel_start, rel_end, replacement) in patches {
+        let start = base + rel_start;
+        let end = base + rel_end;
+        let rep = replacement.as_bytes();
+        if start < read_pos || end > raw_end || rep.len() > end - start {
+            return None;
+        }
+        let prefix_len = start - read_pos;
+        if write_pos != read_pos && prefix_len > 0 {
+            body.copy_within(read_pos..start, write_pos);
+        }
+        write_pos += prefix_len;
+        body[write_pos..write_pos + rep.len()].copy_from_slice(rep);
+        write_pos += rep.len();
+        read_pos = end;
+    }
+    let tail_len = raw_end - read_pos;
+    if write_pos != read_pos && tail_len > 0 {
+        body.copy_within(read_pos..raw_end, write_pos);
+    }
+    Some(write_pos + tail_len)
 }
 
 fn valid_outline_payload(method: &str, raw: &str, current: impl Fn() -> bool + Copy) -> bool {
