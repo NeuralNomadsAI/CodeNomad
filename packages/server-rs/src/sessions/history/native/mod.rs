@@ -20,6 +20,8 @@ pub(crate) mod preview_parse;
 pub(crate) mod project;
 mod proof;
 pub(crate) mod search;
+#[cfg(test)]
+mod search_tool_tests;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;

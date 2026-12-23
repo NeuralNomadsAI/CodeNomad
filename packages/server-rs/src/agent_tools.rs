@@ -69,7 +69,7 @@ async fn wanted(app: &Shared) -> (Vec<Value>, bool) {
         if !crate::automation::alone() {
             return (Vec::new(), false);
         }
-        let mut tools = vec![crate::direct::tool_definition()];
+        let mut tools = vec![crate::direct::tool_definition(), crate::sessions::search_tool_definition()];
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
         }
@@ -101,11 +101,16 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
             let reaches = crate::automation::reaches(&app, session);
             crate::direct::tool_call(&app, session, input, cancel, reaches).await
         }
+        Some("session_search") => crate::sessions::search_tool_call(&app, session, input, cancel).await,
         _ => return tool_link::refusal("Unknown tool"),
     };
     match done {
-        // The space keeps it a text for a script, as from the plugin: OpenCode parses one that starts with `{`.
-        Ok(result) => json!({ "content": [{ "type": "text", "text": format!(" {result}") }] }),
+        // The space keeps JSON a text for a script, as from the plugin: OpenCode parses one that starts with `{`.
+        // A search answers prose.
+        Ok(result) => {
+            let pad = if params["name"] == "session_search" { "" } else { " " };
+            json!({ "content": [{ "type": "text", "text": format!("{pad}{result}") }] })
+        }
         Err(message) => tool_link::refusal(&message),
     }
 }

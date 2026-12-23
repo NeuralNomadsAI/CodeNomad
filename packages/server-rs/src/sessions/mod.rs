@@ -9,6 +9,7 @@ pub mod favorites;
 mod goal;
 pub mod history;
 mod history_search;
+pub(crate) use history_search::{tool_call as search_tool_call, tool_definition as search_tool_definition};
 mod images_conversation;
 pub mod import;
 pub mod jobs;

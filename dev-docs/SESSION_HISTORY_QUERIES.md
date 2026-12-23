@@ -33,7 +33,7 @@ owns both the tool and RPC registrations.
 
 The broker answers `history` with `purpose: "search"` and `historyRanked` from
 the local database (`sessions/history/native/search/`) with the plugin's output.
-The plugin answers `stats`, `prune`, the `session_search` tool and every search
+The plugin answers `stats`, `prune`, its `session_search` tool and every search
 the server has a doubt about.
 
 - A search reads a database
@@ -50,6 +50,19 @@ the server has a doubt about.
   refuses, a repeated key, an unpaired surrogate in a returned text, an oversized
   parsed message, a directory Git discovery cannot settle, or Git discovery
   variables set on the server.
+
+## The tool without the plugin
+
+The server gives `tools.codenomad.session_search` itself over `client-mcp`
+([agent tools](AGENT_MEMORY.md#native-tool)), with the plugin's definition
+([`session-search-tool.json`](../packages/opencode-plugins/src/opencode/session-pruning/session-search-tool.json)).
+[`history_search/tool.rs`](../packages/server-rs/src/sessions/history_search/tool.rs)
+repeats the plugin's input checks, caller location check and text over the native
+ranked search. While the plugin serves a folder, OpenCode keeps its registration.
+Tool searches run one at a time, for at most 15 seconds. A doubt answers
+`Session search unavailable: unsupported_storage.`; that includes OpenCode without
+`POST /api/experimental/space/write`. A conversation in a native workspace is
+refused.
 
 ## Stored-part coverage
 
