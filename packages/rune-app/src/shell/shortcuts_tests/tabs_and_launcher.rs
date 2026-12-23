@@ -184,6 +184,26 @@ fn browse_folder_wins_on_home_outside_inputs_and_defers_to_new_instance_otherwis
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn failing_system_folder_dialog_opens_the_built_in_browser() {
+    let mut s = init();
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let mut l = crate::launcher::Launcher::fixture();
+    l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    l.version_meta = Some(crate::launcher::VersionMeta::fixture_local_servers());
+    s.screen = Screen::Launcher(Box::new(l));
+    let mut rt = project_runtime(s);
+
+    send_key(&mut rt, Key::Command('n'), primary_mods(false));
+    rt.refuse_file_dialog("no XDG desktop portal");
+    settle(&mut rt);
+    assert!(crate::shell::directory_browser::is_open(&rt.state));
+    assert_eq!(rt.state.screen.launcher().unwrap().error, None);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn debug_shell_server_add_preedit_blocks_new_tab() {
     let mut s = init();
     let mut ui = workspace::Ui::new();

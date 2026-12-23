@@ -199,7 +199,8 @@ the server icon in its header reveals the name and address on demand.
 Each computer and server has a folder action. That action, `Ctrl+O`,
 re-clicking the active source or the empty-state browse button opens the native folder picker on desktop local hosts or
 an anchored folder popup (`packages/rune-app/src/shell/directory_browser/`) on
-saved servers and remote/web hosts. The popup follows the source row, dismisses
+saved servers and remote/web hosts, and when the native picker returns an
+error. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering

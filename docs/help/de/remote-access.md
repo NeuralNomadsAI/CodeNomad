@@ -144,7 +144,7 @@ Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser C
 
 Gekoppelte Telefone bleiben sichtbar, wenn Sie einen Server durchsuchen. Wählen Sie das Serversymbol in der Kopfzeile **Zuletzt verwendete Tabs**, um Name und Adresse anzuzeigen. Nur mit dem Server gekoppelte Telefone erscheinen unter **Zuletzt verwendete Tabs** des Servers.
 
-Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems.
+Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems. Lässt sich diese nicht öffnen, erscheint stattdessen die eigene Ordnerauswahl der App.
 
 **Zuletzt verwendete Tabs** gruppiert Ordner und SideCars nach dem Gerät, auf dem sie geöffnet wurden. Remote-Ordner bleiben im Verlauf dieses Computers, wenn Sie sie hier öffnen. Wählen Sie ein gekoppeltes Telefon, um seine letzten und bei der letzten Synchronisierung offenen Tabs zu sehen. Sie bleiben beim Öffnen hier auf dem Telefon geöffnet. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 

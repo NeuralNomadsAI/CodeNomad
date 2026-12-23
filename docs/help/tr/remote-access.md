@@ -144,7 +144,7 @@ Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucular�
 
 Sunucuya göz atarken eşleştirilmiş telefonlar görünür kalır. Sunucunun adını ve adresini görmek için **Son sekmeler** başlığındaki sunucu simgesini seçin. Yalnızca sunucuyla eşleştirilen telefonlar sunucunun **Son sekmeler** bölümünde görünür.
 
-Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
+Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır. O açılamazsa yerine uygulamanın kendi klasör seçicisi açılır.
 
 **Son sekmeler**, klasörleri ve SideCar’ları açıldıkları cihaza göre gruplar. Bu bilgisayardan açılan uzak klasör bu bilgisayarın geçmişinde kalır. Eşleştirilmiş telefonu seçerek son sekmelerini ve son eşitlemede açık olan sekmelerini görün. Burada açılan sekmeler telefonda da açık kalır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 

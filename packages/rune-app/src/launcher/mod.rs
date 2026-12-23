@@ -143,17 +143,17 @@ pub(crate) fn local_picker(s: &State) -> bool {
     crate::platform::folder_picker_available() && !s.screen.launcher().is_some_and(remote_host)
 }
 
-/// Browse: this machine's folder picker where it has one, else the directory browser
-/// targeting the active connection (local loopback web, paired remote, or saved server).
+/// Browse: this machine's folder picker where it has one, else (or when its dialog fails) the
+/// directory browser targeting the active connection. An open directory browser closes.
 pub fn browse(s: &mut State, tx: &mut Tx) {
     if s.screen.launcher().is_none() {
         return;
     }
-    if local_picker(s) {
-        connection::browse_local(s, tx);
-    } else if s.shell.directory_browser.is_open(&s.input_scope) {
+    if s.shell.directory_browser.is_open(&s.input_scope) {
         let close = s.shell.directory_browser.close_fn();
         close(s, tx);
+    } else if local_picker(s) {
+        connection::browse_local(s, tx);
     } else {
         let open = s.shell.directory_browser.open_fn();
         open(s, None, tx);
