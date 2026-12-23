@@ -116,7 +116,7 @@ for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/pl
 change once. It keeps the revisions of the first attempt, so text typed since
 the clear is saved. If the window had already accepted that generation while
 restoration was off, its content is marked for saving once the preference is
-read again, through **Retry** or a repeated notification.
+read again, through **Retry**, a repeated notification or the Settings switch.
 
 Repairing an unreadable preference within the same generation reloads the
 existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)

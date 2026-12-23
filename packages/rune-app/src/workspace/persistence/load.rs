@@ -209,6 +209,14 @@ impl Persistence {
             return;
         }
         self.loading = true;
+        // Resume a policy that could not apply: it may still have open content to rearm.
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        if self.profile_policy.is_none() {
+            self.profile_policy = self
+                .unapplied_policy
+                .as_ref()
+                .map(|unapplied| unapplied.policy.clone());
+        }
         let (out, input) = bounded(1);
         self.loaded = Some(input);
         // A healthy file sidecar may already have local edits or deletions.

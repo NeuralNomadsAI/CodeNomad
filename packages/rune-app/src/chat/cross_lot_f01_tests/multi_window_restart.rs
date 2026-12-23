@@ -378,8 +378,18 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
 
 #[test]
 fn a_failed_reactivation_saves_the_unchanged_draft_once_it_applies() {
-    // Focusing the window delivers the policy again, before or instead of Retry.
-    for retry in [true, false] {
+    enum Recovery {
+        Retry,
+        // Focusing the window delivers the policy again.
+        Notified,
+        // Writes the preference the watcher already reported, so nothing is delivered.
+        SettingsSwitch,
+    }
+    for recovery in [
+        Recovery::Retry,
+        Recovery::Notified,
+        Recovery::SettingsSwitch,
+    ] {
         let profile = TempProfile::new();
         let main = profile.open_window(Start::Ordinary);
         let other = profile.open_window(Start::New);
@@ -405,20 +415,45 @@ fn a_failed_reactivation_saves_the_unchanged_draft_once_it_applies() {
         settle_policy(&mut s, &done, &mut tx);
         assert!(!s.workspace.as_ref().unwrap().restore_enabled());
 
-        fs::write(&marker, enabled).unwrap();
-        if retry {
-            crate::workspace::retry(&mut s, &mut tx);
-        } else {
-            crate::workspace::profile_policy_changed(&mut s, reactivated);
+        let mut lead = Some((owner, main));
+        match recovery {
+            Recovery::Retry => {
+                fs::write(&marker, enabled).unwrap();
+                crate::workspace::retry(&mut s, &mut tx);
+            }
+            Recovery::Notified => {
+                fs::write(&marker, enabled).unwrap();
+                crate::workspace::profile_policy_changed(&mut s, reactivated);
+            }
+            Recovery::SettingsSwitch => {
+                // The remaining window takes over the preference.
+                lead = None;
+                let ui = s.workspace.as_mut().unwrap();
+                let store = ui.persistence_store().unwrap();
+                store.refresh_profile_control();
+                ui.begin_startup_mutation(0, &s.documents, &mut s.saved_outlines, None);
+                assert!(block_on(store.set_restore_enabled(true)).unwrap());
+                assert_eq!(fs::read(&marker).unwrap(), enabled);
+                ui.apply_restore_enabled(
+                    true,
+                    &s.documents,
+                    &mut s.saved_outlines,
+                    s.wake.clone(),
+                    None,
+                );
+            }
         }
         crate::workspace::poll(&mut s, 1.0, &mut tx);
-        while !s.workspace.as_ref().unwrap().restore_enabled() {
+        // The switch shows as on before the reload that unblocks file drafts has finished.
+        while !s.workspace.as_ref().unwrap().restore_enabled()
+            || s.documents.file_draft_updates_blocked()
+        {
             done.recv_timeout(Duration::from_secs(5)).unwrap();
             crate::workspace::poll(&mut s, 1.0, &mut tx);
         }
         crate::lifecycle::close_previews(&mut s);
         crate::workspace::finish(&mut s, &mut tx);
-        drop((s, owner, other, main));
+        drop((s, other, lead));
 
         let main = profile.open_window(Start::Ordinary);
         let args = [main.child_arg(&main.children[0])];
