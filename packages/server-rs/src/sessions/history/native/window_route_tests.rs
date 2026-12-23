@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -38,6 +38,9 @@ CREATE TABLE session_message(
   time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
 );
 CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+CREATE TABLE space(
+  space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL, PRIMARY KEY(space, key)
+);
 ";
 
 struct TempDir(PathBuf);
@@ -67,6 +70,13 @@ struct MockState {
     session_get_calls: AtomicUsize,
     /// Sequence of `GET /api/session/ses_1` replies; last entry repeats once exhausted.
     session_replies: Mutex<Vec<SessionReply>>,
+    /// The database `POST space/write` stores into.
+    db: PathBuf,
+    proof_writes: AtomicUsize,
+    /// The daemon writes another database than the candidate.
+    writes_elsewhere: AtomicBool,
+    /// An OpenCode older than the route.
+    route_missing: AtomicBool,
 }
 
 async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Response {
@@ -100,8 +110,30 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
         }
         return Json(json!({ "data": data })).into_response();
     }
-    if method == Method::GET && path == "/api/session/ses_1/message" {
-        return Json(json!({ "data": [{ "id": "m2", "type": "assistant" }] })).into_response();
+    if method == Method::POST && path == "/api/experimental/space/write" {
+        let revision = state.proof_writes.fetch_add(1, Relaxed) as i64 + 1;
+        if state.route_missing.load(Relaxed) {
+            return Status::NOT_FOUND.into_response();
+        }
+        let body = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
+        let change = serde_json::from_slice::<Value>(&body).unwrap()["changes"][0].clone();
+        if !state.writes_elsewhere.load(Relaxed) {
+            Connection::open(&state.db)
+                .unwrap()
+                .execute(
+                    "INSERT OR REPLACE INTO space VALUES(?1, ?2, ?3, ?4)",
+                    rusqlite::params![
+                        change["space"].as_str(),
+                        change["key"].as_str(),
+                        change["value"].as_str(),
+                        revision
+                    ],
+                )
+                .unwrap();
+        }
+        // Long enough for a second first read to arrive: unless it waits, its write replaces this one.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        return Json(json!({ "spaces": [{ "space": change["space"], "revision": revision }] })).into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
         return Json(json!({
@@ -155,6 +187,7 @@ struct RouteHarness {
     client: reqwest::Client,
     ep_key: EndpointKey,
     canonical_db: PathBuf,
+    app: Arc<App>,
     server_task: JoinHandle<()>,
     native_task: JoinHandle<()>,
 }
@@ -185,6 +218,10 @@ impl RouteHarness {
             window_rpc_calls: AtomicUsize::new(0),
             session_get_calls: AtomicUsize::new(0),
             session_replies: Mutex::new(replies),
+            db: canonical_db.clone(),
+            proof_writes: AtomicUsize::new(0),
+            writes_elsewhere: AtomicBool::new(false),
+            route_missing: AtomicBool::new(false),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native_addr = native_listener.local_addr().unwrap();
@@ -261,7 +298,7 @@ impl RouteHarness {
                 req.extensions_mut().insert(auth::Principal(CancellationToken::new()));
                 next.run(req).await
             }))
-            .with_state(app);
+            .with_state(app.clone());
         let server_task = tokio::spawn(async move {
             axum::serve(server_listener, router).await.unwrap();
         });
@@ -273,6 +310,7 @@ impl RouteHarness {
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             ep_key,
             canonical_db,
+            app,
             server_task,
             native_task,
         }
@@ -374,6 +412,53 @@ async fn windows_filtered_or_not_and_previews_are_answered_natively() {
     assert_eq!(filt_resp["messages"][1]["hiddenTechnicalAfter"], 1);
     assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 0);
     assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+}
+
+#[tokio::test]
+async fn only_the_database_the_daemon_writes_is_read_and_it_is_proven_once() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = RouteHarness::start("proof", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
+    let window = || async {
+        let request = h.client.post(format!("{}/window", h.base)).json(&json!({
+            "sessionID": "ses_1", "target": { "kind": "latest" }
+        }));
+        request.send().await.unwrap().json::<Value>().await.unwrap()["messages"][0]["text"].clone()
+    };
+    let preview = || async {
+        let request = h.client.post(format!("{}/outlinePreview", h.base)).json(&json!({
+            "sessionID": "ses_1", "messageIDs": ["m1"]
+        }));
+        request.send().await.unwrap().json::<Value>().await.unwrap()["entries"][0]["text"].clone()
+    };
+
+    // A file that matches the session in everything but does not receive the write.
+    h.state.writes_elsewhere.store(true, Relaxed);
+    assert_eq!(window().await, "from-plugin-fallback");
+
+    // Refusals are retried, concurrent first reads share one write, later reads make none.
+    h.state.writes_elsewhere.store(false, Relaxed);
+    let (first, second) = tokio::join!(window(), preview());
+    assert_eq!((first, second), (json!("hello native"), json!("hello native")));
+    assert_eq!(window().await, "hello native");
+    assert_eq!(h.state.proof_writes.load(Relaxed), 2);
+}
+
+#[tokio::test]
+async fn an_opencode_without_the_route_is_asked_once_and_keeps_its_database_path() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = RouteHarness::start("no-route", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
+    h.state.route_missing.store(true, Relaxed);
+    for _ in 0..2 {
+        let request = h.client.post(format!("{}/window", h.base)).json(&json!({
+            "sessionID": "ses_1", "target": { "kind": "latest" }
+        }));
+        let reply = request.send().await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(reply["messages"][0]["text"], "from-plugin-fallback");
+    }
+    assert_eq!(h.state.proof_writes.load(Relaxed), 1);
+    // The Missions import of the plugin's files reads this path.
+    let endpoint = h.app.native.endpoint().unwrap();
+    assert_eq!(super::database(&h.app, &endpoint).await, Ok(h.canonical_db.clone()));
 }
 
 #[tokio::test]
