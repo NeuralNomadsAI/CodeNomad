@@ -16,6 +16,7 @@
 mod lease;
 mod provisioning;
 mod readiness_gate;
+mod retire;
 mod runtime;
 mod sync;
 mod sync_schedule;
@@ -28,6 +29,7 @@ pub use readiness_gate::{
     check_cached_ready, has_ready_lease, has_strict_ready_lease, invalidate_cached_ready, provisioning_active,
     ready_at, ready_strict_at,
 };
+pub use retire::retire_missions;
 pub use runtime::{connected, start};
 
 use super::{provision, readiness::Owner};

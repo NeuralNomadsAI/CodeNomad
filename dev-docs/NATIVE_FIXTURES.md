@@ -181,6 +181,9 @@ Run `bun run test:native:missions-engine <absolute-path-to-private-opencode-bina
 exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`codenomad-rs`)
 against an isolated OpenCode service while killing and restarting the server around turn deliveries.
 
+Run `bun run test:native:missions-switch <absolute-path-to-private-opencode-binary>` after building the plugin
+assets to [move plugin Missions to the server](MISSIONS_ENGINE.md#taking-over-from-the-plugin) while killing it.
+
 ### Workspace and session fixtures
 
 Run each workspace fixture separately with

@@ -9,6 +9,7 @@ mod observe;
 mod open;
 pub(super) mod rpc;
 mod stop;
+mod switch;
 #[cfg(test)]
 mod tests;
 
@@ -48,10 +49,21 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;
     loop {
-        if engine.is_none()
-            && open_held.as_ref().is_none_or(|(_, until)| Instant::now() >= *until)
-            && tokio::fs::try_exists(&path).await.unwrap_or(false)
-        {
+        let tries = engine.is_none() && open_held.as_ref().is_none_or(|(_, until)| Instant::now() >= *until);
+        if tries && !present(&app) && crate::config::server_missions() {
+            let moved = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return true,
+                moved = switch::run(&app) => moved,
+            };
+            if let Err(message) = moved {
+                if open_held.as_ref().is_none_or(|(last, _)| *last != message) {
+                    log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
+                }
+                open_held = Some((message, Instant::now() + RETRY));
+            }
+        }
+        if tries && present(&app) {
             let path = path.clone();
             match tokio::task::spawn_blocking(move || Store::open(&path)).await {
                 Ok(Ok(store)) => {
@@ -89,11 +101,16 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     }
 }
 
+/// This server runs the Missions, even while their record is not open yet.
+pub(crate) fn present(app: &App) -> bool {
+    app.data.join(FILE).exists()
+}
+
 /// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
 pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
     match app.missions.get() {
         Some(record) => Ok(Some(record)),
-        None if app.data.join(FILE).exists() => {
+        None if present(app) => {
             Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
         }
         None => Ok(None),

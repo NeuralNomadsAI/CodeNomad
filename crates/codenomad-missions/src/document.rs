@@ -73,7 +73,7 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         "autoReport": mission.parent.is_some(),
         "nodes": nodes,
         "schedules": store.calendar(&mission.id)?.iter().map(schedule).collect::<Result<Vec<_>>>()?,
-        "launches": passes.len(),
+        "launches": last.map_or(0, |pass| pass.number),
         "runs": runs,
         "reports": reports,
         "revision": mission.revision,
@@ -110,6 +110,11 @@ fn node(step: &Step, latest: &HashMap<&str, &Attempt>, (created, updated): (i64,
         // The coordinator has to check what happened.
         Some(AttemptState::Unconfirmed) => "blocked",
         Some(AttemptState::Succeeded) => "completed",
+        Some(AttemptState::Failed)
+            if attempt.is_some_and(|attempt| attempt.verdict.as_deref() == Some("blocked")) =>
+        {
+            "blocked"
+        }
         Some(AttemptState::Failed) => "failed",
         Some(AttemptState::Cancelled) => "cancelled",
         None if waiting(step, latest).is_empty() => "ready",

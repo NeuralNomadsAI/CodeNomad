@@ -1,5 +1,5 @@
 use super::super::provision;
-use super::{CONNECTED, LEASE_IO, SERIAL, STATE, provisioning, status, sync, sync_schedule, write_status};
+use super::{CONNECTED, LEASE_IO, SERIAL, STATE, provisioning, retire, status, sync, sync_schedule, write_status};
 use crate::Shared;
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -15,7 +15,10 @@ pub fn start(
     app: &Shared,
     stop: CancellationToken,
 ) -> Result<Option<tokio::task::JoinHandle<Result<(), String>>>, String> {
-    let features = provision::selected()?;
+    let mut features = provision::selected()?;
+    if crate::missions::engine::present(app) {
+        features.retain(|feature| *feature != retire::MISSIONS);
+    }
     if features.is_empty() {
         return Ok(None);
     }
@@ -23,7 +26,7 @@ pub fn start(
         let mut state = STATE.lock().unwrap();
         state.active = true;
         state.expected = features.len();
-        state.features = features.clone();
+        state.features = features;
         state.stop = Some(stop.clone());
     }
     let app = app.clone();
@@ -53,7 +56,7 @@ pub fn start(
                 _ = stop.cancelled() => {}
                 _ = async {
                     let _serial = SERIAL.lock().await;
-                    provisioning::connection_at(&app, Some(&endpoint), &features, Some(&stop)).await;
+                    provisioning::connection_at(&app, Some(&endpoint), Some(&stop)).await;
                 } => {}
             }
         }
@@ -74,7 +77,7 @@ pub fn start(
                                     && state.prepared.as_ref().is_some_and(|prepared| Arc::ptr_eq(prepared, ep))
                             });
                             if !already_prepared {
-                                provisioning::connection_at(&app, endpoint.as_ref(), &features, Some(&stop)).await;
+                                provisioning::connection_at(&app, endpoint.as_ref(), Some(&stop)).await;
                             }
                         } => {}
                     }

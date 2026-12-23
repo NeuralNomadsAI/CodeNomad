@@ -28,6 +28,7 @@
     "test:native:login-start-windows": "bun scripts/test-opencode-login-start-windows-native.mjs",
     "test:native:memory-tool": "bun scripts/test-memory-tool-native.mjs",
     "test:native:missions-engine": "bun scripts/test-missions-engine-native.mjs",
+    "test:native:missions-switch": "bun scripts/test-missions-switch-native.mjs",
     "test:native:opencode-install": "bun scripts/test-opencode-install-native.mjs",
     "test:native:opencode-location": "bun scripts/test-opencode-location-native.mjs",
     "test:native:opencode-reload": "bun scripts/test-opencode-reload-native.mjs",

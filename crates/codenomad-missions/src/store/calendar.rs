@@ -174,7 +174,7 @@ pub(super) fn alive(db: &Connection, mission: &str) -> Result<bool> {
 }
 
 /// Where a Mission stands once its calendar has nothing left to launch.
-fn last_result(db: &Connection, mission: &str) -> Result<Status> {
+pub(super) fn last_result(db: &Connection, mission: &str) -> Result<Status> {
     let find = "SELECT outcome FROM pass WHERE mission = ?1 AND ended IS NOT NULL ORDER BY number DESC LIMIT 1";
     let last: Option<PassOutcome> = db
         .query_row(find, [mission], |r| untag_option(r, 0))

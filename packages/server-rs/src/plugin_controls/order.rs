@@ -20,7 +20,7 @@ pub(super) struct AppliedSequence {
     pub(super) start_ids: HashSet<String>,
 }
 
-pub(super) fn matches_selector(selector: &str, plugin_id: &str) -> bool {
+pub(crate) fn matches_selector(selector: &str, plugin_id: &str) -> bool {
     selector == "*"
         || selector.strip_suffix(".*").map_or_else(
             || selector == plugin_id,
