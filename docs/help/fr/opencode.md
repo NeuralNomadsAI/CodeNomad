@@ -23,7 +23,7 @@ La carte **Version d’OpenCode** affiche **Service en cours** séparément quan
 
 ## Hôte, WSL et portée du service partagé {#execution-host}
 
-Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
+Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. Sur un [serveur autonome](server.md), **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
 
 Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer en arrière-plan son enregistrement d’espace de travail sur le serveur. **Restaurer l’état précédent** rouvre les onglets à partir de l’état enregistré côté client ; quitter la page du navigateur peut libérer les anciens enregistrements. Le service OpenCode partagé reste actif même si le serveur CodeNomad s’arrête. Rouvrez le projet pour retrouver ses sessions. Voir [Projets](projects.md).
 

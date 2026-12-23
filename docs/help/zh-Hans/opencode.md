@@ -23,7 +23,7 @@
 
 ## 主机、WSL 和共享服务范围 {#execution-host}
 
-在 Windows 上，共享服务需要 Windows 可执行文件，**OpenCode 可执行文件**卡片不接受 WSL 路径。如果 `server.opencodeBinary` 已设置为 WSL 可执行文件的路径，**开机时启动**可以在其所属的发行版中运行该文件。
+在 Windows 上，共享服务需要 Windows 可执行文件，**OpenCode 可执行文件**卡片不接受 WSL 路径。在[独立服务器](server.md)上，如果 `server.opencodeBinary` 已设置为 WSL 可执行文件的路径，**开机时启动**可以在其所属的发行版中运行该文件。
 
 关闭项目标签页会立即断开该标签页，CodeNomad 会尝试在后台删除服务器上对应的工作区记录。**恢复上次状态**会根据客户端保存的状态重新打开标签页；离开浏览器页面时可能会释放旧的工作区记录。即使 CodeNomad 后端关闭，共享 OpenCode 服务仍会运行。重新打开项目即可找到其会话。参阅[项目](projects.md)。
 

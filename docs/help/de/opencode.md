@@ -23,7 +23,7 @@ Die Karte **OpenCode-Version** zeigt **Laufender Dienst** separat an, wenn seine
 
 ## Host, WSL und gemeinsamer Dienst {#execution-host}
 
-Unter Windows benötigt der gemeinsame Dienst eine Windows-Programmdatei, und die Karte **OpenCode-Binärdatei** lehnt WSL-Pfade ab. **Beim Systemstart starten** kann eine WSL-Programmdatei in ihrer Distribution ausführen, wenn ihr Pfad bereits in `server.opencodeBinary` hinterlegt ist.
+Unter Windows benötigt der gemeinsame Dienst eine Windows-Programmdatei, und die Karte **OpenCode-Binärdatei** lehnt WSL-Pfade ab. Auf einem [eigenständigen Server](server.md) kann **Beim Systemstart starten** eine WSL-Programmdatei in ihrer Distribution ausführen, wenn ihr Pfad bereits in `server.opencodeBinary` hinterlegt ist.
 
 Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versucht im Hintergrund, seinen Arbeitsbereichseintrag auf dem Server zu löschen. **Vorherigen Zustand wiederherstellen** öffnet Tabs anhand des gespeicherten Clientzustands; beim Verlassen der Browserseite können alte Arbeitsbereichseinträge freigegeben werden. Der gemeinsame OpenCode-Dienst läuft auch weiter, wenn das CodeNomad-Backend beendet wird. Öffnen Sie das Projekt erneut, um seine Sitzungen wiederzufinden. Siehe [Projekte](projects.md).
 

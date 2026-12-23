@@ -23,7 +23,7 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 
 ## Host, WSL and shared-service scope {#execution-host}
 
-On Windows, the shared service needs a Windows executable, and the **OpenCode Binary** card rejects WSL paths. **Launch at startup** can run a WSL executable in its distribution if its path is already set in `server.opencodeBinary`.
+On Windows, the shared service needs a Windows executable, and the **OpenCode Binary** card rejects WSL paths. On a [standalone server](server.md), **Launch at startup** can run a WSL executable in its distribution if its path is already set in `server.opencodeBinary`.
 
 Closing a project tab detaches it immediately and CodeNomad tries to delete its backend workspace record in the background. **Restore previous state** reopens tabs from saved client state; leaving the browser page can release the old workspace records. The shared OpenCode service keeps running even if the CodeNomad backend shuts down. Reopen the project to find its sessions. See [Projects](projects.md).
 
