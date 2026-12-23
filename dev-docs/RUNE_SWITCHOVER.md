@@ -19,7 +19,7 @@ Before promoting changes to `main`:
 1. For stable qualification, use a `dev` preview with all five desktop packages, all five standalone server archives, the release-signed Android APK, any enabled iOS asset and `latest-rune.json` with its signature.
 2. Verify the Preview APK against the intended release signing certificate using `apksigner verify --print-certs <apk>`. The `main` **Release Binaries** workflow requires a release-signed Android APK and access to all four secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 3. Verify workspace manifest and lockfile versions with `bun scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
-4. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
+4. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm that closing the last window leaves `codenomad-rs` running, and that **File → Quit Completely** ends it, removes `runtime.json` from the configuration directory and leaves no other CodeNomad process. The shared OpenCode daemon stays running.
 
 ## Promote a stable release
 

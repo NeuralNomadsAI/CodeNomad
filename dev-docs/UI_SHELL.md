@@ -381,7 +381,9 @@ stop controls, follow [Background Shells](#following-a-background-shell).
   the panel is hidden. While any shell in the mounted
   Location runs, refresh the inventory every 10 s. A running shell or a
   pending idle check can [keep the host awake](../packages/rune-app/src/platform/wake_lock.rs).
-  After three consecutive failed reads the panel drops that claim. Watch
+  After three consecutive failed reads the panel drops that claim. The
+  desktop server holds [its own](../packages/server-rs/src/host/wake_lock.rs)
+  while a session works, even with no window open. Watch
   only the mounted Location. The open output window uses a visible read
   permit under `platform::reads::cancellable` and polls running output
   at one-second intervals after successful reads.

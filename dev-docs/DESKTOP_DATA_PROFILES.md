@@ -6,7 +6,7 @@ Three independent notions:
 |---|---|---|---|
 | Installed version | The running build | The installer | Build code and resources. |
 | Update feed | `stable`, `preview`, or `alpha` | Settings → Info → Updates (`server.updateFeed`) | Update offers. |
-| Data profile | The desktop scope | Settings → General → Restore previous state (**Data profile**), or `CODENOMAD_PROFILE` | Windows, tabs, drafts, WebView storage, single-instance coordination and the embedded backend process. |
+| Data profile | The desktop scope | Settings → General → Restore previous state (**Data profile**), or `CODENOMAD_PROFILE` | Windows, tabs, drafts, WebView storage, and single-instance coordination. The desktop server belongs to the configuration directory, so profiles sharing it share the server. |
 
 OpenCode sessions and messages live in the shared OpenCode daemon and are the same in every profile. Server configuration (`CLI_CONFIG`, default `~/.config/codenomad/config.yaml`) is also independent of the profile; a non-default config file gets its own scope.
 
@@ -94,7 +94,7 @@ protect different operations:
    exclusively and `windows-live.lock` in shared mode. The two registration
    locks are released when `Window::open` returns.
 3. [`presence::start`](../packages/rune-app/src/platform/data_profiles/presence.rs) takes shared `<scope>.profile.lock` and writes `participant.<pid>.rune-storage-<nonce>.json`.
-4. The backend takes exclusive [`DesktopLease`](../packages/rune-app/src/platform/host/lease.rs) on `<scope>.host.lock`.
+4. The desktop server takes exclusive [`<data>/server.lock`](../packages/server-rs/src/host/daemon.rs) in the configuration directory and keeps it after the windows close.
 
 [`delete_in_roots`](../packages/rune-app/src/platform/data_profiles/manage.rs) takes exclusive non-blocking `<scope>.windows.lock` (`presence::idle_windows(..., true)`, failing closed as `InUse`), checks `windows-live.lock`, and rechecks [`rune_lock_status`](../packages/rune-app/src/platform/data_profiles/inspect.rs) and `dir_in_use` before each removal.
 

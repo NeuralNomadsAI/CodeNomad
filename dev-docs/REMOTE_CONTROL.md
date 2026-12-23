@@ -187,10 +187,13 @@ For a different result, check the launch inputs in order:
    [`PATCH /api/storage/config/server`](../packages/server-rs/src/settings/routes.rs).
    Changes to both fields are [host-only](../packages/server-rs/src/settings/normalize.rs).
    The port field accepts 1024–65535 or a blank value to reset it (`null`).
-2. The desktop launcher sets `CODENOMAD_NATIVE_PARENT=1`. Reading the saved
-   choices requires that native parent, `--host-from-config`, HTTPS enabled
+2. The desktop starts its server with `--desktop-daemon`. Reading the saved
+   choices requires that flag or `CODENOMAD_NATIVE_PARENT=1`, plus
+   `--host-from-config`, HTTPS enabled
    and no host override. `CODENOMAD_LOCKED_HOST` takes precedence over
    `--host` and `CLI_HOST`. An invalid saved port leaves the default at 9898.
+   The server reads them only at startup, and closing the windows leaves it
+   running: apply a change with **File → Quit Completely**, then reopen.
 3. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
    [Startup](../packages/server-rs/src/main.rs) binds a fixed nonzero HTTPS
    port first. Otherwise it binds HTTP first.
