@@ -1,21 +1,22 @@
 # Desktop dictation and voice
 
-`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice and the Sound group of Settings → Providers. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
+`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice and the Voice group of Settings → Providers. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
 
-## Sound providers
+## Voice providers
 
-Providers → **Sound** registers them and Voice chooses among them. They are the CodeNomad server's configuration, so the group needs no project and no OpenCode. `packages/server-rs/src/settings/sound_providers.rs` owns the registry.
+Providers → **Voice** registers them and the Voice page chooses among them. They are the CodeNomad server's configuration, so the group needs no project and no OpenCode. `packages/server-rs/src/settings/sound_providers.rs` owns the registry.
 
-- `server.soundProviders.<id>` holds `name`, `baseUrl`, `apiKey`, `sttModel`, `ttsModel`, `liveModel`, `ttsVoice` and `liveVoice`. `openai` and `gemini` are fixed services without a name or URL. Any other id is a service compatible with the OpenAI speech API and needs both.
-- `server.speech.sttProvider` and `ttsProvider` name the provider of each direction; `ttsProvider` also takes `system`, the device's voices. An id without a provider is unconfigured.
-- While an id, entry, model or voice is absent, it resolves from the `speech` and `voiceConversation` fields: the same key and URL give one provider, an `api.openai.com` URL is `openai`, and such a model or voice applies only to the provider it was configured with. A save that writes or selects a provider stores those providers in `soundProviders`; the fields stay and the entry wins.
-- A key goes only to the base URL it was saved with: changing the URL without the key drops it, and clearing a key also clears the `speech` or `voiceConversation` field it came from. `OPENAI_API_KEY` goes only to the host's `OPENAI_BASE_URL` (OpenAI's when unset).
-- Keys stay on the server: `sanitize_server` replaces each with `hasApiKey` in reads, patch replies and `storage.configChanged`, and capabilities list each provider with `key: saved|environment|missing`.
+- `server.soundProviders.<id>` holds `name`, `baseUrl`, `apiKey`, `sttModel`, `ttsModel`, `liveModel`, `ttsVoice` and `liveVoice`. `openai` and `gemini` are fixed services without a name or URL. Any other id is a service compatible with the OpenAI speech API and needs both. A blank OpenAI model means its default; for a compatible service it means the ability is absent.
+- `server.speech.sttProvider` and `ttsProvider` name the provider of each direction; `ttsProvider` also takes `system`, the device's voices. Removing the chosen provider leaves `none`. An id without a provider is unconfigured, is left out of capabilities and gets no key.
+- While `soundProviders` is absent, reads convert the `speech` and `voiceConversation` fields (`converted`): the same key and URL give one provider, and an `api.openai.com` URL is `openai`. The first speech or sound save writes the converted document and deletes every older provider field in the same write. A patch with older fields goes to the providers in use.
+- A key goes only to the base URL it was saved with: changing the URL without the key drops it. `OPENAI_API_KEY` goes only to the host's `OPENAI_BASE_URL` (OpenAI's when unset).
+- `apiKey` fields never leave the server: `sanitize_server` replaces each with `hasApiKey` in reads, patch replies and `storage.configChanged`, and capabilities list each provider with `key: saved|environment|missing`.
+- A selector keeps showing a chosen provider that cannot serve, and nothing else is chosen for it.
 
 ## Authority and persistence
 
 - `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Unchosen`, `Api`, `System`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the CodeNomad application data base: the shared one on computers, the app's own on a phone (independent of profile, server config and window restoration).
-- An absent `choice.json` is `Unchosen`: dictation uses the server's transcription service, and the [system's speech input](#system-dictation) when the server has none. An installed Hex with no choice reads as `Api`. `api`, `hex` and `system` are explicit choices, each used as chosen. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
+- An absent `choice.json` is `Unchosen`: dictation uses the server's transcription service, and the [system's speech input](#system-dictation) when the server has none. An installed Hex with no choice reads as `Api`. `api`, `hex` and `system` are explicit choices, each used as chosen. `system` counts only with `"systemDictation": true`: an unmarked one, as the SAPI engine of the desktop apps sharing this file wrote, reads as an unknown engine and asks for a new choice. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
 - `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation.
 - When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
 - Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
@@ -119,7 +120,7 @@ endpoint untouched.
 
 ## System dictation
 
-`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers **System** only where it names one.
+`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers it only where it names one, as **Windows dictation** on Windows and **System** elsewhere.
 
 ### Windows voice typing
 
@@ -137,7 +138,7 @@ endpoint untouched.
 
 ## Live dictation
 
-When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Sound), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
+When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Voice), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
 
 The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
 

@@ -4,7 +4,7 @@ La autenticación de proveedores pertenece al servicio OpenCode conectado, no al
 
 ## Conectar un proveedor de modelos o búsqueda {#connect}
 
-1. Abre un espacio de trabajo y después **Configuración → Proveedores**. **Modelos** empieza expandido; expande **Búsqueda web** para los proveedores de búsqueda. **Imágenes** reúne los ajustes de imágenes. **Sonido**, los [proveedores de voz](#sound).
+1. Abre un espacio de trabajo y después **Configuración → Proveedores**. **Modelos** empieza expandido; expande **Búsqueda web** para los proveedores de búsqueda. **Imágenes** reúne los ajustes de imágenes. **Voz**, los [proveedores de voz](#voice).
 2. En ese grupo, elige **Seleccionar proveedor** y después **Conectar**. Para un proveedor de modelos que ya aparece en la lista, usa **Añadir cuenta** (+) en su fila, también para su primera conexión.
 3. Para un proveedor de modelos, completa el **Método de autenticación** nativo ofrecido: clave API, OAuth o comando. Para OAuth, usa **Abrir página de autorización** y envía un código de autorización solo cuando se solicite. Los proveedores de búsqueda se conectan con una clave API.
 4. Comprueba la fila del proveedor configurado al terminar.
@@ -112,9 +112,9 @@ Los cambios se guardan automáticamente. **Predeterminado / heredado** usa la co
 
 Las credenciales de búsqueda siguen siendo globales al servicio aunque la elección de proveedor tenga ámbito de Proyecto. Guardar una clave no la selecciona como búsqueda predeterminada. Para detalles de configuración nativa, consulta la [documentación de OpenCode](https://opencode.ai/v2/docs/) y la [configuración de OpenCode](opencode.md).
 
-## Proveedores de sonido {#sound}
+## Proveedores de voz {#voice}
 
-En **Configuración → Proveedores**, expande **Sonido**. Muestra **OpenAI**, **Gemini** y los servicios compatibles con la API de voz de OpenAI que añadas, cada uno con el estado de su clave, sus modelos y las acciones de editar y borrar. Son ajustes del servidor CodeNomad, disponibles sin proyecto abierto, y [Voz](voice.md#configure) elige entre ellos.
+En **Configuración → Proveedores**, expande **Voz**. Muestra **OpenAI**, **Gemini** y los servicios compatibles con la API de voz de OpenAI que añadas, cada uno con el estado de su clave, lo que sabe hacer y sus acciones. Añadir y editar abren un cuadro de diálogo; borrar una clave o quitar un servicio pide confirmación. Son ajustes del servidor CodeNomad, disponibles sin proyecto abierto, y [Voz](voice.md#configure) elige entre ellos.
 
 ## Generación y almacenamiento de imágenes {#images}
 

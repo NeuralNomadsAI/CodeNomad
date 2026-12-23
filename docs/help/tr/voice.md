@@ -7,14 +7,14 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 **Ayarlar → Provider'lar → Ses** altında bir ses sağlayıcısı kaydedin, ardından **Ayarlar → Ses** içinde onu seçin. Masaüstünde bu, kayıtlı uzak projeler için de yerel Ayarlar penceresidir. Tarayıcıda Ayarlar ana görünümün içindedir ve mikrofon kaydı güvenli bağlam gerektirir.
 
 1. **Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI** (yazıya döker, sesli okur, sohbet eder) veya **Gemini** (sohbet eder) sağlayıcısını düzenleyin ya da OpenAI uyumlu konuşma API'si olan başka bir hizmet için **Uyumlu hizmet ekle** seçeneğini kullanın (**Ad**, **Temel URL**, **API anahtarı**). Modellerini ayarlayıp **Kaydet** düğmesine basın. Bu bölüm açık proje gerektirmez.
-2. **Ses** içinde **Dikte** altında **Bu cihazdaki dikte motoru** ayarını yapın: yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex veya Sistem](#desktop-dictation).
+2. **Ses** içinde **Dikte** altında **Bu cihazdaki dikte motoru** ayarını yapın: yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation).
 3. **Oynatma** altında **Sağlayıcı** seçin ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçeneğini kullanın. İsterseniz **Varsayılan ses** ayarlayıp **Kaydet** düğmesine basın. **Oynatma modu** ve **Çıktı formatı** **Gelişmiş** bölümündedir.
 
 Seçim listeleri seçer seçmez kaydedilir. Hiçbir sağlayıcıda anahtar yokken **Ses**, bu bölümü açan **Ses sağlayıcısı ekle** düğmesini gösterir.
 
 Sağlayıcılar, anahtarlar ve seçimler bağlı CodeNomad sunucusunun yapılandırmasına aittir; seçili projeye veya OpenCode sağlayıcı bağlantısına değil. Aynı sunucuyu kullanan diğer istemciler de bunları kullanır. Her sağlayıcı **Anahtar kaydedildi**, **Ortam değişkenlerinden yapılandırıldı** veya **API anahtarı eksik** gösterir ve anahtarı hiçbir zaman geri gönderilmez: boş alan kayıtlı değeri korur, **Kayıtlı anahtarı temizle** onu kaldırır. Bir anahtar yalnızca kaydedildiği **Temel URL** ile kullanılır; anahtarı yeniden girmeden URL'yi değiştirmek anahtarı siler. **Kaldır** uyumlu bir hizmeti siler.
 
-Arka uç `OPENAI_API_KEY` değerini de kullanabilir; yalnızca `OPENAI_BASE_URL` ile (tanımlı değilse OpenAI adresiyle). Kayıtlı anahtarı temizlemek bu ortam bilgisini kaldırmaz; kaldırmak için arka uç ortamını değiştirip yeniden başlatın. **Ses** bölümünden önce ayarlanmış anahtar ve modeller, hiçbir işlem gerekmeden orada sağlayıcı olarak görünür.
+Arka uç `OPENAI_API_KEY` değerini de kullanabilir; yalnızca `OPENAI_BASE_URL` ile (tanımlı değilse OpenAI adresiyle). Kayıtlı anahtarı temizlemek bu ortam bilgisini kaldırmaz; kaldırmak için arka uç ortamını değiştirip yeniden başlatın. Önceki bir sürümün kaydettiği anahtar ve modeller orada sağlayıcı olarak görünür. İlk değişiklik onları bu biçimde kaydeder; aynı yapılandırmayı kullanan daha eski bir CodeNomad artık onları bulamaz.
 
 | Ayar | Anlamı / varsayılan |
 | --- | --- |
@@ -40,21 +40,21 @@ Bunlar yapılandırılmış hizmete yönelik isteklerdir; her uyumlu uç noktan�
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
 2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin (ses modlarından birini işaretlemek doğrudan ona geçer ve düğmesini **Diğer eylemler** yanında gösterir).
-3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Eller serbest dikte için mikrofona dokunun, durdurmak için yeniden dokunun; ya da basılı tutun, konuşun ve bırakın. Düğme odaktayken Boşluk ve Enter da aynısını yapar. `Mod+Shift+D` ([Dikte et](shortcuts.md#renderer-defaults)) konuşmanın her yerinden aynı şekilde çalışır ve **Dikte modu** seçeneğini açar. İstenirse mikrofon erişimine izin verin. `Escape` iptal eder; konuşmayı değiştirmek, pencereden ayrılmak veya ileti düzenleyicisini kapatmak da iptal eder. Windows’ta **Sistem** seçiliyken düğmeyi basılı tutmak yerine tıklayın veya kısayola bir kez basın. **Hex (yerel)** veya telefonun konuşma tanımasıyla, siz konuşurken yazma alanının üstündeki bir satır son sözcükleri gösterir; metin durdurduğunuzda taslağa girer. Bir ses sağlayıcısıyla durdurmadan önce hiçbir şey görünmez. Yavaş bir bilgisayarda Hex satırı güncellenmeyi bırakır; kaydın tamamı yine de yazıya dökülür.
+3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Eller serbest dikte için mikrofona dokunun, durdurmak için yeniden dokunun; ya da basılı tutun, konuşun ve bırakın. Düğme odaktayken Boşluk ve Enter da aynısını yapar. `Mod+Shift+D` ([Dikte et](shortcuts.md#renderer-defaults)) konuşmanın her yerinden aynı şekilde çalışır ve **Dikte modu** seçeneğini açar. İstenirse mikrofon erişimine izin verin. `Escape` iptal eder; konuşmayı değiştirmek, pencereden ayrılmak veya ileti düzenleyicisini kapatmak da iptal eder. **Windows dikte** seçiliyken düğmeyi basılı tutmak yerine tıklayın veya kısayola bir kez basın. **Hex (yerel)** veya telefonun konuşma tanımasıyla, siz konuşurken yazma alanının üstündeki bir satır son sözcükleri gösterir; metin durdurduğunuzda taslağa girer. Bir ses sağlayıcısıyla durdurmadan önce hiçbir şey görünmez. Yavaş bir bilgisayarda Hex satırı güncellenmeyi bırakır; kaydın tamamı yine de yazıya dökülür.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Hemen göndermek için CodeNomad dinlerken gönderme tuşunuza basın veya **Gönder** seçeneğini kullanın: metin taslağa eklenir ve ileti gönderilir. Metin eklenemezse hiçbir şey gönderilmez. Bunun dışında dikte taslağı göndermez.
 
 Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.
 
 ### Bu cihazda motor seçin {#desktop-dictation}
 
-Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Listede yazıya döken kayıtlı sağlayıcılar, **Hex (yerel)** ve **Sistem** bulunur. **Hex (yerel)** ve **Sistem** bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa **Sistem** seçeneğini kullanır.
+Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Listede yazıya döken kayıtlı sağlayıcılar, **Hex (yerel)** ve cihazın kendi diktesi (Windows’ta **Windows dikte**, Android’de **Sistem**) bulunur. **Hex (yerel)** ve cihazın kendi diktesi bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa cihazın kendi diktesini kullanır.
 
-**Sistem**, cihazın kendi sesle girişidir. Windows’ta ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda sunulur.
+Windows’ta **Windows dikte** ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda **Sistem**, cihazın kendi sesle girişidir.
 
 - **Windows:** yazma alanının mikrofonuna tıklayın. CodeNomad imleci yazma alanına koyar ve Windows sesle yazmayı (Windows + H) açar; bu araç kendi çubuğunu gösterir, metni oraya yazar, durdurmayı ve dili kendisi yönetir. [Çevrimiçi konuşma tanıma](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f) kullanır: sesiniz Microsoft’a gönderilir.
 - **Android:** metni almak için mikrofona dokunarak başlayın ve yeniden dokunarak durdurun ya da basılı tutup bırakın. API anahtarı gerekmez ve ses telefonda kalır. Uygulamanın dilinde, seçilmemişse sistemin dilinde dinler. Telefonda bu dil yoksa dikte başarısız olur ve Android 13 veya üzerinde telefondan dili indirmesi istenir; kurulduktan sonra yeniden deneyin.
 
-- Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya bir ses sağlayıcısı seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde bir ses sağlayıcısı kullanın.
+- Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya bir ses sağlayıcısı seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde bir ses sağlayıcısı kullanın. Önceki bir masaüstü uygulamasının kaydettiği **Sistem** seçimi kullanılamıyor sayılır.
 - Ses bölümünde Hex için eksik bileşenler, her bileşenin indirme boyutu ve toplam boyut gösterilir. **Hex’i etkinleştir** düğmesine bir kez basmak uyumlu dosyaları doğrulayıp yeniden kullanır, eksikleri indirir ve hazır olduğunda Hex’i seçer. İlerlemeyi burada izleyin. **Hex etkinleştirmesini iptal et** ile durdurabilir, seçenek sunulduğunda **Hex etkinleştirmesini sürdür** ile devam edebilirsiniz. Başarısızlık veya iptal durumunda önceki motor seçili kalır. Ayarları açmak, hazır **Hex (yerel)** seçeneğini seçmek veya onunla dikte etmek yeniden indirme başlatmaz.
 - Hex, uygun Windows x64/arm64, macOS 15 veya üzeri Apple Silicon ve gerekli kütüphanelerle birlikte glibc 2.36 veya üzeri Linux x64/arm64 cihazlarında sunulur. Intel Mac’ler ile eski glibc veya musl kullanan Linux sistemleri uyumlu değildir. Motor ve modeller CodeNomad yükleyicisinden ayrıdır; terminal veya API anahtarı gerekmez.
 
@@ -95,7 +95,7 @@ OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın ip
 
 Konuşma motoru kullanılmaz. Sözlerinizi, ileti kutusunda olduğu gibi [dikte motorunuz](#desktop-dictation) alır; **Sistem** diktesinde telefonda Android 13 veya üzeri gerekir. Mesajlar sunucunun [oynatma](#playback) sesiyle, sunucuda yoksa Windows ve Android’de cihazın sesiyle okunur. Sözlerinizi alabilecek bir şey yoksa Ses ayarları açılır.
 
-Windows’ta **Sistem** diktesiyle mikrofon imleci yanıt alanına koyar ve Windows sesle yazmayı açar; sözlerinizi oraya yazar: göndermek için Enter’a basın, sesle yazmayı da kendi çubuğundan kapatın. Yeni mesajlar yine yüksek sesle okunur. Hoparlörün sesi alana yazılabilir, bu yüzden kulaklık tercih edin; alanda gönderilmemiş metin varken yeni bir şey okunmaz.
+**Windows dikte** ile mikrofon imleci yanıt alanına koyar ve Windows sesle yazmayı açar; sözlerinizi oraya yazar: göndermek için Enter’a basın, sesle yazmayı da kendi çubuğundan kapatın. Yeni mesajlar yine yüksek sesle okunur. Hoparlörün sesi alana yazılabilir, bu yüzden kulaklık tercih edin; alanda gönderilmemiş metin varken yeni bir şey okunmaz.
 
 ### Doğrudan içinden arama {#direct-call}
 
@@ -105,7 +105,7 @@ Diğer konuşmalarınıza da ulaşır: durumu, son yanıtı veya son hataları s
 
 ## Veri akışı ve gizlilik {#privacy}
 
-**Hex (yerel)** sesi cihazda tutar ve API’ye geçmez. **Sistem** ile Windows sesle yazma sesinizi Microsoft’un çevrimiçi hizmetine gönderir ve CodeNomad hiçbir şey kaydetmez; Android’de ses telefonda kalır. Bir ses sağlayıcısı kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.
+**Hex (yerel)** sesi cihazda tutar ve API’ye geçmez. **Windows dikte** ile Windows sesle yazma sesinizi Microsoft’un çevrimiçi hizmetine gönderir ve CodeNomad hiçbir şey kaydetmez; Android’de **Sistem** ile ses telefonda kalır. Bir ses sağlayıcısı kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.
 
 **Gemini Live** veya **OpenAI Realtime** kullanıldığında Google ya da OpenAI; mikrofon sesini, proje adını, dalı, çalışma ağacını, oturum başlığını ve durumunu alır. Görünür son ajan yanıtının metni ve yakın tarihli hatalar da sağlayıcıya gönderilebilir. Kullanım bedeli seçilen sağlayıcıdaki hesabınıza yansıyabilir.
 

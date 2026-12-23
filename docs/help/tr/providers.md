@@ -4,7 +4,7 @@ Sağlayıcı kimlik doğrulaması, tarayıcı cihazına veya bir CodeNomad proje
 
 ## Bir modeli veya arama sağlayıcısını bağlayın {#connect}
 
-1. Çalışma alanı açıp **Ayarlar → Provider'lar** yoluna gidin. **Modeller** açık olarak başlar; arama sağlayıcıları için **Web araması** bölümünü genişletin. **Görseller** görsel ayarlarını içerir. **Ses** ise [ses sağlayıcılarını](#sound) içerir.
+1. Çalışma alanı açıp **Ayarlar → Provider'lar** yoluna gidin. **Modeller** açık olarak başlar; arama sağlayıcıları için **Web araması** bölümünü genişletin. **Görseller** görsel ayarlarını içerir. **Ses** ise [ses sağlayıcılarını](#voice) içerir.
 2. O grupta **Provider seç** öğesini, ardından **Bağlan** öğesini seçin. Aşağıda zaten listelenen bir model sağlayıcısının ilk bağlantısı için de kendi satırındaki **Hesap ekle** (+) öğesini kullanın.
 3. Model sağlayıcısı için sunulan yerel **Kimlik doğrulama yöntemi** öğesini tamamlayın: API anahtarı, OAuth veya komut. OAuth için **Yetkilendirme sayfasını aç** öğesini kullanın ve yalnızca istendiğinde bir yetkilendirme kodu gönderin. Arama sağlayıcıları API anahtarıyla bağlanır.
 4. Tamamlandıktan sonra yapılandırılmış sağlayıcı satırını kontrol edin.
@@ -112,9 +112,9 @@ Değişiklikler otomatik olarak kaydedilir. **Varsayılan / devralınan**, devra
 
 Arama kimlik bilgileri, sağlayıcı seçimi Proje kapsamında olsa bile hizmet geneli olarak kalır. Bir anahtarın kaydedilmesi, onu arama varsayılanı olarak seçmez. Yerel yapılandırma ayrıntıları için, bkz. [OpenCode belgeleri](https://opencode.ai/v2/docs/) ve [OpenCode kurulumu](opencode.md).
 
-## Ses sağlayıcıları {#sound}
+## Ses sağlayıcıları {#voice}
 
-**Ayarlar → Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI**, **Gemini** ve eklediğiniz OpenAI konuşma API'siyle uyumlu hizmetler; anahtar durumu, modelleri, düzenleme ve temizleme eylemleriyle listelenir. Bunlar CodeNomad sunucu ayarlarıdır, açık proje olmadan da kullanılabilir ve [Ses](voice.md#configure) aralarından seçim yapar.
+**Ayarlar → Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI**, **Gemini** ve eklediğiniz OpenAI konuşma API'siyle uyumlu hizmetler; anahtar durumu, yapabildikleri ve eylemleriyle listelenir. Ekleme ve düzenleme bir iletişim kutusu açar; anahtarı temizlemek veya hizmeti kaldırmak önce onay ister. Bunlar CodeNomad sunucu ayarlarıdır, açık proje olmadan da kullanılabilir ve [Ses](voice.md#configure) aralarından seçim yapar.
 
 ## Görsel oluşturma ve saklama {#images}
 

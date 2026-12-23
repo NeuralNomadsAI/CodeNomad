@@ -1,4 +1,4 @@
-//! Preferences → Voice, and the Sound group of Preferences → Providers.
+//! Preferences → Voice, and the Voice group of Preferences → Providers.
 mod capabilities;
 mod conversation;
 mod device;

@@ -4,7 +4,7 @@ Provider authentication belongs to the connected OpenCode service, not to the br
 
 ## Connect a model or search provider {#connect}
 
-1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings and **Sound** the [voice providers](#sound).
+1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings and **Voice** the [voice providers](#voice).
 2. In that group, choose **Select provider**, then **Connect**. For a model provider already listed below, use **Add account** (+) in its row, including for its first connection.
 3. For a model provider, complete the native **Authentication method** offered: API key, OAuth or command. For OAuth, use **Open authorization page** and submit an authorization code only when requested. Search providers connect with an API key.
 4. Check the configured-provider row after completion.
@@ -112,9 +112,9 @@ Changes save automatically. **Default / inherited** uses inherited configuration
 
 Search credentials remain service-global even when the provider choice is Project-scoped. Saving a key does not select it as the search default. For native configuration details, see [OpenCode documentation](https://opencode.ai/v2/docs/) and [OpenCode setup](opencode.md).
 
-## Sound providers {#sound}
+## Voice providers {#voice}
 
-In **Settings → Providers**, expand **Sound**. It lists **OpenAI**, **Gemini** and the services compatible with the OpenAI speech API that you add, each with its key state, models, edit and clear actions. They are CodeNomad server settings, available without an open project, and [Voice](voice.md#configure) chooses among them.
+In **Settings → Providers**, expand **Voice**. It lists **OpenAI**, **Gemini** and the services compatible with the OpenAI speech API that you add, each with its key state, what it can do and its actions. Adding and editing open a dialog; clearing a key or removing a service asks first. They are CodeNomad server settings, available without an open project, and [Voice](voice.md#configure) chooses among them.
 
 ## Image generation and storage {#images}
 

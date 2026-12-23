@@ -4,17 +4,17 @@ Usa las funciones de voz en escritorio, en navegadores compatibles o en las apli
 
 ## Configurar Voz {#configure}
 
-Registra un proveedor de sonido en **Configuración → Proveedores → Sonido** y elígelo después en **Configuración → Voz**. En escritorio es la ventana de configuración nativa, también para proyectos remotos guardados. En un navegador, la configuración está dentro de la vista principal y la captura de micrófono requiere un contexto seguro.
+Registra un proveedor de voz en **Configuración → Proveedores → Voz** y elígelo después en **Configuración → Voz**. En escritorio es la ventana de configuración nativa, también para proyectos remotos guardados. En un navegador, la configuración está dentro de la vista principal y la captura de micrófono requiere un contexto seguro.
 
-1. En **Proveedores**, expande **Sonido**. Edita **OpenAI** (transcribe, lee en voz alta, conversa) o **Gemini** (conversa), o elige **Añadir servicio compatible** para otro servicio con una API de voz compatible con OpenAI (**Nombre**, **URL base**, **Clave API**). Define sus modelos y pulsa **Guardar**. El grupo no necesita ningún proyecto abierto.
-2. En **Voz**, en **Dictado**, define **Motor de dictado en este dispositivo**: un proveedor que transcriba, o [Hex o Sistema](#desktop-dictation) donde se ofrezcan.
+1. En **Proveedores**, expande **Voz**. Edita **OpenAI** (transcribe, lee en voz alta, conversa) o **Gemini** (conversa), o elige **Añadir servicio compatible** para otro servicio con una API de voz compatible con OpenAI (**Nombre**, **URL base**, **Clave API**). Define sus modelos y pulsa **Guardar**. El grupo no necesita ningún proyecto abierto.
+2. En **Voz**, en **Dictado**, define **Motor de dictado en este dispositivo**: un proveedor que transcriba, o [Hex, Dictado de Windows o Sistema](#desktop-dictation) donde se ofrezcan.
 3. En **Reproducción**, elige el **Proveedor**, o **Sistema** para las voces del propio dispositivo en Windows y Android. Opcionalmente define **Voz predeterminada** y pulsa **Guardar**. **Avanzado** contiene **Modo de reproducción** y **Formato de salida**.
 
-Los selectores se guardan al elegir. Mientras ningún proveedor tenga clave, **Voz** muestra **Añadir un proveedor de sonido**, que abre el grupo.
+Los selectores se guardan al elegir. Mientras ningún proveedor tenga clave, **Voz** muestra **Añadir un proveedor de voz**, que abre el grupo.
 
 Los proveedores, las claves y las elecciones pertenecen a la configuración del servidor CodeNomad conectado, no al proyecto seleccionado ni a la conexión de proveedor de OpenCode. Los demás clientes que la comparten los usan. Cada proveedor muestra **Clave guardada**, **Configurado desde variables de entorno** o **Falta la clave API**, y su clave nunca se devuelve: un campo vacío conserva el valor guardado y **Borrar clave guardada** la elimina. Una clave solo se usa con la **URL base** con la que se guardó, así que cambiar la URL sin volver a introducirla la borra. **Eliminar** quita un servicio compatible.
 
-El backend también puede usar `OPENAI_API_KEY`, solo con `OPENAI_BASE_URL` (la dirección de OpenAI si no está definida). Borrar una clave guardada no elimina esa credencial de entorno; cambia el entorno del backend y reinícialo para quitarla. Las claves y los modelos definidos antes del grupo **Sonido** aparecen allí como proveedores, sin hacer nada.
+El backend también puede usar `OPENAI_API_KEY`, solo con `OPENAI_BASE_URL` (la dirección de OpenAI si no está definida). Borrar una clave guardada no elimina esa credencial de entorno; cambia el entorno del backend y reinícialo para quitarla. Las claves y los modelos guardados por una versión anterior aparecen allí como proveedores. El primer cambio los guarda en esta forma, y un CodeNomad más antiguo que use la misma configuración deja de encontrarlos.
 
 | Ajuste | Significado / valor predeterminado |
 | --- | --- |
@@ -40,21 +40,21 @@ Son solicitudes al servicio configurado, no una garantía de que todos los endpo
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
 2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
-3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Tócalo para empezar a dictar con las manos libres y vuelve a tocarlo para parar, o mantenlo pulsado, habla y suelta; con el foco en él, la barra espaciadora e Intro hacen lo mismo. `Mod+Shift+D` ([Dictar](shortcuts.md#renderer-defaults)) funciona igual desde cualquier punto de la conversación y activa el **Modo de dictado**. Concede acceso al micrófono si se solicita. `Escape` cancela; también cambiar de conversación, salir de la ventana o cerrar el cuadro de mensaje. Con **Sistema** en Windows, haz clic en el botón o pulsa el atajo una vez en lugar de mantenerlo pulsado. Con **Hex (local)** o el reconocimiento de voz de un teléfono, una línea sobre el cuadro de mensaje muestra las últimas palabras mientras hablas; el texto entra en el borrador al parar. Con un proveedor de sonido no aparece nada antes de parar. En un ordenador lento, la línea de Hex deja de actualizarse; la grabación se transcribe entera igualmente.
+3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Tócalo para empezar a dictar con las manos libres y vuelve a tocarlo para parar, o mantenlo pulsado, habla y suelta; con el foco en él, la barra espaciadora e Intro hacen lo mismo. `Mod+Shift+D` ([Dictar](shortcuts.md#renderer-defaults)) funciona igual desde cualquier punto de la conversación y activa el **Modo de dictado**. Concede acceso al micrófono si se solicita. `Escape` cancela; también cambiar de conversación, salir de la ventana o cerrar el cuadro de mensaje. Con **Dictado de Windows**, haz clic en el botón o pulsa el atajo una vez en lugar de mantenerlo pulsado. Con **Hex (local)** o el reconocimiento de voz de un teléfono, una línea sobre el cuadro de mensaje muestra las últimas palabras mientras hablas; el texto entra en el borrador al parar. Con un proveedor de voz no aparece nada antes de parar. En un ordenador lento, la línea de Hex deja de actualizarse; la grabación se transcribe entera igualmente.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. Para enviar de inmediato, pulsa tu tecla de envío o elige **Enviar** mientras CodeNomad escucha: el texto se añade al borrador y el mensaje se envía. Si no se puede insertar, no se envía nada. En los demás casos, el dictado nunca envía el mensaje.
 
 Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
 ### Elegir un motor en este dispositivo {#desktop-dictation}
 
-En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado en este dispositivo**. Muestra los proveedores registrados que transcriben, **Hex (local)** y **Sistema**. **Hex (local)** y **Sistema** se aplican a todos los proyectos de este dispositivo; el proveedor elegido se guarda además en el servidor, para sus otros clientes. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o **Sistema** si no lo hay.
+En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado en este dispositivo**. Muestra los proveedores registrados que transcriben, **Hex (local)** y el dictado del dispositivo: **Dictado de Windows** en Windows, **Sistema** en Android. Este y **Hex (local)** se aplican a todos los proyectos de este dispositivo; el proveedor elegido se guarda además en el servidor, para sus otros clientes. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o el dictado del dispositivo si no lo hay.
 
-**Sistema** es la entrada de voz del propio dispositivo, disponible en Windows y en teléfonos con Android 12 o posterior y reconocimiento de voz en el dispositivo.
+**Dictado de Windows**, en Windows, y **Sistema**, en teléfonos con Android 12 o posterior y reconocimiento de voz en el dispositivo, son la entrada de voz del propio dispositivo.
 
 - **Windows:** haz clic en el micrófono del cuadro de mensaje. CodeNomad coloca el cursor en el cuadro y abre la escritura por voz de Windows (Windows + H), que muestra su propia barra, escribe allí el texto y gestiona la parada y el idioma. Usa el [reconocimiento de voz en línea](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): tu voz se envía a Microsoft.
 - **Android:** toca el micrófono para empezar y otra vez para parar, o mantenlo pulsado y suelta, para obtener el texto. No hace falta clave de API y el audio se queda en el teléfono. Escucha en el idioma de la aplicación o, en su defecto, en el del sistema. Si el teléfono no tiene ese idioma, el dictado falla y, en Android 13 o posterior, se pide al teléfono que lo descargue; vuelve a intentarlo cuando esté instalado.
 
-- Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o un proveedor de sonido. En los Mac Intel o con una versión anterior a macOS 15, usa un proveedor de sonido.
+- Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o un proveedor de voz. En los Mac Intel o con una versión anterior a macOS 15, usa un proveedor de voz. Una elección **Sistema** guardada por una aplicación de escritorio anterior cuenta como no disponible.
 - Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.
 - Hex se ofrece en equipos compatibles: Windows x64/arm64, Apple Silicon con macOS 15 o posterior y Linux x64/arm64 con glibc 2.36 o posterior y las bibliotecas que requiere Hex. Los Mac Intel y los sistemas Linux con una glibc anterior o con musl no son compatibles. El motor y los modelos se obtienen aparte del instalador de CodeNomad; no hace falta usar la terminal ni una clave de API.
 
@@ -62,13 +62,13 @@ Ubuntu 24.04 cumple el requisito de glibc, mientras que Ubuntu 22.04 no. Hex det
 
 Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene listo durante tres minutos tras el último dictado.
 
-En una pestaña de proyecto de escritorio, usa el micrófono del editor para proyectos locales o remotos. **Hex (local)** transcribe sin conexión en este dispositivo, incluidos proyectos WSL. Un proveedor de sonido recibe la grabación a través del backend del proyecto seleccionado. Revisa el texto en el editor.
+En una pestaña de proyecto de escritorio, usa el micrófono del editor para proyectos locales o remotos. **Hex (local)** transcribe sin conexión en este dispositivo, incluidos proyectos WSL. Un proveedor de voz recibe la grabación a través del backend del proyecto seleccionado. Revisa el texto en el editor.
 
 ## Leer mensajes en voz alta {#playback}
 
 1. Usa **Reproducir mensaje** en un mensaje, o la misma acción en una llamada a herramienta, cuando TTS esté disponible. Sin síntesis de voz en el servidor, Windows y Android leen con la voz del dispositivo.
 2. Usa **Detener reproducción** en el mismo control para terminarla; iniciar otra lectura detiene la actual.
-3. Cambia la voz, el modo o el formato en **Voz**, o el modelo en **Proveedores → Sonido**.
+3. Cambia la voz, el modo o el formato en **Voz**, o el modelo en **Proveedores → Voz**.
 
 La reproducción usa la proyección de texto de CodeNomad, no una captura narrada: los bytes binarios/de imágenes y los comprobantes de permisos no son contenido de voz. No ejecuta un mensaje ni cambia el modelo OpenCode seleccionado.
 
@@ -95,7 +95,7 @@ Abre un hilo en **Directo**, toca el micrófono del campo de respuesta y habla. 
 
 No interviene ningún motor de conversación. Tu [motor de dictado](#desktop-dictation) recoge tus palabras, como en el cuadro de mensaje; con el dictado **Sistema**, un teléfono necesita Android 13 o posterior. Los mensajes se leen con la voz de [reproducción](#playback) del servidor o, si el servidor no tiene ninguna, con la voz del dispositivo en Windows y Android. Si nada puede recoger tus palabras, se abren los ajustes de Voz.
 
-Con el dictado **Sistema** en Windows, el micrófono coloca el cursor en el campo de respuesta y abre la escritura por voz de Windows, que escribe ahí tus palabras: pulsa Intro para enviarlas y cierra la escritura por voz desde su propia barra. Los mensajes nuevos se siguen leyendo en voz alta. El sonido de un altavoz puede acabar escrito en el campo, así que usa mejor auriculares; no se lee nada nuevo mientras el campo tenga texto sin enviar.
+Con **Dictado de Windows**, el micrófono coloca el cursor en el campo de respuesta y abre la escritura por voz de Windows, que escribe ahí tus palabras: pulsa Intro para enviarlas y cierra la escritura por voz desde su propia barra. Los mensajes nuevos se siguen leyendo en voz alta. El sonido de un altavoz puede acabar escrito en el campo, así que usa mejor auriculares; no se lee nada nuevo mientras el campo tenga texto sin enviar.
 
 ### Llamar desde Directo {#direct-call}
 
@@ -105,7 +105,7 @@ También llega a tus otras conversaciones: pide el estado, la última respuesta 
 
 ## Flujo de datos y privacidad {#privacy}
 
-**Hex (local)** conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Sistema**, la escritura por voz de Windows envía tu voz al servicio en línea de Microsoft y CodeNomad no graba nada; en Android, el audio se queda en el teléfono. Con un proveedor de sonido, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
+**Hex (local)** conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Dictado de Windows**, la escritura por voz de Windows envía tu voz al servicio en línea de Microsoft y CodeNomad no graba nada; con **Sistema** en Android, el audio se queda en el teléfono. Con un proveedor de voz, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
 
 Con **Gemini Live** u **OpenAI Realtime**, Google u OpenAI recibe el audio del micrófono, el nombre del proyecto, la rama, el árbol de trabajo, el título y el estado de la sesión. El proveedor también puede recibir el texto de la última respuesta visible del agente y los errores recientes. El uso puede facturarse a tu cuenta con el proveedor elegido.
 

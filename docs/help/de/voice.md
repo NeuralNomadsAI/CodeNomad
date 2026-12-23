@@ -4,17 +4,17 @@ Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in den m
 
 ## Sprache einrichten {#configure}
 
-Registrieren Sie unter **Einstellungen → Anbieter → Ton** einen Tonanbieter und wählen Sie ihn dann unter **Einstellungen → Sprache** aus. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext.
+Registrieren Sie unter **Einstellungen → Anbieter → Sprache** einen Sprachanbieter und wählen Sie ihn dann unter **Einstellungen → Sprache** aus. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext.
 
-1. Klappen Sie unter **Anbieter** die Gruppe **Ton** auf. Bearbeiten Sie **OpenAI** (transkribiert, liest vor, führt Gespräche) oder **Gemini** (führt Gespräche), oder wählen Sie **Kompatiblen Dienst hinzufügen** für einen anderen Dienst mit OpenAI-kompatibler Sprach-API (**Name**, **Basis-URL**, **API-Schlüssel**). Stellen Sie die Modelle ein und wählen Sie **Speichern**. Die Gruppe benötigt kein geöffnetes Projekt.
-2. Stellen Sie unter **Sprache** bei **Diktat** die **Diktier-Engine auf diesem Gerät** ein: einen Anbieter, der transkribiert, oder [Hex oder System](#desktop-dictation), sofern angeboten.
+1. Klappen Sie unter **Anbieter** die Gruppe **Sprache** auf. Bearbeiten Sie **OpenAI** (transkribiert, liest vor, führt Gespräche) oder **Gemini** (führt Gespräche), oder wählen Sie **Kompatiblen Dienst hinzufügen** für einen anderen Dienst mit OpenAI-kompatibler Sprach-API (**Name**, **Basis-URL**, **API-Schlüssel**). Stellen Sie die Modelle ein und wählen Sie **Speichern**. Die Gruppe benötigt kein geöffnetes Projekt.
+2. Stellen Sie unter **Sprache** bei **Diktat** die **Diktier-Engine auf diesem Gerät** ein: einen Anbieter, der transkribiert, oder [Hex, Windows-Diktat oder System](#desktop-dictation), sofern angeboten.
 3. Wählen Sie bei **Wiedergabe** den **Anbieter** oder **System** für die Stimmen des Geräts unter Windows und Android. Legen Sie bei Bedarf die **Standardstimme** fest und wählen Sie **Speichern**. **Erweitert** enthält **Wiedergabemodus** und **Ausgabeformat**.
 
-Auswahllisten speichern sofort. Solange kein Anbieter einen Schlüssel hat, zeigt **Sprache** die Schaltfläche **Tonanbieter hinzufügen**, die die Gruppe öffnet.
+Auswahllisten speichern sofort. Solange kein Anbieter einen Schlüssel hat, zeigt **Sprache** die Schaltfläche **Sprachanbieter hinzufügen**, die die Gruppe öffnet.
 
 Anbieter, Schlüssel und Auswahl gehören zur Konfiguration des verbundenen CodeNomad-Servers, nicht zum ausgewählten Projekt oder zur OpenCode-Anbieterverbindung. Andere Clients desselben Servers verwenden sie ebenfalls. Jeder Anbieter zeigt **Schlüssel gespeichert**, **Konfiguriert über Umgebungsvariablen** oder **API-Schlüssel fehlt**, und sein Schlüssel wird nie zurückgesendet: Ein leeres Feld behält den gespeicherten Wert, **Gespeicherten Schlüssel löschen** entfernt ihn. Ein Schlüssel wird nur mit der **Basis-URL** verwendet, mit der er gespeichert wurde; wird die URL ohne erneute Schlüsseleingabe geändert, wird er gelöscht. **Entfernen** löscht einen kompatiblen Dienst.
 
-Das Backend kann außerdem `OPENAI_API_KEY` verwenden, nur mit `OPENAI_BASE_URL` (ohne diese die Adresse von OpenAI). Das Löschen eines gespeicherten Schlüssels entfernt diese Umgebungszugangsdaten nicht; ändern Sie dazu die Backend-Umgebung und starten Sie das Backend neu. Schlüssel und Modelle, die vor der Gruppe **Ton** eingerichtet wurden, erscheinen dort ohne Zutun als Anbieter.
+Das Backend kann außerdem `OPENAI_API_KEY` verwenden, nur mit `OPENAI_BASE_URL` (ohne diese die Adresse von OpenAI). Das Löschen eines gespeicherten Schlüssels entfernt diese Umgebungszugangsdaten nicht; ändern Sie dazu die Backend-Umgebung und starten Sie das Backend neu. Von einer früheren Version gespeicherte Schlüssel und Modelle erscheinen dort als Anbieter. Die erste Änderung speichert sie in dieser Form; ein älteres CodeNomad mit derselben Konfiguration findet sie dann nicht mehr.
 
 | Einstellung | Bedeutung / Standard |
 | --- | --- |
@@ -40,21 +40,21 @@ Dies sind Anfragen an den konfigurierten Dienst, keine Garantie, dass jeder komp
 
 1. Lassen Sie **Prompt-Spracheingabe** unter **Sprache** aktiviert (standardmäßig eingeschaltet).
 2. Aktivieren Sie **Diktiermodus** unter **Weitere Aktionen** (das Aktivieren eines Sprachmodus wechselt direkt dorthin und zeigt seine Schaltfläche neben **Weitere Aktionen**).
-3. Verwenden Sie für lokale und gespeicherte Remote-Projekte dasselbe Mikrofon im Eingabefeld neben **Weitere Aktionen**. Tippen Sie darauf, um freihändig zu diktieren, und tippen Sie erneut, um zu beenden, oder halten Sie es gedrückt, sprechen Sie und lassen Sie los; mit Fokus tun Leertaste und Eingabetaste dasselbe. `Mod+Shift+D` ([Diktieren](shortcuts.md#renderer-defaults)) funktioniert ebenso von überall in der Unterhaltung und schaltet den **Diktiermodus** ein. Erlauben Sie bei Aufforderung den Mikrofonzugriff. `Escape` bricht ab, ebenso das Wechseln der Unterhaltung, das Verlassen des Fensters oder das Schließen des Eingabefelds. Mit **System** unter Windows klicken Sie auf die Schaltfläche oder drücken das Kürzel einmal, statt sie gedrückt zu halten. Mit **Hex (lokal)** oder der Spracherkennung eines Telefons zeigt eine Zeile über dem Eingabefeld beim Sprechen die neuesten Wörter; der Text kommt nach dem Beenden in den Entwurf. Mit einem Tonanbieter erscheint vor dem Beenden nichts. Auf einem langsamen Computer aktualisiert sich die Zeile mit Hex nicht mehr; die ganze Aufnahme wird trotzdem transkribiert.
+3. Verwenden Sie für lokale und gespeicherte Remote-Projekte dasselbe Mikrofon im Eingabefeld neben **Weitere Aktionen**. Tippen Sie darauf, um freihändig zu diktieren, und tippen Sie erneut, um zu beenden, oder halten Sie es gedrückt, sprechen Sie und lassen Sie los; mit Fokus tun Leertaste und Eingabetaste dasselbe. `Mod+Shift+D` ([Diktieren](shortcuts.md#renderer-defaults)) funktioniert ebenso von überall in der Unterhaltung und schaltet den **Diktiermodus** ein. Erlauben Sie bei Aufforderung den Mikrofonzugriff. `Escape` bricht ab, ebenso das Wechseln der Unterhaltung, das Verlassen des Fensters oder das Schließen des Eingabefelds. Mit **Windows-Diktat** klicken Sie auf die Schaltfläche oder drücken das Kürzel einmal, statt sie gedrückt zu halten. Mit **Hex (lokal)** oder der Spracherkennung eines Telefons zeigt eine Zeile über dem Eingabefeld beim Sprechen die neuesten Wörter; der Text kommt nach dem Beenden in den Entwurf. Mit einem Sprachanbieter erscheint vor dem Beenden nichts. Auf einem langsamen Computer aktualisiert sich die Zeile mit Hex nicht mehr; die ganze Aufnahme wird trotzdem transkribiert.
 4. Prüfen Sie den Text. Er ersetzt die ursprüngliche Auswahl nur, wenn Entwurf und Auswahl unverändert sind. Andernfalls wählen Sie vor dem nächsten Diktat **Transkription einfügen** im normalen Modus oder **Transkription verwerfen**. Um sofort zu senden, drücken Sie Ihre Sendetaste oder wählen Sie **Senden**, während CodeNomad zuhört: Der Text kommt in den Entwurf und die Nachricht wird gesendet. Kann er nicht eingefügt werden, wird nichts gesendet. Sonst wird beim Diktieren nichts gesendet.
 
 Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am Größenlimit der Anfrage (etwa 49 Sekunden bei der Desktop-WAV-Aufnahme oder bis zu 120 Sekunden im Rahmen des Browser-Größenlimits) und werden automatisch transkribiert.
 
 ### Engine auf diesem Gerät auswählen {#desktop-dictation}
 
-Wählen Sie in der Desktop- oder Android-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Sie listet die registrierten Anbieter, die transkribieren, **Hex (lokal)** und **System**. **Hex (lokal)** und **System** gelten für alle Projekte auf diesem Gerät; der gewählte Anbieter wird zusätzlich auf dem Server für dessen andere Clients gespeichert. Solange Sie nichts gewählt haben, nutzt das Diktat den Transkriptionsdienst des Servers oder, wenn es keinen gibt, **System**.
+Wählen Sie in der Desktop- oder Android-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Sie listet die registrierten Anbieter, die transkribieren, **Hex (lokal)** und das Diktat des Geräts: **Windows-Diktat** unter Windows, **System** unter Android. Dieses und **Hex (lokal)** gelten für alle Projekte auf diesem Gerät; der gewählte Anbieter wird zusätzlich auf dem Server für dessen andere Clients gespeichert. Solange Sie nichts gewählt haben, nutzt das Diktat den Transkriptionsdienst des Servers oder, wenn es keinen gibt, das Diktat des Geräts.
 
-**System** ist die Spracheingabe des Geräts. Sie wird unter Windows und auf Telefonen ab Android 12 mit Spracherkennung auf dem Gerät angeboten.
+**Windows-Diktat** unter Windows und **System** auf Telefonen ab Android 12 mit Spracherkennung auf dem Gerät sind die Spracheingabe des Geräts.
 
 - **Windows:** Klicken Sie auf das Mikrofon im Eingabefeld. CodeNomad setzt den Cursor in das Eingabefeld und öffnet die Windows-Spracheingabe (Windows + H), die ihre eigene Leiste zeigt, den Text dort eingibt und Stopp und Sprache selbst verwaltet. Sie verwendet die [Online-Spracherkennung](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): Ihre Stimme wird an Microsoft gesendet.
 - **Android:** Tippen Sie zum Starten auf das Mikrofon und erneut zum Beenden, oder halten Sie es gedrückt und lassen Sie los, um den Text zu erhalten. Es ist kein API-Schlüssel nötig und der Ton bleibt auf dem Telefon. Erkannt wird in der Sprache der App, sonst in der des Systems. Fehlt diese Sprache auf dem Telefon, schlägt das Diktat fehl und ab Android 13 wird das Telefon zum Herunterladen aufgefordert; versuchen Sie es nach der Installation erneut.
 
-- Ist die gespeicherte Engine nicht verfügbar, wählen Sie hier **Hex (lokal)**, sofern angeboten, oder einen Tonanbieter. Auf Intel-Macs und Macs mit macOS vor Version 15 verwenden Sie einen Tonanbieter.
+- Ist die gespeicherte Engine nicht verfügbar, wählen Sie hier **Hex (lokal)**, sofern angeboten, oder einen Sprachanbieter. Auf Intel-Macs und Macs mit macOS vor Version 15 verwenden Sie einen Sprachanbieter. Eine von einer früheren Desktop-App gespeicherte Auswahl **System** gilt als nicht verfügbar.
 - Unter Sprache sehen Sie vorab, was Hex noch benötigt und wie groß der Download je Komponente und insgesamt ist. Ein Klick auf **Hex aktivieren** prüft kompatible Dateien, verwendet sie wieder, lädt Fehlendes und wählt das fertige Hex aus. Verfolgen Sie den Fortschritt dort; nutzen Sie **Hex-Aktivierung abbrechen** oder, wenn angeboten, **Hex-Aktivierung fortsetzen**. Bei Fehler oder Abbruch bleibt die bisherige Engine ausgewählt. Das Öffnen der Einstellungen, die Auswahl von bereits einsatzbereitem **Hex (lokal)** und das Diktieren lösen keinen Download aus.
 - Hex wird für kompatible Geräte angeboten: Windows x64/arm64, Apple Silicon ab macOS 15 und Linux x64/arm64 mit glibc ab 2.36 und den von Hex benötigten Bibliotheken. Intel-Macs und Linux mit älterer glibc oder musl sind inkompatibel. Engine und Modelle sind nicht Teil des CodeNomad-Installers; ein Terminal oder API-Schlüssel ist nicht nötig.
 
@@ -62,13 +62,13 @@ Ubuntu 24.04 erfüllt die glibc-Anforderung, Ubuntu 22.04 hingegen nicht. Hex er
 
 Hex lädt sein Modell beim Start der Aufnahme im Hintergrund und hält es nach dem letzten Diktat drei Minuten bereit.
 
-Verwenden Sie im Desktop-Projekt-Tab das Mikrofon im Eingabefeld für lokale oder entfernte Projekte. **Hex (lokal)** transkribiert offline auf diesem Gerät, auch für WSL-Projekte. Ein Tonanbieter erhält die Aufnahme über den Server des gewählten Projekts. Prüfen Sie den Text im Eingabefeld.
+Verwenden Sie im Desktop-Projekt-Tab das Mikrofon im Eingabefeld für lokale oder entfernte Projekte. **Hex (lokal)** transkribiert offline auf diesem Gerät, auch für WSL-Projekte. Ein Sprachanbieter erhält die Aufnahme über den Server des gewählten Projekts. Prüfen Sie den Text im Eingabefeld.
 
 ## Nachrichten vorlesen {#playback}
 
 1. Verwenden Sie **Nachricht vorlesen** an einer Nachricht oder dieselbe Aktion an einem Werkzeugaufruf, wenn TTS verfügbar ist. Ohne Sprachsynthese auf dem Server lesen Windows und Android mit der Stimme des Geräts.
 2. Verwenden Sie **Wiedergabe stoppen** an derselben Steuerung, um sie zu beenden; eine andere Wiedergabe zu starten stoppt die laufende.
-3. Ändern Sie Stimme, Modus oder Format unter **Sprache** oder das Modell unter **Anbieter → Ton**.
+3. Ändern Sie Stimme, Modus oder Format unter **Sprache** oder das Modell unter **Anbieter → Sprache**.
 
 Wiedergabe verwendet CodeNomads Textprojektion, keinen vorgelesenen Screenshot: Binär-/Bildbytes und Berechtigungsbelege sind kein Sprachinhalt. Sie führt keinen Prompt aus und ändert nicht das ausgewählte OpenCode-Modell.
 
@@ -95,7 +95,7 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 Es ist keine Konversations-Engine beteiligt. Ihre [Diktier-Engine](#desktop-dictation) nimmt Ihre Worte auf, wie im Eingabefeld; bei der Diktier-Engine **System** braucht ein Telefon Android 13 oder neuer. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Kann nichts Ihre Worte aufnehmen, öffnen sich die Spracheinstellungen.
 
-Mit der Diktier-Engine **System** unter Windows setzt das Mikrofon den Cursor ins Antwortfeld und öffnet die Windows-Spracheingabe, die Ihre Worte dort einträgt: Senden Sie sie mit der Eingabetaste und schließen Sie die Spracheingabe über ihre eigene Leiste. Neue Nachrichten werden weiterhin vorgelesen. Der Ton eines Lautsprechers kann im Feld landen, verwenden Sie daher besser Kopfhörer; solange das Feld nicht gesendeten Text enthält, wird nichts Neues vorgelesen.
+Mit **Windows-Diktat** setzt das Mikrofon den Cursor ins Antwortfeld und öffnet die Windows-Spracheingabe, die Ihre Worte dort einträgt: Senden Sie sie mit der Eingabetaste und schließen Sie die Spracheingabe über ihre eigene Leiste. Neue Nachrichten werden weiterhin vorgelesen. Der Ton eines Lautsprechers kann im Feld landen, verwenden Sie daher besser Kopfhörer; solange das Feld nicht gesendeten Text enthält, wird nichts Neues vorgelesen.
 
 ### Anruf aus Direkt {#direct-call}
 
@@ -105,7 +105,7 @@ Er erreicht auch Ihre anderen Unterhaltungen: Fragen Sie nach Status, letzter An
 
 ## Datenfluss und Datenschutz {#privacy}
 
-Mit **Hex (local)** bleibt Audio auf dem Gerät, ohne Wechsel zur API. Mit **System** sendet die Windows-Spracheingabe Ihre Stimme an den Online-Dienst von Microsoft und CodeNomad zeichnet nichts auf; unter Android bleibt der Ton auf dem Telefon. Mit einem Tonanbieter geht es über das CodeNomad-Backend zum konfigurierten STT-Endpunkt. Zur Synthese ausgewählter Text geht durch dieses Backend zum TTS-Endpunkt; zurückgegebenes Audio spielt auf dem Client. API-Schlüssel bleiben serverseitig und werden nicht als gespeicherte Werte an das Einstellungsformular zurückgegeben.
+Mit **Hex (local)** bleibt Audio auf dem Gerät, ohne Wechsel zur API. Mit **Windows-Diktat** sendet die Windows-Spracheingabe Ihre Stimme an den Online-Dienst von Microsoft und CodeNomad zeichnet nichts auf; mit **System** unter Android bleibt der Ton auf dem Telefon. Mit einem Sprachanbieter geht es über das CodeNomad-Backend zum konfigurierten STT-Endpunkt. Zur Synthese ausgewählter Text geht durch dieses Backend zum TTS-Endpunkt; zurückgegebenes Audio spielt auf dem Client. API-Schlüssel bleiben serverseitig und werden nicht als gespeicherte Werte an das Einstellungsformular zurückgegeben.
 
 Bei **Gemini Live** oder **OpenAI Realtime** erhält Google bzw. OpenAI Mikrofon-Audio, Projektname, Branch, Worktree, Sitzungstitel und Sitzungsstatus. Der Anbieter kann auch den Text der letzten sichtbaren Agentenantwort und aktuelle Fehler erhalten. Die Nutzung kann über Ihr Konto beim ausgewählten Anbieter abgerechnet werden.
 

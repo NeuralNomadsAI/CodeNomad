@@ -4,17 +4,17 @@ Use voice features in a desktop client, a supported browser or the mobile apps.
 
 ## Set up Voice {#configure}
 
-Register a sound provider in **Settings → Providers → Sound**, then choose it in **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context.
+Register a voice provider in **Settings → Providers → Voice**, then choose it in **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context.
 
-1. In **Providers**, expand **Sound**. Edit **OpenAI** (transcribes, reads aloud, converses) or **Gemini** (converses), or choose **Add compatible service** for another service with an OpenAI-compatible speech API (**Name**, **Base URL**, **API key**). Set its models and **Save**. The group needs no open project.
-2. In **Voice**, under **Dictation**, set **Dictation engine on this device**: a provider that transcribes, or [Hex or System](#desktop-dictation) where offered.
+1. In **Providers**, expand **Voice**. Edit **OpenAI** (transcribes, reads aloud, converses) or **Gemini** (converses), or choose **Add compatible service** for another service with an OpenAI-compatible speech API (**Name**, **Base URL**, **API key**). Set its models and **Save**. The group needs no open project.
+2. In **Voice**, under **Dictation**, set **Dictation engine on this device**: a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
 3. Under **Playback**, choose the **Provider**, or **System** for the device's own voices on Windows and Android. Optionally set **Default voice** and **Save**. **Advanced** holds **Playback mode** and **Output format**.
 
-Selectors save as soon as you choose. While no provider has a key, **Voice** shows **Add a sound provider**, which opens the group.
+Selectors save as soon as you choose. While no provider has a key, **Voice** shows **Add a voice provider**, which opens the group.
 
 Providers, keys and choices belong to the connected CodeNomad server configuration, not the selected project or OpenCode provider connection. Other clients sharing it use them. Each provider shows **Key saved**, **Configured from environment variables** or **API key missing**, and its key is never sent back: a blank key field keeps the saved value, and **Clear saved key** removes it. A key is used only with the **Base URL** it was saved with, so changing the URL without entering the key again clears it. **Remove** deletes a compatible service.
 
-The backend can also use `OPENAI_API_KEY`, only with `OPENAI_BASE_URL` (OpenAI's address when unset). Clearing a saved key does not remove that environment credential; change the environment at the backend and restart it to remove it. Keys and models set before the **Sound** group appear there as providers, without any action.
+The backend can also use `OPENAI_API_KEY`, only with `OPENAI_BASE_URL` (OpenAI's address when unset). Clearing a saved key does not remove that environment credential; change the environment at the backend and restart it to remove it. Keys and models saved by an earlier version appear there as providers. The first change saves them in this form, and an older CodeNomad using the same configuration no longer finds them.
 
 | Setting | Meaning / default |
 | --- | --- |
@@ -40,21 +40,21 @@ These are requests to the configured service, not a guarantee that every compati
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
 2. In **More actions**, check **Dictation mode** (checking either voice mode switches directly to it and shows its button next to **More actions**).
-3. Use the same composer microphone next to **More actions** for local and saved remote projects. Tap it to start hands-free dictation and tap it again to stop, or hold it, speak, then release; Space and Enter do the same while it has focus. `Mod+Shift+D` ([Dictate](shortcuts.md#renderer-defaults)) works the same way from anywhere in the conversation and turns **Dictation mode** on. Allow microphone access when prompted. `Escape` cancels; so does switching conversations, leaving the window or closing the composer. With **System** on Windows, click the button or press the shortcut once instead of holding it. With **Hex (local)** or a phone's speech recognition, a line above the message box shows the latest words while you speak; the text enters the draft after you stop. A sound provider shows nothing before you stop. On a slow computer, the Hex line stops updating; the whole recording is still transcribed.
+3. Use the same composer microphone next to **More actions** for local and saved remote projects. Tap it to start hands-free dictation and tap it again to stop, or hold it, speak, then release; Space and Enter do the same while it has focus. `Mod+Shift+D` ([Dictate](shortcuts.md#renderer-defaults)) works the same way from anywhere in the conversation and turns **Dictation mode** on. Allow microphone access when prompted. `Escape` cancels; so does switching conversations, leaving the window or closing the composer. With **Windows dictation**, click the button or press the shortcut once instead of holding it. With **Hex (local)** or a phone's speech recognition, a line above the message box shows the latest words while you speak; the text enters the draft after you stop. A voice provider shows nothing before you stop. On a slow computer, the Hex line stops updating; the whole recording is still transcribed.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. To send at once, press your send key or select **Send** while CodeNomad is listening: the words join the draft and the message is sent. If they cannot be inserted, nothing is sent. Otherwise dictation never sends the prompt.
 
 Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.
 
 ### Choose an engine on this device {#desktop-dictation}
 
-In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine on this device**. It lists the registered providers that transcribe, **Hex (local)** and **System**. **Hex (local)** and **System** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or **System** when there is none.
+In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine on this device**. It lists the registered providers that transcribe, **Hex (local)** and the device’s own dictation: **Windows dictation** on Windows, **System** on Android. These and **Hex (local)** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or the device’s own dictation when there is none.
 
-**System** is the device's own speech input, offered on Windows and on phones with Android 12 or newer and on-device speech recognition.
+**Windows dictation**, on Windows, and **System**, on phones with Android 12 or newer and on-device speech recognition, are the device’s own speech input.
 
 - **Windows:** click the composer microphone. CodeNomad puts the cursor in the composer and opens Windows voice typing (Windows + H), which shows its own bar, types the words there and handles stopping and language. It uses [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): your voice is sent to Microsoft.
 - **Android:** tap the microphone to start and again to stop, or hold it and release, to get the text. No API key is needed and the audio stays on the phone. It listens in the app's language, or the system's. If the phone lacks that language, dictation fails and, on Android 13 or newer, asks the phone to download it; try again once installed.
 
-- If your saved engine is unavailable, choose **Hex (local)** if offered, or a sound provider. On Intel Macs and Macs running versions before macOS 15, use a sound provider.
+- If your saved engine is unavailable, choose **Hex (local)** if offered, or a voice provider. On Intel Macs and Macs running versions before macOS 15, use a voice provider. A **System** choice saved by an earlier desktop app counts as unavailable.
 - **Dictation** shows the remaining download size, per component and in total, before you choose **Activate Hex**. Activation verifies and reuses compatible files, downloads what is missing, and selects Hex when ready. Use **Cancel Hex activation** to stop or **Resume Hex activation** when offered. Failure or cancellation keeps your previous engine. Selecting ready **Hex (local)** starts no download.
 - Hex is offered on eligible Windows x64/arm64, Apple silicon with macOS 15+, and Linux x64/arm64 with glibc 2.36+ and the libraries required by Hex. Intel Macs and Linux systems with older glibc or musl are ineligible. The engine and models are separate from the CodeNomad installer; no terminal or API key is needed.
 
@@ -62,13 +62,13 @@ Ubuntu 24.04 meets the glibc requirement; Ubuntu 22.04 does not. Hex detects the
 
 Hex loads its model in the background when you start recording and keeps it ready for three minutes after the last dictation.
 
-In a desktop project tab, use the composer's microphone for local or remote projects. **Hex (local)** transcribes offline on this device, including for a WSL project. A sound provider receives the recording through the selected project's backend. The transcript returns to the composer for review.
+In a desktop project tab, use the composer's microphone for local or remote projects. **Hex (local)** transcribes offline on this device, including for a WSL project. A voice provider receives the recording through the selected project's backend. The transcript returns to the composer for review.
 
 ## Read messages aloud {#playback}
 
 1. Use **Speak message** on a message, or the same action on a tool call, when TTS is available. Without speech synthesis on the server, Windows and Android read with the device's voice.
 2. Use **Stop playback** on the same control to end it; starting another reading stops the current one.
-3. Change the voice, mode or format in **Voice**, or the model in **Providers → Sound**, for subsequent requests.
+3. Change the voice, mode or format in **Voice**, or the model in **Providers → Voice**, for subsequent requests.
 
 Playback uses CodeNomad's text projection, not a narrated screenshot: binary/image bytes and permission receipts are not speech content. It does not run a prompt or change the selected OpenCode model.
 
@@ -95,7 +95,7 @@ Open a thread in **Direct**, tap the microphone in the reply field and speak. Af
 
 No conversation engine is involved. Your [dictation engine](#desktop-dictation) takes your words, as in the composer; with **System** dictation, a phone needs Android 13 or later. Messages are read with the server's [playback](#playback) voice, or with the device's voice on Windows and Android when the server has none. If nothing can take your words, the Voice settings open.
 
-With **System** dictation on Windows, the microphone puts the cursor in the reply field and opens Windows voice typing, which types your words there: press Enter to send them, and close voice typing from its own bar. New messages are still read aloud. A loudspeaker may be typed into the field, so prefer headphones; nothing new is read while the field holds unsent text.
+With **Windows dictation**, the microphone puts the cursor in the reply field and opens Windows voice typing, which types your words there: press Enter to send them, and close voice typing from its own bar. New messages are still read aloud. A loudspeaker may be typed into the field, so prefer headphones; nothing new is read while the field holds unsent text.
 
 ### Call from Direct {#direct-call}
 
@@ -105,7 +105,7 @@ It also reaches your other conversations: ask for a status, the last reply or re
 
 ## Data flow and privacy {#privacy}
 
-**Hex (local)** keeps audio on this device and never falls back to the API. With **System**, Windows voice typing sends your voice to Microsoft's online service and CodeNomad records nothing; on Android, the audio stays on the phone. With a sound provider, microphone audio travels through the CodeNomad server to the configured transcription endpoint. Text selected for synthesis travels through that backend to the configured TTS endpoint; returned audio plays on the client. API keys stay server-side and are not returned as saved values to the settings form.
+**Hex (local)** keeps audio on this device and never falls back to the API. With **Windows dictation**, Windows voice typing sends your voice to Microsoft's online service and CodeNomad records nothing; with **System** on Android, the audio stays on the phone. With a voice provider, microphone audio travels through the CodeNomad server to the configured transcription endpoint. Text selected for synthesis travels through that backend to the configured TTS endpoint; returned audio plays on the client. API keys stay server-side and are not returned as saved values to the settings form.
 
 With **Gemini Live** or **OpenAI Realtime**, Google or OpenAI receives microphone audio and the project name, branch, worktree, session title and status. The provider can also receive the text of the latest visible agent reply and recent errors. The selected provider may bill your account for usage.
 
