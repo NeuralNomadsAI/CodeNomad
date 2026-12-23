@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn shutdown_cancels_pending_plugin_snapshot() {
+async fn shutdown_cancels_pending_snapshot() {
     let root = scratch("pending-stop");
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
@@ -14,7 +14,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
             axum::routing::get(move || async move { axum::Json(serde_json::json!({"directory":directory})) }),
         )
         .route(
-            "/api/plugin",
+            "/api/debug/location",
             axum::routing::get(move || async move {
                 entered.notify_one();
                 std::future::pending::<axum::http::StatusCode>().await
@@ -80,7 +80,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
             .query(&[("directories", project.to_str().unwrap())])
             .send(),
     );
-    timeout(Duration::from_secs(15), waiting.notified()).await.expect("snapshot reached the plugin");
+    timeout(Duration::from_secs(15), waiting.notified()).await.expect("snapshot reached OpenCode");
     child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     let response = timeout(Duration::from_secs(15), pending).await.expect("cancel pending snapshot").unwrap().unwrap();
     assert_eq!(response.status(), 503);
