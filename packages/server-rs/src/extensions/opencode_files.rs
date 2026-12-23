@@ -2,18 +2,21 @@
 //! connected OpenCode. A ledger beside that configuration, shared by the CodeNomad servers using it, holds what each
 //! server wants and the fingerprints of what was written: a file with another content is the user's.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
     bundled_plugins::{artifact, lifecycle::AGENTS_CHANGED, provision},
+    fs_util::{node_path::Style, paths::simplify},
 };
 
 mod canonical;
@@ -24,16 +27,35 @@ use canonical::{Kind, canonical, kind};
 
 const LEDGER: &str = "extension-files.json";
 const LEDGER_LOCK: &str = "extension-files.lock";
+const RETRY: Duration = Duration::from_secs(30);
+/// Entries `user_definitions` reads at most: beyond, everything is taken to be the user's.
+const WALK: usize = 10_000;
 
 pub(crate) async fn follow(app: Shared, stop: CancellationToken) {
+    retrying(&AGENTS_CHANGED, RETRY, &stop, || publish(&app)).await;
+}
+
+/// Publishes at each change, and again after `delay` while it fails.
+async fn retrying<F: Future<Output = Result<(), String>>>(
+    changed: &Notify,
+    delay: Duration,
+    stop: &CancellationToken,
+    mut publish: impl FnMut() -> F,
+) {
+    let (mut failed, mut last) = (false, String::new());
     loop {
         tokio::select! {
             _ = stop.cancelled() => return,
-            _ = AGENTS_CHANGED.notified() => {}
+            _ = changed.notified() => {}
+            _ = tokio::time::sleep(delay), if failed => {}
         }
-        if let Err(reason) = publish(&app).await {
+        let done = publish().await;
+        failed = done.is_err();
+        let reason = done.err().unwrap_or_default();
+        if reason != last && failed {
             eprintln!("extension-files: {reason}");
         }
+        last = reason;
     }
 }
 
@@ -42,7 +64,9 @@ async fn publish(app: &Shared) -> Result<(), String> {
     let paths = provision::discovery_at(app, &endpoint).await?;
     // OpenCode is reached on loopback: a folder missing here belongs to another machine, behind a forwarded port.
     if !paths.config.is_dir() {
-        return Err(format!("nothing written, {} is not on this machine", paths.config.display()));
+        // Not tried again: only another connection changes it.
+        eprintln!("extension-files: nothing written, {} is not on this machine", paths.config.display());
+        return Ok(());
     }
     let entries = crate::opencode_wire::config_entries(app.native.client_for(&endpoint), &endpoint)
         .await
@@ -50,21 +74,25 @@ async fn publish(app: &Shared) -> Result<(), String> {
     // The global documents rank below the global folder: what they declare, a file there would override.
     let documents: Vec<Value> = entries
         .into_iter()
-        .filter(|entry| entry["path"].as_str().is_some_and(|path| Path::new(path).parent() == Some(&paths.config)))
+        .filter(|entry| {
+            let folder = entry["path"].as_str().and_then(|path| Path::new(path).parent());
+            folder.is_some_and(|folder| same(folder, &paths.config))
+        })
         .collect();
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
         // An unreadable store says nothing about the extensions.
-        let Some((store, files)) = super::scripts::agent_files(&app) else { return Ok(()) };
+        let Some((store, files)) = super::scripts::agent_files(&app) else {
+            return Err("the extension store cannot be read".to_owned());
+        };
         let want = files
             .iter()
             .filter_map(|(path, source)| Some((path.clone(), canonical(path, source.as_str()?)?)))
             .collect();
         let home = crate::settings::document::home();
-        let kept = reconcile(&paths.config, &paths.data, &store, want, |path| {
-            user_has(&paths.config, &home, &documents, path)
-        })
-        .map_err(|error| error.to_string())?;
+        let users = user_definitions(&paths.config, &home, &documents);
+        let kept =
+            reconcile(&paths.config, &paths.data, &store, want, users, |_| {}).map_err(|error| error.to_string())?;
         for path in kept {
             println!("extension-files: {path} is left to the user's own definition");
         }
@@ -74,28 +102,96 @@ async fn publish(app: &Shared) -> Result<(), String> {
     .map_err(|error| error.to_string())?
 }
 
-/// Whether the user defines the agent or skill of `path` where OpenCode would rank this server's file above it.
-/// A project's definitions rank above the global folder by themselves.
-fn user_has(config: &Path, home: &Path, documents: &[Value], path: &str) -> bool {
-    match kind(path) {
+/// The same path, however it is spelled: Windows case, separators and `\\?\`.
+fn same(a: &Path, b: &Path) -> bool {
+    Style::host().same(&simplify(a).to_string_lossy(), &simplify(b).to_string_lossy())
+}
+
+/// Whether the user defines the agent or skill of a path where OpenCode would rank this server's file above it,
+/// found as OpenCode finds them. A project's definitions rank above the global folder by themselves.
+fn user_definitions(config: &Path, home: &Path, documents: &[Value]) -> impl Fn(&str) -> bool {
+    let (mut agents, mut skills, mut left) = (HashSet::new(), HashSet::new(), WALK);
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // `{agent,agents}/**/*.md` and `{mode,modes}/*.md`: the header's name, else the path under the folder.
+    for (folder, depth) in [("agent", 6), ("agents", 6), ("mode", 0), ("modes", 0)] {
+        let base = config.join(folder);
+        walk(&base, depth, &mut left, |_, level, files| {
+            for file in files.iter().filter(|file| file.extension().is_some_and(|extension| extension == "md")) {
+                let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                // Where this server writes: the fingerprint says whose that file is.
+                if folder != "agents" || level > 0 {
+                    // A nested file is named after its path, which is never one of ours.
+                    agents.extend(header_name(file).or_else(|| (level == 0).then_some(stem)));
+                } else if let Some(other) = header_name(file).filter(|other| *other != stem) {
+                    agents.insert(other);
+                }
+            }
+            true
+        });
+    }
+    let own = config.join("skills");
+    let roots = [config.join("skill"), own.clone(), home.join(".claude/skills"), home.join(".agents/skills")];
+    for base in &roots {
+        walk(base, 6, &mut left, |folder, level, files| {
+            if files.iter().any(|file| name(file) == "SKILL.md") {
+                if folder.parent() != Some(&own) {
+                    skills.insert(name(folder));
+                }
+                return false;
+            }
+            if level == 0 {
+                skills.extend(files.iter().filter_map(|file| name(file).strip_suffix(".md").map(str::to_owned)));
+            }
+            true
+        });
+    }
+    move |path| match kind(path) {
+        _ if left == 0 => true,
         Some(Kind::Agent(id)) => {
-            ["agent", "mode", "modes"].iter().any(|folder| config.join(folder).join(format!("{id}.md")).exists())
+            agents.contains(id)
                 || documents.iter().any(|document| {
                     let agent = &document["info"]["agents"][id];
                     ["disabled", "system", "description", "mode"].iter().any(|field| !agent[field].is_null())
                 })
         }
-        Some(Kind::Skill(id)) => [
-            config.join(format!("skill/{id}/SKILL.md")),
-            config.join(format!("skill/{id}.md")),
-            config.join(format!("skills/{id}.md")),
-            home.join(format!(".claude/skills/{id}/SKILL.md")),
-            home.join(format!(".agents/skills/{id}/SKILL.md")),
-        ]
-        .iter()
-        .any(|file| file.exists()),
+        Some(Kind::Skill(id)) => skills.contains(id),
         None => true,
     }
+}
+
+/// Gives `found` each folder down to `depth` with its level and files, links followed and dependency or hidden folders
+/// aside; `false` leaves its folders alone.
+fn walk(root: &Path, depth: usize, left: &mut usize, mut found: impl FnMut(&Path, usize, &[PathBuf]) -> bool) {
+    let mut queue = vec![(root.to_owned(), 0)];
+    while let Some((folder, level)) = queue.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
+        for entry in entries.flatten() {
+            let Some(rest) = left.checked_sub(1) else { return };
+            *left = rest;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_file() {
+                files.push(path);
+            } else if path.is_dir()
+                && !name.starts_with('.')
+                && !["node_modules", "venv", "__pycache__"].contains(&name.as_str())
+            {
+                folders.push(path);
+            }
+        }
+        if found(&folder, level, &files) && level < depth {
+            queue.extend(folders.into_iter().map(|folder| (folder, level + 1)));
+        }
+    }
+}
+
+/// The `name` of a markdown header, which OpenCode takes as the agent's id.
+fn header_name(file: &Path) -> Option<String> {
+    let text = fs::read_to_string(file).ok()?;
+    let header = text.trim_start_matches('\u{feff}').strip_prefix("---")?.split("\n---").next()?;
+    let value = header.lines().find_map(|line| line.strip_prefix("name:"))?.trim();
+    Some(value.trim_matches(['"', '\'']).to_owned())
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -129,20 +225,24 @@ fn found(file: &Path, written: Option<&Vec<String>>) -> io::Result<Found> {
         Err(error) => Err(error),
         Ok(meta) if !meta.is_file() => Ok(Found::Theirs),
         Ok(_) => {
-            let hash = artifact::sha256_hex(&fs::read(file)?);
+            let Ok(text) = String::from_utf8(fs::read(file)?) else { return Ok(Found::Theirs) };
+            // Line endings changed by git leave the file ours.
+            let hash = artifact::sha256_hex(text.replace("\r\n", "\n").as_bytes());
             Ok(if written.is_some_and(|known| known.contains(&hash)) { Found::Ours(hash) } else { Found::Theirs })
         }
     }
 }
 
 /// Brings the files under `config` to what the servers of the ledger want, `want` being this one's, and returns the
-/// wanted paths left to the user. Every file is replaced whole, after its fingerprint is recorded.
+/// wanted paths left to the user. Every file is replaced whole, after its fingerprint is recorded, and only if it is
+/// still as found: `replacing` is called before that last look.
 fn reconcile(
     config: &Path,
     data: &Path,
     store: &Path,
     want: BTreeMap<String, String>,
     users: impl Fn(&str) -> bool,
+    mut replacing: impl FnMut(&str),
 ) -> io::Result<Vec<String>> {
     fs::create_dir_all(data)?;
     let lock = fs::OpenOptions::new().write(true).create(true).truncate(false).open(data.join(LEDGER_LOCK))?;
@@ -156,8 +256,9 @@ fn reconcile(
     };
     let store = store.to_string_lossy().into_owned();
     // A server whose store is gone wants nothing any more.
-    ledger.owners.retain(|owner| owner.store == store || !matches!(Path::new(&owner.store).try_exists(), Ok(false)));
-    let previous = ledger.owners.iter().position(|owner| owner.store == store);
+    let this = |owner: &Owner| same(Path::new(&owner.store), Path::new(&store));
+    ledger.owners.retain(|owner| this(owner) || !matches!(Path::new(&owner.store).try_exists(), Ok(false)));
+    let previous = ledger.owners.iter().position(this);
     // An unchanged wish keeps its rank: servers that differ do not rewrite each other's files at each start.
     if previous.map(|index| &ledger.owners[index].files) != (!want.is_empty()).then_some(&want) {
         if let Some(index) = previous {
@@ -181,14 +282,14 @@ fn reconcile(
                 let hash = artifact::sha256_hex(content.as_bytes());
                 let mut known = vec![hash.clone()];
                 if found != Found::Ours(hash) {
-                    if let Found::Ours(current) = found {
-                        known.push(current);
+                    if let Found::Ours(current) = &found {
+                        known.push(current.clone());
                     }
-                    changes.push((path.clone(), Some(content)));
+                    changes.push((path.clone(), found, Some(content)));
                 }
                 ledger.written.insert(path, known);
             }
-            None if matches!(found, Found::Ours(_)) => changes.push((path, None)),
+            None if matches!(found, Found::Ours(_)) => changes.push((path, found, None)),
             _ => {
                 ledger.written.remove(&path);
                 if wanted.contains_key(&path) {
@@ -200,8 +301,13 @@ fn reconcile(
     let save = |ledger: &Ledger| artifact::write_replacing(&file, &serde_json::to_vec(ledger)?);
     // Before any file changes: after a crash, the old and the new content are both known as ours.
     save(&ledger)?;
-    for (path, content) in changes {
+    for (path, seen, content) in changes {
         let target = config.join(&path);
+        replacing(&path);
+        // The user changed it meanwhile.
+        if found(&target, ledger.written.get(&path))? != seen {
+            continue;
+        }
         let folder = target.parent().expect("a file has a folder");
         match content {
             Some(content) => {

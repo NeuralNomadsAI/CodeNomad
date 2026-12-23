@@ -45,14 +45,14 @@ Store order determines which package supplies a duplicate agent or skill path: t
 
 ### Agents and skills as OpenCode files
 
-A server that provisions the plugin also writes the same definitions as OpenCode's own files, `agents/<id>.md` and `skills/<id>/SKILL.md`, in the global configuration folder of the connected OpenCode (`packages/server-rs/src/extensions/opencode_files.rs`), when its extensions or that connection change. OpenCode reads them without a restart, and they stay while CodeNomad is closed. Each file is rebuilt from the fields the plugin reads, header comments (the licence notices) kept. With the plugin loaded, OpenCode applies the file over the plugin's registration: one agent and one skill. Without it, the agent's name is its id (`design`).
+A server that provisions the plugin also writes the same definitions as OpenCode's own files, `agents/<id>.md` and `skills/<id>/SKILL.md`, in the global configuration folder of the connected OpenCode (`packages/server-rs/src/extensions/opencode_files.rs`), when its extensions or that connection change, and again every 30 s while that fails. OpenCode reads them without a restart, and they stay while CodeNomad is closed. Each file is rebuilt from the fields the plugin reads, header comments (the licence notices) kept. With the plugin loaded, OpenCode applies the file over the plugin's registration: one agent and one skill. Without it, the agent's name is its id (`design`).
 
 `extension-files.json`, in the data folder beside that configuration and shared by the CodeNomad servers using it, records what each server wants and the fingerprints written:
 
-- a file with another content is the user's, never replaced or deleted;
+- a file with another content is the user's, never replaced or deleted; line endings do not count, and the content is read again just before each change;
 - servers that differ keep each other's files; for a path several provide, the last change wins, and a restart changes nothing;
 - a file is removed once no recorded server wants it; a server whose extension store is gone no longer counts;
-- no file is written over the user's definition of the same name: a file in `agent/`, `mode/`, `modes/` or `skill/`, an `agents.<id>` in the global JSON configuration (a chosen model aside), a skill in `~/.claude` or `~/.agents`;
+- no file is written over the user's definition of the same name, found as OpenCode finds it: an agent file or header `name` under `agent(s)/` and `mode(s)/`, an `agents.<id>` in the global JSON configuration (a chosen model aside), a skill at any depth under `skill(s)/`, `~/.claude/skills` or `~/.agents/skills`;
 - a file the user deletes comes back while the extension is enabled;
 - a project's `.claude` or `.agents` skill of the same name ranks below the global file.
 
