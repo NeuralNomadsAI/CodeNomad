@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use axum::http::{Method, StatusCode as Status, header};
 use serde_json::{Value, json};
 
-use super::model::{DirectMessage, DirectThread, format_session_prompt};
+use super::model::{DirectMessage, DirectThread, ReplyFile, format_session_prompt};
 use crate::{
     App, Error, Shared,
     auth::Principal,
@@ -18,7 +18,8 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(4);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The native message returns its attached files inline; the client's prompt recovery reads it under the same bound.
+const MAX_MESSAGE_BYTES: usize = 2 * crate::opencode::prompt::BODY_LIMIT;
 const MAX_ERROR_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,6 +363,7 @@ pub async fn deliver_reply(
     principal: &Principal,
     thread: &DirectThread,
     reply: &DirectMessage,
+    files: &[ReplyFile],
     choice_label: Option<&str>,
     spoken: bool,
     needs_reconcile: bool,
@@ -392,11 +394,14 @@ pub async fn deliver_reply(
         await_codenomad_tools(app, &endpoint, principal, dir).await;
     }
 
-    let payload = json!({
+    let mut payload = json!({
         "id": opencode_message_id,
         "text": format_session_prompt(thread, reply, choice_label, spoken),
         "delivery": "steer",
     });
+    if !files.is_empty() {
+        payload["files"] = json!(files);
+    }
     send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
         app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
             eprintln!("direct delivery attempt persistence failed: {err:?}");

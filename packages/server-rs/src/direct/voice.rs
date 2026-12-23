@@ -158,7 +158,7 @@ fn describe(message: &DirectMessage, chars: usize) -> Value {
     let mut out = json!({
         "from": if message.sender == Sender::User { "user" } else { "agent" },
         "minutesAgo": now_ms().saturating_sub(message.created_at) / 60_000,
-        "text": truncate_utf16(&message.text, chars),
+        "text": truncate_utf16(&message.readable_text(), chars),
     });
     if !message.choices.is_empty() {
         out["choices"] = message.choices.iter().map(|choice| choice.label.as_str()).collect();

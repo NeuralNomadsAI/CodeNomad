@@ -50,7 +50,7 @@ Authenticated local callers and paired remote clients (`auth_types::in_catalog`)
 
 - `GET /api/direct/threads`: returns thread summaries sorted by `needsReply`, unread state, and `updatedAt`.
 - `GET /api/direct/threads/{id}`: returns the thread and its bounded messages.
-- `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional `inReplyTo`, `choiceId`, `sourceRef`).
+- `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional [`files`](#files-in-a-reply), `inReplyTo`, `choiceId`, `sourceRef`).
 - `POST /api/direct/threads/{id}/forms/{formId}/reply` (`{ "answer": { … } }`) and `DELETE /api/direct/threads/{id}/forms/{formId}`: answer or dismiss a [native question](#answering-a-native-question). HTTP 409 means it was already settled.
 - `POST /api/direct/threads/{id}/read`: advances `lastReadMessageId` monotonically and recomputes `unreadCount`.
 
@@ -80,7 +80,7 @@ prompt POST across both requests.
 [`prepare_user_reply`](../packages/server-rs/src/direct/store.rs) persists a
 pending reply with a stable `opencodeMessageId` before dispatch. While the
 reply remains in the thread, the same client ID retrieves that stored reply
-only when `(text, inReplyTo, choiceId, sourceRef)` match; reusing an existing
+only when `(text, files, inReplyTo, choiceId, sourceRef)` match; reusing an existing
 client ID for a different reply payload returns HTTP `409 Conflict`.
 An already delivered reply returns immediately. After a recorded attempt,
 [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs) checks
@@ -115,6 +115,36 @@ or session moves cannot race with delivery; opening or closing the project's
 workspace record mid-delivery keeps delivery alive and sends once. In the
 fixture, moving the session outside the authorized root after the environment
 PUT stops that POST.
+
+## Files in a reply
+
+A reply holds text, files or both:
+
+```json
+{ "clientMessageId": "…", "text": "", "files": [{ "name": "clipboard.png", "uri": "data:image/png;base64,…" }] }
+```
+
+`files` is the composer's [prompt field](../crates/codenomad-client/src/prompt.rs),
+sent on unchanged to `POST /api/session/{sessionId}/prompt`. Any type is
+accepted, under the composer's [attachment limits](PROMPT_DELIVERY.md#which-attachment-limit-applies):
+ten files, 20 MiB of decoded bytes, a 32 MiB request. Names and types hold up to
+255 characters. The server advertises `direct-attachments` in `/api/meta`; an
+app offers files only to a server that lists it
+([`ATTACHMENTS_CAPABILITY`](../crates/codenomad-client/src/direct.rs)). A server
+without it refuses a reply that carries `files`.
+
+The thread keeps `name`, `mime`, `size` and `sha256` per file. Contents live in
+memory for one request, and a **retry sends them again**: an app that no longer
+holds them cannot retry, and a retry with other or no files returns
+`409 Conflict`. The reply stays `failed` until the same files come back.
+
+To show a file, read the [session attachment](../packages/server-rs/src/sessions/history/attachment.rs)
+of message `delivery.opencodeMessageId` at the file's index and `sha256`
+(`Backend::attachment_bytes`, up to 8 MiB, with the project open). Name and type
+stand in when it cannot be read.
+
+A reply made of files alone reads as its file names in Telegram, Discord, Slack
+and the voice call.
 
 ## Answering a native question
 

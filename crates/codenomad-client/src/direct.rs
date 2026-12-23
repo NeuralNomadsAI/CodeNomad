@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const ROOT: &str = "/api/direct/threads";
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Server capability: replies take `files`. A server without it refuses a request that has any.
+pub const ATTACHMENTS_CAPABILITY: &str = "direct-attachments";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -99,6 +101,16 @@ pub struct FormCard {
     pub answer: Option<serde_json::Value>,
 }
 
+/// What a message keeps of an attached file. To show it, read the session attachment
+/// [`crate::content::Reference`] made of `delivery.opencode_message_id`, its index and `sha256`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -107,6 +119,8 @@ pub struct DirectMessage {
     pub sender: Sender,
     pub kind: MessageKind,
     pub text: String,
+    #[serde(default)]
+    pub files: Vec<MessageFile>,
     #[serde(default)]
     pub choices: Vec<Choice>,
     #[serde(default)]
@@ -166,7 +180,12 @@ pub struct DirectThread {
 #[serde(rename_all = "camelCase")]
 pub struct ReplyRequest {
     pub client_message_id: String,
+    /// May be empty when `files` is not.
     pub text: String,
+    /// The composer's prompt files: `name` and a [`crate::prompt::inline_uri`], nothing else.
+    /// The server keeps no contents, so a retry carries them again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::prompt::File>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

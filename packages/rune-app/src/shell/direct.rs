@@ -750,6 +750,7 @@ fn dispatch_reply(
     let request = ReplyRequest {
         client_message_id: client_message_id.clone(),
         text,
+        files: Vec::new(),
         in_reply_to,
         choice_id,
         source_ref,

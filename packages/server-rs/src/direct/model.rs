@@ -1,8 +1,10 @@
 //! Domain types, bounds, validation, and OpenCode prompt framing for Direct threads (`Fil direct`).
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 pub fn now_ms() -> u64 {
@@ -19,6 +21,8 @@ pub const MAX_CHOICE_ID_CHARS: usize = 64;
 pub const MAX_CHOICE_LABEL_CHARS: usize = 120;
 pub const MAX_CLIENT_MESSAGE_ID_CHARS: usize = 128;
 pub const MAX_SOURCE_FIELD_CHARS: usize = 128;
+/// File names and types are kept in the store, which other threads share.
+pub const MAX_FILE_FIELD_CHARS: usize = 255;
 pub const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +118,39 @@ pub struct FormCard {
     pub answer: Option<serde_json::Value>,
 }
 
+/// A file attached to a reply, as OpenCode's prompt takes it: `uri` is `data:<mime>;base64,<bytes>`.
+/// It lives for one request only; a retry sends it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyFile {
+    pub name: String,
+    pub uri: String,
+}
+
+/// What a message keeps of an attached file. `sha256` digests its bytes, as the session-attachment route does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+pub fn describe_file(file: &ReplyFile) -> Result<MessageFile, &'static str> {
+    let (mime, payload) = file
+        .uri
+        .strip_prefix("data:")
+        .and_then(|uri| uri.split_once(";base64,"))
+        .ok_or("attachment must be a base64 data URI")?;
+    let bytes = STANDARD.decode(payload).map_err(|_| "attachment data is invalid")?;
+    Ok(MessageFile {
+        name: sanitize_line(&file.name, MAX_FILE_FIELD_CHARS)?,
+        mime: sanitize_line(mime, MAX_FILE_FIELD_CHARS)?,
+        size: bytes.len() as u64,
+        sha256: crate::sessions::user_files::digest(&bytes),
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -122,6 +159,8 @@ pub struct DirectMessage {
     pub sender: Sender,
     pub kind: MessageKind,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<MessageFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +188,15 @@ impl DirectMessage {
 
     pub fn has_pending_form(&self) -> bool {
         self.form.as_ref().is_some_and(|form| form.status == FormStatus::Pending)
+    }
+
+    /// The text, or the file names of a reply made of files alone.
+    pub fn readable_text(&self) -> Cow<'_, str> {
+        if self.text.is_empty() {
+            self.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ").into()
+        } else {
+            self.text.as_str().into()
+        }
     }
 }
 
