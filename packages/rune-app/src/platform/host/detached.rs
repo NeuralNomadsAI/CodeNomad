@@ -58,7 +58,7 @@ fn try_attach_existing(
     let record = runtime::read_verified(data_dir)?;
     if allow_version_restart
         && !runtime::versions_match(&record, expected_version)
-        && record.attach_token.is_some()
+        && (record.shutdown_token.is_some() || record.attach_token.is_some())
         && runtime::is_server_lock_held(data_dir)
     {
         let _ = runtime::request_graceful_shutdown(data_dir, VERSION_UPGRADE_GRACE);
@@ -512,6 +512,66 @@ mod tests {
         let (outcome, session) = renew_session(&dir);
         assert!(matches!(outcome, ManagedRenewal::Denied));
         assert!(session.is_none());
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_attach_existing_restarts_password_protected_daemon_on_version_mismatch() {
+        use std::fs::OpenOptions;
+        use std::io::{Read, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let dir = temp_dir("version-restart-pw");
+        let lock_path = dir.join(runtime::LOCK_FILE);
+        let lock_file = {
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).create(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                opts.share_mode(0);
+            }
+            let file = opts.open(&lock_path).unwrap();
+            #[cfg(not(windows))]
+            file.try_lock().unwrap();
+            file
+        };
+        assert!(runtime::is_server_lock_held(&dir));
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-old",
+            "url": format!("http://127.0.0.1:{port}"),
+            "serverId": "srv-old",
+            "serverVersion": "2.0.7",
+            "cookieName": "codenomad_session",
+            "attachToken": null,
+            "shutdownToken": "sd-upgrade-tok"
+        });
+        let runtime_path = dir.join(runtime::RUNTIME_FILE);
+        std::fs::write(&runtime_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let server_runtime = runtime_path.clone();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = s.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("POST /api/host/shutdown HTTP/1.1"));
+            assert!(req.contains("X-CodeNomad-Shutdown-Token: sd-upgrade-tok\r\n"));
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            let _ = std::fs::remove_file(&server_runtime);
+            drop(lock_file);
+        });
+
+        assert!(try_attach_existing(&dir, "2.0.8", true, &test_identity()).is_none());
+        assert!(!runtime_path.exists());
+        assert!(!runtime::is_server_lock_held(&dir));
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

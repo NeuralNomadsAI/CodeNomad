@@ -622,7 +622,8 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         files::watch::Watches::new(tx),
     ));
     let runtime_path = dir.0.join(crate::host::daemon::RUNTIME_FILE);
-    let attach_token = app.auth.install_attach_token(runtime_path).unwrap().expect("attach token");
+    let attach_token = app.auth.install_attach_token(runtime_path.clone()).unwrap().expect("attach token");
+    let shutdown_token = app.auth.install_shutdown_token(runtime_path).unwrap();
     let base = format!("http://{addr}");
     let info = crate::host::daemon::RuntimeInfo {
         version: 1,
@@ -633,6 +634,7 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         server_version: crate::config::VERSION.into(),
         cookie_name: auth::DEFAULT_COOKIE.into(),
         attach_token: Some(attach_token.clone()),
+        shutdown_token: Some(shutdown_token.clone()),
     };
     let mut record = crate::host::daemon::RuntimeRecord::publish(&dir.0, &info).unwrap();
 
@@ -691,8 +693,17 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         .unwrap();
     assert_eq!(gone.status(), Status::UNAUTHORIZED);
 
-    // Re-publishing runtime.json works until auth.json configures a password.
+    // Re-publishing runtime.json works until auth.json configures a password;
+    // shutdownToken stays valid for local shutdown and can never mint a session.
     let _record2 = crate::host::daemon::RuntimeRecord::publish(&dir.0, &info).unwrap();
+    let shutdown_as_attach = client
+        .post(format!("{base}/api/auth/token"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"token": shutdown_token}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shutdown_as_attach.status(), Status::UNAUTHORIZED);
     std::fs::write(&auth_file, "{}").unwrap();
     let with_password_file = client
         .post(format!("{base}/api/auth/token"))
@@ -702,6 +713,9 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         .await
         .unwrap();
     assert_eq!(with_password_file.status(), Status::UNAUTHORIZED);
+    assert!(app.auth.verify_shutdown_token(&shutdown_token));
+    app.auth.clear_shutdown_token();
+    assert!(!app.auth.verify_shutdown_token(&shutdown_token));
 
     stop.cancel();
     server.await.unwrap().unwrap();
