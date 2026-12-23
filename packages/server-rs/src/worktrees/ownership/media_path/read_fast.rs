@@ -152,21 +152,21 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
     let target = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         match fs_git_pair_proof(&scope, &opened, &target, &target) {
-            FsGitCheck::SameRepo { target_tree, projected, .. } => {
-                if target == projected {
-                    // A checkout that fails its live check is left to the scan.
-                    if target_tree.owns_path(&target) {
-                        FastPlacement::Owned(VerifiedPlacement::with_tree(target_tree))
-                    } else {
-                        FastPlacement::Indeterminate
-                    }
-                } else if target.starts_with(&projected) {
-                    FastPlacement::NotOwned { elsewhere: !target.starts_with(&opened) }
-                } else {
-                    FastPlacement::Indeterminate
-                }
+            // A folder belongs to its nearest checkout: another repository never reaches this arm.
+            // A checkout that fails its live check is left to the scan.
+            FsGitCheck::SameRepo { target_tree, projected, .. }
+                if target.starts_with(&projected) && target_tree.owns_path(&projected) =>
+            {
+                FastPlacement::Owned(VerifiedPlacement::with_tree(target_tree))
             }
-            // Without Git only the opened folder is authority; departure is never claimed.
+            FsGitCheck::SameRepo { .. } => FastPlacement::Indeterminate,
+            // Without Git, a folder of the opened one that holds no repository of its own.
+            FsGitCheck::CleanNonGit
+                if target.starts_with(&opened) && matches!(strict_discover_checkout(&target), Ok(None)) =>
+            {
+                FastPlacement::Owned(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: false })
+            }
+            // Departure is never claimed here.
             FsGitCheck::CleanNonGit | FsGitCheck::NestedForeign => FastPlacement::NotOwned { elsewhere: false },
             FsGitCheck::ForeignExternal => FastPlacement::NotOwned { elsewhere: true },
             FsGitCheck::Indeterminate => FastPlacement::Indeterminate,

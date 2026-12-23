@@ -43,6 +43,10 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
     git_fixture(&h.ws.path, &["worktree", "add", "--quiet", "--detach", nested.to_str().unwrap()]).await;
     let subfolder = h.ws.path.join("sub");
     std::fs::create_dir(&subfolder).unwrap();
+    let other_repository = h.ws.path.join("other");
+    std::fs::create_dir(&other_repository).unwrap();
+    git_fixture(&other_repository, &["init", "--quiet"]).await;
+    let other_str = other_repository.to_string_lossy().into_owned();
 
     // The main checkout is recognised whatever the letter case of its path (Windows).
     let root_case = other_case(&h.ws.path);
@@ -99,8 +103,14 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
     let cold_sub_place =
         tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": sub_str}), true))
             .await
-            .expect("cold subfolder placement must not wait for Git");
-    assert_eq!(cold_sub_place.err(), Some(false));
+            .expect("cold subfolder placement must not wait for Git")
+            .expect("a subfolder of the opened checkout is readable");
+    assert_eq!(cold_sub_place.slug, "root");
+
+    let other = tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": other_str}), true))
+        .await
+        .expect("another repository must not wait for Git");
+    assert_eq!(other.err(), Some(false), "another repository stays refused");
 
     // Release Git and verify the slugs a scan would give.
     drop(hang);

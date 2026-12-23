@@ -212,7 +212,7 @@ pub(super) async fn prepare_relay(
                     false
                 };
                 ctx_verified
-                    || crate::worktrees::owns_location(&app, &workspace, ctx_dir, is_read && session.is_some()).await
+                    || crate::worktrees::owns_location(&app, &workspace, ctx_dir, is_read && !session_list).await
             };
             let owned = if enforce_proof_budget {
                 tokio::time::timeout_at(proof_budget.deadline, check).await.map_err(|_| upstream_error())?

@@ -269,6 +269,26 @@ fn a_linked_session_requires_the_owned_proxy_placement() {
 }
 
 #[test]
+fn a_subfolder_session_opens_on_the_root_placement() {
+    run(async {
+        let server = Server::start(vec![reply(
+            "GET /workspaces/workspace/instance/api/session/sub",
+            None,
+            200,
+            json!({"data":{"id":"sub","location":{"directory":"/trial/sub"},"listWorktreeSlug":"root"}}),
+        )]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let (bound, _) = backend.bind_session(&project, "sub", false).await.unwrap();
+        assert_eq!(bound.session_directory.as_deref(), Some("/trial/sub"));
+    });
+}
+
+#[test]
 fn linked_session_page_marks_403_as_location_unavailable() {
     run(async {
         let route = "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&parentID=null&limit=200&order=desc";
