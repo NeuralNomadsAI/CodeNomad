@@ -140,6 +140,18 @@ pub struct DirectMessage {
     pub form: Option<FormCard>,
 }
 
+impl DirectMessage {
+    /// The text, or the file names of a reply made of files alone.
+    pub fn readable_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.text.is_empty() {
+            let names: Vec<_> = self.files.iter().map(|file| file.name.as_str()).collect();
+            names.join(", ").into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectThreadSummary {

@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
+use crate::opencode::prompt::{BASE64_MARKER, data_uri};
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
@@ -137,11 +139,9 @@ pub struct MessageFile {
 }
 
 pub fn describe_file(file: &ReplyFile) -> Result<MessageFile, &'static str> {
-    let (mime, payload) = file
-        .uri
-        .strip_prefix("data:")
-        .and_then(|uri| uri.split_once(";base64,"))
-        .ok_or("attachment must be a base64 data URI")?;
+    let invalid = "attachment must be a base64 data URI";
+    let (metadata, payload) = data_uri(&file.uri).ok_or(invalid)?;
+    let mime = &metadata[..BASE64_MARKER.find(metadata).ok_or(invalid)?.start()];
     let bytes = STANDARD.decode(payload).map_err(|_| "attachment data is invalid")?;
     Ok(MessageFile {
         name: sanitize_line(&file.name, MAX_FILE_FIELD_CHARS)?,

@@ -192,7 +192,7 @@ async fn submit_reply(
             &task_principal,
             &task_thread,
             &task_msg,
-            &files,
+            files,
             task_choice_label.as_deref(),
             spoken,
             needs_reconcile,
@@ -235,6 +235,8 @@ async fn post_reply(
         Some(fastify::Body::Json(value)) => value,
         _ => return Err(crate::error(Status::BAD_REQUEST, "JSON request body is required")),
     };
+    // Up to 32 MiB, not to be held through the delivery.
+    drop(bytes);
     // The composer's limits on the number and size of attached files.
     crate::opencode::prompt::budget(&raw)?;
     let parsed: ReplyBody =

@@ -358,12 +358,13 @@ pub(super) async fn await_codenomad_tools(
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
 /// Pins one daemon `Endpoint` across ownership check, fail-closed reconciliation, pre-send
 /// environment/permission gates, and `POST /api/session/{id}/prompt`.
+#[allow(clippy::too_many_arguments)]
 pub async fn deliver_reply(
     app: &Shared,
     principal: &Principal,
     thread: &DirectThread,
     reply: &DirectMessage,
-    files: &[ReplyFile],
+    files: Vec<ReplyFile>,
     choice_label: Option<&str>,
     spoken: bool,
     needs_reconcile: bool,
@@ -400,7 +401,16 @@ pub async fn deliver_reply(
         "delivery": "steer",
     });
     if !files.is_empty() {
-        payload["files"] = json!(files);
+        // Under the stored names; the contents move into the payload without a copy.
+        payload["files"] = files
+            .into_iter()
+            .zip(&reply.files)
+            .map(|(file, kept)| {
+                let mut native = json!({ "name": kept.name });
+                native["uri"] = file.uri.into();
+                native
+            })
+            .collect();
     }
     send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
         app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
