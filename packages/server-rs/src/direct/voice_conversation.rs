@@ -1,6 +1,6 @@
 //! Ordinary conversations read and prompted during a Direct call. Whatever session the model
 //! names passes the ownership check of a Direct reply, and a request is a normal user message.
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status};
 use serde_json::{Value, json};
@@ -41,6 +41,37 @@ pub(super) async fn run(app: &Shared, principal: &Principal, open: Option<&str>,
         ConversationTool::Send { session_id, text } => send(app, principal, named(&session_id, open), &text).await,
     };
     result.unwrap_or_else(|reason| json!({ "error": reason })).to_string()
+}
+
+pub(crate) type ScreenContext = Pin<Box<dyn Future<Output = String> + Send>>;
+
+/// Tells the voice model which conversation is on screen. Its title is this server's own read of
+/// the session, after the access check, quoted as data.
+pub(crate) fn context(app: &Shared, open: Option<String>) -> ScreenContext {
+    let app = app.clone();
+    Box::pin(async move { describe_screen(&app, open).await })
+}
+
+async fn describe_screen(app: &Shared, open: Option<String>) -> String {
+    let record = match open {
+        Some(session) => match endpoint(app).await {
+            Ok(endpoint) => owned(app, &endpoint, Some(&session)).await.ok(),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    let Some(record) = record else {
+        return "[CodeNomad] No conversation is open on the user's screen now.".to_owned();
+    };
+    let shown = json!({ "title": title(&record), "sessionId": record["id"] });
+    format!(
+        "[CodeNomad] Open on the user's screen now: the conversation {shown}. \
+When the user names no agent or thread, they mean this one."
+    )
+}
+
+fn title(record: &Value) -> String {
+    truncate_utf16(record["title"].as_str().unwrap_or_default(), TITLE_CHARS)
 }
 
 fn named<'a>(session_id: &'a str, open: Option<&'a str>) -> Option<&'a str> {
@@ -93,7 +124,7 @@ fn summary(record: &Value, open: Option<&str>, active: Option<&Value>) -> Value 
     let directory = record["location"]["directory"].as_str().unwrap_or_default();
     json!({
         "sessionId": id,
-        "title": truncate_utf16(record["title"].as_str().unwrap_or_default(), TITLE_CHARS),
+        "title": title(record),
         "folder": directory.rsplit(['/', '\\']).find(|part| !part.is_empty()),
         "status": activity(active, id),
         "open": open == Some(id),
@@ -157,7 +188,7 @@ async fn read(app: &Shared, session: Option<&str>) -> Result<Value, &'static str
     let messages = messages.as_ref().and_then(Value::as_array).ok_or("The messages could not be read.")?;
     Ok(json!({
         "sessionId": id,
-        "title": truncate_utf16(record["title"].as_str().unwrap_or_default(), TITLE_CHARS),
+        "title": title(&record),
         "status": status,
         "lastReply": last_reply(messages),
         "recentErrors": recent_errors(messages),
@@ -235,7 +266,7 @@ async fn send(app: &Shared, principal: &Principal, session: Option<&str>, text: 
             "The request was not sent: this conversation cannot accept it now."
         });
     }
-    Ok(json!({ "sent": true, "title": truncate_utf16(record["title"].as_str().unwrap_or_default(), TITLE_CHARS) }))
+    Ok(json!({ "sent": true, "title": title(&record) }))
 }
 
 #[cfg(test)]

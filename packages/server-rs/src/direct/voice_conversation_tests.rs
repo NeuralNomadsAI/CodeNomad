@@ -1,11 +1,13 @@
 use super::{
     tests::fixture,
     voice::{self, DirectTool},
-    voice_conversation::ConversationTool,
+    voice_conversation::{ConversationTool, context},
 };
 use crate::{
     auth::Principal,
-    speech::live::contract::{LiveVoiceClientMessage, LiveVoiceScope, read_client_message},
+    speech::live::contract::{
+        LiveVoiceClientMessage, LiveVoiceScope, LiveVoiceTool, read_client_message, read_live_voice_tool,
+    },
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -41,6 +43,23 @@ async fn a_request_reaches_the_open_or_named_conversation_and_never_a_refused_on
     *fake.override_session_dir.lock().unwrap() = Some(dir.join("gone").to_string_lossy().into_owned());
     assert!(send(Some("ses_orion_a"), "").await["error"].is_string());
     *fake.override_session_dir.lock().unwrap() = None;
+    // A sessionId that is not a string never falls back to the open conversation.
+    for name in ["read_conversation", "send_to_conversation"] {
+        for id in [json!(5), json!({ "id": "ses_orion_b" }), Value::Null] {
+            let args = json!({ "sessionId": id, "text": "Run the tests" });
+            let Some(LiveVoiceTool::Direct(tool)) = read_live_voice_tool(Some(&json!(name)), Some(&args)) else {
+                panic!("{name} {args} ends the call");
+            };
+            let output = voice::run(&app, &principal, None, Some("ses_orion_a".into()), tool).await;
+            assert!(output.contains("This conversation is not available"), "{name} {args}: {output}");
+        }
+    }
+    // The model is told of an open conversation only once it passes the same check.
+    let shown = context(&app, Some("ses_orion_a".into())).await;
+    assert!(shown.contains(r#""sessionId":"ses_orion_a""#), "{shown}");
+    for refused in [Some("ses_unknown".to_owned()), Some("ses_cn_schedule_1".to_owned()), None] {
+        assert!(context(&app, refused).await.contains("No conversation is open"));
+    }
     principal.0.cancel();
     assert!(send(Some("ses_orion_a"), "").await["error"].is_string());
     assert_eq!(fake.prompts.lock().unwrap().len(), 2);

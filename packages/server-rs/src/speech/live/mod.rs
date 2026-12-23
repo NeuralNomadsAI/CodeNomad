@@ -25,7 +25,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt, stream::SplitSink};
+use futures_util::{SinkExt, StreamExt, future::OptionFuture, stream::SplitSink};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::{
@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     auth_types::{Channel, Principal},
+    direct::voice_conversation,
 };
 
 use super::config::{
@@ -553,6 +554,8 @@ async fn run_session(
     let mut news = News::none();
     // The conversation on the user's screen, when a Direct call's application tells it.
     let mut open: Option<Option<String>> = None;
+    // What the model is told about it, being read; a newer change drops the older read.
+    let mut context_read: Option<voice_conversation::ScreenContext> = None;
     let shutdown = app.events.shutdown.clone();
 
     let (end_reason, hard): (LiveVoiceEndReason, bool) = 'session: loop {
@@ -615,6 +618,14 @@ async fn run_session(
                 }
                 Ok(())
             }
+            Some(text) = OptionFuture::from(context_read.as_mut()) => {
+                context_read = None;
+                if let Some(proto) = protocol.as_mut() {
+                    actions.clear();
+                    proto.context(text, &mut actions);
+                }
+                Ok(())
+            }
             () = news.due(protocol.as_ref().and_then(VoiceProviderProtocol::pause)) => {
                 if let Some(text) = news.take(&app)
                     && let Some(proto) = protocol.as_mut()
@@ -649,6 +660,7 @@ async fn run_session(
                                     } else {
                                         if let LiveVoiceScope::Direct(conversation) = &scope {
                                             open.clone_from(conversation);
+                                            context_read = open.clone().map(|open| voice_conversation::context(&app, open));
                                             news = News::follow(&app, history.is_some());
                                         }
                                         let mut started = VoiceProviderProtocol::new(&settings, &scope);
@@ -666,7 +678,8 @@ async fn run_session(
                                 }
                                 Some(LiveVoiceClientMessage::Conversation { session }) => match open.as_mut() {
                                     Some(open) => {
-                                        *open = session;
+                                        open.clone_from(&session);
+                                        context_read = Some(voice_conversation::context(&app, session));
                                         Ok(())
                                     }
                                     None => Err((LiveVoiceEndReason::InvalidMessage, false)),

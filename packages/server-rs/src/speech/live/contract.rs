@@ -272,11 +272,10 @@ pub fn read_live_voice_tool(name: Option<&Value>, args: Option<&Value>) -> Optio
             answers: obj.get("answers").cloned().unwrap_or_default(),
         })),
         "list_conversations" => conversation_tool(ConversationTool::List { title: argument(obj, "title") }),
-        "read_conversation" => conversation_tool(ConversationTool::Read { session_id: argument(obj, "sessionId") }),
-        "send_to_conversation" => conversation_tool(ConversationTool::Send {
-            session_id: argument(obj, "sessionId"),
-            text: argument(obj, "text"),
-        }),
+        "read_conversation" => conversation_tool(ConversationTool::Read { session_id: session_argument(obj) }),
+        "send_to_conversation" => {
+            conversation_tool(ConversationTool::Send { session_id: session_argument(obj), text: argument(obj, "text") })
+        }
         _ => None,
     }
 }
@@ -295,6 +294,15 @@ fn read_open_conversation(value: &Value) -> Option<Option<String>> {
 
 fn argument(obj: &Map<String, Value>, key: &str) -> String {
     obj.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
+}
+
+/// Empty, the open conversation, only when the model named none. Anything but a string becomes an
+/// ID no session has, so the call is refused as a tool error.
+fn session_argument(obj: &Map<String, Value>) -> String {
+    if obj.get("sessionId").is_some_and(|id| !id.is_string()) {
+        return "?".to_owned();
+    }
+    argument(obj, "sessionId")
 }
 
 pub fn read_object(bytes: &[u8]) -> Option<Map<String, Value>> {
