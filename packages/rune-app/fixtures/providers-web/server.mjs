@@ -42,6 +42,8 @@ async function readJson(req) {
 }
 
 export function createFixtureServer(ctx) {
+  const opencodeStatus = () => ({state:'ready',serviceState:'ready',currentVersion:ctx.installed?'2.3.2':'2.3.0',
+    latestVersion:'2.3.2',updateAvailable:!ctx.installed,canUpgrade:!ctx.installed,canReload:true,installationSource:'managed',binaryPath:'/fixture/opencode'})
   return createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost')
     const p = url.pathname
@@ -96,8 +98,12 @@ export function createFixtureServer(ctx) {
           return json({success:true,version:'2.3.2'})
         }
         assert.equal(req.method,'GET')
-        return json({state:'ready',serviceState:'ready',currentVersion:ctx.installed?'2.3.2':'2.3.0',
-          latestVersion:'2.3.2',updateAvailable:!ctx.installed,canUpgrade:!ctx.installed,installationSource:'managed',binaryPath:'/fixture/opencode'})
+        return json(opencodeStatus())
+      }
+      if (p === '/api/opencode/service') {
+        assert.equal(req.method,'POST')
+        ctx.serviceWrites.push(await readJson(req))
+        return json(opencodeStatus())
       }
       if (p === '/api/opencode/login-start') {
         if (req.method === 'POST') {

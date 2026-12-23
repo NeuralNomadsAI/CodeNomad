@@ -55,9 +55,9 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. Bir IP adresi olmalıdır; IPv6 bölge tanımlayıcıları reddedilir. HTTP her zaman yalnızca `127.0.0.1` adresine bağlanır. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyicisi. HTTPS veya HTTP seçeneklerinden en az biri etkin olmalıdır. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, `--http-port` ile `true`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP açıkça etkinleştirildiğinde bağlantı noktasını belirler; `9899` tercih edilir, `0` otomatik atamadır. Geçersiz bir değer, `--http=false` ile bile başlatmayı engeller. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Geri döngü HTTP portunu belirler ve `--http=false` verilmedikçe HTTP’yi etkinleştirir; `9899` tercih edilir, `0` otomatik atamadır. Geçersiz bir değer, `--http=false` ile bile başlatmayı engeller. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Ayarlanmadı; PEM özel anahtarı, `--tls-cert` gerektirir. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası, `--tls-key` gerektirir. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Ayarlanmadı; sağlanan sertifikalar için isteğe bağlı PEM CA zinciri. |

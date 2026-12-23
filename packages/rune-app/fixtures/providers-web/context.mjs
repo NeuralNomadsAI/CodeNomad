@@ -126,6 +126,7 @@ export function createFixtureContext(flags, files) {
     writes: [],
     memoryRequests: [],
     opencodeRequests: [],
+    serviceWrites: [],
     logLevelWrites: [],
     loginStartWrites: [],
     loginStartState: 'off',
