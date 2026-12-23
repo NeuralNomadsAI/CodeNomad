@@ -405,7 +405,13 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     shutdown.cancel();
     state.auth.clear_attach_token();
     if let Some(mut record) = runtime_record.take() {
-        let _ = record.remove();
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            tokio::task::spawn_blocking(move || {
+                let _ = record.remove();
+            }),
+        )
+        .await;
     }
     host::native_parent::close();
     browser_holds.await?;

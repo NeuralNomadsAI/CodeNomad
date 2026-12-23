@@ -175,6 +175,7 @@ fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     store.generation
 }
 
+#[cfg(test)]
 pub async fn bridge(app: Shared, shutdown: CancellationToken) {
     bridge_with_boot(app, shutdown, false).await;
 }
@@ -183,6 +184,7 @@ pub async fn bridge_with_boot(app: Shared, shutdown: CancellationToken, eager_op
     bridge_inner(app, shutdown, Arc::default(), eager_opencode).await;
 }
 
+#[cfg(test)]
 async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Arc<Routes>) {
     bridge_inner(app, shutdown, routes, false).await;
 }

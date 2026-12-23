@@ -423,7 +423,7 @@ async fn eager_opencode_boot_starts_bridge_acquisition_without_open_workspaces()
 
     // Lazy mode (default): stays parked at generation 0 with zero open workspaces.
     let lazy_app = make_empty();
-    let lazy_stop = CancellationToken::new();
+    let lazy_stop = tokio_util::sync::CancellationToken::new();
     let lazy_task = tokio::spawn(super::bridge_with_boot(lazy_app.clone(), lazy_stop.clone(), false));
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert_eq!(lazy_app.inner.lock().unwrap().generation, 0);
@@ -432,7 +432,7 @@ async fn eager_opencode_boot_starts_bridge_acquisition_without_open_workspaces()
 
     // Eager boot mode (`--start-opencode-on-boot`): enters acquisition immediately with zero workspaces.
     let eager_app = make_empty();
-    let eager_stop = CancellationToken::new();
+    let eager_stop = tokio_util::sync::CancellationToken::new();
     let eager_task = tokio::spawn(super::bridge_with_boot(eager_app.clone(), eager_stop.clone(), true));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while eager_app.inner.lock().unwrap().generation == 0 && tokio::time::Instant::now() < deadline {

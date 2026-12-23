@@ -25,6 +25,10 @@ impl Auth {
         if self.settings.skip {
             return Ok(None);
         }
+        let credentials = self.credentials.lock().unwrap();
+        if credentials.current.is_some() || self.settings.file.as_ref().is_some_or(|file| file.exists()) {
+            return Ok(None);
+        }
         let secret = random_id().ok_or("Secure random source unavailable")?;
         *self.attach_token.lock().unwrap() = Some(AttachToken { secret: secret.clone(), runtime_path });
         Ok(Some(secret))

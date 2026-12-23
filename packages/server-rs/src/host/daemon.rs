@@ -30,35 +30,25 @@ fn busy() -> io::Error {
     io::Error::new(io::ErrorKind::WouldBlock, "CodeNomad server is already running for this profile")
 }
 
-fn is_symlink_or_non_file(meta: &fs::Metadata) -> bool {
-    !meta.is_file() || meta.file_type().is_symlink()
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || (meta.file_attributes() & 0x0400) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
-#[cfg(unix)]
-const fn o_nofollow() -> i32 {
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "arm", target_arch = "aarch64", target_arch = "powerpc", target_arch = "powerpc64")
-    ))]
-    {
-        0o100_000
-    }
-    #[cfg(all(
-        target_os = "linux",
-        not(any(target_arch = "arm", target_arch = "aarch64", target_arch = "powerpc", target_arch = "powerpc64"))
-    ))]
-    {
-        0o400_000
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        0x100
-    }
+fn is_symlink_or_non_file(meta: &fs::Metadata) -> bool {
+    !meta.is_file() || is_reparse_point(meta)
 }
 
 fn verify_owned_dir(data: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(data)?;
-    if !meta.is_dir() || meta.file_type().is_symlink() {
+    if !meta.is_dir() || is_reparse_point(&meta) {
         return Err(io::Error::other("Data directory must be a physical directory"));
     }
     if !data_owner::owned_by_current_user(data)? {
@@ -100,7 +90,7 @@ impl ServerLock {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(o_nofollow());
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
 
         let file = match options.open(&path) {
@@ -214,7 +204,7 @@ pub fn read_verified(data: &Path) -> io::Result<Option<RuntimeInfo>> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(o_nofollow());
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = match options.open(&path) {
         Ok(file) => file,
@@ -248,7 +238,8 @@ pub fn read_verified(data: &Path) -> io::Result<Option<RuntimeInfo>> {
         && parsed.username().is_empty()
         && parsed.password().is_none()
         && parsed.host_str().is_some_and(|h| h == "127.0.0.1")
-        && parsed.port().is_some();
+        && parsed.port().is_some_and(|port| port != 0)
+        && parsed.origin().ascii_serialization() == info.url;
     if !loopback {
         return Err(io::Error::other("Runtime record URL must be loopback HTTP"));
     }
