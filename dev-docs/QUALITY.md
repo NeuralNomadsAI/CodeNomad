@@ -35,7 +35,13 @@ These tools read the source only and answer in seconds. Run the ones that match 
 
 ## Compile once before merging, when it is worth it
 
-A line that does not compile stops every test of `dev` until it is found. The person who merges judges whether the change carries that risk: a new function, a changed signature or two branches in the same code do, a wording or a constant does not. When it does, merge the ready pull requests together on the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch.
+A line that does not compile stops every test of `dev` until it is found. The person who merges judges whether the change carries that risk. Some pointers, not rules:
+
+- Worth a build: a signature, type, trait or enum variant used elsewhere; code inside a macro such as `json!`; a module moved or split; a dependency or feature changed; two ready pull requests in the same code, or a branch far behind `dev`.
+- Rarely worth it: documentation, translations, a constant, a few lines using what the function already uses.
+- Code limited to another operating system stays invisible to this build: read it more closely and watch its CI job.
+
+When it is worth it, merge the ready pull requests together on the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch.
 
 ```bash
 cargo +1.99.1 check --locked --all-targets --keep-going --manifest-path packages/server-rs/Cargo.toml
