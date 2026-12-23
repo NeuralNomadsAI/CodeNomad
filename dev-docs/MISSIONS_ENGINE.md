@@ -11,7 +11,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Notion | Meaning |
 |---|---|
 | Plan revision | Every step change opens one. An earlier revision stays readable. |
-| Step | Stable key, dependencies and a kind: a task for a subagent, or a sub-Mission. A retired key never comes back. |
+| Step | Stable key, dependencies and a kind: a task for a subagent, or a sub-Mission. A retired key only comes back in a later fresh pass. |
 | Stage and round | The part of the work a step belongs to, and which time around the loop it is. Each round adds its own steps, with their own brief and result; parallel steps share a round. |
 | Pass | One execution. Its `cause` names the exact tick, or the attempt of the parent, which launches once. One pass per Mission can be open. |
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
@@ -20,7 +20,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 
 `revision` moves with every visible change of a Mission, whatever table it touches (triggers in `schema.sql`). The application sends the one it read, and a decision taken from an older state is refused.
 
-A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: it starts the whole plan again, except for work an earlier pass left open.
+A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: the steps that earlier launches finished leave the plan, and the coordinator plans the new launch. What they left undone or open stays.
 
 Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
 

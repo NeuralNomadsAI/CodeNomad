@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::playbook::opening;
 use crate::turn::message_id;
 pub use calendar::{Look, Scheduled, TickOutcome};
-use plan::{check_links, read_plan, revise};
+use plan::{check_links, clear_finished, read_plan, revise};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type,
 };
@@ -150,7 +150,7 @@ impl Store {
             )?;
         }
         check_links(&read_plan(&tx, mission, plan)?)?;
-        children::set_plan(&tx, mission, plan, now)?;
+        set_plan(&tx, mission, plan, now)?;
         tx.commit()?;
         Ok(plan)
     }
@@ -425,6 +425,25 @@ impl Store {
         Ok(settled)
     }
 
+    /// What earlier launches did, the last ones, in order.
+    pub fn past_attempts(
+        &self,
+        mission: &str,
+        live: &[Attempt],
+        count: usize,
+    ) -> Result<Vec<Attempt>> {
+        let mut statement = self.db.prepare(&format!(
+            "{ATTEMPT} WHERE pass IN (SELECT id FROM pass WHERE mission = ?1) AND ended IS NOT NULL
+             ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let last = statement.query_map(params![mission, (count + live.len()) as i64], attempt)?;
+        let mut past = last.collect::<rusqlite::Result<Vec<_>>>()?;
+        past.retain(|attempt| live.iter().all(|live| live.id != attempt.id));
+        past.truncate(count);
+        past.reverse();
+        Ok(past)
+    }
+
     /// Everything a pass attempted, in order, whatever the plan became since.
     pub fn attempts(&self, pass: &str) -> Result<Vec<Attempt>> {
         let mut statement = self
@@ -434,15 +453,8 @@ impl Store {
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The attempts that tell where the plan stands, in order. A fresh pass starts the plan again, except for work an
-    /// earlier pass left open when it started; any other pass carries on from what the Mission already did.
     pub fn live_attempts(&self, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
-        let mut statement = self.db.prepare(&format!(
-            "{ATTEMPT} WHERE pass = ?2 OR (pass IN (SELECT id FROM pass WHERE mission = ?1)
-               AND (?3 OR ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
-        ))?;
-        let attempts = statement.query_map(params![mission, pass.id, !pass.fresh], attempt)?;
-        Ok(attempts.collect::<rusqlite::Result<_>>()?)
+        live_attempts(&self.db, mission, pass)
     }
 
     /// Saves a turn before it is sent. Preparing the same stop again returns the saved turn.
@@ -469,6 +481,30 @@ impl Store {
 
 const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt";
 const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
+
+/// The attempts that tell where the plan stands, in order: those since the last fresh pass, and work left open before it.
+fn live_attempts(db: &Connection, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
+    let since = "SELECT coalesce(max(number), 0), coalesce(max(started), 0) FROM pass
+        WHERE mission = ?1 AND fresh AND number <= ?2";
+    let (number, started): (i64, i64) =
+        db.query_row(since, params![mission, pass.number], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let mut statement = db.prepare(&format!(
+        "{ATTEMPT} WHERE pass IN (SELECT id FROM pass WHERE mission = ?1 AND number >= ?2)
+           OR (pass IN (SELECT id FROM pass WHERE mission = ?1) AND (ended IS NULL OR ended > ?3)) ORDER BY id"
+    ))?;
+    let attempts = statement.query_map(params![mission, number, started], attempt)?;
+    Ok(attempts.collect::<rusqlite::Result<_>>()?)
+}
+
+fn set_plan(db: &Connection, mission: &str, plan: i64, now: i64) -> Result<()> {
+    db.execute(
+        "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
+        params![mission, plan, now],
+    )?;
+    Ok(())
+}
 
 fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
     let id = new_id(db, "msn")?;
@@ -605,6 +641,14 @@ fn launch(
     }
     set_status(db, mission, Status::Running, now)?;
     let pass = read_pass(db, &id)?;
+    let last =
+        "SELECT id FROM pass WHERE mission = ?1 AND number < ?2 ORDER BY number DESC LIMIT 1";
+    let last: Option<String> = db
+        .query_row(last, params![mission, pass.number], |r| r.get(0))
+        .optional()?;
+    if let Some(last) = last.filter(|_| fresh) {
+        clear_finished(db, mission, &read_pass(db, &last)?, now)?;
+    }
     Ok(Some(pass))
 }
 

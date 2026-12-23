@@ -7,8 +7,9 @@ use crate::turn::session_id;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// Older passes stay in the record.
+/// Older passes and results stay in the record.
 const PASSES: usize = 30;
+const PAST_RESULTS: usize = 50;
 
 /// `canonical` is the folder of the project, which the record does not hold.
 pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Value> {
@@ -39,11 +40,18 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         .session
         .clone()
         .or_else(|| open.map(|pass| session_id(&pass.id)));
-    let reports: Vec<_> = attempts
+    let past = store.past_attempts(&mission.id, &attempts, PAST_RESULTS)?;
+    // Views join results to steps by key: one of an earlier launch must not land on the step of this one.
+    let past = past.iter().map(|attempt| {
+        let mut report = report(attempt, coordinator.as_deref());
+        report["nodeKey"] = json!(format!("att_{}:{}", attempt.id, attempt.step));
+        report
+    });
+    let settled = attempts
         .iter()
         .filter(|attempt| attempt.state != AttemptState::Running)
-        .map(|attempt| report(attempt, coordinator.as_deref()))
-        .collect();
+        .map(|attempt| report(attempt, coordinator.as_deref()));
+    let reports: Vec<_> = past.chain(settled).collect();
     let runs: Vec<_> = passes
         .iter()
         .skip(passes.len().saturating_sub(PASSES))

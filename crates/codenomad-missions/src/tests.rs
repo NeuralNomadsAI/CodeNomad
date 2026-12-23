@@ -768,7 +768,7 @@ fn a_pass_opens_once_before_anything_else() {
     assert_eq!((run.session, run.opened), (Some(session), true));
 }
 
-/// A relaunched Mission carries on from its results; a calendar starts the whole plan again.
+/// A relaunched Mission carries on from its results; a calendar only keeps what was left to do.
 #[test]
 fn only_a_scheduled_pass_starts_the_plan_again() {
     let mut store = Store::in_memory().unwrap();
@@ -802,7 +802,8 @@ fn only_a_scheduled_pass_starts_the_plan_again() {
         cause: Some("tick-1".into()),
     };
     store.open_pass(&mission.id, &tick, 9).unwrap();
-    assert_eq!(states(&store), ["ready", "pending"]);
+    // What was done leaves the plan, and what was left no longer waits for it.
+    assert_eq!(states(&store), ["ready"]);
 }
 
 /// The application refuses a decision taken from an older state, so every visible change must move the revision.
@@ -1192,18 +1193,24 @@ fn a_resumed_mission_leaves_what_the_user_paused() {
     assert_eq!(store.halts().unwrap().len(), halts + 1);
 }
 
-/// What a calendar launches starts over in every part of the Mission.
+/// Without this, the review of yesterday would be done again today, and the plan would grow at each launch.
 #[test]
 fn a_scheduled_launch_starts_its_sub_missions_over() {
     let mut store = Store::in_memory().unwrap();
-    let (mission, pass, [_, b]) = with_parts(&mut store, "schedule");
+    let (mission, pass, [a, b]) = with_parts(&mut store, "schedule");
     let finish = json!({ "outcome": "completed", "summary": "" });
-    let step = json!({ "set": [{ "key": "x", "title": "X", "role": "r", "brief": "b" }] });
-    try_call(&mut store, "ses_a", "plan", step, 5).unwrap();
+    let step = |key: &str, blocked_by: &[&str]| json!({ "key": key, "title": "T", "role": "r", "brief": "b", "blocked_by": blocked_by });
+    let set = json!({ "set": [step("x", &[]), step("later", &["x"]), step("broken", &[]), step("after", &["broken"])] });
+    try_call(&mut store, "ses_a", "plan", set, 5).unwrap();
     try_call(&mut store, "ses_a", "start", json!({ "step": "x" }), 6).unwrap();
     let done = json!({ "step": "x", "state": "succeeded", "summary": "s" });
     try_call(&mut store, "ses_a", "report", done, 7).unwrap();
-    for session in ["ses_a", "ses_b", "ses_1"] {
+    try_call(&mut store, "ses_a", "start", json!({ "step": "broken" }), 7).unwrap();
+    let failed = json!({ "step": "broken", "state": "failed", "summary": "s" });
+    try_call(&mut store, "ses_a", "report", failed, 7).unwrap();
+    let gave_up = json!({ "outcome": "failed", "summary": "" });
+    try_call(&mut store, "ses_a", "finish", gave_up, 8).unwrap();
+    for session in ["ses_b", "ses_1"] {
         try_call(&mut store, session, "finish", finish.clone(), 8).unwrap();
     }
     let again = Trigger {
@@ -1215,13 +1222,25 @@ fn a_scheduled_launch_starts_its_sub_missions_over() {
         try_call(store, "ses_1", "start", json!({ "step": step }), now).unwrap()
     };
     start(&mut store, "a", 10);
-    let x = |store: &mut Store| {
-        try_call(store, "ses_a", "read", json!({}), 11).unwrap()["steps"][0]["state"].clone()
+    let steps = |store: &mut Store| {
+        let view = try_call(store, "ses_a", "read", json!({}), 11).unwrap();
+        let steps = view["steps"].as_array().unwrap().iter();
+        steps
+            .map(|step| (step["key"].clone(), step["state"].clone()))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(x(&mut store), "ready");
+    // What was done is gone, what was left no longer waits for it. What failed is still to do.
+    let left = ["later", "broken", "after"].map(|key| json!(key));
+    let states = ["ready", "ready", "waiting"].map(|state| json!(state));
+    let expected: Vec<_> = left.into_iter().zip(states).collect();
+    assert_eq!(steps(&mut store), expected);
     assert_eq!(store.passes(&b).unwrap().len(), 1);
 
     // A second attempt in the same launch keeps what the first one did.
+    // The same key serves again, for the work of this launch.
+    let set = json!({ "set": [step("x", &[])], "retire": ["later", "broken", "after"] });
+    try_call(&mut store, "ses_a", "plan", set, 12).unwrap();
+    assert_eq!(steps(&mut store), [(json!("x"), json!("ready"))]);
     let start_x = json!({ "step": "x" });
     try_call(&mut store, "ses_a", "start", start_x, 12).unwrap();
     let done = json!({ "step": "x", "state": "succeeded", "summary": "s" });
@@ -1229,7 +1248,12 @@ fn a_scheduled_launch_starts_its_sub_missions_over() {
     let failed = json!({ "outcome": "failed", "summary": "" });
     try_call(&mut store, "ses_a", "finish", failed, 14).unwrap();
     start(&mut store, "a", 15);
-    assert_eq!(x(&mut store), "succeeded");
+    assert_eq!(steps(&mut store), [(json!("x"), json!("succeeded"))]);
+    let child = document(&store, &store.mission(&a).unwrap(), "").unwrap();
+    let reports = child["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 3);
+    assert!(reports[0]["nodeKey"].as_str().unwrap().ends_with(":x"));
+    assert_eq!(reports[2]["nodeKey"], "x");
     assert_eq!(pass.number, 1);
 }
 
