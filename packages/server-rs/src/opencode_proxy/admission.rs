@@ -75,6 +75,10 @@ pub(super) async fn admit_location_and_session(
     // Location reads are proved like conversation reads; the session list and writes keep the Git proof.
     let location_read =
         matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD) && route.as_str() != "/api/session";
+    // Renaming, archiving and deleting a conversation address its own row.
+    let session_row_write = session.is_some()
+        && matches!(head.method, axum::http::Method::PATCH | axum::http::Method::DELETE)
+        && route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'));
 
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
@@ -155,8 +159,12 @@ pub(super) async fn admit_location_and_session(
                     requested_checkout = Some(proof);
                 }
             } else if !instruction_entry && !resolved_location_route {
-                if location_read && crate::worktrees::owns_location(app, workspace, req_dir, true).await {
-                    continue;
+                let settled =
+                    crate::worktrees::settle_location(app, workspace, req_dir, location_read, session_row_write);
+                match settled.await {
+                    Some(true) => continue,
+                    Some(false) => return Err(foreign()),
+                    None => {}
                 }
                 match Box::pin(crate::worktrees::owns_checked(app, workspace, req_dir)).await {
                     Ok(true) => {}
@@ -266,6 +274,10 @@ pub(super) async fn admit_location_and_session(
         }
     };
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
+    // A conversation listed from a plain subfolder takes the same proof as a message sent to it.
+    let allow_subfolder = allow_subfolder
+        || (session_row_write
+            && crate::worktrees::plain_subfolder(app, workspace, native_directory.unwrap_or_default()).await);
     let bound_directory = if send_input || instruction_entry {
         let mut values = head.headers.get_all("x-codenomad-session-directory").iter();
         if let Some(raw_bound) = values.next() {

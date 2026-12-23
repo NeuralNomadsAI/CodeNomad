@@ -9,6 +9,7 @@ pub mod linked;
 pub mod ownership;
 mod proof;
 mod proof_batch;
+mod subfolder;
 
 pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
 pub use proof::owns;
@@ -17,6 +18,7 @@ pub(crate) use proof::{
     owns_proof_registered_first_with_local,
 };
 pub(crate) use proof_batch::{SessionListBatchError, verify_session_list_batch};
+pub(crate) use subfolder::{plain_subfolder, settle_location};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -424,11 +426,13 @@ pub struct VerifiedPlacement {
     tree: Option<linked::Tree>,
     /// A read recognised the opened folder: `owns_now` accepts any spelling of it.
     any_spelling: bool,
+    /// The folder inside the checkout that a read proved, below its project folder.
+    folder: Option<std::path::PathBuf>,
 }
 
 impl VerifiedPlacement {
     pub(super) fn with_tree(tree: linked::Tree) -> Self {
-        Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false }
+        Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false, folder: None }
     }
 
     /// Re-verifies live ownership of `directory` against the already-validated checkout
@@ -444,8 +448,12 @@ impl VerifiedPlacement {
         {
             return true;
         }
-        let Some(tree) = &self.tree else { return false };
         let Some(path) = crate::fs_util::paths::canonical_for(scope, &w.path, directory) else { return false };
+        // The same proved folder needs no second discovery, only its checkout still live.
+        if self.folder.as_ref() == Some(&path) {
+            return path.starts_with(scope) && self.tree.as_ref().is_none_or(|tree| tree.owns_path(&tree.path));
+        }
+        let Some(tree) = &self.tree else { return false };
         path.starts_with(scope) && tree.owns_path(&path)
     }
 }
@@ -505,7 +513,7 @@ pub(crate) async fn placement_for(
     };
     // A read recognises the opened folder under any spelling.
     if (read || w.location["directory"] == directory) && path == w.path {
-        return Ok(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: read });
+        return Ok(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: read, folder: None });
     }
     if read && path.starts_with(&app.scope) {
         match ownership::resolve_read_placement(app, w, &path).await {

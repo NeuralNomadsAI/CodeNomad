@@ -88,10 +88,18 @@ pub(super) fn worktree_label_for_dir(
     worktree_labels: &HashMap<(bool, String), String>,
     dir: &str,
 ) -> String {
-    if let Some(key) = worktree_dir_key(dir)
-        && let Some(label) = worktree_labels.get(&key)
-    {
-        return label.clone();
+    // A conversation in a subfolder belongs to the nearest checkout containing it.
+    if let Some((posix, key)) = worktree_dir_key(dir) {
+        let mut folder = key.as_str();
+        loop {
+            if let Some(label) = worktree_labels.get(&(posix, folder.to_owned())) {
+                return label.clone();
+            }
+            let Some((parent, _)) = folder.rsplit_once('/') else {
+                break;
+            };
+            folder = parent;
+        }
     }
     dir.to_owned()
 }

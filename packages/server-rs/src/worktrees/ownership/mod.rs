@@ -20,7 +20,7 @@ pub(crate) use git_discovery::{shares_common_directory_strict, strict_discover_c
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
-pub(in crate::worktrees) use media_path::{FastPlacement, fs_event_owner, resolve_read_placement};
+pub(in crate::worktrees) use media_path::{FastPlacement, fs_event_owner, plain_subfolder, resolve_read_placement};
 pub(crate) use media_path::{
     awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
     media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,

@@ -210,6 +210,8 @@ pub fn view(
     let search_failed = Search::failed(s, l);
     let search_pending = Search::pending(s, l);
     let can_continue_search = Search::can_advance(s, l);
+    // A search that is still reading goes on by itself.
+    let offer_more = can_continue_search && !search_pending;
     if search_pending {
         items =
             items.child(feedback::status_note(t("rune.loading")).key("sessions-search-loading"));
@@ -250,7 +252,7 @@ pub fn view(
     let catalogue_retry =
         !l.show_search && (l.error.is_some() || l.creation_uncertain || l.linked.failed);
     let show_retry = catalogue_retry || search_failed;
-    if show_retry || can_continue_search {
+    if show_retry || offer_more {
         let footer = layout::action_row()
             .pad(Space::Sm)
             .key("sessions-footer")

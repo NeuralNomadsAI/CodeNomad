@@ -102,6 +102,16 @@ pub(in crate::worktrees) fn fs_git_pair_proof(scope: &Path, opened: &Path, path:
     build_same_repo(scope, opened, anchor, ws, target)
 }
 
+/// `path` lies below the project folder of a live checkout of the opened repository and holds no
+/// repository of its own.
+pub(in crate::worktrees) fn plain_subfolder(scope: &Path, opened: &Path, path: &Path) -> bool {
+    matches!(
+        fs_git_pair_proof(scope, opened, path, path),
+        FsGitCheck::SameRepo { target_tree, projected, .. }
+            if path != projected && path.starts_with(&projected) && target_tree.owns_path(&projected)
+    )
+}
+
 /// Event routing from the filesystem alone; `None` leaves the event to Git.
 pub(in crate::worktrees) fn fs_event_owner(scope: &Path, opened: &Path, target: &Path) -> Option<bool> {
     let external = !target.starts_with(opened);
@@ -157,14 +167,16 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
             FsGitCheck::SameRepo { target_tree, projected, .. }
                 if target.starts_with(&projected) && target_tree.owns_path(&projected) =>
             {
-                FastPlacement::Owned(VerifiedPlacement::with_tree(target_tree))
+                let folder = (target != projected).then(|| target.clone());
+                FastPlacement::Owned(VerifiedPlacement { folder, ..VerifiedPlacement::with_tree(target_tree) })
             }
             FsGitCheck::SameRepo { .. } => FastPlacement::Indeterminate,
             // Without Git, a folder of the opened one that holds no repository of its own.
             FsGitCheck::CleanNonGit
                 if target.starts_with(&opened) && matches!(strict_discover_checkout(&target), Ok(None)) =>
             {
-                FastPlacement::Owned(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: false })
+                let folder = Some(target.clone());
+                FastPlacement::Owned(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: false, folder })
             }
             // Departure is never claimed here.
             FsGitCheck::CleanNonGit | FsGitCheck::NestedForeign => FastPlacement::NotOwned { elsewhere: false },
