@@ -102,15 +102,16 @@ impl Bridge {
                 "document" => json!({"mission":mission}),
                 "update" => mission.clone(),
                 "inventory" => {
-                    assert_eq!(body["input"]["offset"], 0);
-                    assert_eq!(body["input"]["view"], "calendars");
+                    let calendars = body["input"]["view"] == "calendars";
+                    let offset = body["input"]["offset"].as_u64().unwrap() as usize;
                     let rows: Vec<_> = peers
                         .iter()
                         .chain([&mission])
-                        .filter(|doc| is_active_calendar_doc(doc))
+                        .filter(|doc| !calendars || is_active_calendar_doc(doc))
                         .filter(|doc| body["input"].get("missionID").is_none_or(|id| id == &doc["id"]))
                         .collect();
-                    json!({"order":"a".repeat(43), "total":rows.len(), "missions":rows})
+                    let page: Vec<_> = rows.iter().skip(offset).take(50).collect();
+                    json!({"order":"a".repeat(43), "total":rows.len(), "missions":page})
                 }
                 "delete" => json!({"affectedIDs":["msn_root"]}),
                 "control" => json!({"affectedIDs":["msn_root"], "mission":mission}),
@@ -245,6 +246,21 @@ async fn deleting_managed_tasks_keeps_coordinator_sessions() {
     assert_eq!(input["expectedRevision"], 4);
     assert_eq!(input["deleteManagedSessions"], true);
     assert_eq!(input["deleteSessions"], false);
+}
+
+#[tokio::test]
+async fn summaries_hold_every_mission_once_and_in_order() {
+    let ids: Vec<_> = (0..120).map(|index| format!("msn_{index}")).chain(["msn_root".into()]).collect();
+    let peers = ids[..120].iter().map(|id| {
+        let mut peer = parent_doc();
+        peer["id"] = json!(id);
+        peer
+    });
+    let bridge = Bridge::with_inventory(parent_doc(), peers.collect(), false, |_, _| {}).await;
+    let (status, body) = bridge.send(Method::GET, "/v3/summaries", Value::Null).await;
+    assert_eq!(status, Status::OK, "{body}");
+    let read: Vec<_> = body["missions"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(read, ids);
 }
 
 #[tokio::test]
