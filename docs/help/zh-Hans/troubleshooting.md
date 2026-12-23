@@ -89,7 +89,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 ## 日志与安全诊断 {#diagnostics}
 
-1. 在主机上打开 **设置 → OpenCode → 查看 OpenCode 日志**。窗口显示所选执行主机的全局日志末尾最多 128 KiB。选择 **刷新** 可重新读取。
+1. 打开 **设置 → OpenCode → 查看 OpenCode 日志**。窗口显示所选执行主机的全局日志末尾最多 128 KiB。选择 **刷新** 可重新读取。
 2. 如需更多细节，请在 **设置 → OpenCode** 中打开 **OpenCode 日志级别**。CodeNomad 后端日志参阅 [CLI 参考](server.md#cli-reference)。
 3. 打开**设置 → 信息 → 诊断**，使用**报告错误**、**复制到剪贴板**或**下载 .txt**。
 

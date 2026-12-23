@@ -3,7 +3,7 @@ use super::{click_key, inline_runtime};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_only_logs() {
+fn inline_panel_remote_https_loads_remote_control_and_opencode_with_its_logs() {
     use codenomad_client::bounded;
     use std::time::Duration;
     use tokio::{
@@ -108,8 +108,8 @@ fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_on
         "Section::Remote must stay open after meta resolves localRequest=false"
     );
 
-    // Switch to OpenCode on the same remote connection: status loads and renders version,
-    // while host-only logs stay hidden.
+    // Switch to OpenCode on the same remote connection: status loads, renders the version and
+    // offers the logs.
     rt.update(|s, _| open_section(s, Section::OpenCode));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::OpenCode);
@@ -143,8 +143,8 @@ fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_on
     );
     assert_eq!(rt.state.settings.web.section, Section::OpenCode);
     assert!(
-        rt.find("opencode-logs-open").is_none(),
-        "host-only /api/opencode/logs trigger must stay hidden when localRequest=false"
+        rt.find("opencode-logs-open").is_some(),
+        "OpenCode logs must be offered when localRequest=false"
     );
 
     // Info's Remote shortcut button must also navigate to Section::Remote when localRequest=false.

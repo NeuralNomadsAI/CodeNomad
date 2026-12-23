@@ -89,7 +89,7 @@ Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar
 
 ## Registros y diagnósticos seguros {#diagnostics}
 
-1. En el host, abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
+1. Abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
 2. Para más detalle abre **Nivel de logs de OpenCode** en **Configuración → OpenCode**. Para los registros del servidor, consulta la [referencia de la CLI](server.md#cli-reference).
 3. Abre **Configuración → Info → Diagnósticos** y usa **Informar de un error**, **Copiar al portapapeles** o **Descargar .txt**.
 

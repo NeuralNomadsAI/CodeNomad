@@ -114,7 +114,6 @@ export function createFixtureServer(ctx) {
         return json({state:ctx.loginStartState})
       }
       if (p === '/api/opencode/logs') {
-        assert(ctx.local,'The remote pane must not read OpenCode logs')
         ctx.opencodeLogsReads++
         return json({path:'/fixture/opencode.log',text:'fixture opencode log line\n',truncated:false})
       }

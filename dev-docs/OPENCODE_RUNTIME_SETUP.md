@@ -178,7 +178,7 @@ takes the Web bundle path and `--remote-opencode` or `--local-opencode`.
 Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
 close Settings while the [simulated install](../packages/rune-app/fixtures/providers-web/server.mjs)
 is pending. The recheck runs while Settings is closed. Reopening the section
-adds one GET and shows the installed version. Only the local case reads logs.
+adds one GET and shows the installed version. Both cases read the logs.
 
 ### Older OpenCode installations
 
@@ -202,10 +202,9 @@ Start with the command's location. [Config Files → **Reload**](../packages/run
 rereads one file and [asks before replacing a draft](../packages/rune-app/src/settings/config_files/tests.rs).
 The shared service action lives under **OpenCode → Troubleshooting**.
 
-The section opens on local HTTP, direct HTTPS and the tunnel. On the two HTTPS
-channels `GET /api/meta` reports `localRequest: false`, which hides only the
-host's log viewer; the [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
-admits the update, service and login-start routes.
+The section, including the log viewer, opens on local HTTP, direct HTTPS and
+the tunnel. The [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
+admits the update, service, login-start and logs routes.
 
 1. **The button is missing.** Check the selected
    server's `GET /api/opencode/update`. The [view](../packages/rune-app/src/settings/opencode/view.rs)
@@ -220,10 +219,9 @@ admits the update, service and login-start routes.
    For a 502, follow [service discovery](#two-reloads-and-a-restart).
 
 Use the [browser fixture](#the-opencode-update-button-appeared-but-the-version-stayed-the-same)
-to compare section access and log visibility. In the
+to compare section access. In the
 [native inline test](../packages/rune-app/src/settings/web_tests/remote_and_sidecars.rs),
-`localRequest: false` still permits the status read while the log viewer
-stays hidden. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
+`localRequest: false` permits the status read and the log viewer. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
 exercises the button against a simulated service.
 
 #### Two reloads and a restart
@@ -265,8 +263,8 @@ after PID 112 takes over. The CLI's start log stays empty.
 
 Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
 or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
-contain private data. The local host can read its own log or
-[request a paired server's log](REMOTE_CONTROL.md#opencode-log-access).
+contain private data. The host and its [paired devices](REMOTE_CONTROL.md#opencode-log-access)
+can read it.
 The response uses `Cache-Control: no-store`.
 
 The [server](../packages/server-rs/src/opencode/logs.rs) runs `debug paths log`

@@ -1,4 +1,4 @@
-use super::super::{Preferences, ServerOwner, opencode, remote, responsive::Section};
+use super::super::{Preferences, ServerOwner, chrome, opencode, remote, responsive::Section};
 use super::pairing_required;
 use crate::{State, strings::t};
 use rune::{El, col};
@@ -15,12 +15,7 @@ fn approval_access(s: &mut State) -> Option<&mut remote::Remote> {
     (panel.shown && panel.section == Section::Remote).then_some(&mut panel.remote)
 }
 
-pub(super) fn opencode_view(
-    s: &State,
-    prefs: &Preferences,
-    local: bool,
-    layers: &mut Vec<El>,
-) -> El {
+pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
     let wake = Some(s.wake.clone());
     let servers_support = panel.servers_support(prefs);
@@ -60,19 +55,18 @@ pub(super) fn opencode_view(
             |s: &mut State| &mut s.settings.web.opencode,
         ));
     }
+    if !panel.opencode.is_local() && !panel.opencode.remote_ready() {
+        return body;
+    }
+    let logs_action = opencode::logs_action_view(
+        &panel.opencode,
+        prefs,
+        &s.settings.shared,
+        wake.clone(),
+        layers,
+        |s: &mut State| &mut s.settings.web.opencode,
+    );
     if panel.opencode.is_local() {
-        let logs_action = if local {
-            opencode::logs_action_view(
-                &panel.opencode,
-                prefs,
-                &s.settings.shared,
-                wake.clone(),
-                layers,
-                |s: &mut State| &mut s.settings.web.opencode,
-            )
-        } else {
-            rune::el()
-        };
         body =
             body.child(opencode::executable_view(
                 &panel.opencode,
@@ -94,14 +88,16 @@ pub(super) fn opencode_view(
                 logs_action,
                 |s: &mut State| &mut s.settings.web.logging,
             ));
-    } else if panel.opencode.remote_ready() {
-        body = body.child(opencode::login_start_view(
-            &panel.opencode,
-            prefs,
-            &s.settings.shared,
-            wake,
-            |s: &mut State| &mut s.settings.web.opencode,
-        ));
+    } else {
+        body = body
+            .child(opencode::login_start_view(
+                &panel.opencode,
+                prefs,
+                &s.settings.shared,
+                wake,
+                |s: &mut State| &mut s.settings.web.opencode,
+            ))
+            .child(chrome::card(logs_action).key("opencode-logs-card"));
     }
     body
 }

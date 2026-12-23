@@ -164,8 +164,7 @@ pub(crate) fn strip_server_admin_meta(meta: &mut serde_json::Value) {
 pub(crate) fn is_server_admin_route(method: &Method, path: &str) -> bool {
     let effective = if *method == Method::HEAD { "GET" } else { method.as_str() };
     match (effective, path) {
-        ("GET", "/api/opencode/logs")
-        | ("GET", "/api/remote-control/devices")
+        ("GET", "/api/remote-control/devices")
         | ("POST", "/api/remote-control/pairings")
         | ("PUT", "/api/remote-control/previews")
         | ("GET" | "POST", "/api/server/update")

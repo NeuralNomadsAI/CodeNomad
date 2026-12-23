@@ -89,7 +89,7 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 
 ## Logs and safe diagnostics {#diagnostics}
 
-1. On the host, open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
+1. Open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
 2. Open **OpenCode Log Level** in **Settings → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 

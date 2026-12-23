@@ -7,7 +7,7 @@
 3. Use **Check status and updates**. If OpenCode is missing, choose **Install and start OpenCode**; review the host and installation scope first.
 4. If setup offers **Connect and continue**, use it after resolving the reported problem.
 
-**Install for the user and configure PATH** changes that user's terminal setup; open a new terminal afterward. In a browser, enter an executable path on the server host; there, **View OpenCode logs** is only available through the host's local connection.
+**Install for the user and configure PATH** changes that user's terminal setup; open a new terminal afterward. In a browser, enter an executable path on the server host.
 
 When an older OpenCode comes first on PATH, the offered action depends on how it was installed. For OpenCode 1.x installed with npm, **Replace OpenCode {version} with OpenCode 2** asks for confirmation, removes that npm package and installs OpenCode 2 in the same npm folder; the OpenCode data folder is kept, and OpenCode 2 imports 1.x conversations itself. An older or unusable OpenCode installed another way (winget, Homebrew, manual) is never modified: **Install OpenCode 2 for CodeNomad** installs OpenCode 2 in the user npm folder beside it, and CodeNomad then uses that copy. If that older command itself sits in the user npm folder (for example a link in `~/.local/bin`), or that folder cannot be written, setup explains why instead of offering the action: move or rename the command, or fix the folder's permissions, then choose **Check status and updates**. A terminal's `opencode` command may still start the older version. An explicitly selected custom executable is never replaced.
 
@@ -46,7 +46,7 @@ Turning it off removes only that task, LaunchAgent or service; a running CodeNom
 3. Review the running-service status. Use **Restart shared service** only when you intend to activate the selected installation for every connected client.
 4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service** to restart immediately.
 
-Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Log level and logs are also host-local.
+Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Set the log level there too; its logs open from here.
 
 CodeNomad passes the saved log level when it starts the shared OpenCode service. A log level saved by OpenCode itself takes precedence.
 

@@ -278,7 +278,7 @@ pub(super) fn body(
                 ))
             }))
             .children(panel.push.view(notification_permission())),
-        Section::OpenCode => host_sections::opencode_view(s, prefs, local, layers),
+        Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
         Section::Remote if panel.can_open_section(prefs, Section::Remote) => {
             host_sections::remote_view(s, prefs, remote_ready, layers)
         }

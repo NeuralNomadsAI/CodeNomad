@@ -24,12 +24,12 @@ fn admitted(method: &str, path: &str) -> bool {
 }
 
 #[test]
-fn remote_catalog_admits_opencode_service_and_update_but_not_logs() {
+fn remote_catalog_admits_opencode_service_update_and_logs() {
     assert!(admitted("GET", "/api/opencode/update"));
     assert!(admitted("POST", "/api/opencode/update"));
     assert!(admitted("POST", "/api/opencode/service"));
     assert!(!admitted("GET", "/api/opencode/service"));
-    assert!(!admitted("GET", "/api/opencode/logs"));
+    assert!(admitted("GET", "/api/opencode/logs"));
     assert!(!admitted("POST", "/api/opencode/logs"));
 }
 
