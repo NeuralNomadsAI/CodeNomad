@@ -23,7 +23,8 @@ pub(super) async fn map(
     let (opened, doc) = read_document(&app, &wid, &mission, json!({ "panel": true })).await?;
     let mut mission = project(&doc);
     // The last action, while it is what gave this revision: it settles a request whose answer was lost.
-    mission["control"] = json!(receipts::control(&opened, &doc).map(|(receipt, _)| receipt));
+    let control = receipts::control(&opened, &doc).map(|(receipt, _)| receipt);
+    mission["control"] = json!(control.filter(|receipt| receipt["requestID"].is_string()));
     Ok(Json(json!({ "projectID": opened.project, "directory": opened.dir, "mission": mission })))
 }
 
@@ -132,7 +133,8 @@ mod tests {
         let doc = json!({
             "id": "msn_1", "title": "T", "objective": long, "notes": "", "status": "running", "sessionID": "ses_1",
             "revision": 3, "updatedAt": 9, "createdAt": 1, "template": "custom", "runs": [{ "status": "running" }],
-            "schedules": [{ "id": "daily", "trigger": { "type": "cron", "cron": "0 8 * * *", "tz": "Europe/Paris" } }],
+            "schedules": [{ "id": "sch_0", "name": "Schedule 1", "kind": "mission", "enabled": true,
+                "trigger": { "type": "cron", "cron": "0 8 * * *", "tz": "Europe/Paris" } }],
             "nodes": [
                 { "id": "a", "key": "a", "kind": "task", "title": "A", "brief": long, "status": "completed",
                   "summary": long, "createdAt": 1, "updatedAt": 5, "blockedBy": [] },
