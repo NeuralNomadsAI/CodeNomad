@@ -145,6 +145,7 @@ async fn session_failure(h: &Harness, session: &str, kind: &str, hours: u64) -> 
         &h.session_record(session),
         &json!({"error":{"type":kind,"retryAfterMs":hours*HOUR}}),
         h.app.provider_usage.http(),
+        Ask::Hook,
     )
     .await
 }

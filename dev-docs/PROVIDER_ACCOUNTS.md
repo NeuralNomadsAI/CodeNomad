@@ -75,6 +75,16 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 - The bundled `codenomad` plugin (`registerQuotaRetryHook` in `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts`, wired by `opencode/codenomad/plugin.ts`) registers OpenCode's `session.hook("retry")` when the runtime exposes it. On OpenCode's usage-limit error types (`provider.quota`, `provider.free-limit`, `provider.go-limit`, `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit`, `provider.budget-limit`, `provider.model-budget-limit`) or quota-exhausted HTTP 429 failures, it calls the single owning CodeNomad backend over the authenticated loopback bridge (`mode: "quota-probe"` / `"quota-retry"` in `packages/server-rs/src/automation/mod.rs` and `packages/server-rs/src/provider_usage/quota_recovery.rs`) within an 18-second budget, failing open to OpenCode's default retry policy on transport or ownership errors.
 - Serialized on the same per-connection gate, `quota_recovery.rs` checks whether another session already rotated the integration to a usable account after the failing step started (returning a 250 ms retry without falsely marking the new account), marks the exhausted credential for its applicable model/family scope, and rotates to an available candidate when **Auto-select account** is enabled for that integration.
 
+### Refusals the hook did not handle
+
+`turn_recovery.rs` reads them off the event stream, with **Auto-select account** on; a pause the hook was asked about is left alone.
+
+- `session.retry.scheduled`: a quota refusal changes account as above, without setting a delay; a rate limit leaves the account only if it is spent.
+- `session.execution.failed` on a quota refusal: the account is changed, then `session.synthetic` (ID `<failed step>_quota`, so OpenCode accepts it once) restarts the turn.
+- No restart for a subagent, a Mission conversation (store.drives, or the plugin's `codenomad.mission` session metadata when this server holds no Missions), a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
+- Only the integrations in `ADAPTERS`: `claude-agent` rotates its own configuration directories.
+- When every account is full and one resets within 26 hours, a restart at that time would need a timer in the server; none exists.
+
 ### A quota resets during the Usage read
 
 In the [timing tests](../packages/server-rs/src/provider_usage/quota_scope_time_tests.rs),

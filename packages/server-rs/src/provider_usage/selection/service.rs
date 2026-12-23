@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -14,6 +14,7 @@ use super::super::{
     Endpoint,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
     shared::FAILED,
+    turn_recovery,
 };
 use super::{
     accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
@@ -29,6 +30,7 @@ const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
 /// How long a step check reuses an account's reading.
 const READING_TTL: Duration = Duration::from_secs(60);
 const MAX_READINGS: usize = 64;
+const MAX_HOOKED: usize = 64;
 
 /// The last answer about an account and the last time it was asked, kept apart: a call that is
 /// pending or cancelled leaves the answer readable.
@@ -47,9 +49,18 @@ pub(in crate::provider_usage) struct ConnectionInner {
     held: HashMap<String, String>,
     /// The account this service asked OpenCode to activate, until that switch is reported.
     requested: HashMap<String, String>,
+    /// Conversations the plugin's hook asked about, until their pause is reported or their turn ends.
+    pub(in crate::provider_usage) hooked: HashSet<String>,
 }
 
 impl ConnectionInner {
+    pub(in crate::provider_usage) fn hook_asked(&mut self, session_id: &str) {
+        if self.hooked.len() >= MAX_HOOKED {
+            self.hooked.clear();
+        }
+        self.hooked.insert(session_id.to_owned());
+    }
+
     /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
     /// A reading under the margin ends that: the account is then left like any other.
     pub(in crate::provider_usage) fn holds(
@@ -92,6 +103,7 @@ pub(crate) struct ConnectionState {
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
     step_checks: AtomicUsize,
+    pub(in crate::provider_usage) recoveries: AtomicUsize,
     /// Sends and refusals waiting for `gate` or holding it: step checks give way to them.
     foreground: watch::Sender<usize>,
     pub(in crate::provider_usage) inner: Mutex<ConnectionInner>,
@@ -268,7 +280,7 @@ impl AccountService {
             .unwrap_or(false)
     }
 
-    pub(super) fn any_enabled(&self, app: &App) -> bool {
+    pub(in crate::provider_usage) fn any_enabled(&self, app: &App) -> bool {
         let owner = app.settings.owner(crate::settings::Kind::Config, "providerAccounts");
         any_adapter_enabled_in_owner_map(&owner)
     }
@@ -286,6 +298,7 @@ impl AccountService {
                 | "session.execution.succeeded"
                 | "session.execution.failed"
                 | "session.execution.interrupted"
+                | "session.retry.scheduled"
         ) {
             return;
         }
@@ -304,7 +317,13 @@ impl AccountService {
         if kind.starts_with("session.execution.")
             && let Some(session_id) = event["data"]["sessionID"].as_str()
         {
-            state.inner.lock().unwrap().marks.turn_ended(session_id);
+            let mut inner = state.inner.lock().unwrap();
+            inner.marks.turn_ended(session_id);
+            inner.hooked.remove(session_id);
+        }
+        // Before the failure dedupe below, which keeps only the first report of a refusal.
+        if matches!(kind, "session.retry.scheduled" | "session.execution.failed") {
+            turn_recovery::observe(app, endpoint, &state, event);
         }
         if kind == "credential.switched" {
             if let Some(integration_id) = event["data"]["integrationID"].as_str() {
@@ -488,7 +507,7 @@ impl Drop for ActivationGuard {
     }
 }
 
-struct PendingGuard<'a>(&'a AtomicUsize);
+pub(in crate::provider_usage) struct PendingGuard<'a>(pub(in crate::provider_usage) &'a AtomicUsize);
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);

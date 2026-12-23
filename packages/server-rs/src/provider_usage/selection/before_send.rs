@@ -105,16 +105,8 @@ pub(in crate::provider_usage) async fn after_step(app: &Shared, endpoint: &Arc<E
         return;
     }
     let dispatched = AtomicBool::new(false);
-    let validate = |directory: String| async move { resolve_session_directory(app, &directory).await.is_some() };
-    let live = || {
-        if !app.native.current(endpoint) {
-            return Err(crate::opencode_wire::pre_dispatch_unavailable());
-        }
-        Ok(())
-    };
-    let http = app.provider_usage.http();
     let state = service.connection_state(endpoint);
-    let work = switch_session(app, endpoint, session_id, http, Age::Recent, validate, live, &dispatched);
+    let work = switch_unprompted(app, endpoint, session_id, Age::Recent, &dispatched);
     // A send or a refusal never waits for this check: it is dropped, unless its activation is
     // already on its way.
     let give_way = async {
@@ -130,6 +122,36 @@ pub(in crate::provider_usage) async fn after_step(app: &Shared, endpoint: &Arc<E
         () = give_way => {}
         _ = tokio::time::timeout(service.preflight_timeout, work) => {}
     }
+}
+
+/// OpenCode is about to retry a throttled request: the account is left only if it is spent, as at a
+/// send.
+pub(in crate::provider_usage) async fn on_rate_refusal(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str) {
+    let service = &app.provider_usage.accounts;
+    let dispatched = AtomicBool::new(false);
+    let state = service.connection_state(endpoint);
+    let _foreground = state.foreground();
+    let work = switch_unprompted(app, endpoint, session_id, Age::New, &dispatched);
+    // A failed switch leaves the next refusal to decide.
+    let _ = tokio::time::timeout(service.preflight_timeout, work).await;
+}
+
+/// `switch_session` for a check no caller waits on, such as one from the event stream.
+async fn switch_unprompted(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    session_id: &str,
+    age: Age,
+    dispatched: &AtomicBool,
+) -> Result<(), Error> {
+    let validate = |directory: String| async move { resolve_session_directory(app, &directory).await.is_some() };
+    let live = || {
+        if !app.native.current(endpoint) {
+            return Err(crate::opencode_wire::pre_dispatch_unavailable());
+        }
+        Ok(())
+    };
+    switch_session(app, endpoint, session_id, app.provider_usage.http(), age, validate, live, dispatched).await
 }
 
 /// Switches the active account of a session's provider when its quota calls for it.
