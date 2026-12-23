@@ -55,6 +55,9 @@ pub(crate) struct Server {
     pub(crate) call: Call,
 }
 
+/// The key of a call's `_meta` under which its link says which folder it came to: OpenCode does not.
+pub(crate) const FOLDER: &str = "codenomad/folder";
+
 /// The conversation OpenCode says is calling. The arguments of the model cannot set it.
 pub(crate) fn caller(params: &Value) -> Option<&str> {
     params["_meta"]["ai.opencode/sessionID"].as_str()
@@ -487,7 +490,11 @@ async fn answer(
         }
         let reply = match method.as_str() {
             "tools/call" if calls.waiting.len() < WAITING => {
-                calls.waiting.push_back((id, request["params"].take()));
+                let mut params = request["params"].take();
+                if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.insert(FOLDER.to_owned(), json!(folder.directory));
+                }
+                calls.waiting.push_back((id, params));
                 continue;
             }
             // The socket is always read: a cancellation, a ping or a close must be seen.

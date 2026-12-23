@@ -101,7 +101,10 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
             let reaches = crate::automation::reaches(&app, session);
             crate::direct::tool_call(&app, session, input, cancel, reaches).await
         }
-        Some("session_search") => crate::sessions::search_tool_call(&app, session, input, cancel).await,
+        Some("session_search") => {
+            let folder = params["_meta"][tool_link::FOLDER].as_str().unwrap_or_default();
+            crate::sessions::search_tool_call(&app, session, folder, input, cancel).await
+        }
         _ => return tool_link::refusal("Unknown tool"),
     };
     match done {

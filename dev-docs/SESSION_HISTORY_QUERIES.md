@@ -59,7 +59,10 @@ The server gives `tools.codenomad.session_search` itself over `client-mcp`
 [`history_search/tool.rs`](../packages/server-rs/src/sessions/history_search/tool.rs)
 repeats the plugin's input checks, caller location check and text over the native
 ranked search. While the plugin serves a folder, OpenCode keeps its registration.
-Tool searches run one at a time, for at most 15 seconds. A doubt answers
+The tool searches one request at a time. With no plugin behind it, it waits for the
+proof until its 15 seconds end and at most 5 s for a reader, and after such a wait
+asks to try again. The caller's location is the folder of
+the link the call came to (`_meta["codenomad/folder"]`). A doubt answers
 `Session search unavailable: unsupported_storage.`; that includes OpenCode without
 `POST /api/experimental/space/write`. A conversation in a native workspace is
 refused.

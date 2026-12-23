@@ -7,14 +7,14 @@ use super::{
 use crate::{App, Workspace, auth, files, opencode::Native, settings};
 use axum::{
     Json, Router,
-    extract::Request,
+    extract::{Query, Request},
     http::{Method, StatusCode as Status},
     response::IntoResponse,
     routing::any,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -34,7 +34,7 @@ CREATE TABLE space(
 ";
 
 #[tokio::test]
-async fn the_tool_searches_the_callers_folder_only_and_proves_the_database_itself() {
+async fn the_tool_answers_two_projects_at_once_each_from_its_own_folder() {
     let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     let base = dunce::canonicalize(crate::shared::test_dir("session-search-tool")).unwrap();
     let (project, other) = (base.join("project"), base.join("other"));
@@ -42,34 +42,33 @@ async fn the_tool_searches_the_callers_folder_only_and_proves_the_database_itsel
         fs::create_dir_all(folder).unwrap();
     }
     let root = project.to_string_lossy().into_owned();
+    let elsewhere = other.to_string_lossy().into_owned();
     let database = base.join("opencode.db");
     {
         let conn = Connection::open(&database).unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        for (session, message, folder, text) in
-            [("ses_1", "m1", &project, "the needle is here"), ("ses_2", "m2", &other, "a needle of another project")]
-        {
+        for (session, of, message, folder, text) in [
+            ("ses_1", "prj_1", "m1", &project, "the needle is here"),
+            ("ses_2", "prj_2", "m2", &other, "a needle of another project"),
+        ] {
             conn.execute(
-                "INSERT INTO session_v2 VALUES(?,'prj_1',NULL,?,'Fixture',NULL,100,200)",
-                [session.to_owned(), storage_directory(&folder.to_string_lossy())],
+                "INSERT INTO session_v2 VALUES(?,?,NULL,?,'Fixture',NULL,100,200)",
+                [session.to_owned(), of.to_owned(), storage_directory(&folder.to_string_lossy())],
             )
             .unwrap();
+            let data = json!({ "time": { "created": 101 }, "text": text }).to_string();
             conn.execute(
                 "INSERT INTO session_message VALUES(?,?,'user',1,101,101,?)",
-                [
-                    message.to_owned(),
-                    session.to_owned(),
-                    json!({ "time": { "created": 101 }, "text": text }).to_string(),
-                ],
+                [message.to_owned(), session.to_owned(), data],
             )
             .unwrap();
         }
     }
     let database = dunce::canonicalize(&database).unwrap();
 
-    let (directory, written) = (root.clone(), database.clone());
+    let (folders, written) = ([root.clone(), elsewhere.clone()], database.clone());
     let fake = Router::new().fallback(any(move |request: Request| {
-        let (directory, written) = (directory.clone(), written.clone());
+        let (folders, written) = (folders.clone(), written.clone());
         async move {
             // The proof that the database is this daemon's: it stores the value it is given.
             if request.method() == Method::POST && request.uri().path() == "/api/experimental/space/write" {
@@ -85,12 +84,21 @@ async fn the_tool_searches_the_callers_folder_only_and_proves_the_database_itsel
                     .unwrap();
                 return Json(json!({ "spaces": [{ "revision": 1 }] })).into_response();
             }
-            let answer = match request.uri().path() {
-                "/api/location" => json!({ "directory": directory, "project": { "id": "prj_1" } }),
-                "/api/session/ses_1" => json!({ "data": {
-                    "id": "ses_1", "projectID": "prj_1", "location": { "directory": directory },
+            let session = |id: &str, project: &str, directory: &str| {
+                json!({ "data": {
+                    "id": id, "projectID": project, "location": { "directory": directory },
                     "time": { "created": 100, "updated": 200 }
-                } }),
+                } })
+            };
+            let answer = match request.uri().path() {
+                "/api/location" => {
+                    let Query(query) = Query::<HashMap<String, String>>::try_from_uri(request.uri()).unwrap();
+                    let directory = &query["location[directory]"];
+                    let project = if *directory == folders[0] { "prj_1" } else { "prj_2" };
+                    json!({ "directory": directory, "project": { "id": project } })
+                }
+                "/api/session/ses_1" => session("ses_1", "prj_1", &folders[0]),
+                "/api/session/ses_2" => session("ses_2", "prj_2", &folders[1]),
                 _ => return Status::NOT_FOUND.into_response(),
             };
             Json(answer).into_response()
@@ -141,30 +149,37 @@ async fn the_tool_searches_the_callers_folder_only_and_proves_the_database_itsel
         None,
         files::watch::Watches::new(tx),
     ));
-    app.inner.lock().unwrap().workspaces.push(Workspace {
-        id: Uuid::new_v4(),
-        request_id: None,
-        path: project,
-        name: None,
-        status: "ready",
-        proxy_path: String::new(),
-        binary_id: PathBuf::new(),
-        binary_label: String::new(),
-        created_at: crate::now(),
-        updated_at: crate::now(),
-        location: json!({ "directory": root }),
-        temporary: None,
-    });
+    for (path, directory) in [(project, &root), (other, &elsewhere)] {
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: Uuid::new_v4(),
+            request_id: None,
+            path,
+            name: None,
+            status: "ready",
+            proxy_path: String::new(),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: crate::now(),
+            updated_at: crate::now(),
+            location: json!({ "directory": directory }),
+            temporary: None,
+        });
+    }
 
-    let search = |input: Value| {
-        let app = app.clone();
-        async move { crate::sessions::search_tool_call(&app, "ses_1", &input, CancellationToken::new()).await }
+    let search = |session: &'static str, folder: &str, input: Value| {
+        let (app, folder) = (app.clone(), folder.to_owned());
+        async move { crate::sessions::search_tool_call(&app, session, &folder, &input, CancellationToken::new()).await }
     };
-    let found = search(json!({ "query": "needle" })).await.unwrap();
-    assert!(found.starts_with("1 hit(s);"), "{found}");
-    assert!(found.contains("1970-01-01 project ses_1 \"Fixture\" [user] the needle is here"), "{found}");
+    let needle = || json!({ "query": "needle" });
+    let (one, two) = tokio::join!(search("ses_1", &root, needle()), search("ses_2", &elsewhere, needle()));
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert!(one.starts_with("1 hit(s);"), "{one}");
+    assert!(one.contains("1970-01-01 project ses_1 \"Fixture\" [user] the needle is here"), "{one}");
+    assert!(two.starts_with("1 hit(s);") && two.contains("a needle of another project"), "{two}");
+    // A call that came to another folder than the conversation's is refused, as the plugin refuses it.
+    assert!(search("ses_1", &elsewhere, needle()).await.is_err());
     for input in [json!({ "query": "needle", "limit": 21 }), json!({ "query": "needle", "since": "2026-02-30" })] {
-        assert!(search(input).await.unwrap_err().starts_with("Invalid session search input."));
+        assert!(search("ses_1", &root, input).await.unwrap_err().starts_with("Invalid session search input."));
     }
     server.abort();
 }

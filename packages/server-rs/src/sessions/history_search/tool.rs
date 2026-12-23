@@ -17,21 +17,28 @@ const READ: Duration = Duration::from_secs(4);
 const INVALID: &str = "Invalid session search input. Use query (1 to 200 characters), and optionally since and until (real dates, YYYY-MM-DD, since first), limit (1 to 20) and includeTechnical.";
 const UNAVAILABLE: &str = "Session search unavailable: unsupported_storage.";
 const MOVED: &str = "Session search caller location changed";
+const LATE: &str = "Session search did not finish in time; other searches may be running. Try again, or narrow the dates with since and until.";
 
 pub fn definition() -> Value {
     serde_json::from_str(DEFINITION).expect("the shared tool definition")
 }
 
-/// The text the plugin returns, or its error.
-pub async fn call(app: &Shared, session: &str, input: &Value, cancel: CancellationToken) -> Result<String, String> {
+/// The text the plugin returns, or its error. `folder` is the one the call came to.
+pub async fn call(
+    app: &Shared,
+    session: &str,
+    folder: &str,
+    input: &Value,
+    cancel: CancellationToken,
+) -> Result<String, String> {
     let request = request(input)?;
     let deadline = Instant::now() + DEADLINE;
     tokio::select! {
         biased;
         // Dropping the search interrupts its read.
         _ = cancel.cancelled() => Err("Cancelled".to_owned()),
-        done = tokio::time::timeout_at(deadline, search(app, session, &request, deadline)) => {
-            done.unwrap_or_else(|_| Ok(UNAVAILABLE.to_owned()))
+        done = tokio::time::timeout_at(deadline, search(app, session, folder, &request, deadline)) => {
+            done.unwrap_or_else(|_| Ok(LATE.to_owned()))
         }
     }
 }
@@ -75,7 +82,7 @@ struct Caller {
 }
 
 /// Where the conversation is now, checked as the plugin does and against the folders this server serves.
-async fn caller(app: &Shared, endpoint: &Endpoint, session: &str) -> Result<Caller, String> {
+async fn caller(app: &Shared, endpoint: &Endpoint, session: &str, folder: &str) -> Result<Caller, String> {
     let unread = || "Session search could not read the calling conversation".to_owned();
     let record = crate::opencode::session_record_with_timeout_at(app, endpoint, session, READ);
     let record = record.await.map_err(|_| unread())?;
@@ -88,28 +95,40 @@ async fn caller(app: &Shared, endpoint: &Endpoint, session: &str) -> Result<Call
     let Some(directory) = directory.filter(|_| owned).map(str::to_owned) else {
         return Err("Session location is not owned".to_owned());
     };
-    let location = super::location_of(app, endpoint, &directory, READ).await.ok_or_else(unread)?;
-    let project = location["project"]["id"].as_str().ok_or_else(unread)?.to_owned();
-    if record["projectID"] != project.as_str() {
+    // As the plugin, whose location is the folder it serves (`sameLocation`).
+    let served = super::location_of(app, endpoint, folder, READ).await.ok_or_else(unread)?;
+    let project = served["project"]["id"].as_str().ok_or_else(unread)?.to_owned();
+    if served["directory"] != directory.as_str() || record["projectID"] != project.as_str() {
         return Err(MOVED.to_owned());
     }
     Ok(Caller { directory, project })
 }
 
-async fn search(app: &Shared, session: &str, request: &Value, deadline: Instant) -> Result<String, String> {
-    // The reader runs two searches at once and refuses a third: those of the tool wait here for their turn.
+async fn search(
+    app: &Shared,
+    session: &str,
+    folder: &str,
+    request: &Value,
+    deadline: Instant,
+) -> Result<String, String> {
+    // The reader runs two searches at once: those of the tool take one of the two, in turn.
     static TURN: Semaphore = Semaphore::const_new(1);
-    let _turn = TURN.acquire().await;
     let Some(endpoint) = app.native.endpoint() else { return Ok(UNAVAILABLE.to_owned()) };
-    let before = caller(app, &endpoint, session).await?;
+    let before = caller(app, &endpoint, session, folder).await?;
     let project = std::future::ready(Some(before.project.clone()));
+    let turn = TURN.acquire().await;
+    let directory = &before.directory;
+    let asked = Instant::now();
     let found =
-        history::native_search(app, &endpoint, "historyRanked", request, &before.directory, project, deadline).await;
-    let after = caller(app, &endpoint, session).await?;
+        history::native_search(app, &endpoint, "historyRanked", request, directory, project, deadline, true).await;
+    drop(turn);
+    let after = caller(app, &endpoint, session, folder).await?;
     if after.directory != before.directory || after.project != before.project {
         return Err(MOVED.to_owned());
     }
-    Ok(found.as_ref().and_then(words).unwrap_or_else(|| UNAVAILABLE.to_owned()))
+    // A search that found no reader, or no proof, waited this long at least.
+    let none = if asked.elapsed() < history::SLOT_WAIT { UNAVAILABLE } else { LATE };
+    Ok(found.as_ref().and_then(words).unwrap_or_else(|| none.to_owned()))
 }
 
 /// `formatRankedHistory`; `None` for an answer it cannot read.

@@ -50,9 +50,10 @@ use binding::{
     database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
+pub(crate) use lookup::SLOT_WAIT;
 pub(super) use lookup::attachment;
 pub(crate) use lookup::{images, images_conversation, outline_preview};
-use lookup::{proven, read_proven};
+use lookup::{proven_by, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
 use serde_json::Value;

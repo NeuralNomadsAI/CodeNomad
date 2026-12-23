@@ -391,9 +391,9 @@ impl Scope<'_> {
         location: Option<Value>,
     ) -> Option<Call> {
         let project = self.project(&owned.directory, source, location);
+        let (directory, deadline) = (&owned.directory, self.deadline);
         let native =
-            history::native_search(self.app, &self.endpoint, method, input, &owned.directory, project, self.deadline)
-                .await;
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline, false).await;
         let mut output = match native {
             Some(output) => output,
             None => {

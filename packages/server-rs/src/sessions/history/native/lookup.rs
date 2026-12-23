@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 /// How long a single read waits for a proof before the plugin answers it instead.
 const PROOF_WAIT: Duration = Duration::from_millis(500);
 /// The longest it waits for one of the slots.
-const SLOT_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(5);
 
 /// A database proven to be this daemon's.
 pub(super) struct Proven {
@@ -51,7 +51,7 @@ pub(super) async fn proven(
 }
 
 /// [`proven`]; a read that no `plugin` answers instead waits as long as its request allows.
-async fn proven_by(
+pub(super) async fn proven_by(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     label: &'static str,
