@@ -6,6 +6,8 @@ CREATE TABLE mission (
   objective TEXT NOT NULL,
   notes TEXT NOT NULL,
   playbook TEXT NOT NULL,
+  profiles TEXT NOT NULL,
+  directory TEXT NOT NULL,
   session TEXT,
   status TEXT NOT NULL,
   plan INTEGER NOT NULL DEFAULT 0,

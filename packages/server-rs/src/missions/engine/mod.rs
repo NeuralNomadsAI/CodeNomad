@@ -2,6 +2,7 @@
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
 mod link;
 mod observe;
+mod open;
 #[cfg(test)]
 mod tests;
 
@@ -11,12 +12,12 @@ use std::{
     time::Duration,
 };
 
-use codenomad_missions::{Move, Owed, PauseReason, Running, Store, continue_text, next_move};
+use codenomad_missions::{Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Shared, auth::Principal, host::log_file, shared::panic_guard::Lock};
+use crate::{Shared, auth::Principal, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock};
 use link::Links;
 use observe::Unread;
 
@@ -133,11 +134,27 @@ impl Engine {
         let Some(endpoint) = app.native.endpoint() else {
             return Ok(());
         };
-        let stop = match observe::latest_stop(app, &endpoint, &self.principal.0, &run.session).await {
-            Ok(Some(stop)) => stop,
-            Ok(None) | Err(Unread::Stopped) => return Ok(()),
+        let session = match &run.session {
+            Some(session) => session.clone(),
+            None => self.open_conversation(app, &endpoint, run).await?,
+        };
+        let stop = match observe::latest_stop(app, &endpoint, &self.principal.0, &session).await {
+            Ok(stop) => stop,
+            Err(Unread::Stopped) => return Ok(()),
             Err(Unread::Gone) => return self.pause(run, PauseReason::Gone, None).await,
             Err(Unread::Failed(err)) => return Err(err),
+        };
+        if !run.opened {
+            if !self.tools_ready(app, &endpoint, &session).await? {
+                return Ok(());
+            }
+            // The launch does not depend on how earlier work in this conversation ended.
+            let (pass, stop) = (run.pass.clone(), stop.map_or_else(|| "start".to_owned(), |stop| stop.id));
+            let turn = self.record(move |store| store.prepare_opening(&pass, &session, &stop, now())).await?;
+            return self.deliver(app, &endpoint, run, turn).await;
+        }
+        let Some(stop) = stop else {
+            return Ok(());
         };
         let (pass, id) = (run.pass.clone(), stop.id.clone());
         let turn = self.record(move |store| store.turn(&pass, &id)).await?;
@@ -146,7 +163,7 @@ impl Engine {
             return Ok(());
         }
         let stop_id = stop.id.clone();
-        let seen = match observe::rest(app, &endpoint, &self.principal.0, &run.session, stop).await {
+        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, stop).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
             Err(Unread::Gone) => return self.pause(run, PauseReason::Gone, None).await,
@@ -165,24 +182,31 @@ impl Engine {
             Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,
             Move::Continue => {}
         }
-        let home = match observe::directory(app, &endpoint, &self.principal.0, &run.session).await {
-            Ok(home) => home,
-            Err(Unread::Failed(err)) => return Err(err),
-            Err(_) => return Ok(()),
-        };
-        let ready = self.links.ready(&home);
-        self.homes.insert(run.session.clone(), home);
-        if !ready {
+        if !self.tools_ready(app, &endpoint, &session).await? {
             return Ok(());
         }
-        let owed = (run.clone(), stop_id);
+        let (pass, text) = (run.pass.clone(), continue_text(run.stalled));
         let turn = self
             .record(move |store| {
-                let (run, stop) = &owed;
-                let text = continue_text(run.stalled);
-                store.prepare_turn(&run.pass, &Owed { session: &run.session, stop, text }, now())
+                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text }, now())
             })
             .await?;
+        self.deliver(app, &endpoint, run, turn).await
+    }
+
+    /// Whether the agent would find its tools where its conversation is now.
+    async fn tools_ready(&mut self, app: &Shared, endpoint: &Endpoint, session: &str) -> Result<bool, String> {
+        let home = match observe::directory(app, endpoint, &self.principal.0, session).await {
+            Ok(home) => home,
+            Err(Unread::Failed(err)) => return Err(err),
+            Err(_) => return Ok(false),
+        };
+        let ready = self.links.ready(&home);
+        self.homes.insert(session.to_owned(), home);
+        Ok(ready)
+    }
+
+    async fn deliver(&self, app: &Shared, endpoint: &Arc<Endpoint>, run: &Running, turn: Turn) -> Result<(), String> {
         let payload = json!({
             "id": turn.message,
             "text": turn.text,
@@ -191,7 +215,7 @@ impl Engine {
         });
         let send = crate::direct::delivery::send_guarded(
             app,
-            &endpoint,
+            endpoint,
             &self.principal,
             &turn.session,
             "synthetic",

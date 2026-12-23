@@ -9,12 +9,11 @@ mod turn;
 
 pub use agent::{Action, act, tools};
 pub use model::{
-    Attempt, AttemptState, Mission, NewMission, Owed, Pass, PassOutcome, PauseReason, Running,
-    Settlement, Status, Step, StepKind, Trigger, Turn,
+    Attempt, AttemptState, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
+    PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
 };
-pub use playbook::opening;
 pub use store::{Error, Result, Store};
-pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move};
+pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
 
 #[cfg(test)]
 mod tests;
