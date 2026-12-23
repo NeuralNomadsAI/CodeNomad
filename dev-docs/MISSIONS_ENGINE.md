@@ -24,7 +24,7 @@ A launch carries on from what the Mission already did. A launch by its calendar 
 
 Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
 
-An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. `failed` and `cancelled` state that the effect did not happen.
+An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. An effect that succeeded is refused again until the next pass: a daily report has the same name every day. `failed` and `cancelled` state that the effect did not happen.
 
 A Mission is its own workflow: steps and their dependencies are the nodes and links of a graph that changes while it runs. The coordinator rearranges it; a user can change what a node contains. An attempt keeps the plan revision it followed, so a later change never rewrites what was done.
 
@@ -40,7 +40,7 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 | `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
 | `finish` | Ends the pass. `completed` requires a final result for every step. |
 
-A paused agent can read, and report what it already did.
+The user can still talk to a paused agent: it reads, reports, corrects the plan or ends the Mission, but starts no step.
 
 Any conversation of an open project also manages its Missions, because the user asks an agent for them (`engine/manage.rs`): `list`, `create`, `update` and `control` (start, pause, resume, stop, delete). They call the operations of the application, with the project of the calling conversation; a new Mission starts in its directory, or with `here` in the conversation itself. An agent that pauses, stops or deletes the Mission it works for is not interrupted, so it can answer the user.
 
@@ -77,7 +77,7 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 ## Continuing an agent
 
 1. Read the latest `idle` message of the conversation, its background jobs, its inbox, its activity, then the latest `idle` message again. Work moves in that direction, so work that escapes one read shows in a later one. Between the end of a job and its result, OpenCode shows neither: the turn can then arrive just before the result, and the agent receives both.
-2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, when its last turn failed, and after five turns in a row that neither started nor settled an attempt. The pass keeps the reason; only the user resumes.
+2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, and after five turns in a row that neither started nor settled an attempt. After a failed turn it continues 1, 4, 16 then 64 minutes later, and pauses if that fails too; a started or settled attempt starts this count again. The pass keeps the reason; only the user resumes.
 3. To continue, `prepare_turn` saves the message under an ID derived from the pass and the observed stop. Send it with that ID, then call `confirm_turn`.
 4. After a restart, observe again. If the agent is still at the same stop, the saved turn is sent with the same ID, which OpenCode delivers once. If it moved on, the saved turn is obsolete and the new stop decides.
 5. Pass the stop that calls for a pause to `pause`. When the user resumes, `resume` saves the turn for that stop in the same change, so neither a crash nor a late observation pauses the Mission again.
@@ -118,4 +118,4 @@ A pause is recorded before the conversation is interrupted and its background jo
 
 `changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
 
-`scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`.
+`scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`. `scripts/test-missions-calendar-native.mjs` (`test:native:missions-calendar`) does it for calendars: repeated, missed and single launches, and one that waits for a file.

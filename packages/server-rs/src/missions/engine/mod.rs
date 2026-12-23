@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-use codenomad_missions::{Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
+use codenomad_missions::{Ending, Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -230,7 +230,7 @@ impl Engine {
         if turn.as_ref().is_some_and(|turn| turn.sent.is_some()) {
             return Ok(());
         }
-        let stop_id = stop.id.clone();
+        let (stop_id, failed) = (stop.id.clone(), stop.ending == Ending::Failed);
         let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, stop).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
@@ -254,9 +254,10 @@ impl Engine {
             return Ok(());
         }
         let (pass, text) = (run.pass.clone(), continue_text(run.stalled));
+        let failures = if failed { run.failures + 1 } else { 0 };
         let turn = self
             .record(move |store| {
-                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text }, now())
+                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text, failures }, now())
             })
             .await?;
         self.deliver(app, &endpoint, run, turn).await

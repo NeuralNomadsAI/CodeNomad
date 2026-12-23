@@ -183,22 +183,26 @@ impl Store {
 
     /// Missions the server has to keep moving, oldest first.
     pub fn running(&self) -> Result<Vec<Running>> {
-        let mut statement = self.db.prepare(
-            "SELECT mission.id, pass.id, mission.session, (
-               SELECT count(*) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL AND prepared > max(
-                 coalesce(resumed, pass.started),
-                 (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt WHERE attempt.pass = pass.id))),
+        let recent = "FROM turn WHERE turn.pass = pass.id AND prepared > max(
+            coalesce(resumed, pass.started),
+            (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt
+             WHERE attempt.pass IN (SELECT id FROM pass AS own WHERE own.mission = mission.id)))";
+        let mut statement = self.db.prepare(&format!(
+            "SELECT mission.id, pass.id, mission.session,
+               (SELECT count(*) {recent} AND sent IS NOT NULL AND failures = 0),
+               coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
                EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL)
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
              WHERE mission.status = ?1 ORDER BY pass.started, pass.id",
-        )?;
+        ))?;
         let running = statement.query_map([tag(&Status::Running)?], |r| {
             Ok(Running {
                 mission: r.get(0)?,
                 pass: r.get(1)?,
                 session: r.get(2)?,
                 stalled: r.get(3)?,
-                opened: r.get(4)?,
+                failures: r.get(4)?,
+                opened: r.get(5)?,
                 waits: false,
             })
         })?;
@@ -285,8 +289,8 @@ impl Store {
         let mission = if current.status == Status::Running && !resumed || now_only {
             set_status(&tx, &open.mission, Status::Paused, now)?;
             tx.execute(
-                "UPDATE pass SET paused = ?2 WHERE id = ?1",
-                params![pass, tag(&reason)?],
+                "UPDATE pass SET paused = ?2, paused_at = ?3 WHERE id = ?1",
+                params![pass, tag(&reason)?, now],
             )?;
             if matches!(reason, PauseReason::User | PauseReason::Graceful) {
                 children::pause(&tx, pass, reason == PauseReason::Graceful, now)?;
@@ -353,6 +357,7 @@ impl Store {
                     session,
                     stop,
                     text: &text,
+                    failures: 0,
                 };
                 save_turn(&tx, pass, &owed, now)?
             }
@@ -531,7 +536,7 @@ fn close(
 ) -> Result<Pass> {
     let open = read_open_pass(db, pass)?;
     db.execute(
-        "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
+        "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4, halt = 0 WHERE id = ?1",
         params![pass, now, tag(&outcome)?, summary],
     )?;
     // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
@@ -552,7 +557,8 @@ fn close(
     Ok(closed)
 }
 
-/// Opens an attempt, unless the Mission still has one open for this step or its effect may already have happened.
+/// Opens an attempt, unless the Mission still has one open for this step, or its effect happened since this pass started
+/// or may have happened before.
 fn begin(
     db: &Connection,
     pass: &str,
@@ -574,9 +580,10 @@ fn begin(
     }
     let blocked = "SELECT EXISTS (
         SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
-          (attempt.step = ?2 AND attempt.ended IS NULL)
-          OR (attempt.effect = ?3 AND attempt.state NOT IN ('failed', 'cancelled'))))";
-    if db.query_row(blocked, params![open.mission, step, effect], |r| r.get(0))? {
+          (attempt.ended IS NULL AND (attempt.step = ?2 OR attempt.effect = ?3))
+          OR (attempt.effect = ?3 AND attempt.state = 'succeeded' AND (attempt.pass = ?4 OR attempt.ended > ?5))))";
+    let found = params![open.mission, step, effect, pass, open.started];
+    if db.query_row(blocked, found, |r| r.get(0))? {
         return Err(Error::Conflict(format!(
             "Step {step} is still open, or its effect may already have happened"
         )));
@@ -737,8 +744,8 @@ fn running_pass(db: &Connection, id: &str) -> Result<Pass> {
 
 fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
     db.execute(
-        "INSERT INTO turn (message, pass, session, text, prepared) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
-        params![message_id(pass, owed.stop), pass, owed.session, owed.text, now],
+        "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+        params![message_id(pass, owed.stop), pass, owed.session, owed.text, owed.failures, now],
     )?;
     find_turn(db, pass, owed.stop)?
         .ok_or_else(|| Error::NotFound(format!("Turn for {}", owed.stop)))

@@ -383,6 +383,7 @@ fn owed<'a>(stop: &'a str, text: &'a str) -> Owed<'a> {
         session: "ses_1",
         stop,
         text,
+        failures: 0,
     }
 }
 fn idle(stop: &str, interrupted: bool) -> Observed {
@@ -399,6 +400,7 @@ fn stopped(stop: &str, ending: Ending) -> Observed {
     let stop = Some(Stop {
         id: stop.into(),
         ending,
+        at: 0,
     });
     Observed {
         stop: stop.clone(),
@@ -491,10 +493,72 @@ fn a_failing_or_stalled_agent_pauses_until_the_user_resumes() {
     let turn = store.turn(&pass.id, "next").unwrap();
     assert_eq!(next_move(turn.as_ref(), &run(0), &next), Move::Continue);
     assert_eq!(take_turns(&mut store, 41..42), 0);
+}
 
-    let failed = stopped("broken", Ending::Failed);
-    let paused = Move::Pause(PauseReason::Failed);
-    assert_eq!(next_move(None, &run(0), &failed), paused);
+/// A provider that is down for a while must not stop a Mission for the night.
+#[test]
+fn a_failed_turn_is_tried_again_later_and_later_before_the_pause() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    let minute = 60_000;
+    let mut now = 10;
+    for wait in [1, 4, 16, 64] {
+        let run = store.running().unwrap().remove(0);
+        let mut seen = stopped("broken", Ending::Failed);
+        seen.now = wait * minute - 1;
+        assert_eq!(next_move(None, &run, &seen), Move::Wait);
+        seen.now += 1;
+        assert_eq!(next_move(None, &run, &seen), Move::Continue);
+        let stop = format!("s{now}");
+        let owed = Owed {
+            failures: run.failures + 1,
+            ..owed(&stop, "Continue")
+        };
+        let turn = store.prepare_turn(&pass.id, &owed, now).unwrap();
+        // One answer is lost: the agent got the turn all the same.
+        if wait != 16 {
+            store.confirm_turn(&turn.message, now).unwrap();
+        }
+        now += 1;
+    }
+    let run = store.running().unwrap().remove(0);
+    let seen = stopped("broken", Ending::Failed);
+    assert_eq!(
+        (run.stalled, next_move(None, &run, &seen)),
+        (0, Move::Pause(PauseReason::Failed))
+    );
+
+    // It worked before it failed: that is another failure.
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], now)
+        .unwrap();
+    store.start_attempt(&pass.id, "a", None, None, now).unwrap();
+    assert_eq!(store.running().unwrap()[0].failures, 0);
+}
+
+/// "Send the daily report" has the same name every day.
+#[test]
+fn an_effect_happens_once_per_launch() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    let steps = [task("send", &[]), task("send-again", &[])];
+    store.change_plan(&mission.id, &steps, &[], 3).unwrap();
+    let effect = Some("daily-report");
+    let sent = store
+        .start_attempt(&pass.id, "send", None, effect, 4)
+        .unwrap();
+    store
+        .settle(sent.id, &ended(AttemptState::Succeeded, None), 7)
+        .unwrap();
+    let twice = store.start_attempt(&pass.id, "send-again", None, effect, 6);
+    assert!(matches!(twice, Err(Error::Conflict(_))));
+    store
+        .close_pass(&pass.id, PassOutcome::Completed, "", Status::Completed, 7)
+        .unwrap();
+    let next = store.open_pass(&mission.id, &manual(), 7).unwrap().unwrap();
+    store
+        .start_attempt(&next.id, "send-again", None, effect, 9)
+        .unwrap();
 }
 
 #[test]
@@ -689,11 +753,15 @@ fn only_the_coordinator_of_a_running_mission_changes_it() {
     store.pause(&pass.id, PauseReason::User, None, 5).unwrap();
     assert!(act(&mut store, "ses_1", read(), 6).is_ok());
     assert!(act(&mut store, "ses_1", start(), 6).is_err());
-    assert!(matches!(
-        act(&mut store, "ses_1", finish(), 6),
-        Err(Error::Conflict(_))
-    ));
-    store.resume(&pass.id, None, 7).unwrap();
+    let plan =
+        json!({ "tool": "plan", "arguments": { "set": [{ "key": "a", "brief": "Another way" }] } });
+    act(
+        &mut store,
+        "ses_1",
+        serde_json::from_value(plan).unwrap(),
+        7,
+    )
+    .unwrap();
     act(&mut store, "ses_1", finish(), 8).unwrap();
 }
 
@@ -1010,6 +1078,7 @@ fn run(stalled: i64) -> Running {
         session: None,
         opened: true,
         stalled,
+        failures: 0,
         waits: false,
     }
 }

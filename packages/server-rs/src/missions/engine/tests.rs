@@ -37,6 +37,8 @@ struct Fake {
     created: Mutex<Vec<Value>>,
     /// ID and outcome of the latest `idle` message; `None` once the conversation is deleted.
     stop: Mutex<Option<(String, &'static str)>>,
+    /// When it stopped.
+    stopped: Mutex<i64>,
     jobs: Mutex<Vec<Value>>,
     /// IDs accepted by OpenCode, in order.
     accepted: Mutex<Vec<String>>,
@@ -135,7 +137,7 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
                 "tokens": { "input": 10, "output": 5 } }))
         }
         (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
-        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome }])),
+        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }])),
         (Method::GET, "/inbox") => ok(json!([])),
         (Method::GET, "/api/session/active") => ok(json!({})),
         (Method::GET, "/api/experimental/job") => {
@@ -200,6 +202,7 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
         session: Mutex::new(SESSION.into()),
         created: Default::default(),
         stop: Mutex::new(Some(("msg_stop0".into(), "succeeded"))),
+        stopped: Default::default(),
         jobs: Default::default(),
         accepted: Default::default(),
         sends: Default::default(),
@@ -300,6 +303,7 @@ impl Fixture {
     }
     fn stop(&self, id: &str, outcome: &'static str) {
         *self.fake.stop.lock().unwrap() = Some((id.into(), outcome));
+        *self.fake.stopped.lock().unwrap() = super::now();
     }
     fn state(&self) -> (MissionStatus, Option<PauseReason>) {
         let store = self.engine.store.lock().unwrap();
@@ -367,21 +371,40 @@ async fn background_work_holds_the_turn() {
 
 #[tokio::test]
 async fn an_agent_that_cannot_go_on_pauses_the_mission() {
-    for (name, outcome, reason) in [
-        ("interrupted", "interrupted", PauseReason::Interrupted),
-        ("failed", "failed", PauseReason::Failed),
+    for (outcome, state) in [
+        ("interrupted", (MissionStatus::Paused, Some(PauseReason::Interrupted))),
+        // It is tried again in a minute.
+        ("failed", (MissionStatus::Running, None)),
     ] {
-        let mut f = fixture(&format!("missions-engine-{name}")).await;
+        let mut f = fixture(&format!("missions-engine-{outcome}")).await;
         f.stop("msg_stop0", outcome);
         f.tick().await;
         f.tick().await;
-        assert_eq!((f.sends(), f.state()), (0, (MissionStatus::Paused, Some(reason))), "{name}");
+        assert_eq!((f.sends(), f.state()), (0, state), "{outcome}");
     }
     let mut f = fixture("missions-engine-stalled").await;
     for _ in 0..8 {
         f.tick().await;
     }
     assert_eq!((f.sends(), f.state()), (5, (MissionStatus::Paused, Some(PauseReason::Stalled))));
+}
+
+#[tokio::test]
+async fn a_failed_turn_comes_back_later_and_later_until_the_pause() {
+    let mut f = fixture("missions-engine-retries").await;
+    for (sent, wait) in [1, 4, 16, 64].into_iter().enumerate() {
+        f.stop(&format!("msg_fail{sent}"), "failed");
+        *f.fake.lose_answer.lock().unwrap() = sent == 2;
+        for (minutes, sends) in [(wait - 1, sent), (wait, sent + 1)] {
+            *f.fake.stopped.lock().unwrap() = super::now() - minutes * 60_000;
+            f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+            f.tick().await;
+            assert_eq!((f.sends(), f.state()), (sends, (MissionStatus::Running, None)), "{minutes} minutes");
+        }
+    }
+    f.stop("msg_fail4", "failed");
+    f.tick().await;
+    assert_eq!((f.sends(), f.state()), (4, (MissionStatus::Paused, Some(PauseReason::Failed))));
 }
 
 #[tokio::test]
