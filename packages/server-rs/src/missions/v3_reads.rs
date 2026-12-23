@@ -1,6 +1,7 @@
 //! One Mission in one answer, and its long texts one at a time. Both engines answer through the `document` RPC.
 use super::{
-    v2_compat::{read_document, task_key, truncate_utf16},
+    v2_compat::{read_document, receipts, task_key, truncate_utf16},
+    v2_compat_calendars::project_launch_when,
     v2_compat_content::{report_field, resolve_body, task_results},
     v3_routes::summary,
 };
@@ -20,7 +21,10 @@ pub(super) async fn map(
     Path((wid, mission)): Path<(String, String)>,
 ) -> Result<Json<Value>, Error> {
     let (opened, doc) = read_document(&app, &wid, &mission, json!({ "panel": true })).await?;
-    Ok(Json(json!({ "projectID": opened.project, "directory": opened.dir, "mission": project(&doc) })))
+    let mut mission = project(&doc);
+    // The last action, while it is what gave this revision: it settles a request whose answer was lost.
+    mission["control"] = json!(receipts::control(&opened, &doc).map(|(receipt, _)| receipt));
+    Ok(Json(json!({ "projectID": opened.project, "directory": opened.dir, "mission": mission })))
 }
 
 #[derive(Deserialize)]
@@ -63,6 +67,10 @@ fn project(doc: &Value) -> Value {
         &["template", "profiles", "schedules", "autonomy", "stopPending", "gracefulPause", "createdAt", "projectCanonical"],
     );
     mission["scheduled"] = json!(!list("schedules").is_empty());
+    if !list("schedules").is_empty() {
+        // The schedule as the form edits it. Null when the form cannot show it.
+        mission["launch"] = json!({ "when": project_launch_when(list("schedules"), doc["projectCanonical"].as_str()) });
+    }
     mission["steps"] = json!(list("nodes").len());
     mission["texts"] = texts(["objective", "notes", "summary"].map(|field| (field, doc[field].as_str().map(units))));
     mission["plan"] = list("nodes").iter().map(|node| step(doc, node)).collect();
@@ -124,7 +132,7 @@ mod tests {
         let doc = json!({
             "id": "msn_1", "title": "T", "objective": long, "notes": "", "status": "running", "sessionID": "ses_1",
             "revision": 3, "updatedAt": 9, "createdAt": 1, "template": "custom", "runs": [{ "status": "running" }],
-            "schedules": [{ "id": "daily" }],
+            "schedules": [{ "id": "daily", "trigger": { "type": "cron", "cron": "0 8 * * *", "tz": "Europe/Paris" } }],
             "nodes": [
                 { "id": "a", "key": "a", "kind": "task", "title": "A", "brief": long, "status": "completed",
                   "summary": long, "createdAt": 1, "updatedAt": 5, "blockedBy": [] },
@@ -137,6 +145,7 @@ mod tests {
         let mission = project(&doc);
         assert!(mission.to_string().len() < 3000, "{mission}");
         assert_eq!((&mission["steps"], &mission["scheduled"]), (&json!(2), &json!(true)));
+        assert_eq!(mission["launch"]["when"][0]["expression"], "0 8 * * *");
         assert_eq!(mission["texts"], json!({ "objective": 5000 }));
         assert_eq!(mission["plan"][0]["texts"], json!({ "brief": 5000 }));
         assert_eq!(mission["plan"][1]["texts"], json!({ "brief": 70 }));

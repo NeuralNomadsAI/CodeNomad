@@ -109,7 +109,7 @@ identities before treating an outstanding pause as current.
 - `GET|POST /api/workspaces/{id}/missions/v3`
 - `GET /api/workspaces/{id}/missions/v3/summaries`: every Mission of the project in one answer, the newest first, without steps or long texts. The panel still reads `panel-page`; it moves to this route in a later version, so that it also works with a server one version older.
 - `GET|PATCH|DELETE /api/workspaces/{id}/missions/v3/{mission}`
-- `GET /api/workspaces/{id}/missions/v3/{mission}/map`: one Mission with its plan and the results of its steps, without long texts. `texts` names those that exist, with their length in UTF-16 units.
+- `GET /api/workspaces/{id}/missions/v3/{mission}/map`: one Mission with its plan and the results of its steps, without long texts. `texts` names those that exist, with their length in UTF-16 units. `launch.when` is the schedule as the form edits it, null when the form cannot show it. `control` is the last action while it is what gave this revision.
 - `GET /api/workspaces/{id}/missions/v3/{mission}/text?field=`: one whole text, of the Mission, of a `step` (its key) or of a `result` (its ID).
 - `POST /api/workspaces/{id}/missions/v3/{mission}/control`
 
