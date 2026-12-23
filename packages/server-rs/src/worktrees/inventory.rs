@@ -18,7 +18,7 @@ pub(crate) use cache::{
 };
 pub(super) use cache::{
     LastKnownLookup, authority_revision, event_revision, history_catalogue, http_list, last_known_catalogue,
-    media_http_read, receipt_catalogue, revision, trigger_background_http_refresh,
+    media_http_read, receipt_catalogue, revision,
 };
 use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};
 use futures_util::future::BoxFuture;

@@ -2,8 +2,8 @@
 //! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate flights
 //! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
 mod http;
-mod http_bg;
 mod http_scan;
+mod last_known;
 mod sse;
 
 use super::Catalogue;
@@ -12,7 +12,7 @@ use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
-pub(in crate::worktrees) use http_bg::{LastKnownLookup, last_known_catalogue, trigger_background_http_refresh};
+pub(in crate::worktrees) use last_known::{LastKnownLookup, last_known_catalogue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]

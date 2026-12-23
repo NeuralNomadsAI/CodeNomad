@@ -1,0 +1,50 @@
+//! The last known Git catalogue, for reads that answer without awaiting a scan.
+use super::super::Catalogue;
+use super::{HttpLane, HttpSnapshot, MAX_AGE};
+use crate::{App, Workspace};
+use std::sync::Arc;
+
+pub(in crate::worktrees) enum LastKnownLookup {
+    Git(Arc<Catalogue>),
+    MissingGit,
+    None,
+}
+
+/// Returns the last known Git catalogue from any lane (`Discovery`, `Registered`, or `SSE`),
+/// even if expired or invalidated: the caller verifies it on disk.
+pub(in crate::worktrees) fn last_known_catalogue(
+    app: &App,
+    w: &Workspace,
+    pinned_endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
+) -> LastKnownLookup {
+    let workspaces = app.inner.lock().unwrap();
+    if !workspaces.workspaces.iter().any(|item| item.id == w.id) {
+        return LastKnownLookup::None;
+    }
+    if pinned_endpoint.is_some_and(|ep| !app.native.current(ep)) {
+        return LastKnownLookup::None;
+    }
+    let cache = app.linked_events.lock().unwrap();
+    let discovery = cache.http_entries.get(&(w.id, HttpLane::Discovery));
+    if let Some(entry) = discovery
+        && matches!(entry.value, Some(HttpSnapshot::MissingGit))
+        && !entry.expired
+        && !entry.require_validation
+        && entry.at.elapsed() < MAX_AGE
+        && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+    {
+        return LastKnownLookup::MissingGit;
+    }
+    let Some((ep, cat)) = cache.last_known.get(&w.id) else {
+        return LastKnownLookup::None;
+    };
+    let endpoint_ok = match (ep, pinned_endpoint) {
+        (Some(cached), Some(pinned)) => Arc::ptr_eq(cached, pinned),
+        (Some(cached), None) => app.native.current(cached),
+        (None, _) => true,
+    };
+    if !endpoint_ok {
+        return LastKnownLookup::None;
+    }
+    LastKnownLookup::Git(Arc::clone(cat))
+}

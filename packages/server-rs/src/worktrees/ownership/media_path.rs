@@ -4,8 +4,8 @@ mod read_fast;
 mod step;
 
 pub(crate) use directory::{
-    catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory, media_directory_with_slot,
-    mutation_media_directory,
+    awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
+    media_directory_with_slot, refresh_after_read,
 };
 pub(in crate::worktrees) use read_fast::{FastPlacement, resolve_read_placement};
 

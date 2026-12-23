@@ -294,8 +294,32 @@ pub(crate) async fn media_directory_with_slot(
     resolve_media_directory(app, workspace, endpoint, path, anchor, strict_media, slot, !strict_media).await
 }
 
-/// The non-strict proof for a destructive operation: never the reads' last-known lookup.
-pub(crate) async fn mutation_media_directory(
+/// A conversation read answers from disk. The inventory proof it used to await runs after it,
+/// with the same native calls, unless a snapshot is still fresh.
+pub(crate) fn refresh_after_read(
+    app: &crate::Shared,
+    workspace: &Workspace,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
+    directory: &str,
+) {
+    if inventory::is_http_inventory_warm(app, workspace.id) {
+        return;
+    }
+    let (app, workspace) = (app.clone(), workspace.clone());
+    let (endpoint, directory) = (endpoint.clone(), directory.to_owned());
+    tokio::spawn(crate::diagnostics::suppress(async move {
+        let (scope, root) = (app.scope.clone(), workspace.path.clone());
+        let resolved =
+            tokio::task::spawn_blocking(move || super::resolve_media_path(&scope, Some(&root), &directory)).await;
+        if let Ok(Some((path, anchor))) = resolved {
+            let _ = Box::pin(awaited_media_directory(&app, &workspace, &endpoint, &path, &anchor)).await;
+        }
+    }));
+}
+
+/// The non-strict proof that awaits the inventory: destructive operations and the refresh after
+/// a read, never the reads' last-known lookup.
+pub(crate) async fn awaited_media_directory(
     app: &App,
     workspace: &Workspace,
     endpoint: &Arc<crate::opencode_wire::Endpoint>,

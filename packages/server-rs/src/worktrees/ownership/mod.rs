@@ -21,8 +21,8 @@ pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non
 pub(crate) use media_path::directory_anchor;
 pub(in crate::worktrees) use media_path::{FastPlacement, resolve_read_placement};
 pub(crate) use media_path::{
-    catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory, media_directory_with_slot,
-    mutation_media_directory, resolve_media_path, resolve_media_path_checked,
+    awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
+    media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
 };
 
 use crate::{App, Workspace};

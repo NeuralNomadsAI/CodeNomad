@@ -656,14 +656,29 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         payload["data"]["listWorktreeSlug"].as_str().is_some_and(|slug| slug.starts_with("worktree-")),
         "expected linked worktree slug, got: {payload}"
     );
-    assert!(
-        h.native_calls("native GET /api/location") <= 1,
-        "linked session GET must enter catalogue at most once: {:?}",
+    // The inventory read runs after the response: wait for that flight to publish.
+    for _ in 0..200 {
+        if crate::worktrees::linked::is_http_inventory_warm(&h.app, h.id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        h.native_calls("native GET /api/location"),
+        1,
+        "linked session GET must enter catalogue once (not even a failed second /api/location): {:?}",
         h.trace.lock().unwrap()
     );
-    assert!(
-        h.native_calls("native GET /api/worktree") <= 1,
-        "linked session GET must not repeat catalogue in owns() or x-codenomad-location: {:?}",
+    assert_eq!(
+        h.native_calls("native GET /api/worktree"),
+        1,
+        "linked session GET must run catalogue once, not repeat it in owns() or x-codenomad-location: {:?}",
+        h.trace.lock().unwrap()
+    );
+    assert_eq!(
+        h.native_calls("native POST /api/worktree/refresh"),
+        0,
+        "cold linked session GET on a registered worktree must not trigger native /api/worktree/refresh: {:?}",
         h.trace.lock().unwrap()
     );
 

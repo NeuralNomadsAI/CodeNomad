@@ -24,15 +24,6 @@ use crate::{auth, events, files::watch, opencode::Native, shared::panic_guard::L
 pub type Shared = Arc<App>;
 pub type Error = (Status, Json<Value>);
 
-/// What publishing a worktree inventory needs once its request has returned.
-pub struct Detached {
-    pub inner: Arc<Lock<Inventory>>,
-    pub events: Arc<events::Hub>,
-    pub linked_events: crate::worktrees::linked::EventCache,
-    pub linked_authority_changed: Arc<Notify>,
-    pub native: Native,
-}
-
 pub struct App {
     pub auth: auth::Auth,
     pub port: u16,
@@ -69,7 +60,7 @@ pub struct App {
     pub mission_callers: Lock<HashSet<String>>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
-    pub linked_authority_changed: Arc<Notify>,
+    pub linked_authority_changed: Notify,
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
@@ -301,7 +292,7 @@ impl App {
             mission_callers: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
-            linked_authority_changed: Arc::new(Notify::new()),
+            linked_authority_changed: Notify::new(),
             session_placement: Default::default(),
             session_placement_changed: Notify::new(),
             active_cursors: Default::default(),
@@ -332,15 +323,6 @@ impl App {
                 return;
             }
             notified.await;
-        }
-    }
-    pub(crate) fn detached(&self) -> Detached {
-        Detached {
-            inner: Arc::clone(&self.inner),
-            events: Arc::clone(&self.events),
-            linked_events: Arc::clone(&self.linked_events),
-            linked_authority_changed: Arc::clone(&self.linked_authority_changed),
-            native: self.native.clone(),
         }
     }
     pub(crate) fn native_connection(&self) -> Arc<dyn crate::opencode_wire::NativeConnection> {

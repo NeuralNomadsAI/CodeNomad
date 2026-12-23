@@ -3,17 +3,14 @@
 //!
 //! Serves hits from any lane's last-known catalogue (even expired or invalidated) after
 //! verifying the checkout on disk with filesystem reads only, and settles cold / post-restart
-//! folders via `strict_discover_checkout` without awaiting Git. Stale or cold Git hits
-//! trigger a single coalesced background `HttpLane::Discovery` refresh.
+//! folders via `strict_discover_checkout` without awaiting Git. The caller refreshes the
+//! inventory after the response (`refresh_after_read`).
 use super::super::git_discovery::{StrictCheckout, strict_discover_checkout};
 use super::super::{DirectoryAuthority, DirectoryProof, ProofMode, catalogue_proof};
 use super::directory::{MediaRequest, Permit, bind_authority, canonical_root_proof};
 use crate::worktrees::{
     VerifiedPlacement,
-    inventory::{
-        LastKnownLookup, Tree, checkout_slug, default_owner, last_known_catalogue, physical_checkout,
-        trigger_background_http_refresh,
-    },
+    inventory::{LastKnownLookup, Tree, checkout_slug, default_owner, last_known_catalogue, physical_checkout},
     linked::native_error,
 };
 use crate::{App, Workspace, fs_util::paths};
@@ -104,7 +101,7 @@ pub(in crate::worktrees) enum FastPlacement {
 pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspace, path: &Path) -> FastPlacement {
     match last_known_catalogue(app, w, None) {
         LastKnownLookup::MissingGit => return FastPlacement::Indeterminate,
-        LastKnownLookup::Git { catalogue, needs_refresh } => {
+        LastKnownLookup::Git(catalogue) => {
             let opened = w.path.clone();
             let target = path.to_path_buf();
             let hit = tokio::task::spawn_blocking(move || {
@@ -113,9 +110,6 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
             .await
             .unwrap_or(None);
             if let Some(tree) = hit {
-                if needs_refresh {
-                    trigger_background_http_refresh(app, w);
-                }
                 return FastPlacement::Owned(VerifiedPlacement::with_tree(tree));
             }
         }
@@ -125,7 +119,7 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
     let scope = app.scope.clone();
     let opened = w.path.clone();
     let target = path.to_path_buf();
-    let check = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         match fs_git_pair_proof(&scope, &opened, &target, &target) {
             FsGitCheck::SameRepo { target_tree, projected, .. } => {
                 if target == projected {
@@ -148,12 +142,7 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
         }
     })
     .await
-    .unwrap_or(FastPlacement::Indeterminate);
-
-    if matches!(check, FastPlacement::Owned(_)) {
-        trigger_background_http_refresh(app, w);
-    }
-    check
+    .unwrap_or(FastPlacement::Indeterminate)
 }
 
 pub(super) enum FastMedia {
@@ -172,7 +161,7 @@ pub(super) async fn try_fast_media_directory(
         let authority = DirectoryAuthority::capture(req.app, req.workspace);
         match last_known_catalogue(req.app, req.workspace, Some(req.endpoint)) {
             LastKnownLookup::MissingGit => return Ok(FastMedia::Indeterminate),
-            LastKnownLookup::Git { catalogue, needs_refresh } => {
+            LastKnownLookup::Git(catalogue) => {
                 let opened = req.workspace.path.clone();
                 let target = req.path.to_path_buf();
                 let external = req.external;
@@ -194,9 +183,6 @@ pub(super) async fn try_fast_media_directory(
                     continue;
                 }
                 if let Some(proof) = proof {
-                    if needs_refresh {
-                        trigger_background_http_refresh(req.app, req.workspace);
-                    }
                     return Ok(FastMedia::Resolved(bind_authority(authority, Some(proof))));
                 }
             }
@@ -247,10 +233,7 @@ pub(super) async fn try_fast_media_directory(
             continue;
         }
         return match step {
-            FsStep::GitProof(proof) => {
-                trigger_background_http_refresh(req.app, req.workspace);
-                Ok(FastMedia::Resolved(bind_authority(authority, Some(proof))))
-            }
+            FsStep::GitProof(proof) => Ok(FastMedia::Resolved(bind_authority(authority, Some(proof)))),
             FsStep::NonGitRoot => Ok(FastMedia::Resolved(canonical_root_proof(&req.workspace.path, false, slot).await)),
             FsStep::Denied => Ok(FastMedia::Resolved(None)),
             FsStep::Indeterminate => Ok(FastMedia::Indeterminate),

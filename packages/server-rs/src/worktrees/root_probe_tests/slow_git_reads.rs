@@ -26,16 +26,6 @@ fn other_case(path: &std::path::Path) -> String {
     if cfg!(windows) { path.to_uppercase() } else { path.into_owned() }
 }
 
-async fn wait_discovery_populated(h: &Harness) {
-    for _ in 0..100 {
-        if linked::is_http_inventory_warm(&h.app, h.id) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("background discovery refresh did not warm the cache in time");
-}
-
 #[tokio::test]
 async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
     let _git = crate::git::test_git_serial().await;
@@ -106,9 +96,8 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
             .expect("cold subfolder placement must not wait for Git");
     assert_eq!(cold_sub_place.err(), Some(false));
 
-    // Release Git so the coalesced background refresh finishes and verify slugs match.
+    // Release Git and verify the slugs a scan would give.
     drop(hang);
-    wait_discovery_populated(&h).await;
     let fresh_cat =
         linked::http_read(&h.app, &h.ws, linked::ReadMode::Validated).await.unwrap().snapshot.catalogue().unwrap();
     let expected_ext_slug = fresh_cat.by_directory(&external_str).unwrap().slug.clone();
@@ -202,7 +191,7 @@ async fn removed_and_replaced_worktrees_are_noticed_and_writes_still_wait_for_gi
     assert!(
         tokio::time::timeout(
             Duration::from_millis(150),
-            ownership::mutation_media_directory(&h.app, &h.ws, &endpoint, &external, &external),
+            ownership::awaited_media_directory(&h.app, &h.ws, &endpoint, &external, &external),
         )
         .await
         .is_err(),

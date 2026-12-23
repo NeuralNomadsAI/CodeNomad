@@ -420,7 +420,12 @@ pub(super) async fn admit_location_and_session(
                 }
             };
             match placement {
-                Ok(verified) => Some(verified),
+                Ok(verified) => {
+                    if read && let Some(directory) = record["location"]["directory"].as_str() {
+                        crate::worktrees::ownership::refresh_after_read(app, workspace, endpoint, directory);
+                    }
+                    Some(verified)
+                }
                 Err(elsewhere) => {
                     if input_checkout.is_some() && record["location"].get("workspaceID").is_none() {
                         None

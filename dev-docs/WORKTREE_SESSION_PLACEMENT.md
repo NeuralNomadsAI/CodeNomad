@@ -108,7 +108,9 @@ Conversation reads (session GET, message list, `session-history/*`) never wait
 for Git when the filesystem can answer. They use the last known catalogue, expired
 or invalidated included, after checking the checkout on disk; a folder it does
 not list is owned when filesystem discovery finds the opened repository's common
-Git directory. One coalesced discovery refresh then runs in the background. An
+Git directory. Unless a snapshot is fresh, the inventory proof then runs after the
+response with the same native calls as an awaited one (`refresh_after_read`:
+registrations first, discovery only when they cannot prove the folder). An
 ambiguous layout, a Git environment override or a foreign owner waits for a scan.
 Writes, cleanup, pruning and strict media keep their fresh proof
 (`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
