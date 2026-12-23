@@ -5,7 +5,6 @@ use serde_json::json;
 const ORDER: &str = "Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE";
 const HEADER: &str = r#"{"root":{"version":1,"id":"alpha","projectID":"fixture-project","projectCanonical":"/repo","title":"Owned mission","excerpt":"Owned mission objective 🦀","template":"custom","status":"active","coordinatorSessionId":"ses_fixture","revision":3,"createdAt":1,"updatedAt":3,"historyTruncated":false,"bodies":{}},"collections":{"actors":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true},"history":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true},"reports":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true}},"tasks":{"page":{"order":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE","offset":0,"end":1,"total":1,"reports":0,"counts":{"ready":1}},"pins":[],"reportPins":[],"version":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE"}}"#;
 const TASKS: &str = r#"{"taskPage":{"order":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE","offset":0,"end":1,"total":1,"reports":0,"counts":{"ready":1}},"tasks":[{"id":"task-one","key":"task-one","title":"Owned task","role":"specialist","status":"ready","blockedBy":[],"order":0,"createdAt":1,"updatedAt":3,"dependents":0,"reportCount":0,"outstandingExecution":false}],"reports":[]}"#;
-const RECEIPT: &str = r#"{"receiptID":"evt-actor","sessionID":"ses_fixture","acknowledgementState":"known","nativeAcknowledgement":{"missionID":"alpha","operationID":"op-fixture","sessionID":"ses_fixture","action":"pause","disposition":"interrupt-observed","interrupt":{"interrupted":true},"cancellations":[],"descendants":{"observed":2,"interrupted":1,"cancelled":0,"unconfirmed":1,"complete":false,"sessions":["ses-child-quiet","ses-child-pending"]}}}"#;
 
 #[test]
 fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
@@ -268,7 +267,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         click(&mut rt, "right-panel-tab-missions");
         assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Missions);
         let mut seen_calendars = false;
-        for _ in 0..3 {
+        for _ in 0..2 {
             let req = http.accept().await;
             if req
                 .header
@@ -284,30 +283,15 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             );
             let source = req.body["source"].as_str().unwrap();
             let text = r#"{"id":"alpha","title":"Alpha 🦀","objective":"Fixture","status":"active","coordinatorSessionId":"ses_fixture","actorCount":1,"updatedAt":1,"revision":1}"#;
-            let (order, pieces) = if source == "summaries" {
-                assert_eq!(req.body["initial"], true);
-                (
-                    "pQZDmPIGPngSQdn6a5560UWeBbykj_5zv2m5P6NiqW4",
-                    vec![
-                        json!({"index":0,"offset":0,"characters":text.encode_utf16().count(),"text":text}),
-                    ],
-                )
-            } else {
-                assert_eq!(source, "cleanups");
-                let text = r#"{"missionID":"pending","deletionID":"pending-delete","requestID":"request-pending","expectedRevision":4,"deleteManagedSessions":true,"objective":"Only document cleanup","removed":0,"retained":0,"pending":0,"reasons":[],"createdAt":1.2,"documentPending":true}"#;
-                (
-                    "avT82Y_MBECsXLRw2uK9T35u7Z3kBrjXEox3HpLTKRQ",
-                    vec![json!({"index":0,"offset":0,"characters":text.len(),"text":text})],
-                )
-            };
-            let total = pieces.len();
-            let mut page = json!({"available":true,"version":1,"source":source,"projectID":"fixture-project",
-                "discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-                "window":{"order":order,"offset":0,"end":total,"total":total},
-                "page":{"digest":order,"total":total,"pieces":pieces}});
-            if source == "summaries" {
-                page["finishHighWater"] = 0.into();
-            }
+            assert_eq!(source, "summaries");
+            assert_eq!(req.body["initial"], true);
+            let order = "pQZDmPIGPngSQdn6a5560UWeBbykj_5zv2m5P6NiqW4";
+            let page = json!({"available":true,"version":1,"source":source,"projectID":"fixture-project",
+            "finishHighWater":0,"discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
+            "window":{"order":order,"offset":0,"end":1,"total":1},
+            "page":{"digest":order,"total":1,"pieces":[
+                {"index":0,"offset":0,"characters":text.encode_utf16().count(),"text":text}
+            ]}});
             req.reply(200, page).await;
         }
         assert!(
@@ -315,9 +299,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             "Opening Missions loads programmed calendars"
         );
         until(&mut rt, &signal, |rt| {
-            let tree = rt.accessibility_json().to_string();
-            tree.contains("Alpha 🦀")
-                && tree.contains(crate::strings::t("missions.cleanup.documentPending"))
+            rt.accessibility_json().to_string().contains("Alpha 🦀")
         })
         .await;
         click(&mut rt, "mission-row-alpha");
@@ -381,33 +363,6 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             .await;
         test_http::wait(signal.recv()).await.unwrap();
         tick(&mut rt);
-        click(&mut rt, "control.receipts");
-        let receipts = http.accept().await;
-        assert_eq!(
-            receipts.body,
-            json!({"source":"mission","missionID":"alpha","field":"control","part":"receipts","window":{"offset":0}})
-        );
-        let digest = "rP23EDXdvL_epC0d9GiNxzXO5BekTQKgEj_v548s3pA";
-        let mut page = detail_page("mission", RECEIPT, digest);
-        page.as_object_mut().unwrap().remove("header");
-        page["field"] = json!("control");
-        page["part"] = json!("receipts");
-        page["window"] = json!({"order":digest,"offset":0,"end":1,"total":1});
-        receipts.reply(200, page).await;
-        until(&mut rt, &signal, |rt| {
-            rt.find("receipt-evt-actor").is_some()
-        })
-        .await;
-        let has_descendant = |rt: &rune::Runtime<State>| {
-            rt.accessibility_json()
-                .to_string()
-                .contains("ses-child-pending")
-        };
-        assert!(!has_descendant(&rt));
-        click(&mut rt, "receipt-evt-actor");
-        assert!(has_descendant(&rt));
-        click(&mut rt, "receipt-evt-actor");
-        assert!(!has_descendant(&rt));
         let ui = rt.state.workspace.as_ref().unwrap();
         assert!(
             matches!(&ui.entries[ui.active].saved,Tab::Workspace(w) if w.view.selected_mission.as_deref()==Some("alpha"))
@@ -434,7 +389,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         tick(&mut rt);
         let mut detail = false;
         let mut calendars = false;
-        for _ in 0..5 {
+        for _ in 0..4 {
             let req = http.accept().await;
             detail |= req.body == json!({"source":"mission","missionID":"alpha","header":true});
             calendars |= req
@@ -456,7 +411,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         tick(&mut rt);
         let mut detail = false;
         let mut calendars = false;
-        for _ in 0..5 {
+        for _ in 0..4 {
             let req = http.accept().await;
             detail |= req.body["source"] == "mission";
             calendars |= req

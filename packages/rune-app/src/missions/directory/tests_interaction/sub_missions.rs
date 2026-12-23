@@ -283,13 +283,13 @@ fn clicking_off_page_child_mission_node_selects_expands_and_refreshes() {
         attention_end: 0,
     });
 
-    assert!(!state.busy(Kind::Summaries));
+    assert!(!state.busy());
     state.select_task("msn-root", "tsk-off", "off-node");
     assert_eq!(state.selected.as_deref(), Some("msn-offpage"));
     assert!(state.is_mission_expanded("msn-root"));
     assert!(state.is_mission_expanded("msn-offpage"));
     assert!(
-        state.busy(Kind::Summaries),
+        state.busy(),
         "selecting an off-page childMissionID must trigger a directory refresh"
     );
 }
@@ -364,7 +364,6 @@ fn creating_sub_mission_under_collapsed_parent_expands_parent_and_shows_child() 
         child.parent_id = Some("msn-root".into());
         child.root_id = Some("msn-root".into());
         assert!(state.accept(
-            Kind::Summaries,
             Read::Refresh,
             page("project", "after-create", 0, 2, vec![parent_after, child]),
         ));
@@ -391,7 +390,6 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
     state.one_time.prefs_loaded = true;
     state.open_create_sub_mission("msn-old-parent");
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page(
             "project-b",
@@ -402,35 +400,6 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
         ),
     ));
     let Some(Mode::Create(draft)) = &state.one_time.mode else {
-        panic!("expected create draft");
-    };
-    assert_eq!(draft.parent_id, None);
-
-    // 1b. First project page arriving via Kind::Cleanups before Kind::Summaries also clears parent_id.
-    let mut cleanups_first = Panel::new(
-        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
-        None,
-        Reads::default(),
-        Arc::new(|| {}),
-    );
-    cleanups_first.one_time.prefs_loaded = true;
-    cleanups_first.open_create_sub_mission("msn-old-parent");
-    assert!(cleanups_first.accept(
-        Kind::Cleanups,
-        Read::Refresh,
-        DirectoryPage {
-            project_id: "project-b".into(),
-            window: Window {
-                order: "order-b".into(),
-                offset: 0,
-                end: 0,
-                total: 0,
-            },
-            rows: DirectoryRows::Cleanups(Vec::new()),
-            finish_high_water: None,
-        },
-    ));
-    let Some(Mode::Create(draft)) = &cleanups_first.one_time.mode else {
         panic!("expected create draft");
     };
     assert_eq!(draft.parent_id, None);
@@ -448,7 +417,6 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
         draft.uncertain_request = Some("req-in-flight".into());
     }
     assert!(uncertain.accept(
-        Kind::Summaries,
         Read::Refresh,
         page(
             "project-b",
@@ -505,7 +473,7 @@ fn parent_breadcrumb_guards_self_parent_handles_off_page_and_filter_chevron_matc
     rt.pointer_up(px, py);
     rt.frame(0.04);
     assert_eq!(rt.state.0.selected.as_deref(), Some("msn-offpage-parent"));
-    assert!(rt.state.0.busy(Kind::Summaries));
+    assert!(rt.state.0.busy());
 
     // 2. When filter_active shows children beneath a collapsed parent, its chevron reports Collapse.
     let mut root = summary("r1", "Alpha Root");

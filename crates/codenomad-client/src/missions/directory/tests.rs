@@ -44,94 +44,16 @@ fn publishes_a_verified_complete_row_with_utf16_offsets() {
     let answer = read.accept(envelope(false)).unwrap().unwrap();
     assert_eq!(answer.project_id, "project");
     assert_eq!(answer.finish_high_water, Some(7));
-    let DirectoryRows::Summaries(rows) = answer.rows else {
-        panic!("summary directory");
-    };
+    let rows = answer.rows;
     assert_eq!(rows[0].objective, "😀");
     assert_eq!(rows[0].coordinator_session_id, "ses_one");
-}
-
-#[test]
-fn reads_the_servers_nonempty_cleanup_projection() {
-    // Output of projectMissionCleanups(events("pending", 1)) from cleanup-projection.test.ts.
-    const ROW: &str = r#"{"missionID":"pending","deletionID":"pending-delete","requestID":"request-pending","expectedRevision":4,"deleteManagedSessions":true,"objective":"Latest objective","removed":0,"retained":0,"pending":1,"reasons":[],"createdAt":1.2}"#;
-    let mut read = reader()
-        .read
-        .backend
-        .mission_cleanups(Some("project"), 0, None)
-        .unwrap();
-    let page = read
-        .accept(json!({
-            "available": true, "version": 1, "projectID": "project", "source": "cleanups",
-            "discardedEvents": 0, "controlUnavailable": false,
-            "notificationUnavailable": false, "cleanupUnavailable": false,
-            "window": {"order": ORDER, "offset": 0, "end": 1, "total": 1},
-            "page": {
-                "digest": "9FZPnco2qtddMIj1YpB-RcirZ_1Xpjwn71NrXFoZMkU", "total": 1,
-                "pieces": [{"index": 0, "offset": 0, "characters": ROW.len(), "text": ROW}]
-            }
-        }))
-        .unwrap()
-        .unwrap();
-    let DirectoryRows::Cleanups(rows) = page.rows else {
-        panic!("cleanup directory");
-    };
-    let cleanup = &rows[0];
-    assert_eq!(
-        (
-            &*cleanup.mission_id,
-            &*cleanup.deletion_id,
-            &*cleanup.request_id
-        ),
-        ("pending", "pending-delete", "request-pending")
-    );
-    assert_eq!(cleanup.pending, 1);
-}
-
-#[test]
-fn verifies_cleanup_at_the_utf16_emoji_boundary_without_repairing_the_page() {
-    let raw = format!("{}🦀", "a".repeat(239));
-    assert_eq!(raw.encode_utf16().count(), 241);
-    // The producer emits the 239 complete UTF-16 units; the Node UTF-16LE digest covers that exact row.
-    let objective = raw.strip_suffix('🦀').unwrap();
-    let text = format!(
-        r#"{{"missionID":"pending","deletionID":"pending-delete","requestID":"request-pending","expectedRevision":4,"deleteManagedSessions":true,"objective":"{objective}","removed":0,"retained":0,"pending":0,"reasons":[],"createdAt":1.2,"documentPending":true}}"#
-    );
-    let mut read = reader()
-        .read
-        .backend
-        .mission_cleanups(Some("project"), 0, None)
-        .unwrap();
-    let mut page = json!({
-        "available":true,"version":1,"projectID":"project","source":"cleanups","discardedEvents":0,
-        "controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-        "window":{"order":ORDER,"offset":0,"end":1,"total":1},
-        "page":{"digest":"k-0u0efUCaLKM01wV1fBMALyDqueT-8buKHhbdllXj4","total":1,"pieces":[
-            {"index":0,"offset":0,"characters":text.encode_utf16().count(),"text":text}]}
-    });
-    let DirectoryRows::Cleanups(rows) = read.accept(page.clone()).unwrap().unwrap().rows else {
-        panic!("cleanup directory");
-    };
-    assert_eq!(rows[0].objective, objective);
-    assert_eq!(rows[0].document_pending, Some(true));
-    page["page"]["pieces"][0]["text"] = json!(text.replace(objective, &format!("{objective}x")));
-    page["page"]["pieces"][0]["characters"] = json!(text.encode_utf16().count() + 1);
-    assert!(
-        reader()
-            .read
-            .backend
-            .mission_cleanups(Some("project"), 0, None)
-            .unwrap()
-            .accept(page)
-            .is_err()
-    );
 }
 
 #[test]
 fn never_publishes_mixed_invalid_or_tampered_pages() {
     for (pointer, changed) in [
         ("/projectID", json!("other")),
-        ("/source", json!("cleanups")),
+        ("/source", json!("tasks")),
         ("/window/order", json!(DIGEST)),
         ("/page/pieces/0/offset", json!(1)),
         ("/page/pieces/0/characters", json!(999_999)),

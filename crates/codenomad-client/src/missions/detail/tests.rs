@@ -254,7 +254,6 @@ fn task_detects_sub_mission_kind_and_child_mission_id() {
 #[test]
 fn v2_compat_wire_shapes_decode_through_client_parsers() {
     use crate::missions::{
-        DirectoryRows,
         codec::digest,
         one_time::{CreateMissionOutcome, settle_create},
     };
@@ -333,9 +332,7 @@ fn v2_compat_wire_shapes_decode_through_client_parsers() {
         }))
         .unwrap()
         .unwrap();
-    let DirectoryRows::Summaries(summaries) = page.rows else {
-        panic!("expected summaries");
-    };
+    let summaries = page.rows;
     assert_eq!(summaries.len(), 2);
     assert_eq!(summaries[1].parent_id.as_deref(), Some("msn_root"));
     assert_eq!(summaries[1].root_id.as_deref(), Some("msn_root"));

@@ -1,5 +1,5 @@
 use super::{
-    Kind, Panel,
+    Panel,
     row_activity::{
         MAX_CONCURRENT_ROW_ACTIVITY_PROBES, ROW_ACTIVITY_INTERVAL, RowObservation,
         flag_probe_wanted,
@@ -274,7 +274,7 @@ impl Panel {
                 entry.display = RowActivity::default();
             }
         }
-        if self.busy(Kind::Summaries) {
+        if self.busy() {
             self.row_activity_due.get_or_insert(self.now + 0.25);
             return;
         }

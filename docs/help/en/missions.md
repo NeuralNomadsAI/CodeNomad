@@ -186,4 +186,4 @@ Choose **More actions → Edit selected mission**. The creation form opens with 
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
-To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. **Conversation cleanup** shows remaining cleanup and explicit retries. Removing a saved configuration keeps the Mission.
+To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. Removing a saved configuration keeps the Mission.

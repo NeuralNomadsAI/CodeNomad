@@ -289,7 +289,6 @@ impl Panel {
                 self.row_flag_deferred.remove(previous);
             }
             self.calendars.editor = None;
-            self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();
             self.observation.reset();

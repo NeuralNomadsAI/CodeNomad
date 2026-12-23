@@ -174,13 +174,6 @@ pub(crate) fn danger_button_tx<S: 'static>(
 pub fn clear_focus(tx: &mut rune::Tx) {
     tx.blur();
 }
-/// Disabled kit button visuals that remain keyboard-focusable (`aria-disabled`).
-pub fn focusable_disabled_button(label: &str) -> El {
-    crate::button::Button::<()>::secondary(label)
-        .disabled(true)
-        .focusable_when_disabled(true)
-        .build()
-}
 
 pub(crate) fn enter_action<S: 'static>(
     action: Rc<impl Fn(&mut S, &mut rune::Tx) + 'static + ?Sized>,

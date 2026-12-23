@@ -213,16 +213,6 @@ fn spawn_fixture(
                     response["page"] = page_value(rows);
                     "summaries".to_owned()
                 }
-                "cleanups" => {
-                    response["window"] = json!({
-                        "order": order,
-                        "offset": 0,
-                        "end": 0,
-                        "total": 0,
-                    });
-                    response["page"] = page_value(vec![]);
-                    "cleanups".to_owned()
-                }
                 "mission" => {
                     let id = request.body["missionID"].as_str().unwrap();
                     let i = mission_index(id);
@@ -437,8 +427,7 @@ fn initial_settled(panel: &Panel, with_tasks: bool) -> bool {
             .as_ref()
             .is_some_and(|s| s.header.root.id == "m-0")
         && panel.observation.has_current_page()
-        && !panel.busy(Kind::Summaries)
-        && !panel.busy(Kind::Cleanups)
+        && !panel.busy()
         && !panel.calendars.busy_read()
         && panel.row_activity_flights.is_empty()
         && panel.row_chevron_flights.is_empty()
@@ -740,7 +729,7 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
             &mut state,
             &mut clock,
             |p| {
-                !p.busy(Kind::Summaries)
+                !p.busy()
                     && !p.calendars.busy_read()
                     && p.row_activity_flights.is_empty()
                     && p.row_activities
@@ -777,7 +766,7 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
             &mut state,
             &mut clock,
             |p| {
-                !p.busy(Kind::Summaries)
+                !p.busy()
                     && !p.calendars.busy_read()
                     && p.detail
                         .snapshot
