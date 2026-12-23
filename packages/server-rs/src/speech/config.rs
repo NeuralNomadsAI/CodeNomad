@@ -8,6 +8,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
+use super::live_transcription::uses_live_transcription;
 use crate::settings::{
     Kind, Settings,
     document::{self, Doc},
@@ -466,6 +467,7 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("supportsStt".into(), json!(true));
     out.insert("supportsTts".into(), json!(true));
     out.insert("supportsStreamingTts".into(), json!(true));
+    out.insert("supportsLiveStt".into(), json!(uses_live_transcription(&stt.stt_model)));
     if let Some(url) = shared_base_url {
         out.insert("baseUrl".into(), json!(url));
     }

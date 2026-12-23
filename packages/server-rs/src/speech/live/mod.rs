@@ -1,6 +1,7 @@
 //! Live voice WebSocket gateway (`/api/speech/conversation/live`),
 //! matching `packages/server/src/speech/live-voice-gateway.ts`.
 pub(crate) mod contract;
+mod dictation;
 mod gemini;
 mod news;
 mod openai;
@@ -85,6 +86,8 @@ type Calls = Arc<Mutex<HashMap<String, Arc<CancellationToken>>>>;
 #[derive(Default)]
 pub struct LiveVoiceGateway {
     calls: Calls,
+    /// Held apart from `calls`, so that a dictation and a call never end each other.
+    dictations: Calls,
     #[cfg(test)]
     test_overrides: Mutex<Option<TestOverrides>>,
 }
@@ -237,9 +240,12 @@ pub(super) async fn upgrade(
     if request.headers().contains_key(header::SEC_WEBSOCKET_PROTOCOL) {
         return refuse(Status::NOT_FOUND);
     }
-    let Some(engine) = LiveVoiceEngine::from_query(request.uri().query()) else {
+    let query = request.uri().query();
+    // `None` is a dictation.
+    let engine = LiveVoiceEngine::from_query(query);
+    if engine.is_none() && query != Some(dictation::QUERY) {
         return refuse(Status::NOT_FOUND);
-    };
+    }
     let host = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     if is_preview_host(host) {
         return refuse(Status::FORBIDDEN);
@@ -319,7 +325,12 @@ pub(super) async fn upgrade(
         };
         let client =
             WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(client_ws_config())).await;
-        run_session(gateway_app, client, engine, (identity, device), principal, socket_cancel).await;
+        match engine {
+            Some(engine) => {
+                run_session(gateway_app, client, engine, (identity, device), principal, socket_cancel).await
+            }
+            None => dictation::run(gateway_app, client, identity, principal, socket_cancel).await,
+        }
     });
 
     Response::builder()

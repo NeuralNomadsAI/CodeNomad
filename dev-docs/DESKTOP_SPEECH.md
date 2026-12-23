@@ -104,6 +104,25 @@ endpoint untouched.
 - [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft. Partial results feed the [preview](#words-heard-while-recording), joined to the segments already finished.
 - The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
 
+## Live dictation
+
+When the configured transcription model is `gpt-live-transcribe` (typed in the Dictation settings), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
+
+The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
+
+| Client sends | Server sends |
+| --- | --- |
+| `{"type":"start","sampleRate":8000\|16000\|24000,"language"?,"prompt"?}` | `{"type":"ready"}` once the provider session is configured |
+| `{"type":"audio","pcm":"<base64 PCM16 mono>"}`, from the start on | `{"type":"partial","text":...}`: the whole text so far |
+| `{"type":"audio-end"}` to finish | `{"type":"final","text":...}`, then close `stopped` |
+| `{"type":"stop"}` or closing the socket, to cancel | close; nothing is committed |
+
+A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The app keeps its recording and posts it to `/api/speech/transcribe` when the events end before `final` or the client library refuses audio.
+
+The provider takes 24 kHz only, so the server resamples from the declared rate. It drops words fed faster than real time, so the server sends 100 ms chunks no faster than they were spoken: audio held while the provider connected delays the text by as much. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
+
+`POST /api/speech/transcribe` sends every finished recording to the file endpoint with `gpt-transcribe`.
+
 ## Words heard while recording
 
 [`composer/speech/partial.rs`](../packages/rune-app/src/composer/speech/partial.rs) keeps the latest `CaptureEvent::Partial` of the current dictation and shows it on one line above the editor, its start giving way to the latest words. It stays while the recording is transcribed and leaves with the dictation: completion, cancellation or a scope change. It never enters the draft or recovery, and it has no live region, so a screen reader does not talk into the microphone. API dictation has no preview: audio leaves the device only once the recording stops.
@@ -271,4 +290,4 @@ Record the OS release/distribution and architecture, engine, input language, and
 
 Unit test sources:
 - `packages/rune-app/src/platform/speech/mod.rs`, `packages/rune-app/src/platform/speech/hex/mod.rs` and `packages/rune-app/src/settings/speech/device.rs` cover routing, artifact identity and preference writes.
-- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes).
+- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes; live dictation in `live_tests/dictation.rs`).

@@ -212,12 +212,14 @@ async fn read_next_frame<R: AsyncRead + Unpin>(
     }
 }
 
-pub fn connect_task(
+pub(super) fn connect_task<E: Send + 'static>(
     backend: &Backend,
-    engine: LiveVoiceEngine,
+    wire: Wire<E>,
     wake: Wake,
 ) -> (
-    LiveVoiceSocket,
+    Receiver<E>,
+    Sender<OutboundCommand>,
+    Box<dyn FnOnce() + Send>,
     std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
 ) {
     let (event_tx, event_rx) = bounded(128);
@@ -225,39 +227,32 @@ pub fn connect_task(
     let (cancel_tx, cancel_rx) = bounded::<()>(1);
     let backend = backend.clone();
     let task = Box::pin(async move {
+        let closed = wire.closed;
         let reason = futures_lite::future::or(
-            run_socket(&backend, engine, &event_tx, &cmd_rx, &wake),
+            run_socket(&backend, wire, &event_tx, &cmd_rx, &wake),
             async {
                 let _ = cancel_rx.recv().await;
                 LiveVoiceCloseReason::Stopped
             },
         )
         .await;
-        let _ = event_tx.send(LiveVoiceEvent::Closed(reason)).await;
+        let _ = event_tx.send(closed(reason)).await;
         wake();
     });
-    let sock = LiveVoiceSocket::new(
-        event_rx,
-        cmd_tx,
-        Some(Box::new(move || {
-            cancel_tx.close();
-        })),
-    );
-    (sock, task)
+    let close: Box<dyn FnOnce() + Send> = Box::new(move || {
+        cancel_tx.close();
+    });
+    (event_rx, cmd_tx, close, task)
 }
 
-async fn run_socket(
+async fn run_socket<E>(
     backend: &Backend,
-    engine: LiveVoiceEngine,
-    event_tx: &Sender<LiveVoiceEvent>,
+    wire: Wire<E>,
+    event_tx: &Sender<E>,
     cmd_rx: &Receiver<OutboundCommand>,
     wake: &Wake,
 ) -> LiveVoiceCloseReason {
-    let url_str = format!(
-        "{}{LIVE_VOICE_PATH}?engine={}",
-        backend.base,
-        engine.as_str()
-    );
+    let url_str = format!("{}{LIVE_VOICE_PATH}?{}", backend.base, wire.query);
     let Ok(parsed) = reqwest::Url::parse(&url_str) else {
         return LiveVoiceCloseReason::Connection;
     };
@@ -312,10 +307,12 @@ async fn run_socket(
         return LiveVoiceCloseReason::Connection;
     };
     let (mut reader, mut writer) = tokio::io::split(upgraded);
-    if event_tx.send(LiveVoiceEvent::Connected).await.is_err() {
-        return LiveVoiceCloseReason::Stopped;
+    if let Some(connected) = wire.connected {
+        if event_tx.send(connected).await.is_err() {
+            return LiveVoiceCloseReason::Stopped;
+        }
+        wake();
     }
-    wake();
 
     enum ControlOut {
         Pong(Vec<u8>),
@@ -384,14 +381,10 @@ async fn run_socket(
         };
         match frame {
             Ok(RawFrame::Text(text)) => {
-                let Some(parsed) = parse_server_message(engine, &text) else {
+                let Some(parsed) = (wire.parse)(&text) else {
                     break LiveVoiceCloseReason::InvalidMessage;
                 };
-                if event_tx
-                    .send(LiveVoiceEvent::Message(parsed))
-                    .await
-                    .is_err()
-                {
+                if event_tx.send(parsed).await.is_err() {
                     break LiveVoiceCloseReason::Stopped;
                 }
                 wake();

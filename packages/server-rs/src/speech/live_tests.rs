@@ -1,6 +1,8 @@
 //! Parity tests for `/api/speech/conversation/live` WebSocket gateway:
 //! Gemini Live + OpenAI Realtime handshakes, tool calls, truncation, cancel race,
 //! busy/unconfigured close codes, secret redaction, origin/protocol guards, revocation, and remote admission.
+mod dictation;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
