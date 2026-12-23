@@ -362,7 +362,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
             pid: std::process::id(),
             start_id: uuid::Uuid::new_v4().to_string(),
             url: local_url.clone(),
-            server_id: runtime_server_id,
+            server_id: runtime_server_id.map(|id| id.to_string()),
             server_version: config::VERSION.to_owned(),
             cookie_name: state.auth.cookie_name().to_owned(),
             attach_token,

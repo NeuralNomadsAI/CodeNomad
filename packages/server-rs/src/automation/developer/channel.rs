@@ -152,21 +152,26 @@ impl Channel {
     ) -> Result<Value, String> {
         let id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
-        {
+        // The guard must end with this block: it cannot be held across an await.
+        let unattached = {
             let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !state.attached() {
-                drop(state);
-                return crate::host::native_parent::request(method, params, timeout).await;
+                Some(params)
+            } else {
+                if state.pending.len() >= MAX_PENDING {
+                    return Err("Too many pending native requests".into());
+                }
+                let deadline_ms = std::time::SystemTime::now()
+                    .checked_add(timeout)
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                state.pending.insert(id, tx);
+                state.queue.push_back(Queued { id, method: method.to_owned(), params, deadline_ms });
+                None
             }
-            if state.pending.len() >= MAX_PENDING {
-                return Err("Too many pending native requests".into());
-            }
-            let deadline_ms = std::time::SystemTime::now()
-                .checked_add(timeout)
-                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            state.pending.insert(id, tx);
-            state.queue.push_back(Queued { id, method: method.to_owned(), params, deadline_ms });
+        };
+        if let Some(params) = unattached {
+            return crate::host::native_parent::request(method, params, timeout).await;
         }
         self.wake.notify_one();
         let _guard = PendingGuard { channel: self, id };
