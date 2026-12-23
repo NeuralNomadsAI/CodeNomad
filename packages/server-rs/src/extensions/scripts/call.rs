@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use super::super::{DISABLED, INVALID, LIMIT, MISSING, UNAVAILABLE, payload_bytes, response};
 use super::{
     capabilities::{images_status, preferences_set, work_items},
-    store::{granted_check, granted_permission, with_granted},
+    store::{granted_check, with_granted},
 };
 use crate::{Shared, auth::Principal};
 
@@ -87,7 +87,7 @@ pub(super) async fn call(
         if bytes.len() > limit {
             return Err(LIMIT);
         }
-        let (needed, prompts, cached_prefs, plugin_record) = with_granted(&app, &id, &p.digest, |record| {
+        let (prompts, cached_prefs, plugin_record) = with_granted(&app, &id, &p.digest, |record| {
             let needed = permission(&p.method).ok_or(INVALID)?;
             if !record.manifest.permissions.iter().any(|held| held == needed) {
                 return Err(DISABLED);
@@ -97,7 +97,7 @@ pub(super) async fn call(
             let prefs = (p.method == "preferences.get")
                 .then(|| if record.preferences.is_object() { record.preferences.clone() } else { json!({}) });
             let plugin_record = p.method.starts_with("plugin.").then(|| record.clone());
-            Ok((needed, prompts, prefs, plugin_record))
+            Ok((prompts, prefs, plugin_record))
         })?;
         if let Some(prefs) = cached_prefs {
             return Ok(prefs);
@@ -128,6 +128,16 @@ pub(super) async fn call(
                     &input,
                     limit,
                     remaining,
+                )
+                .await
+                .map_err(|()| UNAVAILABLE)
+            }
+        };
+        let conversation = |mode: &'static str| {
+            let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
+            async move {
+                crate::sessions::pruning::panel_images_conversation(
+                    &app, &workspace, &endpoint, session, mode, deadline,
                 )
                 .await
                 .map_err(|()| UNAVAILABLE)
@@ -181,17 +191,7 @@ pub(super) async fn call(
                 json!({"paths": paths})
             }
             "conversation.status" => {
-                let retry_granted = || granted_permission(&app, &id, &p.digest, needed).is_ok();
-                let found = crate::sessions::pruning::panel_images_lookup(
-                    &app,
-                    &workspace,
-                    &endpoint,
-                    session,
-                    deadline,
-                    retry_granted,
-                )
-                .await
-                .map_err(|()| UNAVAILABLE)?;
+                let found = conversation("lookup").await?;
                 json!({
                     "lookup": found["status"].as_str().filter(|status| matches!(*status, "found" | "absent")).unwrap_or("unknown"),
                     "imageCount": null,
@@ -253,8 +253,7 @@ pub(super) async fn call(
             }
             mode => {
                 let mode = if mode == "conversation.open" { "open" } else { "new" };
-                let found =
-                    plugin("imagesConversation", session, json!({"mode": mode, "title": "Design"}), 64 * 1024).await?;
+                let found = conversation(mode).await?;
                 json!({"opened": found["status"] == "found", "created": found["created"] == true, "sessionID": found["sessionID"]})
             }
         };
