@@ -1,6 +1,10 @@
 use super::*;
-use crate::{files::test_http::Http, platform, strings};
+use crate::{
+    files::test_http::{Http, wait_woken, wake_channel},
+    platform, strings,
+};
 use serde_json::json;
+use std::time::Duration;
 
 #[test]
 fn folder_paths_native_open_sends_the_exact_selected_folder() {
@@ -42,6 +46,21 @@ fn selection_retry_repeats_failed_title_search() {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
+        let (wake, woken) = wake_channel();
+        rt.state.screen.launcher_mut().unwrap().wake = wake;
+        assert!(launcher::search::poll_fixture(&mut rt.state));
+        // The project folder's own page comes first, so rows show before Git answers.
+        let first = http.accept().await;
+        let line = first.header.lines().next().unwrap();
+        assert!(
+            line.starts_with("GET /api/workspaces/header-windows/instance/api/session?")
+                && line.contains("search=Alpha"),
+            "Retry lost the title filter: {line}"
+        );
+        first.reply(200, json!({"data": [], "cursor": null})).await;
+        wait_woken(&woken, Duration::from_secs(3), "first search page", || {
+            launcher::search::poll_fixture(&mut rt.state)
+        });
         assert!(launcher::search::poll_fixture(&mut rt.state));
         let inventory = http.accept().await;
         assert!(
@@ -49,7 +68,9 @@ fn selection_retry_repeats_failed_title_search() {
                 .header
                 .starts_with("GET /api/workspaces/header-windows/worktrees ")
         );
-        inventory.reply(200, json!({"worktrees": []})).await;
+        inventory
+            .reply(200, json!({"worktrees": [{"directory": "/linked"}]}))
+            .await;
         let request = http.accept().await;
         let line = request.header.lines().next().unwrap();
         assert!(

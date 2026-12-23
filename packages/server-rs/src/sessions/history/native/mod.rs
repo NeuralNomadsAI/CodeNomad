@@ -1,6 +1,6 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
 //! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]), `sessionAttachment` download and image gallery ([`lookup`]).
+//! plugin's history searches ([`search`]), `sessionAttachment` download, image gallery, media undo check and Images conversation ([`lookup`]).
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
@@ -49,7 +49,7 @@ use binding::{
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
 pub(super) use lookup::attachment;
-pub(crate) use lookup::images;
+pub(crate) use lookup::{images, images_conversation, outline_preview};
 use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
@@ -127,7 +127,7 @@ fn binding_cache() -> &'static Mutex<BindingCache> {
     CACHE.get_or_init(|| Mutex::new(BindingCache::default()))
 }
 
-fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
+pub(super) fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
     static LOGGED: OnceLock<Mutex<(u64, HashSet<(&'static str, &'static str)>)>> = OnceLock::new();
     let mut guard =
         LOGGED.get_or_init(|| Mutex::new((u64::MAX, HashSet::new()))).lock().unwrap_or_else(|e| e.into_inner());

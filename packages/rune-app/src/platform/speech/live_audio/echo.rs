@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sonora::{AudioProcessing, Config, StreamConfig, config::EchoCanceller};
+use sonora::{
+    AudioProcessing, Config, StreamConfig,
+    config::{EchoCanceller, TransparentModeType},
+};
 
 /// The canceller works on frames of 10 ms.
 const FRAME: Duration = Duration::from_millis(10);
@@ -37,7 +40,12 @@ struct State {
 impl Echo {
     pub(super) fn new(input_rate: u32, output_rate: u32) -> Self {
         let config = Config {
-            echo_canceller: Some(EchoCanceller::default()),
+            // Notices a headset, which returns no echo, after two seconds of sound from the
+            // assistant; the default mode takes six and erases the user meanwhile.
+            echo_canceller: Some(EchoCanceller {
+                transparent_mode: TransparentModeType::Hmm,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let (input, output) = (
@@ -206,9 +214,14 @@ mod tests {
         (sum / f64::from(count.max(1))).sqrt()
     }
 
-    /// Runs a call where the speaker reaches the microphone 130 ms later, at 40 % of its level.
-    /// Returns the loudness of the microphone and of the cleaned audio over the last two seconds.
-    fn call(assistant: bool, user: bool) -> (f64, f64) {
+    /// The speaker reaches the microphone at 40 % of its level.
+    const LOUDSPEAKER: Option<f32> = Some(0.4);
+    const HEADSET: Option<f32> = Some(0.0);
+
+    /// Runs a call where the `assistant`, if it speaks, reaches the microphone 130 ms later at
+    /// that level, and the user speaks from the second `user`. Returns the loudness of the
+    /// microphone and of the cleaned audio over the two seconds that follow `measured`.
+    fn call(assistant: Option<f32>, user: Option<u32>, measured: usize) -> (f64, f64) {
         const SECONDS: u32 = 8;
         let (input, output) = (16_000, 24_000);
         let spoken = voice(output, SECONDS, 7);
@@ -219,7 +232,7 @@ mod tests {
         let (mut mic, mut clean) = (Vec::new(), Vec::new());
         for step in 0..SECONDS * 10 {
             // The provider sends 200 ms at once, ahead of the playback.
-            if assistant && step.is_multiple_of(2) {
+            if assistant.is_some() && step.is_multiple_of(2) {
                 let from = (step * output / 10) as usize;
                 let chunk = &spoken[from..from + output as usize / 5];
                 echo.play(&bytes(chunk), t0 + STEP * step);
@@ -227,39 +240,50 @@ mod tests {
             let heard: Vec<i16> = (0..input / 10)
                 .map(|i| {
                     let at = step * input / 10 + i;
-                    let back = at.checked_sub(input * 130 / 1000).filter(|_| assistant);
-                    let echo = back.map_or(0.0, |at| {
-                        f32::from(spoken[(at * output / input) as usize]) * 0.4
+                    let back = at.checked_sub(input * 130 / 1000);
+                    let echo = back.zip(assistant).map_or(0.0, |(at, level)| {
+                        f32::from(spoken[(at * output / input) as usize]) * level
                     });
-                    let own = if user { said[at as usize] } else { 0 };
+                    let speaks = user.is_some_and(|from| at >= from * input);
+                    let own = if speaks { said[at as usize] } else { 0 };
                     echo as i16 + own
                 })
                 .collect();
             clean.extend(echo.hear(&bytes(&heard), false, t0 + STEP * (step + 1)));
             mic.extend(heard);
         }
-        let tail = input as usize * (SECONDS as usize - 2);
+        let (from, to) = (input as usize * measured, input as usize * (measured + 2));
         (
-            rms(mic[tail..].iter().copied()),
-            rms(samples(&clean[tail * 2..])),
+            rms(mic[from..to].iter().copied()),
+            rms(samples(&clean[from * 2..to * 2])),
         )
     }
 
     #[test]
     fn the_assistant_is_not_heard_through_the_microphone() {
-        let (mic, clean) = call(true, false);
-        assert!(clean < mic * 0.1, "echo {mic:.0}, left {clean:.0}");
+        for from in [0, 6] {
+            let (mic, clean) = call(LOUDSPEAKER, None, from);
+            assert!(clean < mic * 0.1, "{from} s: {mic:.0}, left {clean:.0}");
+        }
     }
 
     #[test]
     fn the_user_is_still_heard_alone_and_over_the_assistant() {
-        let (mic, clean) = call(false, true);
+        let (mic, clean) = call(None, Some(0), 6);
         assert!(clean > mic * 0.7, "alone: {mic:.0}, kept {clean:.0}");
-        let (_, clean) = call(true, true);
+        let (_, clean) = call(LOUDSPEAKER, Some(0), 6);
         assert!(
             clean > mic * 0.4,
             "over the assistant: {mic:.0}, kept {clean:.0}"
         );
+    }
+
+    #[test]
+    fn a_headset_user_is_heard_over_the_assistant_after_four_seconds() {
+        for from in [0, 2, 4] {
+            let (mic, clean) = call(HEADSET, Some(from), 4);
+            assert!(clean > mic * 0.7, "{from} s: {mic:.0}, kept {clean:.0}");
+        }
     }
 
     #[test]

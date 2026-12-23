@@ -679,6 +679,7 @@ async fn run_session(
                     }
                 }
                 ProtocolAction::RunTool { id, tool } => {
+                    news.told(&tool);
                     let (app, principal, device) = (app.clone(), principal.clone(), device.clone());
                     let (done, open) = (tool_done.clone(), open.clone().flatten());
                     tokio::spawn(async move {

@@ -268,6 +268,7 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
         rt.find("composer-voice").is_some(),
         "voice button must remain mounted while recording even when showPromptVoiceInput is false"
     );
+    rt.update(|s, _| speech::age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     wait_until(&mut rt, |s| s.draft.text == "Existing hello from voice");
