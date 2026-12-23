@@ -418,6 +418,7 @@ impl PushState {
     }
 
     /// Whether any subscription asks for `kind`, so nothing is read for an alert nobody wants.
+    /// May read the disk: never call it on the event bridge or a runtime thread.
     pub fn wants(&self, kind: PushAlertKind) -> bool {
         let mut slot = self.store.lock().unwrap();
         if slot.is_none() && !self.file.exists() {

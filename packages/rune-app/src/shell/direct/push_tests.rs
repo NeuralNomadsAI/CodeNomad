@@ -33,6 +33,11 @@ fn an_alert_without_a_thread_goes_to_its_conversation() {
         let launcher = s.screen.launcher().unwrap();
         assert_eq!(launcher.folder.text, "/elsewhere/project");
         assert!(launcher.pending);
+        // The opening failed: the alert leads to the history, and the jump is over.
+        s.screen.launcher_mut().unwrap().pending = false;
+        poll(s, tx);
+        assert!(crate::shell::notifications::history_open(s));
+        assert!(s.shell.direct.push_conversation.is_none());
     });
 }
 

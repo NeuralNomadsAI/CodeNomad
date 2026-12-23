@@ -11,7 +11,7 @@ CodeNomad delivers minimal, principal-bound Web Push alerts directly from `packa
 
 ## Needs input and Session done
 
-[`push/attention.rs`](../packages/server-rs/src/push/attention.rs) sends both from the server's OpenCode events, with or without an open window or project, once the server is connected to OpenCode.
+[`push/attention.rs`](../packages/server-rs/src/push/attention.rs) sends both from the server's OpenCode events, with or without an open window or project, once the server is connected to OpenCode: the desktop's server connects at startup, a standalone server once a project has been opened.
 
 | Alert | Sent | Silent |
 | --- | --- | --- |
@@ -20,9 +20,9 @@ CodeNomad delivers minimal, principal-bound Web Push alerts directly from `packa
 
 Mission schedule carriers ring neither. A question rings as its [Direct card](DIRECT_CHANNEL.md).
 
-Only live events ring: a request already waiting when the server starts or reconnects stays in the dock, so it never rings twice. An alert replaces the earlier one of the same conversation and kind. Each phone follows its own preferences, whatever any screen shows.
+Only live events ring: a request already waiting when the server starts or reconnects stays in the dock, so it never rings twice, and a reconnection drops the alerts still in their 3 s. An alert replaces the earlier one of the same conversation and kind. Each phone follows its own preferences, whatever any screen shows.
 
-The route names the conversation and the folder of the open project that owns it. The app selects that folder's tab, opening the folder when no tab has it, then the conversation ([`push_conversation.rs`](../packages/rune-app/src/shell/direct/push_conversation.rs)); any other navigation drops the jump.
+The route names the conversation and the folder of the open project that owns it. The app selects that folder's tab, opening the folder when no tab has it, then the conversation ([`push_conversation.rs`](../packages/rune-app/src/shell/direct/push_conversation.rs)); any other navigation drops the jump, and a step that cannot be taken (tab limit, failed opening) shows Notification History instead.
 
 ## Reading a Direct thread while an alert is queued
 

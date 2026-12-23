@@ -184,6 +184,32 @@ async fn a_finished_turn_rings_once_and_only_when_the_conversation_rests() {
 }
 
 #[tokio::test]
+async fn nothing_is_kept_once_an_alert_is_over() {
+    let f = Fixture::new().await;
+    f.phone("phone", true, true);
+    let held = || f.app.push.waiting.held();
+    // Sent.
+    f.asked("ses_child", "per_child");
+    f.turn("succeeded", "evt_1", "ses_root");
+    f.rung(2).await;
+    assert_eq!(held(), 0);
+    // Answered, withdrawn without an event, a subagent's turn.
+    f.asked("ses_root", "per_root");
+    f.event(json!({ "type": "permission.replied",
+        "data": { "sessionID": "ses_root", "requestID": "per_root", "reply": "once" } }));
+    f.asked("ses_root", "per_gone");
+    f.turn("succeeded", "evt_2", "ses_child");
+    f.rung(0).await;
+    assert_eq!(held(), 0);
+    // A reconnection forgets what it may have missed the end of.
+    f.asked("ses_child", "per_child");
+    f.turn("succeeded", "evt_3", "ses_root");
+    f.event(json!({ "type": "server.connected", "data": {} }));
+    assert_eq!(held(), 0);
+    f.rung(0).await;
+}
+
+#[tokio::test]
 async fn each_preference_silences_its_own_alert() {
     let f = Fixture::new().await;
     let input = f.phone("input", true, false);
