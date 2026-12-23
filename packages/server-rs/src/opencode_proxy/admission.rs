@@ -49,6 +49,7 @@ pub(super) async fn admit_location_and_session(
         opened,
         send_input,
         session,
+        route,
         message_list,
         resolved_location_route,
         list_deadline,
@@ -71,6 +72,9 @@ pub(super) async fn admit_location_and_session(
     let instruction_entry = *instruction_entry;
     let allow_subfolder = *allow_subfolder;
     let session = session.as_deref();
+    // Location reads are proved like conversation reads; the session list and writes keep the Git proof.
+    let location_read =
+        matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD) && route.as_str() != "/api/session";
 
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
@@ -151,6 +155,9 @@ pub(super) async fn admit_location_and_session(
                     requested_checkout = Some(proof);
                 }
             } else if !instruction_entry && !resolved_location_route {
+                if location_read && crate::worktrees::owns_location(app, workspace, req_dir, true).await {
+                    continue;
+                }
                 match Box::pin(crate::worktrees::owns_checked(app, workspace, req_dir)).await {
                     Ok(true) => {}
                     Ok(false) => return Err(foreign()),
@@ -463,7 +470,7 @@ pub(super) async fn admit_location_and_session(
         };
         if !resolved_location_route
             && !reused_ok
-            && !crate::worktrees::owns_location(app, workspace, &directory, is_read && session.is_some()).await
+            && !crate::worktrees::owns_location(app, workspace, &directory, location_read).await
         {
             return Err(foreign());
         }

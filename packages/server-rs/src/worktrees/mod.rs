@@ -465,8 +465,8 @@ pub async fn placement_verified(
     placement_for(app, w, location, false).await
 }
 
-/// [`owns`] for a request location; a conversation read is answered like its session
-/// placement, without awaiting Git.
+/// [`owns`] for a request location; a read is answered like a session placement, without
+/// awaiting Git, and admits the folders inside a checkout.
 pub(crate) async fn owns_location(app: &App, w: &Workspace, directory: &str, read: bool) -> bool {
     if read {
         // Boxed: the proxy routes run on a 1 MiB stack.
@@ -527,8 +527,8 @@ pub(crate) async fn placement_for(
     if let Some(tree) = owned {
         return Ok(VerifiedPlacement::with_tree(tree));
     }
-    // The reference owns subfolders of the opened checkout (closed here), and
-    // its strict read fails rather than refuses for a non-Git folder.
+    // Reads already admitted the folders inside a checkout; writes stay closed to
+    // them, and a non-Git folder fails rather than refuses.
     Err(!path.starts_with(&w.path) && crate::worktrees::linked::readable_checkout(&path).await)
 }
 
