@@ -297,7 +297,7 @@ session without accepting query parameters.
 
 ### Why the folded job count disappears
 
-Open **Status → Background Jobs** for `ses_1`. This read-only section
+Open **Status → Background Jobs** for `ses_1`. This section
 can be hidden or reordered independently of Background Shells. In the
 [panel fixture](../packages/rune-app/src/shell/status_jobs/tests.rs),
 the first GET returns an empty list. Fold and reopen the section.
@@ -358,12 +358,25 @@ slices the sorted snapshot locally. In the 256-job fixture, page one shows
 **Enter** on it once more. Page index 7 displays `job_255` on page eight.
 **Previous page** moves back within the same snapshot.
 
-The [read-only rows](../crates/rune-theme-codenomad/src/status_panel/jobs.rs)
+The [rows](../crates/rune-theme-codenomad/src/status_panel/jobs.rs)
 show a progress bar only for a determinate ratio and an ETA only while
 running. Hover, keyboard focus, **Enter**, **Space** or a tap reveal
 bounded details. The touch fixture retains the same overlay state across
-frames so the second tap can dismiss the details. For shell output and
-stop controls, follow [Background Shells](#following-a-background-shell).
+frames so the second tap can dismiss the details. For shell output,
+follow [Background Shells](#following-a-background-shell).
+
+### Stopping a job
+
+A running row carries a Stop button when the list reports `canCancel`
+(OpenCode declares job cancellation). It sends `{ "id": job }` to
+`POST /api/workspaces/{id}/sessions/{session}/jobs/cancel`
+([server](../packages/server-rs/src/sessions/jobs/cancel.rs)). OpenCode cancels
+any job by ID, so the server first reads that session's own list with the same
+admission and ownership checks, and names to OpenCode only a job running there;
+otherwise it answers success without a request. OpenCode tells the conversation
+that its job was cancelled. The section then reads the list again and shows the
+reported state. A failed request shows an error until that job has ended or
+another stop is asked; a refused authentication reads nothing more.
 
 ## Agent conventions
 

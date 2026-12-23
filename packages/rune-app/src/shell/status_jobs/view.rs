@@ -1,4 +1,4 @@
-//! Rune presentation layer for the read-only Status -> Background Jobs section.
+//! Rune presentation layer for the Status -> Background Jobs section.
 //!
 //! Renders the stable disclosure trigger (`trigger` inside `status-section-header-jobs`
 //! under `status-jobs`) whenever the active session is admitted, even while empty or
@@ -16,7 +16,7 @@ use crate::{
     State, screen,
     strings::{locale, t},
 };
-use codenomad_client::session_jobs::SessionJob;
+use codenomad_client::session_jobs::{SessionJob, SessionJobStatus};
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
     Space, catalogue,
@@ -38,7 +38,7 @@ fn error_key(kind: JobsErrorKind) -> &'static str {
     }
 }
 
-fn render_job_row(job: &SessionJob, loc: &str) -> El {
+fn render_job_row(s: &State, job: &SessionJob, loc: &str) -> El {
     let kind_label = t(kind_key(job.kind));
     let status_label = t(status_key(job.status));
     let raw_title = job
@@ -74,20 +74,40 @@ fn render_job_row(job: &SessionJob, loc: &str) -> El {
         progress.text.as_deref(),
         eta.as_deref(),
     );
-    status_panel::job_row::<State>(JobRow {
-        id: &job.id,
-        title: &display_title,
-        kind_label: badge_kind,
-        status_label,
-        tone: status_tone(job.status),
-        progress_ratio: progress.ratio,
-        progress_text: progress.text.as_deref(),
-        progress_label: progress_label.as_deref(),
-        detail: detail.as_deref(),
-        eta: eta.as_deref(),
-        tooltip_heading: &tooltip_heading,
-        tooltip_detail: &tooltip_detail,
-    })
+    let panel = &s.status_services.jobs;
+    let stop = (panel.can_cancel && job.status == SessionJobStatus::Running).then(|| {
+        let scope = s.input_scope.clone();
+        let id = job.id.clone();
+        status_panel::job_stop_button::<State>(
+            &job.id,
+            t("rune.stop"),
+            &display_title,
+            !panel.is_online() || panel.is_stopping(&job.id),
+            move |s: &mut State, tx: &mut Tx| {
+                if s.current_scope(&scope) {
+                    s.status_services.jobs.stop(&id, &s.wake);
+                    tx.instant();
+                }
+            },
+        )
+    });
+    status_panel::job_row::<State>(
+        JobRow {
+            id: &job.id,
+            title: &display_title,
+            kind_label: badge_kind,
+            status_label,
+            tone: status_tone(job.status),
+            progress_ratio: progress.ratio,
+            progress_text: progress.text.as_deref(),
+            progress_label: progress_label.as_deref(),
+            detail: detail.as_deref(),
+            eta: eta.as_deref(),
+            tooltip_heading: &tooltip_heading,
+            tooltip_detail: &tooltip_detail,
+        },
+        stop,
+    )
 }
 
 pub(in crate::shell) fn view(s: &State) -> Option<El> {
@@ -164,6 +184,13 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
                         content.child(status_panel::jobs_error_row(t(error_key(err_kind)), retry));
                 }
 
+                if !panel.stop_failed.is_empty() && panel.error.is_none() {
+                    content = content.child(status_panel::jobs_error_row::<State>(
+                        t("jobStatus.error.stop"),
+                        None::<(&str, bool, fn(&mut State, &mut Tx))>,
+                    ));
+                }
+
                 if let Some(rows) = verified_items {
                     if rows.is_empty() {
                         if panel.error.is_none() {
@@ -174,7 +201,7 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
                         content = content.child(status_panel::jobs_list(
                             t("jobStatus.listLabel"),
                             panel.loading(),
-                            page_rows.iter().map(|job| render_job_row(job, loc)),
+                            page_rows.iter().map(|job| render_job_row(s, job, loc)),
                         ));
                         if pages > 1 {
                             let cur_label = (cur_page + 1).to_string();

@@ -614,7 +614,11 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
     assert_eq!(body_off["status"], "ok");
     assert!(body_off.get("canRunNow").is_none());
 
-    app.native.set_test_capabilities(crate::opencode::admission::Capabilities { reload: true, automation_run: true });
+    app.native.set_test_capabilities(crate::opencode::admission::Capabilities {
+        reload: true,
+        automation_run: true,
+        ..Default::default()
+    });
     let resp_on = list(
         State(app.clone()),
         Path((wid.to_string(), "ses_a".into())),
