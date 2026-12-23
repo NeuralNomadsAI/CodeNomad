@@ -1,5 +1,5 @@
 use super::{
-    CaptureError, CaptureEvent, CaptureHandle,
+    CaptureError, CaptureEvent, CaptureHandle, Tail,
     pcm::{self, Mode, Pcm},
 };
 use crate::platform::speech::android::{self, recognition};
@@ -13,12 +13,13 @@ pub(super) fn recognize(
     language: Option<&'static str>,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
-    pcm::spawn_event(wake, move |control, started| {
+    pcm::spawn_event(wake, move |control, started, partial| {
         let heard = recognition::listen(
             language.unwrap_or_default(),
             &|| control() == Mode::Cancel,
             &|| control() == Mode::Finish,
             started,
+            partial,
         );
         match heard {
             Ok(text) => CaptureEvent::Heard(text),
@@ -30,6 +31,8 @@ pub(super) fn recognize(
 pub(super) fn start(
     rate: u32,
     max_audio_bytes: usize,
+    // Hex, which previews from it, runs on computers only.
+    _tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     pcm::spawn(wake, move |control, started| {

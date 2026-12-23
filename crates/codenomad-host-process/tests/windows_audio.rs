@@ -177,7 +177,7 @@ fn failed_requeue_does_not_publish_partial_dictation() {
             RecordControl::Finish,
         ]
         .into_iter();
-        let result = audio::record_pcm16_mono(8000, 100, || commands.next().unwrap(), || {});
+        let result = audio::record_pcm16_mono(8000, 100, |_| commands.next().unwrap(), || {});
         assert!(CLOSED.get());
         if fail {
             assert_eq!(result, Err(RecordError::Failed));

@@ -3,6 +3,7 @@ pub(crate) mod http;
 pub(crate) mod manifest;
 pub(crate) mod preference;
 pub(crate) mod prepare;
+pub(crate) mod preview;
 pub(crate) mod service;
 
 use std::sync::OnceLock;

@@ -20,6 +20,8 @@ interface Dictation {
     fun startRecognition(language: String): Int
     fun recognitionState(): Int
     fun recognizedText(): String
+    /** [recognizedText] and the segment still being heard, for the preview. */
+    fun heardSoFar(): String
     fun stopRecognition(): Int
     fun closeRecognition(): Int
 }
@@ -59,6 +61,8 @@ object VoiceRecognizer : Dictation {
     override fun recognitionState(): Int = session?.state ?: FAILED
 
     override fun recognizedText(): String = session?.text.orEmpty()
+
+    override fun heardSoFar(): String = session?.soFar.orEmpty()
 
     /** The user released the microphone: the recognizer delivers its last words. */
     override fun stopRecognition(): Int {
@@ -102,6 +106,8 @@ object VoiceRecognizer : Dictation {
     private class Session(language: String) : RecognitionListener {
         @Volatile var state = STARTING
         @Volatile var text = ""
+        /** [text] and the segment being heard, one value so a reader never sees words twice. */
+        @Volatile var soFar = ""
         private val languages = ArrayDeque(tags(language))
         private var recognizer: SpeechRecognizer? = null
         private var released = false
@@ -140,6 +146,14 @@ object VoiceRecognizer : Dictation {
         private fun intent(language: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+
+        private fun words(results: Bundle?) = results
+            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull()?.trim().orEmpty()
+
+        private fun joined(segment: String) =
+            listOf(text, segment).filter { it.isNotEmpty() }.joinToString(" ")
 
         /** Fails once the permission is revoked or the service dies. */
         private fun listen() {
@@ -152,6 +166,7 @@ object VoiceRecognizer : Dictation {
 
         /** The recognizer ends at each pause: listen again while the microphone is held. */
         private fun resume() {
+            soFar = text
             if (released) {
                 state = DONE
             } else {
@@ -160,9 +175,7 @@ object VoiceRecognizer : Dictation {
         }
 
         override fun onResults(results: Bundle?) {
-            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()?.trim().orEmpty()
-            if (heard.isNotEmpty()) text = if (text.isEmpty()) heard else "$text $heard"
+            text = joined(words(results))
             resume()
         }
 
@@ -206,7 +219,9 @@ object VoiceRecognizer : Dictation {
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
-        override fun onPartialResults(partialResults: Bundle?) = Unit
+        override fun onPartialResults(partialResults: Bundle?) {
+            soFar = joined(words(partialResults))
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 }
