@@ -38,6 +38,7 @@ mod release_sources;
 mod remote_control;
 mod search;
 mod service;
+mod session_instructions;
 mod sessions;
 mod settings;
 mod shared;

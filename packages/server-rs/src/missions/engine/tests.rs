@@ -113,6 +113,10 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         *fake.guide.lock().unwrap() = serde_json::from_slice::<Value>(&body).ok().map(|body| body["value"].clone());
         return Status::NO_CONTENT.into_response();
     }
+    // A turn sent with memory disabled removes its entry.
+    if path.ends_with("/instructions/entries/codenomad.memory") {
+        return Status::NO_CONTENT.into_response();
+    }
     if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
         fake.ended.lock().unwrap().push(format!("{method} {path}"));
         if path.ends_with("/interrupt") {
