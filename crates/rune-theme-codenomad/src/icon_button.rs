@@ -662,6 +662,8 @@ impl<S: 'static> IconButton<S> {
                         .radius(plate_radius)
                         .fill(plate_fill)
                         .group_fill(hover)
+                        .group_press()
+                        .press_fill(pressed)
                         .child(glyph()),
                 )
             } else {
@@ -718,6 +720,9 @@ impl<S: 'static> IconButton<S> {
             btn = self.intent.apply(btn);
         }
         btn = btn.radius(default_radius);
+        if inset_plate {
+            btn = btn.press_group();
+        }
 
         if let Some(key) = self.key {
             btn = btn.key(key);
