@@ -31,7 +31,7 @@ import java.nio.ByteBuffer
  * hardware removes the assistant's voice from the microphone. The screen stays on, because Rune
  * stops the app's updates, and with them the call, when it locks.
  */
-object VoiceAudio : Dictation by VoiceRecognizer {
+object VoiceAudio : Dictation by VoiceRecognizer, Synthesis by SystemVoice {
 
     private const val ASKING = 0
     private const val GRANTED = 1
@@ -122,6 +122,7 @@ object VoiceAudio : Dictation by VoiceRecognizer {
             attached = true
             app = activity.applicationContext
             VoiceRecognizer.attach(app)
+            SystemVoice.attach(app)
             nativeAttach()
         }
         if (inCall) keepScreenOn(true)

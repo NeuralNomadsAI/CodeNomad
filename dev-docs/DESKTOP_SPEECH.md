@@ -87,6 +87,10 @@ endpoint untouched.
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
   - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, and playback of WAV replies through `AudioTrack`.
 
+## System voices
+
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable.
+
 ## System dictation
 
 `system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers **System** only where it names one. `system_engine` in [`composer/speech/availability.rs`](../packages/rune-app/src/composer/speech/availability.rs) uses it when `system` is chosen, or while nothing is chosen and the server's capabilities are `Unsupported` or report no transcription; while capabilities are loading or unreadable, the microphone waits.

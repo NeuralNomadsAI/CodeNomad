@@ -12,6 +12,7 @@ mod core_audio;
 pub(crate) mod hex;
 pub(crate) mod live_audio;
 pub(crate) mod playback;
+pub(crate) mod system_voice;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod wav;
 

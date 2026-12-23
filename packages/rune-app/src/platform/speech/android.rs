@@ -16,6 +16,7 @@ use codenomad_desktop_webview::android_jni::{
 use super::{CaptureError, live_audio::OutputStreamCmd};
 
 pub(super) mod recognition;
+pub(super) mod synthesis;
 
 /// The process-wide `VoiceAudio` object, attached once and never released.
 struct Host {
