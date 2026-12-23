@@ -1,5 +1,7 @@
 //! Real-time full-duplex PCM16 streaming audio for Live Voice Conversation
 //! (Windows `winmm` streaming, Unix native CLI pipes, Web `AudioContext`, and test mock).
+#[cfg(any(target_os = "windows", all(unix, not(mobile))))]
+mod echo;
 #[cfg(test)]
 pub(crate) mod test_mock;
 #[cfg(all(unix, not(mobile)))]
