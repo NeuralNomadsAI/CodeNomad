@@ -75,6 +75,23 @@ endpoint untouched.
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
   - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, always through the API route (`dictation_route()`), and playback of WAV replies through `AudioTrack`.
 
+## Live dictation
+
+When the configured transcription model is `gpt-live-transcribe` (typed in the Dictation settings), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
+
+The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
+
+| Client sends | Server sends |
+| --- | --- |
+| `{"type":"start","sampleRate":8000\|16000\|24000,"language"?,"prompt"?}` | `{"type":"ready"}` once the provider session is configured |
+| `{"type":"audio","pcm":"<base64 PCM16 mono>"}`, from the start on | `{"type":"partial","text":...}`: the whole text so far |
+| `{"type":"audio-end"}` to finish | `{"type":"final","text":...}`, then close `stopped` |
+| `{"type":"stop"}` or closing the socket, to cancel | close; nothing is committed |
+
+A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The provider takes 24 kHz only, so the server resamples from the declared rate. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
+
+`POST /api/speech/transcribe` sends a mono PCM16 WAV at one of those rates through the same session. The file endpoint refuses this model, and the server decodes no compressed audio, so other recordings (the browser's WebM) go to it with `gpt-transcribe`.
+
 ## Remote-server windows
 
 - A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
@@ -234,4 +251,4 @@ Record the OS release/distribution and architecture, engine, input language, and
 
 Unit test sources:
 - `packages/rune-app/src/platform/speech/mod.rs`, `packages/rune-app/src/platform/speech/hex/mod.rs` and `packages/rune-app/src/settings/speech/device.rs` cover routing, artifact identity and preference writes.
-- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes).
+- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes; live dictation in `live_tests/dictation.rs`).

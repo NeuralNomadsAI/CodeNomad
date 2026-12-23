@@ -3,6 +3,7 @@ mod config;
 pub mod live;
 #[cfg(test)]
 mod live_tests;
+mod live_transcription;
 mod provider;
 mod realtime_tts;
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! OpenAI-compatible HTTP provider for STT (`POST /audio/transcriptions`) and
 //! streaming TTS (`POST /audio/speech`), with manual multipart encoding and zero credential logging.
 use std::{
+    borrow::Cow,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -16,7 +17,10 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::config::{DEFAULT_BASE_URL, NormalizedSpeechSettings, js_trim};
+use super::{
+    config::{DEFAULT_BASE_URL, DEFAULT_STT_MODEL, NormalizedSpeechSettings, js_trim},
+    live_transcription::{self, uses_live_transcription, wav_samples},
+};
 
 const MAX_TRANSCRIPTION_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
@@ -176,10 +180,7 @@ fn sanitize_header_filename(raw: &str) -> String {
 
 fn uses_gpt_transcribe(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
-    lower == "gpt-transcribe"
-        || lower.starts_with("gpt-transcribe-")
-        || lower == "gpt-live-transcribe"
-        || lower.starts_with("gpt-live-transcribe-")
+    lower == "gpt-transcribe" || lower.starts_with("gpt-transcribe-")
 }
 
 fn build_multipart_body(
@@ -316,8 +317,24 @@ pub(super) async fn transcribe(
         return Err(ProviderError::Cancelled);
     }
     let api_key = settings.api_key.as_deref().ok_or(ProviderError::NotConfigured)?;
-    let url = endpoint_url(settings.base_url.as_deref(), "audio/transcriptions")?;
     let started_at = Instant::now();
+    let mut settings = Cow::Borrowed(settings);
+    if uses_live_transcription(&settings.stt_model) {
+        if let Some(pcm) = wav_samples(&input.audio) {
+            let (language, prompt) = (input.language.as_deref(), input.prompt.as_deref());
+            let text = live_transcription::transcribe(&settings, &pcm, language, prompt, cancel).await?;
+            let mut out = json!({ "text": text, "durationMs": started_at.elapsed().as_millis() as i64 });
+            if let Some(language) = input.language {
+                out["language"] = json!(language);
+            }
+            return Ok(out);
+        }
+        // The live model takes raw samples only: what this server cannot decode, such as a
+        // browser's WebM recording, goes to the default file model.
+        settings.to_mut().stt_model = DEFAULT_STT_MODEL.into();
+    }
+    let settings = settings.as_ref();
+    let url = endpoint_url(settings.base_url.as_deref(), "audio/transcriptions")?;
     let extension = extension_for_mime(&input.mime_type);
     let filename = input
         .filename

@@ -1,6 +1,7 @@
 //! Native + Web WebSocket client for `/api/speech/conversation/live`.
 //! Speaks the exact JSON wire contract defined in `packages/server-rs/src/speech/live/contract.rs`.
 
+pub mod dictation;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod protocol;
@@ -28,6 +29,29 @@ pub struct LiveVoiceSocket {
 enum OutboundCommand {
     Text(String),
     Close,
+}
+
+/// What one socket of the live voice path asks for and how it reads the answers.
+struct Wire<E> {
+    query: String,
+    /// Reported once the server accepted the upgrade.
+    connected: Option<E>,
+    parse: Box<dyn Fn(&str) -> Option<E> + Send>,
+    closed: fn(LiveVoiceCloseReason) -> E,
+    /// Holds a browser's messages until its socket opens, instead of dropping them.
+    queue_until_open: bool,
+}
+
+fn call_wire(engine: LiveVoiceEngine) -> Wire<LiveVoiceEvent> {
+    Wire {
+        query: format!("engine={}", engine.as_str()),
+        connected: Some(LiveVoiceEvent::Connected),
+        parse: Box::new(move |text| {
+            parse_server_message(engine, text).map(LiveVoiceEvent::Message)
+        }),
+        closed: LiveVoiceEvent::Closed,
+        queue_until_open: false,
+    }
 }
 
 impl LiveVoiceSocket {
@@ -96,19 +120,21 @@ pub fn connect_native(
     LiveVoiceSocket,
     std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
 ) {
-    native::connect_task(backend, engine, wake)
+    let (events, outbound, close, task) = native::connect_task(backend, call_wire(engine), wake);
+    (LiveVoiceSocket::new(events, outbound, Some(close)), task)
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub fn connect(backend: &Backend, engine: LiveVoiceEngine, wake: Wake) -> LiveVoiceSocket {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let (sock, task) = native::connect_task(backend, engine, wake);
+        let (sock, task) = connect_native(backend, engine, wake);
         tokio::spawn(task);
         sock
     }
     #[cfg(target_arch = "wasm32")]
     {
-        web::connect(backend, engine, wake)
+        let (events, outbound) = web::connect(backend, call_wire(engine), wake);
+        LiveVoiceSocket::new(events, outbound, None)
     }
 }
