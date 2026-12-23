@@ -1,13 +1,12 @@
 //! Answers a question form from a messenger, one question per screen, with buttons and typed messages.
 //!
-//! Telegram, Discord and Slack share this dialogue and only draw its screens. Drafts live in memory:
-//! after a restart the dialogue starts again from the first question. OpenCode validates the answer.
-use std::collections::HashMap;
-
+//! Telegram, Discord and Slack share this dialogue and only draw its screens. OpenCode validates the
+//! answer.
 use axum::http::StatusCode as Status;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{
+    form_drafts::Draft,
     forms,
     model::{DirectMessage, DirectThread, FormCard, FormStatus, Sender},
 };
@@ -18,17 +17,6 @@ const MAX_OPTIONS: usize = 21;
 /// Telegram's limit for the notice of a button.
 const MAX_NOTICE: usize = 200;
 const OPEN_APP: &str = "Open CodeNomad to answer.";
-
-/// Drafts by messenger and form.
-pub(crate) type Drafts = HashMap<(&'static str, String), Draft>;
-
-#[derive(Clone, Default)]
-pub(crate) struct Draft {
-    values: Map<String, Value>,
-    step: usize,
-    /// The next message is the answer, after "Other answer".
-    typing: bool,
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Chat {
@@ -49,11 +37,11 @@ pub(crate) struct Screen {
     pub(crate) buttons: Vec<Button>,
 }
 
-/// `screen` is absent once the form is settled: its card is then redrawn by the settlement itself.
-#[derive(Debug)]
+/// `screen` is absent when this turn settled the form: the settlement redraws its card.
 pub(crate) struct Turn {
     pub(crate) screen: Option<Screen>,
     pub(crate) notice: Option<String>,
+    before: Draft,
 }
 
 enum Input<'a> {
@@ -67,8 +55,7 @@ enum Next {
 }
 
 pub(crate) fn screen(app: &Shared, chat: Chat, thread: &DirectThread, form: &FormCard) -> Screen {
-    let draft = app.direct.form_drafts.lock().unwrap().get(&(chat.name, form.id.clone())).cloned().unwrap_or_default();
-    draw(chat, thread, form, &draft)
+    draw(chat, thread, form, &app.direct.form_drafts.get(chat.name, form))
 }
 
 pub(crate) async fn press(
@@ -91,14 +78,12 @@ pub(crate) fn awaiting_text<'a>(
     in_reply_to: Option<&str>,
     shown: impl Fn(&str) -> bool,
 ) -> Option<(&'a DirectMessage, &'a FormCard)> {
-    let drafts = app.direct.form_drafts.lock().unwrap();
     thread.messages.iter().rev().filter(|message| message.has_pending_form()).find_map(|message| {
         let form = message.form.as_ref().filter(|form| supported(form))?;
-        let draft = drafts.get(&(chat.name, form.id.clone()));
-        let field = &form.fields[draft.map_or(0, |draft| draft.step)];
+        let draft = app.direct.form_drafts.get(chat.name, form);
         let waits = match in_reply_to {
             Some(id) => id == message.id,
-            None => options(field).is_empty() || draft.is_some_and(|draft| draft.typing),
+            None => draft.typing || options(&form.fields[draft.step]).is_empty(),
         };
         (waits && shown(&message.id)).then_some((message, form))
     })
@@ -113,6 +98,16 @@ pub(crate) async fn type_text(
     text: &str,
 ) -> Turn {
     turn(app, principal, chat, thread, form, &Input::Text(text)).await
+}
+
+/// Takes a turn back when its screen could not be shown, so the next answer goes to the question the
+/// user still sees.
+pub(crate) fn undo(app: &Shared, chat: Chat, form: &FormCard, turn: Turn) {
+    save(app, chat, form, turn.before);
+}
+
+fn save(app: &Shared, chat: Chat, form: &FormCard, draft: Draft) {
+    app.direct.form_drafts.set(chat.name, form, draft, &app.direct.pending_forms());
 }
 
 /// The latest question a plain message answers; a form waits for its own answer instead.
@@ -138,34 +133,39 @@ async fn turn(
     form: &FormCard,
     input: &Input<'_>,
 ) -> Turn {
-    let settled = || Turn { screen: None, notice: Some("This question is already closed.".to_owned()) };
+    const CLOSED: &str = "This question is already closed.";
+    let before = app.direct.form_drafts.get(chat.name, form);
+    let done = |screen, notice: Option<&str>| Turn {
+        screen,
+        notice: notice.map(|text| clip(text, MAX_NOTICE)),
+        before: before.clone(),
+    };
     if form.status != FormStatus::Pending {
-        return settled();
+        return done(Some(draw(chat, thread, form, &before)), Some(CLOSED));
     }
     if !supported(form) {
-        return Turn { screen: None, notice: Some(OPEN_APP.to_owned()) };
+        return done(None, Some(OPEN_APP));
     }
-    let key = (chat.name, form.id.clone());
-    let (next, draft) = {
-        let mut drafts = app.direct.form_drafts.lock().unwrap();
-        let draft = drafts.entry(key.clone()).or_default();
-        (advance(&form.fields, draft, input), draft.clone())
-    };
-    let notice = match next {
-        Next::Show(notice) => notice.map(str::to_owned),
+    let mut draft = before.clone();
+    match advance(&form.fields, &mut draft, input) {
+        Next::Show(notice) => {
+            let screen = draw(chat, thread, form, &draft);
+            save(app, chat, form, draft);
+            done(Some(screen), notice)
+        }
+        // Until OpenCode takes the answer, the last question stays open.
         Next::Submit => {
-            let answer = Value::Object(draft.values.clone());
+            let answer = Value::Object(draft.values);
             match forms::respond(app, principal, &thread.id, &form.id, Some(answer)).await {
-                Ok(_) => return Turn { screen: None, notice: None },
-                Err((Status::CONFLICT, _)) => return settled(),
-                Err((_, body)) => Some(clip(
-                    &format!("Answer not sent. {}", body.0["error"].as_str().unwrap_or("Try again.")),
-                    MAX_NOTICE,
-                )),
+                Ok(_) => done(None, None),
+                Err((Status::CONFLICT, _)) => done(None, Some(CLOSED)),
+                Err((_, body)) => {
+                    let reason = body.0["error"].as_str().unwrap_or("Try again.");
+                    done(Some(draw(chat, thread, form, &before)), Some(&format!("Answer not sent. {reason}")))
+                }
             }
         }
-    };
-    Turn { screen: Some(draw(chat, thread, form, &draft)), notice }
+    }
 }
 
 /// Applies one press or message. A button of another step only shows the current one again.
@@ -176,11 +176,13 @@ fn advance(fields: &[Value], draft: &mut Draft, input: &Input<'_>) -> Next {
     let many = field["type"] == "multiselect";
     match input {
         Input::Text(text) => {
+            if !choices.is_empty() && field["custom"] != true {
+                return Next::Show(Some("Choose one of the options."));
+            }
             let value = match field["type"].as_str() {
                 Some("integer") => text.parse::<i64>().map(Value::from).ok(),
                 Some("number") => text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map(Value::Number),
-                _ if choices.is_empty() || field["custom"] == true => Some(json!(text)),
-                _ => return Next::Show(Some("Choose one of the options.")),
+                _ => Some(json!(text)),
             };
             let Some(value) = value else { return Next::Show(Some("Send a number.")) };
             draft.typing = false;

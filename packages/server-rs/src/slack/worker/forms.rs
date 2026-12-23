@@ -45,6 +45,7 @@ pub(super) async fn mirror(
     }
 }
 
+/// Whether the chat now shows the question.
 async fn post(
     app: &Shared,
     target: &OutboundTarget,
@@ -52,8 +53,8 @@ async fn post(
     message: &DirectMessage,
     screen: &Screen,
     stop: &CancellationToken,
-) {
-    let Ok(token) = random_callback_token() else { return };
+) -> bool {
+    let Ok(token) = random_callback_token() else { return false };
     if !screen.buttons.is_empty() {
         let callback = CallbackTarget {
             token: token.clone(),
@@ -66,7 +67,7 @@ async fn post(
             source_ref: None,
         };
         if !matches!(app.slack.register_callback_tokens(target.epoch, &target.channel_id, vec![callback]), Ok(true)) {
-            return;
+            return false;
         }
     }
     let params = PostMessageParams {
@@ -87,12 +88,14 @@ async fn post(
                 source_ref: None,
             };
             let _ = app.slack.record_mirrored_message(target.epoch, entry);
+            true
         }
         Err(err) => {
             app.slack.remove_callback_tokens(&[token]);
             if err != ApiError::Cancelled && app.slack.set_last_error_for_epoch(target.epoch, Some(err.summary())) {
                 emit_status_updated(app);
             }
+            false
         }
     }
 }
@@ -112,14 +115,16 @@ pub(super) async fn press(
     let Some(form) = card else { return };
     let channel = &callback.channel_id;
     let turn = form_chat::press(app, principal, CHAT, &thread, form, action).await;
-    if let Some(screen) = turn.screen {
-        let keys = buttons(&callback.token, &screen);
-        let _ = api::update_message(bot_token, channel, message_ts, &screen.text, &keys, base.as_deref(), stop).await;
-    }
-    if let Some(notice) = turn.notice {
+    if let Some(notice) = &turn.notice {
         let thread_ts = callback.thread_ts.as_deref();
-        let params = PostMessageParams { channel_id: channel, thread_ts, text: &notice, buttons: &[] };
+        let params = PostMessageParams { channel_id: channel, thread_ts, text: notice, buttons: &[] };
         let _ = api::post_message(bot_token, params, base.as_deref(), stop).await;
+    }
+    if let Some(screen) = &turn.screen {
+        let (keys, text) = (buttons(&callback.token, screen), &screen.text);
+        if api::update_message(bot_token, channel, message_ts, text, &keys, base.as_deref(), stop).await.is_err() {
+            form_chat::undo(app, CHAT, form, turn);
+        }
     }
 }
 
@@ -137,24 +142,26 @@ pub(super) async fn typed(
     let shown = |id: &str| app.slack.mirrored_message(thread_id, id).is_some();
     let Some((message, form)) = form_chat::awaiting_text(app, CHAT, &thread, in_reply_to, shown) else { return false };
     let Some(target) = app.slack.resolve_outbound_target(thread_id) else { return false };
+    let shown = form_chat::screen(app, CHAT, &thread, form);
     let turn = form_chat::type_text(app, principal, CHAT, &thread, form, text).await;
     let base = app.slack.test_api_base();
-    if let Some(notice) = turn.notice {
+    if let Some(notice) = &turn.notice {
         let params = PostMessageParams {
             channel_id: &target.channel_id,
             thread_ts: reply_thread_ts,
-            text: &notice,
+            text: notice,
             buttons: &[],
         };
         let _ = api::post_message(&target.bot_token, params, base.as_deref(), stop).await;
-    } else if let Some(screen) = turn.screen {
+    } else if let Some(screen) = &turn.screen {
         // The next question goes below the answer instead of changing a message above it.
-        if let Some(old) = app.slack.mirrored_message(thread_id, &message.id) {
+        let old = app.slack.mirrored_message(thread_id, &message.id);
+        if !post(app, &target, &thread, message, screen, stop).await {
+            form_chat::undo(app, CHAT, form, turn);
+        } else if let Some(old) = old {
             let (channel, ts) = (&old.channel_id, &old.message_ts);
-            let text = &message.text;
-            let _ = api::update_message(&target.bot_token, channel, ts, text, &[], base.as_deref(), stop).await;
+            let _ = api::update_message(&target.bot_token, channel, ts, &shown.text, &[], base.as_deref(), stop).await;
         }
-        post(app, &target, &thread, message, &screen, stop).await;
     }
     true
 }

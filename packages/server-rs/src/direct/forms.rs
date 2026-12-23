@@ -119,7 +119,6 @@ fn settle(app: &Shared, form: &str, status: FormStatus, answer: Option<Value>) {
     let answer = answer.filter(|answer| answer.to_string().len() <= MAX_FORM_BYTES);
     match app.direct.settle_form(form, status, answer) {
         Ok(Some(thread)) => {
-            app.direct.form_drafts.lock().unwrap().retain(|(_, id), _| id != form);
             routes::emit_thread_updated(app, &thread);
             let card = thread.messages.iter().find(|m| m.form.as_ref().is_some_and(|card| card.id == form));
             if let Some(message) = card {

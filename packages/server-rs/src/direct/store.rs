@@ -29,7 +29,7 @@ pub struct DirectState {
     /// Per-(thread_id, client_message_id) async mutex so concurrent retries of the same reply
     /// serialize and execute at most one OpenCode session delivery.
     reply_locks: Lock<HashMap<(String, String), Arc<AsyncMutex<()>>>>,
-    pub(super) form_drafts: Lock<super::form_chat::Drafts>,
+    pub(super) form_drafts: super::form_drafts::Drafts,
 }
 
 #[derive(Default)]
@@ -91,7 +91,7 @@ impl DirectState {
             write_budget_bytes: WRITE_BUDGET_BYTES,
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
-            form_drafts: Lock::new(HashMap::new()),
+            form_drafts: super::form_drafts::Drafts::new(data_dir),
         }
     }
 
@@ -103,7 +103,7 @@ impl DirectState {
             write_budget_bytes,
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
-            form_drafts: Lock::new(HashMap::new()),
+            form_drafts: super::form_drafts::Drafts::new(data_dir),
         }
     }
 

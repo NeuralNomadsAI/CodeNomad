@@ -47,6 +47,7 @@ pub(super) async fn mirror(
     }
 }
 
+/// Whether the chat now shows the question.
 async fn post(
     app: &Shared,
     target: &OutboundTarget,
@@ -54,8 +55,8 @@ async fn post(
     message: &DirectMessage,
     screen: &Screen,
     stop: &CancellationToken,
-) {
-    let Ok(token) = random_callback_token() else { return };
+) -> bool {
+    let Ok(token) = random_callback_token() else { return false };
     if !screen.buttons.is_empty() {
         let callback = CallbackTarget {
             token: token.clone(),
@@ -68,7 +69,7 @@ async fn post(
             source_ref: None,
         };
         if !matches!(app.telegram.register_callback_tokens(target.epoch, target.chat_id, vec![callback]), Ok(true)) {
-            return;
+            return false;
         }
     }
     let params = SendMessageParams {
@@ -90,12 +91,14 @@ async fn post(
                 source_ref: None,
             };
             let _ = app.telegram.record_mirrored_message(target.epoch, entry);
+            true
         }
         Err(err) => {
             app.telegram.remove_callback_tokens(&[token]);
             if err != ApiError::Cancelled {
                 app.telegram.set_last_error_for_epoch(target.epoch, Some(err.summary()));
             }
+            false
         }
     }
 }
@@ -117,10 +120,13 @@ pub(super) async fn press(
     let Some(form) = card else { return };
     let turn = form_chat::press(app, principal, CHAT, &thread, form, action).await;
     let _ = api::answer_callback_query(bot_token, callback_id, turn.notice.as_deref(), base.as_deref(), stop).await;
-    if let Some(screen) = turn.screen {
-        let keys = keyboard(&callback.token, &screen);
+    if let Some(screen) = &turn.screen {
+        let keys = keyboard(&callback.token, screen);
         let chat = callback.chat_id;
-        let _ = api::edit_message(bot_token, chat, message_id, &screen.text, keys, base.as_deref(), stop).await;
+        let edited = api::edit_message(bot_token, chat, message_id, &screen.text, keys, base.as_deref(), stop).await;
+        if edited.is_err() {
+            form_chat::undo(app, CHAT, form, turn);
+        }
     }
 }
 
@@ -140,22 +146,24 @@ pub(super) async fn typed(
     let Some(target) = app.telegram.resolve_outbound_target(thread_id) else { return false };
     let turn = form_chat::type_text(app, principal, CHAT, &thread, form, text).await;
     let base = app.telegram.test_api_base();
-    if let Some(notice) = turn.notice {
+    if let Some(notice) = &turn.notice {
         let params = SendMessageParams {
             chat_id: target.chat_id,
             message_thread_id: target.message_thread_id,
-            text: &notice,
+            text: notice,
             reply_to_message_id: Some(reply_to),
             inline_keyboard: Vec::new(),
         };
         let _ = api::send_message(&target.bot_token, params, base.as_deref(), stop).await;
-    } else if let Some(screen) = turn.screen {
+    } else if let Some(screen) = &turn.screen {
         // The next question goes below the answer instead of changing a message above it.
-        if let Some(old) = app.telegram.mirrored_message(thread_id, &message.id) {
+        let old = app.telegram.mirrored_message(thread_id, &message.id);
+        if !post(app, &target, &thread, message, screen, stop).await {
+            form_chat::undo(app, CHAT, form, turn);
+        } else if let Some(old) = old {
             let (chat, id) = (old.chat_id, old.telegram_message_id);
             let _ = api::clear_inline_keyboard(&target.bot_token, chat, id, base.as_deref(), stop).await;
         }
-        post(app, &target, &thread, message, &screen, stop).await;
     }
     true
 }

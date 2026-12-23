@@ -3,6 +3,7 @@
 pub mod bridge_common;
 pub(crate) mod delivery;
 pub(crate) mod form_chat;
+mod form_drafts;
 #[cfg(test)]
 pub(crate) mod form_fixture;
 pub(crate) mod forms;

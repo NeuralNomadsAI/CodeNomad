@@ -47,6 +47,7 @@ pub(super) async fn mirror(
     }
 }
 
+/// Whether the chat now shows the question.
 async fn post(
     app: &Shared,
     target: &OutboundTarget,
@@ -54,8 +55,8 @@ async fn post(
     message: &DirectMessage,
     screen: &Screen,
     stop: &CancellationToken,
-) {
-    let Ok(token) = random_callback_token() else { return };
+) -> bool {
+    let Ok(token) = random_callback_token() else { return false };
     if !screen.buttons.is_empty() {
         let callback = CallbackTarget {
             token: token.clone(),
@@ -67,7 +68,7 @@ async fn post(
             source_ref: None,
         };
         if !matches!(app.discord.register_callback_tokens(target.epoch, &target.channel_id, vec![callback]), Ok(true)) {
-            return;
+            return false;
         }
     }
     let params = SendMessageParams {
@@ -87,12 +88,14 @@ async fn post(
                 source_ref: None,
             };
             let _ = app.discord.record_mirrored_message(target.epoch, entry);
+            true
         }
         Err(err) => {
             app.discord.remove_callback_tokens(&[token]);
             if err != ApiError::Cancelled {
                 app.discord.set_last_error_for_epoch(target.epoch, Some(err.summary()));
             }
+            false
         }
     }
 }
@@ -110,12 +113,15 @@ pub(super) async fn press(
     let thread = app.direct.get_thread(&callback.thread_id).ok()?;
     let form = thread.messages.iter().find(|m| m.id == callback.direct_message_id)?.form.as_ref()?;
     let turn = form_chat::press(app, principal, CHAT, &thread, form, action).await;
-    if let (Some(screen), Some(id)) = (turn.screen, message_id) {
-        let (keys, channel) = (buttons(&callback.token, &screen), &callback.channel_id);
+    let notice = turn.notice.clone();
+    if let (Some(screen), Some(id)) = (&turn.screen, message_id) {
+        let (keys, channel) = (buttons(&callback.token, screen), &callback.channel_id);
         let base = app.discord.test_api_base();
-        let _ = api::edit_message(bot_token, channel, id, &screen.text, &keys, base.as_deref(), stop).await;
+        if api::edit_message(bot_token, channel, id, &screen.text, &keys, base.as_deref(), stop).await.is_err() {
+            form_chat::undo(app, CHAT, form, turn);
+        }
     }
-    turn.notice
+    notice
 }
 
 /// Handles a message typed as the answer of a question; `false` leaves it to the conversation.
@@ -134,21 +140,23 @@ pub(super) async fn typed(
     let Some(target) = app.discord.resolve_outbound_target(thread_id) else { return false };
     let turn = form_chat::type_text(app, principal, CHAT, &thread, form, text).await;
     let base = app.discord.test_api_base();
-    if let Some(notice) = turn.notice {
+    if let Some(notice) = &turn.notice {
         let params = SendMessageParams {
             channel_id: &target.channel_id,
-            content: &notice,
+            content: notice,
             reply_to_message_id: Some(reply_to),
             buttons: &[],
         };
         let _ = api::send_message(&target.bot_token, params, base.as_deref(), stop).await;
-    } else if let Some(screen) = turn.screen {
+    } else if let Some(screen) = &turn.screen {
         // The next question goes below the answer instead of changing a message above it.
-        if let Some(old) = app.discord.mirrored_message(thread_id, &message.id) {
+        let old = app.discord.mirrored_message(thread_id, &message.id);
+        if !post(app, &target, &thread, message, screen, stop).await {
+            form_chat::undo(app, CHAT, form, turn);
+        } else if let Some(old) = old {
             let (channel, id) = (&old.channel_id, &old.discord_message_id);
             let _ = api::clear_message_components(&target.bot_token, channel, id, base.as_deref(), stop).await;
         }
-        post(app, &target, &thread, message, &screen, stop).await;
     }
     true
 }

@@ -128,9 +128,10 @@ show it as one message, one question at a time, with buttons.
 [`direct/form_chat.rs`](../packages/server-rs/src/direct/form_chat.rs) owns this
 dialogue and each bridge's `forms.rs` draws it. A typed message answers when it
 replies to the question's message, after **Other answer…**, or when the current
-question has no options; any other message stays a prompt. Drafts are in memory,
-so a restart returns to the first question. Forms with conditional, hidden or
-external fields, or more than 21 options, say to open CodeNomad. Settling the
+question has no options; any other message stays a prompt. Drafts are saved in
+`direct-form-drafts.json`, and a step whose next question could not be shown is
+taken back: the chat always shows the question being answered. Forms with
+conditional, hidden or external fields, or more than 21 options, say to open CodeNomad. Settling the
 Form anywhere redraws the message with the answer and without buttons.
 
 In Rune, [`shell/direct/forms.rs`](../packages/rune-app/src/shell/direct/forms.rs)
