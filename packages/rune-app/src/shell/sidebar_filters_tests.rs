@@ -867,3 +867,74 @@ fn worktree_filter_selects_canonical_directory_when_free_label_collides_with_dis
     );
     assert_eq!(visible_session_ids(&rt.state), vec!["ses_bravo"]);
 }
+
+#[test]
+fn a_search_reads_on_by_itself_and_stops_at_its_limit() {
+    use crate::launcher::search::{self, Search};
+    use codenomad_client::catalog::FilterCursor;
+
+    strings::with_locale("fr", || {
+        let (mut s, _, _) = filter_fixture();
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.search = TextEdit::new("Alpha");
+        }
+        let next = || Some(FilterCursor::fixture_next());
+        search::receive_fixture_page(&mut s, vec![], next(), true);
+        for _ in 1..search::AUTO_READS {
+            assert!(Search::pending(&s, s.screen.launcher().unwrap()));
+            assert!(search::poll_fixture(&mut s));
+            search::finish_pending_fixture_page(&mut s, vec![], next());
+        }
+        let l = s.screen.launcher().unwrap();
+        assert!(!Search::pending(&s, l));
+        assert!(Search::can_advance(&s, l));
+        assert!(!Search::exhaustive(&s, l));
+        assert!(!search::poll_fixture(&mut s));
+    });
+}
+
+#[test]
+fn a_running_search_keeps_its_rows_until_complete_and_a_new_filter_restarts_it() {
+    use crate::launcher::search;
+    use codenomad_client::catalog::{FilterCursor, Member};
+
+    strings::with_locale("fr", || {
+        let (mut s, _, _) = filter_fixture();
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.search = TextEdit::new("Alpha");
+        }
+        let member = |id: &str| Member {
+            session: Session {
+                id: id.into(),
+                title: "Alpha".into(),
+            },
+            directory: "D:/repo".into(),
+            parent: None,
+            updated: 1,
+            archived: false,
+            interrupted_idle: None,
+        };
+        let next = || Some(FilterCursor::fixture_next());
+        let ids = |s: &State| {
+            let rows = &s.screen.launcher().unwrap().search_results.rows;
+            rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>()
+        };
+        search::receive_fixture_page(&mut s, vec![member("ses_old")], next(), true);
+        // Another filter in the middle: the search starts again, the rows stay meanwhile.
+        session_actions::set_archive_filter(&mut s, ArchiveFilter::All, &mut rune::Tx::default());
+        assert!(search::poll_fixture(&mut s));
+        search::finish_pending_fixture_page(&mut s, vec![member("ses_new")], next());
+        assert_eq!(ids(&s), ["ses_old", "ses_new"]);
+        assert!(search::poll_fixture(&mut s));
+        search::finish_pending_fixture_page(&mut s, vec![], None);
+        assert_eq!(ids(&s), ["ses_new"]);
+        // Another text drops them at once.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Bravo");
+        assert!(search::poll_fixture(&mut s));
+        assert!(ids(&s).is_empty());
+    });
+}

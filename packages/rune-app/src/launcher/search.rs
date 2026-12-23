@@ -13,6 +13,9 @@ use codenomad_client::{
 };
 use std::{collections::HashSet, time::Duration};
 
+/// Reads a search chains by itself before it asks for "More".
+pub(crate) const AUTO_READS: u8 = 32;
+
 type SearchFlight = (
     Sender<()>,
     Receiver<Result<FilterPage>>,
@@ -31,6 +34,10 @@ pub(crate) struct Search {
     refresh: bool,
     next: Option<FilterCursor>,
     advance: bool,
+    /// Reads since the search started or "More" was asked.
+    reads: u8,
+    /// What the running search has returned: the rows to keep once it is complete.
+    returned: HashSet<String>,
     title_pass: bool,
     title_pass_complete: bool,
 }
@@ -205,6 +212,7 @@ impl Search {
     pub fn advance(&mut self) {
         if self.result.is_none() && self.has_more() {
             self.advance = true;
+            self.reads = 0;
         }
     }
 
@@ -442,6 +450,8 @@ pub(super) fn poll(s: &mut State) -> bool {
             if !append {
                 l.search_results.next = None;
                 l.search_results.title_pass_complete = false;
+                l.search_results.reads = 0;
+                l.search_results.returned.clear();
             }
             let (cancel, cancelled) = bounded(1);
             let (out, input) = bounded(1);
@@ -495,10 +505,6 @@ pub(super) fn poll(s: &mut State) -> bool {
             scope
                 .backend
                 .publish_session_search(&scope.project_id, &rows, &archive_read);
-            if !append {
-                l.search_results.rows.clear();
-                l.search_results.children.clear();
-            }
             let mut ids: HashSet<_> = l
                 .search_results
                 .rows
@@ -506,6 +512,7 @@ pub(super) fn poll(s: &mut State) -> bool {
                 .map(|row| row.id.clone())
                 .collect();
             for row in rows {
+                l.search_results.returned.insert(row.session.id.clone());
                 if row.parent.is_some() {
                     l.search_results.children.insert(row.session.id.clone());
                 }
@@ -521,10 +528,19 @@ pub(super) fn poll(s: &mut State) -> bool {
                 }
             }
             l.search_results.ready = true;
+            l.search_results.reads = l.search_results.reads.saturating_add(1);
             if next.is_none() {
                 l.search_results.title_pass_complete = l.search_results.title_pass;
+                // Only a complete search can tell that an earlier row is gone.
+                let search = &mut l.search_results;
+                search.rows.retain(|row| search.returned.contains(&row.id));
+                search.children.retain(|id| search.returned.contains(id));
             }
+            l.search_results.advance = next.is_some() && l.search_results.reads < AUTO_READS;
             l.search_results.next = next;
+            if l.search_results.advance {
+                (l.wake)();
+            }
         }
         Err(_) => {
             l.search_results.failed = true;

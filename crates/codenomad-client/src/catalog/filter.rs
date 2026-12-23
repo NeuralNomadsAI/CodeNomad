@@ -1,29 +1,26 @@
-//! Session filtering across a project's checkouts and search result publication.
+//! Session filtering across a project's checkouts, one read per call, and search result publication.
 use super::{Backend, LocationUnavailable, Member, Project, Result, inventory, sessions::Source};
+use std::collections::{HashSet, VecDeque};
 
 const FILTER_DIRECTORY_CONCURRENCY: usize = 8;
-const FILTER_MAX_BATCHES_PER_CALL: usize = 32;
-/// Cursors one stream may follow: a whole project needs more than one of its folders.
-const FOLDER_PAGES: usize = 128;
-const PROJECT_PAGES: usize = 999;
+/// Next pages one search may follow.
+const FILTER_MAX_PAGES: usize = 999;
 
-#[derive(Clone)]
+/// The streams left to read, each with the cursor of its next page.
+type Streams = VecDeque<(Source, Option<String>)>;
+
+#[derive(Clone, Default)]
 pub struct FilterCursor {
-    sources: std::collections::VecDeque<Source>,
-    pending_cursors: std::collections::VecDeque<(Source, String)>,
-    cursor: Option<String>,
-    seen: std::collections::HashSet<String>,
+    streams: Streams,
+    /// Set after the first folder: the project's other streams are still to be worked out.
+    expand: bool,
+    seen: HashSet<String>,
 }
 
 impl FilterCursor {
     #[doc(hidden)]
     pub fn fixture_next() -> Self {
-        Self {
-            sources: std::collections::VecDeque::new(),
-            pending_cursors: std::collections::VecDeque::new(),
-            cursor: Some("fixture-next".into()),
-            seen: std::collections::HashSet::new(),
-        }
+        Self::default()
     }
 }
 
@@ -57,35 +54,40 @@ impl Backend {
             .any(|known| crate::server_path::same(known, directory))
     }
 
-    /// The streams that hold the project's conversations, or those of the `directory` checkout.
-    async fn search_sources(
+    /// What is left to read once the first folder's page is in: `first` is its next one.
+    async fn other_streams(
         &self,
         project: &Project,
         directory: Option<&str>,
-    ) -> Result<std::collections::VecDeque<Source>> {
+        first: Option<(Source, Option<String>)>,
+    ) -> Result<Streams> {
         let (checkouts, git) = self.checkouts(project, false).await?;
         let native = if git {
             self.native_project(project).await?
         } else {
             None
         };
-        Ok(match (native, directory) {
-            // One project-wide read reaches every checkout and its subfolders; the other
-            // adds what OpenCode files under no project, as the project list does.
-            (Some(id), _) => [
-                Source::Unfiled(directory.unwrap_or(&project.path).into()),
-                Source::Project {
-                    id,
-                    checkouts: checkouts.into(),
-                    selected: directory.map(str::to_owned),
-                },
-            ]
-            .into(),
-            (None, Some(directory)) => [Source::Directory(directory.into())].into(),
-            (None, None) => checkouts.into_iter().map(Source::Directory).collect(),
-        })
+        let folder = directory.unwrap_or(&project.path);
+        let Some(id) = native else {
+            let others = checkouts
+                .into_iter()
+                .filter(|other| directory.is_none() && !crate::server_path::same(other, folder));
+            let others = others.map(|other| (Source::Directory(other), None));
+            return Ok(others.chain(first).collect());
+        };
+        // One project-wide read reaches every checkout and its subfolders. It holds the
+        // rest of the first folder, but for what OpenCode files under no project.
+        let unfiled = first.map(|_| (Source::Unfiled(folder.into()), None));
+        let project_wide = Source::Project {
+            id,
+            checkouts: checkouts.into(),
+            selected: directory.map(str::to_owned),
+        };
+        Ok(unfiled.into_iter().chain([(project_wide, None)]).collect())
     }
 
+    /// One read of a search: the selected folder, or the project's own, comes first so
+    /// that rows show at once. Call again with `next` until there is none.
     pub async fn filter_sessions(
         &self,
         project: &Project,
@@ -94,119 +96,49 @@ impl Backend {
         archived: Option<bool>,
         continuation: Option<FilterCursor>,
     ) -> Result<FilterPage> {
-        use std::collections::HashSet;
         if query.is_some_and(|query| query.is_empty() || query.len() > 4096) {
             return Err("invalid session search query".into());
         }
-        let scoped_directory = directory.is_some();
+        let first = continuation.is_none();
+        let mut next = continuation.unwrap_or_else(|| {
+            let folder = directory.unwrap_or(&project.path).to_owned();
+            FilterCursor {
+                streams: [(Source::Directory(folder), None)].into(),
+                ..FilterCursor::default()
+            }
+        });
+        if std::mem::take(&mut next.expand) {
+            let rest = next.streams.pop_front();
+            next.streams = self.other_streams(project, directory, rest).await?;
+        }
+        // Folders read one by one go a wave at a time.
+        let wave = if next.streams.len() > 2 {
+            FILTER_DIRECTORY_CONCURRENCY.min(next.streams.len())
+        } else {
+            next.streams.len().min(1)
+        };
+        let batch: Vec<_> = next.streams.drain(..wave).collect();
+        let reads = batch.iter().map(|(source, cursor)| {
+            self.read_session_page(project, source, query, cursor.as_deref(), false, archived)
+        });
+        let pages = crate::runtime::join_all(reads.collect()).await;
         let mut rows = Vec::new();
         let mut ids = HashSet::new();
-        let mut next = match continuation {
-            Some(cursor) => cursor,
-            None => FilterCursor {
-                sources: self.search_sources(project, directory).await?,
-                pending_cursors: std::collections::VecDeque::new(),
-                cursor: None,
-                seen: HashSet::new(),
-            },
-        };
-        let project_wide = matches!(next.sources.back(), Some(Source::Project { .. }));
-        let max_steps = if scoped_directory && !project_wide {
-            10
-        } else {
-            FILTER_MAX_BATCHES_PER_CALL
-        };
-        for _ in 0..max_steps {
-            if next.cursor.is_none()
-                && next.sources.is_empty()
-                && let Some((source, cursor)) = next.pending_cursors.pop_front()
-            {
-                next.sources.push_front(source);
-                next.seen.clear();
-                next.seen.insert(cursor.clone());
-                next.cursor = Some(cursor);
-            }
-            if next.sources.is_empty() {
-                break;
-            }
-            if !scoped_directory && next.cursor.is_none() && next.sources.len() > 2 {
-                let mut batch = Vec::with_capacity(FILTER_DIRECTORY_CONCURRENCY);
-                while batch.len() < FILTER_DIRECTORY_CONCURRENCY {
-                    let Some(source) = next.sources.pop_front() else {
-                        break;
-                    };
-                    batch.push(source);
-                }
-                let fetches: Vec<_> = batch
-                    .iter()
-                    .map(|source| {
-                        self.read_session_page(project, source, query, None, false, archived)
-                    })
-                    .collect();
-                let pages = crate::runtime::join_all(fetches).await;
-                let mut wave_fresh_dirs: Option<Vec<String>> = None;
-                for (source, result) in batch.into_iter().zip(pages) {
-                    let page = match result {
-                        Ok(page) => page,
-                        Err(err)
-                            if err.is::<LocationUnavailable>()
-                                && self
-                                    .confirm_linked_directory_removed(
-                                        project,
-                                        &source,
-                                        &mut wave_fresh_dirs,
-                                    )
-                                    .await =>
-                        {
-                            continue;
-                        }
-                        Err(err) => return Err(err),
-                    };
-                    rows.extend(page.members.into_iter().filter(|r| {
-                        !r.session.id.starts_with("ses_cn_schedule_")
-                            && ids.insert(r.session.id.clone())
-                    }));
-                    if let Some(cursor) = page.next {
-                        next.pending_cursors.push_back((source, cursor));
-                    }
-                }
-                if rows.len() >= 200 {
-                    break;
-                }
-                continue;
-            }
-            let Some(source) = next.sources.front().cloned() else {
-                break;
-            };
-            let page = match self
-                .read_session_page(
-                    project,
-                    &source,
-                    query,
-                    next.cursor.as_deref(),
-                    false,
-                    archived,
-                )
-                .await
-            {
+        let mut fresh_directories = None;
+        for ((source, _), result) in batch.into_iter().zip(pages) {
+            let page = match result {
                 Ok(page) => page,
                 Err(err)
-                    if !scoped_directory
+                    if directory.is_none()
                         && err.is::<LocationUnavailable>()
                         && self
-                            .confirm_linked_directory_removed(project, &source, &mut None)
+                            .confirm_linked_directory_removed(
+                                project,
+                                &source,
+                                &mut fresh_directories,
+                            )
                             .await =>
                 {
-                    next.sources.pop_front();
-                    next.seen.clear();
-                    next.cursor = None;
-                    continue;
-                }
-                Err(_) if next.cursor.is_none() && matches!(source, Source::Unfiled(_)) => {
-                    // As the project list does: read the whole folder if this is refused.
-                    if let Some(Source::Unfiled(dir)) = next.sources.pop_front() {
-                        next.sources.push_front(Source::Directory(dir));
-                    }
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -214,27 +146,21 @@ impl Backend {
             rows.extend(page.members.into_iter().filter(|r| {
                 !r.session.id.starts_with("ses_cn_schedule_") && ids.insert(r.session.id.clone())
             }));
-            if let Some(cursor) = page.next {
-                let pages = match source {
-                    Source::Project { .. } => PROJECT_PAGES,
-                    _ => FOLDER_PAGES,
-                };
-                if next.seen.len() >= pages || !next.seen.insert(cursor.clone()) {
-                    return Err("invalid or excessive session search cursors".into());
-                }
-                next.cursor = Some(cursor);
-            } else {
-                next.sources.pop_front();
-                next.seen.clear();
-                next.cursor = None;
+            let Some(cursor) = page.next else { continue };
+            if next.seen.len() >= FILTER_MAX_PAGES || !next.seen.insert(cursor.clone()) {
+                return Err("invalid or excessive session search cursors".into());
             }
-            if !scoped_directory && !project_wide && rows.len() >= 200 && next.cursor.is_none() {
-                break;
+            // A stream read alone is finished before the next one starts.
+            if wave == 1 {
+                next.streams.push_front((source, Some(cursor)));
+            } else {
+                next.streams.push_back((source, Some(cursor)));
             }
         }
+        next.expand = first;
         Ok(FilterPage {
             rows,
-            next: (!next.sources.is_empty() || !next.pending_cursors.is_empty()).then_some(next),
+            next: (next.expand || !next.streams.is_empty()).then_some(next),
         })
     }
 

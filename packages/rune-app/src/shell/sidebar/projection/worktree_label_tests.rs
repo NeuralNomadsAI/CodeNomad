@@ -542,10 +542,18 @@ fn a_subfolder_match_stays_once_the_title_search_ends() {
             let _ = woken.try_send(());
         });
         assert!(launcher::search::poll_fixture(&mut s));
+        http.accept()
+            .await
+            .reply(200, json!({"data": [], "cursor": {}}))
+            .await;
+        waits.recv().await.unwrap();
+        // The first folder is published, and the search asks to go on.
+        assert!(launcher::search::poll_fixture(&mut s));
+        waits.recv().await.unwrap();
+        assert!(launcher::search::poll_fixture(&mut s));
         for reply in [
             json!({"isGitRepo": true, "worktrees": [{"slug": "root", "directory": "/repo"}]}),
             json!({"directory": "/repo", "project": {"id": "prj"}}),
-            json!({"data": [], "cursor": {}}),
             json!({"data": [{"id": "ses_sub", "title": "Alpha",
                 "location": {"directory": "/repo/pkg"}, "time": {"updated": 1}}], "cursor": {}}),
         ] {

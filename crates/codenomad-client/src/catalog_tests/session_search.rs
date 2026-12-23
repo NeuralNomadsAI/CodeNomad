@@ -8,6 +8,32 @@ use std::{
     time::Duration,
 };
 
+/// Reads a search to its end, as the sidebar does.
+async fn search(
+    backend: &Backend,
+    project: &crate::catalog::Project,
+    query: Option<&str>,
+    directory: Option<&str>,
+    archived: Option<bool>,
+) -> crate::history::Result<Vec<crate::catalog::Member>> {
+    let mut rows: Vec<crate::catalog::Member> = Vec::new();
+    let mut next = None;
+    loop {
+        let page = backend
+            .filter_sessions(project, query, directory, archived, next)
+            .await?;
+        for row in page.rows {
+            if !rows.iter().any(|seen| seen.session.id == row.session.id) {
+                rows.push(row);
+            }
+        }
+        next = page.next;
+        if next.is_none() {
+            return Ok(rows);
+        }
+    }
+}
+
 #[test]
 fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
     run(async {
@@ -23,16 +49,16 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
         });
         let server = Server::start(vec![
             reply(
-                "GET /api/workspaces/workspace/worktrees",
-                None,
-                200,
-                inventory.clone(),
-            ),
-            reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc&search=Off+page",
                 None,
                 200,
                 json!({"data":[],"cursor":{}}),
+            ),
+            reply(
+                "GET /api/workspaces/workspace/worktrees",
+                None,
+                200,
+                inventory.clone(),
             ),
             reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&search=Off+page",
@@ -53,12 +79,6 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 json!({"data":session}),
             ),
             reply(
-                "GET /api/workspaces/workspace/worktrees",
-                None,
-                200,
-                inventory.clone(),
-            ),
-            reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&search=Scoped",
                 None,
                 200,
@@ -68,13 +88,19 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 "GET /api/workspaces/workspace/worktrees",
                 None,
                 200,
-                inventory,
+                inventory.clone(),
             ),
             reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&archived=true",
                 None,
                 200,
                 json!({"data":[],"cursor":{"next":"archive-page"}}),
+            ),
+            reply(
+                "GET /api/workspaces/workspace/worktrees",
+                None,
+                200,
+                inventory,
             ),
             reply(
                 "GET /workspaces/workspace/instance/api/session?cursor=archive-page&limit=200&directory=%2Flinked",
@@ -90,11 +116,9 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
             temporary: false,
         };
         let archive_read = backend.client.begin_session_archive_read();
-        let results = backend
-            .filter_sessions(&project, Some("Off page"), None, None, None)
+        let results = search(&backend, &project, Some("Off page"), None, None)
             .await
-            .unwrap()
-            .rows;
+            .unwrap();
         assert_eq!(results.len(), 1);
         let found = &results[0];
         assert_eq!(found.session.id, "later");
@@ -115,18 +139,14 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
         assert_eq!(slug, "linked");
         assert_eq!(bound.session_directory.as_deref(), Some("/linked"));
         assert!(
-            backend
-                .filter_sessions(&project, Some("Scoped"), Some("/linked"), None, None)
+            search(&backend, &project, Some("Scoped"), Some("/linked"), None)
                 .await
                 .unwrap()
-                .rows
                 .is_empty()
         );
-        let unfiltered = backend
-            .filter_sessions(&project, None, Some("/linked"), Some(true), None)
+        let unfiltered = search(&backend, &project, None, Some("/linked"), Some(true))
             .await
-            .unwrap()
-            .rows;
+            .unwrap();
         assert_eq!(unfiltered[0].session.id, "later");
         assert!(unfiltered[0].archived);
         assert_eq!(unfiltered[0].parent.as_deref(), Some("not-a-match"));
@@ -134,19 +154,14 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
 }
 
 #[test]
-fn archive_search_continuation_returns_earlier_pages_and_advances_the_same_scope() {
+fn archive_search_returns_each_page_at_once_and_advances_the_same_scope() {
     run(async {
         let project = crate::catalog::Project {
             id: "workspace".into(),
             path: "/trial".into(),
             temporary: false,
         };
-        let mut replies = vec![reply(
-            "GET /api/workspaces/workspace/worktrees",
-            None,
-            200,
-            json!({"worktrees":[]}),
-        )];
+        let mut replies = Vec::new();
         for index in 0..11 {
             let request = if index == 0 {
                 "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc&archived=true".to_owned()
@@ -164,22 +179,28 @@ fn archive_search_continuation_returns_earlier_pages_and_advances_the_same_scope
                     "cursor": {"next": (index < 10).then(|| format!("cursor-{}", index + 1))}
                 }),
             ));
+            if index == 0 {
+                replies.push(reply(
+                    "GET /api/workspaces/workspace/worktrees",
+                    None,
+                    200,
+                    json!({"worktrees":[]}),
+                ));
+            }
         }
         let server = Server::start(replies);
         let backend = Backend::connect(&server.address, "").await.unwrap();
-        let first = backend
-            .filter_sessions(&project, None, Some("/trial"), Some(true), None)
-            .await
-            .unwrap();
-        assert_eq!(first.rows.len(), 10);
-        assert!(first.next.is_some());
-        let last = backend
-            .filter_sessions(&project, None, Some("/trial"), Some(true), first.next)
-            .await
-            .unwrap();
-        assert_eq!(last.rows.len(), 1);
-        assert_eq!(last.rows[0].session.id, "archive-10");
-        assert!(last.next.is_none());
+        let mut next = None;
+        for index in 0..11 {
+            let page = backend
+                .filter_sessions(&project, None, Some("/trial"), Some(true), next)
+                .await
+                .unwrap();
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.rows[0].session.id, format!("archive-{index}"));
+            next = page.next;
+            assert_eq!(next.is_some(), index < 10);
+        }
     });
 }
 
@@ -307,13 +328,11 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
             temporary: false,
         };
         // 1. Genuinely removed linked worktree (absent on authoritative `isGitRepo: true` `?fresh=true`) is skipped.
-        let page = backend
-            .filter_sessions(&project, Some("M#12"), None, None, None)
+        let rows = search(&backend, &project, Some("M#12"), None, None)
             .await
             .expect("220 worktrees must not be rejected");
-        assert_eq!(page.rows.len(), 1);
-        assert_eq!(page.rows[0].session.id, "ses_m12");
-        assert!(page.next.is_none());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].session.id, "ses_m12");
         assert_eq!(scanned_dirs.load(Ordering::SeqCst), 220);
         assert_eq!(cached_wt_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
@@ -324,8 +343,7 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
 
         // 2. If a 403 worktree is STILL present in `?fresh=true` inventory, fail instead of silently skipping.
         fresh_mode.store(1, Ordering::SeqCst);
-        let err = backend
-            .filter_sessions(&project, Some("M#12"), None, None, None)
+        let err = search(&backend, &project, Some("M#12"), None, None)
             .await
             .err()
             .expect(
@@ -336,8 +354,7 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
 
         // 3. If `?fresh=true` returns an inconclusive non-Git/missing-Git response, preserve the 403.
         fresh_mode.store(2, Ordering::SeqCst);
-        let err = backend
-            .filter_sessions(&project, Some("M#12"), None, None, None)
+        let err = search(&backend, &project, Some("M#12"), None, None)
             .await
             .err()
             .expect("inconclusive gitAvailable=false inventory must not swallow a 403");
@@ -351,7 +368,7 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
 }
 
 #[test]
-fn a_git_project_is_searched_in_one_read_with_its_subfolders() {
+fn a_git_project_search_shows_the_first_folder_then_the_whole_project() {
     run(async {
         let inventory = json!({"isGitRepo": true, "worktrees":[
             {"slug":"root", "directory":"/repo"},
@@ -359,8 +376,16 @@ fn a_git_project_is_searched_in_one_read_with_its_subfolders() {
         ]});
         let location = json!({"directory":"/repo", "project":{"id":"prj"}});
         let row = |id: &str, directory: &str| json!({"id": id, "title": "x", "location": {"directory": directory}, "time": {"updated": 1}});
-        let start = |unfiled: &str, first: &str| {
-            vec![
+        let page = |request: &str, rows: Vec<serde_json::Value>, next: Option<&str>| {
+            reply(
+                &format!("GET /workspaces/workspace/instance/api/session?{request}"),
+                None,
+                200,
+                json!({"data": rows, "cursor": {"next": next}}),
+            )
+        };
+        let project_reads = || {
+            [
                 reply(
                     "GET /api/workspaces/workspace/worktrees",
                     None,
@@ -373,34 +398,42 @@ fn a_git_project_is_searched_in_one_read_with_its_subfolders() {
                     200,
                     location.clone(),
                 ),
-                reply(
-                    &format!(
-                        "GET /workspaces/workspace/instance/api/session?project=global&directory={unfiled}&limit=200&order=desc&search=x"
-                    ),
-                    None,
-                    200,
-                    json!({"data":[],"cursor":{}}),
-                ),
-                reply(
-                    "GET /workspaces/workspace/instance/api/session?project=prj&limit=200&order=desc&search=x",
-                    None,
-                    200,
-                    serde_json::from_str(first).unwrap(),
-                ),
             ]
         };
-        let first = json!({"data":[row("sub", "/repo/pkg"), row("other", "/clone/pkg")],
-            "cursor":{"next":"p2"}});
-        let mut replies = start("%2Frepo", &first.to_string());
-        replies.push(reply(
-            "GET /workspaces/workspace/instance/api/session?cursor=p2&limit=200",
+        let mut replies = vec![page(
+            "directory=%2Frepo&limit=200&order=desc&search=x",
+            vec![row("root", "/repo")],
+            Some("r2"),
+        )];
+        replies.extend(project_reads());
+        replies.extend([
+            page(
+                "project=global&directory=%2Frepo&limit=200&order=desc&search=x",
+                vec![],
+                None,
+            ),
+            page(
+                "project=prj&limit=200&order=desc&search=x",
+                vec![row("sub", "/repo/pkg"), row("other", "/clone/pkg")],
+                Some("p2"),
+            ),
+            page(
+                "cursor=p2&limit=200",
+                vec![row("later", "/repo/.wt/a/pkg")],
+                None,
+            ),
+            page(
+                "directory=%2Frepo%2F.wt%2Fa&limit=200&order=desc&search=x",
+                vec![row("own", "/repo/.wt/a")],
+                None,
+            ),
+        ]);
+        replies.extend(project_reads());
+        replies.push(page(
+            "project=prj&limit=200&order=desc&search=x",
+            vec![row("sub", "/repo/pkg"), row("later", "/repo/.wt/a/pkg")],
             None,
-            200,
-            json!({"data":[row("later", "/repo/.wt/a/pkg")],"cursor":{}}),
         ));
-        let filtered = json!({"data":[row("sub", "/repo/pkg"), row("later", "/repo/.wt/a/pkg")],
-            "cursor":{}});
-        replies.extend(start("%2Frepo%2F.wt%2Fa", &filtered.to_string()));
         let server = Server::start(replies);
         let backend = Backend::connect(&server.address, "").await.unwrap();
         let project = crate::catalog::Project {
@@ -408,24 +441,33 @@ fn a_git_project_is_searched_in_one_read_with_its_subfolders() {
             path: "/repo".into(),
             temporary: false,
         };
-        let ids = |page: &crate::catalog::FilterPage| {
-            page.rows
-                .iter()
+        let ids = |rows: &[crate::catalog::Member]| {
+            rows.iter()
                 .map(|row| row.session.id.clone())
                 .collect::<Vec<_>>()
         };
-        // Both pages of one project read; another project's folder is left out.
-        let all = backend
+        // The project's own folder is there before anything else is asked.
+        let first = backend
             .filter_sessions(&project, Some("x"), None, None, None)
             .await
             .unwrap();
-        assert_eq!(ids(&all), ["sub", "later"]);
-        assert!(all.next.is_none());
+        assert_eq!(ids(&first.rows), ["root"]);
+        // Then what follows, without another project's folder.
+        let mut rows = first.rows;
+        let mut next = first.next;
+        while next.is_some() {
+            let page = backend
+                .filter_sessions(&project, Some("x"), None, None, next)
+                .await
+                .unwrap();
+            rows.extend(page.rows);
+            next = page.next;
+        }
+        assert_eq!(ids(&rows), ["root", "sub", "later"]);
         // A nested worktree holds its own folders, not the checkout around it.
-        let worktree = backend
-            .filter_sessions(&project, Some("x"), Some("/repo/.wt/a"), None, None)
+        let worktree = search(&backend, &project, Some("x"), Some("/repo/.wt/a"), None)
             .await
             .unwrap();
-        assert_eq!(ids(&worktree), ["later"]);
+        assert_eq!(ids(&worktree), ["own", "later"]);
     });
 }
