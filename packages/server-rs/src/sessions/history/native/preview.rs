@@ -1,11 +1,11 @@
 //! Native read-only SQLite `outlinePreview` reader mirroring
 //! `packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts`.
 use super::{
-    preview_parse::{BoundedPreview, parse_preview_envelope, parse_preview_split_part},
+    preview_parse::{BoundedPreview, EnvelopePreview, PartPreview, parse_preview_envelope, parse_preview_split_part},
     project::ReadError,
     storage::{BEFORE_REVERT, MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT},
 };
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, Row, Statement, types::ValueRef};
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -38,22 +38,24 @@ fn sqlite_json_valid(conn: &Connection, raw: &str) -> Result<bool, rusqlite::Err
     Ok(valid != 0)
 }
 
-/// Executes `outlinePreview` inside an already-open read transaction whose `session_v2` row and
-/// revert boundary have already been verified.
-pub(super) fn read_outline_previews_in_tx(
-    conn: &Connection,
-    req: &OutlinePreviewRequest,
-    boundary: Option<&str>,
-    split: bool,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<OutlinePreviewResult, ReadError> {
-    if cancelled() {
-        return Err(ReadError::Cancelled);
-    }
-    let where_clause = if boundary.is_some() { format!("session_id=?{BEFORE_REVERT}") } else { "session_id=?".into() };
-    let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
+/// `Ok(None)`: stored rows the plugin answers `unsupported_storage` for.
+type Supported<T> = Result<Option<T>, ReadError>;
 
-    let msg_sql = if !split {
+fn failed(cancelled: &dyn Fn() -> bool, cause: &'static str) -> ReadError {
+    if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) }
+}
+
+/// JSON `serde_json` refuses: unsupported storage when SQLite refuses it too, else a fallback.
+fn unreadable<T>(conn: &Connection, raw: &str, cause: &'static str, cancelled: &dyn Fn() -> bool) -> Supported<T> {
+    match sqlite_json_valid(conn, raw) {
+        Ok(false) => Ok(None),
+        Ok(true) => Err(ReadError::Fallback(cause)),
+        Err(_) => Err(failed(cancelled, cause)),
+    }
+}
+
+fn message_sql(where_clause: &str, split: bool) -> String {
+    if !split {
         format!(
             "SELECT type, length(CAST(data AS BLOB)) AS bytes, \
                CASE WHEN length(CAST(data AS BLOB)) <= {MESSAGE_LIMIT} THEN data END AS data \
@@ -71,8 +73,209 @@ pub(super) fn read_outline_previews_in_tx(
              FROM session_message raw WHERE {where_clause} AND raw.id=?",
             MAX_PARTS + 1
         )
+    }
+}
+
+/// The requested IDs without repeats, at most `MAX_PREVIEW_IDS`.
+fn unique_ids(ids: &[String]) -> Vec<&str> {
+    let mut seen = HashSet::with_capacity(MAX_PREVIEW_IDS);
+    let mut unique = Vec::with_capacity(MAX_PREVIEW_IDS);
+    for id in ids {
+        if seen.insert(id.as_str()) {
+            unique.push(id.as_str());
+            if unique.len() >= MAX_PREVIEW_IDS {
+                break;
+            }
+        }
+    }
+    unique
+}
+
+/// Whether a message row has split parts, and its stored data.
+fn stored_message<'r>(row: &'r Row<'_>, split: bool) -> Supported<(bool, &'r str)> {
+    let kind: String = row.get(0).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
+    let bytes: Option<i64> = row.get(1).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
+    let Some(bytes) = bytes else {
+        return Ok(None);
     };
-    let mut msg_stmt = conn.prepare(&msg_sql).map_err(|_| map_sql("preview_msg_prepare"))?;
+    if bytes > MESSAGE_LIMIT {
+        return Ok(None);
+    }
+    let (has_parts, data_col) = if split {
+        let hp: i64 = row.get(2).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
+        (hp != 0, 3)
+    } else {
+        (false, 2)
+    };
+    let raw_data = match row.get_ref(data_col).map_err(|_| ReadError::Fallback("preview_msg_col"))? {
+        ValueRef::Null => return Ok(None),
+        ValueRef::Text(b) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?,
+        _ => return Err(ReadError::Fallback("preview_non_text_data")),
+    };
+    if has_parts && kind != "assistant" {
+        return Ok(None);
+    }
+    Ok(Some((has_parts, raw_data)))
+}
+
+/// The message row's envelope, its content shaped as the plugin accepts it.
+fn message_envelope(
+    conn: &Connection,
+    raw_data: &str,
+    has_parts: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Supported<EnvelopePreview> {
+    let env = match parse_preview_envelope(raw_data) {
+        Ok(env) => env,
+        Err(()) => {
+            // The plugin evaluates `json_valid(raw.data)` only when the message has split parts;
+            // without parts `JSON.parse` throws, so fall back rather than answering unsupported_storage.
+            if !has_parts {
+                return Err(ReadError::Fallback("preview_json_parse"));
+            }
+            return unreadable(conn, raw_data, "preview_json_parse", cancelled);
+        }
+    };
+    if !env.is_object {
+        return Err(ReadError::Fallback("preview_non_object_envelope"));
+    }
+    if has_parts && (!env.content_is_array || !env.all_content_objects) {
+        return Ok(None);
+    }
+    if !has_parts && env.content_is_array && !env.all_content_objects {
+        return Err(ReadError::Fallback("preview_non_object_part"));
+    }
+    Ok(Some(env))
+}
+
+/// One `session_part` row of the requested session, consistent with its JSON.
+fn split_part(
+    conn: &Connection,
+    row: &Row<'_>,
+    session_id: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Supported<PartPreview> {
+    let Ok(p_sid) = row.get::<_, String>(0) else {
+        return Ok(None);
+    };
+    if p_sid != session_id {
+        return Ok(None);
+    }
+    match row.get_ref(1) {
+        Ok(ValueRef::Integer(o)) if (0..=MAX_SAFE_INTEGER).contains(&o) => {}
+        _ => return Ok(None),
+    }
+    let Ok(p_type) = row.get::<_, String>(2) else {
+        return Ok(None);
+    };
+    let p_call_id: Option<String> = match row.get_ref(3) {
+        Ok(ValueRef::Null) => None,
+        Ok(ValueRef::Text(b)) => {
+            Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?.to_owned())
+        }
+        _ => return Ok(None),
+    };
+    let p_raw = match row.get_ref(4) {
+        Ok(ValueRef::Text(b)) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?,
+        _ => return Ok(None),
+    };
+    let part = match parse_preview_split_part(p_raw) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Ok(None),
+        Err(()) => return unreadable(conn, p_raw, "preview_part_json_parse", cancelled),
+    };
+    if part.part_type.as_deref() != Some(p_type.as_str()) {
+        return Ok(None);
+    }
+    if p_type == "tool" {
+        if part.part_id.as_deref().is_none() || p_call_id.as_deref() != part.part_id.as_deref() {
+            return Ok(None);
+        }
+    } else if p_call_id.is_some() {
+        return Ok(None);
+    }
+    Ok(Some(part))
+}
+
+/// Adds a message's split parts to its previews, in stored order.
+fn add_split_parts(
+    conn: &Connection,
+    parts: &mut Statement<'_>,
+    session_id: &str,
+    id: &str,
+    text: &mut BoundedPreview,
+    tools: &mut BoundedPreview,
+    cancelled: &dyn Fn() -> bool,
+) -> Supported<()> {
+    let mut rows = parts.query(rusqlite::params![id]).map_err(|_| failed(cancelled, "preview_parts_query"))?;
+    let mut count: i64 = 0;
+    while let Some(row) = rows.next().map_err(|_| failed(cancelled, "preview_parts_step"))? {
+        if cancelled() {
+            return Err(ReadError::Cancelled);
+        }
+        count += 1;
+        if count > MAX_PARTS {
+            return Ok(None);
+        }
+        let Some(part) = split_part(conn, row, session_id, cancelled)? else {
+            return Ok(None);
+        };
+        part.apply(text, tools).map_err(ReadError::Fallback)?;
+    }
+    Ok(Some(()))
+}
+
+/// The preview of one message row; `parts` is prepared for split storage.
+fn message_preview(
+    conn: &Connection,
+    row: &Row<'_>,
+    parts: Option<&mut Statement<'_>>,
+    session_id: &str,
+    id: &str,
+    split: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Supported<PreviewEntry> {
+    let Some((has_parts, raw_data)) = stored_message(row, split)? else {
+        return Ok(None);
+    };
+    let Some(env) = message_envelope(conn, raw_data, has_parts, cancelled)? else {
+        return Ok(None);
+    };
+
+    let mut text = BoundedPreview::default();
+    let mut tools = BoundedPreview::default();
+    for s in [&env.top_text, &env.top_summary, &env.top_command].into_iter().flatten() {
+        text.append(s);
+    }
+    if has_parts {
+        let parts = parts.ok_or(ReadError::Fallback("preview_parts_missing"))?;
+        if add_split_parts(conn, parts, session_id, id, &mut text, &mut tools, cancelled)?.is_none() {
+            return Ok(None);
+        }
+    }
+    for part in &env.parts {
+        part.apply(&mut text, &mut tools).map_err(ReadError::Fallback)?;
+    }
+
+    Ok(Some(PreviewEntry { id: id.to_owned(), text: text.buf, tools: tools.buf }))
+}
+
+/// Executes `outlinePreview` inside an already-open read transaction whose `session_v2` row and
+/// revert boundary have already been verified.
+pub(super) fn read_outline_previews_in_tx(
+    conn: &Connection,
+    req: &OutlinePreviewRequest,
+    boundary: Option<&str>,
+    split: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<OutlinePreviewResult, ReadError> {
+    if cancelled() {
+        return Err(ReadError::Cancelled);
+    }
+    let where_clause = if boundary.is_some() { format!("session_id=?{BEFORE_REVERT}") } else { "session_id=?".into() };
+
+    let mut msg_stmt =
+        conn.prepare(&message_sql(&where_clause, split)).map_err(|_| failed(cancelled, "preview_msg_prepare"))?;
     let mut parts_stmt = if split {
         Some(
             conn.prepare(&format!(
@@ -80,25 +283,15 @@ pub(super) fn read_outline_previews_in_tx(
                  FROM session_part WHERE message_id=? ORDER BY ordinal LIMIT {}",
                 MAX_PARTS + 1
             ))
-            .map_err(|_| map_sql("preview_parts_prepare"))?,
+            .map_err(|_| failed(cancelled, "preview_parts_prepare"))?,
         )
     } else {
         None
     };
 
-    let mut seen = HashSet::with_capacity(MAX_PREVIEW_IDS);
-    let mut unique_ids = Vec::with_capacity(MAX_PREVIEW_IDS);
-    for id in &req.message_ids {
-        if seen.insert(id.as_str()) {
-            unique_ids.push(id.as_str());
-            if unique_ids.len() >= MAX_PREVIEW_IDS {
-                break;
-            }
-        }
-    }
-
-    let mut entries = Vec::with_capacity(unique_ids.len());
-    for id in unique_ids {
+    let ids = unique_ids(&req.message_ids);
+    let mut entries = Vec::with_capacity(ids.len());
+    for id in ids {
         if cancelled() {
             return Err(ReadError::Cancelled);
         }
@@ -107,138 +300,15 @@ pub(super) fn read_outline_previews_in_tx(
         } else {
             msg_stmt.query(rusqlite::params![&req.session_id, id])
         }
-        .map_err(|_| map_sql("preview_msg_query"))?;
-        let Some(row) = rows.next().map_err(|_| map_sql("preview_msg_step"))? else {
+        .map_err(|_| failed(cancelled, "preview_msg_query"))?;
+        let Some(row) = rows.next().map_err(|_| failed(cancelled, "preview_msg_step"))? else {
             continue;
         };
-
-        let kind: String = row.get(0).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
-        let bytes: Option<i64> = row.get(1).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
-        let Some(bytes) = bytes else {
+        let preview = message_preview(conn, row, parts_stmt.as_mut(), &req.session_id, id, split, cancelled)?;
+        let Some(entry) = preview else {
             return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
         };
-        if bytes > MESSAGE_LIMIT {
-            return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-        }
-        let (has_parts, data_col) = if split {
-            let hp: i64 = row.get(2).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
-            (hp != 0, 3)
-        } else {
-            (false, 2)
-        };
-        let raw_data = match row.get_ref(data_col).map_err(|_| ReadError::Fallback("preview_msg_col"))? {
-            ValueRef::Null => return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-            ValueRef::Text(b) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?,
-            _ => return Err(ReadError::Fallback("preview_non_text_data")),
-        };
-
-        if has_parts && kind != "assistant" {
-            return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-        }
-
-        let env = match parse_preview_envelope(raw_data) {
-            Ok(env) => env,
-            Err(()) => {
-                // The plugin evaluates `json_valid(raw.data)` only when the message has split parts;
-                // without parts `JSON.parse` throws, so fall back rather than answering unsupported_storage.
-                if !has_parts {
-                    return Err(ReadError::Fallback("preview_json_parse"));
-                }
-                return match sqlite_json_valid(conn, raw_data) {
-                    Ok(false) => Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                    Ok(true) => Err(ReadError::Fallback("preview_json_parse")),
-                    Err(_) => Err(map_sql("preview_json_parse")),
-                };
-            }
-        };
-        if !env.is_object {
-            return Err(ReadError::Fallback("preview_non_object_envelope"));
-        }
-        if has_parts && (!env.content_is_array || !env.all_content_objects) {
-            return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-        }
-        if !has_parts && env.content_is_array && !env.all_content_objects {
-            return Err(ReadError::Fallback("preview_non_object_part"));
-        }
-
-        let mut text = BoundedPreview::default();
-        let mut tools = BoundedPreview::default();
-        if let Some(s) = env.top_text.as_deref() {
-            text.append(s);
-        }
-        if let Some(s) = env.top_summary.as_deref() {
-            text.append(s);
-        }
-        if let Some(s) = env.top_command.as_deref() {
-            text.append(s);
-        }
-
-        if has_parts {
-            let p_stmt = parts_stmt.as_mut().ok_or(ReadError::Fallback("preview_parts_missing"))?;
-            let mut p_rows = p_stmt.query(rusqlite::params![id]).map_err(|_| map_sql("preview_parts_query"))?;
-            let mut count: i64 = 0;
-            while let Some(pr) = p_rows.next().map_err(|_| map_sql("preview_parts_step"))? {
-                if cancelled() {
-                    return Err(ReadError::Cancelled);
-                }
-                count += 1;
-                if count > MAX_PARTS {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                }
-                let Ok(p_sid) = pr.get::<_, String>(0) else {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                };
-                if p_sid != req.session_id {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                }
-                match pr.get_ref(1) {
-                    Ok(ValueRef::Integer(o)) if (0..=MAX_SAFE_INTEGER).contains(&o) => {}
-                    _ => return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                }
-                let Ok(p_type) = pr.get::<_, String>(2) else {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                };
-                let p_call_id: Option<String> = match pr.get_ref(3) {
-                    Ok(ValueRef::Null) => None,
-                    Ok(ValueRef::Text(b)) => {
-                        Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?.to_owned())
-                    }
-                    _ => return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                };
-                let p_raw = match pr.get_ref(4) {
-                    Ok(ValueRef::Text(b)) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?,
-                    _ => return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                };
-                let part = match parse_preview_split_part(p_raw) {
-                    Ok(Some(p)) => p,
-                    Ok(None) => return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                    Err(()) => {
-                        return match sqlite_json_valid(conn, p_raw) {
-                            Ok(false) => Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                            Ok(true) => Err(ReadError::Fallback("preview_part_json_parse")),
-                            Err(_) => Err(map_sql("preview_part_json_parse")),
-                        };
-                    }
-                };
-                if part.part_type.as_deref() != Some(p_type.as_str()) {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                }
-                if p_type == "tool" {
-                    if part.part_id.as_deref().is_none() || p_call_id.as_deref() != part.part_id.as_deref() {
-                        return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                    }
-                } else if p_call_id.is_some() {
-                    return Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
-                }
-                part.apply(&mut text, &mut tools).map_err(ReadError::Fallback)?;
-            }
-        }
-
-        for part in &env.parts {
-            part.apply(&mut text, &mut tools).map_err(ReadError::Fallback)?;
-        }
-
-        entries.push(PreviewEntry { id: id.to_owned(), text: text.buf, tools: tools.buf });
+        entries.push(entry);
     }
 
     Ok(OutlinePreviewResult::Previews { entries })

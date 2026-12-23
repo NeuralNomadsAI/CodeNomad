@@ -495,121 +495,146 @@ pub(super) fn prepare_media_projection(
         Ok(n) => n,
         Err(cause) => return MediaPlan::Fallback(cause),
     };
-    let mut bytes = stored_bytes.max(serialized_len);
+    let bytes = stored_bytes.max(serialized_len);
     let hashes = collect_media_hashes(data);
     if hashes.is_empty() {
-        return match check_limit(bytes, limit, float_count) {
-            LimitCheck::Within => MediaPlan::Plain { bytes },
-            LimitCheck::Exceeded => MediaPlan::Limit,
-            LimitCheck::Ambiguous => MediaPlan::Fallback("media_size_ambiguous"),
-        };
+        return within_limit(bytes, limit, float_count, MediaPlan::Plain { bytes });
     }
 
-    if blob_storage.is_none() {
-        match BlobStorage::inspect(conn, blobs_dir, cancelled) {
-            Ok(s) => *blob_storage = Some(s),
-            Err(MediaError::Cancelled) => return MediaPlan::Cancelled,
-            Err(MediaError::Fallback(cause)) => return MediaPlan::Fallback(cause),
+    let found = usable_storage(conn, blobs_dir, blob_storage, cancelled)
+        .and_then(|storage| media_sources(conn, storage, &hashes, cancelled));
+    let sources = match found {
+        Ok(sources) => sources,
+        Err(plan) => return plan,
+    };
+    let files_mode = data
+        .as_object()
+        .and_then(|o| o.get("files"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(is_file_ref));
+    let change = match inlined_change(data, files_mode, &sources) {
+        Ok(change) => change,
+        Err(cause) => return MediaPlan::Fallback(cause),
+    };
+    let bytes_i128 = bytes as i128 + change;
+    if bytes_i128 < 0 {
+        return MediaPlan::Fallback("media_bytes_underflow");
+    }
+    let bytes = usize::try_from(bytes_i128).unwrap_or(usize::MAX);
+    within_limit(bytes, limit, float_count, MediaPlan::InlineRefs { bytes, files_mode, sources })
+}
+
+/// `plan` when its size is surely within the limit.
+fn within_limit(bytes: usize, limit: usize, float_count: usize, plan: MediaPlan) -> MediaPlan {
+    match check_limit(bytes, limit, float_count) {
+        LimitCheck::Within => plan,
+        LimitCheck::Exceeded => MediaPlan::Limit,
+        LimitCheck::Ambiguous => MediaPlan::Fallback("media_size_ambiguous"),
+    }
+}
+
+impl From<MediaError> for MediaPlan {
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::Cancelled => Self::Cancelled,
+            MediaError::Fallback(cause) => Self::Fallback(cause),
         }
+    }
+}
+
+/// The blob storage, inspected once, when references can be read from it.
+fn usable_storage<'a>(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    blob_storage: &'a mut Option<BlobStorage>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<&'a BlobStorage, MediaPlan> {
+    if blob_storage.is_none() {
+        *blob_storage = Some(BlobStorage::inspect(conn, blobs_dir, cancelled)?);
     }
     let storage = blob_storage.as_ref().expect("initialized above");
     if storage.v2_unsupported || storage.legacy_unsupported {
-        return MediaPlan::Unsupported;
+        return Err(MediaPlan::Unsupported);
     }
     if storage.v2_blob && storage.blobs_dir.is_none() {
-        return MediaPlan::Fallback("blobs_dir_unavailable");
+        return Err(MediaPlan::Fallback("blobs_dir_unavailable"));
     }
     if !storage.v2_blob && !storage.blob {
-        return MediaPlan::Unsupported;
+        return Err(MediaPlan::Unsupported);
     }
+    Ok(storage)
+}
 
+/// Where each referenced blob is and its size: the disk store first, then the legacy table.
+fn media_sources(
+    conn: &Connection,
+    storage: &BlobStorage,
+    hashes: &[String],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<HashMap<String, BlobSource>, MediaPlan> {
     let mut sources: HashMap<String, BlobSource> = HashMap::new();
     if storage.v2_blob
         && let Some(dir) = storage.blobs_dir.as_deref()
     {
-        let named = match select_v2_hashes(conn, &hashes, cancelled) {
-            Ok(n) => n,
-            Err(MediaError::Cancelled) => return MediaPlan::Cancelled,
-            Err(MediaError::Fallback(c)) => return MediaPlan::Fallback(c),
-        };
-        for hash in named {
+        for hash in select_v2_hashes(conn, hashes, cancelled)? {
             if cancelled() {
-                return MediaPlan::Cancelled;
+                return Err(MediaPlan::Cancelled);
             }
             match stat_disk_blob(dir, &hash) {
                 DiskBlobStat::Size(sz) => {
                     sources.insert(hash, BlobSource::Disk(sz));
                 }
                 DiskBlobStat::Missing => {}
-                DiskBlobStat::Fallback(cause) => return MediaPlan::Fallback(cause),
+                DiskBlobStat::Fallback(cause) => return Err(MediaPlan::Fallback(cause)),
             }
         }
     }
     if storage.blob && sources.len() < hashes.len() {
-        let missing: Vec<&str> = hashes.iter().map(String::as_str).filter(|h| !sources.contains_key(*h)).collect();
-        for chunk in missing.chunks(BATCH) {
-            if cancelled() {
-                return MediaPlan::Cancelled;
-            }
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let sql = format!("SELECT hash, typeof(data), length(data) FROM blob WHERE hash IN ({placeholders})");
-            let mut stmt = match conn.prepare(&sql) {
-                Ok(s) => s,
-                Err(_) => {
-                    return if cancelled() {
-                        MediaPlan::Cancelled
-                    } else {
-                        MediaPlan::Fallback("blob_legacy_size_prepare")
-                    };
-                }
-            };
-            let params = rusqlite::params_from_iter(chunk.iter().copied());
-            let mut rows = match stmt.query(params) {
-                Ok(r) => r,
-                Err(_) => {
-                    return if cancelled() {
-                        MediaPlan::Cancelled
-                    } else {
-                        MediaPlan::Fallback("blob_legacy_size_query")
-                    };
-                }
-            };
-            while let Some(row) = match rows.next() {
-                Ok(r) => r,
-                Err(_) => {
-                    return if cancelled() {
-                        MediaPlan::Cancelled
-                    } else {
-                        MediaPlan::Fallback("blob_legacy_size_step")
-                    };
-                }
-            } {
-                let Ok(h) = row.get::<_, String>(0) else {
-                    return MediaPlan::Fallback("blob_legacy_hash_col");
-                };
-                let Ok(kind) = row.get::<_, String>(1) else {
-                    return MediaPlan::Fallback("blob_legacy_type_col");
-                };
-                if kind != "blob" {
-                    return MediaPlan::Fallback("blob_legacy_non_blob");
-                }
-                let Ok(len) = row.get::<_, i64>(2) else {
-                    return MediaPlan::Fallback("blob_legacy_len_col");
-                };
-                if len < 0 {
-                    return MediaPlan::Fallback("blob_legacy_negative_len");
-                }
-                sources.insert(h, BlobSource::Legacy(len as u64));
-            }
+        add_legacy_sources(conn, hashes, &mut sources, cancelled)?;
+    }
+    Ok(sources)
+}
+
+fn add_legacy_sources(
+    conn: &Connection,
+    hashes: &[String],
+    sources: &mut HashMap<String, BlobSource>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), MediaPlan> {
+    let failed = |cause: &'static str| if cancelled() { MediaPlan::Cancelled } else { MediaPlan::Fallback(cause) };
+    let missing: Vec<&str> = hashes.iter().map(String::as_str).filter(|h| !sources.contains_key(*h)).collect();
+    for chunk in missing.chunks(BATCH) {
+        if cancelled() {
+            return Err(MediaPlan::Cancelled);
+        }
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT hash, typeof(data), length(data) FROM blob WHERE hash IN ({placeholders})");
+        let mut stmt = conn.prepare(&sql).map_err(|_| failed("blob_legacy_size_prepare"))?;
+        let params = rusqlite::params_from_iter(chunk.iter().copied());
+        let mut rows = stmt.query(params).map_err(|_| failed("blob_legacy_size_query"))?;
+        while let Some(row) = rows.next().map_err(|_| failed("blob_legacy_size_step"))? {
+            let (hash, len) = legacy_size(row).map_err(MediaPlan::Fallback)?;
+            sources.insert(hash, BlobSource::Legacy(len));
         }
     }
+    Ok(())
+}
 
-    let files_mode = data
-        .as_object()
-        .and_then(|o| o.get("files"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(is_file_ref));
-    let mut bytes_i128 = bytes as i128;
+/// The hash and data length of a `blob` row.
+fn legacy_size(row: &rusqlite::Row<'_>) -> Result<(String, u64), &'static str> {
+    let hash = row.get::<_, String>(0).map_err(|_| "blob_legacy_hash_col")?;
+    let kind = row.get::<_, String>(1).map_err(|_| "blob_legacy_type_col")?;
+    if kind != "blob" {
+        return Err("blob_legacy_non_blob");
+    }
+    let len = row.get::<_, i64>(2).map_err(|_| "blob_legacy_len_col")?;
+    let len = u64::try_from(len).map_err(|_| "blob_legacy_negative_len")?;
+    Ok((hash, len))
+}
+
+/// Bytes that inlining the references adds: the message's files, else its settled tool content.
+fn inlined_change(data: &Value, files_mode: bool, sources: &HashMap<String, BlobSource>) -> Result<i128, &'static str> {
+    let mut change = 0i128;
     if files_mode {
         if let Some(files) = data.as_object().and_then(|o| o.get("files")).and_then(Value::as_array) {
             for file in files {
@@ -617,59 +642,34 @@ pub(super) fn prepare_media_projection(
                     continue;
                 }
                 let hash = ref_hash(file.get("uri")).expect("checked by is_file_ref");
-                let orig = match json_byte_len(file) {
-                    Ok(n) => n as i128,
-                    Err(c) => return MediaPlan::Fallback(c),
-                };
                 let obj = file.as_object().expect("checked by is_file_ref");
-                let rep = match sources.get(hash) {
-                    Some(&src) => match json_byte_len(&inline_file_value(obj, Some(""))) {
-                        Ok(n) => (n as i128) + (base64_len(src.size()) as i128),
-                        Err(c) => return MediaPlan::Fallback(c),
-                    },
-                    None => match json_byte_len(&inline_file_value(obj, None)) {
-                        Ok(n) => n as i128,
-                        Err(c) => return MediaPlan::Fallback(c),
-                    },
-                };
-                bytes_i128 += rep - orig;
+                change += reference_change(file, obj, sources.get(hash).copied(), inline_file_value)?;
             }
         }
     } else if let Some(content) = data.as_object().and_then(|o| o.get("content")).and_then(Value::as_array) {
-        for part in content {
-            if let Some(items) = settled_tool_content(part) {
-                for item in items {
-                    if !is_tool_file_ref(item) {
-                        continue;
-                    }
-                    let hash = ref_hash(item.get("uri")).expect("checked by is_tool_file_ref");
-                    let orig = match json_byte_len(item) {
-                        Ok(n) => n as i128,
-                        Err(c) => return MediaPlan::Fallback(c),
-                    };
-                    let obj = item.as_object().expect("checked by is_tool_file_ref");
-                    let rep = match sources.get(hash) {
-                        Some(&src) => match json_byte_len(&inline_tool_item_value(obj, Some(""))) {
-                            Ok(n) => (n as i128) + (base64_len(src.size()) as i128),
-                            Err(c) => return MediaPlan::Fallback(c),
-                        },
-                        None => match json_byte_len(&inline_tool_item_value(obj, None)) {
-                            Ok(n) => n as i128,
-                            Err(c) => return MediaPlan::Fallback(c),
-                        },
-                    };
-                    bytes_i128 += rep - orig;
-                }
+        for item in content.iter().filter_map(settled_tool_content).flatten() {
+            if !is_tool_file_ref(item) {
+                continue;
             }
+            let hash = ref_hash(item.get("uri")).expect("checked by is_tool_file_ref");
+            let obj = item.as_object().expect("checked by is_tool_file_ref");
+            change += reference_change(item, obj, sources.get(hash).copied(), inline_tool_item_value)?;
         }
     }
-    if bytes_i128 < 0 {
-        return MediaPlan::Fallback("media_bytes_underflow");
-    }
-    bytes = usize::try_from(bytes_i128).unwrap_or(usize::MAX);
-    match check_limit(bytes, limit, float_count) {
-        LimitCheck::Within => MediaPlan::InlineRefs { bytes, files_mode, sources },
-        LimitCheck::Exceeded => MediaPlan::Limit,
-        LimitCheck::Ambiguous => MediaPlan::Fallback("media_size_ambiguous"),
-    }
+    Ok(change)
+}
+
+/// Bytes that replacing one reference adds; a missing blob has no `source`.
+fn reference_change(
+    reference: &Value,
+    object: &Map<String, Value>,
+    source: Option<BlobSource>,
+    inline: fn(&Map<String, Value>, Option<&str>) -> Value,
+) -> Result<i128, &'static str> {
+    let original = json_byte_len(reference)? as i128;
+    let replacement = match source {
+        Some(source) => json_byte_len(&inline(object, Some("")))? as i128 + base64_len(source.size()) as i128,
+        None => json_byte_len(&inline(object, None))? as i128,
+    };
+    Ok(replacement - original)
 }

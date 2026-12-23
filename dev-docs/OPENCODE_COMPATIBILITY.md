@@ -123,7 +123,7 @@ directory can share that proof; a linked worktree has a different directory.
 
 ### Trace the first history window
 
-1. The [history broker](../packages/server-rs/src/sessions/history/mod.rs)
+1. The [history broker](../packages/server-rs/src/sessions/history/navigation.rs)
    captures placement. On a readiness cache miss it releases the navigation
    slot while waiting, so a slow checkout leaves capacity for ready sessions.
    [`prepare_readiness_until`](../packages/server-rs/src/sessions/history/placement.rs)
