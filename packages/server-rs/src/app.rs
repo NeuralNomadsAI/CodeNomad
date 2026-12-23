@@ -66,6 +66,11 @@ pub struct App {
     pub link_served: std::sync::atomic::AtomicBool,
     /// A send found its folder without them.
     pub link_wake: Notify,
+    /// Another CodeNomad server runs: only the folders of the open projects are linked, and only the server given a
+    /// folder last writes the texts of its conversations.
+    pub link_shared: std::sync::atomic::AtomicBool,
+    /// Where the servers of this user note the folders OpenCode gave them last (`tool_link::claim`).
+    pub(crate) link_claims: std::sync::OnceLock<PathBuf>,
     /// How the folders linked for them stand (`tool_link::Listed`).
     pub(crate) link_listed: std::sync::Arc<crate::tool_link::Listed>,
     pub mission_read_slot: Semaphore,
@@ -304,6 +309,12 @@ impl App {
             link_places: Default::default(),
             link_served: Default::default(),
             link_wake: Notify::new(),
+            link_shared: Default::default(),
+            // Tests name their own.
+            link_claims: crate::config::automation_bridges()
+                .filter(|_| !cfg!(test))
+                .map(|bridges| bridges.with_file_name("tool-links").into())
+                .unwrap_or_default(),
             link_listed: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),

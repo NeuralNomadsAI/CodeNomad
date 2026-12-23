@@ -29,7 +29,11 @@ use crate::{
     worktrees::{fence, ownership},
 };
 
+pub(crate) mod claim;
+
 const PATH: &str = "/api/experimental/client-mcp";
+/// The server name of the agents' tools, whose links are noted (`claim`).
+pub(crate) const AGENT_TOOLS: &str = "codenomad";
 const CONNECT: Duration = Duration::from_secs(10);
 const CLOSE: Duration = Duration::from_millis(250);
 const READ: Duration = Duration::from_secs(5);
@@ -90,7 +94,13 @@ impl Links {
 
     /// Links exactly these directories, until `stop`.
     pub(crate) fn keep(&mut self, app: &Shared, directories: &HashSet<&String>, stop: &CancellationToken) {
-        self.live.retain(|directory, _| directories.contains(directory));
+        self.live.retain(|directory, _| {
+            let kept = directories.contains(directory);
+            if !kept && self.server.name == AGENT_TOOLS {
+                claim::release(app, directory);
+            }
+            kept
+        });
         // After those links are stopped: a stopped one writes no more.
         self.listed.send_modify(|folders| folders.retain(|directory, _| self.live.contains_key(directory)));
         self.add(app, directories, stop);
@@ -159,6 +169,10 @@ pub(crate) async fn before_send(app: &App, directory: &str, until: Instant) {
     let Some(endpoint) = app.native.endpoint() else { return };
     let linked = async {
         let Some(place) = place(app, directory).await else { return };
+        // With another server running, only the open projects are linked.
+        if place.window.is_none() && app.link_shared.load(Ordering::Relaxed) {
+            return;
+        }
         // Noted here: the send does not wait for the other conversations at work to be read.
         app.link_places.lock().unwrap().insert(directory.to_owned(), place);
         let mut folders = app.link_listed.subscribe();
@@ -185,6 +199,13 @@ pub(crate) fn shown(app: &Shared, directory: &str) {
             }
         });
     }
+}
+
+/// With another server running, whether the texts of the conversations of `directory` are this server's to write: a
+/// folder of an open project, which OpenCode was not given to another server since.
+pub(crate) async fn writes_for(app: &App, directory: &str) -> bool {
+    let target = ownership::resolve_session_target(app, directory).await;
+    target.is_some_and(|(window, _)| window.is_some()) && !claim::held_elsewhere(app, directory)
 }
 
 /// `directory` with a conversation at work now. `None` when it is gone or this server does not serve it.
@@ -242,10 +263,12 @@ pub(crate) async fn recent(app: &App, endpoint: &Endpoint, stop: &CancellationTo
     lately(app)
 }
 
-/// [`recent`] without looking again.
+/// [`recent`] without looking again. With another server running, only the open projects: each serves its own.
 pub(crate) fn lately(app: &App) -> HashSet<String> {
+    let shared = app.link_shared.load(Ordering::Relaxed);
     let known = app.link_places.lock().unwrap();
-    let lately = known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT);
+    let lately =
+        known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT && (!shared || place.window.is_some()));
     lately.map(|(folder, _)| folder.clone()).collect()
 }
 
@@ -501,6 +524,10 @@ async fn answer(
             "tools/call" => json!({ "result": refusal("Not run: too many calls are waiting") }),
             _ => respond(server, &method, &request["params"]),
         };
+        // Noted before the answer, which gives OpenCode what it needs to hand the folder to this link.
+        if method == "tools/list" && server.name == AGENT_TOOLS {
+            claim::take(app, &folder.directory);
+        }
         if let Err(err) = send(&mut socket, &id, reply).await {
             break Err(err);
         }

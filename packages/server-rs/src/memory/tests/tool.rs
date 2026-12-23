@@ -8,6 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     fs,
     net::SocketAddr,
     path::Path,
@@ -261,5 +262,61 @@ async fn a_send_waits_for_the_tools_of_its_folder_only_while_they_are_being_link
     let other = base.join("other").to_str().unwrap().to_owned();
     links.keep(&app, &[&other].into(), &stop);
     soon(send(other)).await.expect("a folder that cannot be linked").unwrap();
+    stop.cancel();
+}
+
+/// With another server on the same OpenCode, this one links the folders of its open projects only, and notes them.
+#[tokio::test]
+async fn with_another_server_only_the_open_projects_are_linked_and_noted() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("native-tool-shared");
+    let (project, outside) = (base.join("project"), base.join("outside"));
+    fs::create_dir(&project).unwrap();
+    // Served, being inside the server's folder, but not an open project.
+    fs::create_dir(&outside).unwrap();
+    let (address, mut sockets) = opencode(&project, &outside).await;
+    let app = memory_app(&base, crate::opencode::Native::test_connection(address));
+    app.link_claims.set(base.join("claims")).unwrap();
+    app.link_served.store(true, Ordering::Relaxed);
+    open_memory_project(&app, project.clone());
+    let endpoint = app.native.endpoint().unwrap();
+    let stop = CancellationToken::new();
+    let directory = project.to_str().unwrap().to_owned();
+
+    for session in ["ses_memory", "ses_elsewhere"] {
+        tool_link::seen(&app, "session.execution.started", &json!({ "data": { "sessionID": session } }));
+    }
+    assert_eq!(tool_link::recent(&app, &endpoint, &stop).await.len(), 2, "alone, any served folder");
+    app.link_shared.store(true, Ordering::Relaxed);
+    assert_eq!(tool_link::lately(&app), [directory.clone()].into());
+    let until = tokio::time::Instant::now() + Duration::from_secs(60);
+    let send = tool_link::before_send(&app, outside.to_str().unwrap(), until);
+    tokio::time::timeout(Duration::from_secs(20), send).await.expect("no link to wait for");
+
+    let mut links = Links::new(crate::agent_tools::server(Vec::new()));
+    let notes = || fs::read_dir(base.join("claims")).map_or(0, Iterator::count);
+    let mut link = async |links: &mut Links| {
+        links.keep(&app, &[&directory].into(), &stop);
+        let mut socket = sockets.recv().await.unwrap();
+        tell(&mut socket, json!({ "id": 0, "method": "tools/list" })).await;
+        hear(&mut socket).await;
+        socket
+    };
+    let first = link(&mut links).await;
+    assert_eq!(notes(), 1);
+    assert!(tool_link::writes_for(&app, &directory).await);
+    let note = fs::read_dir(base.join("claims")).unwrap().next().unwrap().unwrap().path();
+    // A process that runs, as another server given the folder since; then one that is gone.
+    fs::write(&note, if cfg!(windows) { "4" } else { "1" }).unwrap();
+    assert!(!tool_link::writes_for(&app, &directory).await);
+    links.keep(&app, &HashSet::new(), &stop);
+    assert_eq!(notes(), 1, "the other's note stays");
+    fs::write(&note, "2147483646").unwrap();
+    assert!(tool_link::writes_for(&app, &directory).await);
+    assert!(!tool_link::writes_for(&app, outside.to_str().unwrap()).await, "not an open project");
+    let second = link(&mut links).await;
+    links.keep(&app, &HashSet::new(), &stop);
+    assert_eq!(notes(), 0, "unlinked, its own note goes");
+    drop((first, second));
     stop.cancel();
 }

@@ -15,6 +15,7 @@ pub fn developer_routes() -> Router<Shared> {
     developer::channel::routes()
 }
 pub use registry::Record;
+pub(crate) use registry::serving;
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
