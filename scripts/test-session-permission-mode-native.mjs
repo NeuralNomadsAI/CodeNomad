@@ -36,7 +36,7 @@ await withCodenomadRs({
     if (childObservation && req.method === "GET" && url.pathname.startsWith("/api/session/")) {
       const observation = childObservation
       if (url.pathname === `/api/session/${await observation.childID}` &&
-          (++observation.reads === (observation.holdAt ?? 1) || observation.holdAll)) {
+          (++observation.reads === 1 || observation.holdAll)) {
         await observation.release.promise
       }
     }
@@ -312,21 +312,10 @@ await withCodenomadRs({
   await addHistory(untrackedSource, "msg_untracked_fork_fixture")
   assert.ok(!await recorded(untrackedSource))
   start = events.length
-  // The observer rereads the source under the provenance locks. A mode read
-  // takes the same source lock, so it cannot finish before the check settles.
-  const sourceObservation = { childID: untrackedSource.id, reads: 0, holdAt: 2, release: Promise.withResolvers() }
-  childObservation = sourceObservation
-  let untracked
-  try {
-    untracked = await client.session.fork({ sessionID: untrackedSource.id }, native)
-    await observed("session.forked", untracked.id, start)
-    await wait(() => sourceObservation.reads >= 2, "the observer rereads the untracked source under lock")
-    sourceObservation.release.resolve()
-    assert.equal((await getMode(a, untrackedSource)).mode, "autonomous")
-  } finally {
-    sourceObservation.release.resolve()
-    childObservation = undefined
-  }
+  // A source without a record proves no copy.
+  const untracked = await client.session.fork({ sessionID: untrackedSource.id }, native)
+  await observed("session.forked", untracked.id, start)
+  assert.equal((await getMode(a, untrackedSource)).mode, "autonomous")
   assert.deepEqual(untracked.permissions, managed)
   assert.ok(!await recorded(untracked))
   await send(untracked)
@@ -366,7 +355,8 @@ await withCodenomadRs({
 
   const staleSource = await create()
   const staleChild = await renameBeforeObservation(staleSource, "ses_stale_source_child", staleSource.permissions)
-  assert.ok(!await recorded(staleChild), "the later source timestamp invalidates the otherwise matching copy")
+  // A subagent's record only adds deny rules, and OpenCode updates its parent right after spawning it.
+  await wait(() => recorded(staleChild), "a subagent is recorded although its source changed after it was created")
 
   const distinctSource = await create()
   const explicitDeny = rule("shell", "echo independent deny", "deny")

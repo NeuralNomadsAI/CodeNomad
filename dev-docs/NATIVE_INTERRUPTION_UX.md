@@ -615,7 +615,8 @@ permission-mode records only after a live native session read returns a
 `packages/server-rs/src/opencode/mod.rs`).
 
 CodeNomad refreshes known blocks before forwarding prompt, command or shell
-sends, and after native connection, configuration or permission events.
+sends, and, in open projects, after native connection, configuration or
+permission events.
 If it cannot identify an owned Supervised span, the send can proceed under
 the existing native rules. A failed additive refresh on a fork also allows
 the send to proceed if a fresh target read succeeds. Unchanged rules require
