@@ -58,8 +58,6 @@ pub struct ThreadRow<'a> {
     pub id: &'a str,
     pub title: &'a str,
     pub label: Option<&'a str>,
-    pub title_is_agent: bool,
-    pub active: bool,
     pub preview: &'a str,
     pub time: &'a str,
     pub unread_count: u32,
@@ -80,28 +78,24 @@ pub fn thread_row<S: 'static>(
     let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
     let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
-    let title_color = if item.title_is_agent {
-        t.color("message-assistant-border")
-    } else {
-        t.color("text-primary")
-    };
     let mut top = row().full_width().center_y().gap(xs).min_w(0.0);
     top = top.child(
         text(item.title)
             .font(t.with_weight(t.text(TextRole::Body), "font-weight-medium"))
-            .color(title_color)
+            .color(t.color("text-primary"))
             .truncate()
             .grow(1.0)
             .min_w(0.0),
     );
     if let Some(lbl) = item.label {
         top = top.child(
-            text(lbl)
-                .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-semibold"))
-                .color(t.color("message-assistant-border"))
-                .truncate()
-                .shrink()
-                .min_w(0.0),
+            Chip::new(lbl)
+                .tone(ChipTone::Neutral)
+                .padding(xs, 0.0)
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .build()
+                .h(BADGE_HEIGHT)
+                .justify_center(),
         );
     }
     if item.needs_reply {
@@ -156,11 +150,6 @@ pub fn thread_row<S: 'static>(
                 .color(t.color("text-muted")),
         );
 
-    let bg = if item.active {
-        t.color("session-active-bg")
-    } else {
-        t.color("surface-canvas")
-    };
     let open_act = Rc::new(on_open);
     let open_press = open_act.clone();
     col()
@@ -169,16 +158,11 @@ pub fn thread_row<S: 'static>(
         .px(md)
         .py(sm)
         .gap(xxs)
-        .fill(bg)
-        .hover(if item.active {
-            bg
-        } else {
-            t.color("surface-interactive-hover")
-        })
+        .fill(t.color("surface-canvas"))
+        .hover(t.color("surface-interactive-hover"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
         .role("button")
-        .checked(item.active)
         .cursor(rune::Cursor::Pointer)
         .focusable(true)
         // Named from its content: a label would hide the badges, preview and time.

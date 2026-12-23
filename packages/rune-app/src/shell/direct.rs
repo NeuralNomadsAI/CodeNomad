@@ -478,7 +478,7 @@ fn open_thread_with_focus(s: &mut State, thread_id: String, focus_back: bool, tx
     if active_backend(s).is_some() {
         s.shell.direct.thread_dirty = Some(thread_id);
     }
-    if focus_back && !view::is_split_active(s) {
+    if focus_back {
         tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
     }
     tx.instant();

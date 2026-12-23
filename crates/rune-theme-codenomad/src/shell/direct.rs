@@ -1,4 +1,4 @@
-//! Direct channel ("Fil direct") trigger button, native desktop window, and adaptive panel.
+//! Direct channel ("Fil direct") trigger button, native desktop window, and overlay panel.
 mod cards;
 
 pub use cards::{
@@ -20,8 +20,6 @@ pub const ANCHOR: &str = "direct-inbox-toggle";
 pub const BADGE_KEY: &str = "direct-inbox-badge";
 pub const WINDOW_KEY: &str = "direct-channel";
 pub const PANEL_KEY: &str = "direct-panel";
-pub const SPLIT_SIDEBAR_KEY: &str = "direct-split-sidebar";
-pub const SPLIT_DETAIL_KEY: &str = "direct-split-detail";
 pub const AGENT_HEADER_KEY: &str = "direct-header-agent";
 pub const DRAG_HANDLE_KEY: &str = "direct-panel-drag";
 pub const RESIZE_LEFT_KEY: &str = "direct-panel-resize-left";
@@ -32,10 +30,8 @@ pub const REPLY_INPUT_KEY: &str = "direct-reply-input";
 pub const REPLY_SEND_KEY: &str = "direct-reply-send";
 
 const MOBILE_BREAKPOINT: f32 = 720.0;
-pub const SPLIT_BREAKPOINT: f32 = 600.0;
-pub const SIDEBAR_WIDTH: f32 = 228.0;
-pub const NATIVE_DEFAULT_SIZE: (f32, f32) = (720.0, 620.0);
-pub const NATIVE_MIN_SIZE: (f32, f32) = (340.0, 420.0);
+pub const NATIVE_DEFAULT_SIZE: (f32, f32) = (440.0, 620.0);
+pub const NATIVE_MIN_SIZE: (f32, f32) = (320.0, 400.0);
 pub const DESKTOP_MIN_WIDTH: f32 = 320.0;
 pub const DESKTOP_WIDTH: f32 = 400.0;
 pub const DESKTOP_MAX_WIDTH: f32 = 960.0;
@@ -43,30 +39,6 @@ pub(super) const BADGE_HEIGHT: f32 = 16.0;
 
 pub fn is_mobile_viewport(width: f32) -> bool {
     width > 0.0 && width <= MOBILE_BREAKPOINT
-}
-
-pub fn is_split_width(width: f32) -> bool {
-    width >= SPLIT_BREAKPOINT
-}
-
-pub fn overlay_is_split(floating: &FloatingWindow, viewport_width: f32) -> bool {
-    if is_mobile_viewport(viewport_width) {
-        return false;
-    }
-    let vw = if viewport_width > 0.0 {
-        viewport_width
-    } else {
-        1100.0
-    };
-    let inset = tokens(layout::dark()).space(Space::Sm).px();
-    let width = floating.width_in(
-        DESKTOP_WIDTH,
-        DESKTOP_MIN_WIDTH,
-        DESKTOP_MAX_WIDTH,
-        vw,
-        inset,
-    );
-    is_split_width(width)
 }
 
 pub fn trigger<S: 'static>(
@@ -194,75 +166,6 @@ pub fn thread_header(
     header.child(title_and_agent(title, agent_label, title_is_agent))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn split_body(
-    sidebar_toolbar: Option<El>,
-    sidebar_items: impl IntoIterator<Item = El>,
-    detail_header: Option<El>,
-    detail_body_key: impl Into<String>,
-    detail_items: impl IntoIterator<Item = El>,
-    detail_footer: Option<El>,
-    stick_bottom: bool,
-) -> El {
-    let t = tokens(layout::dark());
-    let mut sidebar = col()
-        .key(SPLIT_SIDEBAR_KEY)
-        .w(SIDEBAR_WIDTH)
-        .full_height()
-        .min_h(0.0)
-        .fill(t.color("surface-canvas"))
-        .border_sides([0.0, 1.0, 0.0, 0.0], t.color("border-base"));
-    if let Some(bar) = sidebar_toolbar {
-        sidebar = sidebar.child(bar);
-    }
-    let mut sidebar_list = col()
-        .key("direct-split-sidebar-list")
-        .full_width()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .hover_scrollbar();
-    for item in sidebar_items {
-        sidebar_list = sidebar_list.child(item);
-    }
-    sidebar = sidebar.child(sidebar_list);
-
-    let mut detail = col()
-        .key(SPLIT_DETAIL_KEY)
-        .grow(1.0)
-        .min_w(0.0)
-        .full_height()
-        .min_h(0.0)
-        .fill(t.color("surface-canvas"));
-    if let Some(header) = detail_header {
-        detail = detail.child(header);
-    }
-    let mut detail_list = col()
-        .key(detail_body_key.into())
-        .full_width()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom })
-        .hover_scrollbar();
-    for item in detail_items {
-        detail_list = detail_list.child(item);
-    }
-    detail = detail.child(detail_list);
-    if let Some(footer) = detail_footer {
-        detail = detail.child(footer);
-    }
-
-    row()
-        .key("direct-split-body")
-        .full_width()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(sidebar)
-        .child(detail)
-}
-
 pub fn single_column_body(
     header: Option<El>,
     toolbar: Option<El>,
@@ -284,16 +187,16 @@ pub fn single_column_body(
     if let Some(bar) = toolbar {
         container = container.child(bar);
     }
-    let mut list = col()
+    // Populate children before `.hover_scrollbar()` so items live inside the scroll viewport
+    // rather than outside its outer scrollbar wrapper.
+    let list = col()
         .key(body_key.into())
         .full_width()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom })
+        .children(body_items)
         .hover_scrollbar();
-    for item in body_items {
-        list = list.child(item);
-    }
     container = container.child(list);
     if let Some(foot) = footer {
         container = container.child(foot);
@@ -304,7 +207,6 @@ pub fn single_column_body(
 pub fn native_frame<S: 'static>(
     content: El,
     on_escape: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
-    on_measure: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
     let mut root = col()
@@ -313,7 +215,6 @@ pub fn native_frame<S: 'static>(
         .full_height()
         .min_h(0.0)
         .fill(t.color("surface-canvas"))
-        .on_layout_tx(on_measure)
         .child(content);
     if let Some(esc) = on_escape {
         root = root.on_escape(move |s: &mut S, tx: &mut Tx| esc(s, tx));
@@ -336,6 +237,7 @@ pub fn native_window_spec<S: 'static>(
         view,
     ))
     .min_size(NATIVE_MIN_SIZE)
+    .centered()
     .keep_running()
     .on_ready(on_ready)
     .on_close_request(on_close_request)
@@ -346,7 +248,6 @@ pub fn native_window_spec<S: 'static>(
 pub fn panel<S: 'static>(
     chrome: PanelChrome<'_>,
     body_items: impl IntoIterator<Item = El>,
-    split_content: Option<El>,
     viewport: (f32, f32),
     rtl: bool,
     floating: &FloatingWindow,
@@ -433,33 +334,24 @@ pub fn panel<S: 'static>(
     };
     let list_max_h = (panel_max_h - overhead).max(120.0);
 
-    let mut frame = if let Some(split) = split_content {
-        crate::window_frame::WindowFrame::new(chrome.title)
-            .key(PANEL_KEY)
-            .header(header)
-            .child(split.h(list_max_h))
-            .elevation(crate::window_frame::WindowElevation::Floating)
-            .build()
-    } else {
-        crate::window_frame::WindowFrame::new(chrome.title)
-            .key(PANEL_KEY)
-            .header(header)
-            .maybe_child(chrome.toolbar)
-            .child(
-                col()
-                    .key(chrome.body_key)
-                    .full_width()
-                    .max_h(list_max_h)
-                    .scroll(ScrollSpec {
-                        stick_bottom: chrome.stick_bottom,
-                    })
-                    .children(body_items)
-                    .hover_scrollbar(),
-            )
-            .maybe_child(chrome.footer)
-            .elevation(crate::window_frame::WindowElevation::Floating)
-            .build()
-    };
+    let mut frame = crate::window_frame::WindowFrame::new(chrome.title)
+        .key(PANEL_KEY)
+        .header(header)
+        .maybe_child(chrome.toolbar)
+        .child(
+            col()
+                .key(chrome.body_key)
+                .full_width()
+                .max_h(list_max_h)
+                .scroll(ScrollSpec {
+                    stick_bottom: chrome.stick_bottom,
+                })
+                .children(body_items)
+                .hover_scrollbar(),
+        )
+        .maybe_child(chrome.footer)
+        .elevation(crate::window_frame::WindowElevation::Floating)
+        .build();
 
     if let Some(escape_action) = on_escape {
         frame = frame.on_escape(move |s: &mut S, tx: &mut Tx| escape_action(s, tx));

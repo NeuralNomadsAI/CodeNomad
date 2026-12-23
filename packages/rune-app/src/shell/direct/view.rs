@@ -1,4 +1,4 @@
-//! Direct channel ("Fil direct") trigger buttons, native window view, and adaptive overlay.
+//! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
     View, active_backend, back_to_inbox, latest_unanswered_agent_message, open_thread,
     request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, unread_count,
@@ -42,13 +42,6 @@ fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
     )
 }
 
-pub(super) fn is_split_active(s: &State) -> bool {
-    if window::is_hosting(s) {
-        return window::is_split(s);
-    }
-    theme::overlay_is_split(&s.shell.direct.floating, s.shell.direct.viewport.0)
-}
-
 pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
     let was_open = s.shell.direct.opened;
     if !was_open {
@@ -69,7 +62,7 @@ pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
         return;
     }
     if !was_open {
-        if matches!(s.shell.direct.view, View::Thread(_)) && !is_split_active(s) {
+        if matches!(s.shell.direct.view, View::Thread(_)) {
             tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
         } else {
             tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
@@ -112,10 +105,6 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     }
     let scope = s.input_scope.clone();
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
-    if is_split_active(s) {
-        render_split_overlay(s, &scope, rtl, output);
-        return;
-    }
     match &s.shell.direct.view {
         View::Inbox => render_inbox_overlay(s, &scope, rtl, output),
         View::Thread(thread_id) => render_thread_overlay(s, thread_id, &scope, rtl, output),
@@ -125,74 +114,43 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn render_native_window(s: &State) -> El {
     let scope = s.input_scope.clone();
-    let split = window::is_split(s);
-    let (content, on_escape) = if split {
-        let active_id = match &s.shell.direct.view {
-            View::Thread(id) => Some(id.as_str()),
-            View::Inbox => None,
-        };
-        let sidebar_toolbar = Some(build_filter_toolbar(s, &scope));
-        let sidebar_items = build_inbox_items(s, &scope, active_id);
-        let (detail_header, detail_body_key, detail_items, detail_footer, stick_bottom) =
-            build_split_detail(s, active_id, &scope);
-        (
-            theme::split_body(
-                sidebar_toolbar,
-                sidebar_items,
-                detail_header,
-                detail_body_key,
-                detail_items,
-                detail_footer,
-                stick_bottom,
-            ),
-            None,
-        )
-    } else {
-        match &s.shell.direct.view {
-            View::Inbox => {
-                s.shell.direct.rendered_last_message.borrow_mut().take();
-                let toolbar = Some(build_filter_toolbar(s, &scope));
-                let items = build_inbox_items(s, &scope, None);
-                (
-                    theme::single_column_body(
-                        None,
-                        toolbar,
-                        "direct-inbox-body",
-                        items,
-                        None,
-                        false,
-                    ),
+    let (content, on_escape) = match &s.shell.direct.view {
+        View::Inbox => {
+            s.shell.direct.rendered_last_message.borrow_mut().take();
+            let toolbar = Some(build_filter_toolbar(s, &scope));
+            let items = build_inbox_items(s, &scope);
+            (
+                theme::single_column_body(None, toolbar, "direct-inbox-body", items, None, false),
+                None,
+            )
+        }
+        View::Thread(thread_id) => {
+            let (header_info, items, footer) = build_thread_parts(s, thread_id, &scope);
+            let back = Some(theme::back_button(
+                t("direct.back"),
+                screen::action_tx(&scope, back_to_inbox),
+            ));
+            let header = Some(theme::thread_header(
+                header_info.title,
+                header_info.agent_label,
+                header_info.title_is_agent,
+                back,
+            ));
+            (
+                theme::single_column_body(
+                    header,
                     None,
-                )
-            }
-            View::Thread(thread_id) => {
-                let (header_info, items, footer) = build_thread_parts(s, thread_id, &scope);
-                let back = Some(theme::back_button(
-                    t("direct.back"),
-                    screen::action_tx(&scope, back_to_inbox),
-                ));
-                let header = Some(theme::thread_header(
-                    header_info.title,
-                    header_info.agent_label,
-                    header_info.title_is_agent,
-                    back,
-                ));
-                (
-                    theme::single_column_body(
-                        header,
-                        None,
-                        format!("direct-thread-body-{thread_id}"),
-                        items,
-                        Some(footer),
-                        true,
-                    ),
-                    Some(Box::new(screen::action_tx(&scope, back_to_inbox))
-                        as Box<dyn Fn(&mut State, &mut Tx)>),
-                )
-            }
+                    format!("direct-thread-body-{thread_id}"),
+                    items,
+                    Some(footer),
+                    true,
+                ),
+                Some(Box::new(screen::action_tx(&scope, back_to_inbox))
+                    as Box<dyn Fn(&mut State, &mut Tx)>),
+            )
         }
     };
-    theme::native_frame(content, on_escape, window::measure_width)
+    theme::native_frame(content, on_escape)
 }
 
 fn on_drag(
@@ -234,11 +192,7 @@ fn build_filter_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
     })
 }
 
-fn build_inbox_items(
-    s: &State,
-    scope: &std::rc::Rc<()>,
-    active_thread_id: Option<&str>,
-) -> Vec<El> {
+fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
     let filtered: Vec<_> = s
         .shell
         .direct
@@ -290,15 +244,12 @@ fn build_inbox_items(
                 let unread_aria = (thread.unread_count > 0).then(|| {
                     crate::shell::tab_strip_menu::unread_label(thread.unread_count, "direct.unread")
                 });
-                let header = split_title_and_agent(&thread.title, thread.label.as_deref());
                 let scope = scope.clone();
                 theme::thread_row(
                     theme::ThreadRow {
                         id: &thread.id,
-                        title: header.title,
-                        label: header.agent_label,
-                        title_is_agent: header.title_is_agent,
-                        active: active_thread_id == Some(thread.id.as_str()),
+                        title: thread_display_title(&thread.title, thread.label.as_deref()),
+                        label: thread.label.as_deref(),
                         preview,
                         time: &time,
                         unread_count: thread.unread_count,
@@ -350,39 +301,16 @@ fn split_title_and_agent<'a>(title: &'a str, label: Option<&'a str>) -> ThreadHe
     }
 }
 
-fn build_split_detail(
-    s: &State,
-    active_id: Option<&str>,
-    scope: &std::rc::Rc<()>,
-) -> (Option<El>, String, Vec<El>, Option<El>, bool) {
-    let Some(thread_id) = active_id else {
-        s.shell.direct.rendered_last_message.borrow_mut().take();
-        return (
-            None,
-            "direct-split-empty-body".into(),
-            vec![theme::status_state::<State>(
-                "direct-split-empty",
-                t("direct.title"),
-                None,
-            )],
-            None,
-            false,
-        );
-    };
-    let (header_info, items, footer) = build_thread_parts(s, thread_id, scope);
-    let header = Some(theme::thread_header(
-        header_info.title,
-        header_info.agent_label,
-        header_info.title_is_agent,
-        None,
-    ));
-    (
-        header,
-        format!("direct-thread-body-{thread_id}"),
-        items,
-        Some(footer),
-        true,
-    )
+fn thread_display_title<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
+    let trimmed = title.trim();
+    if !trimmed.is_empty() {
+        trimmed
+    } else {
+        label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| t("direct.title"))
+    }
 }
 
 fn build_thread_parts<'a>(
@@ -495,58 +423,12 @@ fn build_thread_parts<'a>(
     (header_info, body_items, footer)
 }
 
-fn render_split_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
-    let unread_chip =
-        crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
-    let active_id = match &s.shell.direct.view {
-        View::Thread(id) => Some(id.as_str()),
-        View::Inbox => None,
-    };
-    let sidebar_toolbar = Some(build_filter_toolbar(s, scope));
-    let sidebar_items = build_inbox_items(s, scope, active_id);
-    let (detail_header, detail_body_key, detail_items, detail_footer, stick_bottom) =
-        build_split_detail(s, active_id, scope);
-    let split = theme::split_body(
-        sidebar_toolbar,
-        sidebar_items,
-        detail_header,
-        detail_body_key,
-        detail_items,
-        detail_footer,
-        stick_bottom,
-    );
-    output.push(theme::panel(
-        theme::PanelChrome {
-            title: t("direct.title"),
-            agent_label: None,
-            title_is_agent: false,
-            unread_badge: unread_chip,
-            back_control: None,
-            close_control: close_button(CloseKind::Window, t("direct.close"), close)
-                .key(theme::CLOSE_KEY),
-            toolbar: None,
-            body_key: "direct-split-overlay-body".into(),
-            footer: None,
-            stick_bottom: false,
-        },
-        Vec::new(),
-        Some(split),
-        s.shell.direct.viewport,
-        rtl,
-        &s.shell.direct.floating,
-        on_drag(scope),
-        on_resize(scope),
-        close,
-        None,
-    ));
-}
-
 fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
     s.shell.direct.rendered_last_message.borrow_mut().take();
     let unread_chip =
         crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
     let toolbar = Some(build_filter_toolbar(s, scope));
-    let body_items = build_inbox_items(s, scope, None);
+    let body_items = build_inbox_items(s, scope);
 
     output.push(theme::panel(
         theme::PanelChrome {
@@ -563,7 +445,6 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
             stick_bottom: false,
         },
         body_items,
-        None,
         s.shell.direct.viewport,
         rtl,
         &s.shell.direct.floating,
@@ -602,7 +483,6 @@ fn render_thread_overlay(
             stick_bottom: true,
         },
         body_items,
-        None,
         s.shell.direct.viewport,
         rtl,
         &s.shell.direct.floating,
