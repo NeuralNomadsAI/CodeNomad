@@ -41,7 +41,7 @@ A line that does not compile stops every test of `dev` until it is found. The pe
 - Rarely worth it: documentation, translations, a constant, a few lines using what the function already uses.
 - Code limited to another operating system stays invisible to this build: read it more closely and watch its CI job.
 
-When it is worth it, merge the ready pull requests together on the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch.
+When it is worth it, merge the ready pull requests together in a local checkout of the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch. Add `--features` when an optional feature changed.
 
 ```bash
 cargo +1.99.1 check --locked --all-targets --keep-going --manifest-path packages/server-rs/Cargo.toml
