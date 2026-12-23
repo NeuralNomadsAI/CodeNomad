@@ -3318,6 +3318,7 @@
   "settings.speech.device.retry": "Vérifier à nouveau",
   "settings.speech.device.starting": "Préparation de Hex…",
   "settings.speech.device.stopping": "Arrêt de l’activation de Hex…",
+  "settings.speech.device.system": "Système",
   "settings.speech.device.verifying": "Vérification de Hex…",
   "settings.speech.playbackMode.buffered": "Mis en mémoire tampon",
   "settings.speech.playbackMode.streaming": "Flux continu",

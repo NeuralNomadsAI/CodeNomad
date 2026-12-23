@@ -86,6 +86,17 @@ pub(super) fn spawn(
     + Send
     + 'static,
 ) -> Result<super::CaptureHandle, CaptureError> {
+    spawn_event(wake, move |control, started| {
+        super::CaptureEvent::Finished(capture(control, started))
+    })
+}
+
+/// [`spawn`] for a worker that ends on an event of its own choosing.
+#[cfg(all(unix, not(test)))]
+pub(super) fn spawn_event(
+    wake: codenomad_client::Wake,
+    capture: impl FnOnce(&dyn Fn() -> Mode, &dyn Fn()) -> super::CaptureEvent + Send + 'static,
+) -> Result<super::CaptureHandle, CaptureError> {
     use super::{CaptureEvent, CaptureHandle};
     use std::sync::{
         Arc,
@@ -110,9 +121,9 @@ pub(super) fn spawn(
                     wake();
                 }
             };
-            let result = capture(&control, &started);
+            let ended = capture(&control, &started);
             if control() != Mode::Cancel {
-                let _ = tx.try_send(CaptureEvent::Finished(result));
+                let _ = tx.try_send(ended);
                 wake();
             }
         })

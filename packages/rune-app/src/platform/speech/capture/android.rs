@@ -1,11 +1,31 @@
 use super::{
-    CaptureError, CaptureHandle,
+    CaptureError, CaptureEvent, CaptureHandle,
     pcm::{self, Mode, Pcm},
 };
-use crate::platform::speech::android;
+use crate::platform::speech::android::{self, recognition};
 use codenomad_client::Wake;
 
 pub(super) use android::available;
+pub(super) use recognition::available as recognizer_available;
+
+/// Dictation by the phone's recognizer, which ends on the words instead of the audio.
+pub(super) fn recognize(
+    language: Option<&'static str>,
+    wake: Wake,
+) -> Result<CaptureHandle, CaptureError> {
+    pcm::spawn_event(wake, move |control, started| {
+        let heard = recognition::listen(
+            language.unwrap_or_default(),
+            &|| control() == Mode::Cancel,
+            &|| control() == Mode::Finish,
+            started,
+        );
+        match heard {
+            Ok(text) => CaptureEvent::Heard(text),
+            Err(error) => CaptureEvent::Finished(Err(error)),
+        }
+    })
+}
 
 pub(super) fn start(
     rate: u32,

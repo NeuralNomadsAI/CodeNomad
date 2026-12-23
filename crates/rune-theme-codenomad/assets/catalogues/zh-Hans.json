@@ -3314,6 +3314,7 @@
   "settings.speech.device.retry": "重新检查",
   "settings.speech.device.starting": "正在准备 Hex…",
   "settings.speech.device.stopping": "正在停止启用 Hex…",
+  "settings.speech.device.system": "系统",
   "settings.speech.device.verifying": "正在验证 Hex…",
   "settings.speech.playbackMode.buffered": "缓冲后播放",
   "settings.speech.playbackMode.streaming": "流式",

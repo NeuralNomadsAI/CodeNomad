@@ -6,7 +6,7 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 
 **Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
-1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve mobil uygulamalar API’yi kullanır.
+1. Masaüstü **Ayarlar** penceresinde veya Android uygulamasında **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve iPhone uygulaması API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 
@@ -38,14 +38,19 @@ Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
 2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin (ses modlarından birini işaretlemek doğrudan ona geçer ve düğmesini **Diğer eylemler** yanında gösterir).
-3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Düğmeyi basılı tutun (veya düğme odaktayken Boşluk tuşunu basılı tutun), konuşun ve yazıya dökmek için bırakın. İstenirse mikrofon erişimine izin verin. Konuşmayı değiştirmek veya ileti düzenleyicisini kapatmak dikteyi iptal eder.
+3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Düğmeyi basılı tutun (veya düğme odaktayken Boşluk tuşunu basılı tutun), konuşun ve yazıya dökmek için bırakın. İstenirse mikrofon erişimine izin verin. Konuşmayı değiştirmek veya ileti düzenleyicisini kapatmak dikteyi iptal eder. Windows’ta **Sistem** seçiliyken düğmeyi basılı tutmak yerine tıklayın.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Dikte taslağı göndermez.
 
 Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.
 
-### Masaüstünde motor seçin {#desktop-dictation}
+### Bu cihazda motor seçin {#desktop-dictation}
 
-Masaüstünde **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Seçim bu cihazdaki tüm projelere uygulanır. **API sağlayıcısı** bağlı projenin sunucu ayarlarını kullanır.
+Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Seçim bu cihazdaki tüm projelere uygulanır. **API sağlayıcısı** bağlı projenin sunucu ayarlarını kullanır. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa **Sistem** seçeneğini kullanır.
+
+**Sistem**, cihazın kendi sesle girişidir. Windows’ta ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda sunulur.
+
+- **Windows:** yazma alanının mikrofonuna tıklayın. CodeNomad imleci yazma alanına koyar ve Windows sesle yazmayı (Windows + H) açar; bu araç kendi çubuğunu gösterir, metni oraya yazar, durdurmayı ve dili kendisi yönetir. [Çevrimiçi konuşma tanıma](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f) kullanır: sesiniz Microsoft’a gönderilir.
+- **Android:** mikrofonu basılı tutun ve metni almak için bırakın. API anahtarı gerekmez ve ses telefonda kalır. Uygulamanın dilinde, seçilmemişse sistemin dilinde dinler. Telefonda bu dil yoksa dikte başarısız olur ve Android 13 veya üzerinde telefondan dili indirmesi istenir; kurulduktan sonra yeniden deneyin.
 
 - Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya **API sağlayıcısı** seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde **API sağlayıcısı** kullanın.
 - Ses bölümünde Hex için eksik bileşenler, her bileşenin indirme boyutu ve toplam boyut gösterilir. **Hex’i etkinleştir** düğmesine bir kez basmak uyumlu dosyaları doğrulayıp yeniden kullanır, eksikleri indirir ve hazır olduğunda Hex’i seçer. İlerlemeyi burada izleyin. **Hex etkinleştirmesini iptal et** ile durdurabilir, seçenek sunulduğunda **Hex etkinleştirmesini sürdür** ile devam edebilirsiniz. Başarısızlık veya iptal durumunda önceki motor seçili kalır. Ayarları açmak, hazır **Hex (yerel)** seçeneğini seçmek veya onunla dikte etmek yeniden indirme başlatmaz.
@@ -88,7 +93,7 @@ OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın ip
 
 ## Veri akışı ve gizlilik {#privacy}
 
-Yerel dikte sesi cihazda tutar ve API’ye geçmez. **API sağlayıcısı** kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.
+**Hex (yerel)** sesi cihazda tutar ve API’ye geçmez. **Sistem** ile Windows sesle yazma sesinizi Microsoft’un çevrimiçi hizmetine gönderir ve CodeNomad hiçbir şey kaydetmez; Android’de ses telefonda kalır. **API sağlayıcısı** kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.
 
 **Gemini Live** veya **OpenAI Realtime** kullanıldığında Google ya da OpenAI; mikrofon sesini, proje adını, dalı, çalışma ağacını, oturum başlığını ve durumunu alır. Görünür son ajan yanıtının metni ve yakın tarihli hatalar da sağlayıcıya gönderilebilir. Kullanım bedeli seçilen sağlayıcıdaki hesabınıza yansıyabilir.
 

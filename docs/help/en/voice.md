@@ -6,7 +6,7 @@ Use voice features in a desktop client, a supported browser or the mobile apps.
 
 Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients and the mobile apps use the API.
+1. In the desktop **Settings** window, or in the Android app, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients and the iPhone app use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 
@@ -38,14 +38,19 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
 2. In **More actions**, check **Dictation mode** (checking either voice mode switches directly to it and shows its button next to **More actions**).
-3. Use the same composer microphone next to **More actions** for local and saved remote projects. Hold the button (or hold Space while it has focus), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
+3. Use the same composer microphone next to **More actions** for local and saved remote projects. Hold the button (or hold Space while it has focus), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation. With **System** on Windows, click the button instead of holding it.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
 Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.
 
-### Choose a desktop engine {#desktop-dictation}
+### Choose an engine on this device {#desktop-dictation}
 
-In desktop **Settings → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected project's server settings.
+In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected project's server settings. Until you choose, dictation uses the server's transcription service, or **System** when there is none.
+
+**System** is the device's own speech input, offered on Windows and on phones with Android 12 or newer and on-device speech recognition.
+
+- **Windows:** click the composer microphone. CodeNomad puts the cursor in the composer and opens Windows voice typing (Windows + H), which shows its own bar, types the words there and handles stopping and language. It uses [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): your voice is sent to Microsoft.
+- **Android:** hold the microphone and release to get the text. No API key is needed and the audio stays on the phone. It listens in the app's language, or the system's. If the phone lacks that language, dictation fails and, on Android 13 or newer, asks the phone to download it; try again once installed.
 
 - If your saved engine is unavailable, choose **Hex (local)** if offered, or **API provider**. On Intel Macs and Macs running versions before macOS 15, use **API provider**.
 - **Dictation** shows the remaining download size, per component and in total, before you choose **Activate Hex**. Activation verifies and reuses compatible files, downloads what is missing, and selects Hex when ready. Use **Cancel Hex activation** to stop or **Resume Hex activation** when offered. Failure or cancellation keeps your previous engine. Selecting ready **Hex (local)** starts no download.
@@ -88,7 +93,7 @@ In **Direct**, choose **Start a voice call** to go through your threads by voice
 
 ## Data flow and privacy {#privacy}
 
-Local dictation keeps audio on this device and never falls back to the API. With **API provider**, microphone audio travels through the CodeNomad server to the configured transcription endpoint. Text selected for synthesis travels through that backend to the configured TTS endpoint; returned audio plays on the client. API keys stay server-side and are not returned as saved values to the settings form.
+**Hex (local)** keeps audio on this device and never falls back to the API. With **System**, Windows voice typing sends your voice to Microsoft's online service and CodeNomad records nothing; on Android, the audio stays on the phone. With **API provider**, microphone audio travels through the CodeNomad server to the configured transcription endpoint. Text selected for synthesis travels through that backend to the configured TTS endpoint; returned audio plays on the client. API keys stay server-side and are not returned as saved values to the settings form.
 
 With **Gemini Live** or **OpenAI Realtime**, Google or OpenAI receives microphone audio and the project name, branch, worktree, session title and status. The provider can also receive the text of the latest visible agent reply and recent errors. The selected provider may bill your account for usage.
 

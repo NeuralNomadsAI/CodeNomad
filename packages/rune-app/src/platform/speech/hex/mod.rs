@@ -17,7 +17,7 @@ fn shared_service() -> &'static service::HexService {
 }
 
 #[cfg(not(test))]
-pub fn read_selected_engine() -> Result<DictationEngine, ()> {
+pub fn read_selected_engine() -> Result<Option<DictationEngine>, ()> {
     let path = preference::default_preference_path().ok_or(())?;
     preference::read_preference(&path)
 }
@@ -55,20 +55,23 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn preference_defaults_to_api_and_fails_closed_on_unknown_or_invalid() {
+    fn preference_tells_no_choice_apart_and_fails_closed_on_unknown_or_invalid() {
         let dir = std::env::temp_dir().join(format!("rune-hex-pref-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("choice.json");
         let rev = "01234567-89ab-cdef-0123-456789abcdef";
-        assert_eq!(preference::read_preference(&file), Ok(DictationEngine::Api));
+        assert_eq!(preference::read_preference(&file), Ok(None));
 
         fs::write(
             &file,
             format!(r#"{{"version":1,"engine":"hex","revision":"{rev}"}}"#),
         )
         .unwrap();
-        assert_eq!(preference::read_preference(&file), Ok(DictationEngine::Hex));
+        assert_eq!(
+            preference::read_preference(&file),
+            Ok(Some(DictationEngine::Hex))
+        );
 
         // Unknown engine values MUST fail closed so audio is never silently uploaded to cloud API.
         fs::write(
@@ -93,7 +96,10 @@ mod tests {
             format!(r#"{{"version":1,"engine":"api","revision":"{rev}"}}"#),
         )
         .unwrap();
-        assert_eq!(preference::read_preference(&file), Ok(DictationEngine::Api));
+        assert_eq!(
+            preference::read_preference(&file),
+            Ok(Some(DictationEngine::Api))
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

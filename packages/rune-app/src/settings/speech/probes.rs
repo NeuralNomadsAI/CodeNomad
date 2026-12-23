@@ -178,6 +178,8 @@ impl Speech {
                                 finish_recording = Some(res);
                                 break;
                             }
+                            // The input test records audio: nothing recognizes it here.
+                            platform::speech::CaptureEvent::Heard(_) => {}
                         }
                     }
                     Err(codenomad_client::TryRecvError::Empty) => break,
