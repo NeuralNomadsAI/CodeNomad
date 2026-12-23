@@ -41,6 +41,11 @@ pub fn hinted_textarea(edit: &TextEdit, hint: &str) -> rune_kit::TextArea {
     textarea(edit).placeholder(hint).auto_grow(1, 6)
 }
 
+/// A whole prompt under edit: three lines at rest, ten before it scrolls.
+pub fn prompt_textarea(edit: &TextEdit) -> rune_kit::TextArea {
+    textarea(edit).auto_grow(3, 10)
+}
+
 pub fn composer_input(edit: &TextEdit, placeholder: &str) -> El {
     base_editor(edit).hint(placeholder)
 }

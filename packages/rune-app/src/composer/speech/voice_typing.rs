@@ -19,8 +19,8 @@ pub(super) struct Request {
 /// Win+H toggles, so it is sent once per activation, on release.
 pub(super) fn handle_hold(s: &mut State, event: VoiceHoldEvent) -> bool {
     match event {
-        VoiceHoldEvent::PointerDown => press(s, VoiceHold::Pointer),
-        VoiceHoldEvent::KeyDown(key) => press(s, VoiceHold::Key(key)),
+        VoiceHoldEvent::PointerDown => arm(s, VoiceHold::Pointer),
+        VoiceHoldEvent::KeyDown(key) => arm(s, VoiceHold::Key(key)),
         VoiceHoldEvent::PointerUp { cancelled: false } => release(s, VoiceHold::Pointer),
         VoiceHoldEvent::KeyUp(key) => release(s, VoiceHold::Key(key)),
         VoiceHoldEvent::PointerUp { cancelled: true }
@@ -29,7 +29,7 @@ pub(super) fn handle_hold(s: &mut State, event: VoiceHoldEvent) -> bool {
     }
 }
 
-pub(super) fn press(s: &mut State, hold: VoiceHold) -> bool {
+pub(super) fn arm(s: &mut State, hold: VoiceHold) -> bool {
     // A shortcut's release can be lost, so only the microphone being down blocks a press.
     let held = s.composer.voice.hold;
     if held.is_some_and(|held| held != VoiceHold::Shortcut) || unavailable_reason(s).is_some() {

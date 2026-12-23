@@ -94,9 +94,8 @@ pub(in crate::shell) fn overlay(s: &State) -> Option<El> {
     let prompt_label = t("instanceShell.automations.detail.action.prompt");
     let prompt_scope = scope.clone();
     let prompt = form_controls::build_textarea(
-        layout::textarea(&form.prompt)
+        layout::prompt_textarea(&form.prompt)
             .label(prompt_label)
-            .auto_grow(3, 10)
             .return_inserts_newline(true)
             .disabled(saving)
             .on_edit(move |s: &mut State| {
