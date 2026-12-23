@@ -142,7 +142,7 @@ export const { activeShellRuns, pendingPrompts, idleReads } = locks
 export const openingReads = locks.openingReads ??= new Map()
 const idleOrders = locks.idleOrders ??= new Map()
 const instructionLock = locks.instructionLock ??= createKeyedLock()
-const instructionRetries = locks.instructionRetries ??= new Map()
+export const instructionRetries = locks.instructionRetries ??= new Map()
 const instructionConfirming = locks.instructionConfirming ??= new Map()
 export const calendarCheck = locks.calendarChecks ??= createCalendarChecks()
 

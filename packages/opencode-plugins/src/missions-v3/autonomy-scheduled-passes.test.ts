@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises"
 import { DateTime, Effect } from "effect"
 import { createMockPluginHarness, tickArgs, waitUntil } from "./test-harness"
 import { calendarRule, setup } from "./test-autonomy"
+import { instructionRetries } from "./runtime-locks"
 
 for (const refusal of ["goal", "recognized goal", "profile", "prompt", "none"]) {
   it(`resumes a pending opening before its paused descendants (${refusal})`, async () => {
@@ -548,8 +549,8 @@ for (const mode of ["refused", "refused then write failed", "superseded", "alrea
         assert.equal(next.prompts[0].text, rule.prompt)
         assert.notEqual(next.prompts[1].text, rule.prompt)
       } else if (mode.startsWith("refused")) {
-        // The refusal is recorded after the send: until then, the next launch is skipped.
-        await waitUntil(() => stored().runs[0].status === "failed")
+        // The refusal holds the tick queue only once its confirmation is scheduled.
+        await waitUntil(() => !!instructionRetries.get(receipt.messageID)?.finish)
         const tick = await next.callTool("codenomad_mission_tick", args, m.sessionID)
         assert.equal(tick.outcome, "fired")
         if (mode === "refused then write failed") assert.ok(writes >= 2)
