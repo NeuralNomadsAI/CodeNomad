@@ -137,6 +137,7 @@ Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier
 La administración del puente de Telegram es **solo local en el host** (`/api/telegram/*` está bloqueado para clientes remotos vinculados). Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
 
 Los permisos, formularios nativos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
+
 ## Puente de Discord {#discord-bridge}
 
 El puente nativo de Discord refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos o canales privados de Discord vinculados mediante Discord Gateway v10 sin ningún webhook público.

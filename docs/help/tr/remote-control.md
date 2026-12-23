@@ -137,6 +137,7 @@ Yerel Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri ar
 Telegram köprüsü yönetimi **yalnızca yerel ana bilgisayara özeldir** (`/api/telegram/*` eşleştirilmiş uzak istemcilerde engellenir). Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Özel bir konudaki yanıtlar, doğrudan mesaj yanıtları ve satır içi seçim düğmeleri ilgili oturuma geri yönlendirilir; konular arası çapraz yanıtlar ve belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
 
 İzinler, yerel formlar ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
+
 ## Discord köprüsü {#discord-bridge}
 
 Yerleşik Discord köprüsü, herkese açık bir webhook uç noktası olmadan Discord Gateway v10 üzerinden CodeNomad ile eşleştirilmiş Discord özel mesajları veya özel kanalları arasında Direct konularını çift yönlü yansıtır.

@@ -137,6 +137,7 @@ Verwenden Sie **einen eigenen Telegram-Bot pro CodeNomad-Host**, getrennt von je
 Die Verwaltung der Telegram-Brücke ist **nur auf dem lokalen Host** verfügbar (`/api/telegram/*` ist für gekoppelte Remote-Clients gesperrt). Jeder gekoppelte Chat akzeptiert Antworten nur von dem Telegram-Konto, das den Kopplungscode eingelöst hat. Antworten in einem eigenen Thema, direkte Antworten und Inline-Auswahlschaltflächen werden an die zuständige Sitzung zurückgeleitet; themenübergreifende Antworten und mehrdeutige Nachrichten scheitern sicher, bis Sie direkt auf eine Nachricht antworten.
 
 Berechtigungen, native Formulare und menschliche Wayfinder-Gates bleiben in CodeNomad und können nicht aus Telegram freigegeben werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+
 ## Discord-Brücke {#discord-bridge}
 
 Die native Discord-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNomad und gekoppelten Discord-Direktnachrichten oder privaten Kanälen über Discord Gateway v10 ohne öffentlichen Webhook-Endpunkt.

@@ -101,6 +101,8 @@ impl ServerPicker for Remote {
             || self.starting.is_some()
             || !self.detached_mutations.is_empty()
             || self.telegram.has_write_in_flight()
+            || self.discord.has_write_in_flight()
+            || self.slack.has_write_in_flight()
         {
             self.server.dismiss_picker();
             return;

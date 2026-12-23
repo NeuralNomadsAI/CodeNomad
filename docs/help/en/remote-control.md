@@ -137,6 +137,7 @@ Use **one dedicated Telegram bot per CodeNomad host**, separate from any other T
 Telegram bridge administration is **host-only** (`/api/telegram/*` is blocked on paired remote clients). Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Replies in a dedicated topic, swipe-replies, and inline choice buttons route back to the owning session; cross-topic replies and ambiguous plain messages fail closed until you reply to a specific message.
 
 Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
+
 ## Discord bridge {#discord-bridge}
 
 The native Discord bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Discord DMs or private channels through Discord Gateway v10 without any public webhook endpoint.

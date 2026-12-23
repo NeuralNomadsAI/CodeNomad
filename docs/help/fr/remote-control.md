@@ -137,6 +137,7 @@ Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre
 L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué pour les clients distants jumelés). Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
 
 Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+
 ## Pont Discord {#discord-bridge}
 
 Le pont natif Discord reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés ou salons privés Discord appairés via Discord Gateway v10, sans aucun point de terminaison webhook public.

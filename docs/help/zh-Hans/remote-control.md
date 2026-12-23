@@ -137,6 +137,7 @@ TLS 在 CodeNomad 后端终止。中继转发密文，无法读取应用内容�
 Telegram 桥接管理**仅限本机**（`/api/telegram/*` 对已配对的远程客户端保持拦截）。每个已配对聊天只接受完成该次配对的 Telegram 用户的回复。专用话题中的回复、针对消息的引用回复和内联选项按钮会路由回所属会话；跨话题回复和存在歧义的普通消息会安全拒绝，直到你回复某条具体消息。
 
 权限审批、原生表单和 Wayfinder 人工关卡仍保留在 CodeNomad 中，无法在 Telegram 中批准。打开 **高级** 并选择 **取消配对** 或 **移除机器人** 即可立即撤销访问权限。
+
 ## Discord 桥接 {#discord-bridge}
 
 原生 Discord 桥接通过 Discord Gateway v10 在 CodeNomad 与已配对的 Discord 私信或私有频道之间双向镜像 Direct 会话，无需任何公网 Webhook。

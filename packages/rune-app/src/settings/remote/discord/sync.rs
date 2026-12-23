@@ -326,6 +326,10 @@ impl DiscordBridge {
         {
             self.confirm = None;
         }
+        if !self.advanced_open && status.configured && status.last_error.is_none() {
+            self.token_form_open = false;
+            self.wipe_token_field();
+        }
         if self
             .test_sent_for
             .as_ref()
