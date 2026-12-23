@@ -336,7 +336,7 @@
   "direct.badge.decision": "Decisión",
   "direct.badge.needsReply": "Responder",
   "direct.badge.question": "Pregunta",
-  "direct.call.consent": "CodeNomad comparte tus hilos directos y sus mensajes. El asistente de voz puede responder en tu nombre sin pedirte otra confirmación.",
+  "direct.call.consent": "CodeNomad comparte tus hilos directos y sus mensajes, así como los títulos, carpetas, estados, últimas respuestas y errores recientes de tus conversaciones. El asistente de voz puede responder a los hilos y enviar mensajes a los agentes en tu nombre sin pedirte otra confirmación.",
   "direct.call.end": "Colgar",
   "direct.call.start": "Iniciar una llamada de voz",
   "direct.close": "Cerrar Directo",

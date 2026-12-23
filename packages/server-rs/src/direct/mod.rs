@@ -20,6 +20,9 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod voice;
+pub(crate) mod voice_conversation;
+#[cfg(test)]
+mod voice_conversation_tests;
 mod voice_form;
 #[cfg(test)]
 mod voice_tests;

@@ -244,6 +244,7 @@ fn part_delete_shows_wait_indicator_on_part_button_only_and_speech_error_opens_d
             voice_conversation: None,
             desktop_voice_conversation_engine: false,
             desktop_live_voice_consents: Default::default(),
+            direct_call_conversations: false,
         });
         crate::settings::fixture_transcript(
             &mut s,

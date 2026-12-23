@@ -3,7 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::config::{VoiceConversationProvider, js_trim};
-use crate::direct::voice::DirectTool;
+use crate::direct::{voice::DirectTool, voice_conversation::ConversationTool};
 
 pub const LIVE_VOICE_PATH: &str = "/api/speech/conversation/live";
 pub const LIVE_VOICE_CLIENT_BYTES: usize = 32 * 1024;
@@ -16,8 +16,18 @@ const HISTORY_BYTES: usize = 16 * 1024;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
 const SESSION_TOOLS: [&str; 4] = ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
-const DIRECT_TOOLS: [&str; 4] =
-    ["list_direct_threads", "read_direct_thread", "reply_direct_thread", "answer_question_form"];
+/// The last three act on ordinary conversations: an application that does not follow the open
+/// one gets the first four only.
+const DIRECT_TOOLS: [&str; 7] = [
+    "list_direct_threads",
+    "read_direct_thread",
+    "reply_direct_thread",
+    "answer_question_form",
+    "list_conversations",
+    "read_conversation",
+    "send_to_conversation",
+];
+const THREAD_TOOLS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveVoiceEngine {
@@ -112,14 +122,17 @@ impl LiveVoiceContext {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveVoiceScope {
     Session(LiveVoiceContext),
-    Direct,
+    /// `Some` when the application follows the conversation open on screen, itself `None` when
+    /// there is none. Only then does the call reach ordinary conversations.
+    Direct(Option<Option<String>>),
 }
 
 impl LiveVoiceScope {
     pub fn tool_names(&self) -> &'static [&'static str] {
         match self {
             Self::Session(_) => &SESSION_TOOLS,
-            Self::Direct => &DIRECT_TOOLS,
+            Self::Direct(None) => &DIRECT_TOOLS[..THREAD_TOOLS],
+            Self::Direct(Some(_)) => &DIRECT_TOOLS,
         }
     }
 }
@@ -144,6 +157,9 @@ impl LiveVoiceTool {
             Self::Direct(DirectTool::Read { .. }) => "read_direct_thread",
             Self::Direct(DirectTool::Reply { .. }) => "reply_direct_thread",
             Self::Direct(DirectTool::AnswerForm { .. }) => "answer_question_form",
+            Self::Direct(DirectTool::Conversation(ConversationTool::List { .. })) => "list_conversations",
+            Self::Direct(DirectTool::Conversation(ConversationTool::Read { .. })) => "read_conversation",
+            Self::Direct(DirectTool::Conversation(ConversationTool::Send { .. })) => "send_to_conversation",
         }
     }
 
@@ -177,6 +193,10 @@ pub enum LiveVoiceClientMessage {
     ToolResult {
         id: String,
         output: String,
+    },
+    /// The conversation now open on the user's screen, during a Direct call.
+    Conversation {
+        session: Option<String>,
     },
     Stop,
 }
@@ -251,7 +271,25 @@ pub fn read_live_voice_tool(name: Option<&Value>, args: Option<&Value>) -> Optio
             form_id: argument(obj, "formId"),
             answers: obj.get("answers").cloned().unwrap_or_default(),
         })),
+        "list_conversations" => conversation_tool(ConversationTool::List { title: argument(obj, "title") }),
+        "read_conversation" => conversation_tool(ConversationTool::Read { session_id: argument(obj, "sessionId") }),
+        "send_to_conversation" => conversation_tool(ConversationTool::Send {
+            session_id: argument(obj, "sessionId"),
+            text: argument(obj, "text"),
+        }),
         _ => None,
+    }
+}
+
+fn conversation_tool(tool: ConversationTool) -> Option<LiveVoiceTool> {
+    Some(LiveVoiceTool::Direct(DirectTool::Conversation(tool)))
+}
+
+/// A session ID, or `null` when no conversation is open.
+fn read_open_conversation(value: &Value) -> Option<Option<String>> {
+    match value {
+        Value::Null => Some(None),
+        other => valid_identifier(Some(other)).map(|id| Some(id.to_owned())),
     }
 }
 
@@ -288,8 +326,12 @@ fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
         Some(_) => return None,
     };
     if obj.contains_key("scope") {
+        let open = match obj.remove("conversation") {
+            None => None,
+            Some(value) => Some(read_open_conversation(&value)?),
+        };
         return (keys_match(&obj, &["type", "scope"]) && obj["scope"] == "direct")
-            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct, history });
+            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct(open), history });
     }
     if !keys_match(&obj, &["type", "context"]) {
         return None;
@@ -322,6 +364,12 @@ fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
 pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMessage> {
     match obj.get("type")?.as_str()? {
         "start" => read_start(obj.clone()),
+        "conversation" => {
+            if !keys_match(obj, &["type", "sessionId"]) {
+                return None;
+            }
+            Some(LiveVoiceClientMessage::Conversation { session: read_open_conversation(&obj["sessionId"])? })
+        }
         "stop" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::Stop),
         "audio-end" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::AudioEnd),
         "audio" => {

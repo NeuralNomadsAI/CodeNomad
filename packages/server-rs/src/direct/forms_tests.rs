@@ -95,8 +95,9 @@ async fn a_call_answers_a_question_form_under_its_own_id() {
     observe(&app, &ask(&fake, "form_voice"));
     let thread_id = thread_where(&app, |t| status(t, "form_voice") == Some(FormStatus::Pending)).await.id;
     let principal = Principal(CancellationToken::new());
-    let run =
-        async |tool| -> Value { serde_json::from_str(&super::voice::run(&app, &principal, None, tool).await).unwrap() };
+    let run = async |tool| -> Value {
+        serde_json::from_str(&super::voice::run(&app, &principal, None, None, tool).await).unwrap()
+    };
     let read = run(DirectTool::Read { thread_id: thread_id.clone() }).await;
     let asked = &read["messages"][0]["questionForm"];
     assert_eq!((&asked["formId"], &asked["questions"][0]["key"]), (&json!("form_voice"), &json!("q1")));

@@ -336,7 +336,7 @@
   "direct.badge.decision": "决策",
   "direct.badge.needsReply": "回复",
   "direct.badge.question": "问题",
-  "direct.call.consent": "CodeNomad 会共享你的直接消息会话及其内容。语音助手可以代表你回复，无需再次确认。",
+  "direct.call.consent": "CodeNomad 会共享你的直接消息会话及其内容，以及你的对话的标题、文件夹、状态、最新回复和近期错误。语音助手可以代表你回复会话并向智能体发送消息，无需再次确认。",
   "direct.call.end": "结束通话",
   "direct.call.start": "开始语音通话",
   "direct.close": "关闭直通",

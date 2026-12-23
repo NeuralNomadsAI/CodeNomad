@@ -73,6 +73,8 @@ pub struct SpeechCapabilities {
     pub desktop_voice_conversation_engine: bool,
     /// Version of each notice the user agreed to, by [`live_voice_consent_key`].
     pub desktop_live_voice_consents: HashMap<String, u64>,
+    /// A Direct call of this server also acts on ordinary conversations.
+    pub direct_call_conversations: bool,
 }
 
 impl SpeechCapabilities {
@@ -84,14 +86,28 @@ impl SpeechCapabilities {
         engine == VoiceConversationEngine::Classic
             || self
                 .desktop_live_voice_consents
-                .get(&live_voice_consent_key(engine, direct))
+                .get(&live_voice_consent_key(
+                    engine,
+                    direct,
+                    self.direct_call_conversations,
+                ))
                 == Some(&crate::speech::LIVE_VOICE_NOTICE_VERSION)
     }
 }
 
 /// A call about Direct shares every thread, so agreeing to a session conversation does not cover it.
-pub fn live_voice_consent_key(engine: VoiceConversationEngine, direct: bool) -> String {
-    format!("{}{}", if direct { "direct-" } else { "" }, engine.as_str())
+/// One that also reaches ordinary conversations shares more again.
+pub fn live_voice_consent_key(
+    engine: VoiceConversationEngine,
+    direct: bool,
+    conversations: bool,
+) -> String {
+    let scope = match (direct, conversations) {
+        (false, _) => "",
+        (true, false) => "direct-",
+        (true, true) => "direct-conversations-",
+    };
+    format!("{scope}{}", engine.as_str())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +190,10 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .flatten()
         .filter_map(|(key, version)| Some((key.clone(), version.as_u64()?)))
         .collect();
+    let direct_call_conversations = map
+        .get("directCallConversations")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(SpeechCapabilities {
         available,
         configured,
@@ -208,6 +228,7 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         voice_conversation,
         desktop_voice_conversation_engine,
         desktop_live_voice_consents,
+        direct_call_conversations,
     })
 }
 

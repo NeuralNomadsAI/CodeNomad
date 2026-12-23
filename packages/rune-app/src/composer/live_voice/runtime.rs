@@ -104,6 +104,29 @@ impl LiveVoice {
         });
     }
 
+    /// Tells a Direct call that follows the open conversation which one it is now.
+    pub(crate) fn follow_conversation(&mut self, open: Option<String>) {
+        let Some(rt) = &mut self.runtime else {
+            return;
+        };
+        let LiveVoiceClientMessage::StartDirect {
+            conversation: Some(told),
+        } = &mut rt.start
+        else {
+            return;
+        };
+        if *told == open {
+            return;
+        }
+        told.clone_from(&open);
+        // Before the connection is ready, `tell_conversation` sends it then.
+        if rt.ready {
+            let _ = rt
+                .socket
+                .send(&LiveVoiceClientMessage::Conversation { session: open });
+        }
+    }
+
     pub(crate) fn toggle_mute(&mut self) {
         let Some(rt) = self.runtime.as_mut() else {
             return;
@@ -300,6 +323,7 @@ impl LiveVoice {
                 rt.ready = true;
                 rt.activity = LiveActivity::Listening;
                 self.phase = LivePhase::Live(rt.engine);
+                rt.tell_conversation();
             }
             LiveVoiceServerMessage::SpeechStart => {
                 if (rt.playing || rt.response_spoken) && !rt.response_open {
@@ -362,6 +386,18 @@ impl LiveVoice {
 }
 
 impl ActiveRuntime {
+    /// The user may have opened another conversation since `start` was sent.
+    fn tell_conversation(&self) {
+        if let LiveVoiceClientMessage::StartDirect {
+            conversation: Some(open),
+        } = &self.start
+        {
+            let _ = self.socket.send(&LiveVoiceClientMessage::Conversation {
+                session: open.clone(),
+            });
+        }
+    }
+
     fn resting_activity(&self, thinking: bool) -> LiveActivity {
         if thinking {
             LiveActivity::Thinking

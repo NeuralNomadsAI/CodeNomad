@@ -53,11 +53,15 @@ fn stores_consent_on_host(backend: &Backend, caps: Option<&SpeechCapabilities>) 
         && caps.is_some_and(|caps| caps.desktop_voice_conversation_engine)
 }
 
-/// Where this app remembers the user's agreement: each owner shares different things.
-fn consent_origin(owner: Owner, backend: &Backend) -> String {
+/// Where this app remembers the user's agreement: each owner shares different things, and a
+/// Direct call more on a server whose call reaches ordinary conversations.
+fn consent_origin(owner: Owner, backend: &Backend, caps: Option<&SpeechCapabilities>) -> String {
     let origin = backend.base.trim().trim_end_matches('/');
     match owner {
         Owner::Session => origin.to_owned(),
+        Owner::Direct if caps.is_some_and(|caps| caps.direct_call_conversations) => {
+            format!("{origin}#direct-conversations")
+        }
         Owner::Direct => format!("{origin}#direct"),
     }
 }
@@ -70,7 +74,7 @@ pub(crate) fn consent_given(
     engine: LiveVoiceEngine,
 ) -> bool {
     let engine = engine.as_conversation();
-    let origin = consent_origin(owner, backend);
+    let origin = consent_origin(owner, backend, caps);
     if live
         .consent_acknowledged_origins
         .contains(&(origin.clone(), engine))
@@ -93,11 +97,13 @@ pub(crate) fn record_consent(
     engine: LiveVoiceEngine,
 ) {
     let engine = engine.as_conversation();
-    let origin = consent_origin(owner, backend);
+    let origin = consent_origin(owner, backend, caps);
     if stores_consent_on_host(backend, caps) {
         let backend = backend.clone();
+        let conversations = caps.is_some_and(|caps| caps.direct_call_conversations);
         platform::spawn(async move {
-            let _ = save_live_voice_consent(&backend, engine, owner == Owner::Direct).await;
+            let direct = owner == Owner::Direct;
+            let _ = save_live_voice_consent(&backend, engine, direct, conversations).await;
         });
     } else {
         crate::settings::remember_local_live_voice_consent(&origin, engine);

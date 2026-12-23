@@ -551,6 +551,8 @@ async fn run_session(
     let mut actions = Vec::new();
     let (tool_done, mut tool_results) = mpsc::unbounded_channel::<(String, String)>();
     let mut news = News::none();
+    // The conversation on the user's screen, when a Direct call's application tells it.
+    let mut open: Option<Option<String>> = None;
     let shutdown = app.events.shutdown.clone();
 
     let (end_reason, hard): (LiveVoiceEndReason, bool) = 'session: loop {
@@ -645,7 +647,8 @@ async fn run_session(
                                     if protocol.is_some() {
                                         Err((LiveVoiceEndReason::InvalidMessage, false))
                                     } else {
-                                        if scope == LiveVoiceScope::Direct {
+                                        if let LiveVoiceScope::Direct(conversation) = &scope {
+                                            open.clone_from(conversation);
                                             news = News::follow(&app, history.is_some());
                                         }
                                         let mut started = VoiceProviderProtocol::new(&settings, &scope);
@@ -661,6 +664,13 @@ async fn run_session(
                                         Ok(())
                                     }
                                 }
+                                Some(LiveVoiceClientMessage::Conversation { session }) => match open.as_mut() {
+                                    Some(open) => {
+                                        *open = session;
+                                        Ok(())
+                                    }
+                                    None => Err((LiveVoiceEndReason::InvalidMessage, false)),
+                                },
                                 Some(other) => {
                                     if let Some(proto) = protocol.as_mut() {
                                         if let LiveVoiceClientMessage::Audio { ref pcm } = other
@@ -744,9 +754,9 @@ async fn run_session(
                 }
                 ProtocolAction::RunTool { id, tool } => {
                     let (app, principal, device) = (app.clone(), principal.clone(), device.clone());
-                    let done = tool_done.clone();
+                    let (done, open) = (tool_done.clone(), open.clone().flatten());
                     tokio::spawn(async move {
-                        let output = crate::direct::voice::run(&app, &principal, device, tool).await;
+                        let output = crate::direct::voice::run(&app, &principal, device, open, tool).await;
                         let _ = done.send((id, output));
                     });
                 }

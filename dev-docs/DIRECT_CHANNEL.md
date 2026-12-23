@@ -155,11 +155,21 @@ answers, or its question when the answer is unknown.
 
 ## Voice call
 
-A call covers the whole channel. Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its four tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session), and `answer_question_form`, which turns the spoken labels into the values of a [native question](#answering-a-native-question) ([`voice_form.rs`](../packages/server-rs/src/direct/voice_form.rs)) and answers it like Direct does. The client never receives those tool calls, so the call needs no open conversation. Forms with conditions, hidden or external fields stay on screen.
+A call covers the whole channel and, on a server that reports `directCallConversations` in the speech capabilities, any [ordinary conversation](#ordinary-conversations). Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its thread tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session), and `answer_question_form`, which turns the spoken labels into the values of a [native question](#answering-a-native-question) ([`voice_form.rs`](../packages/server-rs/src/direct/voice_form.rs)) and answers it like Direct does. The client never receives those tool calls, so the call needs no open conversation. Forms with conditions, hidden or external fields stay on screen.
 
 The assistant also speaks first: when the call starts, then at each agent message, it announces the threads that still wait ([`live/news.rs`](../packages/server-rs/src/speech/live/news.rs)). `VoiceProviderProtocol::pause` holds an announcement while anyone speaks or a tool runs; it leaves after 3 seconds of silence, or 10 when the user still expects an answer. Threads read or answered meanwhile are dropped. The announcement only names thread IDs: agents' words reach the model through its tools, whose results it treats as data.
 
 [`shell/direct/call.rs`](../packages/rune-app/src/shell/direct/call.rs) owns the call in Rune. It ends with a backend change, unlike the composer's session call, which also ends with its session, tab or engine. `live_voice::Owner` selects the one a shared function acts on, and at most one runs. While Direct is open the call shows as a strip in it; once closed, as the live voice window.
+
+### Ordinary conversations
+
+Ask the call to "run the tests" while `ses_orion_a` is open, then open `ses_orion_b` and ask again. Each request reaches the conversation on screen when it is made.
+
+The app adds `"conversation": <sessionId or null>` to `start`, then sends `{ "type": "conversation", "sessionId": … }` on each change, and again at `ready`. Only a conversation of the call's own server is named. Without the `conversation` key the call keeps the thread tools alone, and the app sends it only to a server that reports the capability: the gateway refuses unknown keys.
+
+[`direct/voice_conversation.rs`](../packages/server-rs/src/direct/voice_conversation.rs) runs `list_conversations` (recent root conversations, optionally by title), `read_conversation` (title, status, last visible reply, recent errors) and `send_to_conversation`. An omitted `sessionId` means the open one. Read and send pass `verify_owned_session_at`, like a Direct reply, and the list keeps the folders this server owns. A request goes through [`send_guarded`](../packages/server-rs/src/direct/delivery.rs) as a plain user message: the words alone, queued or steering a running turn as the composer's `followUpBehavior` setting says, under the conversation's permission mode. Once the POST may have left, a failure is reported as uncertain and the model is told not to repeat it.
+
+The user's agreement is separate for this scope: `direct-conversations-<engine>` on the host (`consent-<key>.yaml`), or the `<origin>#direct-conversations` entry kept by the app.
 
 ## Rune shell UI
 

@@ -24,6 +24,10 @@ struct Call {
 
 impl Call {
     fn start() -> Self {
+        Self::with(None)
+    }
+
+    fn with(conversation: Option<Option<String>>) -> Self {
         let mut rt = desktop_runtime((1100.0, 800.0));
         let (_guard, _) = live_audio::test_mock::install_mock();
         let audio = live_audio::start_live_audio(16_000, 24_000, false, Arc::new(|| {})).unwrap();
@@ -36,7 +40,7 @@ impl Call {
                 LiveVoiceEngine::GeminiLive,
                 LiveVoiceSocket::from_test_channels(rx, tx),
                 audio,
-                LiveVoiceClientMessage::StartDirect,
+                LiveVoiceClientMessage::StartDirect { conversation },
             );
         });
         let mut call = Self {
@@ -129,4 +133,38 @@ fn a_direct_call_never_writes_in_the_open_session() {
     }));
     assert!(call.sent.is_empty());
     assert_eq!(call.phase(), LivePhase::Live(LiveVoiceEngine::GeminiLive));
+}
+
+#[test]
+fn a_call_follows_the_open_conversation_of_its_own_server_only() {
+    let mut call = Call::with(Some(None));
+    assert!(
+        call.sent
+            .try_recv()
+            .unwrap()
+            .contains(r#""conversation":null"#)
+    );
+    while call.sent.try_recv().is_ok() {}
+
+    let mut open = |other: Option<&str>| {
+        call.rt.update(|s, _| {
+            let mut backend = match other {
+                Some(base) => crate::backend::Backend::unauthenticated(base).unwrap(),
+                None => s.screen.launcher().unwrap().connection.clone().unwrap(),
+            };
+            backend.session = "ses_open".into();
+            s.composer.picker.bind(backend);
+            s.screen.show_chat();
+        });
+        call.rt.update_if(crate::shell::direct::poll);
+        call.sent.try_recv().unwrap()
+    };
+    assert_eq!(
+        open(None),
+        r#"{"sessionId":"ses_open","type":"conversation"}"#
+    );
+    assert_eq!(
+        open(Some("http://127.0.0.1:19/")),
+        r#"{"sessionId":null,"type":"conversation"}"#
+    );
 }

@@ -1,4 +1,4 @@
-//! Direct threads read and answered during a voice call.
+//! Direct threads, and the conversations of `voice_conversation`, used during a voice call.
 use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 
@@ -8,7 +8,9 @@ use super::{
     model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, Sender, new_id, now_ms, sanitize_text},
     routes::emit_thread_updated,
     store::ReplyInput,
-    submit_user_reply, voice_form,
+    submit_user_reply,
+    voice_conversation::{self, ConversationTool},
+    voice_form,
 };
 use crate::{Shared, auth::Principal};
 
@@ -23,10 +25,18 @@ pub enum DirectTool {
     Read { thread_id: String },
     Reply { thread_id: String, text: String },
     AnswerForm { thread_id: String, form_id: String, answers: Value },
+    Conversation(ConversationTool),
 }
 
-/// Runs one tool and returns the JSON the voice model reads, errors included.
-pub(crate) async fn run(app: &Shared, principal: &Principal, device: Option<String>, tool: DirectTool) -> String {
+/// Runs one tool and returns the JSON the voice model reads, errors included. `open` is the
+/// conversation on the user's screen.
+pub(crate) async fn run(
+    app: &Shared,
+    principal: &Principal,
+    device: Option<String>,
+    open: Option<String>,
+    tool: DirectTool,
+) -> String {
     if principal.live().is_err() {
         return failure("This device is no longer connected.");
     }
@@ -37,6 +47,7 @@ pub(crate) async fn run(app: &Shared, principal: &Principal, device: Option<Stri
         DirectTool::AnswerForm { thread_id, form_id, answers } => {
             answer_form(app, principal, &thread_id, &form_id, &answers).await
         }
+        DirectTool::Conversation(tool) => voice_conversation::run(app, principal, open.as_deref(), tool).await,
     }
 }
 

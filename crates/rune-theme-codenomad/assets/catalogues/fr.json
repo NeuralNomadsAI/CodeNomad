@@ -336,7 +336,7 @@
   "direct.badge.decision": "Décision",
   "direct.badge.needsReply": "Répondre",
   "direct.badge.question": "Question",
-  "direct.call.consent": "CodeNomad partage vos fils directs et leurs messages. L’assistant vocal peut y répondre en votre nom sans autre confirmation.",
+  "direct.call.consent": "CodeNomad partage vos fils directs et leurs messages, ainsi que les titres, dossiers, états, dernières réponses et erreurs récentes de vos conversations. L’assistant vocal peut répondre aux fils et envoyer des messages aux agents en votre nom sans autre confirmation.",
   "direct.call.end": "Raccrocher",
   "direct.call.start": "Démarrer un appel vocal",
   "direct.close": "Fermer le fil direct",
