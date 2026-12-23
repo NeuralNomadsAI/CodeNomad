@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "Puerto",
   "remoteAccess.port.save": "Guardar",
   "remoteAccess.refresh": "Actualizar",
-  "remoteAccess.restart.errorManual": "Reinicia la app para aplicar el cambio.",
+  "remoteAccess.restart.errorManual": "Elige «Salir por completo» y vuelve a abrir la app para aplicar el cambio.",
   "remoteAccess.sections.addresses.label": "Direcciones accesibles",
   "remoteAccess.sections.listeningMode.label": "Modo de escucha",
   "remoteAccess.sections.serverPassword.label": "Contraseña del servidor (solo en este equipo)",

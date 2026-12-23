@@ -87,10 +87,10 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Démarrer le contrôle à distance | Connecte ce backend et mémorise le choix pour les prochains lancements. |
 | Fermer le navigateur distant | N’arrête pas le backend hôte et ne révoque pas l’appareil. |
 | Arrêter le contrôle à distance | Déconnecte l’accès par le tunnel et efface la reprise automatique au lancement ; conserve les appareils enregistrés. |
-| Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
+| Arrêt du backend, ou **Fichier → Quitter complètement** sur ordinateur | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
 | Relance après activation du contrôle à distance | Reconnexion en arrière-plan. Pour un serveur sans interface, utilisez les [commandes d’appairage dans un terminal](#headless-server). |
 
-Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Pour garder le contrôle à distance disponible après la fermeture de l’application, lancez un [serveur autonome](server.md) et laissez-le en fonctionnement.
+Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Fermer les fenêtres de bureau laisse le contrôle à distance disponible. Pour l’utiliser sans l’application de bureau, lancez un [serveur autonome](server.md) géré séparément.
 
 ## Surfaces disponibles et indisponibles {#remote-surface}
 
@@ -120,7 +120,7 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur.
+Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 
 ## Pont Telegram {#telegram-bridge}
 

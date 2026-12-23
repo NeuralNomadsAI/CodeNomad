@@ -87,10 +87,10 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Start Remote Control | Connects this backend and remembers the choice for future launches. |
 | Close the remote browser | Does not stop the host backend or revoke the device. |
 | Stop Remote Control | Disconnects tunnel access and clears automatic launch-resume; keeps device records. |
-| Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
+| Backend shutdown, or **File → Quit Completely** on desktop | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
 | Launch after leaving Remote Control started | Reconnects in the background. For a headless server, use the [terminal pairing commands](#headless-server). |
 
-Use one backend per configuration directory for automatic launch-resume. To keep Remote Control available after the desktop app exits, run a separately managed [standalone server](server.md) and keep it running.
+Use one backend per configuration directory for automatic launch-resume. Closing the desktop windows keeps Remote Control available. To use it without the desktop app, run a separately managed [standalone server](server.md).
 
 ## Available and unavailable surfaces {#remote-surface}
 
@@ -120,7 +120,7 @@ TLS terminates in the CodeNomad backend. The relay forwards ciphertext and canno
 
 ## Administrator policy {#administrator-policy}
 
-Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting.
+Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting. On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 
 ## Telegram bridge {#telegram-bridge}
 

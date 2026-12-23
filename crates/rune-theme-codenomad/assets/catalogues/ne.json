@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "पोर्ट",
   "remoteAccess.port.save": "सुरक्षित गर्नुहोस्",
   "remoteAccess.refresh": "रिफ्रेस",
-  "remoteAccess.restart.errorManual": "परिवर्तन लागू गर्न एप रिस्टार्ट गर्नुहोस्।",
+  "remoteAccess.restart.errorManual": "परिवर्तन लागू गर्न “पूर्ण रूपमा बन्द गर्नुहोस्” रोज्नुहोस्, अनि एप फेरि खोल्नुहोस्।",
   "remoteAccess.sections.addresses.label": "पहुँचयोग्य ठेगानाहरू",
   "remoteAccess.sections.listeningMode.label": "लिस्निङ मोड (Listening mode)",
   "remoteAccess.sections.serverPassword.label": "सर्भर पासवर्ड (यो कम्प्युटरमा मात्र)",

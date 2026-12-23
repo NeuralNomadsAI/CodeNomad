@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "Bağlantı noktası",
   "remoteAccess.port.save": "Kaydet",
   "remoteAccess.refresh": "Yenile",
-  "remoteAccess.restart.errorManual": "Değişikliği uygulamak için uygulamayı yeniden başlatın.",
+  "remoteAccess.restart.errorManual": "Değişikliği uygulamak için “Tamamen çık” seçeneğini seçip uygulamayı yeniden açın.",
   "remoteAccess.sections.addresses.label": "Erişilebilir adresler",
   "remoteAccess.sections.listeningMode.label": "Dinleme modu",
   "remoteAccess.sections.serverPassword.label": "Sunucu şifresi (yalnızca bu bilgisayarda)",

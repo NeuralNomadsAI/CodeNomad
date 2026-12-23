@@ -87,10 +87,10 @@ La recuperación conserva la página abierta y los borradores; no repite una acc
 | Iniciar control remoto | Conecta este backend y recuerda la elección para inicios futuros. |
 | Cerrar el navegador remoto | No detiene el backend anfitrión ni revoca el dispositivo. |
 | Detener control remoto | Desconecta el acceso por el túnel y borra la reanudación automática al iniciar; conserva los registros de dispositivos. |
-| Apagado del backend / se cierra la última ventana de escritorio y la aplicación termina | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
+| Apagado del backend, o **Archivo → Salir por completo** en el escritorio | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
 | Inicio con el control remoto activado | Vuelve a conectar en segundo plano. En un servidor sin interfaz, usa los [comandos de emparejamiento en el terminal](#headless-server). |
 
-Usa un solo backend por directorio de configuración para la reanudación automática. Para mantener el control remoto disponible tras cerrar la aplicación de escritorio, ejecuta un [servidor autónomo](server.md) y déjalo activo.
+Usa un solo backend por directorio de configuración para la reanudación automática. Al cerrar las ventanas de escritorio, el control remoto sigue disponible. Para usarlo sin la aplicación de escritorio, ejecuta un [servidor autónomo](server.md) gestionado por separado.
 
 ## Superficies disponibles y no disponibles {#remote-surface}
 
@@ -120,7 +120,7 @@ TLS termina en el backend de CodeNomad. El relé reenvía texto cifrado y no pue
 
 ## Política del administrador {#administrator-policy}
 
-Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados por túnel y por HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos ya emparejados siguen en la lista para revocarlos. Sin valor o con una cadena vacía no se aplica ninguna política. Si el valor no está vacío, el servidor quita los espacios en blanco de los extremos y lo compara con `disabled` sin distinguir mayúsculas de minúsculas. Cualquier valor que no coincida, incluso si solo contiene espacios en blanco, impide que arranque el servidor.
+Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados por túnel y por HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos ya emparejados siguen en la lista para revocarlos. Sin valor o con una cadena vacía no se aplica ninguna política. Si el valor no está vacío, el servidor quita los espacios en blanco de los extremos y lo compara con `disabled` sin distinguir mayúsculas de minúsculas. Cualquier valor que no coincida, incluso si solo contiene espacios en blanco, impide que arranque el servidor. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 
 ## Puente de Telegram {#telegram-bridge}
 

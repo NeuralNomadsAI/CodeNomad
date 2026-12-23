@@ -17,14 +17,14 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 ## Activar el acceso directo {#enable-direct-access}
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
-2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
+2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad.
 3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, CodeNomad lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
-La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
+La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad, o inicia el servidor con escucha en bucle local. Hasta entonces, el servidor sigue escuchando. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
 
-Para usar otro puerto HTTPS, escríbelo en **Puerto** dentro de **Modo de escucha** (de 1024 a 65535; vacío para 9898), elige **Guardar** y reinicia CodeNomad. Si el puerto está ocupado al iniciar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**. Los dispositivos emparejados por HTTPS directo deben emparejarse de nuevo tras cambiar el puerto.
+Para usar otro puerto HTTPS, escríbelo en **Puerto** dentro de **Modo de escucha** (de 1024 a 65535; vacío para 9898), elige **Guardar**, después **Archivo → Salir por completo**, y vuelve a abrir CodeNomad. Si el puerto está ocupado al iniciar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**. Los dispositivos emparejados por HTTPS directo deben emparejarse de nuevo tras cambiar el puerto.
 
 ### Servidor sin pantalla en una red local {#headless-local-network}
 
@@ -67,7 +67,7 @@ No supongas que el puerto es 9898 o 9899: los puertos omitidos pueden cambiar si
 
 ## Política del administrador {#administrator-policy}
 
-Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy).
+Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy). En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
@@ -93,7 +93,7 @@ Las API de registro `/api/sidecars` están disponibles para los clientes locales
 
 1. Usa un certificado cuyos nombres alternativos del sujeto (SAN) cubran la dirección que abre el navegador: la IP anunciada o el nombre de host de un [alias HTTPS configurado](#upgrading). Para una IP de una LAN privada, usa la [CA local generada](#generated-certificates) u otra en la que confíe el navegador.
 2. Proporciona `--tls-key <path>` y `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si necesitas una cadena de certificados. Si un proxy inverso termina el TLS del navegador, coloca en el proxy el certificado que verá el navegador y configura por separado el certificado del servidor para la conexión HTTPS del proxy.
-3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección.
+3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 
 Los archivos de certificados personalizados se leen al iniciar y CodeNomad nunca los reescribe. Tú te encargas de renovarlos y del reinicio necesario para cargar los archivos renovados. `--tlsSANs` configura certificados generados; no puede añadir nombres a un certificado proporcionado. Protege las claves privadas y confía solo en certificados cuya identidad de anfitrión hayas verificado.
 

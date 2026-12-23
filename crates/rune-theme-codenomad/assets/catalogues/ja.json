@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "ポート",
   "remoteAccess.port.save": "保存",
   "remoteAccess.refresh": "更新",
-  "remoteAccess.restart.errorManual": "変更を適用するにはアプリを再起動してください。",
+  "remoteAccess.restart.errorManual": "変更を適用するには「完全に終了」を選び、アプリを開き直してください。",
   "remoteAccess.sections.addresses.label": "到達可能なアドレス",
   "remoteAccess.sections.listeningMode.label": "リッスンモード",
   "remoteAccess.sections.serverPassword.label": "サーバーパスワード（この端末のみ）",

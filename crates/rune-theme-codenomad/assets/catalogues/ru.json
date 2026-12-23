@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "Порт",
   "remoteAccess.port.save": "Сохранить",
   "remoteAccess.refresh": "Обновить",
-  "remoteAccess.restart.errorManual": "Перезапустите приложение, чтобы применить изменение.",
+  "remoteAccess.restart.errorManual": "Чтобы применить изменение, выберите «Полностью выйти» и снова откройте приложение.",
   "remoteAccess.sections.addresses.label": "Доступные адреса",
   "remoteAccess.sections.listeningMode.label": "Режим прослушивания",
   "remoteAccess.sections.serverPassword.label": "Пароль сервера (только на этом компьютере)",
