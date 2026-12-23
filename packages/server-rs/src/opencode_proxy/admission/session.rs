@@ -1,12 +1,14 @@
 //! Admission of the session's own directory: identity, proofs and placement.
 use std::path::PathBuf;
 
-use axum::http::StatusCode as Status;
+use axum::{Json, http::StatusCode as Status};
+use serde_json::{Value, json};
 
 use super::super::guards::{directory_identity, foreign, same_directory};
 use super::location::Requested;
 use super::{Admission, ListSlot, input_proof_error};
-use crate::opencode::{pre_dispatch_unavailable, upstream_error};
+use crate::opencode::{SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, upstream_error};
+use crate::worktrees::VerifiedPlacement;
 use crate::worktrees::ownership::DirectoryProof;
 use crate::{Error, error, not_found};
 
@@ -152,5 +154,68 @@ pub(super) async fn input_checkout(
         }
     } else {
         None
+    })
+}
+
+// TS checks the session's own location first and names a proven
+// departure, so the UI can drop a conversation moved out of the project.
+// A verified directory-only subfolder location already proves ownership.
+// Exact placement is still required for session GET and for a possible departure.
+pub(super) async fn session_placement(
+    cx: Admission<'_>,
+    actual: &Option<Value>,
+    allow_subfolder: bool,
+    input_checkout: &Option<DirectoryProof>,
+) -> Result<Option<VerifiedPlacement>, Error> {
+    let Admission { app, workspace, endpoint, principal, head, list_deadline, message_list, .. } = cx;
+    Ok(match actual {
+        Some(record)
+            if allow_subfolder && input_checkout.is_some() && record["location"].get("workspaceID").is_none() =>
+        {
+            None
+        }
+        Some(record) => {
+            let read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
+            let placement = if message_list {
+                tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                    _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                    _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+                    res = tokio::time::timeout_at(
+                        list_deadline,
+                        Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)),
+                    ) => res.map_err(|_| upstream_error())?,
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                    _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                    _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+                    res = Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)) => res,
+                }
+            };
+            match placement {
+                Ok(verified) => {
+                    if read && let Some(directory) = record["location"]["directory"].as_str() {
+                        crate::worktrees::ownership::refresh_after_read(app, workspace, endpoint, directory);
+                    }
+                    Some(verified)
+                }
+                Err(elsewhere) => {
+                    if input_checkout.is_some() && record["location"].get("workspaceID").is_none() {
+                        None
+                    } else {
+                        let mut body = json!({"error":"Session does not belong to workspace"});
+                        if elsewhere {
+                            body["reason"] = json!(SESSION_LOCATED_ELSEWHERE);
+                        }
+                        return Err((Status::FORBIDDEN, Json(body)));
+                    }
+                }
+            }
+        }
+        None => None,
     })
 }
