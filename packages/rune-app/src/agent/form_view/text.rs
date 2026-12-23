@@ -8,6 +8,8 @@ use rune::El;
 use rune_theme_codenomad::{catalogue, form_controls};
 use std::rc::Rc;
 
+use super::host::FormHost;
+
 fn format_bound(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 {
         format!("{n:.0}")
@@ -82,6 +84,7 @@ pub(super) fn bounded_note(text: &str, max_chars: usize) -> String {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_option_description(
+    host: FormHost,
     scope: &Rc<()>,
     identity: &(String, String),
     field_key: &str,
@@ -133,11 +136,9 @@ pub(super) fn bounded_option_description(
             &reveal_accessible,
             locked,
             crate::screen::action_tx(scope, move |s: &mut State, _tx| {
-                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
-                    a.note_question_interaction(&rid.0);
-                    if let Some(d) = a.drafts.get_mut(&rid) {
-                        d.reveal_option_description(&rval);
-                    }
+                if let Some(d) = host.editable_draft_mut(s, &rid) {
+                    d.reveal_option_description(&rval);
+                    host.note_interaction(s, &rid.0);
                 }
             }),
         )

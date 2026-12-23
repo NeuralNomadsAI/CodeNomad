@@ -1,6 +1,6 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
-    View, active_backend, back_to_inbox, latest_unanswered_agent_message, open_thread,
+    View, active_backend, back_to_inbox, forms, latest_unanswered_agent_message, open_thread,
     request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, unread_count,
     window,
 };
@@ -357,7 +357,7 @@ fn build_thread_parts<'a>(
             thread
                 .messages
                 .iter()
-                .map(|msg| build_message_card(msg, agent_author, active_ask_id, sending, scope))
+                .map(|msg| build_message_card(s, msg, agent_author, active_ask_id, sending, scope))
                 .collect()
         }
     } else if s.shell.direct.thread_error.as_deref() == Some(thread_id) {
@@ -494,6 +494,7 @@ fn render_thread_overlay(
 }
 
 fn build_message_card(
+    s: &State,
     msg: &DirectMessage,
     agent_author: &str,
     active_ask_id: Option<&str>,
@@ -506,8 +507,11 @@ fn build_message_card(
     } else {
         agent_author
     };
+    let card = msg.form.as_ref();
     let kind_badge = if from_user {
         None
+    } else if let Some(settled) = card.and_then(forms::settled_badge) {
+        Some(settled)
     } else {
         match msg.kind {
             MessageKind::Question => Some(t("direct.badge.question")),
@@ -576,13 +580,15 @@ fn build_message_card(
         Vec::new()
     };
 
+    let answered = card.and_then(forms::answered_text);
     theme::message_card(theme::MessageCard {
         id: &msg.id,
         from_user,
         author,
         kind_badge,
         source_badge,
-        body: &msg.text,
+        body: answered.as_deref().unwrap_or(&msg.text),
+        form: card.and_then(|card| forms::view(s, &msg.thread_id, card, scope)),
         time: &time,
         delivery,
         retry_label,

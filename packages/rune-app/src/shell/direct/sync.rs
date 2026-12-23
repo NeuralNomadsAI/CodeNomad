@@ -208,6 +208,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    changed |= super::forms::poll(s, current.as_ref());
+
     // 5. Drain completed mark_read mutation (fenced so an older response never clobbers newer messages).
     if let Some(flight) = s.shell.direct.read_in_flight.take() {
         match flight.rx.try_recv() {
@@ -470,7 +472,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn latest_unanswered_agent_message(thread: &DirectThread) -> Option<&DirectMessage> {
     let idx = thread.messages.iter().rposition(|m| {
-        m.sender == Sender::Agent && matches!(m.kind, MessageKind::Question | MessageKind::Decision)
+        m.sender == Sender::Agent
+            && m.form.is_none()
+            && matches!(m.kind, MessageKind::Question | MessageKind::Decision)
     })?;
     let answered = thread.messages[idx + 1..].iter().any(|m| {
         m.sender == Sender::User

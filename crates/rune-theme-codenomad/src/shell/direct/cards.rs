@@ -186,6 +186,8 @@ pub struct MessageCard<'a, S> {
     pub kind_badge: Option<&'a str>,
     pub source_badge: Option<String>,
     pub body: &'a str,
+    /// Shown in place of `body`.
+    pub form: Option<El>,
     pub time: &'a str,
     pub delivery: Option<(DeliveryTone, &'a str)>,
     pub retry_label: Option<&'a str>,
@@ -281,12 +283,12 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         .fill(bg)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(meta)
-        .child(
+        .child(card.form.unwrap_or_else(|| {
             text(card.body)
                 .font(t.text(TextRole::Body))
                 .color(t.color("text-primary"))
-                .wrap_anywhere(),
-        );
+                .wrap_anywhere()
+        }));
 
     if !card.choices.is_empty() {
         let mut choices_row = row().full_width().gap(xs).wrap().pt(xxs);
@@ -317,6 +319,16 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
     }
 
     inner
+}
+
+/// Fields, error and buttons of a question answered inside its card.
+pub fn question_form(fields: El, error: Option<El>, actions: El) -> El {
+    let gap = tokens(layout::dark()).space(Space::Sm).px();
+    let mut form = col().full_width().gap(gap).child(fields);
+    if let Some(error) = error {
+        form = form.child(error);
+    }
+    form.child(actions)
 }
 
 pub fn reply_footer<S: 'static>(

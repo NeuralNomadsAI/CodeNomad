@@ -48,6 +48,9 @@ pub(super) struct FakeOpenCodeState {
     pub(super) fail_next_prompt_before_record: AtomicBool,
     pub(super) unmarked_missing_404: AtomicBool,
     pub(super) prompt_delay_ms: AtomicUsize,
+    /// Native forms by ID, as `GET /api/session/{id}/form/{form}` returns them.
+    pub(super) forms: Mutex<std::collections::BTreeMap<String, Value>>,
+    pub(super) form_calls: Mutex<Vec<(Method, String, Value)>>,
 }
 
 pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio::task::JoinHandle<()>) {
@@ -61,7 +64,33 @@ pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::Pat
     let fake_get = fake.clone();
     let fake_env = fake.clone();
     let fake_post = fake.clone();
+    let (fake_form, fake_reply, fake_cancel) = (fake.clone(), fake.clone(), fake.clone());
     let oc_routes = Router::new()
+        .route(
+            "/api/session/{id}/form/{form}",
+            get(move |Path((_, form)): Path<(String, String)>| {
+                let row = fake_form.forms.lock().unwrap().get(&form).cloned();
+                async move {
+                    match row {
+                        Some(row) => (Status::OK, Json(json!({ "data": row }))),
+                        None => (Status::NOT_FOUND, Json(json!({ "_tag": "FormNotFoundError", "id": form }))),
+                    }
+                }
+            })
+            .delete(move |Path((_, form)): Path<(String, String)>| {
+                fake_cancel.form_calls.lock().unwrap().push((Method::DELETE, form.clone(), Value::Null));
+                fake_cancel.forms.lock().unwrap().get_mut(&form).unwrap()["state"] = json!({ "status": "cancelled" });
+                async { Status::NO_CONTENT }
+            }),
+        )
+        .route(
+            "/api/session/{id}/form/{form}/reply",
+            post(move |Path((_, form)): Path<(String, String)>, Json(body): Json<Value>| {
+                fake_reply.form_calls.lock().unwrap().push((Method::POST, form.clone(), body));
+                fake_reply.forms.lock().unwrap().get_mut(&form).unwrap()["state"] = json!({ "status": "answered" });
+                async { Status::NO_CONTENT }
+            }),
+        )
         .route(
             "/api/session/{id}",
             get(move |Path(id): Path<String>| {
@@ -502,6 +531,7 @@ async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation()
                     choices: Vec::new(),
                     source_ref: None,
                     client_message_id: None,
+                    form: None,
                 },
                 1_000 + i as u64,
             )
@@ -525,6 +555,7 @@ async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation()
                 choices: Vec::new(),
                 source_ref: None,
                 client_message_id: None,
+                form: None,
             },
             500, // Even with an older timestamp, the brand-new thread must NEVER self-evict.
         )
@@ -553,6 +584,7 @@ async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation()
                     choices: Vec::new(),
                     source_ref: None,
                     client_message_id: None,
+                    form: None,
                 },
                 2_000 + i as u64,
             )
@@ -584,6 +616,7 @@ async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation()
                         choices: Vec::new(),
                         source_ref: None,
                         client_message_id: None,
+                        form: None,
                     },
                     10_000 + (t * 10 + m) as u64,
                 )

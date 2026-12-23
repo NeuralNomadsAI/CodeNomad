@@ -1,12 +1,14 @@
 //! Editable Form drafts and native conditional answer construction.
 mod draft;
+mod edit;
 mod seed;
 mod validate;
 
 pub use draft::{Draft, Drafts, ValidationError};
+pub(crate) use edit::{reconcile_custom_focus, toggle_multiselect_option};
 #[cfg(test)]
 pub use seed::seed;
-pub(super) use seed::seed_with_coverage;
+pub(crate) use seed::seed_with_coverage;
 pub use validate::{
     FormEvaluation, active_fields, answer, answer_with_deferred, evaluate_form,
     free_string_has_explicit_empty, visible_validation_error_for,

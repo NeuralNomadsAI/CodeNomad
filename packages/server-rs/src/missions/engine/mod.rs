@@ -318,6 +318,7 @@ impl Engine {
             endpoint,
             &self.principal,
             &turn.session,
+            axum::http::Method::POST,
             "synthetic",
             &payload,
             || Ok(()),

@@ -18,7 +18,7 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 
 Open **Direct** and select **All**. The inbox lists threads on the active
 backend. A session gets its first thread when the agent publishes a Direct
-message. The [publish route](../packages/server-rs/src/direct/routes.rs)
+message or asks a [native question](#answering-a-native-question). The [publish route](../packages/server-rs/src/direct/routes.rs)
 saves each new message, emits `direct.threadUpdated`, then notifies Web Push and the
 [optional Telegram bridge](TELEGRAM_BRIDGE.md).
 
@@ -36,8 +36,8 @@ filters on `needsReply` alone.
 
 | Field | What changes it |
 |---|---|
-| `unreadCount` | Counts agent messages after `lastReadMessageId`. A read receipt advances this position. Saving a new user reply moves it to that reply, even while delivery is pending. |
-| `needsReply` | The latest [question or decision](../packages/server-rs/src/direct/model.rs) in the retained messages keeps the thread in **Needs reply** until a subsequent user reply has status `delivered`. |
+| `unreadCount` | Counts agent messages after `lastReadMessageId`. A read receipt advances this position. Saving a new user reply moves it to that reply, even while delivery is pending. A settled question form never counts. |
+| `needsReply` | The latest [question or decision](../packages/server-rs/src/direct/model.rs) in the retained messages keeps the thread in **Needs reply** until a subsequent user reply has status `delivered`. A pending question form keeps it there until the form itself is settled. |
 
 An unread status update alone appears only under **All**. A question can
 still need a reply after the unread count drops to zero. In the
@@ -51,6 +51,7 @@ Authenticated local callers and paired remote clients (`auth_types::in_catalog`)
 - `GET /api/direct/threads`: returns thread summaries sorted by `needsReply`, unread state, and `updatedAt`.
 - `GET /api/direct/threads/{id}`: returns the thread and its bounded messages.
 - `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional `inReplyTo`, `choiceId`, `sourceRef`).
+- `POST /api/direct/threads/{id}/forms/{formId}/reply` (`{ "answer": { … } }`) and `DELETE /api/direct/threads/{id}/forms/{formId}`: answer or dismiss a [native question](#answering-a-native-question). HTTP 409 means it was already settled.
 - `POST /api/direct/threads/{id}/read`: advances `lastReadMessageId` monotonically and recomputes `unreadCount`.
 
 All `/api/direct/*` responses carry `Cache-Control: no-store`. Mutations publish `direct.threadUpdated` on `/api/events`. `crates/codenomad-client/src/direct.rs` provides the typed client contract shared across desktop, mobile, and `wasm32`.
@@ -102,6 +103,35 @@ permissions if needed, and again before recording the attempt and sending
 upstream prompt POST so concurrent blank-session cleanup, worktree deletion
 or session moves cannot race with delivery. In the fixture, moving the
 session outside the owned project after the environment PUT stops that POST.
+
+## Answering a native question
+
+OpenCode's question tool creates a native Form and waits for its answer.
+[`direct/forms.rs`](../packages/server-rs/src/direct/forms.rs) follows
+`form.created`, `form.replied`, `form.cancelled` and `session.deleted` on the
+server's own OpenCode connection, with or without an open window, and keeps
+one card per Form (`message.form`, deduplicated by `form:<id>`) in the
+session's thread. Only session Forms with `metadata.kind == "question"` in an
+owned location, up to 128 KiB, become cards. Permissions, provider Forms and
+project Forms stay in the [dock](NATIVE_INTERRUPTION_UX.md).
+
+OpenCode owns the state. The server reads the Form back before publishing,
+right after publishing, before answering and after a failed send, and rechecks
+every pending card when it reconnects. A Form created while the server was
+disconnected stays in the dock. An answer goes through the same guards as a
+[reply](#did-the-reply-reach-the-session) to
+`POST /api/session/{sessionId}/form/{formId}/reply`; it never becomes a prompt,
+and a Direct message never settles a Form.
+
+Web Push announces a card like any agent message. Telegram, Discord and Slack
+skip cards: a chat reply there is a prompt, which cannot answer the Form.
+
+In Rune, [`shell/direct/forms.rs`](../packages/rune-app/src/shell/direct/forms.rs)
+holds the drafts and renders the fields through the dock's
+[`form_view`](../packages/rune-app/src/agent/form_view.rs). `FormHost` selects
+which drafts a control edits and prefixes element keys, since the dock and
+Direct can show the same Form together. A settled card shows the chosen
+answers, or its question when the answer is unknown.
 
 ## Rune shell UI
 

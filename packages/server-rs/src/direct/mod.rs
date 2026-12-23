@@ -2,6 +2,9 @@
 //! bound to canonical OpenCode session identities with idempotent round-trip delivery.
 pub mod bridge_common;
 pub(crate) mod delivery;
+pub(crate) mod forms;
+#[cfg(test)]
+mod forms_tests;
 #[cfg(test)]
 mod guard_tests;
 pub mod model;

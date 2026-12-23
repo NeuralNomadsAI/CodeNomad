@@ -1,4 +1,7 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+pub(crate) mod forms;
+#[cfg(test)]
+mod forms_tests;
 #[cfg(test)]
 mod push_tests;
 mod sync;
@@ -91,6 +94,7 @@ pub(crate) struct Host {
     pub(super) details: HashMap<String, DirectThread>,
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
+    pub(crate) forms: forms::Forms,
     /// Tracks the last message ID actually rendered in Thread view so `mark_read` never marks
     /// messages that were not yet shown to the user.
     pub(super) rendered_last_message: RefCell<Option<(String, String)>>,
@@ -135,6 +139,7 @@ impl Default for Host {
             details: HashMap::new(),
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
+            forms: forms::Forms::default(),
             rendered_last_message: RefCell::new(None),
             read_wake_sent: RefCell::new(None),
             last_read_sent: HashMap::new(),
@@ -178,10 +183,11 @@ pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
 pub(crate) fn is_composing(s: &State) -> bool {
     blocks_shell_shortcuts(s)
         && matches!(s.shell.direct.view, View::Thread(_))
-        && s.shell
-            .direct
-            .active_draft()
-            .is_some_and(TextEdit::is_composing)
+        && (s.shell.direct.forms.is_composing()
+            || s.shell
+                .direct
+                .active_draft()
+                .is_some_and(TextEdit::is_composing))
 }
 
 pub(crate) fn unread_count(s: &State) -> usize {
@@ -300,6 +306,7 @@ impl Host {
         self.details.clear();
         self.thread_revisions.clear();
         self.drafts.clear();
+        self.forms = forms::Forms::default();
         self.last_read_sent.clear();
         self.rendered_last_message.borrow_mut().take();
         self.read_wake_sent.borrow_mut().take();
@@ -329,7 +336,10 @@ impl Host {
         *rev = rev.wrapping_add(1);
     }
 
-    fn apply_thread(&mut self, thread: DirectThread) {
+    fn apply_thread(&mut self, mut thread: DirectThread) {
+        if let Some(known) = self.details.get(&thread.id) {
+            forms::keep_settled(&mut thread, known);
+        }
         let summary = summary_from_thread(&thread);
         if let Some(slot) = self.threads.iter_mut().find(|t| t.id == summary.id) {
             *slot = summary;
@@ -338,6 +348,7 @@ impl Host {
         }
         sort_summaries(&mut self.threads);
         let tid = thread.id.clone();
+        self.forms.sync(&thread);
         self.details.insert(tid.clone(), thread);
         self.bump_thread_revision(&tid);
         self.list_loaded = true;

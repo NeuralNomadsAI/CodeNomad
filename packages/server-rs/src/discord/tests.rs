@@ -783,6 +783,7 @@ async fn post_test_respects_thread_binding_isolation_and_never_falls_back() {
                 choices: vec![],
                 source_ref: None,
                 client_message_id: None,
+                form: None,
             },
             model::now_ms(),
         )
@@ -807,6 +808,7 @@ async fn post_test_respects_thread_binding_isolation_and_never_falls_back() {
                 choices: vec![],
                 source_ref: None,
                 client_message_id: None,
+                form: None,
             },
             model::now_ms(),
         )

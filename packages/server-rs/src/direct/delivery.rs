@@ -285,7 +285,7 @@ pub async fn deliver_reply(
         "text": format_session_prompt(thread, reply, choice_label),
         "delivery": "steer",
     });
-    send_guarded(app, &endpoint, principal, &thread.target.session_id, "prompt", &payload, || {
+    send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
         app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
             eprintln!("direct delivery attempt persistence failed: {err:?}");
             "failed to persist delivery attempt".to_owned()
@@ -295,13 +295,15 @@ pub async fn deliver_reply(
     Ok(DeliveryOutcome { reconciled: false })
 }
 
-/// Sends `payload` to `POST /api/session/{id}/{route}` under the pre-send gates: ownership, cleanup and worktree
+/// Sends `payload` (nothing when null) to `/api/session/{id}/{route}` under the pre-send gates: ownership, cleanup and worktree
 /// fences, session environment, permission refresh. `before_send` runs once they all passed, right before the request.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_guarded(
     app: &App,
     endpoint: &Arc<opencode_wire::Endpoint>,
     principal: &Principal,
     session_id: &str,
+    method: Method,
     route: &str,
     payload: &Value,
     before_send: impl FnOnce() -> Result<(), String>,
@@ -383,16 +385,15 @@ pub(crate) async fn send_guarded(
 
     let encoded_dir =
         percent_encoding::utf8_percent_encode(&canonical_dir, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let response = app
+    let mut request = app
         .native
-        .request_at(endpoint, Method::POST, &format!("/api/session/{session_id}/{route}"))
+        .request_at(endpoint, method, &format!("/api/session/{session_id}/{route}"))
         .header("x-opencode-directory", encoded_dir)
-        .header(header::CONTENT_TYPE, "application/json")
-        .json(payload)
-        .timeout(PROMPT_TIMEOUT)
-        .send()
-        .await
-        .map_err(|_| "failed to deliver message to target session".to_owned())?;
+        .timeout(PROMPT_TIMEOUT);
+    if !payload.is_null() {
+        request = request.header(header::CONTENT_TYPE, "application/json").json(payload);
+    }
+    let response = request.send().await.map_err(|_| "failed to deliver message to target session".to_owned())?;
 
     if !response.status().is_success() {
         return Err(format!("target session rejected message with HTTP {}", response.status().as_u16()));

@@ -322,6 +322,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::bundled_plugins::lifecycle::connected();
+                    tokio::spawn(crate::direct::forms::reconcile(app.clone(), endpoint.clone()));
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
                 if kind == crate::native_browser::CONTROL_EVENT {
@@ -329,6 +330,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     continue;
                 }
                 permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
+                crate::direct::forms::observe(&app, &endpoint, &event);
                 if kind == "server.connected" {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);

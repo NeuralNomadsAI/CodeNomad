@@ -7,6 +7,7 @@ use rune_theme_codenomad::form_controls;
 pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
     let url = agent_forms::external_url(ctx.field)?;
     let d = ctx.draft;
+    let host = ctx.host;
     let req_note = Some(t("toolCall.question.status.required"));
     let link_label = t("formRequest.openExternal");
     let link_accessible = format!("{} · {link_label}", ctx.field_name);
@@ -22,6 +23,7 @@ pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
     let link_scope = ctx.scope.clone();
     let link_url = url.clone();
     let copy_url = url.clone();
+    let copy_form = ctx.identity.0.clone();
     let can_open = agent_forms::external_url_launchable(&url);
     let copy_label = t("remoteControl.pairing.copy");
     let copy_accessible = format!("{}: {copy_label}", ctx.field_name);
@@ -34,17 +36,11 @@ pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
             &link_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                let Some(seq) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&link_id))
-                    .map(|d| {
-                        d.external_link_seq = d.external_link_seq.wrapping_add(1);
-                        d.external_link_failed = false;
-                        d.external_link_seq
-                    })
-                else {
+                let Some(seq) = host.editable_draft_mut(s, &link_id).map(|d| {
+                    d.external_link_seq = d.external_link_seq.wrapping_add(1);
+                    d.external_link_failed = false;
+                    d.external_link_seq
+                }) else {
                     return;
                 };
                 let cb_id = link_id.clone();
@@ -52,14 +48,14 @@ pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
                 if tx
                     .open_url_then(&link_url, move |s: &mut State, result, _| {
                         if s.current_scope(&cb_scope)
-                            && let Some(d) = s.agent.as_mut().and_then(|a| a.drafts.get_mut(&cb_id))
+                            && let Some(d) = host.draft_mut(s, &cb_id)
                             && d.external_link_seq == seq
                         {
                             d.external_link_failed = result.is_err();
                         }
                     })
                     .is_err()
-                    && let Some(d) = s.agent.as_mut().and_then(|a| a.drafts.get_mut(&link_id))
+                    && let Some(d) = host.draft_mut(s, &link_id)
                     && d.external_link_seq == seq
                 {
                     d.external_link_failed = true;
@@ -80,7 +76,7 @@ pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
             &copy_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                if s.agent.as_ref().is_some_and(|a| !a.forms_mutating()) {
+                if host.editable(s, &copy_form) {
                     tx.copy(copy_url.as_str());
                 }
             }),
@@ -95,12 +91,7 @@ pub(super) fn render_external(ctx: &FieldContext<'_>) -> Option<El> {
         ctx.locked,
         ctx.is_invalid,
         crate::screen::action(ctx.scope, move |s: &mut State| {
-            if let Some(d) = s
-                .agent
-                .as_mut()
-                .filter(|a| !a.forms_mutating())
-                .and_then(|a| a.drafts.get_mut(&ack_id))
-            {
+            if let Some(d) = host.editable_draft_mut(s, &ack_id) {
                 d.toggle_external_acknowledged();
             }
         }),
