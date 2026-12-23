@@ -1,0 +1,66 @@
+# Config diff: pre-edit backup -> fixed .opencode/opencode.jsonc
+# 2026-12-23T02:16:10Z
+
+## unified diff (diff -u)
+--- .opencode/opencode.jsonc.bak-TASK-2026-12-23-002.1797991689	2026-12-23 10:08:09
++++ .opencode/opencode.jsonc	2026-12-23 10:08:40
+@@ -427,7 +427,6 @@
+       "prompt": "{file:../../.nomadworks/agents/workflow_runner.md}"
+     },
+     "infra_sme": {
+-      "model": "opencode-go/mimo-v2.5",
+       "description": "Infrastructure SME \u2014 platform topology, CI/CD design, schema migration strategy, release architecture, automation patterns, incident triage, multi-regional scalability, multi-software lifecycle, performance optimization, and FinOps cost efficiency advisory",
+       "mode": "subagent",
+       "prompt": "{file:../../.nomadworks/agents/infra_sme.md}",
+@@ -437,7 +436,6 @@
+       ]
+     },
+     "dev_ops": {
+-      "model": "opencode-go/mimo-v2.5",
+       "description": "DevOps \u2014 CI/CD, Vercel deploys, schema push and seeds, release versioning, code revision & quality gates, testing pipeline (vitest/hardhat/playwright), packaging (next build/solidity/CodeNomad/Docker), hosting & deploying (Vercel multi-region/CodeNomad tunnel/contract deploy), publishing, schema ops, multi-software automation, performance optimization, and FinOps cost efficiency",
+       "mode": "subagent",
+       "prompt": "{file:../../.nomadworks/agents/dev_ops.md}",
+
+## git tracked diff
+diff --git a/.gitignore b/.gitignore
+index 99621bc2c..70367c139 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -9,6 +9,9 @@ release/
+ out/
+ .dir-locals.el
+ .opencode/bashOutputs/
++# Timestamped config backups (TASK-2026-12-23-002: opencode.jsonc model-pin fix).
++# Kept locally as a rollback snapshot; never committed.
++.opencode/opencode.jsonc.bak-*
+ 
+ # Package manager: npm only (CI uses npm ci + package-lock.json)
+ bun.lock
+diff --git a/.opencode/opencode.jsonc b/.opencode/opencode.jsonc
+index 4211c8e8c..837352a85 100644
+--- a/.opencode/opencode.jsonc
++++ b/.opencode/opencode.jsonc
+@@ -427,7 +427,6 @@
+       "prompt": "{file:../../.nomadworks/agents/workflow_runner.md}"
+     },
+     "infra_sme": {
+-      "model": "opencode-go/mimo-v2.5",
+       "description": "Infrastructure SME \u2014 platform topology, CI/CD design, schema migration strategy, release architecture, automation patterns, incident triage, multi-regional scalability, multi-software lifecycle, performance optimization, and FinOps cost efficiency advisory",
+       "mode": "subagent",
+       "prompt": "{file:../../.nomadworks/agents/infra_sme.md}",
+@@ -437,7 +436,6 @@
+       ]
+     },
+     "dev_ops": {
+-      "model": "opencode-go/mimo-v2.5",
+       "description": "DevOps \u2014 CI/CD, Vercel deploys, schema push and seeds, release versioning, code revision & quality gates, testing pipeline (vitest/hardhat/playwright), packaging (next build/solidity/CodeNomad/Docker), hosting & deploying (Vercel multi-region/CodeNomad tunnel/contract deploy), publishing, schema ops, multi-software automation, performance optimization, and FinOps cost efficiency",
+       "mode": "subagent",
+       "prompt": "{file:../../.nomadworks/agents/dev_ops.md}",
+
+## strict-JSON parse checks (python3 json.load)
+  FIXED config:  OK valid strict JSON
+  BACKUP config: OK valid strict JSON
+
+## dead-pin count (grep '"opencode-go/mimo-v2.5"')
+  FIXED:  0
+  BACKUP: 2

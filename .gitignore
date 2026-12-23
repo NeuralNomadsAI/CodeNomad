@@ -9,6 +9,9 @@ release/
 out/
 .dir-locals.el
 .opencode/bashOutputs/
+# Timestamped config backups (TASK-2026-12-23-002: opencode.jsonc model-pin fix).
+# Kept locally as a rollback snapshot; never committed.
+.opencode/opencode.jsonc.bak-*
 
 # Package manager: npm only (CI uses npm ci + package-lock.json)
 bun.lock

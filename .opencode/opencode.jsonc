@@ -427,7 +427,6 @@
       "prompt": "{file:../../.nomadworks/agents/workflow_runner.md}"
     },
     "infra_sme": {
-      "model": "opencode-go/mimo-v2.5",
       "description": "Infrastructure SME \u2014 platform topology, CI/CD design, schema migration strategy, release architecture, automation patterns, incident triage, multi-regional scalability, multi-software lifecycle, performance optimization, and FinOps cost efficiency advisory",
       "mode": "subagent",
       "prompt": "{file:../../.nomadworks/agents/infra_sme.md}",
@@ -437,7 +436,6 @@
       ]
     },
     "dev_ops": {
-      "model": "opencode-go/mimo-v2.5",
       "description": "DevOps \u2014 CI/CD, Vercel deploys, schema push and seeds, release versioning, code revision & quality gates, testing pipeline (vitest/hardhat/playwright), packaging (next build/solidity/CodeNomad/Docker), hosting & deploying (Vercel multi-region/CodeNomad tunnel/contract deploy), publishing, schema ops, multi-software automation, performance optimization, and FinOps cost efficiency",
       "mode": "subagent",
       "prompt": "{file:../../.nomadworks/agents/dev_ops.md}",
