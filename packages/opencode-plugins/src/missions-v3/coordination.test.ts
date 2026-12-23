@@ -207,6 +207,7 @@ for (const restart of [false, true]) {
     const b = await spawn({ skipStartupReconcile: false, beforeGoalRead: async id => { if (id === sid) reads++ } })
     await waitUntil(() => reads >= 2)
     await idle(b, sid)
+    if (restart) await waitUntil(() => b.commands.some(i => i.text === "resume"))
     assert.equal(b.commands.filter(i => i.text === "resume").length, restart ? 1 : 0)
     assert.equal(b.goals.get(sid)?.status, restart ? "active" : "paused")
     assert.equal((await read(b, p.id)).runs[0].id, p.runs[0].id)
