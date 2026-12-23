@@ -331,9 +331,9 @@ fn storage_directory(feature: &str, paths: &Paths, storage: Option<&Storage>, ro
 
 /// Retire only managed shims after the unified entry is available. A failed
 /// publication must leave the previous providers discoverable.
-fn retire_legacy_shims(paths: &Paths) -> io::Result<()> {
+pub fn retire_shims(paths: &Paths, features: &[&str]) -> io::Result<()> {
     let plugins_dir = paths.config.join("plugins");
-    for legacy in RETIRED_FEATURES {
+    for &legacy in features {
         let path = plugins_dir.join(format!("codenomad-{legacy}.ts"));
         crate::bench::checked_fixture_path(&path)?;
         let Some(bytes) = artifact::read_regular_nofollow(&path, 256 * 1024) else {
@@ -480,7 +480,7 @@ pub fn install_checked(
             if !still_current() {
                 return Err(fail("OpenCode connection replaced before retiring legacy plugin entries".into()));
             }
-            retire_legacy_shims(paths)?;
+            retire_shims(paths, &RETIRED_FEATURES)?;
         }
         Ok(())
     })();

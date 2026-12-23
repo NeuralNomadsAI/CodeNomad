@@ -1,6 +1,6 @@
 # Missions engine
 
-`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs every Mission of the application. The server runs the engine only for Missions recorded in `missions.sqlite`, in its data directory; nothing in the application creates that file.
+`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
 
 The crate knows neither HTTP nor OpenCode. The server reads sessions and sends messages; the crate records what must survive a crash and decides what is owed next.
 
@@ -95,6 +95,20 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 `direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
 When the coordinator conversation was deleted, the pass fails and the next launch gets a new conversation.
+
+## Taking over from the plugin
+
+A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
+
+1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for a data folder (`missions.lock`). The plugin's copies stay in OpenCode's database, paused.
+2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
+3. `Store::take_over` reads those copies in one transaction, in a file that takes its name once complete. The listed Missions go on, as does one an agent launched meanwhile, and a coordinator learns in its opening that its tools changed. Those the user had paused stay paused, and so do those of a project where the plugin is switched off.
+
+A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the setting no longer matters and the plugin is not installed again.
+
+To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start without the setting. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server.
 
 ## For the application
 

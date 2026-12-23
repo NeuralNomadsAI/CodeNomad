@@ -177,6 +177,17 @@ async fn resolve_or_cached_candidate(
     Ok((canonical_path, file_id))
 }
 
+/// The database of this OpenCode, when it runs on this machine.
+pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpoint) -> Result<PathBuf, &'static str> {
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: app.native.generation(),
+    };
+    Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
+}
+
 async fn fetch_message_head(
     app: &crate::App,
     endpoint: &crate::opencode::Endpoint,

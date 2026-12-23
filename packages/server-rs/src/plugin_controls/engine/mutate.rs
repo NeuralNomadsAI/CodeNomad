@@ -143,6 +143,16 @@ pub(in crate::plugin_controls) async fn mutate(
         return Err(fail(Status::FORBIDDEN, "Plugin ID is not present in the authorized inventory"));
     };
     let control = before.controls.iter().find(|c| c.id == plugin_id);
+    if exact && control.is_none() && crate::missions::engine::present(app) {
+        // The panel shows the Missions of this server: there is no plugin to switch.
+        return Ok(ActivationMutationResponse {
+            snapshot: before,
+            rule: plugin_id.to_owned(),
+            target: target.public(),
+            changed: false,
+            reload_pending: false,
+        });
+    }
     let authorized = control.is_some_and(|c| req.managed_by.as_deref().is_none_or(|m| c.managed_by == Some(m)));
     if !authorized {
         return Err(fail(Status::FORBIDDEN, "Plugin ID is not present in the authorized inventory"));

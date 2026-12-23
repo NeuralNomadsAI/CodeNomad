@@ -87,6 +87,8 @@ pub fn opening(mission: &Mission, pass: &Pass) -> String {
                 .as_ref()
                 .map(|note| format!("Its calendar launched it: {note}")),
         );
+    } else if let Some(note) = &pass.note {
+        lines.push(note.clone());
     } else if pass.number > 1 {
         lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
     }

@@ -9,6 +9,7 @@ mod doc;
 pub(crate) mod engine;
 mod json_utf16;
 mod order;
+pub(crate) use order::matches_selector;
 pub(crate) mod snapshot;
 pub(crate) mod sources;
 pub(crate) mod spec;

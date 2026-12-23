@@ -126,6 +126,10 @@ pub(crate) fn with_serve_for_test<R>(build: impl FnOnce() -> R) -> R {
 pub fn provision_plugins() -> Option<String> {
     if serve() { Some("1".into()) } else { env::var("CNRS_PROVISION_PLUGINS").ok() }
 }
+/// `CODENOMAD_MISSIONS_ENGINE=server`: this server takes over the Missions of the plugin.
+pub fn server_missions() -> bool {
+    env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
+}
 pub fn native_parent() -> bool {
     env::var("CODENOMAD_NATIVE_PARENT").as_deref() == Ok("1")
 }

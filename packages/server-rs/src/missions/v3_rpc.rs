@@ -164,7 +164,7 @@ impl OpenedWorkspace {
     }
 }
 
-async fn native_json(
+pub(super) async fn native_json(
     app: &App,
     endpoint: &opencode::Endpoint,
     method: Method,

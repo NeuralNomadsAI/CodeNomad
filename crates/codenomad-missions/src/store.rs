@@ -3,6 +3,7 @@ mod calendar;
 mod children;
 mod manage;
 mod plan;
+mod takeover;
 
 use crate::model::*;
 use crate::playbook::opening;

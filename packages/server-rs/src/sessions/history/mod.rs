@@ -2,6 +2,7 @@
 //! native read-only SQLite outline reader (`outline`) with plugin fallback, and through the
 //! session-pruning plugin for `outlinePreview` and `window`, schema-checked both ways.
 mod native;
+pub(crate) use native::{database, storage::open_readonly};
 mod payload;
 mod placement;
 #[cfg(test)]
