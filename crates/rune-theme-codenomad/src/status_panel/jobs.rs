@@ -335,7 +335,8 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
             .border(1.0, subtle_border_color(dark))
             .border_layout()
             .focusable(true)
-            .role(if stop.is_some() { "group" } else { "listitem" })
+            // Pressing it shows the details; beside Stop, its list item is the row that holds both.
+            .role(if stop.is_some() { "button" } else { "listitem" })
             .label(a11y_label)
             .description(a11y_description)
             .child(top_row)
@@ -476,15 +477,6 @@ mod tests {
 
         let tree = rt.accessibility_json();
         let list_node = find_key(&tree, "status-jobs-list").expect("jobs list node");
-        let mut buttons = Vec::new();
-        collect_roles(list_node, "button", &mut buttons);
-        assert_eq!(
-            buttons.len(),
-            1,
-            "only the row given an action: {buttons:?}"
-        );
-        assert_eq!(buttons[0]["name"], "Stop");
-
         let mut bars = Vec::new();
         collect_roles(list_node, "progress-indicator", &mut bars);
         assert_eq!(
@@ -498,15 +490,15 @@ mod tests {
         let mut items = Vec::new();
         collect_roles(list_node, "list-item", &mut items);
         assert_eq!(items.len(), 2);
-        // The Stop action belongs to its job's list item.
-        let mut own = Vec::new();
-        collect_roles(items[1], "button", &mut own);
-        assert_eq!(own.len(), 1, "{:?}", items[1]);
-        let mut cards = Vec::new();
-        collect_roles(items[1], "group", &mut cards);
-        let bare_name = cards
-            .first()
-            .and_then(|card| card["name"].as_str())
+        // Only the row given an action holds buttons: its card, for the details, then Stop.
+        let mut buttons = Vec::new();
+        collect_roles(items[0], "button", &mut buttons);
+        assert!(buttons.is_empty(), "{buttons:?}");
+        collect_roles(items[1], "button", &mut buttons);
+        assert_eq!(buttons.len(), 2, "{buttons:?}");
+        assert_eq!(buttons[1]["name"], "Stop");
+        let bare_name = buttons[0]["name"]
+            .as_str()
             .expect("the stoppable job keeps its name");
         assert!(
             !bare_name.contains("0%"),
