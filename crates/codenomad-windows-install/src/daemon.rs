@@ -75,15 +75,6 @@ pub(crate) fn request_graceful_shutdown(running_pids: &[u32]) {
     }
 }
 
-/// Stops the login launchers supervising the server installed under `root` before a stubborn
-/// `codenomad-rs.exe` is force-terminated, so they cannot respawn it during a folder swap. When the
-/// Scheduled Tasks cannot be read, no launcher is stopped: whose they are is unknown.
-pub(crate) fn stop_server_login_launcher(root: &Path) {
-    for task in owned_server_tasks(root) {
-        close_launcher(&SERVER_LOGIN_SPEC, &task);
-    }
-}
-
 /// Removes the Windows login-start Scheduled Tasks and helper launchers during uninstall: the server
 /// ones that start the install at `root`, and the OpenCode one. Never touches foreign tasks or
 /// OpenCode itself.
@@ -170,12 +161,7 @@ fn decode_hex(hex: &str) -> Option<String> {
 fn owned_server_task(name: &str, description: &str, arguments: &str, root: &Path) -> bool {
     let named = name
         .strip_prefix(SERVER_LOGIN_SPEC.task_name)
-        .is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix('-').is_some_and(|hex| {
-                    hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                })
-        });
+        .is_some_and(is_folder_suffix);
     let prefix = format!(
         "{}\\",
         crate::root::real_plain(root)
@@ -188,6 +174,31 @@ fn owned_server_task(name: &str, description: &str, arguments: &str, root: &Path
             crate::root::real_plain(&program)
                 .to_lowercase()
                 .starts_with(&prefix)
+        })
+}
+
+/// Whether `program`, as `process.rs` reads it, is one of this user's server login launchers.
+pub(crate) fn is_server_launcher(program: &str) -> bool {
+    launcher_path(&SERVER_LOGIN_SPEC).is_some_and(|default| {
+        named_as_launcher(program, &crate::root::real_plain(&default).to_lowercase())
+    })
+}
+
+/// Whether `program` is `default`, or another configuration folder's launcher beside it.
+fn named_as_launcher(program: &str, default: &str) -> bool {
+    default
+        .strip_suffix(".exe")
+        .and_then(|stem| program.strip_prefix(stem))
+        .and_then(|rest| rest.strip_suffix(".exe"))
+        .is_some_and(is_folder_suffix)
+}
+
+/// What follows the default entry's name: nothing for the default configuration folder, else `-`
+/// and the folder's 16 lowercase hexadecimal digits.
+fn is_folder_suffix(rest: &str) -> bool {
+    rest.is_empty()
+        || rest.strip_prefix('-').is_some_and(|hex| {
+            hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         })
 }
 
@@ -676,6 +687,24 @@ mod tests {
             assert!(!owned(unrelated, own), "{unrelated}");
         }
         assert!(!owned_server_task(task, "foreign", own, root));
+    }
+
+    #[test]
+    fn a_server_launcher_is_known_by_its_folder_and_name() {
+        let beside = |name: &str| format!(r"c:\users\é x\codenomadserverlogin\{name}");
+        let default = beside("server-login-launcher.exe");
+        assert!(named_as_launcher(&default, &default));
+        let folder = beside("server-login-launcher-0123456789abcdef.exe");
+        assert!(named_as_launcher(&folder, &default));
+        for other in [
+            beside("server-login-launcher-test.exe"),
+            beside("server-login-launcher-0123456789abcde.exe"),
+            beside(r"server-login-launcher\x.exe"),
+            beside("opencode-login-launcher.exe"),
+            r"d:\portable\server-login-launcher.exe".into(),
+        ] {
+            assert!(!named_as_launcher(&other, &default), "{other}");
+        }
     }
 
     #[test]
