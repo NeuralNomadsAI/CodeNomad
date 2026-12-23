@@ -19,44 +19,60 @@ use uuid::Uuid;
 
 const FAST_SWEEP_INTERVAL: Duration = Duration::from_millis(250);
 const DISK_SYNC_INTERVAL: Duration = Duration::from_secs(1);
-const IDLE_LOCAL_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 
-pub(super) fn sweep_interval(needs_fast: bool, has_remote_surface: bool) -> Duration {
+pub(super) fn sweep_interval(needs_fast: bool, has_remote_surface: bool) -> Option<Duration> {
     if needs_fast {
-        FAST_SWEEP_INTERVAL
+        Some(FAST_SWEEP_INTERVAL)
     } else if has_remote_surface {
-        DISK_SYNC_INTERVAL
+        Some(DISK_SYNC_INTERVAL)
     } else {
-        IDLE_LOCAL_SYNC_INTERVAL
+        None
     }
 }
 
 /// Expired pairings and sessions leave the registry within 250 ms; changes written by other
 /// processes sharing the same data folder are picked up within ~1 s when remote access or a
-/// persisted registry is active, and backed off to 5 s when local-only and idle.
+/// persisted registry is active. When local-only and idle, the task parks with zero timer ticks
+/// until notified.
 pub async fn sweep(app: Shared, stop: CancellationToken) {
+    sweep_with_hook(app, stop, || {}).await;
+}
+
+pub(super) async fn sweep_with_hook(app: Shared, stop: CancellationToken, mut on_tick: impl FnMut()) {
     let Some(devices) = app.devices.clone() else { return };
     let wake = devices.lock().unwrap().sweep_wake();
-    let mut last_sync = Instant::now();
+    let mut last_sync = tokio::time::Instant::now();
     loop {
         let notified = wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let (delay, sync_interval) = {
+        let (delay, remote) = {
             let d = devices.lock().unwrap();
             let fast = d.needs_fast_sweep();
             let remote = d.has_remote_surface();
-            (sweep_interval(fast, remote), if remote { DISK_SYNC_INTERVAL } else { IDLE_LOCAL_SYNC_INTERVAL })
+            (sweep_interval(fast, remote), remote)
         };
-        tokio::select! {
-            biased;
-            _ = stop.cancelled() => break,
-            _ = notified => {}
-            _ = tokio::time::sleep(delay) => {}
+        match delay {
+            None => {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    _ = notified => {}
+                }
+            }
+            Some(wait) => {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    _ = notified => {}
+                    _ = tokio::time::sleep(wait) => {}
+                }
+            }
         }
-        if last_sync.elapsed() >= sync_interval {
+        on_tick();
+        if (remote || devices.lock().unwrap().has_remote_surface()) && last_sync.elapsed() >= DISK_SYNC_INTERVAL {
             sync_from_disk(&app, SyncMode::Sweep).await;
-            last_sync = Instant::now();
+            last_sync = tokio::time::Instant::now();
         }
         let (expired_approvals, needs_preview_flush) = {
             let mut d = devices.lock().unwrap();

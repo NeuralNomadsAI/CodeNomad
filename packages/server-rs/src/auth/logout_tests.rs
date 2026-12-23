@@ -506,3 +506,84 @@ async fn auth_sweep_exits_when_skip_enabled_and_parks_while_sessions_are_empty()
     stop.cancel();
     sweep_task.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn auth_sweep_sleeps_until_exact_session_expiry_without_1hz_polling() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    let dir = TempDir::new("cn-auth-sweep-exact");
+    let auth_svc = auth::Auth::new(auth::Settings {
+        username: "codenomad".into(),
+        password: Some("local-secret-password".into()),
+        file: None,
+        cookie: auth::DEFAULT_COOKIE.into(),
+        token: false,
+        managed_local: false,
+        skip: false,
+        idle: Duration::from_secs(600),
+        absolute: Duration::from_secs(3600),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let app = Arc::new(App::new(
+        auth_svc,
+        0,
+        dir.0.clone(),
+        dir.0.clone(),
+        false,
+        settings::Settings::new(settings::document::Location::resolve(dir.0.join("config.yaml").to_str().unwrap())),
+        Value::Null,
+        opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+        PathBuf::new(),
+        None,
+        files::watch::Watches::new(tx),
+    ));
+    let stop = CancellationToken::new();
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let task = tokio::spawn({
+        let app = Arc::clone(&app);
+        let stop = stop.clone();
+        let ticks = Arc::clone(&ticks);
+        async move {
+            auth::Auth::sweep_with_hook(app, stop, move || {
+                ticks.fetch_add(1, SeqCst);
+            })
+            .await;
+        }
+    });
+    let yield_few = || async {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    // Empty registry: advancing 1 hour causes zero prune wakeups.
+    yield_few().await;
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 0);
+
+    // Open a 600 s session: advancing 599 s causes zero 1 Hz ticks and keeps the session live.
+    let sid = app.auth.open_session("codenomad".into()).unwrap();
+    let principal = app.auth.sessions.lock().unwrap().sessions.get(&sid).unwrap().principal.clone();
+    yield_few().await;
+    tokio::time::advance(Duration::from_secs(599)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 0, "sweep must sleep until the real expiry deadline");
+    assert!(principal.live().is_ok());
+
+    // Crossing the 600 s deadline triggers one prune wakeup and revokes the session.
+    tokio::time::advance(Duration::from_secs(2)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 1);
+    assert!(principal.live().is_err());
+    assert!(app.auth.sessions.lock().unwrap().sessions.is_empty());
+
+    // Once empty again, another hour triggers zero further wakeups.
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 1);
+
+    stop.cancel();
+    task.await.unwrap();
+}

@@ -372,3 +372,94 @@ async fn disabling_previews_disconnects_live_direct_https_stream_while_tunnel_st
     server.abort();
     target_server.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn previews_sweep_parks_when_idle_and_re_parks_after_pruning() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    let dir = TempDir(crate::shared::test_dir("previews-sweep-idle"));
+    let auth_svc = auth::Auth::new(auth::Settings {
+        username: "codenomad".into(),
+        password: None,
+        file: None,
+        cookie: auth::DEFAULT_COOKIE.into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let app = Arc::new(App::new(
+        auth_svc,
+        0,
+        dir.0.clone(),
+        dir.0.clone(),
+        false,
+        settings::Settings::new(settings::document::Location::resolve(dir.0.join("config.yaml").to_str().unwrap())),
+        Value::Null,
+        opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+        PathBuf::new(),
+        None,
+        files::watch::Watches::new(tx),
+    ));
+    let stop = CancellationToken::new();
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let task = tokio::spawn({
+        let app = Arc::clone(&app);
+        let stop = stop.clone();
+        let ticks = Arc::clone(&ticks);
+        async move {
+            super::sweep_with_hook(app, stop, move || {
+                ticks.fetch_add(1, SeqCst);
+            })
+            .await
+        }
+    });
+    let yield_few = || async {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    // Idle with no live previews and no backend owners: 60 s causes zero ticks.
+    yield_few().await;
+    tokio::time::advance(Duration::from_secs(60)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 0, "idle previews sweep must not wake on a 1 s timer");
+
+    // Insert a live preview and notify: sweep arms its 1 s cadence.
+    let token = uuid::Uuid::new_v4();
+    let until = CancellationToken::new();
+    app.previews.live.lock().unwrap().insert(
+        token,
+        super::Preview {
+            target: reqwest::Url::parse("http://127.0.0.1:4173/").unwrap(),
+            until: until.clone(),
+            source_device: None,
+            source_device_id: None,
+            relay_done: None,
+        },
+    );
+    app.previews.notify_sweep();
+    yield_few().await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    yield_few().await;
+    let active_ticks = ticks.load(SeqCst);
+    assert!(active_ticks >= 1, "active preview must wake sweep");
+
+    // Cancel the preview: next 1 s tick prunes it, then sweep parks again with zero ticks over 60 s.
+    until.cancel();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    yield_few().await;
+    assert!(app.previews.live.lock().unwrap().is_empty());
+    let settled = ticks.load(SeqCst);
+
+    tokio::time::advance(Duration::from_secs(60)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), settled, "sweep must return to zero ticks once previews are pruned");
+
+    stop.cancel();
+    assert!(task.await.unwrap());
+}

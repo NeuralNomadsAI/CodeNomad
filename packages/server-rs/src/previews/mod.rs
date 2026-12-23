@@ -56,7 +56,6 @@ fn referred_preview(app: &Shared, req: &Request) -> Option<(Uuid, Preview, Strin
     Some((token, lookup(app, token)?, path.to_owned()))
 }
 
-#[derive(Default)]
 pub struct Previews {
     live: Mutex<HashMap<Uuid, Preview>>,
     device_logout: Mutex<HashMap<Uuid, u64>>,
@@ -65,6 +64,23 @@ pub struct Previews {
     remote: remote::Remote,
     remote_streams: Mutex<CancellationToken>,
     tunnel_streams: Mutex<CancellationToken>,
+    wake: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl Default for Previews {
+    fn default() -> Self {
+        let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+        Self {
+            live: Mutex::default(),
+            device_logout: Mutex::default(),
+            rewrites: rewrite::Budget::default(),
+            owners: backend::Owners::with_wake(std::sync::Arc::clone(&wake)),
+            remote: remote::Remote::default(),
+            remote_streams: Mutex::default(),
+            tunnel_streams: Mutex::default(),
+            wake,
+        }
+    }
 }
 pub(super) struct CancelOnDrop(CancellationToken);
 impl Drop for CancelOnDrop {
@@ -166,6 +182,14 @@ impl Previews {
         let epochs = self.device_logout.lock().unwrap();
         (epochs.get(&id).copied().unwrap_or(0) == epoch).then(action)
     }
+
+    pub(super) fn notify_sweep(&self) {
+        self.wake.notify_one();
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.live.lock().unwrap().is_empty() && self.owners.is_idle()
+    }
 }
 
 #[cfg(test)]
@@ -173,15 +197,33 @@ pub(crate) async fn test_pinned_client(app: &Shared, target: &Url) -> Result<req
     proxy::pinned_client(app, target, false, false, None).await
 }
 pub async fn sweep(app: Shared, stop: CancellationToken) -> bool {
+    sweep_with_hook(app, stop, || {}).await
+}
+async fn sweep_with_hook(app: Shared, stop: CancellationToken, mut on_tick: impl FnMut()) -> bool {
     loop {
-        tokio::select! {
-            _ = stop.cancelled() => return app.previews.close().await,
-            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                app.previews.owners.reconcile(&app);
-                if !device_allowed(&app) { app.previews.revoke_devices(); }
-                app.previews.live.lock().unwrap().retain(|_,p| !p.until.is_cancelled());
+        let notified = app.previews.wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if app.previews.is_idle() {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return app.previews.close().await,
+                _ = notified => {}
             }
+            continue;
         }
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return app.previews.close().await,
+            _ = notified => {}
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+        }
+        on_tick();
+        app.previews.owners.reconcile(&app);
+        if !device_allowed(&app) {
+            app.previews.revoke_devices();
+        }
+        app.previews.live.lock().unwrap().retain(|_, p| !p.until.is_cancelled());
     }
 }
 fn device_allowed(app: &crate::App) -> bool {
@@ -329,6 +371,7 @@ pub(crate) async fn create(State(app): State<Shared>, request: Request) -> Resul
         }
         live.insert(token, Preview { target, until, source_device, source_device_id, relay_done: None });
     }
+    app.previews.notify_sweep();
     Ok(Json(answer))
 }
 async fn remove(State(app): State<Shared>, Path(token): Path<String>) -> Result<Status, Error> {

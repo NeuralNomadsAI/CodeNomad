@@ -55,6 +55,7 @@ pub struct Hub {
     statuses: Lock<HashMap<String, (u64, Arc<Frame>)>>,
     retained: AtomicUsize,
     pub shutdown: CancellationToken,
+    pub subscriber_change: Notify,
 }
 
 impl Hub {
@@ -73,6 +74,8 @@ impl Hub {
         }
         subs.push(sub.clone());
         self.trim_shared(&subs);
+        drop(subs);
+        self.subscriber_change.notify_waiters();
         sub
     }
 
@@ -81,6 +84,12 @@ impl Hub {
         let mut q = sub.queue.lock().unwrap();
         self.retained.fetch_sub(std::mem::take(&mut q.bytes), Relaxed);
         q.items.clear();
+        drop(q);
+        self.subscriber_change.notify_waiters();
+    }
+
+    pub fn has_subscribers(&self) -> bool {
+        !self.subs.lock().unwrap().is_empty()
     }
 
     pub fn publish(&self, value: Value) {
