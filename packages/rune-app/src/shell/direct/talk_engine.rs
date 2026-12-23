@@ -14,7 +14,6 @@ use crate::{
         speech::{
             API_MAX_PCM_BYTES, API_PCM_RATE, HEX_PCM_RATE, RecordedAudio, SystemDictation,
             choice::{self, Listener},
-            live_audio::live_audio_available,
             recorded, wav,
         },
     },
@@ -37,12 +36,12 @@ pub(super) fn known_server(s: &State, backend: &Backend) -> Option<bool> {
     loaded_capabilities(s).map(transcribes)
 }
 
-/// Whether the device has what would listen: Windows voice typing needs no microphone here.
-pub(super) fn can_listen(s: &State, backend: &Backend) -> bool {
+/// Whether something could listen, `audio` answering for the microphone's stream: Windows voice
+/// typing needs none.
+pub(super) fn can_listen(s: &State, backend: &Backend, audio: fn() -> bool) -> bool {
     let typing = Listener::System(SystemDictation::VoiceTyping);
     let may_type = || platform::speech::system_dictation() == Some(SystemDictation::VoiceTyping);
-    listener(known_server(s, backend)).map_or_else(may_type, |known| known == typing)
-        || live_audio_available()
+    listener(known_server(s, backend)).map_or_else(may_type, |known| known == typing) || audio()
 }
 
 impl Talk {

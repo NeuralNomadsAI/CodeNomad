@@ -95,7 +95,9 @@ fn is_fresh(s: &State) -> bool {
 
 pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
     let on = s.shell.direct.talk.is_some();
-    if !on && !active_backend(s).is_some_and(|backend| can_listen(s, &backend)) {
+    if !on
+        && !active_backend(s).is_some_and(|backend| can_listen(s, &backend, live_audio_supported))
+    {
         return None;
     }
     Some(theme::talk_button(
@@ -183,6 +185,13 @@ fn toggle(s: &mut State, tx: &mut Tx) {
     let Some(backend) = active_backend(s) else {
         return;
     };
+    // The button stays while a device is missing: the press asks again.
+    platform::speech::recheck_devices();
+    if !can_listen(s, &backend, live_audio_available) {
+        let key = call::missing_device().status_key();
+        s.shell.direct.send_error = Some((thread, key));
+        return;
+    }
     // One voice at a time.
     call::hang_up(s);
     live_voice::silence_other_voices(s);

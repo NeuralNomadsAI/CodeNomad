@@ -173,6 +173,12 @@ fn send_event(tx: &Sender<LiveAudioEvent>, event: LiveAudioEvent) {
     }
 }
 
+/// Whether a call can be made here once a microphone and an output are connected. On Windows and
+/// macOS `live_audio_available` answers for the devices there now; elsewhere, for the platform.
+pub fn live_audio_supported() -> bool {
+    cfg!(any(windows, target_os = "macos", test)) || live_audio_available()
+}
+
 pub fn live_audio_available() -> bool {
     #[cfg(all(unix, not(any(target_os = "macos", mobile, test))))]
     {
