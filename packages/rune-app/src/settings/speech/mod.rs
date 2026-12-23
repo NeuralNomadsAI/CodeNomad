@@ -220,6 +220,7 @@ impl Speech {
                     self.stop_test_input();
                     self.stop_test_playback();
                     self.sound.leave();
+                    self.open_picker = None;
                     self.device_follows_save = None;
                     changed = true;
                 }
@@ -229,6 +230,7 @@ impl Speech {
                     self.cancel_cap_flight();
                     self.cap_seen_key = None;
                     self.sound.leave();
+                    self.open_picker = None;
                     self.device_follows_save = None;
                     changed = true;
                 }
@@ -296,6 +298,9 @@ impl Speech {
 
         changed |= self.poll_capabilities(prefs, wake, reading);
         self.sync_voices();
+        if let Some(caps) = &self.cached_caps {
+            self.sound.sync(&caps.sound_providers);
+        }
 
         changed
     }

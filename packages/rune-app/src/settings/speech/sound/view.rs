@@ -8,7 +8,7 @@ use crate::{
 use codenomad_client::settings::speech::{SoundKey, SoundProvider};
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, form_controls,
+    Space, chip, form_controls,
     layout::{self, Layout},
     settings as chrome,
     window_control::{CloseKind, close_button},
@@ -224,6 +224,12 @@ impl Speech {
                 None,
                 [edit, remove],
             ))
+            // Only a compatible service is listed without a key.
+            .children((provider.key == SoundKey::Missing).then(|| {
+                layout::action_row().child(chip::status_badge(t(
+                    "settings.voice.conversation.keyMissing",
+                )))
+            }))
             .children(
                 abilities
                     .into_iter()
@@ -255,19 +261,10 @@ impl Speech {
         disabled: bool,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
-        let (title, action) = match removal {
-            Removal::Key => (
-                "settings.sound.clearKeyConfirm",
-                "settings.speech.apiKey.clearAction",
-            ),
-            Removal::Provider => (
-                "folderSelection.remoteProject.removeConfirm",
-                "folderSelection.servers.remove",
-            ),
-        };
         let owner = shared.clone();
         let target = provider.id.clone();
-        let title = t(title).replace("{name}", &provider.name);
+        let title =
+            t("folderSelection.remoteProject.removeConfirm").replace("{name}", &provider.name);
         let mut confirm = InlineConfirm::new("sound-confirm", title)
             .heading(InlineConfirmHeading::Alert)
             .focus_return(format!("sound-edit-{target}"))
@@ -276,7 +273,7 @@ impl Speech {
             })
             .confirm_disabled(disabled)
             .confirm_key(format!("sound-confirm-{}", provider.id))
-            .confirm_danger(t(action), move |s: &mut S| {
+            .confirm_danger(t("folderSelection.servers.remove"), move |s: &mut S| {
                 let sp = access(s);
                 sp.sound.confirm = None;
                 sp.save(&mut owner.borrow_mut(), Card::Sound, removal.patch(&target));

@@ -241,6 +241,12 @@ pub(in crate::settings) struct Sound {
 }
 
 impl Sound {
+    /// A connected service leaves the picker, which must not return to it once removed.
+    pub(super) fn sync(&mut self, providers: &[SoundProvider]) {
+        self.selected
+            .take_if(|id| providers.iter().any(|p| p.id == *id && connected(p)));
+    }
+
     /// Leaving the group, or signing out, drops what was typed and disarms a removal.
     pub(super) fn leave(&mut self) {
         self.submitted = false;
