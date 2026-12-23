@@ -25,7 +25,7 @@ pub(super) async fn accounts(used: [f64; 3]) -> TestHarness {
     h
 }
 
-fn meter(h: &TestHarness, id: &str, used: f64) {
+pub(super) fn meter(h: &TestHarness, id: &str, used: f64) {
     let payload = codex_usage_payload(used, 3_600_000);
     h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
 }
