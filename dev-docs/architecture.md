@@ -49,17 +49,18 @@ stops the server. OpenCode runs as a separate service and survives both.
 2. For [`BootPlan::Desktop`](../packages/rune-app/src/platform/boot/plan.rs),
    [`connect_or_start`](../packages/rune-app/src/platform/host/detached.rs)
    reads `<data>/runtime.json`, where `<data>` is the configuration
-   directory. A live server of the same version is reused. With an attach
-   token, a server of another version is asked to stop and gets five seconds
-   to exit.
+   directory. A live server of the same version is reused. A server of another
+   version is asked to stop and gets five seconds to exit.
 3. Without a usable server, the desktop starts
    `serve --desktop-daemon --host-from-config` detached from its own process.
    The server holds [`<data>/server.lock`](../packages/server-rs/src/host/daemon.rs),
    so one desktop server runs per configuration directory, then publishes its
-   URL, version and attach token in `runtime.json`.
-4. The desktop exchanges the token for a session cookie. A server protected by
+   URL, version, attach token and shutdown token in `runtime.json`.
+4. The desktop exchanges the attach token for a session cookie. A server protected by
    a password refuses that exchange: the window attaches without a session and
-   asks for the password.
+   asks for the password. The shutdown token still works then, but only for
+   `POST /api/host/shutdown` over loopback; version changes, updates and
+   **Quit Completely** use it.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
@@ -73,8 +74,9 @@ completely and reopening does. While a session works, the server
 with no window open.
 
 `BootPlan::Isolated`, selected by an explicit `RUNE_SERVER_BIN`,
-`RUNE_HOST_ROOT` and a `CODENOMAD_PROFILE` starting with `trial-`, runs the backend as a [child process](../packages/rune-app/src/platform/host/lifecycle.rs) that
-stops with its owner.
+`RUNE_HOST_ROOT` and a `CODENOMAD_PROFILE` starting with `trial-`, runs the
+backend as a [child process](../packages/rune-app/src/platform/host/lifecycle.rs)
+that stops with its owner.
 
 ## API Boundaries
 
@@ -353,7 +355,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach and shutdown tokens, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
 
 ## Implementation Map
 
