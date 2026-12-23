@@ -104,7 +104,10 @@ async fn observe(
     )?;
     if !placement(&live, child)
         || !placement(&direct, source)
-        || direct["time"]["updated"].as_u64().zip(live["time"]["created"].as_u64()).is_none_or(|(a, b)| a > b)
+        // A fork can later drop its block, so its source must be untouched since the copy. A subagent's record
+        // only ever adds deny rules, and its parent ends a step, which updates it, right after spawning it.
+        || root(&live)
+            && direct["time"]["updated"].as_u64().zip(live["time"]["created"].as_u64()).is_none_or(|(a, b)| a > b)
         || rules::parse(&live["permissions"]).ok().as_ref() != Some(&rules)
         || rules::parse(&direct["permissions"]).ok().as_ref() != Some(&rules)
         || !current(app, endpoint)
@@ -490,33 +493,80 @@ mod tests {
         })
     }
 
+    /// A Git project under `root`, as `native_project` requires.
+    fn git_repo(root: &PathBuf) -> PathBuf {
+        let repo = root.join("RepoDir");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        }
+        repo
+    }
+
+    /// A supervised root owned by CodeNomad, with a deny rule configured since its block was written.
+    fn supervised_parent(dir: &str, updated: u64) -> (Value, Arc<Mutex<FakeNative>>) {
+        let mut parent = session_row("ses_parent", dir, 1_720_000_000_000, json!(rules::start()));
+        parent["time"]["updated"] = json!(updated);
+        let native = Arc::new(Mutex::new(FakeNative {
+            workspace_root: dir.to_owned(),
+            sessions: HashMap::from([("ses_parent".into(), parent.clone())]),
+            config_entries: vec![json!({
+                "type": "document",
+                "info": { "permissions": [{ "action": "shell", "resource": "rm *", "effect": "deny" }] }
+            })],
+            get_counts: HashMap::new(),
+        }));
+        (parent, native)
+    }
+
+    #[tokio::test]
+    async fn a_subagent_is_recorded_although_its_parent_ran_on_and_then_receives_new_deny_rules() {
+        let _git = crate::git::test_git_serial().await;
+        let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-subagent")).unwrap();
+        let repo = git_repo(&dir);
+        let repo_str = repo.to_string_lossy().into_owned();
+        let created = 1_720_000_000_010;
+        // The parent's step ended after it spawned the subagent.
+        let (parent, native) = supervised_parent(&repo_str, created + 5);
+        let mut child = session_row("ses_child", &repo_str, created, json!(rules::start()));
+        child["parentID"] = json!("ses_parent");
+        native.lock().unwrap().sessions.insert("ses_child".into(), child.clone());
+        let (addr, server) = spawn_native(native.clone()).await;
+        let app = build_app(&dir, addr, vec![make_workspace(&repo)]);
+        let endpoint = app.native.endpoint().unwrap();
+        remember(&app.settings, &key(&parent).unwrap(), None, Some(record(&parent, &rules::start(), None))).unwrap();
+
+        let event = json!({"type":"session.created","created":created,"data":{"sessionID":"ses_child",
+            "parentID":"ses_parent","projectID":"prj_perm","location":{"directory":repo_str},
+            "permissions":rules::start()}});
+        process(&app, &endpoint, &CancellationToken::new(), &event).await;
+
+        assert_eq!(saved(&app.settings, &key(&child).unwrap()).unwrap().unwrap()["child"], true);
+        assert_eq!(native.lock().unwrap().sessions["ses_child"]["permissions"].as_array().unwrap().len(), 3);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn config_updated_matches_normalized_directory_and_empty_workspaces_skip_reads() {
         let _git = crate::git::test_git_serial().await;
         let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-narrow")).unwrap();
-        let repo = dir.join("RepoDir");
-        std::fs::create_dir_all(&repo).unwrap();
-        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
-        assert!(
-            std::process::Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=t@e",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "commit",
-                    "-q",
-                    "--allow-empty",
-                    "-m",
-                    "init",
-                ])
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success()
-        );
+        let repo = git_repo(&dir);
         let repo_str = repo.to_string_lossy().into_owned();
         let other_str = dir.join("OtherDir").to_string_lossy().into_owned();
 
