@@ -210,6 +210,9 @@ fn select_candidate_accepts_unified_v_tag_and_refuses_downgrade() {
     assert_eq!(picked.tag_name, "v1.3.0");
     assert!(select_candidate(&releases, "1.3.0", Feed::Stable).unwrap().is_none());
     assert!(select_candidate(&releases, "1.4.0", Feed::Stable).unwrap().is_none());
+    // A withdrawn preview is not listed: the older stable is not an update, a later one is.
+    assert!(select_candidate(&releases, "1.3.0-dev-20261203-100001-aaaa1111", Feed::Preview).unwrap().is_none());
+    assert!(select_candidate(&releases, "1.3.0-dev-20261203-095959-aaaa1111", Feed::Preview).unwrap().is_some());
 }
 
 #[tokio::test]

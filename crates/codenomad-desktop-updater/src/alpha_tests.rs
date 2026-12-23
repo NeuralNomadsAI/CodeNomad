@@ -228,6 +228,13 @@ fn release_candidate_selection_separates_alpha_preview_and_stable() {
     assert_eq!(stable.version, "0.21.0");
     assert!(stable.preview_ordering.is_none());
 
+    // A withdrawn preview is not listed: the older stable is not an update, a later one is.
+    let withdrawn = |version| {
+        select_release_candidate(&releases[2..], None, version, UpdateFeed::Preview).is_some()
+    };
+    assert!(!withdrawn("0.21.0-dev-20261120-000001-aaaaaaaa"));
+    assert!(withdrawn("0.21.0-dev-20261119-235959-aaaaaaaa"));
+
     // A newer final release supersedes an older alpha on the alpha feed.
     let final_newer = vec![
         mk(

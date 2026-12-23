@@ -19,6 +19,18 @@ pub(crate) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
 pub(crate) const ATOM_LIMIT: usize = 1 << 20;
 const MAX_REDIRECTS: usize = 5;
 
+/// Commit time in a preview version (`X.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8`). GitHub does not list a
+/// withdrawn preview, so this tells which releases predate it.
+pub(crate) fn preview_commit_time(version: &str) -> Option<jiff::Timestamp> {
+    let mut parts = version.split_once("-dev-")?.1.split('-');
+    let (day, time) = (parts.next()?, parts.next()?);
+    jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{day}{time}"))
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .ok()
+        .map(|at| at.timestamp())
+}
+
 /// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
 /// Once expired it stays expired for the rest of the walk.
 pub(crate) struct ProbeDeadline {
