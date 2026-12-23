@@ -161,6 +161,20 @@ fn a_retry_carries_the_same_files_and_delivery_keeps_those_added_since() {
 }
 
 #[test]
+fn a_sent_image_stays_under_its_name_after_delivery() {
+    let mut rt = two_threads();
+    attach(&mut rt, A, "a.png", |_| {});
+    submit(&mut rt);
+    let first = request(&rt, 0).1.clone();
+    answer(&mut rt, Ok(recorded(&first, DeliveryStatus::Delivered)));
+    // OpenCode may still queue the message: the held bytes show it.
+    let direct = &rt.state.shell.direct;
+    assert!(direct.files.sent(&first.client_message_id).is_empty());
+    assert!(direct.images.picture("msg_u", 0, "a.png").is_some());
+    assert!(direct.images.picture("msg_u", 0, "b.png").is_none());
+}
+
+#[test]
 fn files_nothing_can_retry_are_not_kept() {
     let mut rt = two_threads();
     attach(&mut rt, A, "a.txt", |_| {});

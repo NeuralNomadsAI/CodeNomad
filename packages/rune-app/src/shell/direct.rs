@@ -11,6 +11,7 @@ mod files_tests;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
+mod images;
 mod listen;
 mod prompt;
 mod push_conversation;
@@ -56,6 +57,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+pub(crate) use images::poll_zoom;
 pub(crate) use sync::poll;
 use sync::{
     latest_unanswered_agent_message, needs_read_up_to, now_epoch_ms, sort_summaries,
@@ -125,6 +127,7 @@ pub(crate) struct Host {
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
     files: files::Files,
+    images: images::Images,
     pub(crate) forms: forms::Forms,
     pub(super) call: call::Call,
     /// The microphone of the open thread, while it is on.
@@ -177,6 +180,7 @@ impl Default for Host {
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
             files: files::Files::default(),
+            images: images::Images::default(),
             forms: forms::Forms::default(),
             call: call::Call::default(),
             talk: None,
@@ -358,6 +362,7 @@ impl Host {
         self.thread_revisions.clear();
         self.drafts.clear();
         self.files = files::Files::default();
+        self.images.clear();
         self.forms = forms::Forms::default();
         self.call = call::Call::default();
         self.talk = None;
@@ -412,6 +417,22 @@ impl Host {
     }
 
     pub(super) fn reconcile_pending_with_cached_thread(&mut self, thread_id: &str) {
+        // Delivered is not yet readable while OpenCode queues the message: keep its images.
+        for message in self
+            .details
+            .get(thread_id)
+            .into_iter()
+            .flat_map(|t| &t.messages)
+        {
+            let (Some(id), Some(delivery)) = (&message.client_message_id, &message.delivery) else {
+                continue;
+            };
+            let sent = self.files.sent(id);
+            if !sent.is_empty() {
+                self.images
+                    .hold(thread_id, &delivery.opencode_message_id, sent);
+            }
+        }
         if self.is_sending(thread_id) {
             return;
         }
@@ -487,6 +508,7 @@ impl Host {
         self.drafts
             .retain(|id, edit| keep(id) && (!edit.text.is_empty() || active_tid == Some(id)));
         self.files.retain_threads(keep);
+        self.images.retain_threads(keep);
     }
 
     fn next_client_message_id(&mut self, backend: &Backend) -> String {
@@ -560,6 +582,7 @@ fn open_thread_with_focus(s: &mut State, thread_id: String, focus_back: bool, tx
         s.shell.direct.thread_in_flight = None;
     }
     s.shell.direct.view = View::Thread(thread_id.clone());
+    s.shell.direct.images.reopen();
     s.shell.direct.thread_error = None;
     s.shell.direct.send_error = None;
     s.shell.direct.last_read_sent.remove(&thread_id);

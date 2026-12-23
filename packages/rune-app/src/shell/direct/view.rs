@@ -1,7 +1,8 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
-    View, active_backend, back_to_inbox, call, card, files, latest_unanswered_agent_message,
-    open_thread, prompt, request_reload, submit_draft_reply, talk, unread_count, window,
+    View, active_backend, back_to_inbox, call, card, files, images,
+    latest_unanswered_agent_message, open_thread, prompt, request_reload, submit_draft_reply, talk,
+    unread_count, window,
 };
 use crate::{State, screen, strings::t};
 use rune::{El, Tx};
@@ -97,7 +98,7 @@ fn anchor_key(s: &State) -> &'static str {
     crate::shell::tab_strip_menu::anchor_or(s, theme::ANCHOR)
 }
 
-pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
+pub(crate) fn layers(s: &State, reduced_motion: bool, output: &mut Vec<El>) {
     if !s.shell.direct.opened {
         call::dock(s, output);
         return;
@@ -109,12 +110,15 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
     match &s.shell.direct.view {
         View::Inbox => render_inbox_overlay(s, &scope, rtl, output),
-        View::Thread(thread_id) => render_thread_overlay(s, thread_id, &scope, rtl, output),
+        View::Thread(thread_id) => {
+            render_thread_overlay(s, thread_id, &scope, rtl, output);
+            output.extend(images::viewer(s, reduced_motion));
+        }
     }
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn render_native_window(s: &State) -> El {
+pub(super) fn render_native_window(s: &State, reduced_motion: bool) -> El {
     let scope = s.input_scope.clone();
     let (content, on_escape) = match &s.shell.direct.view {
         View::Inbox => {
@@ -160,7 +164,16 @@ pub(super) fn render_native_window(s: &State) -> El {
             )
         }
     };
-    theme::native_frame(content, on_escape)
+    let frame = theme::native_frame(content, on_escape);
+    let viewer = matches!(s.shell.direct.view, View::Thread(_))
+        .then(|| images::viewer(s, reduced_motion))
+        .flatten();
+    // Beside the frame, so that the viewer's Escape does not leave the thread.
+    rune::col()
+        .full_width()
+        .full_height()
+        .child(frame)
+        .children(viewer)
 }
 
 /// Escape in a thread: the microphone's words or reading first.

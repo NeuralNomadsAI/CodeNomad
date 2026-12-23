@@ -43,6 +43,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
     changed |= super::files::poll(s);
+    changed |= super::images::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {

@@ -77,7 +77,6 @@ pub(super) fn item_authorized(
                 )
                 .is_some_and(|owner| owner.chain == *chain)
         }
-        #[cfg(test)]
         PreviewOrigin::Standalone => true,
     }
 }

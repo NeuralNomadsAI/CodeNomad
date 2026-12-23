@@ -81,7 +81,7 @@ Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajus
 
 Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
 
-Un fil de **Fil direct** accepte aussi des fichiers, dans les mêmes limites : collez-les ou déposez-les dans son champ de réponse, ou utilisez **Joindre un fichier…**. Quand un message avec des fichiers échoue, son bouton **Réessayer** n’apparaît que tant que l’application les détient.
+Un fil de **Fil direct** accepte aussi des fichiers, dans les mêmes limites : collez-les ou déposez-les dans son champ de réponse, ou utilisez **Joindre un fichier…**. Quand un message avec des fichiers échoue, son bouton **Réessayer** n’apparaît que tant que l’application les détient. Une image envoyée apparaît dans son message ; sélectionnez-la pour l’agrandir. Après un redémarrage ou sur un autre appareil, le projet du fil doit être ouvert ; sinon, seul le nom du fichier s’affiche.
 
 Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
 

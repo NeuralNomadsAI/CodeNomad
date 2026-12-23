@@ -48,7 +48,7 @@ impl AuthorizedTab<'_> {
             })
     }
 
-    fn dir_in_nested_tab(&self, dir: &(bool, String)) -> bool {
+    pub(super) fn dir_in_nested_tab(&self, dir: &(bool, String)) -> bool {
         self.nested_open_tabs
             .iter()
             .any(|nested| path_within_or_equal(dir, nested))
@@ -59,7 +59,7 @@ impl AuthorizedTab<'_> {
             .is_some_and(|dir| self.dir_in_nested_tab(&dir))
     }
 
-    fn dir_is_served(&self, dir: &(bool, String)) -> bool {
+    pub(super) fn dir_is_served(&self, dir: &(bool, String)) -> bool {
         self.project_root
             .as_ref()
             .is_some_and(|root| path_within_or_equal(dir, root))

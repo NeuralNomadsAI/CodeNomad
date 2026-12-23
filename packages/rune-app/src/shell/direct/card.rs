@@ -1,5 +1,5 @@
 //! One message of a thread: its Markdown body, copy, retry and choice actions.
-use super::{forms, retry_failed_message, submit_choice_reply};
+use super::{forms, images, retry_failed_message, submit_choice_reply};
 use crate::{
     State,
     chat::links,
@@ -108,12 +108,12 @@ pub(super) fn message(
         .and_then(|card| forms::view(s, &msg.thread_id, card, scope))
         .unwrap_or_else(|| prose(s, &msg.id, &shown(msg)));
     if !msg.files.is_empty() {
-        let files = attachment::attachments_row().children(msg.files.iter().enumerate().map(
-            |(index, file)| {
-                attachment::tool_file(&file.name, &file.mime, None)
-                    .key(format!("direct-file-{}-{index}", msg.id))
-            },
-        ));
+        let files = attachment::attachments_row().children(
+            msg.files
+                .iter()
+                .enumerate()
+                .map(|(index, file)| images::file(s, msg, index, file, scope)),
+        );
         body = if msg.text.is_empty() {
             files
         } else {

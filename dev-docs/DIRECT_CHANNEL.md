@@ -155,8 +155,18 @@ thread like its text draft, and a reply waits for those still being read. A
 thread's files leave its field once the server records the reply carrying them;
 files added meanwhile stay. The app keeps them under the reply's
 `clientMessageId` until delivery, so a failed message offers **Retry** only
-while it holds them. Choices and spoken words are sent without them. Cards show
-each file's name and type.
+while it holds them. Choices and spoken words are sent without them.
+
+Cards show each file's name and type, and show a sent image as the picture
+itself, opening in the viewer
+([`shell/direct/images.rs`](../packages/rune-app/src/shell/direct/images.rs),
+over its own instance of the transcript's picture cache). The bytes are those the
+app still holds from sending, else those of the message OpenCode stored, read
+once when its card shows, through the open project serving the thread's directory
+(folder or worktree) and matched by message ID, file index and name. OpenCode
+answers that read once it has taken the message from its queue. Without the
+project or the bytes, the card keeps the file row; opening the thread again
+retries. Encoded images are bounded to 48 MiB, other threads' first to go.
 
 ## Answering a native question
 

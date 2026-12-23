@@ -81,7 +81,7 @@ Use **+** and **−** to zoom, and select the percentage to fit the image to the
 
 Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
 
-A thread in **Direct** takes files too, within the same limits: paste or drop them in its reply field, or use **Attach file…**. When a message with files fails, its **Retry** button shows only while the app still holds them.
+A thread in **Direct** takes files too, within the same limits: paste or drop them in its reply field, or use **Attach file…**. When a message with files fails, its **Retry** button shows only while the app still holds them. A sent image appears in its message; select it to enlarge it. After a restart or on another device, this needs the thread's project open; otherwise only the file name shows.
 
 Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
 
