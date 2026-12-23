@@ -377,7 +377,7 @@ export class MissionAutonomy {
       started: Math.max(state.progress?.started ?? 0, started),
     } }
     return this.wake(doc, notice ?? (stalls >= 2
-      ? "No task advanced. Change strategy, record concrete results, or report the blocker with tools.mission.report."
+      ? "No task advanced. Change strategy, record concrete results, or finish as failed naming what is missing with tools.mission.report when no path remains."
       : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."), proposed, sharedBusyAt, priorBackgroundAt, observed, initiator)
   }
 

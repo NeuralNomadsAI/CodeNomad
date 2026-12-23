@@ -46,7 +46,7 @@ Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yal
 
 ### Raporlar ve son rapor {#briefings}
 
-Koordinatör her işin sonucunu bir rapor olarak, rehberi istediğinde rolün yapılandırılmış çıktısıyla birlikte kaydeder ve bir son raporla bitirir: nelerin teslim edildiği, nelerin kaldığı ve hangi konularda kararınızın gerektiği. Yalnızca sizin sağlayabileceğiniz bir şey varsa koordinatör geri kalanını tamamlar ve son rapor neyin eksik olduğunu belirtir. Tek seferlik bir görev tamamlandı olarak ya da başka yol kalmadığında başarısız olarak biter; zamanlanmış bir görevin her başlatılışı tamamlandı veya başarısız olarak biter. Çalışmayı durdurmak için [Görev denetimleri](missions.md#controls-recovery) bölümünü kullanın.
+Koordinatör her işin sonucunu bir rapor olarak, rehberi istediğinde rolün yapılandırılmış çıktısıyla birlikte kaydeder ve bir son raporla bitirir: nelerin teslim edildiği, onaylamanız gereken önemli seçimler ve nelerin kaldığı veya eksik olduğu. Yalnızca sizin sağlayabileceğiniz bir şey varsa koordinatör geri kalanını tamamlar ve son rapor neyin eksik olduğunu belirtir. Tek seferlik bir görev tamamlandı olarak ya da başka yol kalmadığında başarısız olarak biter; zamanlanmış bir görevin her başlatılışı tamamlandı veya başarısız olarak biter. Çalışmayı durdurmak için [Görev denetimleri](missions.md#controls-recovery) bölümünü kullanın.
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 
@@ -158,7 +158,6 @@ Yalnızca [her görevin denetimleri](#common-checks). Kararların nasıl sonuçl
 Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı kararlar, araştırma bulguları, prototipler, notlarda kalan sis ve bir son rapor. Tuzaklar:
 
 - Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya bir alt görev kullanın.
-- Sohbette değil, kırmızı satırdan açılan istek panelinde yanıtlayın: yalnızca istek panelinde verilen yanıt sizinki sayılır.
 - Karar işinin **Özet** bölümünü okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
 - Belirsiz ifade edilmiş bir varış noktası haritanın çoğunu siste bırakır.
 

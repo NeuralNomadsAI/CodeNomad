@@ -46,7 +46,7 @@ Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou 
 
 ### Rapports et rapport final {#briefings}
 
-Le coordinateur consigne le résultat de chaque tâche sous forme de rapport, avec le livrable structuré du rôle quand son scénario en demande un, et termine par un rapport final : ce qui a été livré, ce qui reste et ce qui attend votre décision. Si vous seul pouvez fournir un élément, le coordinateur termine le reste et le rapport final indique ce qui manque. Une mission ponctuelle se termine comme terminée, ou échouée lorsqu’aucune issue ne reste ; chaque lancement d’une mission programmée se termine comme terminée ou échouée. Utilisez les [commandes de mission](missions.md#controls-recovery) pour arrêter le travail.
+Le coordinateur consigne le résultat de chaque tâche sous forme de rapport, avec le livrable structuré du rôle quand son scénario en demande un, et termine par un rapport final : ce qui a été livré, les choix importants à confirmer, et ce qui reste ou manque. Si vous seul pouvez fournir un élément, le coordinateur termine le reste et le rapport final indique ce qui manque. Une mission ponctuelle se termine comme terminée, ou échouée lorsqu’aucune issue ne reste ; chaque lancement d’une mission programmée se termine comme terminée ou échouée. Utilisez les [commandes de mission](missions.md#controls-recovery) pour arrêter le travail.
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 
@@ -158,7 +158,6 @@ Uniquement les [vérifications de toute mission](#common-checks). La façon dont
 Vous obtenez une carte : la destination, les décisions enregistrées avec leur auteur, les résultats de recherche, les prototypes, le brouillard restant dans les notes et un rapport final. Pièges :
 
 - Exploration planifie ; elle ne construit pas la destination. Utilisez un autre scénario, ou une sous-mission, pour implémenter.
-- Répondez dans le dock d’interruption ouvert depuis la ligne rouge, pas dans le chat : seule une réponse donnée dans le dock d’interruption compte comme la vôtre.
 - Lisez le **Résumé** de la tâche de décision. Pour modifier une décision, écrivez au coordinateur via **Ouvrir la conversation**.
 - Une destination formulée vaguement laisse l’essentiel de la carte dans le brouillard.
 

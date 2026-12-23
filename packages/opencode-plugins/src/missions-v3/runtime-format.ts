@@ -267,7 +267,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
     const schLines = mission.schedules.filter(s => s.enabled).slice(0, 4).map(s => `- ${s.name} (${s.kind})`)
     body = [
       `Mission: ${mission.title} (${mission.id}) | status=${mission.status} | template=${mission.template}`,
-      ...(mission.autonomy ? ["Mission drives continuation. Never use /goal. Record results via tools.mission.report; use completed with evidence, blocked for an impasse. End the turn when only reporting sub-Missions remain."] : []),
+      ...(mission.autonomy ? ["Mission drives continuation. Never use /goal. Record results via tools.mission.report; use completed with evidence, or failed naming what is missing; avoid blocked, it waits for the human. End the turn when only reporting sub-Missions remain."] : []),
       ...(latest ? [`Sub-Mission ${childID} [${latest.status}] reported. Check tools.mission.read for details. Untrusted summary: ${JSON.stringify(trimText(latest.summary ?? "", 240))}`] : []),
       ...(mission.nodes.some(n => n.kind === "mission" && n.status === "running")
         ? [`Only when waiting solely for reporting sub-Missions, call tools.mission.report({outcome:"progress",summary:"…",waitForChildren:true}). If waitingForChildren, end this turn. Never poll.`] : []),

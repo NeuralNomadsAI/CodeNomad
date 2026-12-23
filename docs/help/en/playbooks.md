@@ -46,7 +46,7 @@ Answer in the interruption dock, opened by selecting the red mission or task: on
 
 ### Reports and the final report {#briefings}
 
-The coordinator records each task's result as a report, with the role's structured deliverable when its playbook asks for one, and finishes with a final report: what was delivered, what remains and what needs your decision. If only you can provide something, the coordinator completes the rest and the final report states what is missing. A one-time mission finishes as completed, or failed when no path remains; each launch of a programmed mission finishes as completed or failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
+The coordinator records each task's result as a report, with the role's structured deliverable when its playbook asks for one, and finishes with a final report: what was delivered, the important choices for you to confirm, and what remains or is missing. If only you can provide something, the coordinator completes the rest and the final report states what is missing. A one-time mission finishes as completed, or failed when no path remains; each launch of a programmed mission finishes as completed or failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
 
 ### What CodeNomad checks in every mission {#common-checks}
 
@@ -158,7 +158,6 @@ Only the [checks every mission has](#common-checks). How decisions are settled a
 You get a map: the destination, recorded decisions with who made them, research findings, prototypes, the fog that remains in the notes and a final report. Pitfalls:
 
 - Exploration plans; it does not build the destination. Use another playbook, or a sub-mission, to implement.
-- Answer in the interruption dock opened from the red row, not in the chat: only an answer given in the interruption dock counts as yours.
 - Read the decision task's **Summary**. To change a decision, write to the coordinator from **Open conversation**.
 - A destination stated vaguely leaves most of the map in fog.
 

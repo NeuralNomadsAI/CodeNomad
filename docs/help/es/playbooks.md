@@ -46,7 +46,7 @@ Responde en el panel de interrupciones, que se abre al seleccionar la misión o 
 
 ### Informes e informe final {#briefings}
 
-El coordinador registra el resultado de cada tarea como un informe, con el entregable estructurado del rol cuando su guion lo pide, y termina con un informe final: qué se entregó, qué queda pendiente y qué necesita tu decisión. Si solo tú puedes aportar algo, el coordinador completa el resto y el informe final indica qué falta. Una misión única termina como completada, o como fallida si no queda ningún camino; cada ejecución de una misión programada termina como completada o fallida. Usa los [controles de misión](missions.md#controls-recovery) para detener el trabajo.
+El coordinador registra el resultado de cada tarea como un informe, con el entregable estructurado del rol cuando su guion lo pide, y termina con un informe final: qué se entregó, las elecciones importantes que debes confirmar y qué queda pendiente o falta. Si solo tú puedes aportar algo, el coordinador completa el resto y el informe final indica qué falta. Una misión única termina como completada, o como fallida si no queda ningún camino; cada ejecución de una misión programada termina como completada o fallida. Usa los [controles de misión](missions.md#controls-recovery) para detener el trabajo.
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 
@@ -158,7 +158,6 @@ Solo las [comprobaciones de toda misión](#common-checks). Cómo se resuelven y 
 Obtienes un mapa: el destino, decisiones registradas con quién las tomó, hallazgos de investigación, prototipos, la niebla que queda en las notas y un informe final. Errores frecuentes:
 
 - Exploración planifica; no construye el destino. Usa otro guion, o una submisión, para implementar.
-- Responde en el panel de interrupciones que se abre desde la fila roja, no en el chat: solo una respuesta dada en el panel de interrupciones cuenta como tuya.
 - Lee el **Resumen** de la tarea de decisión. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
 - Un destino formulado de forma vaga deja la mayor parte del mapa en la niebla.
 

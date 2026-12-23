@@ -46,7 +46,7 @@ Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission od
 
 ### Berichte und Abschlussbericht {#briefings}
 
-Der Koordinator hält das Ergebnis jeder Aufgabe als Bericht fest, mit dem strukturierten Ergebnis der Rolle, wenn ihr Playbook eines vorsieht, und schließt mit einem Abschlussbericht: was geliefert wurde, was offen bleibt und was Ihre Entscheidung braucht. Wenn nur Sie etwas bereitstellen können, erledigt der Koordinator alles Übrige, und der Abschlussbericht nennt, was fehlt. Eine einmalige Mission endet als abgeschlossen, oder als fehlgeschlagen, wenn kein Weg mehr bleibt; jeder Start einer geplanten Mission endet als abgeschlossen oder fehlgeschlagen. Nutzen Sie die [Missionssteuerung](missions.md#controls-recovery), um die Arbeit zu stoppen.
+Der Koordinator hält das Ergebnis jeder Aufgabe als Bericht fest, mit dem strukturierten Ergebnis der Rolle, wenn ihr Playbook eines vorsieht, und schließt mit einem Abschlussbericht: was geliefert wurde, welche wichtigen Entscheidungen Sie bestätigen sollen und was offen bleibt oder fehlt. Wenn nur Sie etwas bereitstellen können, erledigt der Koordinator alles Übrige, und der Abschlussbericht nennt, was fehlt. Eine einmalige Mission endet als abgeschlossen, oder als fehlgeschlagen, wenn kein Weg mehr bleibt; jeder Start einer geplanten Mission endet als abgeschlossen oder fehlgeschlagen. Nutzen Sie die [Missionssteuerung](missions.md#controls-recovery), um die Arbeit zu stoppen.
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 
@@ -158,7 +158,6 @@ Nur die [Prüfungen jeder Mission](#common-checks). Wie Entscheidungen getroffen
 Sie erhalten eine Karte: das Ziel, erfasste Entscheidungen mit ihrem Urheber, Rechercheergebnisse, Prototypen, den in den Notizen verbleibenden Nebel und einen Abschlussbericht. Fallstricke:
 
 - Erkundung plant; sie baut das Ziel nicht. Nutzen Sie zum Umsetzen ein anderes Playbook oder eine Untermission.
-- Antworten Sie im Unterbrechungsdock, das sich über die rote Zeile öffnet, nicht im Chat: Nur eine Antwort aus dem Unterbrechungsdock zählt als Ihre.
 - Lesen Sie die **Zusammenfassung** der Entscheidungsaufgabe. Schreiben Sie dem Koordinator über **Unterhaltung öffnen**, um eine Entscheidung zu ändern.
 - Ein vage formuliertes Ziel lässt den größten Teil der Karte im Nebel.
 
