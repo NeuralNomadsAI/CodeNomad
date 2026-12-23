@@ -58,6 +58,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Tooling Preferences
 - Modify existing files with the `edit` tool; use `write` only to create new files.
+- Check a change with the tools that do not compile (`dev-docs/QUALITY.md#check-a-change-without-compiling`). Do not build or run Rust tests locally to validate a pull request: CI does it on `dev`. Build only to reproduce a bug, measure a cost or try the application.
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.

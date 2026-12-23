@@ -21,6 +21,19 @@ comparison. Drop a repeated walkthrough when it adds no decision or evidence.
 
 After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
 
+## Check a change without compiling
+
+These tools read the source only and answer in seconds. Run the ones that match the change before opening the pull request.
+
+| Question | Tool |
+|---|---|
+| Is the format right? | `rustfmt +1.99.1 --edition 2024 --config skip_children=true --check <changed files>` and `git diff --check` |
+| Did a file grow too large, or two domains start depending on each other? | `bun run check:structure` |
+| Does every caller follow a changed signature? | `git grep -n <name>` on the branch merged with the current `dev`. Two branches can merge without a conflict and no longer compile together. |
+| Is the code copied, unused or more complex? | `jscpd`, `cargo machete` and `scc`, with the commands [below](#choose-a-measurement) |
+
+They do not prove that the code compiles. The [Rune workflow](../.github/workflows/rune-native.yml) builds `dev` and runs its tests on Windows, macOS and Linux after merges. The author of the change repairs what it breaks. Compile locally to reproduce a bug, measure a cost or try the application, once per attempt.
+
 ## What the structure check counts
 
 From the repository root with the [pinned Bun](../CONTRIBUTING.md#prerequisites):
