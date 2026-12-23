@@ -31,7 +31,7 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("DELETE",r"^/api/workspaces/[^/]+/worktrees/[^/]+$"),
     // `instance/api` delegates route and ownership enforcement to `opencode_proxy::relay`.
     ("GET POST PUT PATCH DELETE",r"^/workspaces/[^/]+/instance/api/.+$"),
-    ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/summaries|/msn_[a-z0-9_-]+)?|/msn_[a-z0-9_-]+/content))$"),
+    ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/summaries|/msn_[a-z0-9_-]+(?:/map|/text)?)?|/msn_[a-z0-9_-]+/content))$"),
     ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions(?:/v3)?/msn_[a-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),

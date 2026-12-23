@@ -1,5 +1,8 @@
 //! HTTP compatibility adapter over `missions-v3` RPCs, split by route family.
 //!
+//! A remote or mobile application can be older than its server. A family retires in the stable release after the first
+//! one whose application no longer calls it, never in the same one.
+//!
 //! Active families and retirement conditions:
 //! - Playbooks (`GET /api/missions/playbooks`): full contract with rendered instructions for Rune's Playbook view
 //!   (`codenomad-client/src/missions/playbooks.rs`); retire once Rune reads full playbooks from `/missions/v3`.
@@ -176,7 +179,7 @@ async fn read_target(app: &App, wid: &str, mission_id: &str) -> Result<(OpenedWo
     read_document(app, wid, mission_id, json!({"compact":true})).await
 }
 
-async fn read_document(
+pub(super) async fn read_document(
     app: &App,
     wid: &str,
     mission_id: &str,

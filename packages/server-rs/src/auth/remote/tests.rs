@@ -38,7 +38,9 @@ fn remote_catalog_admits_mission_content_reads_and_v3_writes() {
     let m = "/api/workspaces/ws-1/missions";
     assert!(admitted("GET", "/api/missions/playbooks") && admitted("GET", "/api/missions/v3/playbooks"));
     assert!(admitted("HEAD", &format!("{m}/msn_abc123/content")));
-    for p in ["/msn_abc123/content", "/v3", "/v3/summaries", "/v3/msn_abc123"] {
+    for p in
+        ["/msn_abc123/content", "/v3", "/v3/summaries", "/v3/msn_abc123", "/v3/msn_abc123/map", "/v3/msn_abc123/text"]
+    {
         assert!(admitted("GET", &format!("{m}{p}")));
     }
     assert!(["", "/msn_abc123", "/msn_abc123/tasks"].iter().all(|p| !admitted("GET", &format!("{m}{p}"))));
