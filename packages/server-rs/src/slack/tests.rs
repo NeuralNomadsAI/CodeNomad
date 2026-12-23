@@ -204,6 +204,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) sl: Arc<FakeSlackState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     pub(super) data_dir: std::path::PathBuf,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -307,6 +308,8 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -546,7 +549,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, sl, oc, data_dir, servers: vec![oc_server, ws_server, sl_server] }
+    TestHarness { app, sl, oc, forms, data_dir, servers: vec![oc_server, ws_server, sl_server] }
 }
 
 pub(super) async fn call_slack_route(

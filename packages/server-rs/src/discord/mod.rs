@@ -2,6 +2,7 @@
 //! Centralizes one Bot/Gateway adapter per server, one-time pairing codes, per-channel revocable
 //! principals, and bidirectional thread <-> channel mirroring.
 pub mod api;
+mod forms;
 mod gateway;
 mod inbound;
 pub mod model;
@@ -13,6 +14,8 @@ mod worker;
 
 #[cfg(test)]
 mod bridge_tests;
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

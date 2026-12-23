@@ -246,6 +246,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) dc: Arc<FakeDiscordState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -431,6 +432,8 @@ pub(super) async fn setup(label: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -439,6 +442,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
 
     // 2. Fake Discord WebSocket Gateway server.
     let dc = Arc::new(FakeDiscordState::default());
+    let edited = forms.clone();
     let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gw_addr = gw_listener.local_addr().unwrap();
     let gw_url = format!("ws://{gw_addr}");
@@ -541,8 +545,9 @@ pub(super) async fn setup(label: &str) -> TestHarness {
             patch(
                 move |Path((channel_id, message_id)): Path<(String, String)>,
                       headers: HeaderMap,
-                      Json(_): Json<Value>| {
+                      Json(body): Json<Value>| {
                     let dc = dc_patch.clone();
+                    edited.edits.lock().unwrap().push(body);
                     async move {
                         match extract_bot_token(&headers) {
                             Some(t) if t == VALID_TOKEN || t == VALID_TOKEN_BOT2 => {}
@@ -628,7 +633,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, dc, oc, servers: vec![oc_server, gw_server, rest_server] }
+    TestHarness { app, dc, oc, forms, servers: vec![oc_server, gw_server, rest_server] }
 }
 
 pub(super) async fn call_dc_route(

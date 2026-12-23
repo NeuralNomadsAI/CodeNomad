@@ -77,12 +77,13 @@ pub(super) fn announce_agent_message(app: &Shared, outcome: &PublishOutcome) {
     let (thread, message) = (&outcome.thread, &outcome.message);
     emit_thread_updated(app, thread);
     crate::push::notify_direct_message(app, &thread.id, &thread.target.session_id, &message.id);
-    if message.form.is_some() {
-        return;
-    }
-    app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
-    app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
-    app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
+    notify_messengers(app, &thread.id, &message.id);
+}
+
+pub(super) fn notify_messengers(app: &Shared, thread_id: &str, message_id: &str) {
+    app.telegram.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
+    app.discord.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
+    app.slack.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
 }
 
 async fn list_threads(
@@ -173,9 +174,7 @@ pub async fn submit_user_reply(
             if message.delivery.as_ref().is_some_and(|d| d.status == super::model::DeliveryStatus::Delivered)
                 && !super::bridge_common::is_external_bridge_device(message.device_id.as_deref())
             {
-                task_app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
-                task_app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
-                task_app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
+                notify_messengers(&task_app, &thread.id, &message.id);
             }
         }
         (finished, reconciled)

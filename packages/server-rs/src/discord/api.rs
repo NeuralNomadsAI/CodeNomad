@@ -341,6 +341,24 @@ pub async fn get_gateway_bot(
     Ok(info)
 }
 
+fn button_rows(buttons: &[ActionButton]) -> Value {
+    let rows = buttons.chunks(DISCORD_BUTTONS_PER_ROW).take(DISCORD_MAX_BUTTON_ROWS).map(|chunk| {
+        let components: Vec<Value> = chunk
+            .iter()
+            .map(|btn| {
+                json!({
+                    "type": 2,
+                    "style": 2,
+                    "label": truncate_chars(&btn.label, DISCORD_BUTTON_LABEL_LIMIT),
+                    "custom_id": btn.custom_id,
+                })
+            })
+            .collect();
+        json!({ "type": 1, "components": components })
+    });
+    rows.collect()
+}
+
 pub async fn send_message(
     token: &str,
     params: SendMessageParams<'_>,
@@ -362,22 +380,7 @@ pub async fn send_message(
         });
     }
     if !params.buttons.is_empty() {
-        let mut rows = Vec::new();
-        for chunk in params.buttons.chunks(DISCORD_BUTTONS_PER_ROW).take(DISCORD_MAX_BUTTON_ROWS) {
-            let comps: Vec<Value> = chunk
-                .iter()
-                .map(|btn| {
-                    json!({
-                        "type": 2,
-                        "style": 2,
-                        "label": truncate_chars(&btn.label, DISCORD_BUTTON_LABEL_LIMIT),
-                        "custom_id": btn.custom_id,
-                    })
-                })
-                .collect();
-            rows.push(json!({ "type": 1, "components": comps }));
-        }
-        body["components"] = Value::Array(rows);
+        body["components"] = button_rows(params.buttons);
     }
     let sent: SentDiscordMessage = send_json(
         with_bot_headers(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token),
@@ -424,11 +427,38 @@ pub async fn clear_message_components(
     test_base: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
+    patch_message(token, channel_id, message_id, json!({ "components": [] }), test_base, cancel).await
+}
+
+pub async fn edit_message(
+    token: &str,
+    channel_id: &str,
+    message_id: &str,
+    content: &str,
+    buttons: &[ActionButton],
+    test_base: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<(), ApiError> {
+    let body = json!({
+        "content": content,
+        "components": button_rows(buttons),
+        "allowed_mentions": { "parse": [] },
+    });
+    patch_message(token, channel_id, message_id, body, test_base, cancel).await
+}
+
+async fn patch_message(
+    token: &str,
+    channel_id: &str,
+    message_id: &str,
+    body: Value,
+    test_base: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<(), ApiError> {
     let cid = validate_snowflake(channel_id, "Invalid Discord channelId").map_err(|m| ApiError::Rejected(m.into()))?;
     let mid = validate_snowflake(message_id, "Invalid Discord messageId").map_err(|m| ApiError::Rejected(m.into()))?;
     let client = shared_client()?;
     let url = format!("{}/channels/{cid}/messages/{mid}", resolve_base(test_base));
-    let body = json!({ "components": [] });
     send_no_content(
         with_bot_headers(client.patch(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token),
         &[token],

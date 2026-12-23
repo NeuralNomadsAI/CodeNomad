@@ -5,6 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     api::{self, DiscordInteraction, DiscordMessage, InteractionResponse, SendMessageParams},
+    forms,
     model::{
         DISCORD_TEXT_CHAR_LIMIT, PairedChannel, now_ms, parse_bridge_command, parse_pairing_command, sanitize_label,
         strip_bot_mention, truncate_chars,
@@ -15,7 +16,8 @@ use super::{
 use crate::{
     Shared,
     direct::{
-        model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, Sender, sanitize_text},
+        form_chat::latest_unanswered_question,
+        model::{DeliveryStatus, MAX_TEXT_CHARS, Sender, sanitize_text},
         store::ReplyInput,
     },
 };
@@ -68,6 +70,7 @@ pub(super) async fn handle_interaction(
         .await;
         return;
     };
+    let (tok, action) = tok.split_once(':').map_or((tok, None), |(tok, action)| (tok, Some(action)));
     let Some(target) = app.discord.lookup_callback_token(tok) else {
         let _ = api::respond_interaction(
             &inter.id,
@@ -84,7 +87,9 @@ pub(super) async fn handle_interaction(
         return;
     }
 
-    if let Ok(thread) = app.direct.get_thread(&target.thread_id) {
+    if action.is_none()
+        && let Ok(thread) = app.direct.get_thread(&target.thread_id)
+    {
         let expected_cid = format!("dc_choice_{}", target.token);
         let answered_by_other = thread.messages.iter().any(|m| {
             m.sender == Sender::User
@@ -115,6 +120,16 @@ pub(super) async fn handle_interaction(
     )
     .await;
 
+    let app_id = inter.application_id.as_deref().or(ready_app_id).or(snap.bot_id.as_deref());
+    if let Some(action) = action {
+        let message_id = inter.message.as_ref().map(|m| m.id.as_str());
+        let notice = forms::press(app, &snap.bot_token, &principal, &target, action, message_id, stop).await;
+        if let (Some(aid), Some(notice)) = (app_id, notice) {
+            let _ = api::send_interaction_followup(aid, &inter.token, &notice, test_base.as_deref(), stop).await;
+        }
+        return;
+    }
+
     let input = ReplyInput {
         thread_id: target.thread_id.clone(),
         text: target.choice_label.clone(),
@@ -124,7 +139,6 @@ pub(super) async fn handle_interaction(
         client_message_id: format!("dc_choice_{}", target.token),
         device_id: Some(format!("discord:{}", actor.id)),
     };
-    let app_id = inter.application_id.as_deref().or(ready_app_id).or(snap.bot_id.as_deref());
     match crate::direct::submit_user_reply(app, &principal, input).await {
         Ok(outcome) => {
             let delivered = outcome.message.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered);
@@ -299,6 +313,9 @@ pub(super) async fn handle_message(
         }
     };
 
+    if forms::typed(app, &principal, &thread_id, in_reply_to.as_deref(), cleaned, &msg.id, stop).await {
+        return;
+    }
     if in_reply_to.is_none()
         && let Ok(thread) = app.direct.get_thread(&thread_id)
         && let Some(q) = latest_unanswered_question(&thread)
@@ -388,18 +405,6 @@ fn verify_unique_active_target(app: &Shared, channel_id: &str, route: InboundRou
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn latest_unanswered_question(thread: &DirectThread) -> Option<&DirectMessage> {
-    thread.messages.iter().rev().find(|m| {
-        m.sender == Sender::Agent
-            && m.kind.expects_reply()
-            && !thread.messages.iter().any(|r| {
-                r.sender == Sender::User
-                    && r.in_reply_to.as_deref() == Some(m.id.as_str())
-                    && r.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
-            })
-    })
 }
 
 fn format_thread_list(app: &Shared) -> String {

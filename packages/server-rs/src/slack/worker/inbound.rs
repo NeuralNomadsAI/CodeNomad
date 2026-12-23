@@ -4,11 +4,12 @@
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::emit_status_updated;
+use super::{emit_status_updated, forms};
 use crate::{
     Shared,
     direct::{
-        model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, Sender, sanitize_text},
+        form_chat::latest_unanswered_question,
+        model::{DeliveryStatus, MAX_TEXT_CHARS, Sender, sanitize_text},
         store::ReplyInput,
     },
     slack::{
@@ -237,6 +238,10 @@ async fn handle_im_message(
         }
     };
 
+    let reply_ts = thread_ts.as_deref();
+    if forms::typed(app, &principal, &thread_id, in_reply_to.as_deref(), trimmed, reply_ts, stop).await {
+        return;
+    }
     if in_reply_to.is_none()
         && let Ok(thread) = app.direct.get_thread(&thread_id)
         && let Some(q) = latest_unanswered_question(&thread)
@@ -320,11 +325,16 @@ async fn handle_block_action(
     let Some(principal) = app.slack.principal_for_authorized_sender(&channel_id, &user_id) else {
         return;
     };
-    let Some(target) = app.slack.lookup_callback_token(&token) else {
+    let (tok, action) = token.split_once(':').map_or((token.as_str(), None), |(tok, action)| (tok, Some(action)));
+    let Some(target) = app.slack.lookup_callback_token(tok) else {
         return;
     };
     // Strictly verify the callback token's `(channel_id, thread_ts)` binding.
     if target.channel_id != channel_id || target.thread_ts != thread_ts {
+        return;
+    }
+    if let Some(action) = action {
+        forms::press(app, &snap.bot_token, &principal, &target, action, &message_ts, stop).await;
         return;
     }
 
@@ -345,6 +355,7 @@ async fn handle_block_action(
                 &channel_id,
                 &message_ts,
                 &updated_text,
+                &[],
                 test_base.as_deref(),
                 stop,
             )
@@ -365,9 +376,16 @@ async fn handle_block_action(
     if let Ok(outcome) = crate::direct::submit_user_reply(app, &principal, input).await
         && outcome.message.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
     {
-        let _ =
-            api::update_message(&snap.bot_token, &channel_id, &message_ts, &updated_text, test_base.as_deref(), stop)
-                .await;
+        let _ = api::update_message(
+            &snap.bot_token,
+            &channel_id,
+            &message_ts,
+            &updated_text,
+            &[],
+            test_base.as_deref(),
+            stop,
+        )
+        .await;
     }
 }
 
@@ -400,18 +418,6 @@ fn verify_unique_active_target(
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn latest_unanswered_question(thread: &DirectThread) -> Option<&DirectMessage> {
-    thread.messages.iter().rev().find(|m| {
-        m.sender == Sender::Agent
-            && m.kind.expects_reply()
-            && !thread.messages.iter().any(|r| {
-                r.sender == Sender::User
-                    && r.in_reply_to.as_deref() == Some(m.id.as_str())
-                    && r.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
-            })
-    })
 }
 
 fn format_thread_list(app: &Shared) -> String {

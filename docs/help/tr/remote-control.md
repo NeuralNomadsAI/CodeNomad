@@ -138,7 +138,7 @@ Yerel Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri ar
 
 Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Özel bir konudaki yanıtlar, doğrudan mesaj yanıtları ve satır içi seçim düğmeleri ilgili oturuma geri yönlendirilir; konular arası çapraz yanıtlar ve belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
 
-İzinler, yerel formlar ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
+Bir ajanın sorusunu Telegram üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
 
 ## Discord köprüsü {#discord-bridge}
 
@@ -150,7 +150,7 @@ Yerleşik Discord köprüsü, herkese açık bir webhook uç noktası olmadan Di
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçip **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
 5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan kanal** seçmek, eşleştirilmiş kanalları yönetmek, **Belirteci değiştir** veya **Botu kaldır** işlemleri için **Gelişmiş** bölümünü açın.
 
-İzinler, yerleşik formlar ve Wayfinder insan kapıları CodeNomad içinde kalır ve Discord’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini kullanın.
+Bir ajanın sorusunu Discord üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan kapıları CodeNomad içinde kalır ve Discord’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini kullanın.
 
 ## Slack köprüsü {#slack-bridge}
 
@@ -162,4 +162,4 @@ Yerleşik Slack köprüsü, herkese açık bir webhook veya açık bağlantı no
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her aracıyı kendi Slack ileti dizisinde ayırmak için **Özel Slack ileti dizisi oluştur** anahtarını açık bırakın ve **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
 5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan DM** seçmek, eşleştirilmiş Slack özel mesajlarını yönetmek, **Belirteçleri değiştir** veya **Uygulamayı kaldır** işlemleri için **Gelişmiş** bölümünü açın.
 
-İzinler, yerleşik formlar ve Wayfinder insan kapıları CodeNomad içinde kalır ve Slack’ten onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Uygulamayı kaldır** seçeneğini kullanın.
+Bir ajanın sorusunu Slack üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan kapıları CodeNomad içinde kalır ve Slack’ten onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Uygulamayı kaldır** seçeneğini kullanın.
