@@ -162,7 +162,7 @@ Lorsque CodeNomad fonctionne, les agents peuvent rechercher les conversations en
 
 Fermer un projet ou toutes les fenêtres n’arrête pas les Missions : le serveur CodeNomad continue leurs tours et leur calendrier. Quand le serveur lui-même s’arrête, un agent déjà au travail finit son tour, puis les Missions reprennent au retour du serveur ; les exécutions planifiées manquées entre-temps ont lieu une seule fois. Ce que vous avez mis en pause ou arrêté le reste.
 
-Si vous revenez à une version de CodeNomad antérieure aux missions dans le serveur, elles reviennent telles qu’elles étaient au moment de la mise à jour, en pause : reprenez celles qui doivent continuer.
+Si vous revenez à une version de CodeNomad antérieure aux missions dans le serveur, elles reviennent telles qu’elles étaient au moment de la mise à jour, normalement en pause : vérifiez-les, puis reprenez celles qui doivent continuer.
 
 Une Mission ponctuelle en cours continue d’attribuer ses tâches et de transmettre leurs rapports même si aucune fenêtre CodeNomad n’a le projet ouvert. Les variables d’environnement et les réglages de permissions modifiés dans CodeNomad s’appliquent de nouveau à ces conversations dès que le projet est ouvert.
 

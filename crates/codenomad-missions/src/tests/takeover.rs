@@ -21,6 +21,7 @@ fn one_bad_document_does_not_hold_the_others() {
             json!({ "projectID": "global", "updatedAt": 99 }),
         ),
         doc("msn_a", "paused", json!({})),
+        doc("msn_b", "idle", json!({ "projectID": "global" })),
         json!({ "version": 3, "id": "msn_b", "nodes": [] }),
         json!({ "cursor": 1 }),
         doc("msn_c", "completed", json!({})),

@@ -115,7 +115,11 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         moving.sort_by_key(|doc| doc["parentID"].is_string());
         for doc in moving {
             let id = text(doc, "id").to_owned();
-            match pause(app, endpoint, doc).await {
+            let answer = pause(app, endpoint, doc).await;
+            // Only its last answer counts.
+            refused.remove(&id);
+            silent.remove(&id);
+            match answer {
                 Paused::Yes => {}
                 Paused::Unseen => drop(unseen.insert(id)),
                 Paused::Refused(why) => drop(refused.insert(id, why)),
@@ -164,7 +168,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         let why = refused.get(id).map(String::as_str).unwrap_or("it had left");
         log_file::warn("missions", &format!("Mission {id} moves without the pause of the plugin: {why}"));
         // As the pause does. The opening of its pass follows, whatever happens to this.
-        if let Some(session) = doc["sessionID"].as_str().filter(|_| doc["status"] == "running") {
+        for session in at_work(doc) {
             let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
         }
     }
@@ -227,6 +231,19 @@ fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<
 
 fn moves(doc: &Value) -> bool {
     matches!(text(doc, "status"), "running" | "idle")
+}
+
+/// The conversations of its open run: the coordinator and its tasks. Without such a run, they work for the user.
+fn at_work(doc: &Value) -> Vec<&str> {
+    let all = |field: &str| doc[field].as_array().into_iter().flatten();
+    let open = |run: &Value| run["status"] == "running" && run["shell"] != true;
+    if doc["status"] != "running" || !all("runs").any(open) {
+        return vec![];
+    }
+    let tasks = all("nodes").filter(|node| node["kind"] == "task" && node["status"] == "running");
+    let mut sessions: Vec<&str> = tasks.chain([doc]).filter_map(|item| item["sessionID"].as_str()).collect();
+    sessions.dedup();
+    sessions
 }
 
 fn text<'a>(doc: &'a Value, field: &str) -> &'a str {

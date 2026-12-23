@@ -212,14 +212,13 @@ impl Store {
         let mut seen = HashSet::new();
         found.retain(|doc| {
             let id = doc["id"].as_str().unwrap_or_default().to_owned();
-            if seen.contains(&id) {
+            // Even when it cannot be read, the original must not come back instead.
+            if !seen.insert(id.clone()) {
                 return false;
             }
             let taken = trial.try_document(doc);
             if let Err(err) = &taken {
                 left.push(format!("Mission {id} cannot be read: {err}"));
-            } else {
-                seen.insert(id);
             }
             taken.is_ok()
         });
