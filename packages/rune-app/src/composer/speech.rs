@@ -7,11 +7,14 @@ mod guard;
 mod partial;
 mod poll;
 mod recovery;
+mod transcribe;
 mod view;
 mod voice_typing;
 
 pub(super) use availability::capabilities_failed;
-pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
+pub(crate) use availability::{
+    dictation_opens_settings, loaded_capabilities, transcribes, unavailable_reason,
+};
 pub(crate) use dictation::handle_escape;
 pub(crate) use gesture::{
     awaits_words, send_after_words, shortcut_held, shortcut_pressed, shortcut_released,
@@ -21,6 +24,7 @@ pub(crate) use poll::poll;
 pub(crate) use recovery::{
     discard_recovered_transcript_for, insert_recovered_transcript_for, recovered_transcript,
 };
+pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
 
 use std::rc::Rc;

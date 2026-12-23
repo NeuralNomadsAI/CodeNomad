@@ -1,7 +1,4 @@
 //! Speech synthesis by the device's own voices: text in, PCM out, nothing played.
-// Nothing reads messages aloud through it yet.
-#![allow(dead_code)]
-
 #[cfg(windows)]
 mod winrt;
 

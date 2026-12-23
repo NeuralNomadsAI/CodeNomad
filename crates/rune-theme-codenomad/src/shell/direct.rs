@@ -5,7 +5,7 @@ mod cards;
 pub use call::{CallBar, call_bar, call_button, call_consent};
 pub use cards::{
     ChoiceAction, DeliveryTone, Filter, MessageCard, ThreadRow, filter_bar, message_card,
-    question_form, reply_footer, status_state, thread_row,
+    question_form, reply_footer, status_state, talk_button, thread_row,
 };
 
 use crate::{

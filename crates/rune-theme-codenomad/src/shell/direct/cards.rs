@@ -4,8 +4,10 @@ use crate::{
     Length, Space, TextRole,
     button::{Button, ButtonSurface},
     chip::{Chip, ChipTone},
+    composer,
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
+    live_voice::{CallStatus, status_line},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
     tokens,
@@ -336,12 +338,28 @@ pub fn question_form(fields: El, error: Option<El>, actions: El) -> El {
     form.child(actions)
 }
 
+/// Turns the thread's microphone on and off.
+pub fn talk_button<S: 'static>(
+    label: &str,
+    on: bool,
+    invoke: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::toggle(&composer::icons::MIC, label, on)
+        .profile(IconButtonProfile::Compact)
+        .key("direct-talk")
+        .help(label)
+        .on_press_tx(invoke)
+        .build()
+}
+
 pub fn reply_footer<S: 'static>(
     input: rune_kit::TextInput,
     send_label: &str,
     send_disabled: bool,
     error: Option<&str>,
     on_send: impl Fn(&mut S, &mut Tx) + 'static,
+    talk: Option<El>,
+    status: Option<CallStatus<'_>>,
 ) -> El {
     let dark_mode = layout::dark();
     let touch = layout::touch_controls();
@@ -360,7 +378,11 @@ pub fn reply_footer<S: 'static>(
         .on_press_tx(on_send)
         .build();
 
-    let mut input = input.width(None).trailing(send_btn);
+    let trailing = match talk {
+        Some(talk) => row().center_y().gap(xs).child(talk).child(send_btn),
+        None => send_btn,
+    };
+    let mut input = input.width(None).trailing(trailing);
     if touch {
         input = input
             .large()
@@ -380,6 +402,9 @@ pub fn reply_footer<S: 'static>(
         .fill(t.color("surface-chrome"))
         .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-divider"));
 
+    if let Some(status) = status {
+        box_el = box_el.child(status_line("direct-talk-status", &status));
+    }
     if let Some(err) = error {
         box_el = box_el.child(
             text(err)

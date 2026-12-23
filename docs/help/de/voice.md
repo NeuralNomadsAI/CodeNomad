@@ -87,6 +87,12 @@ Der Server erlaubt gleichzeitig ein Live-Gespräch pro angemeldetem Nutzer oder 
 
 Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert den Abbruch der aktuellen Antwort an. Bei Gemini Live stoppt **Wiedergabe stoppen** nur den Ton auf diesem Gerät. Gemini kann weiter antworten und Anfragen an den Agenten senden.
 
+### In einem Direkt-Thread sprechen {#direct-talk}
+
+Öffnen Sie in **Direkt** einen Thread, tippen Sie auf das Mikrofon im Antwortfeld und sprechen Sie. Nach einer kurzen Pause werden Ihre Worte genau so, wie Sie sie gesagt haben, an den Agenten gesendet, und jede neue Nachricht des Threads wird vorgelesen; sprechen Sie, um das Vorlesen zu stoppen. Tippen Sie erneut auf das Mikrofon, um zu beenden. Auch das Verlassen des Threads oder das Starten einer anderen Sprachfunktion, etwa eines Anrufs, beendet es. `Escape` verwirft zuerst die noch nicht gesendeten Worte und stoppt dann das Vorlesen.
+
+Es ist keine Konversations-Engine beteiligt. **Hex (lokal)** transkribiert Ihre Worte, wenn es Ihre [Diktier-Engine](#desktop-dictation) ist, sonst der Transkriptionsdienst des Servers; bei der Diktier-Engine **System** wählen Sie zuerst eine dieser beiden. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Fehlt etwas, öffnen sich die Spracheinstellungen.
+
 ### Anruf aus Direkt {#direct-call}
 
 Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. In der Android-App bleibt der Bildschirm während eines Anrufs an; das Sperren des Telefons oder der Wechsel zu einer anderen App unterbricht ihn.

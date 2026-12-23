@@ -72,7 +72,7 @@ endpoint untouched.
 - The shortcut's release reaches the router through `on_key_up` on the shell root ([`shell/render.rs`](../packages/rune-app/src/shell/render.rs)), mounted only while the shortcut is held: Rune's typing fast path is off while a key-up handler is mounted. The press turns **Dictation mode** on, opens Voice settings when setup is missing, and focuses the composer.
 - Send while listening or transcribing records the request on the dictation. [`poll.rs`](../packages/rune-app/src/composer/speech/poll.rs) sends only after it has inserted the words; recovery, an error, an empty transcript or a cancelled dictation send nothing.
 - Escape cancels before any other Escape action of the composer.
-- A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
+- A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call or a [Direct thread's voice](DIRECT_CHANNEL.md#thread-voice) starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
 
 ## Native audio capture and limits
 
@@ -89,7 +89,7 @@ endpoint untouched.
 
 ## System voices
 
-[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable.
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. [Direct's thread voice](DIRECT_CHANNEL.md#thread-voice) reads with it when the server has no speech synthesis.
 
 ## System dictation
 

@@ -36,7 +36,7 @@ fn active(s: &State) -> bool {
     s.shell.direct.call.setup.is_some() || s.direct_call.is_running()
 }
 
-fn hang_up(s: &mut State) {
+pub(super) fn hang_up(s: &mut State) {
     s.shell.direct.call.setup = None;
     s.direct_call.dismiss();
 }
@@ -53,6 +53,7 @@ fn toggle(s: &mut State, _: &mut Tx) {
     // Only one call at a time: the user is leaving the other one for this one.
     live_voice::dismiss(s);
     hang_up(s);
+    s.shell.direct.talk = None;
     s.shell.direct.call.setup = Some(rx);
     let wake = s.wake.clone();
     platform::spawn(async move {

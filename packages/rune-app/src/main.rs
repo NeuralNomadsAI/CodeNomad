@@ -188,7 +188,9 @@ impl State {
     }
 
     pub(crate) fn on_voice_call(&self) -> bool {
-        self.composer.live_voice.is_running() || self.direct_call.is_running()
+        self.composer.live_voice.is_running()
+            || self.direct_call.is_running()
+            || shell::direct::is_talking(self)
     }
 
     pub(crate) fn close_timeline_search(&mut self) {

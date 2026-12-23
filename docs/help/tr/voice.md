@@ -87,6 +87,12 @@ Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleşti
 
 OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın iptal edilmesini ister. Gemini Live’da **Oynatmayı durdur** yalnızca bu cihazdaki sesi keser; Gemini yanıt üretmeye ve ajana istek göndermeye devam edebilir.
 
+### Doğrudan ileti dizisinde konuşun {#direct-talk}
+
+**Doğrudan** içinde bir ileti dizisi açın, yanıt alanındaki mikrofona dokunun ve konuşun. Kısa bir sessizlikten sonra sözleriniz söylediğiniz gibi ajana gönderilir ve dizinin her yeni mesajı yüksek sesle okunur; okumayı durdurmak için konuşun. Bitirmek için mikrofona yeniden dokunun. Diziden çıkmak veya arama dahil başka bir ses özelliğini başlatmak da bunu bitirir. `Escape` önce henüz gönderilmemiş sözleri atar, sonra okumayı durdurur.
+
+Konuşma motoru kullanılmaz. [Dikte motorunuz](#desktop-dictation) **Hex (yerel)** ise sözlerinizi o, değilse sunucunun yazıya dökme hizmeti yazar; **Sistem** diktesi seçiliyse önce bu ikisinden birini seçin. Mesajlar sunucunun [oynatma](#playback) sesiyle, sunucuda yoksa Windows ve Android’de cihazın sesiyle okunur. Bir şey eksikse Ses ayarları açılır.
+
 ### Doğrudan içinden arama {#direct-call}
 
 **Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.

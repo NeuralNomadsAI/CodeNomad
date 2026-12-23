@@ -3,7 +3,7 @@
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode as Status, header},
     middleware::{self, Next},
     response::Response,
@@ -122,6 +122,13 @@ struct ReplyBody {
     source_ref: Option<SourceRef>,
 }
 
+#[derive(Deserialize)]
+struct ReplyQuery {
+    /// The answer will be read aloud.
+    #[serde(default)]
+    spoken: bool,
+}
+
 pub struct SubmitReplyOutcome {
     pub thread: DirectThread,
     pub message: super::model::DirectMessage,
@@ -136,6 +143,15 @@ pub async fn submit_user_reply(
     app: &Shared,
     principal: &Principal,
     input: ReplyInput,
+) -> Result<SubmitReplyOutcome, Error> {
+    submit_reply(app, principal, input, false).await
+}
+
+async fn submit_reply(
+    app: &Shared,
+    principal: &Principal,
+    input: ReplyInput,
+    spoken: bool,
 ) -> Result<SubmitReplyOutcome, Error> {
     let lock = app.direct.reply_lock(&input.thread_id, &input.client_message_id);
     let guard = lock.lock_owned().await;
@@ -165,6 +181,7 @@ pub async fn submit_user_reply(
             &task_thread,
             &task_msg,
             task_choice_label.as_deref(),
+            spoken,
             needs_reconcile,
         )
         .await;
@@ -193,6 +210,7 @@ async fn post_reply(
     Extension(principal): Extension<Principal>,
     admission: Option<Extension<DeviceAdmission>>,
     Path(id): Path<String>,
+    Query(query): Query<ReplyQuery>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {
@@ -236,10 +254,11 @@ async fn post_reply(
     };
     let device_id = admission.map(|Extension(a)| a.id.to_string());
 
-    let outcome = submit_user_reply(
+    let outcome = submit_reply(
         &app,
         &principal,
         ReplyInput { thread_id: id, text, in_reply_to, choice_id, source_ref, client_message_id, device_id },
+        query.spoken,
     )
     .await?;
     Ok(Json(json!({
@@ -289,6 +308,7 @@ async fn post_read(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
+    Query(query): Query<ReplyQuery>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {

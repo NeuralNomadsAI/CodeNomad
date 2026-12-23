@@ -13,7 +13,6 @@ pub(crate) mod hex;
 pub(crate) mod live_audio;
 pub(crate) mod playback;
 pub(crate) mod system_voice;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod wav;
 
 #[cfg(target_os = "android")]
@@ -410,6 +409,18 @@ pub(crate) fn invalidate_dictation_route_cache(wake: Option<codenomad_client::Wa
 pub(crate) fn update_cached_dictation_route(route: DictationRoute) {
     route_cache::set_known(route);
 }
+
+/// Reads the stored choice now, for a caller that may block: the first cached read of a computer
+/// still answers `PreferenceUnavailable`.
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub(crate) fn refresh_dictation_route() {
+    if !cfg!(target_os = "ios") {
+        route_cache::set_known(probe_dictation_route_blocking());
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn refresh_dictation_route() {}
 
 /// Fresh, uncached authorization check immediately before uploading dictation audio to the API.
 /// Matches `useDeviceDictation.ts`'s `authorizeApi()` privacy guarantee.

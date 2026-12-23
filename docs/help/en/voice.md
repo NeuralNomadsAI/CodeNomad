@@ -87,6 +87,12 @@ The server allows one live conversation at a time per signed-in user, or per pai
 
 With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellation of the current reply. With Gemini Live, **Stop playback** only silences the reply on this device; Gemini can continue generating it and send requests to the agent.
 
+### Talk in a Direct thread {#direct-talk}
+
+Open a thread in **Direct**, tap the microphone in the reply field and speak. After a short silence your words are sent to the agent exactly as you said them, and each new message of the thread is read aloud; speak to stop the reading. Tap the microphone again to end. Leaving the thread or starting another voice feature, including a call, also ends it. `Escape` first drops words not yet sent, then stops the reading.
+
+No conversation engine is involved. **Hex (local)** transcribes your words when it is your [dictation engine](#desktop-dictation), otherwise the server's transcription service does; with **System** dictation, choose one of those two first. Messages are read with the server's [playback](#playback) voice, or with the device's voice on Windows and Android when the server has none. If something is missing, the Voice settings open.
+
 ### Call from Direct {#direct-call}
 
 In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. In the Android app, the screen stays on during a call; locking the phone or switching to another app pauses it.

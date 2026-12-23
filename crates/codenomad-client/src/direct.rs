@@ -173,6 +173,9 @@ pub struct ReplyRequest {
     pub choice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<SourceRef>,
+    /// The answer will be read aloud. Sent as a query, which older servers ignore.
+    #[serde(skip)]
+    pub spoken: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -279,8 +282,9 @@ pub async fn send_reply(
     if !valid_thread_id(thread_id) {
         return Err(Error::Invalid);
     }
+    let query = if request.spoken { "?spoken=true" } else { "" };
     let url = format!(
-        "{}{ROOT}/{thread_id}/replies",
+        "{}{ROOT}/{thread_id}/replies{query}",
         backend.base.trim_end_matches('/')
     );
     let response = backend

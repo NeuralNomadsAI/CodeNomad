@@ -1,8 +1,8 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
     View, active_backend, back_to_inbox, call, forms, latest_unanswered_agent_message, open_thread,
-    request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, unread_count,
-    window,
+    request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, talk,
+    unread_count, window,
 };
 use crate::{State, screen, strings::t};
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
@@ -156,12 +156,22 @@ pub(super) fn render_native_window(s: &State) -> El {
                     Some(footer),
                     true,
                 ),
-                Some(Box::new(screen::action_tx(&scope, back_to_inbox))
-                    as Box<dyn Fn(&mut State, &mut Tx)>),
+                Some(
+                    Box::new(screen::action_tx(&scope, escape)) as Box<dyn Fn(&mut State, &mut Tx)>
+                ),
             )
         }
     };
     theme::native_frame(content, on_escape)
+}
+
+/// Escape in a thread: the microphone's words or reading first.
+fn escape(s: &mut State, tx: &mut Tx) {
+    if talk::escape(s) {
+        tx.instant();
+    } else {
+        back_to_inbox(s, tx);
+    }
 }
 
 fn on_drag(
@@ -436,6 +446,8 @@ fn build_thread_parts<'a>(
         send_disabled,
         send_err,
         screen::action_tx(scope, submit_draft_reply),
+        talk::button(s, scope),
+        s.shell.direct.talk.as_ref().map(|talk| talk.status()),
     );
     (header_info, body_items, footer)
 }
@@ -508,7 +520,7 @@ fn render_thread_overlay(
         on_drag(scope),
         on_resize(scope),
         close,
-        Some(Box::new(screen::action_tx(scope, back_to_inbox))),
+        Some(Box::new(screen::action_tx(scope, escape))),
     ));
 }
 

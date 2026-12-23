@@ -65,7 +65,8 @@ pub(super) fn system_engine(s: &State) -> Option<SystemDictation> {
     used.then(platform::speech::system_dictation).flatten()
 }
 
-fn transcribes(caps: &SpeechCapabilities) -> bool {
+/// The server has a transcription service.
+pub(crate) fn transcribes(caps: &SpeechCapabilities) -> bool {
     caps.available && caps.stt_configured && caps.supports_stt
 }
 

@@ -87,6 +87,12 @@ Le serveur autorise une seule conversation en direct à la fois par utilisateur 
 
 Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l’annulation de la réponse en cours. Avec Gemini Live, **Arrêter la lecture** coupe seulement le son sur cet appareil : Gemini peut poursuivre sa réponse et envoyer des demandes à l’agent.
 
+### Parler dans un fil direct {#direct-talk}
+
+Ouvrez un fil dans **Fil direct**, touchez le micro du champ de réponse et parlez. Après un court silence, vos mots sont envoyés à l’agent exactement comme vous les avez dits, et chaque nouveau message du fil est lu à voix haute ; parlez pour arrêter la lecture. Touchez de nouveau le micro pour terminer. Quitter le fil ou lancer une autre fonction vocale, y compris un appel, y met aussi fin. `Escape` abandonne d’abord les mots pas encore envoyés, puis arrête la lecture.
+
+Aucun moteur de conversation n’intervient. **Hex (local)** transcrit vos mots quand c’est votre [moteur de dictée](#desktop-dictation), sinon le service de transcription du serveur s’en charge ; avec la dictée **Système**, choisissez d’abord l’un des deux. Les messages sont lus avec la voix de [lecture](#playback) du serveur ou, s’il n’en a pas, avec la voix de l’appareil sous Windows et Android. S’il manque quelque chose, les réglages Voix s’ouvrent.
+
 ### Appeler depuis le Fil direct {#direct-call}
 
 Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant vous dit ce qui attend, annonce les nouveaux messages à leur arrivée sans vous couper la parole et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. Il peut aussi remplir le formulaire de question d’un agent : il pose les questions une par une, puis envoie vos choix une fois que vous les avez confirmés. Dans l’application Android, l’écran reste allumé pendant l’appel ; verrouiller le téléphone ou passer à une autre application le met en pause.

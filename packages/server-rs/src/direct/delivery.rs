@@ -363,6 +363,7 @@ pub async fn deliver_reply(
     thread: &DirectThread,
     reply: &DirectMessage,
     choice_label: Option<&str>,
+    spoken: bool,
     needs_reconcile: bool,
 ) -> Result<DeliveryOutcome, String> {
     let opencode_message_id = reply
@@ -393,7 +394,7 @@ pub async fn deliver_reply(
 
     let payload = json!({
         "id": opencode_message_id,
-        "text": format_session_prompt(thread, reply, choice_label),
+        "text": format_session_prompt(thread, reply, choice_label, spoken),
         "delivery": "steer",
     });
     send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {

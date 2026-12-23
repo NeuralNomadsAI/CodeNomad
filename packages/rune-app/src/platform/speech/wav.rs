@@ -45,6 +45,7 @@ pub fn encode_mono_s16le_wav_at(pcm: &[u8], sample_rate: u32) -> Option<Vec<u8>>
 }
 
 /// Validates a canonical 44-byte header 16 kHz mono 16-bit PCM WAV matching Tauri's `decode_wav`.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub fn is_canonical_mono_s16le_wav(wav: &[u8]) -> bool {
     if wav.len() <= 44 || wav.len() > MAX_WAV_BYTES || !wav.len().is_multiple_of(2) {
         return false;
@@ -66,7 +67,6 @@ pub fn is_canonical_mono_s16le_wav(wav: &[u8]) -> bool {
 }
 
 /// Parses an uncompressed 16-bit PCM RIFF/WAVE file (any sample rate, 1..=8 channels, arbitrary chunk order).
-#[cfg(any(not(target_arch = "wasm32"), test))]
 pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
@@ -75,7 +75,8 @@ pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
     let mut fmt: Option<(u32, u16)> = None;
     let mut pcm: Option<Vec<u8>> = None;
 
-    while offset + 8 <= bytes.len() {
+    // A streamed WAV declares 0xFFFFFFFF as its data size: saturate on 32-bit targets.
+    while bytes.len().saturating_sub(offset) >= 8 {
         let id = &bytes[offset..offset + 4];
         let size = u32::from_le_bytes([
             bytes[offset + 4],
@@ -84,7 +85,7 @@ pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
             bytes[offset + 7],
         ]) as usize;
         offset += 8;
-        let end = offset.checked_add(size)?.min(bytes.len());
+        let end = offset.saturating_add(size).min(bytes.len());
         if id == b"fmt " && end - offset >= 16 {
             let chunk = &bytes[offset..end];
             let format_tag = u16::from_le_bytes([chunk[0], chunk[1]]);
@@ -102,10 +103,7 @@ pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
         } else if id == b"data" && end > offset {
             pcm = Some(bytes[offset..end].to_vec());
         }
-        offset = offset.checked_add(size)?;
-        if size % 2 == 1 {
-            offset = offset.saturating_add(1);
-        }
+        offset = offset.saturating_add(size).saturating_add(size % 2);
     }
 
     let (sample_rate, channels) = fmt?;
@@ -115,6 +113,25 @@ pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
         channels,
         pcm,
     })
+}
+
+/// Mono PCM16 at `to` Hz from the first channel of PCM16 at `from` Hz, by linear interpolation.
+pub fn resample_mono(pcm: &[u8], channels: u16, from: u32, to: u32) -> Vec<u8> {
+    let samples: Vec<i64> = pcm
+        .chunks_exact(2 * usize::from(channels.max(1)))
+        .map(|frame| i64::from(i16::from_le_bytes([frame[0], frame[1]])))
+        .collect();
+    let (from, to) = (u64::from(from.max(1)), u64::from(to.max(1)));
+    let len = samples.len() as u64 * to / from;
+    (0..len)
+        .flat_map(|i| {
+            let at = i * from;
+            let index = (at / to) as usize;
+            let next = samples.get(index + 1).unwrap_or(&samples[index]);
+            let step = (next - samples[index]) * (at % to) as i64 / to as i64;
+            ((samples[index] + step) as i16).to_le_bytes()
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -317,7 +317,12 @@ pub fn validate_choices(raw: Vec<Choice>) -> Result<Vec<Choice>, &'static str> {
 
 /// Frames a human direct-thread reply for delivery into the target OpenCode session.
 /// Explicitly distinguishes direct messages from permission approvals, forms, and Wayfinder gates.
-pub fn format_session_prompt(thread: &DirectThread, reply: &DirectMessage, choice_label: Option<&str>) -> String {
+pub fn format_session_prompt(
+    thread: &DirectThread,
+    reply: &DirectMessage,
+    choice_label: Option<&str>,
+    spoken: bool,
+) -> String {
     let mut header = format!("[CodeNomad Direct Reply · thread={} · message={}]", thread.id, reply.id);
     if let Some(target_msg) = reply.in_reply_to.as_deref() {
         header.push_str(&format!("\n[In reply to: {target_msg}]"));
@@ -335,8 +340,14 @@ pub fn format_session_prompt(thread: &DirectThread, reply: &DirectMessage, choic
         }
     }
     header.push_str(
-        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]\n\n",
+        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]",
     );
+    if spoken {
+        header.push_str(
+            "\n[Note: The user hears your answer read aloud. Answer in this Direct thread in a few plain spoken sentences, without code, lists or IDs.]",
+        );
+    }
+    header.push_str("\n\n");
     header.push_str(&reply.text);
     header
 }
