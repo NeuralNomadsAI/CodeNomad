@@ -8,6 +8,7 @@
 use super::super::git_discovery::{StrictCheckout, strict_discover_checkout};
 use super::super::{DirectoryAuthority, DirectoryProof, ProofMode, catalogue_proof};
 use super::directory::{MediaRequest, Permit, bind_authority, canonical_root_proof};
+use super::directory_anchor;
 use crate::worktrees::{
     VerifiedPlacement,
     inventory::{
@@ -95,6 +96,26 @@ pub(in crate::worktrees) fn fs_git_pair_proof(scope: &Path, opened: &Path, path:
         return if external { FsGitCheck::ForeignExternal } else { FsGitCheck::NestedForeign };
     }
     build_same_repo(scope, opened, anchor, ws, target)
+}
+
+/// Event routing from the filesystem alone; `None` leaves the event to Git.
+pub(in crate::worktrees) fn fs_event_owner(scope: &Path, opened: &Path, target: &Path) -> Option<bool> {
+    let external = !target.starts_with(opened);
+    // A removed checkout is answered by the folder that held it.
+    let anchor = directory_anchor(target).ok().flatten().unwrap_or(target);
+    match fs_git_pair_proof(scope, opened, target, anchor) {
+        FsGitCheck::SameRepo { root_tree, target_tree, same_checkout, projected } => {
+            if !target.starts_with(&projected) {
+                return external.then_some(false);
+            }
+            let source = (!same_checkout || external).then_some(root_tree);
+            DirectoryProof::from_media_trees(target_tree, source, external).live(target).then_some(true)
+        }
+        // Without Git, only `root_only` can tell whether subfolders are owned.
+        FsGitCheck::CleanNonGit => external.then_some(false),
+        FsGitCheck::ForeignExternal => Some(false),
+        FsGitCheck::NestedForeign | FsGitCheck::Indeterminate => None,
+    }
 }
 
 pub(in crate::worktrees) enum FastPlacement {

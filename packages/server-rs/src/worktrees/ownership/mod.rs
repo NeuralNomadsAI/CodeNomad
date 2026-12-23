@@ -17,10 +17,10 @@ mod tests;
 pub(crate) use git_discovery::shares_common_directory_strict;
 pub use git_discovery::{common_directory, resolve_directory, within};
 use git_discovery::{head_cannot_name_repository, repository_root, shares_common_directory};
-pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
+pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
-pub(in crate::worktrees) use media_path::{FastPlacement, resolve_read_placement};
+pub(in crate::worktrees) use media_path::{FastPlacement, fs_event_owner, resolve_read_placement};
 pub(crate) use media_path::{
     awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
     media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
@@ -480,6 +480,14 @@ impl LoadedOwnership {
 
     pub(crate) fn complete(&self) -> bool {
         self.inventory.is_some() || self.directory_only
+    }
+
+    pub(crate) fn project(&self) -> Option<&str> {
+        self.inventory.as_ref().map(|c| c.project.as_str())
+    }
+
+    pub(crate) fn is_non_git(&self) -> bool {
+        self.inventory.is_none() && self.directory_only
     }
 
     pub(crate) fn valid(&self, app: &App) -> bool {

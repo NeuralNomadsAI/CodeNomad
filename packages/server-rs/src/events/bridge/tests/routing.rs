@@ -215,6 +215,9 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
     git(&root_dir, &["config", "user.email", "test@example.com"]);
     git(&root_dir, &["commit", "--allow-empty", "-q", "-m", "init"]);
     git(&root_dir, &["worktree", "add", "--quiet", "--detach", linked_dir.to_str().unwrap()]);
+    // Includes leave ownership to Git, so linked events depend on the inventory here.
+    std::fs::write(root_dir.join(".git").join("extra"), "").unwrap();
+    git(&root_dir, &["config", "include.path", "extra"]);
     let root_dir = dunce::canonicalize(&root_dir).unwrap();
     let linked_dir = dunce::canonicalize(&linked_dir).unwrap();
     let foreign_dir = dunce::canonicalize(&foreign_dir).unwrap();

@@ -65,6 +65,9 @@ async fn closing_workspace_during_location_lookup_and_ownership_resolution_drops
     git(&root_a, &["config", "user.email", "test@example.com"]);
     git(&root_a, &["commit", "--allow-empty", "-q", "-m", "init"]);
     git(&root_a, &["worktree", "add", "--quiet", "--detach", linked_a.to_str().unwrap()]);
+    // Includes leave ownership to Git, so the check below waits on the inventory.
+    std::fs::write(root_a.join(".git").join("extra"), "").unwrap();
+    git(&root_a, &["config", "include.path", "extra"]);
     let root_a = dunce::canonicalize(&root_a).unwrap();
     let linked_a = dunce::canonicalize(&linked_a).unwrap();
     let root_b = dunce::canonicalize(&root_b).unwrap();

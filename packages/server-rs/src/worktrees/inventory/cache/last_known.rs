@@ -44,6 +44,21 @@ pub(in crate::worktrees) enum LastKnownLookup {
     None,
 }
 
+/// The inventory currently finds no usable Git in the opened folder (not a repository, refused
+/// by Git, or no Git at all): the filesystem alone may then only refuse an event.
+pub(in crate::worktrees) fn git_unusable(app: &App, id: Uuid) -> bool {
+    let cache = app.linked_events.lock().unwrap();
+    [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
+        cache.http_entries.get(&(id, lane)).is_some_and(|entry| {
+            matches!(entry.value, Some(HttpSnapshot::NonGit | HttpSnapshot::MissingGit))
+                && !entry.expired
+                && !entry.require_validation
+                && entry.at.elapsed() < MAX_AGE
+                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+        })
+    })
+}
+
 /// Returns the last known Git catalogue from any lane (`Discovery`, `Registered`, or `SSE`),
 /// even if expired or invalidated: the caller verifies it on disk.
 pub(in crate::worktrees) fn last_known_catalogue(

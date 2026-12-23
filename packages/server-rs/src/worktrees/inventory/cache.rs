@@ -12,13 +12,13 @@ use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
-pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, last_known_catalogue};
+pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, git_unusable, last_known_catalogue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 pub use sse::event_catalogue;
 pub use sse::event_catalogue_at;
-pub(in crate::worktrees) use sse::receipt_catalogue;
+pub(in crate::worktrees) use sse::{receipt_catalogue, trigger_background_sse_refresh};
 use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
@@ -434,12 +434,12 @@ impl InventoryCache {
             .map(Arc::clone)
     }
 
-    #[cfg(test)]
     fn invalidate_project(&mut self, project: &str) {
         self.serial += 1;
         self.changed.insert(project.into(), self.serial);
+        // Failed cold entries stay: their retry delay holds back a scan of an unknown project.
         self.sse_entries
-            .retain(|_, entry| entry.value.as_ref().is_some_and(|v| v.project != project) || entry.loading.is_some());
+            .retain(|_, entry| entry.value.as_ref().is_none_or(|v| v.project != project) || entry.loading.is_some());
         for entry in self.sse_entries.values_mut() {
             if entry.value.as_ref().is_some_and(|v| v.project == project) {
                 entry.value = None;
@@ -585,10 +585,17 @@ fn invalidate_mode(app: &App, blocking: bool) {
     app.linked_authority_changed.notify_waiters();
 }
 
-/// Lazy invalidation (`worktree.updated`): retains the last HTTP display snapshot while fencing
-/// running scans and forcing `Validated`/`Fresh` callers to reload (TS `worktree-inventory.ts:45-55`).
+/// Lazy invalidation (`worktree.updated` without `projectID`): retains the last HTTP display
+/// snapshot while fencing running scans and forcing `Validated`/`Fresh` callers to reload.
 pub fn invalidate(app: &App) {
     invalidate_mode(app, false);
+}
+
+/// Project-scoped lazy invalidation (`worktree.updated` with `data.projectID`): invalidates
+/// only entries belonging to `project` while leaving unrelated open projects warm.
+pub fn invalidate_project(app: &App, project: &str) {
+    app.linked_events.lock().unwrap().invalidate_project(project);
+    app.linked_authority_changed.notify_waiters();
 }
 
 /// Blocking invalidation (`create`/`remove`/`place`/`git-init`): forces even `Cached` display

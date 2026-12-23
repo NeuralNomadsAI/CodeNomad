@@ -353,10 +353,13 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     raw = None;
                 }
                 if kind.starts_with("worktree.") {
-                    // Match TS `instance-events.ts:170-173` & `manager.ts:506-511`: any worktree
-                    // event invalidates every workspace's cached worktree inventory.
-                    crate::worktrees::linked::invalidate(&app);
-                    lanes.receipts.rescan();
+                    if let Some(project) = event["data"]["projectID"].as_str().filter(|p| !p.is_empty()) {
+                        crate::worktrees::linked::invalidate_project(&app, project);
+                        lanes.receipts.rescan_project(project);
+                    } else {
+                        crate::worktrees::linked::invalidate(&app);
+                        lanes.receipts.rescan();
+                    }
                 } else if kind == "server.connected" {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
