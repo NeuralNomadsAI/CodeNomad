@@ -35,8 +35,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     if !same {
         s.shell.direct.reset_for_backend(current.clone());
+        s.direct_call.dismiss();
         changed = true;
     }
+
+    changed |= super::call::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {

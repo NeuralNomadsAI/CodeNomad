@@ -1,10 +1,13 @@
 use codenomad_client::{
     live_voice::{LiveVoiceContext, LiveVoiceEngine},
-    settings::speech::{SpeechPlaybackSupport, speech_playback_support},
+    settings::speech::{SpeechCapabilities, SpeechPlaybackSupport, speech_playback_support},
+    speech::save_live_voice_consent,
 };
 
+use super::LiveVoice;
 use crate::{
     State,
+    backend::Backend,
     platform::{self, speech::live_audio::live_audio_available},
     strings::t,
 };
@@ -32,23 +35,55 @@ pub(super) fn engine_origin(s: &State) -> Option<String> {
 }
 
 pub(super) fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
-    let conv_engine = engine.as_conversation();
-    let origin = backend_origin(s).unwrap_or_default();
-    if s.composer
-        .live_voice
+    s.composer.picker.backend().is_some_and(|backend| {
+        let caps = super::super::speech::loaded_capabilities(s);
+        consent_given(&s.composer.live_voice, backend, caps, engine)
+    })
+}
+
+fn stores_consent_on_host(backend: &Backend, caps: Option<&SpeechCapabilities>) -> bool {
+    !cfg!(target_arch = "wasm32")
+        && !backend.client.relayed()
+        && caps.is_some_and(|caps| caps.desktop_voice_conversation_engine)
+}
+
+pub(crate) fn consent_given(
+    live: &LiveVoice,
+    backend: &Backend,
+    caps: Option<&SpeechCapabilities>,
+    engine: LiveVoiceEngine,
+) -> bool {
+    let engine = engine.as_conversation();
+    let origin = backend.base.trim().trim_end_matches('/');
+    if live
         .consent_acknowledged_origins
-        .contains(&(origin.clone(), conv_engine))
+        .contains(&(origin.to_owned(), engine))
     {
         return true;
     }
-    if let Some(caps) = super::super::speech::loaded_capabilities(s)
-        && !cfg!(target_arch = "wasm32")
-        && caps.desktop_voice_conversation_engine
-        && !relayed(s)
-    {
-        return caps.has_desktop_live_voice_consent(conv_engine);
+    if stores_consent_on_host(backend, caps) {
+        return caps.is_some_and(|caps| caps.has_desktop_live_voice_consent(engine));
     }
-    !origin.is_empty() && crate::settings::has_local_live_voice_consent(&origin, conv_engine)
+    !origin.is_empty() && crate::settings::has_local_live_voice_consent(origin, engine)
+}
+
+pub(crate) fn record_consent(
+    live: &mut LiveVoice,
+    backend: &Backend,
+    caps: Option<&SpeechCapabilities>,
+    engine: LiveVoiceEngine,
+) {
+    let engine = engine.as_conversation();
+    let origin = backend.base.trim().trim_end_matches('/').to_owned();
+    if stores_consent_on_host(backend, caps) {
+        let backend = backend.clone();
+        platform::spawn(async move {
+            let _ = save_live_voice_consent(&backend, engine).await;
+        });
+    } else {
+        crate::settings::remember_local_live_voice_consent(&origin, engine);
+    }
+    live.consent_acknowledged_origins.insert((origin, engine));
 }
 
 fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {

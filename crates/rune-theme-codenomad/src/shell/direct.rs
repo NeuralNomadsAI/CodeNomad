@@ -1,6 +1,8 @@
 //! Direct channel ("Fil direct") trigger button, native desktop window, and overlay panel.
+mod call;
 mod cards;
 
+pub use call::{CallBar, call_bar, call_button, call_consent};
 pub use cards::{
     ChoiceAction, DeliveryTone, Filter, MessageCard, ThreadRow, filter_bar, message_card,
     question_form, reply_footer, status_state, thread_row,
@@ -72,6 +74,8 @@ pub struct PanelChrome<'a> {
     pub back_control: Option<El>,
     pub close_control: El,
     pub toolbar: Option<El>,
+    /// The voice call, between the header and the list.
+    pub call: Option<El>,
     pub body_key: String,
     pub footer: Option<El>,
     pub stick_bottom: bool,
@@ -337,11 +341,15 @@ pub fn panel<S: 'static>(
     let mut frame = crate::window_frame::WindowFrame::new(chrome.title)
         .key(PANEL_KEY)
         .header(header)
+        .shrink_content()
         .maybe_child(chrome.toolbar)
+        .maybe_child(chrome.call)
         .child(
             col()
                 .key(chrome.body_key)
                 .full_width()
+                .min_h(0.0)
+                .shrink()
                 .max_h(list_max_h)
                 .scroll(ScrollSpec {
                     stick_bottom: chrome.stick_bottom,

@@ -1,4 +1,7 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+pub(crate) mod call;
+#[cfg(test)]
+mod call_tests;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
@@ -95,6 +98,7 @@ pub(crate) struct Host {
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
     pub(crate) forms: forms::Forms,
+    pub(super) call: call::Call,
     /// Tracks the last message ID actually rendered in Thread view so `mark_read` never marks
     /// messages that were not yet shown to the user.
     pub(super) rendered_last_message: RefCell<Option<(String, String)>>,
@@ -140,6 +144,7 @@ impl Default for Host {
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
             forms: forms::Forms::default(),
+            call: call::Call::default(),
             rendered_last_message: RefCell::new(None),
             read_wake_sent: RefCell::new(None),
             last_read_sent: HashMap::new(),
@@ -307,6 +312,7 @@ impl Host {
         self.thread_revisions.clear();
         self.drafts.clear();
         self.forms = forms::Forms::default();
+        self.call = call::Call::default();
         self.last_read_sent.clear();
         self.rendered_last_message.borrow_mut().take();
         self.read_wake_sent.borrow_mut().take();

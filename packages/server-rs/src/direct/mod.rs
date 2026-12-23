@@ -13,6 +13,9 @@ pub mod secret;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod voice;
+#[cfg(test)]
+mod voice_tests;
 
 pub use routes::{bridge, routes, submit_user_reply};
 pub use store::DirectState;

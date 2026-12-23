@@ -82,6 +82,10 @@ Der Server erlaubt gleichzeitig ein Live-Gespräch pro angemeldetem Nutzer oder 
 
 Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert den Abbruch der aktuellen Antwort an. Bei Gemini Live stoppt **Wiedergabe stoppen** nur den Ton auf diesem Gerät. Gemini kann weiter antworten und Anfragen an den Agenten senden.
 
+### Anruf aus Direkt {#direct-call}
+
+Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent liest vor, was wartet, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Das Frageformular eines Agenten liest der Assistent vor; ausgefüllt wird es auf dem Bildschirm. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. Die Android-App bietet keine Anrufe.
+
 ## Datenfluss und Datenschutz {#privacy}
 
 Beim lokalen Diktieren bleibt Audio auf dem Gerät, ohne Wechsel zur API. Mit dem **API-Anbieter** geht es über das CodeNomad-Backend zum konfigurierten STT-Endpunkt. Zur Synthese ausgewählter Text geht durch dieses Backend zum TTS-Endpunkt; zurückgegebenes Audio spielt auf dem Client. API-Schlüssel bleiben serverseitig und werden nicht als gespeicherte Werte an das Einstellungsformular zurückgegeben.

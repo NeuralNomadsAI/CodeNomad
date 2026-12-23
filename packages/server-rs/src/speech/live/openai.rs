@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     contract::{
-        LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE as OUTPUT_RATE, LIVE_VOICE_TOOL_NAMES, LiveVoiceEndReason,
-        pcm_bytes_str, valid_identifier,
+        LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE as OUTPUT_RATE, LiveVoiceEndReason, pcm_bytes_str,
+        valid_identifier,
     },
     protocol::{OutputPart, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
 };
@@ -14,7 +14,8 @@ impl VoiceProviderProtocol {
         self.state = State::Configuring;
         let format = json!({ "type": "audio/pcm", "rate": OUTPUT_RATE });
         let voice = self.voice.as_deref().unwrap_or("marin");
-        let tools: Vec<Value> = LIVE_VOICE_TOOL_NAMES
+        let tools: Vec<Value> = self
+            .tools
             .iter()
             .map(|name| {
                 json!({

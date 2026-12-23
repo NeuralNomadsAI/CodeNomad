@@ -1,10 +1,6 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codenomad_client::{
     TryRecvError, bounded,
-    live_voice::{
-        LIVE_VOICE_MAX_CALLS, LiveVoiceClientMessage, LiveVoiceCloseReason, LiveVoiceEngine,
-        LiveVoiceEvent, LiveVoiceServerMessage, LiveVoiceTool,
-    },
+    live_voice::LiveVoiceTool,
     settings::speech::{
         SpeechCapabilities, VoiceConversationEngine, read_desktop_voice_conversation_engine,
     },
@@ -13,17 +9,11 @@ use rune::Tx;
 use serde_json::json;
 
 use super::{
-    LiveActivity, LivePhase, LiveStopReason, TranscriptRole,
+    LivePhase, TranscriptRole,
     availability::{current_session_status, current_session_title, engine_origin, relayed},
-    session::{dismiss_inner, interrupt_inner},
+    session::dismiss_inner,
 };
-use crate::{
-    State,
-    platform::{
-        self,
-        speech::{CaptureError, live_audio::LiveAudioEvent},
-    },
-};
+use crate::{State, platform};
 
 #[cfg(test)]
 pub(crate) fn last_reply_tool_for_test(s: &mut State) -> String {
@@ -216,242 +206,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
 
-    // Drain audio events.
-    let mut audio_events = Vec::new();
-    if let Some(rt) = &s.composer.live_voice.runtime {
-        while let Ok(ev) = rt.audio.events.try_recv() {
-            audio_events.push(ev);
-        }
-    }
-    for ev in audio_events {
-        changed = true;
-        match ev {
-            LiveAudioEvent::InputPcm { mut pcm_base64, .. } => {
-                let Some(rt) = s.composer.live_voice.runtime.as_ref() else {
-                    continue;
-                };
-                if !rt.ready || (rt.muted && rt.engine == LiveVoiceEngine::GeminiLive) {
-                    continue;
-                }
-                if rt.muted {
-                    // A frame captured before mute may still be queued. Zero every base64
-                    // sextet, keeping the padding and thus the exact duration of the silence.
-                    let len = pcm_base64.trim_end_matches('=').len();
-                    pcm_base64 = "A".repeat(len) + &pcm_base64[len..];
-                }
-                let _ = rt
-                    .socket
-                    .send(&LiveVoiceClientMessage::Audio { pcm: pcm_base64 });
-            }
-            LiveAudioEvent::PlaybackChanged(playing) => {
-                if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                    rt.playing = playing;
-                    if !playing {
-                        // This stop can precede playback of a chunk already queued by the UI.
-                        rt.response_spoken = rt.engine == LiveVoiceEngine::OpenAiRealtime
-                            && rt.audio.played_bytes() < rt.queued_bytes;
-                        if !rt.response_open && !rt.response_spoken {
-                            rt.activity = if rt.gemini_thinking {
-                                LiveActivity::Thinking
-                            } else {
-                                LiveActivity::Listening
-                            };
-                        }
-                    } else {
-                        rt.activity = LiveActivity::Speaking;
-                    }
-                }
-            }
-            LiveAudioEvent::Error(err) => {
-                let reason = match err {
-                    CaptureError::PermissionDenied => LiveStopReason::Permission,
-                    CaptureError::Unavailable => LiveStopReason::MicrophoneUnavailable,
-                    _ => LiveStopReason::Device,
-                };
-                s.composer.live_voice.stop_with_reason(reason);
-                return true;
-            }
-        }
-    }
-
-    // Apply queued cancellations and interruptions before any tool can send to the agent.
-    let mut calls = Vec::new();
-    while let Some(rt) = &s.composer.live_voice.runtime {
-        let ev = match rt.socket.events.try_recv() {
-            Ok(ev) => ev,
-            Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Closed) => LiveVoiceEvent::Closed(LiveVoiceCloseReason::Connection),
-        };
-        changed = true;
-        match ev {
-            LiveVoiceEvent::Connected => {
-                if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                    rt.connected = true;
-                    let context = rt.context.clone();
-                    let _ = rt.socket.send(&LiveVoiceClientMessage::Start { context });
-                }
-            }
-            LiveVoiceEvent::Closed(reason) => {
-                s.composer
-                    .live_voice
-                    .stop_with_reason(LiveStopReason::from_close(reason));
-                return true;
-            }
-            LiveVoiceEvent::Message(msg @ LiveVoiceServerMessage::ToolCall { .. }) => {
-                if calls.len() < LIVE_VOICE_MAX_CALLS {
-                    calls.push(msg);
-                }
-            }
-            LiveVoiceEvent::Message(msg) => handle_server_message(s, msg, tx),
-        }
-    }
+    let (moved, calls) = s.composer.live_voice.pump();
+    changed |= moved;
     for call in calls {
-        handle_server_message(s, call, tx);
+        if !s.composer.live_voice.accept_call(&call) {
+            continue;
+        }
+        let (output, sent_text) = execute_tool(s, call.tool.clone(), tx);
+        let live = &mut s.composer.live_voice;
+        if let Some(text) = sent_text {
+            live.append_row(TranscriptRole::Sent, text, true, None);
+        }
+        live.answer_call(call, output);
     }
 
     changed
-}
-
-fn handle_server_message(s: &mut State, msg: LiveVoiceServerMessage, tx: &mut Tx) {
-    match msg {
-        LiveVoiceServerMessage::Ready { .. } => {
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                rt.ready = true;
-                rt.activity = LiveActivity::Listening;
-                let engine = rt.engine;
-                s.composer.live_voice.phase = LivePhase::Live(engine);
-            }
-        }
-        LiveVoiceServerMessage::Activity => {}
-        LiveVoiceServerMessage::SpeechStart => {
-            let flush_trailing_playback = s
-                .composer
-                .live_voice
-                .runtime
-                .as_ref()
-                .is_some_and(|rt| (rt.playing || rt.response_spoken) && !rt.response_open);
-            if flush_trailing_playback {
-                interrupt_inner(s, false);
-            }
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                rt.silence_gemini_reply = false;
-                rt.gemini_thinking = false;
-                rt.activity = LiveActivity::Listening;
-            }
-        }
-        LiveVoiceServerMessage::Thinking { response_id } => {
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                rt.item_open = false;
-                rt.discard_response = false;
-                rt.silence_gemini_reply = false;
-                rt.response_open = true;
-                rt.active_response_id = response_id;
-                rt.activity = LiveActivity::Thinking;
-            }
-        }
-        LiveVoiceServerMessage::Audio {
-            pcm,
-            item_id,
-            content_index,
-        } => {
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                if rt.discard_response || rt.silence_gemini_reply {
-                    return;
-                }
-                if let Ok(decoded) = STANDARD.decode(&pcm) {
-                    let len = decoded.len() as u64;
-                    if item_id.is_some() && rt.queued_bytes == 0 {
-                        // A flush can still report completed buffers before the next enqueue.
-                        rt.audio.reset_played_bytes();
-                    }
-                    let queued = rt.audio.play_pcm(decoded);
-                    if let Some(iid) = item_id {
-                        if !queued {
-                            return;
-                        }
-                        if rt.active_item_id.as_deref() != Some(iid.as_str()) {
-                            rt.active_item_id = Some(iid);
-                            // The device completes FIFO buffers asynchronously across item boundaries.
-                            rt.item_start_bytes = rt.queued_bytes;
-                        }
-                        rt.item_open = true;
-                        rt.active_content_index = content_index.unwrap_or(0);
-                        rt.queued_bytes = rt.queued_bytes.saturating_add(len);
-                    }
-                    rt.response_open = true;
-                    rt.response_spoken = true;
-                    rt.activity = LiveActivity::Speaking;
-                }
-            }
-        }
-        LiveVoiceServerMessage::Transcript {
-            role,
-            text,
-            finalized,
-            item_id,
-            replace,
-        } => {
-            s.composer
-                .live_voice
-                .apply_transcript(role, text, finalized, item_id, replace);
-        }
-        LiveVoiceServerMessage::ItemOrder {
-            item_id,
-            previous_item_id,
-        } => s.composer.live_voice.order_item(item_id, previous_item_id),
-        LiveVoiceServerMessage::TurnComplete { thinking } => {
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                rt.response_open = false;
-                rt.item_open = false;
-                rt.silence_gemini_reply = false;
-                rt.gemini_thinking = thinking;
-                // Turn completion ends generation; playback may still be queued on the device.
-                if !rt.playing && !rt.response_spoken {
-                    rt.activity = if thinking {
-                        LiveActivity::Thinking
-                    } else {
-                        LiveActivity::Listening
-                    };
-                }
-            }
-        }
-        LiveVoiceServerMessage::Interrupted => {
-            interrupt_inner(s, false);
-        }
-        LiveVoiceServerMessage::ToolCancel { id } => {
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut()
-                && rt.seen_calls.len() < LIVE_VOICE_MAX_CALLS
-            {
-                rt.seen_calls.insert(id);
-            }
-        }
-        LiveVoiceServerMessage::ToolCall {
-            id,
-            response_id,
-            tool,
-        } => {
-            let Some(rt) = s.composer.live_voice.runtime.as_mut() else {
-                return;
-            };
-            if rt.seen_calls.len() >= LIVE_VOICE_MAX_CALLS
-                || !rt.seen_calls.insert(id.clone())
-                || response_id
-                    .as_deref()
-                    .is_some_and(|rid| rt.interrupted_responses.contains(rid))
-            {
-                return;
-            }
-            let (output, sent_text) = execute_tool(s, tool, tx);
-            if let Some(text) = sent_text {
-                s.composer
-                    .live_voice
-                    .append_row(TranscriptRole::Sent, text, true, None);
-            }
-            if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
-                let _ = rt
-                    .socket
-                    .send(&LiveVoiceClientMessage::ToolResult { id, output });
-            }
-        }
-    }
 }

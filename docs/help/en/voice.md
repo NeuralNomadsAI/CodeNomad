@@ -82,6 +82,10 @@ The server allows one live conversation at a time per signed-in user, or per pai
 
 With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellation of the current reply. With Gemini Live, **Stop playback** only silences the reply on this device; Gemini can continue generating it and send requests to the agent.
 
+### Call from Direct {#direct-call}
+
+In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant reads what is waiting and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. The assistant reads an agent's question form aloud, but you fill it in on screen. Google or OpenAI receives the titles and messages of your Direct threads instead of the session details. The Android app does not offer calls.
+
 ## Data flow and privacy {#privacy}
 
 Local dictation keeps audio on this device and never falls back to the API. With **API provider**, microphone audio travels through the CodeNomad server to the configured transcription endpoint. Text selected for synthesis travels through that backend to the configured TTS endpoint; returned audio plays on the client. API keys stay server-side and are not returned as saved values to the settings form.

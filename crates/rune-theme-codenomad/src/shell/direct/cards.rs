@@ -40,9 +40,10 @@ pub fn filter_bar<S: 'static>(
     group_label: &str,
     active: Filter,
     labels: [(Filter, &str); 2],
+    call: Option<El>,
     select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
 ) -> El {
-    crate::segmented::filter_bar(
+    let bar = crate::segmented::filter_bar(
         "direct-filter-bar",
         "direct-filter-",
         group_label,
@@ -51,7 +52,11 @@ pub fn filter_bar<S: 'static>(
         Filter::key_suffix,
         false,
         select,
-    )
+    );
+    match call {
+        Some(call) => bar.child(rune::el().grow(1.0)).child(call),
+        None => bar,
+    }
 }
 
 pub struct ThreadRow<'a> {
