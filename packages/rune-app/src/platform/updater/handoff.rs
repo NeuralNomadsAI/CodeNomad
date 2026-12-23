@@ -103,6 +103,15 @@ pub(crate) fn finish_pending_install() {
         _lease,
         _reservation,
     } = pending;
+    #[cfg(not(mobile))]
+    if let Ok(profile) = super::super::data_profiles::active()
+        && let Some(data_dir) = profile.config_file.parent()
+    {
+        let _ = super::super::host::runtime::request_graceful_shutdown(
+            data_dir,
+            std::time::Duration::from_secs(5),
+        );
+    }
     if let Err(err) = execute_prepared_install(prepared) {
         let _ = std::fs::remove_dir_all(stage_dir);
         eprintln!("[rune-updater] {err}");

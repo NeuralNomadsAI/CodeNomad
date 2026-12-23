@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod daemon;
 mod folders;
 mod process;
 mod registry;
