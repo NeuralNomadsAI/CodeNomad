@@ -144,7 +144,7 @@ En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus ser
 
 Los teléfonos vinculados siguen visibles al explorar un servidor. Selecciona el icono del servidor en la cabecera de **Pestañas recientes** para ver su nombre y dirección. Los teléfonos vinculados solo al servidor aparecen en sus **Pestañas recientes**.
 
-El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales.
+El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales. Si este no puede abrirse, se abre en su lugar el selector de carpetas de la propia aplicación.
 
 **Pestañas recientes** agrupa las carpetas y los SideCars por el dispositivo que los abrió. Una carpeta remota abierta aquí queda en el historial de este equipo. Selecciona un teléfono vinculado para ver sus pestañas recientes y las abiertas en la última sincronización. Abrirlas aquí no las cierra en el teléfono. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
