@@ -421,43 +421,48 @@ and [the final Form check](#the-same-form-id-now-describes-a-different-request).
 ## Pending recovery
 
 `GET /api/workspaces/:id/pending-requests` uses
-`packages/server-rs/src/sessions/pending.rs` and the bundled plugin's
-`packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
+`packages/server-rs/src/sessions/pending.rs`.
 The query requires at least one `directories` value; each
 `optionalDirectories` value must also appear in `directories`.
-The broker uses one owned bootstrap Location to query existing native
-Locations through `codenomad.pending-requests/snapshot`. A warm bootstrap on
-the same endpoint skips activation. A declared missing or unavailable RPC
-on that path triggers one reactivation and retry before capability absence
-can be reported.
-It verifies registered-only checkout ownership, connection and deletion
+Pending requests live in OpenCode's memory only, so
+`packages/server-rs/src/sessions/pending/native.rs` reads them through
+OpenCode's routes: `GET /api/debug/location` names the loaded Locations, then
+`GET /api/form` and `GET /api/permission/request` list each loaded Location
+whose directory was requested. A directory that is not loaded has empty queues
+and is not asked, which would load it. A Location that closes between the two
+steps is loaded again by its list reads. The loaded list omits `workspaceID`:
+requests of an OpenCode workspace, whose conversations CodeNomad does not show,
+are not listed.
+
+All reads of an answer share a two-second deadline, 16 Locations at a time.
+A directory is `error` with reason `unavailable` when one of its reads fails,
+misses the deadline, answers for another Location, breaks the
+`contracts/pending.json` shape or exceeds 1,024 Forms or permissions; other
+directories keep their coverage. Two identical loaded rows (they differ by a
+`workspaceID` the public routes omit) make the directory `not-owned`. The
+whole answer is 503 when the loaded list cannot be read, more than 64
+Locations match or the queues exceed 4 MiB.
+
+The broker verifies registered-only checkout ownership, connection and deletion
 scope before and after native I/O. Only validated directory reads establish
 queue coverage for clearing pending requests. Fresh filesystem proof of a
 missing or outside path can mark an optional historical candidate `excluded`,
 leaving its queue uncovered. Indeterminate ownership is a directory error.
 The broker rechecks the exclusion proof after native I/O and reports a
-directory error if it changed. When every candidate is excluded, the broker
-still probes capability at the owned root.
-Missing required candidates and partial reads preserve uncertainty. A rejected
-returned placement fails its directory even when the response reports
-`supported: true`. The broker warms the bootstrap only after returned
-placements and final ownership revalidation both pass. For its
-inventory-derived global Form scan, the client uses the service directory
-where supplied and skips worktrees marked `nestedFolderMissing`
-(`crates/codenomad-client/src/agent_api/forms.rs`).
+directory error if it changed. Missing required candidates and partial reads
+preserve uncertainty. For its inventory-derived global Form scan, the client
+uses the service directory where supplied and skips worktrees marked
+`nestedFolderMissing` (`crates/codenomad-client/src/agent_api/forms.rs`).
 
 `crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
 worktree coverage, subdividing failed batches within time and concurrency
-bounds. After preparation, the broker reports `supported: false` only for a
-strict native HTTP 400 `RpcError` with type `rpc.method_not_found` or
-`rpc.unavailable` and a message of 1–4,096 bytes, and only after revalidating
-the exact owned root. Other RPC-level failures stay unavailable. The client's
-Form path tries ordinary scoped lists for up to 16 directories per sweep on
-unsupported capability; failed snapshots retain incomplete coverage. With no
-candidate inventory it can make a best-effort default-scope Form read.
-These fallback reads supply Form coverage. Rune keeps
-uncovered queues and form drafts and uses bounded follow-ups for incomplete
-project scans.
+bounds; a 503 with code `timeout` ends the sweep instead of splitting. When
+the route is unsupported (404, 405, 501 or `supported: false`),
+the client's Form path tries ordinary scoped lists for up to 16 directories per
+sweep; failed snapshots retain incomplete coverage. With no candidate inventory
+it can make a best-effort default-scope Form read. These fallback reads supply
+Form coverage. Rune keeps uncovered queues and form drafts and uses bounded
+follow-ups for incomplete project scans.
 
 ### The dock is empty but the active tab still cannot close
 
