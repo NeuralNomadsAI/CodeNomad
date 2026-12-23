@@ -6,7 +6,7 @@ L’onglet **Missions** apparaît si l’espace de travail actuel le prend en ch
 
 ## Afficher ou masquer Missions {#activation}
 
-Dans **Personnaliser le panneau droit**, cochez **Missions** pour afficher l’onglet, ou décochez et confirmez pour le masquer. Ce geste écrit aussi `codenomad.missions` ou `-codenomad.missions` dans la configuration globale du serveur OpenCode connecté. Une règle du projet peut primer. Désactiver ne supprime ni ne met rien en pause, mais des exécutions planifiées peuvent être manquées. Si l’écriture échoue, l’onglet conserve la visibilité choisie. **Réinitialiser** n’agit que sur la disposition. **Statut → Plugins** omet l’avertissement pour cette règle globale exacte ; les autres désactivations proposent **Réactiver**.
+Dans **Personnaliser le panneau droit**, cochez **Missions** pour afficher l’onglet, ou décochez et confirmez pour le masquer. Ce geste désactive aussi les Missions sur le serveur CodeNomad connecté : les agents n’ont plus les outils de Mission, et aucun tour ni aucune exécution planifiée ne démarre tant que la case n’est pas recochée. Les exécutions manquées entre-temps ont alors lieu une seule fois. Rien n’est supprimé ni mis en pause. Si le changement échoue, l’onglet conserve la visibilité choisie. **Réinitialiser** n’agit que sur la disposition.
 
 ## Créer une Mission {#create}
 
@@ -70,7 +70,7 @@ Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilise
 
 ### Autonomie du coordinateur {#coordinator-goal}
 
-Les nouvelles missions avec une nouvelle conversation continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission. Les missions existantes et les conversations réutilisées utilisent `/goal` d’OpenCode.
+Les missions continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission.
 
 ## Programmation {#daily-schedules}
 
@@ -84,15 +84,13 @@ Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heure
 
 **Ajouter un critère** ajoute une ligne d’horaire. Utilisez le sélecteur de type d’une ligne pour choisir entre **Horaire** et les critères d’événement ; changer de type réinitialise ses champs. Réordonnez les lignes avec ↑ et ↓, et supprimez-les avec la corbeille. Gardez au moins un critère.
 
-La planification fonctionne tant que le service OpenCode et son hôte d’exécution sont disponibles.
-
-Le démarrage ou la reprise prépare automatiquement la programmation dans la configuration OpenCode du projet.
+La planification fonctionne tant que le serveur CodeNomad tourne et qu’OpenCode est disponible.
 
 ### Événements et combinaisons {#scheduling-conditions}
 
 Pour **Activité du dépôt**, appuyez sur le bouton du fournisseur pour parcourir GitHub, GitLab et Gitea, puis sur celui de l’événement pour parcourir les ouvertures ou fusions de demandes et les nouveaux tickets. Saisissez le nom d’hôte de la forge dans **Git**, puis `owner/repository` dans **Dépôt**. **Auteur (facultatif)** accepte des noms comme `dependabot[bot]`.
 
-Les vérifications utilisent `gh`, `glab` ou `tea` sur l’hôte d’exécution OpenCode, même si CodeNomad est fermé. Les dépôts publics sont accessibles anonymement ; pour une forge auto-hébergée, connectez le CLI à cet hôte. Des critères GitHub distincts couvrent les nouvelles demandes de tirage, les tickets, les notifications et les alertes Dependabot. Pour les notifications et les alertes, connectez `gh` avec [l’accès aux notifications](https://docs.github.com/en/rest/activity/notifications) ou [la lecture des alertes](https://docs.github.com/en/rest/dependabot/alerts). Les notifications gardent leur état de lecture ; les alertes corrigées ou ignorées sont incluses. Laissez **Dépôt GitHub (facultatif)** vide pour suivre les notifications de tout le compte.
+Les vérifications utilisent `gh`, `glab` ou `tea` sur l’ordinateur où tourne le serveur CodeNomad, même si toutes les fenêtres sont fermées. Les dépôts publics sont accessibles anonymement ; pour une forge auto-hébergée, connectez le CLI à cet hôte. Des critères GitHub distincts couvrent les nouvelles demandes de tirage, les tickets, les notifications et les alertes Dependabot. Pour les notifications et les alertes, connectez `gh` avec [l’accès aux notifications](https://docs.github.com/en/rest/activity/notifications) ou [la lecture des alertes](https://docs.github.com/en/rest/dependabot/alerts). Les notifications gardent leur état de lecture ; les alertes corrigées ou ignorées sont incluses. Laissez **Dépôt GitHub (facultatif)** vide pour suivre les notifications de tout le compte.
 
 Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dans **Dépôt**, puis le nom de la branche dans **Branche**. Pour **Nouveaux commits sur une branche distante**, choisissez le fournisseur avec son bouton, puis renseignez **Git**, **Dépôt** (`owner/repository`) et **Branche**. Pour **Modification de fichiers explicites**, saisissez un seul chemin relatif au projet dans **Chemins relatifs des fichiers (un par ligne)**. Le champ est sur une seule ligne et supprime les sauts de ligne collés. Ajoutez un critère distinct par fichier.
 
@@ -162,9 +160,7 @@ Lorsque CodeNomad fonctionne, les agents peuvent rechercher les conversations en
 
 ## Fermeture et redémarrages {#lifetime}
 
-Fermer un projet ou CodeNomad n’arrête pas le travail natif OpenCode. Les programmes natifs activés peuvent fonctionner avec CodeNomad fermé tant que le service et l’hôte d’exécution sont disponibles. Un programme natif sain reprend son calendrier après redémarrage du service ; pauses, arrêts et résultats incertains conservent leurs blocages.
-
-Certaines actions de coordination et de récupération nécessitent le serveur CodeNomad.
+Fermer un projet ou toutes les fenêtres n’arrête pas les Missions : le serveur CodeNomad continue leurs tours et leur calendrier. Quand le serveur lui-même s’arrête, un agent déjà au travail finit son tour, puis les Missions reprennent au retour du serveur ; les exécutions planifiées manquées entre-temps ont lieu une seule fois. Ce que vous avez mis en pause ou arrêté le reste.
 
 Une Mission ponctuelle en cours continue d’attribuer ses tâches et de transmettre leurs rapports même si aucune fenêtre CodeNomad n’a le projet ouvert. Les variables d’environnement et les réglages de permissions modifiés dans CodeNomad s’appliquent de nouveau à ces conversations dès que le projet est ouvert.
 

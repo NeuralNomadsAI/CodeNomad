@@ -159,7 +159,10 @@ await withCodenomadRs({
   console.log("PASS the application switches the Missions of the server off and on")
 
   await backend.killServer()
-  for (const end of ["", "-wal", "-shm"]) rmSync(record + end, { force: true })
+  // Windows releases the files of a killed process a moment later.
+  for (const end of ["", "-wal", "-shm"]) await until(() => {
+    try { rmSync(record + end, { force: true }); return true } catch (cause) { if (cause.code !== "EBUSY") throw cause }
+  }, "the closed record", 10_000, fixture.signal)
   backend = await backend.restart()
   workspace = (await backend.openWorkspace()).id
   await until(async () => (await request("GET", "/v3")).ok, "the plugin again", 60_000, fixture.signal)

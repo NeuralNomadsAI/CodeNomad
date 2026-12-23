@@ -1304,7 +1304,7 @@
   "messageTimeline.tooltip.compaction.manual": "Компактация пользователем",
   "messageTimeline.tooltip.userFallback": "Сообщение пользователя",
   "missions.action.newSubMission": "Новая подмиссия",
-  "missions.activation.disableConfirm": "Отключить миссии в глобальной конфигурации OpenCode? Ничего не будет удалено или приостановлено.",
+  "missions.activation.disableConfirm": "Отключить миссии в CodeNomad? Ничего не будет удалено или приостановлено.",
   "missions.autonomy.budget": "Бюджет исчерпан",
   "missions.autonomy.children": "Ожидание подмиссий",
   "missions.autonomy.line": "{state} · Продолжений: {turns} · Токенов: {tokens}",

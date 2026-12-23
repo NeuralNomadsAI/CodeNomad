@@ -6,7 +6,7 @@ The **Missions** tab appears when the current workspace supports it. If the list
 
 ## Show or hide Missions {#activation}
 
-In **Customize right panel**, check **Missions** to show the tab or uncheck it and confirm to hide it. This also writes `codenomad.missions` or `-codenomad.missions` in the connected OpenCode server’s Global configuration. Project rules can override Global. Turning it off deletes and pauses nothing, but scheduled runs can be missed. If the write fails, the tab keeps your visibility choice. **Reset** only resets the layout. **Status → Plugins** skips the warning for the exact Global disable; other disables still offer **Re-enable**.
+In **Customize right panel**, check **Missions** to show the tab or uncheck it and confirm to hide it. This also turns Missions off on the connected CodeNomad server: agents lose the Mission tools, and no turn or scheduled run starts until you check it again. Runs missed meanwhile then happen once. Nothing is deleted or paused. If the change fails, the tab keeps your visibility choice. **Reset** only resets the layout.
 
 ## Create a Mission {#create}
 
@@ -70,7 +70,7 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ### Coordinator autonomy {#coordinator-goal}
 
-New Missions with a new conversation continue while tasks advance, without a round limit. The coordinator waits for reporting sub-Missions and pauses after five turns without progress. Use the Mission controls to resume. Existing Missions and adopted conversations use OpenCode `/goal`.
+Missions continue while tasks advance, without a round limit. The coordinator waits for reporting sub-Missions and pauses after five turns without progress. Use the Mission controls to resume.
 
 ## Scheduling {#daily-schedules}
 
@@ -84,15 +84,13 @@ Choose a recurrence shortcut (**Every day**, **Every N hours**, **Every N minute
 
 **Add a criterion** adds another schedule row. Use a row’s type selector to choose between **Schedule** and event criteria; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
-Scheduling runs while its OpenCode service and execution host are available.
-
-Starting or resuming prepares scheduling in the project's OpenCode configuration automatically.
+Scheduling runs while the CodeNomad server is running and OpenCode is available.
 
 ### Events and combinations {#scheduling-conditions}
 
 For **Repository activity**, press the provider button to cycle through GitHub, GitLab and Gitea, and the event button to cycle through opened or merged pull/merge requests and new issues. Enter the forge hostname in **Git** and `owner/repository` in **Repository**. **Author (optional)** accepts names such as `dependabot[bot]`.
 
-Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. Separate GitHub criteria cover new pull requests, issues, notifications and Dependabot alerts. Notification and alert checks use signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Leave **GitHub repository (optional)** empty to follow account-wide notifications.
+Forge checks use `gh`, `glab` or `tea` on the computer that runs the CodeNomad server, including with every window closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. Separate GitHub criteria cover new pull requests, issues, notifications and Dependabot alerts. Notification and alert checks use signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Leave **GitHub repository (optional)** empty to follow account-wide notifications.
 
 For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one project-relative path in **Relative file paths (one per line)**. This is a single-line field: pasted line breaks are stripped. Add a separate criterion for each file.
 
@@ -162,9 +160,7 @@ While CodeNomad is running, agents can search saved conversations in this projec
 
 ## Closing CodeNomad and restarting services {#lifetime}
 
-Closing a project or CodeNomad does not stop native OpenCode work. Armed native schedules can run with CodeNomad closed while the service and execution host are available. A healthy native schedule resumes its calendar after a service restart; explicit pauses, stops and unresolved outcomes keep their barriers.
-
-Some coordination and recovery actions need the CodeNomad backend.
+Closing a project or every window does not stop Missions: the CodeNomad server goes on with their rounds and schedules. When the server itself stops, an agent already at work finishes its round, then Missions go on once the server is back; scheduled runs missed meanwhile happen once. What you paused or stopped stays that way.
 
 A running one-time Mission keeps assigning its tasks and delivering their reports while no CodeNomad window has the project open. Environment variables and permission settings changed in CodeNomad apply to those conversations again once the project is open.
 

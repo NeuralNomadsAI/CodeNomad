@@ -6,7 +6,7 @@ La pestaña **Misiones** aparece si el espacio de trabajo actual la admite. Si l
 
 ## Mostrar u ocultar Misiones {#activation}
 
-En **Personalizar panel derecho**, marca **Misiones** para mostrar la pestaña o desmárcala y confirma para ocultarla. El gesto también escribe `codenomad.missions` o `-codenomad.missions` en la configuración global del servidor OpenCode conectado. Las reglas del proyecto pueden prevalecer. Desactivar no elimina ni pausa nada, pero pueden omitirse ejecuciones programadas. Si falla la escritura, la pestaña conserva la visibilidad elegida. **Restablecer** solo cambia la disposición. **Estado → Plugins** omite el aviso para esa regla global exacta; las demás desactivaciones siguen ofreciendo **Reactivar**.
+En **Personalizar panel derecho**, marca **Misiones** para mostrar la pestaña o desmárcala y confirma para ocultarla. El gesto también desactiva las Misiones en el servidor CodeNomad conectado: los agentes pierden las herramientas de Misión y no empieza ninguna ronda ni ejecución programada hasta que vuelvas a marcarla. Las ejecuciones omitidas mientras tanto se realizan entonces una sola vez. No se elimina ni se pausa nada. Si falla el cambio, la pestaña conserva la visibilidad elegida. **Restablecer** solo cambia la disposición.
 
 ## Crear una Misión {#create}
 
@@ -70,7 +70,7 @@ Si el inicio automático de una Misión de una sola ejecución no se confirma, u
 
 ### Autonomía del coordinador {#coordinator-goal}
 
-Las misiones nuevas con conversación nueva continúan sin límite de rondas mientras avanzan las tareas. El coordinador espera los informes de las submisiones y se pausa tras cinco rondas sin progreso. Usa los controles de la misión para reanudarla. Las misiones existentes y las conversaciones reutilizadas usan `/goal` de OpenCode.
+Las misiones continúan sin límite de rondas mientras avanzan las tareas. El coordinador espera los informes de las submisiones y se pausa tras cinco rondas sin progreso. Usa los controles de la misión para reanudarla.
 
 ## Programación {#daily-schedules}
 
@@ -84,15 +84,13 @@ Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Cada N m
 
 **Añadir un criterio** añade otra fila de horario. Usa el selector de tipo de una fila para elegir entre **Horario** y criterios de evento; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 
-La programación funciona mientras estén disponibles el servicio OpenCode y su host de ejecución.
-
-Al iniciar o reanudar, la programación se prepara automáticamente en la configuración OpenCode del proyecto.
+La programación funciona mientras el servidor CodeNomad esté en marcha y OpenCode disponible.
 
 ### Eventos y combinaciones {#scheduling-conditions}
 
 En **Actividad del repositorio**, pulsa el botón de proveedor para recorrer GitHub, GitLab y Gitea, y el de evento para recorrer las solicitudes de cambio abiertas o fusionadas y las incidencias nuevas. Introduce el nombre del servidor en **Git** y `owner/repository` en **Repositorio**. **Autor (opcional)** admite nombres como `dependabot[bot]`.
 
-Las comprobaciones usan `gh`, `glab` o `tea` en el host de ejecución de OpenCode, incluso con CodeNomad cerrado. Los repositorios públicos admiten acceso anónimo; para servicios autoalojados, inicia sesión en ese host con la CLI. Hay criterios de GitHub separados para solicitudes de cambios nuevas, incidencias, notificaciones y alertas de Dependabot. Las notificaciones y alertas usan `gh` con sesión iniciada y [acceso a notificaciones](https://docs.github.com/en/rest/activity/notifications) o [lectura de alertas](https://docs.github.com/en/rest/dependabot/alerts). Se conserva el estado de lectura; se incluyen las alertas resueltas o descartadas. Deja **Repositorio de GitHub (opcional)** vacío para seguir todas las notificaciones de la cuenta.
+Las comprobaciones usan `gh`, `glab` o `tea` en el equipo donde funciona el servidor CodeNomad, incluso con todas las ventanas cerradas. Los repositorios públicos admiten acceso anónimo; para servicios autoalojados, inicia sesión en ese host con la CLI. Hay criterios de GitHub separados para solicitudes de cambios nuevas, incidencias, notificaciones y alertas de Dependabot. Las notificaciones y alertas usan `gh` con sesión iniciada y [acceso a notificaciones](https://docs.github.com/en/rest/activity/notifications) o [lectura de alertas](https://docs.github.com/en/rest/dependabot/alerts). Se conserva el estado de lectura; se incluyen las alertas resueltas o descartadas. Deja **Repositorio de GitHub (opcional)** vacío para seguir todas las notificaciones de la cuenta.
 
 En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, introduce una sola ruta relativa al proyecto en **Rutas relativas de archivos (una por línea)**. El campo admite una sola línea y elimina los saltos de línea al pegar. Añade un criterio distinto por archivo.
 
@@ -162,9 +160,7 @@ Con CodeNomad funcionando, los agentes pueden buscar conversaciones guardadas de
 
 ## Cierre y reinicios {#lifetime}
 
-Cerrar CodeNomad no detiene trabajo nativo. Las programaciones nativas activadas funcionan con servicio/equipo disponibles; calendarios sanos se reanudan tras reiniciar el servicio. Pausas, paradas e incertidumbres conservan sus bloqueos.
-
-Algunas acciones de coordinación y recuperación necesitan el servidor CodeNomad.
+Cerrar un proyecto o todas las ventanas no detiene las misiones: el servidor CodeNomad continúa sus rondas y su calendario. Si se detiene el propio servidor, un agente que ya está trabajando termina su ronda y las misiones siguen cuando el servidor vuelve; las ejecuciones programadas omitidas mientras tanto se realizan una sola vez. Lo que pausaste o detuviste sigue así.
 
 Una Misión puntual en curso sigue asignando sus tareas y entregando sus informes aunque ninguna ventana de CodeNomad tenga el proyecto abierto. Las variables de entorno y los ajustes de permisos cambiados en CodeNomad vuelven a aplicarse a esas conversaciones cuando el proyecto está abierto.
 

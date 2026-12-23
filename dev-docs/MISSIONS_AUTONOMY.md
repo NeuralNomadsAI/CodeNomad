@@ -1,6 +1,6 @@
 # Missions autonomy in OpenCode
 
-Missions and their schedules run inside the OpenCode service while CodeNomad and `codenomad-rs` are closed.
+While the plugin runs Missions, they and their schedules run inside the OpenCode service, even with CodeNomad and `codenomad-rs` closed. The [engine of the server](MISSIONS_ENGINE.md) needs `codenomad-rs`, without any window.
 
 - **Single headless plugin**: [`packages/opencode-plugins/src/missions-v3/plugin.ts`](../packages/opencode-plugins/src/missions-v3/plugin.ts) registers `codenomad.missions` directly inside OpenCode via `@opencode/plugin/effect` (`ctx.storage`, `ctx.session`, `ctx.experimental.automation`, `ctx.rpc`, `ctx.tool`). No desktop presence lease or loopback bridge is required.
 - **Persistent state**: Each Mission is stored as a single JSON document under `missions-v3/<projectToken>/<missionID>` in OpenCode's plugin KV store (`schema.ts`, `store.ts`). On first activation for a project, `migrate.ts` performs a one-shot lossless conversion of any existing `codenomad-missions/` records and writes `missions-v3/<projectToken>/_migrated`.

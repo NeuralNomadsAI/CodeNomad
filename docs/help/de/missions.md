@@ -6,7 +6,7 @@ Der Tab **Missionen** erscheint, wenn der aktuelle Arbeitsbereich ihn unterstüt
 
 ## Missionen ein- oder ausblenden {#activation}
 
-Aktivieren Sie unter **Rechtes Panel anpassen** das Kästchen **Missionen**, um den Tab einzublenden. Deaktivieren Sie es und bestätigen Sie, um ihn auszublenden. Das schreibt auch `codenomad.missions` oder `-codenomad.missions` in die globale Konfiguration des verbundenen OpenCode-Servers. Projektregeln können Vorrang haben. Beim Ausschalten wird nichts gelöscht oder pausiert, aber geplante Läufe können ausfallen. Schlägt das Schreiben fehl, bleibt die gewählte Sichtbarkeit erhalten. **Zurücksetzen** ändert nur das Layout. **Status → Plugins** lässt die Warnung bei genau dieser globalen Deaktivierung weg; bei anderen bleibt **Erneut aktivieren** verfügbar.
+Aktivieren Sie unter **Rechtes Panel anpassen** das Kästchen **Missionen**, um den Tab einzublenden. Deaktivieren Sie es und bestätigen Sie, um ihn auszublenden. Das schaltet Missionen auch auf dem verbundenen CodeNomad-Server aus: Agenten verlieren die Missionswerkzeuge, und keine Runde und kein geplanter Lauf startet, bis Sie das Kästchen wieder aktivieren. Inzwischen ausgefallene Läufe werden dann einmal nachgeholt. Nichts wird gelöscht oder pausiert. Schlägt die Änderung fehl, bleibt die gewählte Sichtbarkeit erhalten. **Zurücksetzen** ändert nur das Layout.
 
 ## Eine Mission erstellen {#create}
 
@@ -70,7 +70,7 @@ Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vo
 
 ### Autonomie des Koordinators {#coordinator-goal}
 
-Neue Missionen mit neuer Unterhaltung laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen. Bestehende Missionen und übernommene Unterhaltungen verwenden OpenCode `/goal`.
+Missionen laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen.
 
 ## Zeitplanung {#daily-schedules}
 
@@ -84,15 +84,13 @@ Wählen Sie eine Wiederholungsvorlage (**Jeden Tag**, **Alle N Stunden**, **Alle
 
 **Kriterium hinzufügen** fügt eine weitere Zeitplan-Zeile hinzu. Über die Typauswahl einer Zeile wechseln Sie zwischen **Zeitplan** und Ereigniskriterien; ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
 
-Die Zeitplanung läuft, solange der OpenCode-Dienst und sein Ausführungshost verfügbar sind.
-
-Beim Starten oder Fortsetzen wird die Zeitplanung automatisch in der OpenCode-Projektkonfiguration vorbereitet.
+Die Zeitplanung läuft, solange der CodeNomad-Server läuft und OpenCode verfügbar ist.
 
 ### Ereignisse und Kombinationen {#scheduling-conditions}
 
 Drücken Sie bei **Repository-Aktivität** die Anbieter-Schaltfläche, um GitHub, GitLab und Gitea durchzugehen, und die Ereignis-Schaltfläche für geöffnete oder zusammengeführte Pull-/Merge-Requests und neue Issues. Geben Sie unter **Git** den Hostnamen und unter **Repository** `owner/repository` ein. **Autor (optional)** akzeptiert Namen wie `dependabot[bot]`.
 
-Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem OpenCode-Ausführungshost, auch bei geschlossenem CodeNomad. Öffentliche Repositorys sind anonym zugänglich; selbst gehostete Dienste erfordern eine CLI-Anmeldung bei diesem Host. Separate GitHub-Kriterien decken neue Pull-Requests, Issues, Benachrichtigungen und Dependabot-Warnungen ab. Benachrichtigungen und Warnungen nutzen angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) bzw. [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Der Lesestatus bleibt erhalten; behobene oder verworfene Warnungen werden erfasst. Lassen Sie **GitHub-Repository (optional)** für Benachrichtigungen des gesamten Kontos leer.
+Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem Computer, auf dem der CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind. Öffentliche Repositorys sind anonym zugänglich; selbst gehostete Dienste erfordern eine CLI-Anmeldung bei diesem Host. Separate GitHub-Kriterien decken neue Pull-Requests, Issues, Benachrichtigungen und Dependabot-Warnungen ab. Benachrichtigungen und Warnungen nutzen angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) bzw. [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Der Lesestatus bleibt erhalten; behobene oder verworfene Warnungen werden erfasst. Lassen Sie **GitHub-Repository (optional)** für Benachrichtigungen des gesamten Kontos leer.
 
 Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** genau einen relativen Pfad zum Projekt ein. Das einzeilige Feld entfernt eingefügte Zeilenumbrüche. Fügen Sie für jede Datei ein eigenes Kriterium hinzu.
 
@@ -162,9 +160,7 @@ Bei laufendem CodeNomad können Agenten gespeicherte Projektunterhaltungen suche
 
 ## Schließen und Neustarts {#lifetime}
 
-CodeNomad zu schließen stoppt native Arbeit nicht. Aktivierte native Zeitpläne können bei verfügbarem Dienst/Host weiterlaufen; gesunde Kalender werden nach Dienstneustart fortgesetzt. Pausen, Stopps und ungewisse Ergebnisse behalten ihre Sperren.
-
-Einige Koordinations- und Wiederherstellungsaktionen benötigen den CodeNomad-Server.
+Ein Projekt oder alle Fenster zu schließen stoppt Missionen nicht: Der CodeNomad-Server führt ihre Runden und Zeitpläne weiter. Stoppt der Server selbst, beendet ein bereits arbeitender Agent seine Runde, und die Missionen laufen weiter, sobald der Server zurück ist; inzwischen ausgefallene geplante Läufe werden einmal nachgeholt. Was Sie pausiert oder gestoppt haben, bleibt so.
 
 Eine laufende einmalige Mission weist ihre Aufgaben weiter zu und stellt deren Berichte zu, auch wenn kein CodeNomad-Fenster das Projekt geöffnet hat. In CodeNomad geänderte Umgebungsvariablen und Berechtigungseinstellungen gelten für diese Unterhaltungen wieder, sobald das Projekt geöffnet ist.
 

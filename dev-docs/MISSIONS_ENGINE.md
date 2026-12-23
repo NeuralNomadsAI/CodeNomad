@@ -1,6 +1,6 @@
 # Missions engine
 
-`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
+`crates/codenomad-missions` is the Rust engine that runs Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
 
 The crate knows neither HTTP nor OpenCode. The server reads sessions and sends messages; the crate records what must survive a crash and decides what is owed next.
 
@@ -98,7 +98,7 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 ## Taking over from the plugin
 
-A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
+A server without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
 
 1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
@@ -106,9 +106,9 @@ A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.s
 
 This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`.
 
-A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the setting no longer matters and the plugin is not installed again.
+A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the plugin is not installed again. `CODENOMAD_MISSIONS_ENGINE=plugin` leaves the Missions with the plugin; native fixtures and debug builds do too, unless they set `server`.
 
-To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start without the setting. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start with `CODENOMAD_MISSIONS_ENGINE=plugin`. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
 
 `scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server.
 
