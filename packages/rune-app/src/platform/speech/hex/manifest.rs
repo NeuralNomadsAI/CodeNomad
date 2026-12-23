@@ -142,8 +142,12 @@ pub fn current_platform_tag() -> Option<(&'static str, &'static str, ArtifactSpe
     }
 }
 
-/// Shared Electron/Tauri/Rune desktop user data base directory.
+/// Shared Electron/Tauri/Rune desktop user data base directory, or the app's own on a phone.
 pub fn desktop_user_data_base() -> Option<PathBuf> {
+    #[cfg(mobile)]
+    {
+        crate::platform::paired_device::mobile_app_data_dir()
+    }
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("APPDATA")
@@ -167,7 +171,7 @@ pub fn desktop_user_data_base() -> Option<PathBuf> {
                     .join("CodeNomad")
             })
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", mobile))))]
     {
         std::env::var_os("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
