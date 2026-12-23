@@ -1,5 +1,9 @@
 //! Platform speech boundary: microphone capture, TTS playback, live audio, and desktop local Hex engine.
 pub(crate) mod capture;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+#[cfg_attr(test, allow(dead_code))]
+mod core_audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod hex;
 pub(crate) mod live_audio;
