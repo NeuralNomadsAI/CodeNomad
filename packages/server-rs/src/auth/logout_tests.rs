@@ -589,16 +589,15 @@ async fn auth_sweep_sleeps_until_exact_session_expiry_without_1hz_polling() {
 }
 
 #[tokio::test]
-async fn attach_token_reattaches_across_windows_until_removed_or_password_configured() {
+async fn attach_token_reattaches_across_windows_of_a_password_protected_server_until_removed() {
     let dir = TempDir::new("cn-attach-token");
     crate::shared::data_owner::protect(&dir.0).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let auth_file = dir.0.join("auth.json");
     let auth_svc = auth::Auth::for_desktop_daemon(auth::Settings {
         username: "codenomad".into(),
-        password: None,
-        file: Some(auth_file.clone()),
+        password: Some("a-server-password".into()),
+        file: Some(dir.0.join("auth.json")),
         cookie: auth::DEFAULT_COOKIE.into(),
         token: false,
         managed_local: true,
@@ -693,8 +692,7 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         .unwrap();
     assert_eq!(gone.status(), Status::UNAUTHORIZED);
 
-    // Re-publishing runtime.json works until auth.json configures a password;
-    // shutdownToken stays valid for local shutdown and can never mint a session.
+    // shutdownToken can never mint a session.
     let _record2 = crate::host::daemon::RuntimeRecord::publish(&dir.0, &info).unwrap();
     let shutdown_as_attach = client
         .post(format!("{base}/api/auth/token"))
@@ -704,15 +702,6 @@ async fn attach_token_reattaches_across_windows_until_removed_or_password_config
         .await
         .unwrap();
     assert_eq!(shutdown_as_attach.status(), Status::UNAUTHORIZED);
-    std::fs::write(&auth_file, "{}").unwrap();
-    let with_password_file = client
-        .post(format!("{base}/api/auth/token"))
-        .header(header::ORIGIN, &base)
-        .json(&json!({"token": attach_token}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(with_password_file.status(), Status::UNAUTHORIZED);
     assert!(app.auth.verify_shutdown_token(&shutdown_token));
     app.auth.clear_shutdown_token();
     assert!(!app.auth.verify_shutdown_token(&shutdown_token));

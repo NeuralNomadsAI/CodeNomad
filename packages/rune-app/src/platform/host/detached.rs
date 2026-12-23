@@ -65,7 +65,7 @@ fn try_attach_existing(
         return None;
     }
     let expected_server_id = record.server_id.as_deref();
-    // A password set while the server runs revokes the published token: sign in instead.
+    // A server that refuses the published token, or publishes none, asks for its password instead.
     let exchanged = record
         .attach_token
         .as_deref()
