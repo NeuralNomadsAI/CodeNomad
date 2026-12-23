@@ -1,11 +1,12 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
-    View, active_backend, back_to_inbox, call, card, latest_unanswered_agent_message, open_thread,
-    prompt, request_reload, submit_draft_reply, talk, unread_count, window,
+    View, active_backend, back_to_inbox, call, card, files, latest_unanswered_agent_message,
+    open_thread, prompt, request_reload, submit_draft_reply, talk, unread_count, window,
 };
 use crate::{State, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
+    markdown,
     shell::direct as theme,
     window_control::{CloseKind, close_button},
 };
@@ -262,8 +263,8 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
                 let preview = thread
                     .last_message
                     .as_ref()
-                    .map(|m| m.text.as_str())
-                    .unwrap_or("");
+                    .map(|m| markdown::plain_text(&m.readable_text()))
+                    .unwrap_or_default();
                 let time = format_hhmm(thread.updated_at);
                 let unread_aria = (thread.unread_count > 0).then(|| {
                     crate::shell::tab_strip_menu::unread_label(thread.unread_count, "direct.unread")
@@ -274,7 +275,7 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
                         id: &thread.id,
                         title: thread_display_title(&thread.title, thread.label.as_deref()),
                         label: thread.label.as_deref(),
-                        preview,
+                        preview: &preview,
                         time: &time,
                         unread_count: thread.unread_count,
                         needs_reply: thread.needs_reply,
@@ -409,7 +410,10 @@ fn build_thread_parts<'a>(
         .drafts
         .get(thread_id)
         .unwrap_or(&s.shell.direct.empty_draft);
-    let send_disabled = sending || draft_ref.text.trim().is_empty();
+    let pending = &s.shell.direct.files;
+    let send_disabled = sending
+        || pending.is_reading(thread_id)
+        || (draft_ref.text.trim().is_empty() && pending.field(thread_id).is_empty());
     let send_err = s
         .shell
         .direct
@@ -417,14 +421,17 @@ fn build_thread_parts<'a>(
         .as_ref()
         .filter(|(tid, _)| tid == thread_id)
         .map(|(_, key)| t(key));
+    let takes_files = files::supported(s);
     let footer = theme::reply_footer(
-        prompt::input(draft_ref, scope),
+        prompt::input(draft_ref, takes_files, scope),
         t("direct.reply.placeholder"),
         draft_ref.focused,
         t("direct.reply.send"),
         send_disabled,
-        send_err,
+        pending.notice(thread_id).or(send_err),
         screen::action_tx(scope, submit_draft_reply),
+        files::chips(s, thread_id, scope),
+        takes_files.then(|| files::button(s, thread_id, scope)),
         talk::button(s, scope),
         s.shell.direct.talk.as_ref().and_then(|talk| talk.status()),
     );

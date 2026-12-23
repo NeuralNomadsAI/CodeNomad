@@ -8,7 +8,7 @@ use crate::{
 };
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
 use rune::{El, Tx};
-use rune_theme_codenomad::{markdown, shell::direct as theme, transcript};
+use rune_theme_codenomad::{attachment, markdown, shell::direct as theme, transcript};
 use std::rc::Rc;
 
 pub(super) fn message(
@@ -47,8 +47,14 @@ pub(super) fn message(
         .delivery
         .as_ref()
         .is_some_and(|d| d.status == DeliveryStatus::Failed);
+    // A retry carries the files again, which the server does not keep.
+    let has_files = msg.files.is_empty()
+        || msg
+            .client_message_id
+            .as_deref()
+            .is_some_and(|id| s.shell.direct.files.sent(id).len() == msg.files.len());
     let (retry_label, on_retry): (Option<&str>, Option<Box<dyn Fn(&mut State, &mut Tx)>>) =
-        if from_user && is_failed {
+        if from_user && is_failed && has_files {
             let tid = msg.thread_id.clone();
             let retry_msg = msg.clone();
             let scope = scope.clone();
@@ -98,12 +104,25 @@ pub(super) fn message(
         Vec::new()
     };
 
-    let body = card
+    let mut body = card
         .and_then(|card| forms::view(s, &msg.thread_id, card, scope))
         .unwrap_or_else(|| {
             let answered = card.and_then(forms::answered_text);
             prose(s, &msg.id, answered.as_deref().unwrap_or(&msg.text))
         });
+    if !msg.files.is_empty() {
+        let files = attachment::attachments_row().children(msg.files.iter().enumerate().map(
+            |(index, file)| {
+                attachment::tool_file(&file.name, &file.mime, None)
+                    .key(format!("direct-file-{}-{index}", msg.id))
+            },
+        ));
+        body = if msg.text.is_empty() {
+            files
+        } else {
+            rune::col().full_width().child(body).child(files)
+        };
+    }
     theme::message_card(theme::MessageCard {
         id: &msg.id,
         from_user,

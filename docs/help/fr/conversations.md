@@ -81,6 +81,8 @@ Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajus
 
 Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
 
+Un fil de **Fil direct** accepte aussi des fichiers, dans les mêmes limites : collez-les ou déposez-les dans son champ de réponse, ou utilisez **Joindre un fichier…**. Quand un message avec des fichiers échoue, son bouton **Réessayer** n’apparaît que tant que l’application les détient.
+
 Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
 
 Envoyer un message ramène la conversation à la fin, même si vous étiez remonté plus haut. Sur ordinateur, l’envoi place le focus clavier sur la conversation : les flèches, les touches de défilement par page et Espace la font défiler ; taper un caractère revient à la zone de saisie avec ce caractère. **Effacer le texte du prompt** dans **Plus d'actions** (par défaut **Ctrl/Cmd+K**) efface le brouillon de la zone de saisie.

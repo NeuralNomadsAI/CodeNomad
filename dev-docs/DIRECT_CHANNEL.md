@@ -143,8 +143,18 @@ of message `delivery.opencodeMessageId` at the file's index and `sha256`
 (`Backend::attachment_bytes`, up to 8 MiB, with the project open). Name and type
 stand in when it cannot be read.
 
-A reply made of files alone reads as its file names in Telegram, Discord, Slack
-and the voice call.
+A reply made of files alone reads as its file names in Telegram, Discord, Slack,
+the voice call, the app's card and its inbox preview.
+
+In Rune, [`shell/direct/files.rs`](../packages/rune-app/src/shell/direct/files.rs)
+takes files pasted, dropped on the reply field or picked with its paperclip,
+under the composer's limits, chips and refusal notices. They belong to their
+thread like its text draft, and a reply waits for those still being read. A
+thread's files leave its field once the server records the reply carrying them;
+files added meanwhile stay. The app keeps them under the reply's
+`clientMessageId` until delivery, so a failed message offers **Retry** only
+while it holds them. Choices and spoken words are sent without them. Cards show
+each file's name and type.
 
 ## Answering a native question
 
@@ -188,7 +198,7 @@ answers, or its question when the answer is unknown.
 A microphone beside a thread's reply field ([`shell/direct/talk.rs`](../packages/rune-app/src/shell/direct/talk.rs)) takes what the user says to the thread's agent as said and reads the agent's new messages aloud, with no voice model in between. It stands beside the [voice call](#voice-call): only one of the two runs at a time. Starting it also stops dictation, read-aloud and the composer's conversation.
 
 - **Who listens.** The [shared rule](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud). Here **System** is Android's recorded [recognizer](DESKTOP_SPEECH.md#android-recognizer) (Android 13+) or Windows voice typing. It is applied at the tap when the server's transcription support is already known (or not needed), else once the capabilities are read, and the talk keeps that engine. When nothing can listen, Voice settings open.
-- **Listening.** Except with voice typing, one live stream (16 kHz in, 24 kHz out) stays open with echo cancellation. [`listen.rs`](../packages/rune-app/src/shell/direct/listen.rs) cuts it into utterances: adaptive noise floor, 200 ms of voice to start (300 ms while reading), 600 ms of pre-roll, 1.4 s of quiet to end, parts of 45 s. They are transcribed in order, and transcripts without a letter or digit are dropped. Once nobody speaks, nothing is being transcribed and no reply is in flight, the words are sent alone: what is typed in the field stays there. When the request fails, the words join the field after what it holds, under the `clientMessageId` they were sent with, so sending them again alone never delivers them twice. A delivery recorded as `failed` stays on its message, with its Retry button.
+- **Listening.** Except with voice typing, one live stream (16 kHz in, 24 kHz out) stays open with echo cancellation. [`listen.rs`](../packages/rune-app/src/shell/direct/listen.rs) cuts it into utterances: adaptive noise floor, 200 ms of voice to start (300 ms while reading), 600 ms of pre-roll, 1.4 s of quiet to end, parts of 45 s. They are transcribed in order, and transcripts without a letter or digit are dropped. Once nobody speaks, nothing is being transcribed and no reply is in flight, the words are sent alone: the field keeps its typed text and its files. When the request fails, the words join the field after what it holds, under the `clientMessageId` they were sent with, so sending them again alone never delivers them twice. A delivery recorded as `failed` stays on its message, with its Retry button.
 - **Windows voice typing.** The talk opens no microphone. The tap, in whichever window shows the thread, notes that window and focuses the reply field; Win+H then follows the composer's [voice typing](DESKTOP_SPEECH.md#windows-voice-typing) rule, and only goes to that window while it is in front. After two seconds without it, the talk ends with an error. Ending the talk first calls the shortcut off. Windows types into the field and the user sends with Enter.
 - **Reading.** [`read.rs`](../packages/rune-app/src/shell/direct/read.rs) reads the agent messages that arrive after the tap, without their Markdown signs, with their choice labels, in pieces of about 300 characters, with the [shared voice](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud) (the server's as buffered WAV); a failed piece drops the rest of its message. Without a live stream, nothing is synthesized when there is no audio output. Audio plays through the live stream so echo cancellation hears it. A sound pauses it at once: words drop the rest of the message being heard, and anything else restarts the piece. Messages not heard yet wait, and no piece starts while speech is being heard or transcribed, or words or a reply are on their way.
 - **Reading with voice typing.** Pieces go to the player. CodeNomad cannot close Win+H before reading, so voice typing may type what a loudspeaker says into the field; no piece starts while the field holds unsent text.
@@ -228,8 +238,8 @@ The user's agreement is separate for this scope: `direct-conversations-<engine>`
 
 In the [reply fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
 send `OK` to Q1 and lose the HTTP response. While that attempt is unresolved,
-[`submit_draft_reply`](../packages/rune-app/src/shell/direct.rs) reuses its
-`clientMessageId` only for the same thread, trimmed text, `inReplyTo` and
+[`submit_draft_reply`](../packages/rune-app/src/shell/direct/reply.rs) reuses its
+`clientMessageId` only for the same thread, trimmed text, files, `inReplyTo` and
 `sourceRef`. If Q2 arrives, sending `OK` to Q2 gets a fresh ID. A quick
 choice tracks retries by thread, question and choice ID.
 
@@ -240,7 +250,7 @@ uses the recorded delivery status:
 | Status | Draft and retry behavior |
 |---|---|
 | `pending` | Keep the draft, error and retry IDs. |
-| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/view.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
+| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/card.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
 | `delivered` | Retire the matching retry ID. For a draft reply, clear matching text and the thread's send error. A later identical free-form message gets a fresh ID. |
 
 Preserve edits whose trimmed text differs from the submitted text. On

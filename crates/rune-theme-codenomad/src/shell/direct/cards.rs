@@ -354,6 +354,21 @@ pub fn talk_button<S: 'static>(
         .build()
 }
 
+/// Picks files for the reply.
+pub fn attach_button<S: 'static>(
+    label: &str,
+    disabled: bool,
+    invoke: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::action(&composer::icons::PAPERCLIP, label)
+        .profile(IconButtonProfile::Compact)
+        .key("direct-attach")
+        .help(label)
+        .disabled(disabled)
+        .on_press_tx(invoke)
+        .build()
+}
+
 /// The prompt fills the footer edge to edge, its buttons beside its last line.
 #[allow(clippy::too_many_arguments)]
 pub fn reply_footer<S: 'static>(
@@ -364,6 +379,8 @@ pub fn reply_footer<S: 'static>(
     send_disabled: bool,
     error: Option<&str>,
     on_send: impl Fn(&mut S, &mut Tx) + 'static,
+    files: Option<El>,
+    attach: Option<El>,
     talk: Option<El>,
     status: Option<CallStatus<'_>>,
 ) -> El {
@@ -387,9 +404,7 @@ pub fn reply_footer<S: 'static>(
         .build();
 
     let mut actions = row().h(height.px()).center_y().gap(xs).pr(xs);
-    if let Some(talk) = talk {
-        actions = actions.child(talk);
-    }
+    actions = actions.children(attach).children(talk);
     let bounds = SessionLayout {
         composer_min: height.px(),
         composer_max: PROMPT_MAX_HEIGHT,
@@ -427,7 +442,7 @@ pub fn reply_footer<S: 'static>(
                 .pt(xs),
         );
     }
-    box_el.child(prompt)
+    box_el.children(files).child(prompt)
 }
 
 pub fn status_state<S: 'static>(

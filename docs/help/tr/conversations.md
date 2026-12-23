@@ -81,6 +81,8 @@ Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullan
 
 Cihaz dosyalarının okunabilir olması ve ek bütçesine uygun olması gerekir: her biri en fazla 20 MiB, 10 dosya ve toplamda 20 MiB. Reddedilen bir dosya eklenmez; Tüm seçimin başarılı olduğunu varsaymak yerine bildirimi inceleyin.
 
+**Doğrudan** içindeki bir ileti dizisi de aynı sınırlarla dosya alır: dosyaları yanıt alanına yapıştırın veya bırakın ya da **Dosya ekle…** seçeneğini kullanın. Dosyalı bir mesaj başarısız olduğunda **Tekrar dene** düğmesi yalnızca uygulama dosyaları hâlâ elinde tutarken görünür.
+
 Bir beceri seçildiğinde `@query` jetonu kaldırılır ve bir çip eklenir. Gönderme işlemi, OpenCode tarafından gönderilen mesajla birlikte depolanan talimatları değil, ileti düzenleyicisi seçimini temizler. Geçmiş mesajlar beceri etiketlerini korur.
 
 Mesaj göndermek, yukarı kaydırmış olsanız bile konuşmayı sona döndürür. Masaüstünde gönderme, klavye odağını konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak, o karakterle birlikte ileti düzenleyicisine döner. **Diğer eylemler** içindeki **Prompt metnini temizle** (varsayılan **Ctrl/Cmd+K**) ileti düzenleyicisinin taslağını temizler.

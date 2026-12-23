@@ -9,6 +9,7 @@ pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
 #[cfg(test)]
+pub(crate) use attachments::device_chip;
 pub(crate) use input::enter_shell_from_edit;
 pub(crate) use input::{changed, enter_shell_mode};
 pub use overlays::overlays;

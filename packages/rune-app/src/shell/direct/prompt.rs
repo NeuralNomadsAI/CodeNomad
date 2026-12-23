@@ -1,12 +1,13 @@
-//! The thread's reply prompt: multi-line, with the composer's send and new-line keys.
-use super::submit_draft_reply;
+//! The thread's reply prompt: multi-line, with the composer's send and new-line keys, and its
+//! paste and drop of files.
+use super::{files, submit_draft_reply};
 use crate::{State, settings::matches_shortcut, strings::t};
 use rune::{El, KeyEvent, TextEdit, Tx};
 use rune_theme_codenomad::{layout, shell::direct as theme};
 
-pub(super) fn input(draft: &TextEdit, scope: &std::rc::Rc<()>) -> El {
+pub(super) fn input(draft: &TextEdit, takes_files: bool, scope: &std::rc::Rc<()>) -> El {
     let (edit_scope, key_scope) = (scope.clone(), scope.clone());
-    layout::composer_input(draft, t("direct.reply.placeholder"))
+    let mut input = layout::composer_input(draft, t("direct.reply.placeholder"))
         .key(theme::REPLY_INPUT_KEY)
         .label(t("direct.reply.placeholder"))
         .on_edit(move |s: &mut State| {
@@ -18,7 +19,23 @@ pub(super) fn input(draft: &TextEdit, scope: &std::rc::Rc<()>) -> El {
         })
         .on_input_key(move |s: &mut State, event, tx| {
             s.current_scope(&key_scope) && key(s, event, tx)
-        })
+        });
+    if takes_files {
+        let paste_scope = scope.clone();
+        input = input.on_input_paste(move |s: &mut State, content, _| {
+            !s.current_scope(&paste_scope) || files::paste(s, content)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let drop_scope = scope.clone();
+            input = input.on_drop_files(move |s: &mut State, paths, _| {
+                if s.current_scope(&drop_scope) {
+                    files::drop_paths(s, paths);
+                }
+            });
+        }
+    }
+    input
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

@@ -132,6 +132,8 @@ fn say(s: &mut State, thread: String, words: String, tx: &mut Tx) {
         s,
         thread.clone(),
         words.clone(),
+        // Files stay in the field, like typed text.
+        Vec::new(),
         in_reply_to.clone(),
         None,
         source_ref.clone(),

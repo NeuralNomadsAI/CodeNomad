@@ -42,6 +42,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
+    changed |= super::files::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {
@@ -135,9 +136,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         });
                     if matched_draft
                         && let Some(pending) = s.shell.direct.pending_retry_client_id.remove(&tid)
-                        && let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
                     {
-                        super::clear_sent(draft, &pending);
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
+                            super::clear_sent(draft, &pending);
+                        }
+                        s.shell
+                            .direct
+                            .files
+                            .clear_sent(&tid, &pending.client_message_id);
                     }
                 }
                 if delivered {

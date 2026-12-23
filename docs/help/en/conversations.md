@@ -81,6 +81,8 @@ Use **+** and **−** to zoom, and select the percentage to fit the image to the
 
 Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
 
+A thread in **Direct** takes files too, within the same limits: paste or drop them in its reply field, or use **Attach file…**. When a message with files fails, its **Retry** button shows only while the app still holds them.
+
 Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
 
 Sending a message returns the conversation to the end, even if you had scrolled up. On desktop, sending moves keyboard focus to the conversation, so arrows, paging and Space scroll it; typing a character returns to the composer with that character. **Clear prompt text** in **More actions** (default **Ctrl/Cmd+K**) clears the composer's draft.

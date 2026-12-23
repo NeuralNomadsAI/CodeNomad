@@ -81,6 +81,8 @@ Mit **+** und **−** zoomen Sie, und über die Prozentangabe passen Sie das Bil
 
 Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 20 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
 
+Auch ein Thread unter **Direkt** nimmt Dateien an, mit denselben Grenzen: Fügen Sie sie in sein Antwortfeld ein oder ziehen Sie sie dorthin, oder verwenden Sie **Datei anhängen…**. Schlägt eine Nachricht mit Dateien fehl, erscheint ihre Schaltfläche **Erneut versuchen** nur, solange die App die Dateien noch hat.
+
 Die Auswahl eines Skills entfernt das `@query`-Token und fügt einen Chip hinzu. Senden leert diese Auswahl im Eingabefeld, nicht die von OpenCode bereits mit der gesendeten Nachricht gespeicherten Anweisungen. Historische Nachrichten behalten Skill-Bezeichnungen.
 
 Beim Senden springt die Unterhaltung ans Ende, auch wenn Sie nach oben gescrollt hatten. Auf dem Desktop verschiebt Senden den Tastaturfokus in die Unterhaltung, sodass Pfeiltasten, Bildlauftasten und Leertaste sie scrollen; das Tippen eines Zeichens kehrt mit diesem Zeichen zum Eingabefeld zurück. **Prompt-Text löschen** in **Weitere Aktionen** (Standard **Ctrl/Cmd+K**) leert den Entwurf des Eingabefelds.
