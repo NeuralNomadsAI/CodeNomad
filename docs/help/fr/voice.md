@@ -82,6 +82,10 @@ Le serveur autorise une seule conversation en direct à la fois par utilisateur 
 
 Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l’annulation de la réponse en cours. Avec Gemini Live, **Arrêter la lecture** coupe seulement le son sur cet appareil : Gemini peut poursuivre sa réponse et envoyer des demandes à l’agent.
 
+### Appeler depuis le Fil direct {#direct-call}
+
+Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant lit ce qui attend et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. L’assistant lit à voix haute le formulaire de question d’un agent, mais vous le remplissez à l’écran. Google ou OpenAI reçoit les titres et les messages de vos fils directs au lieu des informations de session. L’application Android ne propose pas les appels.
+
 ## Flux de données et confidentialité {#privacy}
 
 La dictée locale garde l’audio sur l’appareil et ne bascule jamais vers l’API. Avec **Fournisseur API**, l’audio du microphone passe par le serveur CodeNomad jusqu’au point d’accès de transcription configuré. Le texte sélectionné pour synthèse passe par ce backend vers le point d’accès TTS configuré ; l’audio reçu est lu sur le client. Les clés API restent côté serveur et ne sont pas renvoyées comme valeurs enregistrées au formulaire.

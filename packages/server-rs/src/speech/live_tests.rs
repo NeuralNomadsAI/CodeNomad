@@ -230,7 +230,7 @@ fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) ->
         },
     };
 
-    let LiveVoiceClientMessage::Start { context } = read_client_message(sample_start().as_object().unwrap()).unwrap()
+    let LiveVoiceClientMessage::Start { scope } = read_client_message(sample_start().as_object().unwrap()).unwrap()
     else {
         unreachable!()
     };
@@ -240,7 +240,7 @@ fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) ->
         model: "fixture-model".into(),
         voice: None,
     };
-    let mut protocol = VoiceProviderProtocol::new(&settings, &context);
+    let mut protocol = VoiceProviderProtocol::new(&settings, &scope);
     let mut actions = Vec::new();
     protocol.opened(&mut actions);
     protocol.receive(json!({"setupComplete": {}}).as_object().unwrap(), &mut actions);
@@ -288,6 +288,55 @@ fn audit_prefs_gemini_unmarked_turns_after_timed_activity_keep_late_fragments_on
     assert_ne!(ids[1], ids[4], "successive unmarked turns must be distinct");
     assert_ne!(ids[0], ids[1]);
     assert_ne!(ids[0], ids[4]);
+}
+
+#[tokio::test]
+async fn a_direct_call_runs_its_tools_on_the_server() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = upstream_listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let setup: Value = next_json(&mut ws).await;
+        let tools = setup["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
+        let names: Vec<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names, ["list_direct_threads", "read_direct_thread", "reply_direct_thread"]);
+        ws.send(WsMessage::Text(json!({ "setupComplete": {} }).to_string().into())).await.unwrap();
+        let call =
+            json!({ "toolCall": { "functionCalls": [{ "id": "c1", "name": "list_direct_threads", "args": {} }] } });
+        ws.send(WsMessage::Text(call.to_string().into())).await.unwrap();
+        let response: Value = next_json(&mut ws).await;
+        // A session tool is not offered here: the provider broke the contract and the call ends.
+        let call = json!({ "toolCall": { "functionCalls": [{ "id": "c2", "name": "get_last_reply", "args": {} }] } });
+        ws.send(WsMessage::Text(call.to_string().into())).await.unwrap();
+        response
+    });
+    let h = LiveHarness::new(
+        "live-direct",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+        absolute_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut client).await["type"], "ready");
+    // The client never sees the tool call.
+    let end = tokio::time::timeout(Duration::from_secs(5), client.next()).await.unwrap().unwrap().unwrap();
+    assert!(matches!(end, WsMessage::Close(Some(frame)) if frame.reason == "provider-error"));
+    let response = upstream.await.unwrap();
+    let answer = &response["toolResponse"]["functionResponses"][0];
+    assert_eq!(answer["id"], "c1");
+    assert_eq!(
+        serde_json::from_str::<Value>(answer["response"]["output"].as_str().unwrap()).unwrap(),
+        json!({ "threads": [], "total": 0 })
+    );
+    server.abort();
 }
 
 #[tokio::test]

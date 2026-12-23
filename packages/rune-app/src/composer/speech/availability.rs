@@ -64,7 +64,7 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
     if s.no_session_composer_active() {
         return Some("voice.command.noSession");
     }
-    if s.composer.live_voice.is_running() {
+    if s.on_voice_call() {
         return Some("voice.microphone.conversation");
     }
     match platform::speech::dictation_route() {

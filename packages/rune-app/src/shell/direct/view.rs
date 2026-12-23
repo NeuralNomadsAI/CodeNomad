@@ -1,6 +1,6 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
-    View, active_backend, back_to_inbox, forms, latest_unanswered_agent_message, open_thread,
+    View, active_backend, back_to_inbox, call, forms, latest_unanswered_agent_message, open_thread,
     request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, unread_count,
     window,
 };
@@ -100,7 +100,11 @@ fn anchor_key(s: &State) -> &'static str {
 }
 
 pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
-    if !s.shell.direct.opened || window::is_hosting(s) {
+    if !s.shell.direct.opened {
+        call::dock(s, output);
+        return;
+    }
+    if window::is_hosting(s) {
         return;
     }
     let scope = s.input_scope.clone();
@@ -120,7 +124,14 @@ pub(super) fn render_native_window(s: &State) -> El {
             let toolbar = Some(build_filter_toolbar(s, &scope));
             let items = build_inbox_items(s, &scope);
             (
-                theme::single_column_body(None, toolbar, "direct-inbox-body", items, None, false),
+                theme::single_column_body(
+                    call::strip(s, &scope),
+                    toolbar,
+                    "direct-inbox-body",
+                    items,
+                    None,
+                    false,
+                ),
                 None,
             )
         }
@@ -139,7 +150,7 @@ pub(super) fn render_native_window(s: &State) -> El {
             (
                 theme::single_column_body(
                     header,
-                    None,
+                    call::strip(s, &scope),
                     format!("direct-thread-body-{thread_id}"),
                     items,
                     Some(footer),
@@ -181,15 +192,21 @@ fn build_filter_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
         (theme::Filter::All, t("direct.filter.all")),
         (theme::Filter::NeedsReply, t("direct.filter.needsReply")),
     ];
-    theme::filter_bar(t("direct.filter.label"), s.shell.direct.filter, labels, {
-        let scope = scope.clone();
-        move |s: &mut State, filter, tx| {
-            if s.current_scope(&scope) {
-                s.shell.direct.filter = filter;
-                tx.instant();
+    theme::filter_bar(
+        t("direct.filter.label"),
+        s.shell.direct.filter,
+        labels,
+        call::button(s, scope),
+        {
+            let scope = scope.clone();
+            move |s: &mut State, filter, tx| {
+                if s.current_scope(&scope) {
+                    s.shell.direct.filter = filter;
+                    tx.instant();
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
@@ -440,6 +457,7 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar,
+            call: call::strip(s, scope),
             body_key: "direct-inbox-body".into(),
             footer: None,
             stick_bottom: false,
@@ -478,6 +496,7 @@ fn render_thread_overlay(
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar: None,
+            call: call::strip(s, scope),
             body_key: format!("direct-thread-body-{thread_id}"),
             footer: Some(footer),
             stick_bottom: true,

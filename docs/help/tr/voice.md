@@ -82,6 +82,10 @@ Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleşti
 
 OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın iptal edilmesini ister. Gemini Live’da **Oynatmayı durdur** yalnızca bu cihazdaki sesi keser; Gemini yanıt üretmeye ve ajana istek göndermeye devam edebilir.
 
+### Doğrudan içinden arama {#direct-call}
+
+**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri okur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Asistan bir ajanın soru formunu sesli okur, ancak formu ekranda doldurursunuz. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını alır. Android uygulaması arama sunmaz.
+
 ## Veri akışı ve gizlilik {#privacy}
 
 Yerel dikte sesi cihazda tutar ve API’ye geçmez. **API sağlayıcısı** kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.

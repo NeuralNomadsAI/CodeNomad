@@ -403,8 +403,7 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             tts_base_url: None,
             voice_conversation: None,
             desktop_voice_conversation_engine: false,
-            desktop_live_voice_consent_gemini: None,
-            desktop_live_voice_consent_openai: None,
+            desktop_live_voice_consents: Default::default(),
         };
 
         // Streaming playback mode (default) with supports_streaming_tts = false must hide Speak.

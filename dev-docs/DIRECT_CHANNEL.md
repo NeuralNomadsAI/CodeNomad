@@ -141,6 +141,12 @@ which drafts a control edits and prefixes element keys, since the dock and
 Direct can show the same Form together. A settled card shows the chosen
 answers, or its question when the answer is unknown.
 
+## Voice call
+
+A call covers the whole channel. Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its three tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session). The client never receives those tool calls, so the call needs no open conversation. A question form is read aloud; its answer stays on screen.
+
+[`shell/direct/call.rs`](../packages/rune-app/src/shell/direct/call.rs) owns the call in Rune. It ends with a backend change, unlike the composer's session call, which also ends with its session, tab or engine. `live_voice::Owner` selects the one a shared function acts on, and at most one runs. While Direct is open the call shows as a strip in it; once closed, as the live voice window.
+
 ## Rune shell UI
 
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).

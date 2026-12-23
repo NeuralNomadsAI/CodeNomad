@@ -86,14 +86,6 @@ pub(super) fn parse_voice_engine(raw: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn parse_live_voice_engine(raw: &str) -> Option<&'static str> {
-    match raw {
-        "gemini-live" => Some("gemini-live"),
-        "openai-realtime" => Some("openai-realtime"),
-        _ => None,
-    }
-}
-
 struct ParsedDirection {
     api_key: Option<String>,
     base_url: Option<String>,
@@ -340,6 +332,11 @@ pub(super) fn write_desktop_engine(
     Ok(Some(engine))
 }
 
+/// The notices a user agrees to: per engine for a conversation, and separately for Direct, which
+/// shares every thread.
+pub(super) const CONSENTS: [&str; 4] =
+    ["gemini-live", "openai-realtime", "direct-gemini-live", "direct-openai-realtime"];
+
 pub(super) fn read_desktop_consent(settings: &Settings, engine: &str) -> Result<Option<u64>, DesktopStoreError> {
     let Some(dir) = desktop_voice_dir(settings)? else {
         return Ok(None);
@@ -492,7 +489,7 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("voiceConversation".into(), voice_conversation_capabilities(settings));
     if desktop_engine {
         let mut consent = Map::new();
-        for engine in ["gemini-live", "openai-realtime"] {
+        for engine in CONSENTS {
             if let Some(version) = read_desktop_consent(settings, engine).map_err(|_| ())? {
                 consent.insert(engine.into(), json!(version));
             }

@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     super::config::js_trim,
-    contract::{LIVE_VOICE_TOOL_NAMES, LIVE_VOICE_TRACKED_IDS, LiveVoiceEndReason, transcript_text},
+    contract::{LIVE_VOICE_TRACKED_IDS, LiveVoiceEndReason, transcript_text},
     protocol::{GeminiUtterance, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
 };
 
@@ -13,7 +13,8 @@ impl VoiceProviderProtocol {
         let model =
             if self.model.starts_with("models/") { self.model.clone() } else { format!("models/{}", self.model) };
         let voice_name = self.voice.as_deref().unwrap_or("Kore");
-        let declarations: Vec<Value> = LIVE_VOICE_TOOL_NAMES
+        let declarations: Vec<Value> = self
+            .tools
             .iter()
             .map(|name| {
                 json!({

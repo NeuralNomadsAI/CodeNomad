@@ -259,7 +259,13 @@ async fn desktop_engine_and_consent_isolate_by_profile_and_reject_remote() {
         Status::NO_CONTENT
     );
     let caps: Value = client.get(format!("{base}/api/speech/capabilities")).send().await.unwrap().json().await.unwrap();
+    // Agreeing to a session conversation does not cover Direct.
     assert_eq!(caps["desktopLiveVoiceConsent"], json!({"gemini-live": 2}));
+    let direct = client.put(format!("{base}/api/speech/conversation/consent"));
+    let direct = direct.json(&json!({"engine": "direct-gemini-live", "version": 2})).send().await.unwrap();
+    assert_eq!(direct.status(), Status::NO_CONTENT);
+    let caps: Value = client.get(format!("{base}/api/speech/capabilities")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(caps["desktopLiveVoiceConsent"], json!({"gemini-live": 2, "direct-gemini-live": 2}));
 
     // Switch channel to `voice-two`.
     h.app.settings.set_desktop_voice_env_for_test(Some(scope_one.identity.clone()), "voice-two".into());

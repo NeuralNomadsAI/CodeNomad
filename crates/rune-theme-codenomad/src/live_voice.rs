@@ -10,7 +10,7 @@ use crate::{
 use rune::{El, Icon, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
-type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+pub(crate) type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 pub mod icons {
     use rune::Icon;
@@ -50,23 +50,28 @@ pub struct TranscriptItem<'a> {
     pub muted: bool,
 }
 
+/// What a call is doing right now.
+pub struct CallStatus<'a> {
+    pub label: &'a str,
+    pub live: bool,
+    pub failed: bool,
+    pub muted: bool,
+    pub level: f32,
+}
+
 pub struct DockProps<'a> {
     pub title: &'a str,
     pub stop_label: &'a str,
     pub close_label: &'a str,
     pub target_prefix: &'a str,
     pub target_label: &'a str,
-    pub status_label: &'a str,
+    pub status: CallStatus<'a>,
     pub transcript_label: &'a str,
     pub mute_label: &'a str,
     pub interrupt_label: &'a str,
     pub settings_label: &'a str,
     pub active: bool,
-    pub live: bool,
-    pub failed: bool,
-    pub muted: bool,
     pub can_interrupt: bool,
-    pub activity_level: f32,
     pub compact: bool,
     pub viewport: [f32; 2],
     pub rtl: bool,
@@ -100,7 +105,7 @@ pub struct ClassicBarProps<'a> {
     pub compact: bool,
 }
 
-fn label_style() -> TextStyle {
+pub(crate) fn label_style() -> TextStyle {
     crate::primitives::secondary_label_style()
 }
 
@@ -128,7 +133,7 @@ fn activate_key<S: 'static>(
     crate::primitives::enter_space_or_escape_action(action, close)
 }
 
-fn text_action<S: 'static>(
+pub(crate) fn text_action<S: 'static>(
     key: &'static str,
     label: &str,
     primary: bool,
@@ -154,7 +159,7 @@ fn text_action<S: 'static>(
         .build()
 }
 
-fn icon_action<S: 'static>(
+pub(crate) fn icon_action<S: 'static>(
     key: &'static str,
     label: &str,
     glyph: &'static Icon,
@@ -225,6 +230,26 @@ fn activity_meter(level: f32) -> El {
         bars = bars.child(el().w(2.0).h(h).fill(t.color("accent-primary")));
     }
     bars
+}
+
+/// The activity meter and status text of a call.
+pub(crate) fn status_line(key: &'static str, status: &CallStatus<'_>) -> El {
+    let t = tokens(layout::dark());
+    let mut line = row().center_y().separate(Space::Xs).min_w(0.0);
+    if status.live && !status.muted {
+        line = line.child(activity_meter(status.level));
+    }
+    line.child(
+        text(status.label)
+            .font(label_style())
+            .color(if status.failed {
+                t.color("status-error")
+            } else {
+                t.color("text-secondary")
+            })
+            .role("status")
+            .key(key),
+    )
 }
 
 fn target_line(t: &crate::Tokens, prefix: &str, label: &str) -> El {
@@ -338,21 +363,7 @@ pub fn dock<S: 'static>(
         )
         .build();
 
-    let mut status_row = row().center_y().separate(Space::Xs).min_w(0.0);
-    if props.live && !props.muted {
-        status_row = status_row.child(activity_meter(props.activity_level));
-    }
-    status_row = status_row.child(
-        text(props.status_label)
-            .font(label_style())
-            .color(if props.failed {
-                t.color("status-error")
-            } else {
-                t.color("text-secondary")
-            })
-            .role("status")
-            .key("live-voice-status"),
-    );
+    let status_row = status_line("live-voice-status", &props.status);
 
     let toolbar = row()
         .key("live-voice-toolbar")
@@ -379,8 +390,8 @@ pub fn dock<S: 'static>(
                     "live-voice-mute",
                     props.mute_label,
                     &icons::MIC_OFF,
-                    Some(props.muted),
-                    !props.live,
+                    Some(props.status.muted),
+                    !props.status.live,
                     Rc::new(on_mute),
                     Some(close_rc.clone()),
                 ))
