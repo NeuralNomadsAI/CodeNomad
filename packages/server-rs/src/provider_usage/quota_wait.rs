@@ -1,9 +1,15 @@
 //! Turns stopped with every account full, waiting for the announced reset. The event stream only
 //! touches memory; the task of the one timer reads and writes the file that keeps the waits across a
-//! restart of the server.
+//! restart of the server. The clients learn them from one event holding them all, which the hub replays
+//! to each new subscriber.
 use std::{collections::HashMap, path::Path, sync::Mutex, time::Duration};
 
+use axum::{
+    extract::{Path as UrlPath, State},
+    http::StatusCode,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -180,12 +186,24 @@ impl Waits {
     }
 }
 
+/// The user does not want the conversation restarted.
+pub(super) async fn cancel(State(app): State<Shared>, UrlPath(session_id): UrlPath<String>) -> StatusCode {
+    app.provider_usage.waits.forget(&session_id);
+    StatusCode::NO_CONTENT
+}
+
 pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
     let waits = &app.provider_usage.waits;
     let mut saved = waits.load(&app.data);
+    let mut shown = None;
     loop {
         waits.save(&app.data, &mut saved);
-        let next = waits.held.lock().unwrap().rows.values().map(|wait| wait.at).min();
+        let rows = waits.held.lock().unwrap().rows.clone();
+        let next = rows.values().map(|wait| wait.at).min();
+        if shown.as_ref() != Some(&rows) {
+            app.emit(json!({ "type": "storage.stateChanged", "owner": "quotaWaits", "value": &rows }));
+            shown = Some(rows);
+        }
         let pause = next.map_or(CLOCK_CHECK, |at| Duration::from_millis(at.saturating_sub(now_ms())).min(CLOCK_CHECK));
         tokio::select! {
             () = shutdown.cancelled() => return,

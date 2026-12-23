@@ -3,8 +3,10 @@ use super::super::quota_recovery::handle_retry;
 use super::margin::{accounts, active, event, meter};
 use super::*;
 use crate::{provider_usage::quota_wait::Wait, shared::now_ms};
+use axum::http::{Method, StatusCode as Status};
 use std::sync::{Arc, atomic::Ordering};
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 fn paused(h: &TestHarness, event_id: &str) {
     let data = json!({"sessionID": "ses_1", "error": {"type": "provider.quota", "status": 429}});
@@ -247,4 +249,34 @@ async fn a_model_picked_while_the_refusal_is_handled_gets_no_restart_and_no_wait
         settled(&h).await;
         assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0), "{used:?}");
     }
+}
+
+#[tokio::test]
+async fn the_waits_are_announced_and_cancelling_one_removes_it() {
+    let (h, wait) = all_full("evt_shown").await;
+    let sub = h.app.events.subscribe();
+    let stop = CancellationToken::new();
+    let timer = tokio::spawn(crate::provider_usage::quota_wait::run(h.app.clone(), stop.clone()));
+    let announced = || async {
+        loop {
+            match h.app.events.pop(&sub) {
+                crate::events::Next::Frame(text) => {
+                    let frame: Value = serde_json::from_str(&text).unwrap();
+                    if frame["owner"] == "quotaWaits" {
+                        return frame["value"].clone();
+                    }
+                }
+                _ => sub.ready.notified().await,
+            }
+        }
+    };
+    let first = tokio::time::timeout(Duration::from_secs(10), announced()).await.unwrap();
+    assert_eq!(first[SESSION]["at"], wait.at);
+    let uri = format!("/api/quota-waits/{SESSION}");
+    let (status, ..) = send_route(h.app.clone(), h.principal.clone(), Method::DELETE, &uri, None).await;
+    assert_eq!(status, Status::NO_CONTENT);
+    let then = tokio::time::timeout(Duration::from_secs(10), announced()).await.unwrap();
+    assert_eq!(then, json!({}));
+    stop.cancel();
+    timer.await.unwrap();
 }

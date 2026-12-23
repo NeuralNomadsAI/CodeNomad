@@ -207,6 +207,7 @@ fn dropped_frame_invalidates_both_catalogues_without_changing_connection() {
         workspace_overflow: std::sync::atomic::AtomicBool::new(false),
         session_favorites: std::sync::atomic::AtomicBool::new(false),
         ui_state: Default::default(),
+        quota_waits: Default::default(),
         disconnect_notice: std::sync::atomic::AtomicBool::new(false),
         authentication_required: std::sync::atomic::AtomicBool::new(false),
         generation: 3.into(),
@@ -336,6 +337,7 @@ fn provider_updates_and_project_stops_keep_separate_scopes() {
         workspace_overflow: std::sync::atomic::AtomicBool::new(false),
         session_favorites: std::sync::atomic::AtomicBool::new(false),
         ui_state: Default::default(),
+        quota_waits: Default::default(),
         disconnect_notice: std::sync::atomic::AtomicBool::new(false),
         authentication_required: std::sync::atomic::AtomicBool::new(false),
         generation: Default::default(),
@@ -412,6 +414,7 @@ fn independent_catalogue_signals_coalesce_and_ignore_transcript_frames() {
         workspace_overflow: std::sync::atomic::AtomicBool::new(false),
         session_favorites: std::sync::atomic::AtomicBool::new(false),
         ui_state: Default::default(),
+        quota_waits: Default::default(),
         disconnect_notice: std::sync::atomic::AtomicBool::new(false),
         authentication_required: std::sync::atomic::AtomicBool::new(false),
         generation: Default::default(),
@@ -459,6 +462,7 @@ fn workspace_stopped_overflow_flags_reconciliation() {
         workspace_overflow: std::sync::atomic::AtomicBool::new(false),
         session_favorites: std::sync::atomic::AtomicBool::new(false),
         ui_state: Default::default(),
+        quota_waits: Default::default(),
         disconnect_notice: std::sync::atomic::AtomicBool::new(false),
         authentication_required: std::sync::atomic::AtomicBool::new(false),
         generation: Default::default(),
@@ -495,6 +499,7 @@ fn temporary_changed_coalesces_latest_folders_and_clears_on_disconnect() {
         workspace_overflow: std::sync::atomic::AtomicBool::new(false),
         session_favorites: std::sync::atomic::AtomicBool::new(false),
         ui_state: Default::default(),
+        quota_waits: Default::default(),
         disconnect_notice: std::sync::atomic::AtomicBool::new(false),
         authentication_required: std::sync::atomic::AtomicBool::new(false),
         generation: Default::default(),
@@ -906,4 +911,22 @@ fn activity_rows(hints: VecDeque<SessionActivityHint>) -> Vec<(String, SessionAc
             (hint.session, hint.kind)
         })
         .collect()
+}
+
+#[test]
+fn quota_waits_are_the_latest_announced_and_end_with_the_connection() {
+    let (watch, _task) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        Arc::new(|| {}),
+    );
+    let announce = |value| {
+        let frame = json!({"type": "storage.stateChanged", "owner": "quotaWaits", "value": value});
+        watch.signals.observe(&frame);
+    };
+    announce(json!({"ses_1": {"at": 7, "due": 7, "integration": "openai"}}));
+    let waits = watch.take_quota_waits().unwrap();
+    assert_eq!(waits["ses_1"].at, 7);
+    assert!(watch.take_quota_waits().is_none());
+    watch.signals.disconnected();
+    assert!(watch.take_quota_waits().unwrap().is_empty());
 }

@@ -1,7 +1,8 @@
 use super::super::{SeqCst, notifications, routing, session_attention};
 use super::signals::{Signals, mark_changes, mark_session_changes};
-use super::{AttentionHint, SessionActivityKind};
+use super::{AttentionHint, QuotaWaits, SessionActivityKind};
 use crate::{history::valid_id, transport::WorkspaceEvent};
+use serde::Deserialize;
 use serde_json::Value;
 
 impl Signals {
@@ -57,6 +58,11 @@ impl Signals {
         let ui_changed = frame["type"] == "storage.stateChanged"
             && matches!(frame["owner"].as_str(), Some("ui" | "*"))
             && !self.ui_state.swap(true, SeqCst);
+        let quota_changed = frame["type"] == "storage.stateChanged"
+            && frame["owner"] == "quotaWaits"
+            && QuotaWaits::deserialize(&frame["value"])
+                .map(|waits| *self.quota_waits.lock().unwrap() = Some(waits))
+                .is_ok();
         let provider_changed = crate::settings::provider_change(frame).is_some_and(|id| {
             let mut marked = self.mark(&self.providers, Some(id));
             if frame["type"] == "instance.eventStatus"
@@ -96,6 +102,7 @@ impl Signals {
                 || integration_changed
                 || favorites_changed
                 || ui_changed
+                || quota_changed
             {
                 (self.wake)();
             }
@@ -162,6 +169,7 @@ impl Signals {
             | integration_changed
             | favorites_changed
             | ui_changed
+            | quota_changed
             | workspace_event
             | stopped
             | attention

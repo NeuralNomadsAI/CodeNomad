@@ -28,7 +28,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    routing::{delete, get},
+};
 use tokio::sync::Mutex as AsyncMutex;
 
 use self::owned::{Owned, Refusal};
@@ -184,10 +187,13 @@ fn resolve(id: &str) -> Option<&'static Provider> {
         .find(|p| p.id.eq_ignore_ascii_case(id) || p.aliases.iter().any(|a| a.eq_ignore_ascii_case(id)))
 }
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/usage/{provider}", get(read::route)).route(
-        "/api/workspaces/{id}/provider-accounts/{integration}",
-        get(accounts::get_route).put(accounts::put_route),
-    )
+    Router::new()
+        .route("/api/usage/{provider}", get(read::route))
+        .route("/api/quota-waits/{session}", delete(quota_wait::cancel))
+        .route(
+            "/api/workspaces/{id}/provider-accounts/{integration}",
+            get(accounts::get_route).put(accounts::put_route),
+        )
 }
 
 #[cfg(test)]

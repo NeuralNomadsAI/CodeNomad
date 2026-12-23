@@ -1,17 +1,26 @@
+use super::session_actions;
 use crate::{State, strings, workspace};
 use rune::El;
-use rune_theme_codenomad::feedback::{Feedback, FeedbackTone};
+use rune_theme_codenomad::{
+    button::Button,
+    feedback::{Feedback, FeedbackTone},
+};
 
 impl super::Panels {
     pub(crate) fn retry_notice(&self, s: &State) -> Option<El> {
         let session = workspace::active_session(s)?;
-        let workspace::SessionRowStatus::Retrying {
-            seconds, details, ..
-        } = workspace::session_badge_state(s, session)?
-        else {
+        if s.screen.is_launcher() {
             return None;
+        }
+        // One notice at most: OpenCode's live retry, else the server's wait on an idle conversation.
+        let (seconds, details) = match workspace::session_badge_state(s, session) {
+            Some(workspace::SessionRowStatus::Retrying {
+                seconds, details, ..
+            }) => (seconds, details),
+            None | Some(workspace::SessionRowStatus::Idle) => return quota_wait_notice(s, session),
+            _ => return None,
         };
-        if seconds == 0 || s.screen.is_launcher() {
+        if seconds == 0 {
             return None;
         }
         // The composer may already point at a different model.
@@ -40,10 +49,8 @@ impl super::Panels {
             }
             parts.push(reason);
         }
-        let locale = strings::locale();
-        let when = super::status_usage::date::short_local(details.next_ms as f64, locale)
-            .map(|time| strings::t("sessionList.status.retryAt").replace("{time}", &time))
-            .unwrap_or_else(|| super::sidebar::format_retrying_in(locale, seconds));
+        let when = retry_at(details.next_ms)
+            .unwrap_or_else(|| super::sidebar::format_retrying_in(strings::locale(), seconds));
         parts.push(when);
         Some(
             Feedback::banner(FeedbackTone::Warning, parts.join(" · "))
@@ -53,4 +60,32 @@ impl super::Panels {
                 .build(),
         )
     }
+}
+
+fn retry_at(millis: u64) -> Option<String> {
+    super::status_usage::date::short_local(millis as f64, strings::locale())
+        .map(|time| strings::t("sessionList.status.retryAt").replace("{time}", &time))
+}
+
+/// The restart the server holds until the quota resets, with a way to call it off.
+fn quota_wait_notice(s: &State, session: &str) -> Option<El> {
+    let wait = s.session_actions.quota_waits.get(session)?;
+    let mut parts = vec![
+        wait.integration.clone(),
+        strings::t("sessionList.status.quota").to_owned(),
+    ];
+    parts.extend(retry_at(wait.at));
+    let session = session.to_owned();
+    let cancel = Button::ghost(strings::t("alertDialog.actions.cancel"))
+        .key("session-quota-wait-cancel")
+        .on_press(move |s: &mut State| session_actions::cancel_quota_wait(s, &session))
+        .build();
+    Some(
+        Feedback::banner(FeedbackTone::Warning, parts.join(" \u{b7} "))
+            .key("session-quota-wait-notice")
+            .role("status")
+            .wrap_anywhere()
+            .action(cancel)
+            .build(),
+    )
 }

@@ -54,6 +54,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    if let Some(waits) = s
+        .screen
+        .launcher()
+        .and_then(|l| l.catalogue_watch.as_ref())
+        .and_then(|w| w.take_quota_waits())
+    {
+        changed |= s.session_actions.quota_waits != waits;
+        s.session_actions.quota_waits = waits;
+    }
+
     // Reconcile scope against active connected project.
     let current = active_scope(s);
     let next_key = current.as_ref().map(|(b, p, g)| scope_key(b, p, *g));

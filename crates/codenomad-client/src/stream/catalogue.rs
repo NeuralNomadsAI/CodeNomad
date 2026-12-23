@@ -25,6 +25,16 @@ pub struct AttentionHint {
     pub event: WorkspaceEvent,
 }
 
+/// A turn the server restarts at `at` (wall-clock milliseconds), when its quota has reset.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct QuotaWait {
+    pub at: u64,
+    pub integration: String,
+}
+
+/// Every such turn, by conversation.
+pub type QuotaWaits = std::collections::HashMap<String, QuotaWait>;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RetryDetails {
     pub next_ms: u64,

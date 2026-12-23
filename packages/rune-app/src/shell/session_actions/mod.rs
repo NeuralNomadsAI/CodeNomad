@@ -268,6 +268,8 @@ pub(crate) struct Host {
     auto_page_count: usize,
     auto_page_halted: bool,
     pub(in crate::shell) viewport: (f32, f32),
+    /// Turns the server restarts at their quota's reset. By conversation, whatever the project.
+    pub(in crate::shell) quota_waits: codenomad_client::stream::QuotaWaits,
 }
 
 impl Host {
@@ -388,6 +390,17 @@ fn active_scope(s: &State) -> Option<(Backend, Project, u64)> {
         l.project.clone()?,
         l.connection_generation(),
     ))
+}
+
+/// The server announces the outcome; a request that fails leaves the notice to press again.
+pub(in crate::shell) fn cancel_quota_wait(s: &State, session_id: &str) {
+    let Some((backend, ..)) = active_scope(s) else {
+        return;
+    };
+    let session_id = session_id.to_owned();
+    crate::platform::spawn(async move {
+        let _ = backend.cancel_quota_wait(&session_id).await;
+    });
 }
 
 fn scope_key(backend: &Backend, project: &Project, generation: u64) -> (String, String, u64) {
