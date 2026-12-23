@@ -26,6 +26,7 @@ pub(crate) use recovery::{
 };
 pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
+pub(crate) use voice_typing::{Shortcut, try_shortcut};
 
 use std::rc::Rc;
 

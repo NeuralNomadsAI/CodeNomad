@@ -11,12 +11,14 @@ use rune::Runtime;
 use super::{
     read::{Piece, Source},
     talk::{self, Talk},
-    talk_engine::send_win_h,
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
 };
 use crate::{
-    composer::live_voice::{self, LivePhase, Owner},
+    composer::{
+        live_voice::{self, LivePhase, Owner},
+        speech::{Shortcut, try_shortcut},
+    },
     platform::speech::{
         SystemDictation,
         capture::mock_capture,
@@ -274,27 +276,31 @@ fn words_kept_behind_a_reply_on_its_way_outlive_its_delivery() {
 }
 
 #[test]
-fn voice_typing_waits_for_the_field_and_stays_in_the_window_of_the_tap() {
-    let (mut seen, sent) = (None, std::cell::Cell::new(0));
-    let mut attempt = |frame: u64, focused, in_front, held: bool| {
-        let send = || {
-            (!held).then(|| {
-                sent.set(sent.get() + 1);
-                true
-            })
-        };
-        let now = (frame, frame as f64 * 0.1);
-        send_win_h(&mut seen, now, focused, in_front, send)
+fn voice_typing_is_sent_by_polls_outside_a_frame_once_the_focus_had_time() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let (mut since, mut sent) = (None, 0);
+    // `after` seconds later, whether the field is ready and a modifier held.
+    let mut attempt = |after: f64, ready: bool, held: bool| {
+        rt.frame(after);
+        let mut step = None;
+        rt.update(|_, tx| {
+            let send = || {
+                (!held).then(|| {
+                    sent += 1;
+                    true
+                })
+            };
+            step = Some(try_shortcut(&mut since, tx, ready, send));
+        });
+        step.unwrap()
     };
-    // Not on the tap's frame, nor before the focus, nor over a held modifier.
-    assert_eq!(attempt(1, true, true, false), None);
-    assert_eq!(attempt(2, false, true, false), None);
-    assert_eq!(attempt(3, true, true, true), None);
-    assert_eq!(attempt(4, true, true, false), Some(true));
-    assert_eq!(attempt(5, true, false, false), Some(false));
-    // Given up after two seconds.
-    assert_eq!(attempt(40, false, true, false), Some(false));
-    assert_eq!(sent.get(), 1);
+    assert!(matches!(attempt(0.0, true, false), Shortcut::Waiting));
+    assert!(matches!(attempt(0.05, true, false), Shortcut::Waiting));
+    assert!(matches!(attempt(0.1, false, false), Shortcut::Waiting));
+    assert!(matches!(attempt(0.5, true, true), Shortcut::Waiting));
+    assert!(matches!(attempt(0.5, true, false), Shortcut::Sent(true)));
+    assert!(matches!(attempt(1.0, true, false), Shortcut::GaveUp));
+    assert_eq!(sent, 1);
 }
 
 #[test]
@@ -306,7 +312,7 @@ fn the_talk_ends_with_an_error_when_voice_typing_cannot_be_opened() {
         let mut talk = Talk::new(THREAD.into());
         talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
         // Waited for longer than it would be.
-        talk.win_h = Some(Some((0, -10.0)));
+        talk.win_h = Some(Some(-10.0));
         s.shell.direct.talk = Some(Box::new(talk));
     });
     rt.update_if(poll);

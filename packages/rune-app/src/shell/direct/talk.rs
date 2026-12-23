@@ -53,8 +53,8 @@ pub(crate) struct Talk {
     pub(super) audio: Option<LiveAudioHandle>,
     /// The window in front at the tap, which voice typing is opened in.
     pub(super) window: Option<isize>,
-    /// Voice typing's shortcut while still to be sent, with the frame and time it was first tried.
-    pub(super) win_h: Option<Option<(u64, f64)>>,
+    /// Voice typing's shortcut while still to be sent, with when it was first tried.
+    pub(super) win_h: Option<Option<f64>>,
     pub(super) detector: Detector,
     pub(super) utterances: VecDeque<Vec<u8>>,
     pub(super) transcription: Option<(Sender<()>, Receiver<Result<String, &'static str>>)>,
