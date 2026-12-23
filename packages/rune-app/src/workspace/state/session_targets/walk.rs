@@ -119,7 +119,7 @@ impl AuthorizedTab<'_> {
         if self.owned_directories.is_none() {
             return true;
         }
-        self.dir_matches_exact(&dir) || self.has_owned_unarchived_descendant(s, session_id)
+        self.dir_is_served(&dir) || self.has_owned_unarchived_descendant(s, session_id)
     }
 
     fn child_placed(&self, session_id: &str) -> bool {

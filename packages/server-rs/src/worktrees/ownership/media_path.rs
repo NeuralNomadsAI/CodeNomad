@@ -7,7 +7,7 @@ pub(crate) use directory::{
     awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
     media_directory_with_slot, refresh_after_read,
 };
-pub(in crate::worktrees) use read_fast::{FastPlacement, fs_event_owner, resolve_read_placement};
+pub(in crate::worktrees) use read_fast::{FastPlacement, fs_event_owner, plain_subfolder, resolve_read_placement};
 
 #[cfg(windows)]
 use crate::fs_util::paths;

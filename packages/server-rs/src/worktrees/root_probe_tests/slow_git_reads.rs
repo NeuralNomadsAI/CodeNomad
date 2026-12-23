@@ -48,6 +48,10 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
     git_fixture(&other_repository, &["init", "--quiet"]).await;
     let other_str = other_repository.to_string_lossy().into_owned();
 
+    for (folder, plain) in [(&subfolder, true), (&h.ws.path, false), (&other_repository, false), (&nested, false)] {
+        assert_eq!(ownership::plain_subfolder(&h.app.scope, &h.ws.path, folder), plain, "{folder:?}");
+    }
+
     // The main checkout is recognised whatever the letter case of its path (Windows).
     let root_case = other_case(&h.ws.path);
     let nested_str = nested.to_string_lossy().into_owned();
@@ -106,6 +110,7 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
             .expect("cold subfolder placement must not wait for Git")
             .expect("a subfolder of the opened checkout is readable");
     assert_eq!(cold_sub_place.slug, "root");
+    assert!(cold_sub_place.owns_now(&h.app.scope, &h.ws, &sub_str));
 
     let other = tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": other_str}), true))
         .await
@@ -380,6 +385,36 @@ async fn proxy_session_get_accepts_other_case_main_checkout_with_hung_git() {
     assert_eq!(payload["data"]["listWorktreeSlug"], "root");
 
     server.abort();
+}
+
+#[tokio::test]
+async fn proxy_session_rename_and_delete_reach_a_plain_subfolder_only() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("subfolder-session-writes", true, false).await;
+    let subfolder = h.ws.path.join("sub");
+    std::fs::create_dir(&subfolder).unwrap();
+    let other_repository = h.ws.path.join("other");
+    std::fs::create_dir(&other_repository).unwrap();
+    git_fixture(&other_repository, &["init", "--quiet"]).await;
+
+    for (folder, admitted) in [(subfolder, true), (other_repository, false)] {
+        // The fixture answers `session.get` with this folder.
+        *h.fixture.move_linked_on_recheck.lock().unwrap() = Some((folder.clone(), 1));
+        for (method, body) in [(Method::PATCH, r#"{"title":"Renamed"}"#), (Method::DELETE, "")] {
+            h.trace.lock().unwrap().clear();
+            let mut req = Request::builder()
+                .method(method.clone())
+                .uri(format!("{}/api/session/ses_linked", h.ws.proxy_path))
+                .header("content-type", "application/json")
+                .header("content-length", body.len())
+                .body(Body::from(body))
+                .unwrap();
+            req.extensions_mut().insert(Principal(CancellationToken::new()));
+            let _ = crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req).await;
+            let sent = format!("native {method} /api/session/ses_linked");
+            assert_eq!(h.trace.lock().unwrap().contains(&sent), admitted, "{method} {folder:?}");
+        }
+    }
 }
 
 #[tokio::test]
