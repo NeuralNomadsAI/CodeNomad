@@ -4,6 +4,7 @@
 mod attachment;
 mod native;
 mod navigation;
+pub(super) use native::search::answer as native_search;
 pub(crate) use native::{database, storage::open_readonly};
 mod payload;
 mod placement;

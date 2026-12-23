@@ -4,7 +4,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
-pub(super) fn digest(value: &serde_json::Value) -> String {
+pub(in crate::sessions) fn digest(value: &serde_json::Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 
@@ -26,14 +26,14 @@ fn signer() -> Option<Hmac<Sha256>> {
     Hmac::new_from_slice(key.as_ref()?).ok()
 }
 
-pub(super) fn seal(binding: &str, value: &impl Serialize) -> Option<String> {
+pub(in crate::sessions) fn seal(binding: &str, value: &impl Serialize) -> Option<String> {
     let body = encode(&(binding, value))?;
     let mut mac = signer()?;
     mac.update(body.as_bytes());
     Some(format!("{body}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())))
 }
 
-pub(super) fn open<T: DeserializeOwned>(binding: &str, token: &str) -> Option<T> {
+pub(in crate::sessions) fn open<T: DeserializeOwned>(binding: &str, token: &str) -> Option<T> {
     let (body, signature) = token.split_once('.')?;
     let mut mac = signer()?;
     mac.update(body.as_bytes());

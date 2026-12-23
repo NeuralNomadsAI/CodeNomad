@@ -8,11 +8,11 @@ use super::{
     },
     media_stream::{reserve_tight, target_capacity, write_json_bounded, write_message_with_media},
     project::ReadError,
-    storage::{MAX_PARTS, MESSAGE_LIMIT},
+    storage::MESSAGE_LIMIT,
     user_files::{UserFilesProjection, project_stored_user_files},
     window::{MAX_PLAIN_WIRE_BYTES, WINDOW_BYTES, WINDOW_DOM_PEAK_CAP},
     window_filter::{WindowFilter, strip_hidden_assistant_parts},
-    window_rows::{MAX_MSG_DOM_BYTES, ReconstructOutcome, SelectedRow, reconstruct_row_json},
+    window_rows::{MAX_MSG_DOM_BYTES, ReconstructOutcome, SelectedRow, parts_sql, reconstruct_row_json},
 };
 use rusqlite::{Connection, Statement, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -118,18 +118,8 @@ impl<'a> Projector<'a> {
                  FROM session_message WHERE +session_id=? AND id=?"
             ))
             .map_err(|_| map_sql("window_raw_prepare"))?;
-        let parts_stmt = if split {
-            Some(
-                conn.prepare(&format!(
-                    "SELECT session_id, ordinal, type, call_id, data \
-                     FROM session_part WHERE message_id=? ORDER BY ordinal LIMIT {}",
-                    MAX_PARTS + 1
-                ))
-                .map_err(|_| map_sql("window_parts_prepare"))?,
-            )
-        } else {
-            None
-        };
+        let parts_stmt =
+            if split { Some(conn.prepare(&parts_sql()).map_err(|_| map_sql("window_parts_prepare"))?) } else { None };
         Ok(Self {
             conn,
             session_id,

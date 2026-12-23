@@ -1,5 +1,6 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
-//! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`).
+//! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
+//! plugin's history searches ([`search`]).
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
@@ -14,6 +15,7 @@ pub(crate) mod parse_fields;
 pub(crate) mod preview;
 pub(crate) mod preview_parse;
 pub(crate) mod project;
+pub(crate) mod search;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
@@ -502,6 +504,84 @@ pub(super) async fn execute(
     }
 }
 
+/// A database an earlier witnessed read has proven to be this daemon's.
+struct Proven {
+    generation: u64,
+    path: PathBuf,
+    file_id: FileIdentity,
+}
+
+/// The proof a read that no session witnesses, such as a search across a project, requires.
+async fn proven(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>, label: &'static str) -> Option<Proven> {
+    let generation = app.native.generation();
+    if !app.native.current(endpoint) {
+        return None;
+    }
+    let endpoint_key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation,
+    };
+    let (path, _, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
+        Ok(found) => found,
+        Err(cause) => {
+            record_fallback(&endpoint_key, label, cause);
+            return None;
+        }
+    };
+    if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &path, &file_id) {
+        log_fallback_once(generation, label, "unproven_binding");
+        return None;
+    }
+    Some(Proven { generation, path, file_id })
+}
+
+/// Runs `read` on one snapshot of the proven database. `None` sends the request to the plugin.
+async fn read_proven(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    database: Proven,
+    label: &'static str,
+    read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
+) -> Option<Value> {
+    // Bounds the memory of concurrent searches.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let Proven { generation, path, file_id } = database;
+    let slot = SLOTS.acquire().await.ok()?;
+    let cancel = CancellationToken::new();
+    let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
+    let guard = InterruptGuard { cancel: cancel.clone(), handle: interrupt_slot.clone() };
+    let native_conn = app.native.clone();
+    let endpoint = Arc::clone(endpoint);
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn_blocking(move || {
+        let _slot = slot;
+        in_snapshot(&native_conn, &endpoint, &path, &file_id, &cancel, &interrupt_slot, |conn| {
+            verify_base_schema(conn).map_err(|_| BlockingError::Fallback("unexpected_base_schema"))?;
+            let split = detect_split_storage(conn).map_err(|_| BlockingError::Fallback("unsupported_storage"))?;
+            read(conn, split, &|| cancel.is_cancelled()).map_err(|error| match error {
+                ReadError::Cancelled => BlockingError::Cancelled,
+                ReadError::Fallback(cause) => BlockingError::Fallback(cause),
+            })
+        })
+    });
+    let joined = tasks.join_next().await;
+    drop(guard);
+    match joined {
+        Some(Ok(Ok(value))) => Some(value),
+        Some(Ok(Err(BlockingError::Cancelled))) => None,
+        Some(Ok(Err(BlockingError::Fallback(cause)))) => {
+            log_fallback_once(generation, label, cause);
+            None
+        }
+        _ => {
+            log_fallback_once(generation, label, "worker_join_failed");
+            None
+        }
+    }
+}
+
 /// Validates the post-read session timestamp bracket against `placement.latest()` and commits
 /// a cold binding to the cache only once the upper bound passes.
 pub(super) fn confirm_after_read(
@@ -545,6 +625,23 @@ fn run_blocking(
     if cancel.is_cancelled() {
         return Err(BlockingError::Cancelled);
     }
+    let (path, file_id) = (source.path.clone(), source.file_id.clone());
+    in_snapshot(native_conn, endpoint, &path, &file_id, cancel, interrupt_slot, |conn| {
+        run_in_tx(conn, source, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled())
+    })
+}
+
+/// Runs `read` on one read-only snapshot of the database at `path`, while its daemon and file stay
+/// the ones the caller resolved.
+fn in_snapshot<T>(
+    native_conn: &crate::opencode::Native,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    path: &Path,
+    file_id: &FileIdentity,
+    cancel: &CancellationToken,
+    interrupt_slot: &Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
+    read: impl FnOnce(&rusqlite::Connection) -> Result<T, BlockingError>,
+) -> Result<T, BlockingError> {
     // Confirm the daemon is still running immediately before opening SQLite so we do not open a
     // stopped WAL database and trigger transient `-shm` file creation.
     if !native_conn.current(endpoint)
@@ -552,10 +649,9 @@ fn run_blocking(
     {
         return Err(BlockingError::Fallback("daemon_not_alive"));
     }
-    let conn = open_readonly(&source.path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
-    let current_id =
-        FileIdentity::read(&source.path).map_err(|_| BlockingError::Fallback("file_identity_post_open"))?;
-    if current_id != source.file_id {
+    let conn = open_readonly(path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
+    let current_id = FileIdentity::read(path).map_err(|_| BlockingError::Fallback("file_identity_post_open"))?;
+    if &current_id != file_id {
         return Err(BlockingError::Fallback("file_identity_changed"));
     }
 
@@ -572,7 +668,7 @@ fn run_blocking(
             BlockingError::Fallback("sqlite_begin_error")
         })
     } else {
-        let res = run_in_tx(&conn, source, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled());
+        let res = read(&conn);
         let _ = conn.execute_batch("ROLLBACK");
         res
     };

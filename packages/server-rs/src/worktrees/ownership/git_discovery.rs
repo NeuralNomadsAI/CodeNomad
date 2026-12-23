@@ -376,7 +376,7 @@ pub(in crate::worktrees) fn strict_discover_checkout(dir: &Path) -> Result<Optio
     Ok(Some(StrictCheckout { root, admin: resolved_git, common: resolved_common }))
 }
 
-fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+pub(crate) fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     strict_discover_checkout(dir).map(|found| found.map(|layout| layout.common))
 }
 

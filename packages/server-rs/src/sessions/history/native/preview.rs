@@ -4,6 +4,7 @@ use super::{
     preview_parse::{BoundedPreview, EnvelopePreview, PartPreview, parse_preview_envelope, parse_preview_split_part},
     project::ReadError,
     storage::{BEFORE_REVERT, MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT},
+    window_rows::parts_sql,
 };
 use rusqlite::{Connection, Row, Statement, types::ValueRef};
 use serde::Serialize;
@@ -277,14 +278,7 @@ pub(super) fn read_outline_previews_in_tx(
     let mut msg_stmt =
         conn.prepare(&message_sql(&where_clause, split)).map_err(|_| failed(cancelled, "preview_msg_prepare"))?;
     let mut parts_stmt = if split {
-        Some(
-            conn.prepare(&format!(
-                "SELECT session_id, ordinal, type, call_id, data \
-                 FROM session_part WHERE message_id=? ORDER BY ordinal LIMIT {}",
-                MAX_PARTS + 1
-            ))
-            .map_err(|_| failed(cancelled, "preview_parts_prepare"))?,
-        )
+        Some(conn.prepare(&parts_sql()).map_err(|_| failed(cancelled, "preview_parts_prepare"))?)
     } else {
         None
     };
