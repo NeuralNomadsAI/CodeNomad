@@ -5,7 +5,11 @@ mod observe;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use codenomad_missions::{Move, Owed, PauseReason, Running, Store, continue_text, next_move};
 use serde_json::json;
@@ -69,7 +73,7 @@ struct Engine {
     principal: Principal,
     /// Missions whose last attempt failed, with its error and when to try again.
     held: HashMap<String, (String, Instant)>,
-    /// Directory of each coordinator conversation, read again before each turn.
+    /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
     links: Links,
 }
@@ -86,8 +90,8 @@ impl Engine {
             Ok(open) => open,
             Err(err) => return log_file::warn("missions", &err),
         };
-        // A paused agent keeps its tools: it can still be recording what it did.
         self.homes.retain(|session, _| coordinators.contains(session));
+        self.settle_homes(app, coordinators).await;
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
             if self.principal.live().is_err() {
@@ -111,6 +115,17 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Links the tools where each coordinator is now: after a restart or a move, an agent in the middle of a turn needs
+    /// them back. So does a paused one, which can still be recording what it did.
+    async fn settle_homes(&mut self, app: &Shared, coordinators: HashSet<String>) {
+        let Some(endpoint) = app.native.endpoint() else { return };
+        for session in coordinators {
+            if let Ok(home) = observe::directory(app, &endpoint, &self.principal.0, &session).await {
+                self.homes.insert(session, home);
+            }
+        }
         self.links.keep(app, &self.homes.values().collect(), &self.principal.0);
     }
 
@@ -118,12 +133,6 @@ impl Engine {
         let Some(endpoint) = app.native.endpoint() else {
             return Ok(());
         };
-        // Before anything else: after a restart or a move, an agent in the middle of a turn needs its tools back.
-        if !self.homes.get(&run.session).is_some_and(|home| self.links.ready(home))
-            && let Ok(home) = observe::directory(app, &endpoint, &self.principal.0, &run.session).await
-        {
-            self.homes.insert(run.session.clone(), home);
-        }
         let stop = match observe::latest_stop(app, &endpoint, &self.principal.0, &run.session).await {
             Ok(Some(stop)) => stop,
             Ok(None) | Err(Unread::Stopped) => return Ok(()),
@@ -146,6 +155,11 @@ impl Engine {
         if self.principal.live().is_err() {
             return Ok(());
         }
+        // The agent may have recorded progress since this check began.
+        let running = self.record(|store| store.running()).await?;
+        let Some(run) = running.iter().find(|open| open.pass == run.pass) else {
+            return Ok(());
+        };
         match next_move(turn.as_ref(), run.stalled, &seen) {
             Move::Wait => return Ok(()),
             Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,

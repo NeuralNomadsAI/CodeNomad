@@ -2,7 +2,7 @@
 use crate::{model::*, playbook::assignment, store::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One tool call: `tool` is its name, `arguments` its input.
 #[derive(Debug, Deserialize)]
@@ -114,9 +114,8 @@ impl StepChange {
 pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result<Value> {
     let (mission, pass) = store.coordinated(session)?;
     // A paused agent can still read and record what happened, but it changes nothing else.
-    if mission.status != Status::Running
-        && matches!(action, Action::Plan { .. } | Action::Finish { .. })
-    {
+    let records = matches!(action, Action::Read { .. } | Action::Report { .. });
+    if mission.status != Status::Running && !records {
         return Err(Error::Conflict(
             "The Mission is paused: end your turn, the user resumes it".into(),
         ));
@@ -133,6 +132,10 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             Ok(json!({ "step": step, "attempts": attempts }))
         }
         Action::Plan { set, retire } => {
+            let mut keys = HashSet::new();
+            if let Some(twice) = set.iter().find(|change| !keys.insert(&change.key)) {
+                return Err(Error::Conflict(format!("Step {} is set twice", twice.key)));
+            }
             let plan = store.plan(&mission.id, mission.plan)?;
             let set = set
                 .into_iter()
@@ -149,6 +152,8 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             session,
             effect,
         } => {
+            let named = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+            let (session, effect) = (named(session), named(effect));
             let plan = store.plan(&mission.id, mission.plan)?;
             let planned = plan
                 .iter()

@@ -399,10 +399,11 @@ impl Store {
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The attempts of a pass, and those an earlier pass of the Mission left open, in order.
+    /// The attempts of a pass, and those an earlier pass left open when it started, in order.
     pub fn live_attempts(&self, mission: &str, pass: &str) -> Result<Vec<Attempt>> {
         let mut statement = self.db.prepare(&format!(
-            "{ATTEMPT} WHERE pass = ?2 OR (ended IS NULL AND pass IN (SELECT id FROM pass WHERE mission = ?1)) ORDER BY id"
+            "{ATTEMPT} WHERE pass = ?2 OR (pass IN (SELECT id FROM pass WHERE mission = ?1)
+               AND (ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
         ))?;
         let attempts = statement.query_map([mission, pass], attempt)?;
         Ok(attempts.collect::<rusqlite::Result<_>>()?)

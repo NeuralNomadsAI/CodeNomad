@@ -244,7 +244,8 @@ export async function createAttestedRelay(targetOrigin,pid,options){
     tunnels.add(teardown)
     try{
       const url=new URL(req.url,base.origin)
-      if(url.origin!==base.origin||!acceptUpgrade(url)||requireClientAttestation&&!await clientGate.verify(client)){teardown();return}
+      if(req.method!=='GET'||url.origin!==base.origin||!acceptUpgrade(url)
+        ||expectAuthorization&&req.headers.authorization!==expectAuthorization||requireClientAttestation&&!await clientGate.verify(client)){teardown();return}
       upstream=await new Promise((resolve,reject)=>agent.createConnection({host:base.hostname,port:base.port},
         (error,socket)=>error?reject(error):resolve(socket)))
       upstream.on('error',teardown)
@@ -254,9 +255,14 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       if(injectAuthorization)headers.authorization=injectAuthorization
       const lines=Object.entries(headers).map(([name,value])=>`${name}: ${value}\r\n`).join('')
       upstream.write(`GET ${url.pathname}${url.search} HTTP/1.1\r\n${lines}\r\n`)
-      if(head?.length)upstream.write(head)
-      upstream.pipe(client)
-      client.pipe(upstream)
+      // A refused upgrade must not leave a raw connection to every other path.
+      upstream.once('data',first=>{
+        client.write(first)
+        if(!first.toString('latin1').startsWith('HTTP/1.1 101 ')){client.end();upstream.destroy();return}
+        if(head?.length)upstream.write(head)
+        upstream.pipe(client)
+        client.pipe(upstream)
+      })
     }catch{teardown()}
   })
   try{

@@ -35,10 +35,10 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub(super) struct Links {
     store: Arc<Lock<Store>>,
-    live: HashMap<String, Link>,
+    pub(super) live: HashMap<String, Link>,
 }
 
-struct Link {
+pub(super) struct Link {
     ready: Arc<AtomicBool>,
     _stop: DropGuard,
 }
@@ -89,7 +89,11 @@ async fn serve(
                 socket = connect(&endpoint, &directory) => socket,
             };
             let ended = match connected {
-                Ok(socket) => answer(socket, &store, &ready, &stop).await,
+                Ok(socket) => tokio::select! {
+                    ended = answer(socket, &store, &ready, &stop) => ended,
+                    // The next connection goes to the OpenCode that replaced it.
+                    _ = app.native.wait_retired(&endpoint) => Ok(()),
+                },
                 Err(err) => Err(err),
             };
             if ready.swap(false, Ordering::AcqRel) {
@@ -168,7 +172,8 @@ async fn answer(
         let mut reply = respond(store, method, &request["params"]).await;
         reply["jsonrpc"] = json!("2.0");
         reply["id"] = id.clone();
-        socket.send(Message::text(reply.to_string())).await.map_err(|err| err.to_string())?;
+        let sent = tokio::time::timeout(CONNECT, socket.send(Message::text(reply.to_string()))).await;
+        sent.map_err(|_| "it stopped reading".to_owned())?.map_err(|err| err.to_string())?;
         if method == "tools/list" {
             ready.store(true, Ordering::Release);
         }

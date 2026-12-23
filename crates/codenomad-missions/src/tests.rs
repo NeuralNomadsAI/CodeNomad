@@ -660,12 +660,58 @@ fn only_the_coordinator_of_a_running_mission_changes_it() {
         .unwrap()
     };
     assert!(act(&mut store, "ses_subagent", read(), 4).is_err());
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 4)
+        .unwrap();
+    let start = || {
+        serde_json::from_value(
+            json!({ "tool": "start", "arguments": { "step": "a", "effect": " " } }),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        act(&mut store, "ses_1", start(), 4).unwrap()["effect"],
+        json!(null)
+    );
     store.pause(&pass.id, PauseReason::User, None, 5).unwrap();
     assert!(act(&mut store, "ses_1", read(), 6).is_ok());
+    assert!(act(&mut store, "ses_1", start(), 6).is_err());
     assert!(matches!(
         act(&mut store, "ses_1", finish(), 6),
         Err(Error::Conflict(_))
     ));
     store.resume(&pass.id, None, 7).unwrap();
     act(&mut store, "ses_1", finish(), 8).unwrap();
+}
+
+/// A delivery whose answer was lost in one pass is checked in the next: its steps go on from there.
+#[test]
+fn a_later_pass_settles_what_an_earlier_one_left_open() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let first = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    let steps = [task("publish", &[]), task("notify", &["publish"])];
+    store.change_plan(&mission.id, &steps, &[], 3).unwrap();
+    let publish = Some("delivery-1");
+    store
+        .start_attempt(&first.id, "publish", None, publish, 4)
+        .unwrap();
+    store
+        .close_pass(&first.id, PassOutcome::Failed, "", Status::Failed, 5)
+        .unwrap();
+    store.open_pass(&mission.id, &manual(), 6).unwrap();
+    let mut call = |tool: &str, arguments: serde_json::Value| {
+        let action =
+            serde_json::from_value(json!({ "tool": tool, "arguments": arguments })).unwrap();
+        act(&mut store, "ses_1", action, 7)
+    };
+    let done = |step: &str| json!({ "step": step, "state": "succeeded", "summary": "s" });
+    call("report", done("publish")).unwrap();
+    call("start", json!({ "step": "notify" })).unwrap();
+    call("report", done("notify")).unwrap();
+    call("finish", json!({ "outcome": "completed", "summary": "" })).unwrap();
 }
