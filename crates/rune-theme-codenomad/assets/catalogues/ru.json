@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "Эта беседа уже существует в другом проекте.",
   "commands.importSession.tooLarge": "Размер файла превышает 32 МиБ.",
   "commands.importSession.unavailable": "На этом сервере импорт недоступен.",
+  "commands.importSession.unrecorded": "Беседа импортирована. CodeNomad не смог записать её разрешения, поэтому перевести её в автономный режим нельзя.",
   "commands.instanceInfo.description": "Открыть обзор экземпляра с логами и статусом",
   "commands.instanceInfo.keywords": "информация, логи, консоль, вывод",
   "commands.instanceInfo.label": "Информация об экземпляре",

@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "Bu konuşma zaten başka bir projede var.",
   "commands.importSession.tooLarge": "Dosya boyutu 32 MiB sınırını aşıyor.",
   "commands.importSession.unavailable": "Bu sunucuda içe aktarma kullanılamıyor.",
+  "commands.importSession.unrecorded": "İçe aktarıldı. CodeNomad izinlerini kaydedemedi, bu yüzden Özerk moda geçirilemez.",
   "commands.instanceInfo.description": "Log'ları ve durumu görmek için instance genel bakışını aç",
   "commands.instanceInfo.keywords": "bilgi, log'lar, konsol, çıktı",
   "commands.instanceInfo.label": "Instance Bilgisi",

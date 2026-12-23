@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "השיחה הזו כבר קיימת בפרויקט אחר.",
   "commands.importSession.tooLarge": "גודל הקובץ חורג מ־32 MiB.",
   "commands.importSession.unavailable": "הייבוא אינו זמין בשרת הזה.",
+  "commands.importSession.unrecorded": "השיחה יובאה. CodeNomad לא הצליח לתעד את ההרשאות שלה, ולכן לא ניתן להעביר אותה למצב עצמאי.",
   "commands.instanceInfo.description": "פתח את סקירת המופע ללוגים וסטטוס",
   "commands.instanceInfo.keywords": "מידע, לוגים, קונסולה, פלט",
   "commands.instanceInfo.label": "מידע על מופע",

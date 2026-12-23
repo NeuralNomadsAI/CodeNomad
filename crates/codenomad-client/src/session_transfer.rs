@@ -43,6 +43,8 @@ pub enum SessionTransferError {
     AlreadyPresent { session: String, openable: bool },
     /// Import of messages another conversation already holds.
     MessagesPresent,
+    /// Imported, but the server could not record the rules it gave the conversation.
+    Unrecorded { session: String },
 }
 
 impl fmt::Display for SessionTransferError {
@@ -62,6 +64,7 @@ impl fmt::Display for SessionTransferError {
             Self::Transport(msg) => write!(f, "session_transfer_transport: {msg}"),
             Self::AlreadyPresent { .. } => f.write_str("session_transfer_already_present"),
             Self::MessagesPresent => f.write_str("session_transfer_messages_present"),
+            Self::Unrecorded { .. } => f.write_str("session_transfer_unrecorded"),
         }
     }
 }
@@ -167,7 +170,12 @@ impl Backend {
             .filter(|id| valid_id(id))
             .map(str::to_owned);
         if status.is_success() {
-            return id.ok_or_else(|| SessionTransferError::UnexpectedResponse.into());
+            let session = id.ok_or(SessionTransferError::UnexpectedResponse)?;
+            return if body["recorded"] == false {
+                Err(SessionTransferError::Unrecorded { session }.into())
+            } else {
+                Ok(session)
+            };
         }
         Err(match (status, body["code"].as_str(), id) {
             (reqwest::StatusCode::CONFLICT, Some("exists"), Some(session)) => {

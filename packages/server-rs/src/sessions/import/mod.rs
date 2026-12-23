@@ -16,6 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use super::{
     export::{coded_error, ordinary_session_scope},
@@ -32,6 +33,8 @@ use crate::{
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+/// A parsed file takes several times its 32 MiB: only this many are worked on at once.
+static SLOTS: Semaphore = Semaphore::const_new(2);
 
 fn unavailable() -> Error {
     error(Status::SERVICE_UNAVAILABLE, "Session import unavailable")
@@ -65,7 +68,6 @@ fn exists(id: &str, openable: bool) -> Error {
 
 async fn import_inner(app: Shared, wid: String, principal: Principal, body: Bytes) -> Result<Response, Error> {
     principal.live()?;
-    let conversation = prepare::read(&body)?;
     let workspace = app.workspace(&wid)?;
     let endpoint = app.native.acquire(tokio::time::Instant::now() + READ_TIMEOUT).await.map_err(|_| unavailable())?;
     if !app.native.capabilities().session_import {
@@ -75,6 +77,9 @@ async fn import_inner(app: Shared, wid: String, principal: Principal, body: Byte
     if !Box::pin(worktrees::exact_root_supported(&app, &workspace)).await? {
         return Err(unavailable());
     }
+    let slot = SLOTS.acquire().await.map_err(|_| unavailable())?;
+    let conversation = prepare::read(&body)?;
+    drop(body);
     if let Some(openable) = present(&app, &workspace, &endpoint, &conversation.id).await? {
         return Err(exists(&conversation.id, openable));
     }
@@ -83,14 +88,22 @@ async fn import_inner(app: Shared, wid: String, principal: Principal, body: Byte
     principal.live()?;
     // Finishes even when the caller leaves: a supervised conversation must get its record.
     tokio::spawn(async move {
+        let _slot = slot;
         let id = conversation.id.clone();
         let payload = conversation.request(&project, &directory, permissions.as_ref());
         write(&app, &workspace, &endpoint, &id, &payload).await?;
-        if let Some(block) = permissions {
-            let authority = || app.workspace_current(&workspace);
-            permission_mode::confirm_root(&app, &endpoint, &directory, &project, &id, &block, false, authority).await?;
-        }
-        Ok::<Response, Error>((Status::CREATED, Json(json!({ "sessionID": id }))).into_response())
+        // The conversation exists with these rules; only CodeNomad's note that it added them can
+        // still fail, which is what a later switch to Autonomous needs.
+        let recorded = match permissions {
+            Some(block) => {
+                let authority = || app.workspace_current(&workspace);
+                permission_mode::confirm_root(&app, &endpoint, &directory, &project, &id, &block, false, authority)
+                    .await
+                    .is_ok()
+            }
+            None => true,
+        };
+        Ok::<Response, Error>((Status::CREATED, Json(json!({ "sessionID": id, "recorded": recorded }))).into_response())
     })
     .await
     .map_err(|_| unavailable())?

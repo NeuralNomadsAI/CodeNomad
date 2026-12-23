@@ -47,7 +47,9 @@ fn an_already_present_conversation_is_offered_and_opened_not_imported_again() {
         rt.find("session-import-present").is_some()
     });
 
-    click(&mut rt, "session-import-confirm");
+    // The keyboard lands on Open once the answer is shown.
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!is_open(&rt.state));
     assert!(crate::launcher::pending_selection(&rt.state).is_some());
 }

@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "यो कुराकानी पहिले नै अर्को परियोजनामा छ।",
   "commands.importSession.tooLarge": "फाइलको आकार ३२ MiB भन्दा बढी छ।",
   "commands.importSession.unavailable": "यो सर्भरमा आयात उपलब्ध छैन।",
+  "commands.importSession.unrecorded": "आयात भयो। CodeNomad ले यसका अनुमति अभिलेख गर्न सकेन, त्यसैले यसलाई स्वायत्त मोडमा लैजान सकिँदैन।",
   "commands.instanceInfo.description": "लग र स्थितिको लागि उदाहरण सिंहावलोकन खोल्नुहोस्",
   "commands.instanceInfo.keywords": "जानकारी, लग, कन्सोल, आउटपुट",
   "commands.instanceInfo.label": "उदाहरण जानकारी (Instance Info)",

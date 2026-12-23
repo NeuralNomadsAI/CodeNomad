@@ -269,6 +269,10 @@ fn rejects_wrapped_envelope_session_mismatch_malformed_json_and_oversized_payloa
 fn import_returns_the_new_id_or_says_why_nothing_was_imported() {
     let answers = Arc::new(Mutex::new(vec![
         (
+            "201 Created",
+            json!({"sessionID": "ses_1", "recorded": false}).to_string(),
+        ),
+        (
             "409 Conflict",
             json!({"code": "exists", "sessionID": "ses_1", "openable": true}).to_string(),
         ),
@@ -293,6 +297,15 @@ fn import_returns_the_new_id_or_says_why_nothing_was_imported() {
         Some(&SessionTransferError::AlreadyPresent {
             session: "ses_1".into(),
             openable: true
+        })
+    );
+    let err = rt
+        .block_on(backend.import_session(b"{}".to_vec()))
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<SessionTransferError>(),
+        Some(&SessionTransferError::Unrecorded {
+            session: "ses_1".into()
         })
     );
     assert!(seen.lock().unwrap()[0].starts_with("POST /api/workspaces/ws1/sessions/import HTTP/"));

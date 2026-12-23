@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "此对话已存在于另一个项目中。",
   "commands.importSession.tooLarge": "文件超过 32 MiB。",
   "commands.importSession.unavailable": "此服务器不支持导入。",
+  "commands.importSession.unrecorded": "已导入。CodeNomad 未能记录其权限，因此无法切换到自主模式。",
   "commands.instanceInfo.description": "打开实例概览以查看日志和状态",
   "commands.instanceInfo.keywords": "info, logs, console, output, 信息, 日志, 控制台, 输出",
   "commands.instanceInfo.label": "实例信息",

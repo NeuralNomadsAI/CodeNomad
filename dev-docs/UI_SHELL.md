@@ -283,13 +283,26 @@ its body and is admitted for server devices.
   rebuilds `info` from the ID, title, usage, outcome and dates, so its
   permissions, agent, model, project, folder, parent and metadata stay out.
   The conversation goes to the project's folder with the user's
-  new-conversation permissions. `system` and `location-switched` messages are
-  dropped: they speak to the model for the source machine.
+  new-conversation permissions. A creation date CodeNomad cannot read, or a
+  schedule carrier's ID or title, refuses the file.
+- Messages are history. `assistant`, `compaction`, `idle`, `shell`, `skill`,
+  `synthetic` and `user` are accepted; `agent-switched`, `model-switched`,
+  `system` and `location-switched` are dropped; any other type refuses the file.
+  Never pass through what OpenCode acts on:
+  - message `metadata`, beyond a shell's `background` and a compaction's
+    `keepID` and `recent` (system-role reminders, attached server paths);
+  - a user file's source URI, and a tool file that is not a `data:` URI;
+  - an assistant's `snapshot` (revert restores files from it), unfinished tool
+    calls and a completed call's `jobID` (resumed after a restart);
+  - a compaction holding a provider window (replayed verbatim).
 - A conversation with that ID answers `409 exists`, with `openable` when this
   project may show it; messages another conversation holds answer
   `409 conflict`. Nothing is overwritten or retried.
+- Once stored, the answer is `201`; `recorded: false` says CodeNomad could not
+  note the permission rules it added, so the conversation keeps them and cannot
+  be switched to Autonomous.
 - Keep the native import route off the workspace relay.
-- 32 MiB; 60 s server write, 100 s client.
+- 32 MiB, two imports at a time; 60 s server write, 100 s client.
 
 ## Reading a session's background jobs
 

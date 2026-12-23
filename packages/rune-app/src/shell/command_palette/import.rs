@@ -33,7 +33,11 @@ type Reply = Result<history::Result<String>, &'static str>;
 
 enum Phase {
     Sending(Receiver<Reply>),
-    Present { session: String, openable: bool },
+    /// The conversation is on the server: what to say, and its ID when this project can open it.
+    Present {
+        session: Option<String>,
+        message: &'static str,
+    },
     Failed(&'static str),
 }
 
@@ -147,10 +151,7 @@ impl Dialog {
 
     fn openable(&self) -> Option<&str> {
         match &self.phase {
-            Phase::Present {
-                session,
-                openable: true,
-            } => Some(session),
+            Phase::Present { session, .. } => session.as_deref(),
             _ => None,
         }
     }
@@ -158,12 +159,9 @@ impl Dialog {
     pub(super) fn view(&self, s: &State) -> El {
         let status = match self.phase {
             Phase::Sending(_) => loading::status(t("commands.importSession.importing")),
-            Phase::Present { openable, .. } => feedback::inline_alert(t(if openable {
-                "commands.importSession.present"
-            } else {
-                "commands.importSession.presentElsewhere"
-            }))
-            .key("session-import-present"),
+            Phase::Present { message, .. } => {
+                feedback::inline_alert(t(message)).key("session-import-present")
+            }
             Phase::Failed(key) => feedback::inline_error(t(key)).key("session-import-error"),
         };
         let cancel = Button::secondary(t("alertDialog.actions.cancel"))
@@ -246,8 +244,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         Ok(Ok(Err(error))) => match error.downcast_ref::<SessionTransferError>() {
             Some(SessionTransferError::AlreadyPresent { session, openable }) => Phase::Present {
-                session: session.clone(),
-                openable: *openable,
+                session: openable.then(|| session.clone()),
+                message: if *openable {
+                    "commands.importSession.present"
+                } else {
+                    "commands.importSession.presentElsewhere"
+                },
+            },
+            Some(SessionTransferError::Unrecorded { session }) => Phase::Present {
+                session: Some(session.clone()),
+                message: "commands.importSession.unrecorded",
             },
             Some(SessionTransferError::Unauthorized) => {
                 let backend = dialog.backend.clone();
@@ -275,6 +281,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     if let Some(dialog) = s.command_palette.import.as_mut() {
         dialog.phase = next;
+        // Both buttons were disabled while sending.
+        let button = if dialog.openable().is_some() {
+            CONFIRM
+        } else {
+            CANCEL
+        };
+        tx.focus_when_shown(button, true);
     }
     true
 }

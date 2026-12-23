@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "This conversation already exists in another project.",
   "commands.importSession.tooLarge": "The file exceeds 32 MiB.",
   "commands.importSession.unavailable": "Import is unavailable on this server.",
+  "commands.importSession.unrecorded": "Imported. CodeNomad couldn’t record its permissions, so it can’t be switched to Autonomous.",
   "commands.instanceInfo.description": "Open the instance overview for logs and status",
   "commands.instanceInfo.keywords": "info, logs, console, output",
   "commands.instanceInfo.label": "Instance Info",

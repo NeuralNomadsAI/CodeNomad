@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "この会話は別のプロジェクトにすでに存在します。",
   "commands.importSession.tooLarge": "ファイルのサイズが 32 MiB を超えています。",
   "commands.importSession.unavailable": "このサーバーではインポートを利用できません。",
+  "commands.importSession.unrecorded": "インポートしました。CodeNomad が権限を記録できなかったため、自律モードには切り替えられません。",
   "commands.instanceInfo.description": "ログと状態のインスタンス概要を開く",
   "commands.instanceInfo.keywords": "情報, ログ, コンソール, 出力, info, logs, console, output",
   "commands.instanceInfo.label": "インスタンス情報",

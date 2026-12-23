@@ -138,6 +138,7 @@
   "commands.importSession.presentElsewhere": "Diese Unterhaltung existiert bereits in einem anderen Projekt.",
   "commands.importSession.tooLarge": "Die Datei überschreitet 32 MiB.",
   "commands.importSession.unavailable": "Auf diesem Server ist kein Import verfügbar.",
+  "commands.importSession.unrecorded": "Importiert. CodeNomad konnte die Berechtigungen nicht erfassen, daher ist kein Wechsel zu Autonom möglich.",
   "commands.instanceInfo.description": "Instanzübersicht für Protokolle und Status öffnen",
   "commands.instanceInfo.keywords": "info, protokolle, konsole, ausgabe",
   "commands.instanceInfo.label": "Instanz-Info",
