@@ -6,17 +6,51 @@ use super::{
 use codenomad_client::{
     direct::MessageKind,
     push::{PushAlertKind, PushRouteTarget},
+    runtime::Instant,
 };
 
-#[test]
-fn an_alert_without_a_thread_goes_to_its_conversation() {
-    let tap = |directory: &str| PushRouteTarget {
+/// The route of a "Needs input" alert.
+fn tap(directory: &str) -> PushRouteTarget {
+    PushRouteTarget {
         kind: PushAlertKind::NeedsInput,
         thread_id: None,
         workspace_id: None,
         session_id: Some("ses_push".into()),
         directory: Some(directory.into()),
-    };
+    }
+}
+
+#[test]
+fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        // The tab is there, its project is not restored yet.
+        s.screen.launcher_mut().unwrap().project = None;
+        open_from_push(s, tap(&project.path), tx);
+        poll(s, tx);
+        assert!(s.shell.direct.push_conversation.is_some());
+        assert!(!s.screen.launcher().unwrap().pending);
+        s.screen.launcher_mut().unwrap().project = Some(project);
+        poll(s, tx);
+        assert!(s.screen.launcher().unwrap().pending);
+        assert!(s.shell.direct.push_conversation.is_none());
+    });
+    // Too late: nothing moves, and nothing is shown.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
+        open_from_push(s, tap(&path), tx);
+        s.shell.direct.push_conversation.as_mut().unwrap().until = Instant::now();
+        poll(s, tx);
+        assert!(s.shell.direct.push_conversation.is_none());
+        assert!(!s.screen.launcher().unwrap().pending);
+        assert!(!crate::shell::notifications::history_open(s));
+    });
+}
+
+#[test]
+fn an_alert_without_a_thread_goes_to_its_conversation() {
     // The project has a tab: the conversation gets selected.
     let mut rt = desktop_runtime((1100.0, 800.0));
     rt.update(|s, tx| {

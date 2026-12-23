@@ -1,7 +1,12 @@
 //! Takes the tap on a "Needs input" or "Session done" alert to its conversation: the tab of its
 //! project folder, opened when no tab has it.
 use crate::State;
+use codenomad_client::runtime::Instant;
 use rune::Tx;
+use std::time::Duration;
+
+/// How long after the tap the app may still move by itself.
+const WAIT: Duration = Duration::from_secs(30);
 
 pub(super) struct Goal {
     directory: String,
@@ -9,34 +14,42 @@ pub(super) struct Goal {
     /// Going anywhere else since the last step gives the goal up.
     ticket: u64,
     folder_asked: bool,
+    pub(super) until: Instant,
 }
 
 pub(super) fn start(s: &mut State, directory: String, session: String) {
+    let tapped = s.shell.direct.push_tapped.take();
     let ticket = s.notifications.supersede_navigation();
     s.shell.direct.push_conversation = Some(Goal {
         directory,
         session,
         ticket,
         folder_asked: false,
+        until: tapped.unwrap_or_else(Instant::now) + WAIT,
     });
     (s.wake)();
 }
 
-/// One step per poll, waiting only while something is running. A step that cannot be taken gives
-/// the goal up and shows the notification history instead. Returns whether it acted.
+/// One step per poll, until `until`. While the app is not ready the goal waits; a refused step
+/// gives it up and shows the notification history instead. Returns whether it acted.
 pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut goal) = s.shell.direct.push_conversation.take() else {
         return false;
     };
-    if goal.ticket != s.notifications.navigation_ticket() {
+    if Instant::now() >= goal.until || goal.ticket != s.notifications.navigation_ticket() {
         return false;
     }
     if crate::workspace::busy(s) {
-        s.shell.direct.push_conversation = Some(goal);
-        return false;
+        return wait(s, goal);
     }
-    let Some(launcher) = s.screen.launcher().filter(|l| l.connection.is_some()) else {
-        return give_up(s, tx);
+    // No connection yet, or a server that has not said who it is: a restore waits for that too,
+    // and tabs cannot be found without it.
+    let Some(launcher) = s.screen.launcher().filter(|l| {
+        l.connection.as_ref().is_some_and(|backend| {
+            l.server_id.is_some() || !backend.client.needs_capability_recheck()
+        })
+    }) else {
+        return wait(s, goal);
     };
     let bound = launcher
         .project
@@ -53,10 +66,16 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
         if s.workspace.as_ref().is_none_or(|ui| ui.active_key() != tab) {
             return give_up(s, tx);
         }
-    } else if bound && crate::workspace::can_change_session(s) {
+    } else if bound {
+        if !crate::workspace::can_change_session(s) {
+            return wait(s, goal);
+        }
         crate::launcher::choose_destination(s, goal.session, Some(goal.ticket), tx);
         return true;
-    } else if tab.is_none() && !bound && !goal.folder_asked {
+    } else if tab.is_some() {
+        // The tab's project is not restored yet.
+        return wait(s, goal);
+    } else if !goal.folder_asked {
         goal.folder_asked = true;
         crate::launcher::choose_project(s, &goal.directory, tx);
         // Refused: the tab limit, or no way to start the opening.
@@ -64,11 +83,17 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
             return give_up(s, tx);
         }
     } else {
+        // The opening finished without a tab.
         return give_up(s, tx);
     }
     goal.ticket = s.notifications.navigation_ticket();
     s.shell.direct.push_conversation = Some(goal);
     true
+}
+
+fn wait(s: &mut State, goal: Goal) -> bool {
+    s.shell.direct.push_conversation = Some(goal);
+    false
 }
 
 fn give_up(s: &mut State, tx: &mut Tx) -> bool {

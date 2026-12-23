@@ -22,7 +22,7 @@ Mission schedule carriers ring neither. A question rings as its [Direct card](DI
 
 Only live events ring: a request already waiting when the server starts or reconnects stays in the dock, so it never rings twice, and a reconnection drops the alerts still in their 3 s. An alert replaces the earlier one of the same conversation and kind. Each phone follows its own preferences, whatever any screen shows.
 
-The route names the conversation and the folder of the open project that owns it. The app selects that folder's tab, opening the folder when no tab has it, then the conversation ([`push_conversation.rs`](../packages/rune-app/src/shell/direct/push_conversation.rs)); any other navigation drops the jump, and a step that cannot be taken (tab limit, failed opening) shows Notification History instead.
+The route names the conversation and the folder of the open project that owns it. The app selects that folder's tab, opening the folder when no tab has it, then the conversation ([`push_conversation.rs`](../packages/rune-app/src/shell/direct/push_conversation.rs)); any other navigation drops the jump, and a refused step (tab limit, failed opening) shows Notification History instead. While the app is still connecting or restoring, the jump waits up to 30 s after the tap, then is forgotten.
 
 ## Reading a Direct thread while an alert is queued
 

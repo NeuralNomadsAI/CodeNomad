@@ -117,6 +117,8 @@ pub(crate) struct Host {
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
     push_conversation: Option<push_conversation::Goal>,
+    /// When the alert being followed was tapped.
+    push_tapped: Option<codenomad_client::runtime::Instant>,
     reply_seq: u64,
     pub(super) empty_draft: TextEdit,
     #[cfg(test)]
@@ -160,6 +162,7 @@ impl Default for Host {
             pending_push_route: None,
             push_route_in_flight: None,
             push_conversation: None,
+            push_tapped: None,
             reply_seq: 0,
             empty_draft: TextEdit::new(""),
             #[cfg(test)]
