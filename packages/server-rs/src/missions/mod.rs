@@ -1,4 +1,6 @@
-//! Missions: thin workspace-fenced HTTP routes over the headless `codenomad.missions` v3 plugin.
+//! Missions: thin workspace-fenced HTTP routes over the headless `codenomad.missions` v3 plugin, and the engine meant
+//! to replace it.
+pub mod engine;
 mod inventory;
 pub mod time_zone;
 mod v2_compat;

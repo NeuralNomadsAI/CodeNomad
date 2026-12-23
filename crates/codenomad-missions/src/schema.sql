@@ -34,6 +34,8 @@ CREATE TABLE pass (
   ended INTEGER,
   outcome TEXT,
   summary TEXT,
+  paused TEXT,
+  resumed INTEGER,
   UNIQUE (mission, number),
   UNIQUE (mission, trigger_kind, cause)
 ) STRICT;

@@ -6,11 +6,11 @@ mod store;
 mod turn;
 
 pub use model::{
-    Attempt, AttemptState, Mission, NewMission, Owed, Pass, PassOutcome, Settlement, Status, Step,
-    StepKind, Trigger, Turn,
+    Attempt, AttemptState, Mission, NewMission, Owed, Pass, PassOutcome, PauseReason, Running,
+    Settlement, Status, Step, StepKind, Trigger, Turn,
 };
 pub use store::{Error, Result, Store};
-pub use turn::{Move, Observed, Stop, next_move};
+pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move};
 
 #[cfg(test)]
 mod tests;

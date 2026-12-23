@@ -1,11 +1,21 @@
-use crate::model::Turn;
+use crate::model::{PauseReason, Turn};
 use sha2::{Digest, Sha256};
+
+/// Turns in a row without a started or settled attempt before the Mission pauses.
+const STALLED: i64 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    Succeeded,
+    Failed,
+    Interrupted,
+}
 
 /// The latest `idle` message of a coordinator conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stop {
     pub id: String,
-    pub interrupted: bool,
+    pub ending: Ending,
 }
 
 /// What the server read from OpenCode, in field order: work moves from jobs to the inbox to activity, then to a new
@@ -23,26 +33,41 @@ pub struct Observed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Wait,
-    /// The user interrupted the agent: only they resume it.
-    Pause,
+    Pause(PauseReason),
     /// Prepare the turn owed for this stop, or take the one already prepared, and send it.
     Continue,
 }
 
-/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop.
-pub fn next_move(turn: Option<&Turn>, seen: &Observed) -> Move {
+/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop, `stalled` the
+/// turns already sent without progress. A turn prepared for this stop overrides both: the user resumed from it.
+pub fn next_move(turn: Option<&Turn>, stalled: i64, seen: &Observed) -> Move {
     let Some(stop) = &seen.stop else {
         return Move::Wait;
     };
     let answered = turn.is_some_and(|turn| turn.sent.is_some());
     if answered || seen.active || seen.stop != seen.stop_again {
         Move::Wait
-    } else if stop.interrupted && turn.is_none() {
-        Move::Pause
+    } else if stop.ending == Ending::Interrupted && turn.is_none() {
+        Move::Pause(PauseReason::Interrupted)
     } else if seen.jobs > 0 || seen.inbox > 0 {
         Move::Wait
+    } else if turn.is_some() {
+        Move::Continue
+    } else if stop.ending == Ending::Failed {
+        Move::Pause(PauseReason::Failed)
+    } else if stalled >= STALLED {
+        Move::Pause(PauseReason::Stalled)
     } else {
         Move::Continue
+    }
+}
+
+/// What the coordinator reads when it is continued.
+pub fn continue_text(stalled: i64) -> &'static str {
+    if stalled >= 2 {
+        "No step advanced. Change strategy, record concrete results, or end the Mission as failed, naming what is missing."
+    } else {
+        "Continue the Mission from its current plan. Record the result of each step, and end the Mission when it is done."
     }
 }
 

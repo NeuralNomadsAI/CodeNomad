@@ -137,6 +137,37 @@ impl Store {
         Ok(steps.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Missions the server has to keep moving, oldest first.
+    pub fn running(&self) -> Result<Vec<Running>> {
+        let mut statement = self.db.prepare(
+            "SELECT mission.id, pass.id, mission.session, (
+               SELECT count(*) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL AND prepared > max(
+                 coalesce(resumed, pass.started),
+                 (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt WHERE attempt.pass = pass.id)))
+             FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+             WHERE mission.status = ?1 AND mission.session IS NOT NULL ORDER BY pass.started, pass.id",
+        )?;
+        let running = statement.query_map([tag(&Status::Running)?], |r| {
+            Ok(Running {
+                mission: r.get(0)?,
+                pass: r.get(1)?,
+                session: r.get(2)?,
+                stalled: r.get(3)?,
+            })
+        })?;
+        Ok(running.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The open pass of a Mission.
+    pub fn current_pass(&self, mission: &str) -> Result<Option<Pass>> {
+        let open = "SELECT id FROM pass WHERE mission = ?1 AND ended IS NULL";
+        let id: Option<String> = self
+            .db
+            .query_row(open, [mission], |r| r.get(0))
+            .optional()?;
+        id.map(|id| read_pass(&self.db, &id)).transpose()
+    }
+
     /// Starts a pass. `None` when this exact cause already launched one.
     pub fn open_pass(
         &mut self,
@@ -206,29 +237,46 @@ impl Store {
         Ok(closed)
     }
 
-    /// Pauses an open pass. `interrupted` is the stop where the user interrupted the agent: once they resumed from it,
-    /// a server that saw it earlier must not pause again.
-    pub fn pause(&mut self, pass: &str, interrupted: Option<&str>, now: i64) -> Result<Mission> {
+    /// Pauses an open pass. `stop` is the stop that calls for it: once the user resumed from it, a server that saw it
+    /// earlier must not pause again.
+    pub fn pause(
+        &mut self,
+        pass: &str,
+        reason: PauseReason,
+        stop: Option<&str>,
+        now: i64,
+    ) -> Result<Mission> {
         let tx = self.write()?;
         let open = read_open_pass(&tx, pass)?;
-        let resumed = match interrupted {
+        let current = read_mission(&tx, &open.mission)?;
+        let resumed = match stop {
             Some(stop) => find_turn(&tx, pass, stop)?.is_some(),
             None => false,
         };
-        if !resumed {
+        let mission = if current.status == Status::Running && !resumed {
             set_status(&tx, &open.mission, Status::Paused, now)?;
-        }
-        let mission = read_mission(&tx, &open.mission)?;
+            tx.execute(
+                "UPDATE pass SET paused = ?2 WHERE id = ?1",
+                params![pass, tag(&reason)?],
+            )?;
+            read_mission(&tx, &open.mission)?
+        } else {
+            current
+        };
         tx.commit()?;
         Ok(mission)
     }
 
-    /// Resumes an open pass. `owed` answers the stop where the user interrupted the agent, in the same change:
+    /// Resumes an open pass. `owed` answers the stop that paused it, in the same change:
     /// without it, that stop would pause the Mission again.
     pub fn resume(&mut self, pass: &str, owed: Option<&Owed>, now: i64) -> Result<Mission> {
         let tx = self.write()?;
         let open = read_open_pass(&tx, pass)?;
         set_status(&tx, &open.mission, Status::Running, now)?;
+        tx.execute(
+            "UPDATE pass SET paused = NULL, resumed = ?2 WHERE id = ?1",
+            params![pass, now],
+        )?;
         if let Some(owed) = owed {
             save_turn(&tx, pass, owed, now)?;
         }
@@ -373,18 +421,23 @@ fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
 
 fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
     db.query_row(
-        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary FROM pass WHERE id = ?1",
+        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused
+         FROM pass WHERE id = ?1",
         [id],
         |r| {
             Ok(Pass {
                 id: r.get(0)?,
                 mission: r.get(1)?,
                 number: r.get(2)?,
-                trigger: Trigger { kind: r.get(3)?, cause: r.get(4)? },
+                trigger: Trigger {
+                    kind: r.get(3)?,
+                    cause: r.get(4)?,
+                },
                 started: r.get(5)?,
                 ended: r.get(6)?,
-                outcome: if r.get::<_, Option<String>>(7)?.is_some() { Some(untag(r, 7)?) } else { None },
+                outcome: untag_option(r, 7)?,
                 summary: r.get(8)?,
+                paused: untag_option(r, 9)?,
             })
         },
     )
@@ -481,6 +534,13 @@ fn tag<T: Serialize>(value: &T) -> Result<String> {
 
 fn untag<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
     serde_json::from_value(Value::String(r.get(column)?)).map_err(|e| invalid(column, e))
+}
+
+fn untag_option<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<T>> {
+    match r.get::<_, Option<String>>(column)? {
+        Some(_) => untag(r, column).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn json<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {

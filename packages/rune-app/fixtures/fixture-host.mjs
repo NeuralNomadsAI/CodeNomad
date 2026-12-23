@@ -4,7 +4,7 @@ import {writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {setTimeout as delay} from 'node:timers/promises'
-import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureChildPid,hardKillFixtureChild,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
 
@@ -122,7 +122,7 @@ export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=
   child.stdin?.on('error',()=>{})
   const currentStdout=()=>stdout+outRedactor.peek()
   const currentOutput=()=>output+outRedactor.peek()+errRedactor.peek()
-  return {child,pid:()=>fixtureChildPid(child),releaseGate:()=>child.releaseGate?.(),abortGate:()=>child.abortGate?.(),closed,redact:sanitize,output:currentOutput,stdout:currentStdout,ready:(match,ms)=>until(()=>{
+  return {child,pid:()=>fixtureChildPid(child),kill:()=>hardKillFixtureChild(child,closed),releaseGate:()=>child.releaseGate?.(),abortGate:()=>child.abortGate?.(),closed,redact:sanitize,output:currentOutput,stdout:currentStdout,ready:(match,ms)=>until(()=>{
     if(error)throw error
     assert(child.exitCode===null&&child.signalCode===null,`Fixture child exited: ${currentOutput().slice(-2000)}`)
     return match(currentStdout())

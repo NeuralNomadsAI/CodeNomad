@@ -1,0 +1,117 @@
+// The Rust Missions engine against a real OpenCode: the server is killed again and again, around deliveries and at
+// random moments. Each stop of the agent must still get exactly one turn.
+import assert from "node:assert/strict"
+import { Database } from "bun:sqlite"
+import { mkdirSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+
+const model = { providerID: "fixture", id: "fixture" }
+const schema = readFileSync(path.join(import.meta.dirname, "../crates/codenomad-missions/src/schema.sql"), "utf8")
+const calls = new Map()
+let killOnSend = 0
+let backend, killTask, dead = false, sends = 0, sendKills = 0
+const kill = () => {
+  if (dead || !backend) return false
+  dead = true
+  killTask = backend.killServer()
+  killTask.catch(() => {})
+  return true
+}
+
+await withCodenomadRs({
+  cli: process.argv[2],
+  deferBackend: true,
+  prepare: () => ({ update: "disable", snapshots: false }),
+  observeNativeRequest(method, route) {
+    if (method !== "POST" || !route.endsWith("/synthetic")) return
+    sends++
+    if (killOnSend > 0 && kill()) { killOnSend--; sendKills++ }
+  },
+  async respond(request, _kind, response) {
+    const mode = request.stream && request.tools?.length && /MODE_(\w+?)_END/.exec(JSON.stringify(request.messages))?.[1]
+    if (!mode) return { role: "assistant", content: "Title" }
+    calls.set(mode, (calls.get(mode) ?? 0) + 1)
+    if (mode === "FAIL") {
+      response.writeHead(400, { "content-type": "application/json" })
+      response.end('{"error":{"message":"fixture failure","type":"fixture_error"}}')
+      return
+    }
+    if (mode === "STOP") await new Promise(resolve => response.once("close", resolve))
+    else await delay(400)
+    return { role: "assistant", content: `Turn ${calls.get(mode)}` }
+  },
+}, async fixture => {
+  const location = { directory: fixture.root }
+  const data = path.join(fixture.root, "identity.data")
+  mkdirSync(data, { recursive: true })
+  const db = new Database(path.join(data, "missions.sqlite"), { create: true })
+  try {
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
+  db.exec("BEGIN IMMEDIATE"); db.exec(schema); db.exec("COMMIT")
+  backend = await fixture.startBackend()
+  assert.equal(backend.data, data)
+  await backend.openWorkspace()
+  const start = async mode => {
+    const session = await fixture.client.session.create({ location, model })
+    await fixture.client.session.prompt({ sessionID: session.id, text: `MODE_${mode}_END` })
+    const now = Date.now()
+    db.query(`INSERT INTO mission (id, project, title, objective, notes, playbook, session, status, created, updated)
+      VALUES (?1, 'p', ?1, '', '', '', ?2, 'running', ?3, ?3)`).run(`msn_${mode}`, session.id, now)
+    db.query("INSERT INTO pass (id, mission, number, trigger_kind, started) VALUES (?1, ?2, 1, 'manual', ?3)")
+      .run(`run_${mode}`, `msn_${mode}`, now)
+    return session.id
+  }
+  const paused = mode => db.query("SELECT paused FROM pass WHERE id = ?1").get(`run_${mode}`).paused
+  const turns = async sessionID => (await (await fixture.fetchNative(
+    `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data
+  const restart = async () => {
+    await killTask
+    killTask = undefined
+    backend = await backend.restart()
+    await backend.openWorkspace()
+    dead = false
+  }
+
+  const killed = await start("KILL")
+  killOnSend = 2
+  let kills = 0
+  const end = Date.now() + 240_000
+  while (!paused("KILL")) {
+    assert(Date.now() < end, "The Mission never reached its fifth turn")
+    await delay(1_000 + Math.random() * 5_000, undefined, { signal: fixture.signal })
+    if (!dead && kills < 8 && kill()) kills++
+    if (dead) await restart()
+  }
+  if (dead) await restart()
+  killOnSend = 0
+  const delivered = await turns(killed)
+  const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE pass = 'run_KILL' AND sent IS NULL").get().n
+  assert.equal(paused("KILL"), "stalled")
+  assert.equal(sendKills, 2, "Expected both in-flight send kills to fire")
+  assert.equal(new Set(delivered.map(turn => turn.id)).size, delivered.length)
+  // A turn whose answer was lost stays unconfirmed and does not count as stalled.
+  assert(unconfirmed <= sendKills + kills, `${unconfirmed} unconfirmed after ${sendKills + kills} kills`)
+  assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
+  assert.equal(calls.get("KILL"), delivered.length + 1, "One model call per turn, plus the first prompt")
+  assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => "msn_KILL"))
+  console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
+
+  const interrupted = await start("STOP")
+  await until(() => calls.get("STOP"), "the model call", 15_000, fixture.signal)
+  await fixture.client.session.interrupt({ sessionID: interrupted })
+  const failed = await start("FAIL")
+  await until(() => paused("STOP") && paused("FAIL"), "both pauses", 30_000, fixture.signal)
+  assert.deepEqual([paused("STOP"), paused("FAIL")], ["interrupted", "failed"])
+  assert.deepEqual([await turns(interrupted), await turns(failed)], [[], []])
+  console.log("PASS an interrupted or failed agent pauses its Mission and gets no turn")
+  } finally {
+    try {
+      await killTask
+    } finally {
+      db.close()
+    }
+  }
+})

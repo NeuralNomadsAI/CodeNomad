@@ -70,7 +70,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | [`src/usage/`](src/usage/) | Settings › Stats: service totals, the display cache in `state.yaml` and [filtered project and tool usage](../../dev-docs/SETTINGS.md#reading-project-stats-without-changing-the-saved-period) |
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
-| `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. |
+| `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. `engine/` runs the [Rust engine](../../dev-docs/MISSIONS_ENGINE.md). |
 | `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics |
 | `src/shared/` | Cross-domain helpers |
 | `contracts/`, `tests/fixtures/` | Checked-in schemas and request/response cases |
