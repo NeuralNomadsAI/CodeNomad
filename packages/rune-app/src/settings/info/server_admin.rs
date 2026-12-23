@@ -56,7 +56,13 @@ pub(super) struct ServerAdmin {
     flight: Option<AdminFlight>,
     notice: Option<AdminNotice>,
     confirm_stop: bool,
+    /// The stopped server was asked again: its answer means it is back.
+    stop_probe: bool,
 }
+
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
+#[path = "server_admin_tests.rs"]
+mod tests;
 
 impl ServerAdmin {
     pub(super) fn is_local(&self) -> bool {
@@ -78,6 +84,14 @@ impl ServerAdmin {
         self.flight = None;
         self.notice = None;
         self.confirm_stop = false;
+    }
+
+    /// Fresh metadata arrived from the local server.
+    pub(super) fn server_answered(&mut self) {
+        if std::mem::take(&mut self.stop_probe) && self.notice == Some(AdminNotice::Stopped) {
+            self.notice = None;
+            self.restart_wait = None;
+        }
     }
 
     pub(super) fn take_local_refresh(&mut self) -> bool {
@@ -108,12 +122,21 @@ impl ServerAdmin {
             && !matches!(rx.try_recv(), Err(TryRecvError::Empty))
         {
             self.restart_wait = None;
-            self.notice = None;
-            self.update_check = None;
-            if self.is_local() {
-                self.local_meta_refresh = true;
+            if self.notice == Some(AdminNotice::Stopped) {
+                // Still connected: the server is back, or its loss is not noticed yet.
+                if target_id.is_some() {
+                    self.stop_probe = true;
+                    self.local_meta_refresh = true;
+                    self.schedule_post_restart_refresh(wake);
+                }
             } else {
-                self.remote_meta_refresh = true;
+                self.notice = None;
+                self.update_check = None;
+                if self.is_local() {
+                    self.local_meta_refresh = true;
+                } else {
+                    self.remote_meta_refresh = true;
+                }
             }
             changed = true;
         }
@@ -178,10 +201,13 @@ impl ServerAdmin {
         if target_id != self.admin_owner.as_deref() {
             self.admin_owner = target_id.map(str::to_owned);
             self.update_check = None;
-            self.flight = None;
             self.confirm_stop = false;
-            // A stopped server drops its connection: keep saying so until one returns.
-            if target_id.is_some() || self.notice != Some(AdminNotice::Stopped) {
+            // A stop drops the connection, sometimes before its reply is read: keep both
+            // until a connection returns.
+            let stopping = matches!(self.flight, Some(AdminFlight::Shutdown(_)))
+                || self.notice == Some(AdminNotice::Stopped);
+            if target_id.is_some() || !stopping {
+                self.flight = None;
                 self.notice = None;
             }
             changed = true;
@@ -276,13 +302,15 @@ impl ServerAdmin {
                     Ok(res) => {
                         match res {
                             Ok(()) => {
+                                self.notice = Some(match flight {
+                                    AdminFlight::Shutdown(_) => AdminNotice::Stopped,
+                                    _ => AdminNotice::Restarting,
+                                });
                                 if !self.is_local() {
                                     self.remote_meta = None;
                                 }
-                                if matches!(flight, AdminFlight::Shutdown(_)) {
-                                    self.notice = Some(AdminNotice::Stopped);
-                                } else {
-                                    self.notice = Some(AdminNotice::Restarting);
+                                // A stopped remote server offers Retry instead.
+                                if self.is_local() || self.notice == Some(AdminNotice::Restarting) {
                                     self.schedule_post_restart_refresh(wake);
                                 }
                             }

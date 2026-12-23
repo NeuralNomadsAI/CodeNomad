@@ -356,7 +356,8 @@ mod tests {
             .merge(crate::opencode_settings::routes())
             .merge(crate::plugin_controls::routes())
             .merge(crate::integrations::routes())
-            .merge(crate::sessions::routes(shutdown))
+            .merge(crate::sessions::routes(shutdown.clone()))
+            .merge(crate::service::shutdown_routes(shutdown))
             .merge(crate::events::routes())
             .merge(crate::previews::routes())
             .merge(crate::native_browser::routes())
@@ -418,6 +419,7 @@ mod tests {
                 "/api/workspaces/missing/sessions/ses_1/permission-mode",
             ),
             ("speech", reqwest::Method::GET, "/api/speech/capabilities"),
+            ("server-shutdown", reqwest::Method::POST, crate::service::SHUTDOWN_PATH),
         ];
         let probed: HashSet<&str> = probes.iter().map(|(cap, _, _)| *cap).collect();
         for cap in &unique {
