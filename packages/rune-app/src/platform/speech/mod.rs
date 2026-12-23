@@ -121,6 +121,18 @@ pub(crate) enum DictationRoute {
     PreferenceUnavailable,
 }
 
+/// Answers of `DeviceCheck` given before this are asked again.
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+static RECHECK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Asks about the devices again at the next check, so that one just connected is seen.
+pub(crate) fn recheck_devices() {
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    {
+        *RECHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    }
+}
+
 /// Whether a device or its program is there. Asking is slow, so an answer serves five seconds.
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 struct DeviceCheck(std::sync::Mutex<Option<(std::time::Instant, bool)>>);
@@ -135,6 +147,10 @@ impl DeviceCheck {
         let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, available)) = last
             && at.elapsed().as_secs() < 5
+            && RECHECK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none_or(|since| at > since)
         {
             return available;
         }
