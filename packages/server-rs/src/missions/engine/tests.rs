@@ -79,7 +79,7 @@ async fn attach(fake: Arc<Fake>, mut request: Request) -> Response {
         ask(&mut socket, "initialize", json!({ "protocolVersion": "2025-11-25" })).await;
         drop(fake.unlisted.lock().await);
         let listed = ask(&mut socket, "tools/list", json!({})).await;
-        assert_eq!(listed["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(listed["tools"].as_array().unwrap().len(), 9);
         *fake.tools.lock().await = Some(socket);
     });
     let headers = [("connection", "Upgrade"), ("upgrade", "websocket"), ("sec-websocket-accept", accept.as_str())];
@@ -123,10 +123,15 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": session })))
             .into_response();
     };
+    let made = fake.created.lock().unwrap().last().map(|body| body["id"].as_str().unwrap().to_owned());
+    let above = (session == "ses_worker").then(|| made.unwrap_or(SESSION.into()));
+    if above.as_ref().is_some_and(|above| path == format!("/api/session/{above}")) {
+        return ok(json!({ "id": above, "time": { "created": 1 }, "location": { "directory": fake.directory } }));
+    }
     let own = path.strip_prefix(&format!("/api/session/{session}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
         (Method::GET, "") => {
-            ok(json!({ "id": session, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
+            ok(json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
                 "tokens": { "input": 10, "output": 5 } }))
         }
         (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
@@ -445,7 +450,8 @@ async fn a_paused_agent_keeps_its_tools_wherever_it_is() {
         let read = f.call(SESSION, "read", Value::Null).await;
         assert_eq!(read["structuredContent"]["id"], f.mission);
     }
-    assert_eq!((f.engine.links.live.len(), f.sends()), (1, 1));
+    // Its first directory is the open project, which keeps the tools for the other conversations.
+    assert_eq!((f.engine.links.live.len(), f.sends()), (2, 1));
 }
 
 #[tokio::test]
@@ -467,9 +473,6 @@ async fn a_launch_creates_one_conversation_and_opens_it_once() {
     // The server restarts, creates the same conversation, then loses the answer to the opening.
     f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
     *f.fake.lose_answer.lock().unwrap() = false;
-    f.tick().await;
-    // Its tools come before its opening.
-    assert_eq!(f.sends(), 0);
     f.tick().await;
     f.tick().await;
 
@@ -528,6 +531,80 @@ async fn a_deleted_conversation_ends_the_pass_and_the_next_one_gets_a_new_one() 
     f.stop("", "");
     f.tick().await;
     assert_eq!((f.fake.created.lock().unwrap().len(), f.sends()), (1, 1));
+}
+
+/// The user asks the agent of an ordinary conversation, which knows neither the project nor its Missions.
+#[tokio::test]
+async fn any_conversation_manages_the_missions_of_its_project() {
+    let mut f = fixture("missions-engine-asked").await;
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    f.tick().await;
+    let ask = async |tool: &str, input: Value| f.call(SESSION, tool, input).await["structuredContent"].clone();
+    let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
+    let created = ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
+    assert_eq!((&created["status"], &created["playbook"]), (&json!("idle"), &json!("debug")), "{created}");
+    let id = created["id"].clone();
+    let revision = created["revision"].as_i64().unwrap();
+    let old = ask("update", json!({ "mission": id, "revision": revision - 1, "title": "OLD" })).await;
+    assert!(old["title"].is_null(), "{old}");
+    for wrong in [json!({ "mission": id, "title": "BLIND" }), json!({ "mission": id, "revision": revision, "template": "custom" })] {
+        assert_eq!(f.call(SESSION, "update", wrong).await["isError"], true);
+    }
+    let changed = ask("update", json!({ "mission": id, "revision": revision, "title": "NEW" })).await;
+    assert_eq!((&changed["title"], changed["calendar"].as_array().unwrap().len()), (&json!("NEW"), 1));
+    assert_eq!(ask("control", json!({ "mission": id, "action": "start" })).await["status"], "running");
+    let list = ask("list", json!({})).await;
+    assert_eq!((&list["total"], &list["missions"][0]["id"]), (&json!(1), &id));
+    assert_eq!(ask("list", json!({ "mission": id })).await["objective"], "O");
+
+    // So does its subagent.
+    *f.fake.session.lock().unwrap() = "ses_worker".into();
+    let list = f.call("ses_worker", "list", json!({})).await;
+    assert_eq!(list["structuredContent"]["total"], 1, "{list}");
+    let removed = f.call("ses_worker", "control", json!({ "mission": id, "action": "delete" })).await;
+    assert_eq!(removed["structuredContent"]["deleted"], json!([id]), "{removed}");
+    assert!(f.engine.store.lock().unwrap().mission(id.as_str().unwrap()).is_err());
+}
+
+/// Interrupted or deleted, it could not tell the user what it did.
+#[tokio::test]
+async fn an_agent_that_stops_its_own_mission_can_still_answer() {
+    for worker in [false, true] {
+        let new = NewMission { project: "prj".into(), ..Default::default() };
+        let mut f = launched(&format!("missions-engine-own-{worker}"), new).await;
+        f.stop("", "");
+        f.tick().await;
+        f.fake.jobs.lock().unwrap().push(json!({ "id": "job_1", "status": "running" }));
+        if worker {
+            *f.fake.session.lock().unwrap() = "ses_worker".into();
+        }
+        let asker = f.fake.session.lock().unwrap().clone();
+        let stopped = f.call(&asker, "control", json!({ "mission": f.mission, "action": "stop" })).await;
+        assert_eq!(stopped["structuredContent"]["status"], "stopped", "{stopped}");
+        let delete = json!({ "mission": f.mission, "action": "delete", "conversations": true });
+        let deleted = f.call(&asker, "control", delete).await;
+        assert_eq!(deleted["structuredContent"]["deleted"], json!([f.mission]), "{deleted}");
+        // The job of a subagent can be the very one that asks.
+        let cancelled: &[&str] = if worker { &[] } else { &["POST /api/experimental/job/job_1/cancel"] };
+        assert_eq!(f.fake.ended.lock().unwrap().as_slice(), cancelled);
+    }
+}
+
+/// OpenCode only names the conversation that starts to work.
+#[tokio::test]
+async fn a_conversation_at_work_brings_the_tools_to_its_directory() {
+    let mut f = fixture("missions-engine-places").await;
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    let place = f.fake.directory.join("part");
+    std::fs::create_dir_all(&place).unwrap();
+    *f.fake.place.lock().unwrap() = place.clone();
+    let event = json!({ "data": { "sessionID": SESSION } });
+    super::manage::seen(&f.app, "session.execution.started", &event);
+    f.engine.tick(&f.app).await;
+    assert!(f.engine.links.live.contains_key(place.to_str().unwrap()));
+    f.app.inner.lock().unwrap().workspaces.clear();
+    f.engine.tick(&f.app).await;
+    assert!(f.engine.links.live.is_empty());
 }
 
 /// The routes of the application, over a Mission the server runs itself.

@@ -2,10 +2,10 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status, header};
-use codenomad_missions::{Running, session_id, tools};
+use codenomad_missions::{Running, session_id};
 use serde_json::json;
 
-use super::{Engine, link, observe};
+use super::{Engine, link, manage, observe};
 use crate::{
     Shared,
     opencode_wire::{self, Endpoint},
@@ -54,7 +54,7 @@ impl Engine {
         body["title"] = json!(mission.title);
         body["location"] = json!({ "directory": directory });
         // Each tool by its name: subagents inherit these, and a pattern would also open tools of the user.
-        let tools = tools();
+        let tools = manage::all_tools();
         let names = tools.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str());
         body["permissions"] = std::iter::once("execute".to_owned())
             .chain(names.map(|name| format!("{}_{name}", link::NAME)))
