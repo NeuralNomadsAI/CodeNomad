@@ -137,7 +137,7 @@ Use **one dedicated Telegram bot per CodeNomad host**, separate from any other T
 
 Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Replies in a dedicated topic, swipe-replies, and inline choice buttons route back to the owning session; cross-topic replies and ambiguous plain messages fail closed until you reply to a specific message.
 
-Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
+Answer an agent's question from Telegram with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
 
 ## Discord bridge {#discord-bridge}
 
@@ -149,7 +149,7 @@ The native Discord bridge mirrors Direct channel threads bidirectionally between
 4. Under **Linked Direct threads**, pick a **Direct thread** and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.
 5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default channel**, manage paired channels, **Replace token**, or choose **Remove bot**.
 
-Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Discord. Open **Advanced** and choose **Unpair** or **Remove bot** to revoke access immediately.
+Answer an agent's question from Discord with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Discord. Open **Advanced** and choose **Unpair** or **Remove bot** to revoke access immediately.
 
 ## Slack bridge {#slack-bridge}
 
@@ -161,4 +161,4 @@ The native Slack bridge mirrors Direct channel threads bidirectionally between C
 4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Slack thread** turned on to isolate each agent in its own Slack thread, and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.
 5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default DM**, manage paired Slack DMs, **Replace tokens**, or choose **Remove app**.
 
-Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Slack. Open **Advanced** and choose **Unpair** or **Remove app** to revoke access immediately.
+Answer an agent's question from Slack with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Slack. Open **Advanced** and choose **Unpair** or **Remove app** to revoke access immediately.

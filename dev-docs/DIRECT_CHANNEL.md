@@ -124,7 +124,14 @@ disconnected stays in the dock. An answer goes through the same guards as a
 and a Direct message never settles a Form.
 
 Web Push announces a card like any agent message. Telegram, Discord and Slack
-skip cards: a chat reply there is a prompt, which cannot answer the Form.
+show it as one message, one question at a time, with buttons.
+[`direct/form_chat.rs`](../packages/server-rs/src/direct/form_chat.rs) owns this
+dialogue and each bridge's `forms.rs` draws it. A typed message answers when it
+replies to the question's message, after **Other answer…**, or when the current
+question has no options; any other message stays a prompt. Drafts are in memory,
+so a restart returns to the first question. Forms with conditional, hidden or
+external fields, or more than 21 options, say to open CodeNomad. Settling the
+Form anywhere redraws the message with the answer and without buttons.
 
 In Rune, [`shell/direct/forms.rs`](../packages/rune-app/src/shell/direct/forms.rs)
 holds the drafts and renders the fields through the dock's

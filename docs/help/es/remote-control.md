@@ -137,7 +137,7 @@ Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier
 
 Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
 
-Los permisos, formularios nativos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
+Responda a la pregunta de un agente desde Telegram con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
 
 ## Puente de Discord {#discord-bridge}
 
@@ -149,7 +149,7 @@ El puente nativo de Discord refleja de forma bidireccional los hilos Direct entr
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct** y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
 5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Canal predeterminado**, gestionar canales vinculados, **Reemplazar token** o elegir **Eliminar bot**.
 
-Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Discord. Abra **Avanzado** y elija **Desvincular** o **Eliminar bot** para revocar el acceso de inmediato.
+Responda a la pregunta de un agente desde Discord con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Discord. Abra **Avanzado** y elija **Desvincular** o **Eliminar bot** para revocar el acceso de inmediato.
 
 ## Puente de Slack {#slack-bridge}
 
@@ -161,4 +161,4 @@ El puente nativo de Slack refleja de forma bidireccional los hilos Direct entre 
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct**, mantenga activado **Crear hilo dedicado de Slack** para aislar cada agente en su propio hilo de Slack y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
 5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **MD predeterminado**, gestionar mensajes directos de Slack vinculados, **Reemplazar tokens** o elegir **Eliminar app**.
 
-Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Slack. Abra **Avanzado** y elija **Desvincular** o **Eliminar app** para revocar el acceso de inmediato.
+Responda a la pregunta de un agente desde Slack con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Slack. Abra **Avanzado** y elija **Desvincular** o **Eliminar app** para revocar el acceso de inmediato.

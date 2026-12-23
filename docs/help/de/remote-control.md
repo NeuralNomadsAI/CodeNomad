@@ -137,7 +137,7 @@ Verwenden Sie **einen eigenen Telegram-Bot pro CodeNomad-Host**, getrennt von je
 
 Jeder gekoppelte Chat akzeptiert Antworten nur von dem Telegram-Konto, das den Kopplungscode eingelöst hat. Antworten in einem eigenen Thema, direkte Antworten und Inline-Auswahlschaltflächen werden an die zuständige Sitzung zurückgeleitet; themenübergreifende Antworten und mehrdeutige Nachrichten scheitern sicher, bis Sie direkt auf eine Nachricht antworten.
 
-Berechtigungen, native Formulare und menschliche Wayfinder-Gates bleiben in CodeNomad und können nicht aus Telegram freigegeben werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+Beantworten Sie die Frage eines Agenten in Telegram über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und menschliche Wayfinder-Gates bleiben in CodeNomad und können nicht aus Telegram freigegeben werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
 
 ## Discord-Brücke {#discord-bridge}
 
@@ -149,7 +149,7 @@ Die native Discord-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNo
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread** und klicken Sie auf **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.
 5. Optional: Öffnen Sie **Erweitert**, um die Brücke zu pausieren oder zu aktivieren, **Neue Direct-Threads automatisch spiegeln** einzuschalten, einen **Standardkanal** zu wählen, gekoppelte Kanäle zu verwalten, **Token ersetzen** zu nutzen oder **Bot entfernen** zu wählen.
 
-Berechtigungen, native Formulare und Wayfinder-Gates bleiben in CodeNomad und können nicht über Discord bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+Beantworten Sie die Frage eines Agenten in Discord über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und Wayfinder-Gates bleiben in CodeNomad und können nicht über Discord bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
 
 ## Slack-Brücke {#slack-bridge}
 
@@ -161,4 +161,4 @@ Die native Slack-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNoma
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread**, lassen Sie **Eigenen Slack-Thread erstellen** aktiviert, um jeden Agenten in einem eigenen Slack-Thread zu trennen, und wählen Sie **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.
 5. Optional: Öffnen Sie **Erweitert**, um die Brücke zu pausieren oder zu aktivieren, **Neue Direct-Threads automatisch spiegeln** einzuschalten, eine **Standard-DM** zu wählen, gekoppelte Slack-Direktnachrichten zu verwalten, **Tokens ersetzen** zu nutzen oder **App entfernen** zu wählen.
 
-Berechtigungen, native Formulare und Wayfinder-Gates bleiben in CodeNomad und können nicht über Slack bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **App entfernen**, um den Zugriff sofort zu widerrufen.
+Beantworten Sie die Frage eines Agenten in Slack über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und Wayfinder-Gates bleiben in CodeNomad und können nicht über Slack bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **App entfernen**, um den Zugriff sofort zu widerrufen.
