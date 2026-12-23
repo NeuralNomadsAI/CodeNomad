@@ -107,6 +107,7 @@ pub fn document(
         "conversation-permissions",
         "session-goals",
         "speech",
+        "server-shutdown",
     ];
     if config::serve() || bench::missions_run() {
         capabilities.push("missions");
@@ -201,6 +202,7 @@ mod tests {
         "settings-atomic-patches",
         "server-self-update",
         "server-restart",
+        "server-shutdown",
     ];
 
     fn write_stub_cli(dir: &Path) -> String {

@@ -290,7 +290,9 @@ impl Info {
                 )
             }))
             .build();
-        let server_controls = self.server_admin.controls_card(value, shared, access);
+        let server_controls = self
+            .server_admin
+            .controls_card(value, shared, layers, access);
         col()
             .full_width()
             .children([about, updates, support])
