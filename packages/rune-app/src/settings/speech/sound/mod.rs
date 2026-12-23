@@ -101,7 +101,8 @@ impl Form {
         let has_key = provider.key == SoundKey::Saved;
         let mut form = Self::new(provider.id.clone(), false, has_key, opened);
         // A provider being set up gets a conversation model, saved with its key.
-        if !form.compatible() && !has_key && provider.live_model.is_none() {
+        if !form.compatible() && provider.key == SoundKey::Missing && provider.live_model.is_none()
+        {
             let model = if form.id == GEMINI_PROVIDER {
                 SUGGESTED_GEMINI_LIVE_MODEL
             } else {

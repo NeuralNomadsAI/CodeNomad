@@ -460,16 +460,14 @@ impl Speech {
                 let Some((choice, ..)) = choices.get(index) else {
                     return;
                 };
-                sp.device_follows_save = false;
+                sp.device_follows_save = None;
                 // The device moves to another provider only once the server has saved it.
                 if let Choice::Provider(id) = choice
                     && chosen.as_deref() != Some(id)
                 {
-                    sp.device_follows_save = sp.save(
-                        &mut owner.borrow_mut(),
-                        Card::Dictation,
-                        json!({"speech": {"sttProvider": id}}),
-                    );
+                    let patch = json!({"speech": {"sttProvider": id}});
+                    let started = sp.save(&mut owner.borrow_mut(), Card::Dictation, patch);
+                    sp.device_follows_save = started.then_some(Card::Dictation);
                     return;
                 }
                 #[cfg(not(target_arch = "wasm32"))]

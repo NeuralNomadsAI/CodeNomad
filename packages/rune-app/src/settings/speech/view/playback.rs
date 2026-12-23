@@ -123,7 +123,7 @@ impl Speech {
                     return;
                 };
                 // The device's own voices are this device's choice; the server keeps its provider.
-                sp.device_follows_save = false;
+                sp.device_follows_save = None;
                 if id == SYSTEM {
                     platform::speech::system_voice::choose(true);
                 } else if chosen.as_ref() == Some(id) {
@@ -131,7 +131,7 @@ impl Speech {
                 } else {
                     let patch = json!({"speech": {"ttsProvider": id}});
                     let started = sp.save(&mut owner.borrow_mut(), Card::Playback, patch);
-                    sp.device_follows_save = started;
+                    sp.device_follows_save = started.then_some(Card::Playback);
                 }
             }),
             layers,
