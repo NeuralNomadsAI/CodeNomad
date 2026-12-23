@@ -279,20 +279,14 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             }
             assert!(
                 req.header
-                    .starts_with("POST /api/workspaces/header-windows/missions/panel-page ")
+                    .starts_with("GET /api/workspaces/header-windows/missions/v3/summaries ")
             );
-            let source = req.body["source"].as_str().unwrap();
-            let text = r#"{"id":"alpha","title":"Alpha 🦀","objective":"Fixture","status":"active","coordinatorSessionId":"ses_fixture","actorCount":1,"updatedAt":1,"revision":1}"#;
-            assert_eq!(source, "summaries");
-            assert_eq!(req.body["initial"], true);
-            let order = "pQZDmPIGPngSQdn6a5560UWeBbykj_5zv2m5P6NiqW4";
-            let page = json!({"available":true,"version":1,"source":source,"projectID":"fixture-project",
-            "finishHighWater":0,"discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-            "window":{"order":order,"offset":0,"end":1,"total":1},
-            "page":{"digest":order,"total":1,"pieces":[
-                {"index":0,"offset":0,"characters":text.encode_utf16().count(),"text":text}
-            ]}});
-            req.reply(200, page).await;
+            let list = json!({"projectID":"fixture-project","missions":[{
+                "id":"alpha","parentID":null,"title":"Alpha 🦀","excerpt":"Fixture","status":"running",
+                "scheduled":false,"open":true,"lastOutcome":null,"passes":1,"steps":1,
+                "sessionID":"ses_fixture","revision":1,"updatedAt":1
+            }]});
+            req.reply(200, list).await;
         }
         assert!(
             seen_calendars,

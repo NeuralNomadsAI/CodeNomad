@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "गतिविधि र अनुरोधहरू अवलोकन गरिएका विन्डोहरूमा मात्र सीमित छन्। नपढिएका कार्यकर्ताहरू अज्ञात रहन्छन्।",
   "missionsPanel.pages.previous": "अघिल्लो पृष्ठ",
   "missionsPanel.pages.raw": "कच्चा JSON पृष्ठहरू पढ्नुहोस्",
-  "missionsPanel.pages.searchLoaded": "खोजले लोड भएका मिसनहरू मात्र छान्छ। थप खोज्न अझ लोड गर्नुहोस्।",
   "missionsPanel.pastRuns": "पहिलेका पालाहरू",
   "missionsPanel.picker.actions": "मिसन कार्यहरू",
   "missionsPanel.picker.delete": "चयन गरिएको मिसन मेटाउनुहोस्…",

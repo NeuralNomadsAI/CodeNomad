@@ -91,7 +91,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
     let search = t("missionsPanel.picker.search");
-    let partial = ui.has_more();
     let scoped = Scoped {
         owner,
         scope: ui.scope.clone(),
@@ -256,14 +255,14 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         };
         body = body.child(empty);
     }
-    // Selected mission pinned off-page still shows its detail below the loaded page;
+    // A selected Mission the list does not hold yet still shows its detail below it;
     // a selected descendant hidden under a collapsed ancestor keeps live callouts and any open editor visible.
-    let selected_on_page = ui
+    let selected_listed = ui
         .selected
         .as_deref()
         .is_some_and(|sel| ui.summaries.iter().any(|row| row.id == sel));
     if !selected_mounted && ui.selected.is_some() {
-        if !selected_on_page {
+        if !selected_listed {
             body = body.child(mtheme::selected_detail_shell().child(detail(
                 ui,
                 scoped.clone(),
@@ -307,21 +306,18 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                     .help(reason),
             ),
         );
-    } else if !shown && (ui.busy() || partial) {
+    } else if !shown && ui.busy() {
         body = body.child(feedback::status_note(t("missions.control.loading")));
     }
     let refresh = scoped.clone();
     let toolbar_scoped = scoped.clone();
-    let mut field = layout::hinted_field(&ui.filter, search)
+    let field = layout::hinted_field(&ui.filter, search)
         .label(search)
         .input_mode(rune::InputMode::Search)
         .autofill(rune::Autofill::Off);
-    if partial {
-        field = field.description(t("missionsPanel.pages.searchLoaded"));
-    }
     let search_scoped = scoped.clone();
     let clear_scoped = scoped.clone();
-    let mut search_field = SearchField::boxed(
+    let field = SearchField::boxed(
         field.on_edit(move |s: &mut S| {
             let (panel, fallback) = search_scoped.get(s);
             panel.map_or(fallback, |panel| &mut panel.filter)
@@ -339,11 +335,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                 tx.focus("missions-search", tx.focus_visible());
             }
         },
-    );
-    if partial {
-        search_field = search_field.input_help(t("missionsPanel.pages.searchLoaded"));
-    }
-    let field = search_field.build();
+    )
+    .build();
     let create_scoped = scoped.clone();
     let create_btn = mtheme::toolbar_icon_button(
         &mtheme::PLUS,
@@ -443,13 +436,11 @@ mod tests {
         let make_summary = |updated_at: f64| Summary {
             id: "mis_1".into(),
             parent_id: None,
-            root_id: None,
             title: None,
             objective: "Check".into(),
             status: Status::Completed,
             run_state: None,
             coordinator_session_id: "ses_1".into(),
-            actor_count: 1,
             updated_at,
             revision: 1,
             finish_sequence: None,

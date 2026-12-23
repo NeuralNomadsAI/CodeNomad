@@ -3,12 +3,22 @@ use super::*;
 const ROW: &str = r#"{"id":"msn_one","objective":"😀","status":"active","coordinatorSessionId":"ses_one","actorCount":1,"updatedAt":2,"revision":3}"#;
 // Independently generated with Node's createHash("sha256").update(`[${ROW}]`, "utf16le").
 const DIGEST: &str = "xKpfN59etQ9KWRwnhQ4QLihcHpbnpqYoO2tpttprxkA";
-const ORDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-fn reader() -> DirectoryRead {
+fn selected(backend: &Backend) -> PageRead {
+    PageRead::selected(
+        backend,
+        "project",
+        Source::Tasks,
+        "msn_one",
+        json!({"source": "tasks"}),
+    )
+    .unwrap()
+}
+
+fn reader() -> PageRead {
     let mut b = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
     b.workspace = "workspace".into();
-    b.mission_summaries(Some("project"), 0, None, true).unwrap()
+    selected(&b)
 }
 
 fn envelope(first: bool) -> Value {
@@ -16,10 +26,10 @@ fn envelope(first: bool) -> Value {
     let offset = ROW[..split].encode_utf16().count();
     let characters = ROW.encode_utf16().count();
     let mut value = json!({
-        "available": true, "version": 1, "projectID": "project", "source": "summaries",
+        "available": true, "version": 1, "projectID": "project", "source": "tasks",
+        "missionID": "msn_one", "revision": 3,
         "discardedEvents": 0, "controlUnavailable": false,
         "notificationUnavailable": false, "cleanupUnavailable": false,
-        "window": {"order": ORDER, "offset": 0, "end": 1, "total": 1},
         "page": {"digest": DIGEST, "total": 1, "pieces": [{
             "index": 0, "characters": characters,
             "offset": if first { 0 } else { offset },
@@ -27,7 +37,6 @@ fn envelope(first: bool) -> Value {
         }]},
     });
     if first {
-        value["finishHighWater"] = json!(7);
         value["page"]["next"] = json!({"digest": DIGEST, "index": 0, "offset": offset});
     }
     value
@@ -37,24 +46,21 @@ fn envelope(first: bool) -> Value {
 fn publishes_a_verified_complete_row_with_utf16_offsets() {
     let mut read = reader();
     assert_eq!(
-        read.read.url.path(),
+        read.url.path(),
         "/api/workspaces/workspace/missions/panel-page"
     );
     assert!(read.accept(envelope(true)).unwrap().is_none());
     let answer = read.accept(envelope(false)).unwrap().unwrap();
-    assert_eq!(answer.project_id, "project");
-    assert_eq!(answer.finish_high_water, Some(7));
-    let rows = answer.rows;
-    assert_eq!(rows[0].objective, "😀");
-    assert_eq!(rows[0].coordinator_session_id, "ses_one");
+    assert_eq!(answer.project, "project");
+    assert_eq!(answer.rows, [ROW]);
 }
 
 #[test]
 fn never_publishes_mixed_invalid_or_tampered_pages() {
     for (pointer, changed) in [
         ("/projectID", json!("other")),
-        ("/source", json!("tasks")),
-        ("/window/order", json!(DIGEST)),
+        ("/source", json!("activity")),
+        ("/revision", json!(4)),
         ("/page/pieces/0/offset", json!(1)),
         ("/page/pieces/0/characters", json!(999_999)),
     ] {
@@ -89,7 +95,7 @@ fn refuses_a_cursor_without_forward_progress() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn http_follows_the_exact_cursor_and_keeps_the_window_order() {
+fn http_follows_the_exact_cursor() {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
@@ -146,9 +152,8 @@ fn http_follows_the_exact_cursor_and_keeps_the_window_order() {
             let mut body = vec![0; length.unwrap()];
             request.read_exact(&mut body).unwrap();
             let request: Value = serde_json::from_slice(&body).unwrap();
-            let mut expected = json!({"source":"summaries", "initial":true, "window":{"offset":0}});
+            let mut expected = json!({"source": "tasks"});
             if !first {
-                expected["window"]["order"] = json!(ORDER);
                 expected["cursor"] = envelope(true)["page"]["next"].clone();
             }
             assert_eq!(request, expected);
@@ -166,30 +171,13 @@ fn http_follows_the_exact_cursor_and_keeps_the_window_order() {
         .build()
         .unwrap()
         .block_on(async {
-            let mut read = backend
-                .mission_summaries(Some("project"), 0, None, true)
-                .unwrap();
+            let mut read = selected(&backend);
             assert!(read.read_next().await.unwrap().is_none());
-            assert_eq!(read.read_next().await.unwrap().unwrap().window.total, 1);
+            assert_eq!(read.read_next().await.unwrap().unwrap().rows.len(), 1);
             assert!(
                 read.read_next().await.is_err(),
                 "finished reads do not make another request"
             );
         });
     worker.join().unwrap();
-}
-
-#[test]
-fn summary_decodes_optional_parent_and_root_ids() {
-    let root: Summary = serde_json::from_str(ROW).unwrap();
-    assert_eq!(root.parent_id, None);
-    assert_eq!(root.root_id, None);
-
-    let child_json = r#"{"id":"msn_child","parentID":"msn_root","rootID":"msn_root","objective":"Sub","status":"active","coordinatorSessionId":"ses_two","actorCount":1,"updatedAt":3,"revision":1}"#;
-    let parsed = summaries(&[child_json.to_owned()]).unwrap();
-    assert_eq!(parsed[0].parent_id.as_deref(), Some("msn_root"));
-    assert_eq!(parsed[0].root_id.as_deref(), Some("msn_root"));
-
-    let empty_parent = r#"{"id":"msn_bad","parentID":"","objective":"Sub","status":"active","coordinatorSessionId":"ses_two","actorCount":1,"updatedAt":3,"revision":1}"#;
-    assert!(summaries(&[empty_parent.to_owned()]).is_err());
 }

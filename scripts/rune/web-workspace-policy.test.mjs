@@ -250,6 +250,7 @@ test('only the Missions fixture reads the two windows of Gamma task marks',async
     const read=(window,missionID='gamma')=>p.allows('POST',route,{source:'task-marks',missionID,window})
     assert(!read({offset:0}))
     p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    assert.equal(p.allows('GET','/api/workspaces/one/missions/v3/summaries'),missions)
     let order
     for(const offset of [0,50]){
       const window=offset?{offset,order:order??'a'.repeat(43)}:{offset}

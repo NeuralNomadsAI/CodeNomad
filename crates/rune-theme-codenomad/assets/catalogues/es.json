@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "La actividad y las solicitudes cubren solo las ventanas observadas. Los actores sin leer siguen siendo desconocidos.",
   "missionsPanel.pages.previous": "Página anterior",
   "missionsPanel.pages.raw": "Leer páginas de JSON sin procesar",
-  "missionsPanel.pages.searchLoaded": "La búsqueda filtra solo las misiones cargadas. Carga más para seguir buscando.",
   "missionsPanel.pastRuns": "Ejecuciones anteriores",
   "missionsPanel.picker.actions": "Acciones de la misión",
   "missionsPanel.picker.delete": "Eliminar la misión seleccionada…",

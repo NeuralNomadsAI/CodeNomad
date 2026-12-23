@@ -12,6 +12,7 @@ mod model;
 mod one_time;
 mod playbooks;
 mod recovery;
+mod summaries;
 mod task_marks;
 pub mod v3;
 pub use activity::{Activity, Actor, ActorState, MissionQuestion, RequestIdentity};
@@ -33,7 +34,7 @@ pub use detail::{
     DetailRead, EditConfiguration, Header, MapHeader, Report, ReportOutcome, Task, TaskPage,
     TaskStatus, TaskWindow,
 };
-pub use directory::{DirectoryChanged, DirectoryRead, is_auth_expired, never_sent};
+pub use directory::{DirectoryChanged, is_auth_expired, never_sent};
 pub use launch::{
     CalendarUnsupportedReason, CriteriaStructure, CriterionConnector, CriterionRole,
     LaunchCriterion, LaunchPolicy, MISSION_CALENDAR_LIMIT, MISSION_FILES_CHANGED_MAX,

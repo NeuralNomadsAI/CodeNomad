@@ -132,7 +132,6 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
     parent.task_count = Some(2);
     let mut child = summary("msn-sub", "Child Sub-Mission");
     child.parent_id = Some("msn-root".into());
-    child.root_id = Some("msn-root".into());
     child.task_count = Some(2);
 
     let mut state = panel();
@@ -360,11 +359,7 @@ fn creating_sub_mission_under_collapsed_parent_expands_parent_and_shows_child() 
         parent_after.task_count = Some(1);
         let mut child = summary("msn-child-new", "Deliver sub-mission");
         child.parent_id = Some("msn-root".into());
-        child.root_id = Some("msn-root".into());
-        assert!(state.accept(
-            Read::Refresh,
-            page("project", "after-create", 0, 2, vec![parent_after, child]),
-        ));
+        assert!(state.accept(page("project", vec![parent_after, child])));
         let visible_ids: Vec<&str> = state
             .visible_mission_tree()
             .iter()
@@ -378,7 +373,7 @@ fn creating_sub_mission_under_collapsed_parent_expands_parent_and_shows_child() 
 fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
     use crate::missions::one_time::Mode;
 
-    // 1. First project page clears parent_id unconditionally even on a paginated Summaries page.
+    // 1. The first list naming the project clears parent_id.
     let mut state = Panel::new(
         Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
         None,
@@ -387,16 +382,7 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
     );
     state.one_time.prefs_loaded = true;
     state.open_create_sub_mission("msn-old-parent");
-    assert!(state.accept(
-        Read::Refresh,
-        page(
-            "project-b",
-            "order-b",
-            0,
-            2,
-            vec![summary("msn-other", "Other")]
-        ),
-    ));
+    assert!(state.accept(page("project-b", vec![summary("msn-other", "Other")])));
     let Some(Mode::Create(draft)) = &state.one_time.mode else {
         panic!("expected create draft");
     };
@@ -414,16 +400,7 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
     if let Some(Mode::Create(draft)) = &mut uncertain.one_time.mode {
         draft.uncertain_request = Some("req-in-flight".into());
     }
-    assert!(uncertain.accept(
-        Read::Refresh,
-        page(
-            "project-b",
-            "order-b",
-            0,
-            1,
-            vec![summary("msn-other", "Other")]
-        ),
-    ));
+    assert!(uncertain.accept(page("project-b", vec![summary("msn-other", "Other")])));
     let Some(Mode::Create(draft)) = &uncertain.one_time.mode else {
         panic!("expected create draft");
     };

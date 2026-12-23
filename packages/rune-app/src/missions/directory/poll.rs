@@ -1,4 +1,4 @@
-use super::{Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
+use super::{Panel, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
@@ -39,7 +39,6 @@ impl Panel {
             let owed = std::mem::take(&mut lane.owed);
             let outcome = done.page.map(|page| {
                 self.accept(
-                    done.read,
                     page,
                     #[cfg(not(test))]
                     done.solid_seen,
@@ -48,21 +47,18 @@ impl Panel {
             match outcome {
                 Ok(true) => {
                     self.lane.failed = false;
-                    if self.has_more() {
-                        self.lane.owed = owed;
-                        self.start(Read::More);
-                    } else if owed {
-                        self.start(Read::Refresh);
+                    if owed {
+                        self.start();
                     }
                 }
                 Err(error) if self.visible && error.is::<DirectoryChanged>() => {
-                    // A concurrent edit invalidated the cursor. Keep the last rows until the next pass.
+                    // The Missions kept changing. Keep the last rows until the next pass.
                     self.lane.failed = false;
                     self.passive_refresh = super::PassiveRefresh::Full;
                     self.refresh_due.get_or_insert(self.now + 1.5);
                     (self.wake)();
                 }
-                _ if owed => self.start(Read::Refresh),
+                _ if owed => self.start(),
                 _ => self.lane.failed = true,
             }
         }

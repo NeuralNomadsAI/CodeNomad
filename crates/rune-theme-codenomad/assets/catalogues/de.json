@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "Aktivität und Anfragen umfassen nur beobachtete Fenster. Ungelesene Akteure bleiben unbekannt.",
   "missionsPanel.pages.previous": "Vorherige Seite",
   "missionsPanel.pages.raw": "JSON-Rohdaten seitenweise lesen",
-  "missionsPanel.pages.searchLoaded": "Die Suche filtert nur geladene Missionen. Laden Sie weitere, um weiterzusuchen.",
   "missionsPanel.pastRuns": "Frühere Läufe",
   "missionsPanel.picker.actions": "Missionsaktionen",
   "missionsPanel.picker.delete": "Ausgewählte Mission löschen…",

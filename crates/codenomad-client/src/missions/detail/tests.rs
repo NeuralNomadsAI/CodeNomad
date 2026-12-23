@@ -261,84 +261,7 @@ fn v2_compat_wire_shapes_decode_through_client_parsers() {
 
     let b = backend();
 
-    // 1. `summaries` panel-page with parent + draft sub-mission (strict deny_unknown_fields).
-    let root_row = json!({
-        "id": "msn_root",
-        "rootID": "msn_root",
-        "title": "Root Mission",
-        "objective": "Ship recursive missions",
-        "status": "active",
-        "runState": "running",
-        "coordinatorSessionId": "ses_root",
-        "actorCount": 3,
-        "updatedAt": 2000.0,
-        "revision": 4,
-        "finishSequence": Value::Null,
-        "taskCount": 2,
-    })
-    .to_string();
-    let child_row = json!({
-        "id": "msn_child",
-        "parentID": "msn_root",
-        "rootID": "msn_root",
-        "title": "Child UI Mission",
-        "objective": "Build tree navigation",
-        "status": "active",
-        "runState": "prepared",
-        "coordinatorSessionId": "pending:msn_child",
-        "actorCount": 0,
-        "updatedAt": 1900.0,
-        "revision": 1,
-        "finishSequence": Value::Null,
-        "taskCount": 0,
-    })
-    .to_string();
-    let rows = vec![root_row, child_row];
-    let order = digest(&rows);
-    let pieces: Vec<Value> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            json!({
-                "index": index,
-                "offset": 0,
-                "characters": text.encode_utf16().count(),
-                "text": text,
-            })
-        })
-        .collect();
-    let mut dir_read = b.mission_summaries(Some("proj_1"), 0, None, true).unwrap();
-    let page = dir_read
-        .accept(json!({
-            "available": true,
-            "version": 1,
-            "projectID": "proj_1",
-            "source": "summaries",
-            "finishHighWater": 0,
-            "discardedEvents": 0,
-            "controlUnavailable": false,
-            "notificationUnavailable": false,
-            "cleanupUnavailable": false,
-            "window": { "offset": 0, "end": 2, "total": 2, "order": order },
-            "missionID": Value::Null,
-            "revision": Value::Null,
-            "header": Value::Null,
-            "field": Value::Null,
-            "part": Value::Null,
-            "phase": Value::Null,
-            "observedAt": Value::Null,
-            "taskMarksThrough": Value::Null,
-            "page": { "digest": order, "total": 2, "pieces": pieces, "next": Value::Null },
-        }))
-        .unwrap()
-        .unwrap();
-    let summaries = page.rows;
-    assert_eq!(summaries.len(), 2);
-    assert_eq!(summaries[1].parent_id.as_deref(), Some("msn_root"));
-    assert_eq!(summaries[1].root_id.as_deref(), Some("msn_root"));
-    assert_eq!(summaries[1].coordinator_session_id, "pending:msn_child");
-
-    // 2. `mission` header + `tasks` window with actorSessionId and childMissionID.
+    // 1. `mission` header + `tasks` window with actorSessionId and childMissionID.
     let task_report = json!({
         "id": "rep-node_task_1",
         "taskKey": "api",
@@ -513,7 +436,7 @@ fn v2_compat_wire_shapes_decode_through_client_parsers() {
     assert_eq!(window.tasks[1].child_mission_id(), Some("msn_child"));
     assert_eq!(window.tasks[1].actor_session_id(), Some("ses_child_coord"));
 
-    // 3. `POST /missions` response parses with lifecycle_target = Some(...).
+    // 2. `POST /missions` response parses with lifecycle_target = Some(...).
     let CreateMissionOutcome::Created(created) = settle_create(
         StatusCode::OK,
         &json!({

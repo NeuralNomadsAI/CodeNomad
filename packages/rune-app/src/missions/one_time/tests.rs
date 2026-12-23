@@ -27,13 +27,11 @@ fn summary(id: &str, title: &str, revision: u64) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some(title.into()),
         objective: "Ship parity".into(),
         status: Status::Active,
         run_state: Some(RunState::Running),
         coordinator_session_id: "ses_coord".into(),
-        actor_count: 1,
         updated_at: 1000.0,
         revision,
         finish_sequence: None,

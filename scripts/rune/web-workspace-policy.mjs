@@ -357,6 +357,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         Number.isSafeInteger(body.expectedRevision)&&body.expectedRevision>0&&typeof body.requestId==='string'&&/^[a-f0-9-]{36}$/.test(body.requestId)&&
         Object.keys(body).every(key=>['action','expectedRevision','requestId','graceful'].includes(key))&&
         (body.graceful===undefined||body.action==='pause'&&body.graceful===true)
+      if(missions&&method==='GET'&&owned[2]==='missions/v3/summaries')return query.size===0
       if(missions&&method==='POST'&&owned[2]==='missions/panel-page'){
         if(body?.source==='task-marks'){
           const window=body.window
@@ -368,7 +369,6 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         if(body?.source==='activity')return body.actorOffset===0&&['alpha','beta','gamma'].includes(body.missionID)
         if(body?.source==='tasks')return body.task?.missionID==='gamma'&&
           ([0,50].includes(body.task.offset)||body.task.attention===0||body.task.ids?.length===1&&body.task.ids[0]==='tsk-51')
-        return body?.source==='summaries'&&Number.isSafeInteger(body?.window?.offset)
       }
        return false
     },

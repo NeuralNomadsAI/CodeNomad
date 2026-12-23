@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "Etkinlik ve istekler yalnızca gözlemlenen pencereleri kapsar. Okunmayan aktörler bilinmiyor olarak kalır.",
   "missionsPanel.pages.previous": "Önceki sayfa",
   "missionsPanel.pages.raw": "Ham JSON sayfalarını oku",
-  "missionsPanel.pages.searchLoaded": "Arama yalnızca yüklenen görevleri filtreler. Daha fazla aramak için daha fazlasını yükleyin.",
   "missionsPanel.pastRuns": "Önceki çalıştırmalar",
   "missionsPanel.picker.actions": "Görev eylemleri",
   "missionsPanel.picker.delete": "Seçili görevi sil…",

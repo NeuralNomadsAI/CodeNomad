@@ -153,6 +153,36 @@ fn spawn_fixture(
                     continue;
                 }
             }
+            if path == "/api/workspaces/owned/missions/v3/summaries" {
+                let steps = match tasks {
+                    TaskProfile::None => 0,
+                    TaskProfile::LiveNativeAndWorker => 1,
+                };
+                let revisions = state.lock().unwrap().revisions;
+                let missions: Vec<_> = (0..6)
+                    .map(|i| {
+                        json!({
+                            "id": format!("m-{i}"),
+                            "parentID": null,
+                            "title": format!("Mission {i}"),
+                            "excerpt": "Synthetic profile",
+                            "status": "running",
+                            "scheduled": false,
+                            "open": true,
+                            "lastOutcome": null,
+                            "passes": 1,
+                            "steps": steps,
+                            "sessionID": format!("ses_coord_{i}"),
+                            "revision": revisions[i],
+                            "updatedAt": 1,
+                        })
+                    })
+                    .collect();
+                state.lock().unwrap().requests.push("summaries".into());
+                let list = json!({ "projectID": "project", "missions": missions });
+                request.reply(200, list).await;
+                continue;
+            }
             let source = request.body["source"].as_str().unwrap_or_else(|| {
                 panic!("unexpected request: {} {}", request.header, request.body)
             });
@@ -168,44 +198,6 @@ fn spawn_fixture(
             });
             let revisions = state.lock().unwrap().revisions;
             let key = match source {
-                "summaries" => {
-                    if request.body["initial"].as_bool() == Some(true) {
-                        response["finishHighWater"] = json!(0);
-                    }
-                    let task_count = match tasks {
-                        TaskProfile::None => 0,
-                        TaskProfile::LiveNativeAndWorker => 1,
-                    };
-                    let rows: Vec<_> = (0..6)
-                        .map(|i| {
-                            json!({
-                                "id": format!("m-{i}"),
-                                "title": format!("Mission {i}"),
-                                "objective": "Synthetic profile",
-                                "status": "active",
-                                "runState": "running",
-                                "coordinatorSessionId": format!("ses_coord_{i}"),
-                                "actorCount": 1,
-                                "taskCount": task_count,
-                                "updatedAt": 1,
-                                "revision": revisions[i],
-                            })
-                        })
-                        .collect();
-                    let summary_order = format!(
-                        "{}{:02}",
-                        "a".repeat(41),
-                        revisions.iter().sum::<u64>() % 100
-                    );
-                    response["window"] = json!({
-                        "order": summary_order,
-                        "offset": 0,
-                        "end": 6,
-                        "total": 6,
-                    });
-                    response["page"] = page_value(rows);
-                    "summaries".to_owned()
-                }
                 "mission" => {
                     let id = request.body["missionID"].as_str().unwrap();
                     let i = mission_index(id);

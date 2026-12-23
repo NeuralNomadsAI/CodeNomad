@@ -41,13 +41,11 @@ fn summary(id: &str, status: Status, run_state: Option<RunState>) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some("Nightly audit".into()),
         objective: "Check repository health".into(),
         status,
         run_state,
         coordinator_session_id: "ses_coord_1".into(),
-        actor_count: 1,
         updated_at: 1000.0,
         revision: 1,
         finish_sequence: None,

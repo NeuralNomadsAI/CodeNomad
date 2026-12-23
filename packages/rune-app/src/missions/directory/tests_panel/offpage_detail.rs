@@ -25,10 +25,7 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     let mut state = panel();
     state.visible = true;
     state.supported = Some(true);
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "v1", 0, 2, vec![summary("m-onpage", "On-page")]),
-    ));
+    assert!(state.accept(page("project", vec![summary("m-onpage", "On-page")])));
     // 1. On-page active Mission without loaded detail keeps Edit disabled so Edit never opens
     // with guessed Custom/Native/None defaults before detail arrives.
     state.selected = Some("m-onpage".into());

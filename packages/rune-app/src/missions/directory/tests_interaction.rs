@@ -14,10 +14,7 @@ fn row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
     first.task_count = Some(3);
     let mut second = summary("m-2", "Second mission");
     second.task_count = Some(2);
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![first, second]),
-    ));
+    assert!(state.accept(page("project", vec![first, second])));
 
     // Selecting a mission row selects it without expanding its disclosure.
     state.select("m-2");
@@ -61,7 +58,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     state.supported = Some(true);
     let mut m1 = summary("msn-1", "Fiche 25 — Authentification");
     m1.task_count = Some(2);
-    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![m1]),));
+    assert!(state.accept(page("project", vec![m1])));
     state.select("msn-1");
     state.toggle_mission_expanded("msn-1");
 

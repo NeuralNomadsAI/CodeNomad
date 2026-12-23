@@ -1,4 +1,4 @@
-use super::{codec::digest, detail::DetailRead};
+use super::codec::digest;
 use crate::{
     backend::Backend,
     history::{Result, valid_id},
@@ -8,19 +8,18 @@ use futures_lite::StreamExt;
 use reqwest::Url;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 
 const ROWS: usize = 50;
 const RESPONSE: usize = 64 * 1024;
-const TRANSFERS: usize = 64 * 1024 * 1024;
+pub(super) const TRANSFERS: usize = 64 * 1024 * 1024;
 const REQUEST: usize = 16 * 1024;
-const DEADLINE: Duration = Duration::from_secs(30);
-const JS_MAX: u64 = (1 << 53) - 1;
+pub(super) const DEADLINE: Duration = Duration::from_secs(30);
+pub(super) const JS_MAX: u64 = (1 << 53) - 1;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Source {
-    Summaries,
     Mission,
     Tasks,
     Activity,
@@ -70,8 +69,9 @@ struct Envelope {
     #[serde(rename = "projectID")]
     project_id: String,
     source: Source,
-    finish_high_water: Option<u64>,
-    // Always answered empty, and read by older applications.
+    // Always answered null or empty, and read by older applications.
+    #[serde(default, rename = "finishHighWater")]
+    _finish_high_water: IgnoredAny,
     #[serde(rename = "discardedEvents")]
     _discarded_events: IgnoredAny,
     #[serde(rename = "controlUnavailable")]
@@ -131,25 +131,21 @@ struct Identity {
     revision: Option<u64>,
     observed_at: Option<f64>,
     digest: String,
-    finish_high_water: Option<u64>,
     task_marks_through: Option<f64>,
 }
 
-/// One logical directory window. The backend and selector remain fixed across its byte slices.
+/// One logical read of a Mission. The backend and selector remain fixed across its byte slices.
 /// The caller can release its I/O permit between `read_next` calls. Discard on cancellation;
 /// after any error, an explicit retry opens a new read from its first slice.
-pub type DirectoryRead = DetailRead<DirectoryPage>;
-
 pub(super) struct PageRead {
     pub(super) backend: Backend,
     pub(super) url: Url,
-    project: Option<String>,
+    project: String,
     source: Source,
     offset: u64,
     order: Option<String>,
-    initial: bool,
     selector: Value,
-    mission: Option<String>,
+    mission: String,
     started: Instant,
     bytes: usize,
     characters: usize,
@@ -168,43 +164,8 @@ pub(super) struct Verified {
     pub revision: Option<u64>,
     pub observed_at: Option<f64>,
     pub window: Option<Window>,
-    pub finish_high_water: Option<u64>,
     pub task_marks_through: Option<f64>,
     pub rows: Vec<String>,
-}
-
-impl Backend {
-    pub fn mission_summaries(
-        &self,
-        project: Option<&str>,
-        offset: u64,
-        order: Option<&str>,
-        initial: bool,
-    ) -> Result<DirectoryRead> {
-        Ok(DetailRead {
-            read: PageRead::new(
-                self,
-                project,
-                Source::Summaries,
-                None,
-                offset,
-                order,
-                initial,
-                json!({ "source": Source::Summaries }),
-            )?,
-            decode: Box::new(decode_directory),
-        })
-    }
-}
-
-fn decode_directory(page: Verified) -> Result<DirectoryPage> {
-    let rows = summaries(&page.rows)?;
-    Ok(DirectoryPage {
-        project_id: page.project,
-        finish_high_water: page.finish_high_water,
-        window: page.window.ok_or("missing Mission directory window")?,
-        rows,
-    })
 }
 
 impl PageRead {
@@ -225,33 +186,22 @@ impl PageRead {
         if !panel_id(mission) {
             return invalid();
         }
-        Self::new(
-            backend,
-            Some(project),
-            source,
-            Some(mission),
-            0,
-            None,
-            false,
-            selector,
-        )
+        Self::new(backend, project, source, mission, 0, None, selector)
     }
 
     pub(super) fn new(
         backend: &Backend,
-        project: Option<&str>,
+        project: &str,
         source: Source,
-        mission: Option<&str>,
+        mission: &str,
         offset: u64,
         order: Option<&str>,
-        initial: bool,
         selector: Value,
     ) -> Result<Self> {
         if !valid_id(&backend.workspace)
-            || project.is_some_and(|project| !panel_id(project))
+            || !panel_id(project)
             || offset > JS_MAX
             || order.is_some_and(|order| !digest_id(order))
-            || initial && offset != 0
         {
             return Err("invalid Mission directory selector".into());
         }
@@ -263,13 +213,12 @@ impl PageRead {
         Ok(Self {
             backend: backend.clone(),
             url,
-            project: project.map(str::to_owned),
+            project: project.to_owned(),
             source,
             offset,
             order: order.map(str::to_owned),
-            initial,
             selector,
-            mission: mission.map(str::to_owned),
+            mission: mission.to_owned(),
             started: Instant::now(),
             bytes: 0,
             characters: 0,
@@ -309,7 +258,7 @@ impl PageRead {
 
     async fn transfer(&self) -> Result<(Value, usize)> {
         let mut request = self.selector.clone();
-        if self.mission.is_none() || self.source == Source::TaskMarks {
+        if self.source == Source::TaskMarks {
             let mut window = json!({ "offset": self.offset });
             if let Some(order) = self.order.as_ref().or_else(|| {
                 self.first
@@ -320,9 +269,6 @@ impl PageRead {
                 window["order"] = json!(order);
             }
             request["window"] = window;
-        }
-        if self.initial {
-            request["initial"] = json!(true);
         }
         if let Some(cursor) = &self.cursor {
             request["cursor"] = serde_json::to_value(cursor)?;
@@ -377,13 +323,10 @@ impl PageRead {
             || envelope.version != 1
             || envelope.source != self.source
             || !panel_id(&envelope.project_id)
-            || self
-                .project
-                .as_ref()
-                .is_some_and(|id| id != &envelope.project_id)
+            || self.project != envelope.project_id
             || !digest_id(&page.digest)
             || page.pieces.len() > ROWS
-            || envelope.mission_id != self.mission
+            || envelope.mission_id.as_ref() != Some(&self.mission)
             || envelope.header != (self.source == Source::Mission).then_some(true)
             || envelope.field.is_some()
             || envelope.part.is_some()
@@ -396,11 +339,9 @@ impl PageRead {
             || envelope
                 .observed_at
                 .is_some_and(|time| !time.is_finite() || time < 0.0)
-            || !match (window, &self.mission, envelope.revision) {
-                (Some(window), _, revision)
-                    if (self.source == Source::TaskMarks
-                        && revision.is_some_and(|r| r <= JS_MAX))
-                        || (self.mission.is_none() && revision.is_none()) =>
+            || !match (window, envelope.revision) {
+                (Some(window), Some(revision))
+                    if self.source == Source::TaskMarks && revision <= JS_MAX =>
                 {
                     digest_id(&window.order)
                         && window.total <= JS_MAX
@@ -412,15 +353,11 @@ impl PageRead {
                             .as_ref()
                             .is_none_or(|order| order == &window.order)
                 }
-                (None, Some(_), Some(revision)) if self.source != Source::TaskMarks => {
+                (None, Some(revision)) if self.source != Source::TaskMarks => {
                     revision <= JS_MAX && page.total == 1 && !page.pieces.is_empty()
                 }
                 _ => false,
             }
-            || (self.initial && self.first.is_none()) != envelope.finish_high_water.is_some()
-            || envelope
-                .finish_high_water
-                .is_some_and(|count| count > JS_MAX)
         {
             return invalid();
         }
@@ -440,12 +377,11 @@ impl PageRead {
                 revision: envelope.revision,
                 observed_at: envelope.observed_at,
                 digest: page.digest.clone(),
-                finish_high_water: envelope.finish_high_water,
                 task_marks_through: envelope.task_marks_through,
             });
         }
         let units_limit: usize = match self.source {
-            Source::Summaries | Source::TaskMarks => 256 * 1024,
+            Source::TaskMarks => 256 * 1024,
             Source::Mission => 1024 * 1024,
             Source::Activity => 24 * 1024 * 1024,
             Source::Tasks => 8 * 1024 * 1024,
@@ -505,7 +441,6 @@ impl PageRead {
             project: first.project,
             revision: first.revision,
             observed_at: first.observed_at,
-            finish_high_water: first.finish_high_water,
             task_marks_through: first.task_marks_through,
             window: first.window,
             rows: std::mem::take(&mut self.rows),
@@ -513,7 +448,7 @@ impl PageRead {
     }
 }
 
-fn invalid<T>() -> Result<T> {
+pub(super) fn invalid<T>() -> Result<T> {
     Err("invalid Mission directory page".into())
 }
 
@@ -528,35 +463,6 @@ pub(super) fn panel_id(id: &str) -> bool {
     !id.is_empty() && id.encode_utf16().count() <= 240
 }
 
-fn summaries(rows: &[String]) -> Result<Vec<Summary>> {
-    let mut ids = HashSet::new();
-    rows.iter()
-        .map(|text| {
-            let row: Summary = serde_json::from_str(text)?;
-            if !panel_id(&row.id)
-                || !panel_id(&row.coordinator_session_id)
-                || row.parent_id.as_deref().is_some_and(|id| !panel_id(id))
-                || row.root_id.as_deref().is_some_and(|id| !panel_id(id))
-                || !ids.insert(row.id.clone())
-                || row.objective.encode_utf16().count() > 1004
-                || row
-                    .title
-                    .as_ref()
-                    .is_some_and(|title| title.encode_utf16().count() > 60)
-                || row.revision > JS_MAX
-                || row.actor_count > JS_MAX
-                || row.task_count.is_some_and(|count| count > JS_MAX)
-                || row
-                    .finish_sequence
-                    .is_some_and(|count| count == 0 || count > JS_MAX)
-            {
-                return invalid();
-            }
-            Ok(row)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests;
-use super::model::{DirectoryPage, Summary, Window};
+use super::model::Window;

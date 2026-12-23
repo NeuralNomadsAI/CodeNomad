@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "פעילות ובקשות מכסות רק חלונות שנצפו. שחקנים שלא נקראו נשארים לא ידועים.",
   "missionsPanel.pages.previous": "הדף הקודם",
   "missionsPanel.pages.raw": "קריאת דפי JSON גולמיים",
-  "missionsPanel.pages.searchLoaded": "החיפוש מסנן רק משימות שנטענו. טענו עוד כדי להמשיך לחפש.",
   "missionsPanel.pastRuns": "הרצות קודמות",
   "missionsPanel.picker.actions": "פעולות המשימה",
   "missionsPanel.picker.delete": "מחיקת המשימה שנבחרה…",

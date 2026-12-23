@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "Активность и запросы охватывают только наблюдаемые окна. Непрочитанные исполнители остаются неизвестными.",
   "missionsPanel.pages.previous": "Предыдущая страница",
   "missionsPanel.pages.raw": "Читать исходный JSON по страницам",
-  "missionsPanel.pages.searchLoaded": "Поиск фильтрует только загруженные миссии. Загрузите больше для дальнейшего поиска.",
   "missionsPanel.pastRuns": "Прошлые запуски",
   "missionsPanel.picker.actions": "Действия миссии",
   "missionsPanel.picker.delete": "Удалить выбранную миссию…",

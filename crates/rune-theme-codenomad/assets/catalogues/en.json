@@ -1796,7 +1796,6 @@
   "missionsPanel.pages.observations": "Activity and requests cover only the observed windows. Unread actors remain unknown.",
   "missionsPanel.pages.previous": "Previous page",
   "missionsPanel.pages.raw": "Read raw JSON pages",
-  "missionsPanel.pages.searchLoaded": "Search filters loaded missions only. Load more to search further.",
   "missionsPanel.pastRuns": "Past runs",
   "missionsPanel.picker.actions": "Mission actions",
   "missionsPanel.picker.delete": "Delete selected mission…",

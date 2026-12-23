@@ -24,13 +24,11 @@ pub(super) fn summary(id: &str, title: &str) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some(title.into()),
         objective: "Fixture".into(),
         status: Status::Active,
         run_state: None,
         coordinator_session_id: "ses_fixture".into(),
-        actor_count: 1,
         updated_at: 0.0,
         revision: 0,
         finish_sequence: None,
@@ -38,22 +36,9 @@ pub(super) fn summary(id: &str, title: &str) -> Summary {
     }
 }
 
-pub(super) fn page(
-    project: &str,
-    order: &str,
-    offset: u64,
-    total: u64,
-    rows: Vec<Summary>,
-) -> DirectoryPage {
+pub(super) fn page(project: &str, rows: Vec<Summary>) -> DirectoryPage {
     DirectoryPage {
         project_id: project.into(),
-        finish_high_water: None,
-        window: Window {
-            order: order.into(),
-            offset,
-            end: offset + rows.len() as u64,
-            total,
-        },
         rows,
     }
 }
@@ -130,10 +115,7 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
         revision,
         ..summary("m", "Backlog #27")
     };
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![completed(10.0, 0)]),
-    ));
+    assert!(state.accept(page("project", vec![completed(10.0, 0)])));
     let mut row = completed(20.0, 1);
     state.summaries[0] = completed(20.0, 1);
     assert!(task_marks_wanted(&row, state.task_seen.through));
@@ -457,7 +439,7 @@ fn an_open_panel_keeps_its_baseline_when_its_project_slot_is_lost() {
         updated_at: 20.0,
         ..summary("m", "Mission")
     };
-    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![row]),));
+    assert!(state.accept(page("project", vec![row])));
     assert!(!state.task_seen.seen("m", "task", 20.0));
 }
 
@@ -510,6 +492,25 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
             };
             loop {
                 let request = http.accept().await;
+                if request
+                    .header
+                    .starts_with("GET /api/workspaces/owned/missions/v3/summaries ")
+                {
+                    let missions: Vec<_> = (0..6)
+                        .map(|i| {
+                            json!({
+                                "id":format!("m-{i}"),"parentID":null,"title":format!("Mission {i}"),
+                                "excerpt":"Demo","status":"running","scheduled":false,"open":true,
+                                "lastOutcome":null,"passes":1,"steps":0,"sessionID":format!("ses_{i}"),
+                                "revision":3,"updatedAt":1
+                            })
+                        })
+                        .collect();
+                    requests.lock().unwrap().push("summaries".to_owned());
+                    let list = json!({"projectID":"project","missions":missions});
+                    request.reply(200, list).await;
+                    continue;
+                }
                 let Some(source) = request.body["source"].as_str() else {
                     assert!(
                         request
@@ -525,16 +526,6 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                     "notificationUnavailable":false,"cleanupUnavailable":false
                 });
                 let key = match source {
-                    "summaries" => {
-                        response["finishHighWater"] = json!(0);
-                        response["window"] = json!({"order":order,"offset":0,"end":6,"total":6});
-                        response["page"] = page((0..6).map(|i| json!({
-                            "id":format!("m-{i}"),"title":format!("Mission {i}"),"objective":"Demo",
-                            "status":"active","runState":"running","coordinatorSessionId":format!("ses_{i}"),
-                            "actorCount":1,"taskCount":0,"updatedAt":1,"revision":3
-                        })).collect());
-                        source.to_owned()
-                    }
                     "activity" => {
                         let mission = request.body["missionID"].as_str().unwrap();
                         let i = mission.strip_prefix("m-").unwrap();
@@ -593,7 +584,7 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                 .iter()
                 .all(|row| state.row_activities[&row.id].2.activity_read)
         );
-        // The same seven reads (one directory page, six exact observations) used to be
+        // The same seven reads (one directory list, six exact observations) used to be
         // followed by another six observations after unrelated workspace activity.
         let settled = state.now;
         state.activity_changed(settled + 0.1, Some("ses_unrelated"));

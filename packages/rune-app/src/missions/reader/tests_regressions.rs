@@ -156,13 +156,11 @@ fn summary_row(id: &str, title: &str) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some(title.into()),
         objective: "Fixture".into(),
         status: Status::Active,
         run_state: None,
         coordinator_session_id: "ses_fixture".into(),
-        actor_count: 1,
         updated_at: 0.0,
         revision: 1,
         finish_sequence: None,

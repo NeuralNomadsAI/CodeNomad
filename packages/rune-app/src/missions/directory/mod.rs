@@ -23,26 +23,18 @@ use super::{
     task_seen::Acknowledgement,
 };
 use crate::platform::{self, reads::Reads};
-#[cfg(test)]
-use codenomad_client::missions::DirectoryPage;
 use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     history::Result,
-    missions::{ActorState, DirectoryPage as Page, Summary, Window},
+    missions::{ActorState, DirectoryPage, Summary},
 };
 use rune::edit::TextEdit;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Read {
-    Refresh,
-    More,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PassiveRefresh {
@@ -54,16 +46,14 @@ pub(super) enum PassiveRefresh {
 #[derive(Default)]
 struct Lane {
     active: Option<(u64, CancelToken)>,
-    window: Option<Window>,
+    loaded: bool,
     failed: bool,
     owed: bool,
-    seen: HashSet<String>,
 }
 
 struct Completion {
-    read: Read,
     serial: u64,
-    page: Result<Page>,
+    page: Result<DirectoryPage>,
     #[cfg(not(test))]
     solid_seen: Option<super::task_seen::SolidSeen>,
 }
@@ -146,7 +136,6 @@ pub(crate) struct Panel {
     pub(super) briefs: super::briefs::Briefs,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashMap<String, Option<u64>>,
-    initial_rows: Option<HashSet<String>>,
     pub(super) task_seen: super::TaskSeen,
     task_seen_changes: Vec<Acknowledgement>,
     #[cfg(not(test))]
@@ -223,7 +212,6 @@ impl Panel {
             briefs: Default::default(),
             expanded_missions: HashSet::new(),
             seen_completed: HashMap::new(),
-            initial_rows: Some(HashSet::new()),
             task_seen: super::TaskSeen::default(),
             task_seen_changes: Vec::new(),
             #[cfg(not(test))]
@@ -354,13 +342,11 @@ impl Panel {
             self.summaries.push(Summary {
                 id: format!("mission-{index}"),
                 parent_id: None,
-                root_id: None,
                 title: Some(format!("Mission {index}")),
                 objective: "Fixture".into(),
                 status: codenomad_client::missions::Status::Active,
                 run_state: None,
                 coordinator_session_id: "ses_fixture".into(),
-                actor_count: 1,
                 updated_at: 0.0,
                 revision: 0,
                 finish_sequence: None,
@@ -425,16 +411,10 @@ impl Panel {
         self.probe_attempted = true;
         self.visible = true;
         self.project = Some(project.to_owned());
-        let total = rows.len() as u64;
         self.summaries = rows;
         self.cancel_summary_read();
         self.lane.failed = false;
-        self.lane.window = Some(Window {
-            order: "order-1".into(),
-            offset: 0,
-            end: total,
-            total,
-        });
+        self.lane.loaded = true;
     }
 
     #[cfg(test)]
@@ -578,7 +558,7 @@ impl Panel {
 }
 
 /// The newest revision known for Mission `id` with its title: its row, or the loaded detail when
-/// at least as new (a row beyond the first page keeps its revision until the directory reloads).
+/// at least as new (a row keeps its revision until the list is read again).
 pub(super) fn delete_target(
     summaries: &[Summary],
     detail: &Detail,

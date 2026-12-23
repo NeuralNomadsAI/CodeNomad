@@ -81,12 +81,11 @@ impl Backend {
         Ok(DetailRead {
             read: PageRead::new(
                 self,
-                Some(project),
+                project,
                 Source::TaskMarks,
-                Some(mission),
+                mission,
                 offset,
                 order,
-                false,
                 json!({"source": "task-marks", "missionID": mission}),
             )?,
             decode: Box::new(decode),
