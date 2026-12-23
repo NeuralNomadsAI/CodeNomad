@@ -72,6 +72,24 @@ fn previews_and_plans_are_the_plugins() {
     assert_eq!(planned("answer", ANSWER, Selection::Indexes(&[0])), Err("not_deletable"));
 }
 
+/// Neither would be hashed as the browser hashes it, and nothing would show it.
+#[test]
+fn a_text_or_a_key_that_cannot_be_written_back_is_left_to_the_plugin() {
+    let conn = database();
+    let answer = |part: &str| format!(r#"{{"time":{{"completed":2}},"content":[{part}]}}"#);
+    for (seq, id, part) in [
+        (100, "mark", r#"{"type":"reasoning","text":"\ufdd0d800"}"#),
+        (101, "key", r#"{"type":"reasoning","text":"x","\ud800":1}"#),
+    ] {
+        conn.execute(
+            "INSERT INTO session_message VALUES(?1,'s','assistant',?2,1,1,?3)",
+            rusqlite::params![id, seq, answer(part)],
+        )
+        .unwrap();
+        assert!(preview(&source(&conn), &session("s"), id).is_err(), "{id}");
+    }
+}
+
 #[test]
 fn a_trim_keeps_what_the_plugin_keeps() {
     let conn = database();

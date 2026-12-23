@@ -77,6 +77,16 @@ impl<'a> Js<'a> {
 }
 
 impl Js<'_> {
+    /// Whether a key holds the mark of [`mask_for_writing`], which does not sort as the surrogate
+    /// it stands for.
+    pub(super) fn masked_key(&self) -> bool {
+        match self {
+            Self::Arr(items) => items.iter().any(Js::masked_key),
+            Self::Obj(entries) => entries.iter().any(|(key, value)| key.contains(MASK) || value.masked_key()),
+            _ => false,
+        }
+    }
+
     /// Appends what `canonicalContent` (`revision.ts`) writes: `stringify` with sorted keys.
     pub(super) fn canonical(&self, out: &mut String) {
         match self {
@@ -180,6 +190,17 @@ pub(super) fn without_lone_surrogates(raw: &str) -> Option<String> {
 /// Like [`without_lone_surrogates`], keeping which surrogate it was for [`unmask_lone_surrogates`].
 pub(super) fn mask_lone_surrogates(raw: &str) -> Option<String> {
     replace_lone_surrogates(raw, |unit, out| out.push_str(&format!("\\ufdd0{unit:04x}")))
+}
+
+/// [`mask_lone_surrogates`] for text that is hashed or measured as it would be written back. Text
+/// already holding the mark would be unmasked into a surrogate, so it is made unreadable.
+pub(super) fn mask_for_writing(raw: &str) -> Option<String> {
+    let escaped = |(at, _)| raw.get(at + 2..at + 6).is_some_and(|hex| hex.eq_ignore_ascii_case("fdd0"));
+    if raw.contains(MASK) || raw.match_indices("\\u").any(escaped) {
+        // Valid JSON that [`parse`] refuses for its repeated key, so the read falls back.
+        return Some(r#"{"":0,"":0}"#.to_owned());
+    }
+    mask_lone_surrogates(raw)
 }
 
 /// Gives the written JSON of masked text the escapes `JSON.stringify` writes.

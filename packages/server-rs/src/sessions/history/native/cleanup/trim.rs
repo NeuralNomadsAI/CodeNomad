@@ -98,7 +98,8 @@ fn body(column: &str) -> String {
 fn scalar(row: &Row<'_>, at: usize) -> Option<Value> {
     match row.get_ref(at).ok()? {
         ValueRef::Null => Some(Value::Null),
-        ValueRef::Integer(value) => Some(value.into()),
+        // An ordinal, which the plugin's reads refuse beyond 2^53 - 1.
+        ValueRef::Integer(value) => (0..=MAX_SEQ).contains(&value).then(|| value.into()),
         ValueRef::Text(value) => std::str::from_utf8(value).ok().map(Value::from),
         ValueRef::Real(_) | ValueRef::Blob(_) => None,
     }

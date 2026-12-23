@@ -10,7 +10,7 @@ mod tests;
 mod trim;
 
 use super::{
-    js::{Js, canonical_object, mask_lone_surrogates, unmask_lone_surrogates},
+    js::{Js, canonical_object, mask_for_writing, unmask_lone_surrogates},
     media::{BlobSource, DiskBlobRead, MediaPlan, base64_len, is_hex64, media_sources, read_disk_blob, usable_storage},
     project::ReadError,
     search::Stored,
@@ -21,7 +21,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::HashMap, path::Path};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 /// The session a cleanup may touch: it must still be where the caller owns it.
 pub(super) struct Target<'a> {
@@ -122,10 +126,12 @@ pub(super) fn plan(
         if revision(parts.iter()) != expected {
             return Err("conflict");
         }
-        if indexes.iter().any(|index| !found.iter().any(|(technical, _)| technical == index)) {
+        let technical: HashSet<usize> = found.iter().map(|(index, _)| *index).collect();
+        if indexes.iter().any(|index| !technical.contains(index)) {
             return Err("not_deletable");
         }
-        let kept = parts.iter().enumerate().filter(|(index, _)| !indexes.contains(index)).map(|(_, part)| part);
+        let removed: HashSet<usize> = indexes.iter().copied().collect();
+        let kept = parts.iter().enumerate().filter(|(index, _)| !removed.contains(index)).map(|(_, part)| part);
         Ok(Plan { revision: revision(kept), indexes })
     })
 }
@@ -169,7 +175,7 @@ fn with_answer<T>(
         "assistant",
         message_id,
         &data,
-        mask_lone_surrogates,
+        mask_for_writing,
         source.cancelled,
     )?;
     let Some(stored) = &stored else {
@@ -180,6 +186,9 @@ fn with_answer<T>(
     let Some(mut message) = stored.value_within(source.conn, usize::MAX)? else {
         return Ok(then(Err(Unreadable::Missing)));
     };
+    if message.masked_key() {
+        return Err(ReadError::Fallback("cleanup_surrogate_key"));
+    }
     Ok(match inline_media(source, &mut message, bytes)? {
         None => then(Ok(&message)),
         Some(unreadable) => then(Err(unreadable)),
@@ -267,10 +276,9 @@ fn projected_part(part: &Js<'_>, out: &mut String) {
             Some(Js::Obj(native)) => native.iter().map(|(key, value)| (key.as_ref(), value)).collect(),
             _ => Vec::new(),
         };
-        for (key, value) in result {
-            native.retain(|(name, _)| *name != key.as_ref());
-            native.push((key.as_ref(), value));
-        }
+        let replaced: HashSet<&str> = result.iter().map(|(key, _)| key.as_ref()).collect();
+        native.retain(|(name, _)| !replaced.contains(name));
+        native.extend(result.iter().map(|(key, value)| (key.as_ref(), value)));
         let mut written = String::new();
         canonical_object(native, &mut written, |value, out| value.canonical(out));
         merged = Some(written);
@@ -358,9 +366,10 @@ fn inline_media(source: &Source<'_>, message: &mut Js<'_>, stored: i64) -> Resul
                 // The data URI replaces the reference; base64 is written as it is.
                 let uri = item.get("uri").map_or(0, written_len);
                 let prefix = written_len(&Js::Str(format!("data:{mime};base64,").into()));
-                (bytes + prefix + base64_len(found.size()) as usize).saturating_sub(uri)
+                let data = base64_len(found.size()) as usize;
+                bytes.saturating_add(prefix).saturating_add(data).saturating_sub(uri)
             }
-            None => (bytes + written_len(&unavailable(item, &mime))).saturating_sub(written),
+            None => bytes.saturating_add(written_len(&unavailable(item, &mime))).saturating_sub(written),
         };
     }
     if bytes > limit {
