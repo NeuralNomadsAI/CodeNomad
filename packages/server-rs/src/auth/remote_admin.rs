@@ -15,6 +15,9 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     {
         return false;
     }
+    if path == crate::service::SHUTDOWN_PATH && *method == Method::POST {
+        return false;
+    }
     // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
     if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
         return false;
@@ -95,13 +98,14 @@ mod tests {
             (Method::DELETE, "/api/remote-control/devices/not-a-uuid"),
             (Method::GET, "/api/servers"),
             (Method::GET, "/api/server/restart"),
-            (Method::POST, "/api/host/shutdown"),
             (Method::GET, "/api/native-developer/channel"),
             (Method::DELETE, "/api/native-developer/channel"),
         ] {
             assert!(!is_server_admin_route(&method, path), "{method} {path} must not be server-admin");
         }
-        assert!(is_host_only_path("/api/host/shutdown", &Method::POST));
+        // Any signed-in device or server can stop this one.
+        assert!(!is_host_only_path("/api/host/shutdown", &Method::POST));
+        assert!(remote::in_catalog(&Method::POST, "/api/host/shutdown"));
         assert!(is_host_only_path("/api/native-developer/channel", &Method::GET));
         assert!(is_host_only_path("/api/native-developer/channel", &Method::DELETE));
     }
