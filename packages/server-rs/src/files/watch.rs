@@ -284,6 +284,9 @@ pub fn observe(app: &Shared, w: &Workspace, logical: &str, target: &Path) {
                 }
             }
             registry.detach_keys(vec![(normalized, key)]);
+            if !registry.is_empty() {
+                registry.watch_added.notify_one();
+            }
             return;
         }
     }
@@ -308,7 +311,9 @@ async fn run_with_grace(
         sub_changed.as_mut().enable();
         let watch_added = watch_wake.notified();
         tokio::pin!(watch_added);
-        watch_added.as_mut().enable();
+        if idle_deadline.is_none() {
+            watch_added.as_mut().enable();
+        }
 
         let has_watches = !app.file_watches.lock().unwrap().is_empty();
         let has_subs = app.events.has_subscribers();
@@ -325,9 +330,11 @@ async fn run_with_grace(
                     _ = stop.cancelled() => break,
                     _ = sub_changed => continue,
                     _ = tokio::time::sleep_until(deadline) => {
+                        let mut reg = app.file_watches.lock().unwrap();
                         if !app.events.has_subscribers() {
-                            app.file_watches.lock().unwrap().clear_all();
+                            reg.clear_all();
                         }
+                        drop(reg);
                         idle_deadline = None;
                         continue;
                     }
@@ -636,7 +643,7 @@ mod tests {
         let dir = crate::shared::test_dir("watch-idle-release");
         let dir_canon = crate::fs_util::paths::canonicalize(&dir).unwrap();
         let (app, rx) = test_app(&dir_canon);
-        let ws = Workspace::new(dir_canon.clone(), None);
+        let ws = test_workspace(dir_canon.clone());
         let file = dir_canon.join("note.txt");
         std::fs::write(&file, b"hello").unwrap();
 

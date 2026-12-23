@@ -467,6 +467,7 @@ impl Devices {
         mark_persisted: bool,
         force_revoke_all_previews: bool,
     ) {
+        let was_remote = self.has_remote_surface();
         let prev_previews_allowed = self.previews_allowed();
         let prev_devices: HashMap<Uuid, (String, Option<String>)> =
             self.doc.devices.iter().map(|d| (d.id, (d.token_hash.clone(), d.origin.clone()))).collect();
@@ -511,14 +512,18 @@ impl Devices {
         if force_revoke_all_previews || (prev_previews_allowed && !self.previews_allowed()) {
             self.request_revoke_all_previews();
         }
-        if self.needs_fast_sweep() {
+        if self.needs_fast_sweep() || (!was_remote && self.has_remote_surface()) {
             self.notify_sweep();
         }
     }
     fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) {
+        let was_remote = self.has_remote_surface();
         self.persisted = persisted;
         self.apply_persisted_doc(doc, &HashSet::new(), false, false);
         self.disk_digest = digest;
+        if !was_remote && self.has_remote_surface() {
+            self.notify_sweep();
+        }
     }
     #[cfg(test)]
     fn mutate_persisted<R>(&mut self, update: impl FnOnce(&mut Document) -> R) -> Result<R, Fail> {

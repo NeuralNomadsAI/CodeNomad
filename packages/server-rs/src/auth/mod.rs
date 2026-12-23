@@ -118,7 +118,7 @@ pub struct Auth {
     settings: Settings,
     /// `None`: bootstrap only, until a password is set.
     credentials: Lock<CredentialStore>,
-    token: Lock<Option<(String, Instant)>>,
+    token: Lock<Option<(String, std::time::Instant)>>,
     /// The single principal of `--dangerously-skip-auth`.
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
@@ -170,7 +170,7 @@ impl Auth {
             });
         }
         let token = if settings.token && !settings.skip {
-            Some((random_id().ok_or("Secure random source unavailable")?, Instant::now()))
+            Some((random_id().ok_or("Secure random source unavailable")?, std::time::Instant::now()))
         } else {
             None
         };
