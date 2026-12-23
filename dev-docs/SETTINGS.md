@@ -546,7 +546,8 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    starts. A standalone `serve` server or a Windows desktop daemon under
    `server-login-launcher.exe --supervise` [exits with code 75](../packages/server-rs/src/main.rs)
    for its supervisor; the Windows login launcher restarts it at once, outside
-   its crash count. Another desktop daemon (`--desktop-daemon`) or a server
+   its crash count. Under that launcher a requested stop exits with code 0 even
+   when a drain times out. Another desktop daemon (`--desktop-daemon`) or a server
    running from the desktop app's folder
    [relaunches itself](../packages/server-rs/src/host/relaunch.rs): `exec` of
    the startup executable path on Unix, a no-window spawn on Windows that waits

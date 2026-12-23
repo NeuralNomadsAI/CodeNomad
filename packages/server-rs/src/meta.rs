@@ -357,7 +357,7 @@ mod tests {
             .merge(crate::plugin_controls::routes())
             .merge(crate::integrations::routes())
             .merge(crate::sessions::routes(shutdown.clone()))
-            .merge(crate::service::shutdown_routes(shutdown))
+            .merge(crate::service::shutdown_routes(shutdown, crate::host::relaunch::ShutdownIntent::new()))
             .merge(crate::events::routes())
             .merge(crate::previews::routes())
             .merge(crate::native_browser::routes())
