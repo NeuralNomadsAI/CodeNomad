@@ -6,6 +6,8 @@ CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the buil
 
 The bundled automation plugin (`packages/opencode-plugins/src/opencode/automation/desktop-plugin.ts`) seeds `codenomad.browser` on session creation when the runtime exposes the session context hook, instruction-entry PUT and event subscription. PUT failures are advisory. The context hook honors the latest native update or removal over the initial prefix, including in the instructions passed to Claude Code. It supplies the current built-in guide for an unset entry and updates an exact older built-in value. The guide follows backend presence independently of whether a preview is open.
 
+The server writes the same entry, from the same text (`opencode/automation/browser-guide.json`), under the lease's own condition for automation (`preview_available`, `packages/server-rs/src/automation/mod.rs`) and where OpenCode has the instruction-entry routes: before the sends it makes or forwards, and when a conversation of a folder it serves starts working while no other running server advertises an automation bridge ([how it writes](AGENT_MEMORY.md#session-instruction-synchronization)). It writes it once per conversation and server run and never removes it, since the plugin takes a removal for the user's wish. Without the plugin, a turn of OpenCode's TUI, of a subagent or of a schedule reads the guide from its second model request.
+
 `tabs.list({})` returns an empty inventory until the session has a preview.
 `tabs.open({url, focus?})` creates the primary preview without selecting its project
 or conversation; the same renderer appears when the owning tab shows that

@@ -74,6 +74,11 @@ impl Pins {
         self.windows.seen()
     }
 
+    #[cfg(test)]
+    pub(crate) fn attach_window_for_test(&self) {
+        self.windows.join(None, None);
+    }
+
     pub fn close_channel(&self) {
         self.windows.close();
     }

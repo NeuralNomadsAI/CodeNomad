@@ -44,3 +44,19 @@ async fn a_change_during_a_write_never_runs_a_second_writer_beside_it() {
         assert_eq!(writes.iter().collect::<Vec<_>>(), applied, "{first} then {second}");
     }
 }
+
+#[tokio::test]
+async fn a_change_to_the_memory_entry_never_gives_the_guide_again() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("instruction-guide").await;
+    std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
+    h.app.automation_pins.attach_window_for_test();
+    sync(&h, false).await.unwrap();
+    // Memory is switched on, a client writes its entry, then the plugin does.
+    h.app.instructions.invalidate();
+    drop(h.app.instructions.client_write(SESSION));
+    h.app.instructions.writes(SESSION, Some("other"));
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().len(), 2, "the memory entry is written again");
+    assert_eq!(h.native.guide_puts.load(std::sync::atomic::Ordering::Relaxed), 1);
+}

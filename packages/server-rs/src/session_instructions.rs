@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::{
-        Arc, Mutex, MutexGuard, Weak,
+        Arc, LazyLock, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
@@ -16,12 +16,20 @@ use tokio::sync::Semaphore;
 
 use crate::{App, Shared, memory, opencode_wire, opencode_wire::Endpoint};
 
-/// Conversations whose entry is remembered.
+/// Conversations whose entries are remembered.
 const REMEMBERED: usize = 512;
-/// Reading and writing the entry of one conversation, before a send or as it starts working.
+/// Reading and writing the entries of one conversation, before a send or as it starts working.
 const BUDGET: Duration = Duration::from_secs(2);
 /// Conversations written at once as they start working: after a restart, many start together.
 static STARTING: Semaphore = Semaphore::const_new(4);
+
+/// The key and the text of the preview's guide, shared with the plugin.
+static GUIDE: LazyLock<(String, String)> = LazyLock::new(|| {
+    let source = include_str!("../../opencode-plugins/src/opencode/automation/browser-guide.json");
+    let guide: Value = serde_json::from_str(source).expect("shipped guide");
+    let part = |name: &str| guide[name].as_str().expect("shipped guide").to_owned();
+    (part("key"), ["intro", "availability", "body", "unsupported", "footer"].map(part).join("\n"))
+});
 
 /// What a conversation holds as far as this server wrote it.
 #[derive(Default)]
@@ -30,6 +38,8 @@ struct Held {
     seen: u64,
     /// The memory titles: `None` when unknown, `Some(None)` once removed.
     memory: Option<Option<u64>>,
+    /// Never forgotten with the memory entry: OpenCode would give the guide again to a user who removed it.
+    guide: bool,
 }
 
 /// One conversation. Its slot is never replaced while it is remembered: a write may be running under it.
@@ -130,8 +140,11 @@ fn digest(value: &str) -> u64 {
     hasher.finish()
 }
 
-/// Before a turn: writes the memory titles into `session`, or removes them while memory is disabled, unless it holds
-/// that already. Advisory, within `BUDGET`. `owns` is asked right before writing.
+/// Before a turn: writes into `session` what it does not hold already of the memory titles, removed while memory is
+/// disabled, and of the preview's guide while a preview can be driven. Advisory, within `BUDGET`. `owns` is asked
+/// right before writing.
+///
+/// The guide is never removed: the plugin takes a removal for the user's wish and does not give it again.
 pub(crate) async fn sync<F, Check>(app: &App, endpoint: &Arc<Endpoint>, session: &str, memory_enabled: bool, owns: F)
 where
     F: Fn() -> Check,
@@ -143,44 +156,55 @@ where
         // Read before preparing: a change that comes during the write leaves it unknown to the next one.
         let changes = slot.changes.load(Relaxed);
         if held.seen != changes {
-            *held = Held { seen: changes, memory: None };
+            held.seen = changes;
+            held.memory = None;
         }
         let context = if memory_enabled {
-            let context = memory::prepare_with_enabled(app, session, true).await;
-            if context["supported"] != true {
-                return;
-            }
-            context
+            memory::prepare_with_enabled(app, session, true).await
         } else {
-            Value::Null
+            json!({ "supported": true })
         };
         let value = context["value"].as_str();
         let wanted = value.map(digest);
-        if held.memory == Some(wanted) || !owns().await {
+        let rewrite = context["supported"] == true && held.memory != Some(wanted);
+        // Without the entries route, nothing is asked at each turn.
+        let give =
+            !held.guide && crate::automation::preview_available(app) && memory::capability(app).await == "supported";
+        if !(rewrite || give) || !owns().await {
             return;
         }
-        // Cut off or unanswered, the entry is unknown.
-        held.memory = None;
-        if put(app, endpoint, session, value).await {
-            held.memory = Some(wanted);
-        } else if value.is_some() && owns().await && put(app, endpoint, session, None).await {
-            // An uncertain put can leave the preceding entry installed: never replay it.
-            held.memory = Some(None);
-        }
+        let Held { memory: remembered, guide: given, .. } = &mut *held;
+        let titles = async {
+            if !rewrite {
+                return;
+            }
+            let key = memory::INSTRUCTION_KEY;
+            // Cut off or unanswered, the entry is unknown.
+            *remembered = None;
+            if put(app, endpoint, session, key, value).await {
+                *remembered = Some(wanted);
+            } else if value.is_some() && owns().await && put(app, endpoint, session, key, None).await {
+                // An uncertain put can leave the preceding entry installed: never replay it.
+                *remembered = Some(None);
+            }
+        };
+        let guide = async {
+            if give {
+                *given = put(app, endpoint, session, &GUIDE.0, Some(&GUIDE.1)).await;
+            }
+        };
+        tokio::join!(titles, guide);
     };
     let _ = tokio::time::timeout(BUDGET, work).await;
 }
 
-/// Writes the entry, or removes it with `None`.
-async fn put(app: &App, endpoint: &Arc<Endpoint>, session: &str, value: Option<&str>) -> bool {
+/// Writes the entry `key`, or removes it with `None`.
+async fn put(app: &App, endpoint: &Arc<Endpoint>, session: &str, key: &str, value: Option<&str>) -> bool {
     if !app.native.current(endpoint) {
         return false;
     }
-    let path = format!(
-        "/api/experimental/session/{}/instructions/entries/{}",
-        memory::identity::encode_component(session),
-        memory::INSTRUCTION_KEY
-    );
+    let path =
+        format!("/api/experimental/session/{}/instructions/entries/{key}", memory::identity::encode_component(session));
     let Ok(url) = endpoint.url.join(&path) else { return false };
     let request = app
         .native
@@ -197,7 +221,7 @@ async fn put(app: &App, endpoint: &Arc<Endpoint>, session: &str, value: Option<&
 }
 
 /// A conversation starts working. Its turn may not come from this server (OpenCode's TUI, a subagent, a schedule), so
-/// the entry is written now: the running turn reads it from its next request to the model.
+/// the entries are written now: the running turn reads them from its next request to the model.
 pub(crate) fn observe(app: &Shared, endpoint: &Arc<Endpoint>, kind: &str, event: &Value) {
     if kind != "session.execution.started" {
         return;
@@ -221,7 +245,7 @@ async fn started(app: &Shared, endpoint: &Arc<Endpoint>, session: &str) {
     }
     let reading = app.clone();
     // With another server running, only the plugin finds which one owns a conversation. A
-    // configuration that cannot be read leaves the entry as it is.
+    // configuration that cannot be read leaves the entries as they are.
     let enabled = tokio::task::spawn_blocking(move || {
         crate::automation::alone().then(|| memory::enabled(&reading).ok()).flatten()
     });

@@ -1,27 +1,15 @@
 import type { Plugin } from "@opencode/plugin"
 import { createDeveloperToolTransform } from "../automation-plugin"
 import { followPresence } from "../desktop-plugin-presence"
+import current from "./browser-guide.json"
 
-const browserGuideKey = "codenomad.browser"
+// The current guide is shared with the server, which writes the same entry without the plugin.
+const browserGuideKey = current.key
 const legacyOpenGuide = "tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Use tabs.open({url}) whether or not the conversation is displayed; omit focus."
-const availability = `Each desktop window can have at most one native primary preview per session. Direct desktop previews also support up to eight floating child windows (site popups and additional tabs.open({url, focus?}) calls), each with its own tabID, generation and refs. Proxied previews stay single-tab. Across windows, automation prefers an available page, then an active preview, then the window it used most recently.
-tabs.list/open/focus/close and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Use tabs.open({url, focus?}) whether or not the conversation is displayed: the first call opens the primary preview, and additional calls on a direct preview open floating child windows where focus controls activation only. tabs.focus focuses a child window or selects the primary tab without switching conversations; tabs.close closes a child window (closing the primary preview is unsupported).`
-const guideIntro = "OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview."
-const guideBody = `snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
-Refs expire when the document changes, including on navigation or a submission that changes the document.
-Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, keyboard (press) and text input. macOS and Linux Rune (WebKit) lack those operations but support scripted selection in native HTML select controls.
-click uses a script for boxless left-click targets and native select options. fill uses a scripted value setter for controls such as date and color inputs.
-Native pointer and text input produce trusted events. Scripted clicks and value setters can emit untrusted events (isTrusted=false), which anti-bot checks can detect and framework-controlled inputs may ignore.
-fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. console and network diagnostics depend on the preview engine.
-Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on a file input ref (up to eight files, 5 MiB total). Agent clicks do not open native file pickers.
-evaluate is available in direct Windows Rune (WebView2) previews, for the main page or a live element ref. Proxied previews refuse evaluation, and frameID is unsupported.
-wait({selector}) and wait({ref}) use evaluate, so they are unavailable in WebKit and proxied previews. Waits for text, textGone, URL, load and delays do not require evaluate.`
 const legacyUnsupported = "tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported."
-const currentUnsupported = "tabs.open({path}), navigate({path}), tabs.close on the primary preview, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported."
-const guideFooter = "Refusal messages identify the unsupported operation or option and point to supported alternatives."
 const formatGuide = (top: string, unsupported: string) =>
-  `${guideIntro}\n${top}\n${guideBody}\n${unsupported}\n${guideFooter}`
-const browserGuide = formatGuide(availability, currentUnsupported)
+  `${current.intro}\n${top}\n${current.body}\n${unsupported}\n${current.footer}`
+const browserGuide = formatGuide(current.availability, current.unsupported)
 
 const wrapGuide = (guide: string) => `<context key="${browserGuideKey}">\n${guide}\n</context>`
 const guideBlock = wrapGuide(browserGuide)
