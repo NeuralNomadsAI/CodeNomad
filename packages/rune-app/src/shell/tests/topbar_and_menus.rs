@@ -291,6 +291,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         "titlebar-menu-open-terminal",
         "titlebar-menu-open-in",
         "titlebar-menu-quit",
+        "titlebar-menu-quit-completely",
     ] {
         assert!(rt.find(key).is_some(), "BA16 File menu must contain {key}");
     }

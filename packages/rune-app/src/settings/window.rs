@@ -301,6 +301,7 @@ pub(crate) fn titlebar_menu_hooks() -> crate::platform::titlebar::MenuHooks {
         open_info,
         #[cfg(any(windows, target_os = "linux"))]
         request_quit,
+        request_quit_completely,
     }
 }
 
@@ -323,8 +324,31 @@ fn request_quit(s: &mut State, tx: &mut rune::Tx) {
     }
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn request_quit_completely(s: &mut State, tx: &mut rune::Tx) {
+    if !defer_main_exit(s, view::MainExit::QuitCompletely) {
+        finish_main_exit(s, view::MainExit::QuitCompletely, tx);
+    }
+}
+
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::Tx) {
+fn local_session_cookie(s: &State) -> Option<String> {
+    let launcher = s.screen.launcher()?;
+    if !launcher.local_connection() {
+        return None;
+    }
+    let backend = launcher.connection.as_ref()?;
+    let data_dir = crate::platform::data_profiles::active()
+        .ok()
+        .and_then(|p| p.config_file.parent().map(std::path::Path::to_path_buf))?;
+    let cookie_name = crate::host::runtime::read_verified(&data_dir)
+        .map_or_else(|| "codenomad_session".to_owned(), |r| r.cookie_name);
+    let sid = backend.session_cookie(&cookie_name)?;
+    Some(format!("{cookie_name}={sid}"))
+}
+
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(super) fn finish_main_exit(s: &State, exit: view::MainExit, tx: &mut rune::Tx) {
     match exit {
         view::MainExit::Close => tx.close_window(),
         #[cfg(any(windows, target_os = "linux"))]
@@ -333,11 +357,18 @@ pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::
                 tx.quit();
             } else {
                 crate::platform::close_reason::clear();
-                crate::platform::preferences_save_warning(
-                    super::app_locale(_s),
-                    view::quit_blocked,
-                );
+                crate::platform::preferences_save_warning(super::app_locale(s), view::quit_blocked);
             }
+        }
+        view::MainExit::QuitCompletely => {
+            #[cfg(any(windows, target_os = "linux"))]
+            if !crate::platform::window_restore::guard_profile_quit() {
+                crate::platform::close_reason::clear();
+                crate::platform::preferences_save_warning(super::app_locale(s), view::quit_blocked);
+                return;
+            }
+            crate::platform::request_daemon_shutdown_on_exit(local_session_cookie(s));
+            tx.quit();
         }
     }
 }
@@ -351,6 +382,7 @@ fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
             view::MainExit::Close => request.guard_close.get(),
             #[cfg(any(windows, target_os = "linux"))]
             view::MainExit::Quit => true,
+            view::MainExit::QuitCompletely => true,
         };
         if (alive && must_close) || has_reopen {
             request.close_main_after.set(Some(exit));

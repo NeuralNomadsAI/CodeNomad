@@ -183,6 +183,7 @@ impl LaunchConfig {
             .or_else(|| self.persistent_root.as_ref().map(|root| root.join("rune")))
     }
     #[cfg(not(mobile))]
+    #[allow(dead_code)]
     pub(crate) fn attach_lock(&self) -> Option<&Path> {
         self.attach_lock.as_deref()
     }

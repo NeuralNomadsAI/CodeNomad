@@ -176,6 +176,19 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                         }
                     },
                 ),
+                menu_item(
+                    "titlebar-menu-quit-completely",
+                    t("window.menu.native.quitCompletely"),
+                    true,
+                    None,
+                    None,
+                    |s, tx| {
+                        crate::platform::close_reason::arm(
+                            crate::platform::close_reason::CloseCause::QuitCompletely,
+                        );
+                        (s.titlebar_menu.hooks.menu.request_quit_completely)(s, tx);
+                    },
+                ),
             ]
         }
         Menu::Edit => {

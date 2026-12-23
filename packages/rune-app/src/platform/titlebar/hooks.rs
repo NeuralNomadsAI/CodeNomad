@@ -13,6 +13,7 @@ pub(crate) struct MenuHooks {
     pub(crate) open_info: fn(&mut State),
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) request_quit: fn(&mut State, &mut Tx),
+    pub(crate) request_quit_completely: fn(&mut State, &mut Tx),
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

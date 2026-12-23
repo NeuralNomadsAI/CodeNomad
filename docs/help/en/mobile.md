@@ -60,6 +60,6 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 | Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard and notifications depend on browser/OS support, secure context and user permissions. |
 | Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | A home-screen shortcut opens the same site in the browser. Workspaces and agent execution require a connection to the host. |
 
-Keep the backend reachable. Check whether an action completed before retrying it. A standalone backend keeps running when you close the browser. Quitting the host desktop app and its backend takes Remote Control offline until the next launch.
+Keep the backend reachable. Check whether an action completed before retrying it. Closing the desktop window or browser keeps the CodeNomad server running in the background; only **File → Quit Completely** stops the desktop server and takes Remote Control offline until the next launch.
 
 Each browser tab restores its projects, selected conversations, drafts and scroll positions when that tab reloads, including after an app switch or screen lock. A new browser tab opens with an empty project tab. To turn off restoration, use **Settings → General → Restore previous state**.

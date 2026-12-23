@@ -132,6 +132,7 @@ pub(super) enum MainExit {
     Close,
     #[cfg(any(windows, target_os = "linux"))]
     Quit,
+    QuitCompletely,
 }
 
 impl Window {

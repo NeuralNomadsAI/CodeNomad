@@ -63,6 +63,7 @@ pub struct App {
     /// The published automation bridge token.
     pub bridge_token: Option<String>,
     pub automation_pins: crate::automation::Pins,
+    pub wake_lock: crate::host::wake_lock::ActivityWakeLock,
     pub mission_control_slot: Semaphore,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
     pub usage: crate::usage::Usage,
@@ -256,6 +257,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
+            wake_lock: Default::default(),
             auth,
             port,
             data,

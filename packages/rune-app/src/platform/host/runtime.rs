@@ -67,6 +67,11 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(super::lease::o_nofollow());
+    }
     let file = options.open(&path).ok()?;
     let opened_meta = file.metadata().ok()?;
     if !opened_meta.is_file() || is_link(&opened_meta) || opened_meta.len() > MAX_RUNTIME_BYTES {
@@ -164,27 +169,111 @@ pub(crate) fn is_server_lock_held(data_dir: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(super::lease::o_nofollow());
+        }
+        let Ok(file) = options.open(&lock_path) else {
             return false;
         };
+        if !file.metadata().is_ok_and(|m| m.is_file() && !is_link(&m)) {
+            return false;
+        }
         matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
     }
+}
+
+/// Probes `GET http://127.0.0.1:<port>/api/meta` and returns `Some(server_id)` when a live
+/// CodeNomad server answers HTTP 200 with a JSON object.
+pub(crate) fn probe_meta_server_id(port: u16) -> Option<Option<String>> {
+    let req = format!(
+        "GET /api/meta HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Connection: close\r\n\r\n"
+    );
+    let response = loopback_http_exchange_capped(port, req.as_bytes(), 64 * 1024)?;
+    if !http_status_ok(&response) {
+        return None;
+    }
+    let (_, body) = response.split_once("\r\n\r\n")?;
+    let json: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    if !json.is_object() {
+        return None;
+    }
+    let server_id = json
+        .get("serverId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(server_id)
+}
+
+/// Exchanges a `--desktop-daemon` `attachToken` via loopback `POST /api/auth/token`, returning
+/// `(cookie_name, session_id)` from the `Set-Cookie` header.
+pub(crate) fn exchange_attach_token(port: u16, attach_token: &str) -> Option<(String, String)> {
+    if attach_token.is_empty()
+        || attach_token
+            .bytes()
+            .any(|b| b <= 0x20 || b == b'"' || b == b'\\')
+    {
+        return None;
+    }
+    let body = format!("{{\"token\":\"{attach_token}\"}}");
+    let auth_req = format!(
+        "POST /api/auth/token HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Origin: http://127.0.0.1:{port}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n\
+         {body}",
+        body.len()
+    );
+    let auth_res = loopback_http_exchange(port, auth_req.as_bytes())?;
+    if !http_status_ok(&auth_res) {
+        return None;
+    }
+    let cookie = extract_set_cookie(&auth_res)?;
+    let (name, value) = cookie.split_once('=')?;
+    if name.is_empty() || value.is_empty() {
+        return None;
+    }
+    Some((name.to_owned(), value.to_owned()))
+}
+
+/// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
+/// `POST /api/host/shutdown` (preferring an explicit human session cookie when available, else
+/// exchanging `attachToken` from `runtime.json`) and waits up to `grace` for exit.
+pub(crate) fn request_graceful_shutdown_with_cookie(
+    data_dir: &Path,
+    session_cookie: Option<&str>,
+    grace: Duration,
+) -> bool {
+    let Some(record) = read_verified(data_dir) else {
+        return !is_server_lock_held(data_dir);
+    };
+    let sent = if let Some(cookie) = session_cookie.filter(|c| !c.is_empty()) {
+        post_host_shutdown(record.port, cookie)
+    } else {
+        false
+    } || record
+        .attach_token
+        .as_deref()
+        .is_some_and(|token| shutdown_loopback_server(record.port, token));
+    if !sent {
+        return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
+    }
+    wait_for_daemon_exit(data_dir, grace)
 }
 
 /// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
 /// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
 /// release. Returns `true` when no daemon remains active for `data_dir`.
 pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
-    let Some(record) = read_verified(data_dir) else {
-        return !is_server_lock_held(data_dir);
-    };
-    let Some(token) = record.attach_token.as_deref() else {
-        return false;
-    };
-    if !shutdown_loopback_server(record.port, token) {
-        return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
-    }
-    wait_for_daemon_exit(data_dir, grace)
+    request_graceful_shutdown_with_cookie(data_dir, None, grace)
 }
 
 fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
@@ -201,55 +290,40 @@ fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
     }
 }
 
-fn shutdown_loopback_server(port: u16, attach_token: &str) -> bool {
-    if attach_token.is_empty()
-        || attach_token
-            .bytes()
-            .any(|b| b <= 0x20 || b == b'"' || b == b'\\')
-    {
+fn post_host_shutdown(port: u16, cookie_pair: &str) -> bool {
+    if cookie_pair.is_empty() || cookie_pair.chars().any(char::is_control) {
         return false;
     }
-    let body = format!("{{\"token\":\"{attach_token}\"}}");
-    let auth_req = format!(
-        "POST /api/auth/token HTTP/1.1\r\n\
-         Host: 127.0.0.1:{port}\r\n\
-         Origin: http://127.0.0.1:{port}\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: {}\r\n\
-         Connection: close\r\n\r\n\
-         {body}",
-        body.len()
-    );
-    let Some(auth_res) = loopback_http_exchange(port, auth_req.as_bytes()) else {
-        return false;
-    };
-    if !http_status_ok(&auth_res) {
-        return false;
-    }
-    let Some(cookie) = extract_set_cookie(&auth_res) else {
-        return false;
-    };
     let shutdown_req = format!(
         "POST /api/host/shutdown HTTP/1.1\r\n\
          Host: 127.0.0.1:{port}\r\n\
          Origin: http://127.0.0.1:{port}\r\n\
-         Cookie: {cookie}\r\n\
+         Cookie: {cookie_pair}\r\n\
          Content-Length: 0\r\n\
          Connection: close\r\n\r\n"
     );
     loopback_http_exchange(port, shutdown_req.as_bytes()).is_some_and(|res| http_status_ok(&res))
 }
 
+fn shutdown_loopback_server(port: u16, attach_token: &str) -> bool {
+    let Some((name, value)) = exchange_attach_token(port, attach_token) else {
+        return false;
+    };
+    post_host_shutdown(port, &format!("{name}={value}"))
+}
+
 fn loopback_http_exchange(port: u16, request: &[u8]) -> Option<String> {
+    loopback_http_exchange_capped(port, request, MAX_HTTP_RESPONSE_BYTES)
+}
+
+fn loopback_http_exchange_capped(port: u16, request: &[u8], max_bytes: usize) -> Option<String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT).ok()?;
     stream.set_read_timeout(Some(HTTP_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(HTTP_TIMEOUT)).ok()?;
     stream.write_all(request).ok()?;
     let mut buf = Vec::new();
-    let _ = stream
-        .take(MAX_HTTP_RESPONSE_BYTES as u64)
-        .read_to_end(&mut buf);
+    let _ = stream.take(max_bytes as u64).read_to_end(&mut buf);
     String::from_utf8(buf).ok()
 }
 

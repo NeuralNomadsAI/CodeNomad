@@ -32,7 +32,7 @@ fn is_symlink_or_non_file(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-const fn o_nofollow() -> i32 {
+pub(super) const fn o_nofollow() -> i32 {
     #[cfg(all(
         target_os = "linux",
         any(

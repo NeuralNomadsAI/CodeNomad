@@ -29,15 +29,15 @@ Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer
 
 ## Lancer au démarrage {#login-start}
 
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l’activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l’ordinateur qui exécute le serveur CodeNomad. Choisir un autre exécutable pris en charge met à jour l’enregistrement de démarrage. Si le nouveau choix n’est pas pris en charge, l’enregistrement existant continue de lancer l’exécutable précédent.
+Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de démarrer le serveur CodeNomad (et OpenCode) en arrière-plan à l’ouverture de session, même lorsque la fenêtre CodeNomad est fermée. L’option est désactivée par défaut, prend effet à la prochaine ouverture de session et s’applique à votre compte sur la machine exécutant le serveur CodeNomad. Une mise à jour de CodeNomad actualise l’enregistrement automatiquement.
 
-| Système | Ce qui lance OpenCode | Après un plantage |
+| Système | Ce qui démarre CodeNomad | Après un plantage |
 | --- | --- | --- |
-| Windows | Une tâche planifiée masquée pour votre compte, sans mot de passe ni droits administrateur. Un exécutable WSL démarre dans sa distribution. | Pas de relance. |
+| Windows | Une tâche planifiée masquée pour votre compte, sans mot de passe ni droits administrateur. | Relancé avec temporisation. |
 | macOS | Un LaunchAgent. | Relancé par macOS. |
-| Linux | Un service utilisateur systemd démarré à l'ouverture de session, sans activer linger. | Relancé par systemd. |
+| Linux | Un service utilisateur systemd lancé à la connexion, sans activer lingering. | Relancé par systemd. |
 
-La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; un OpenCode en cours continue de fonctionner. **Indisponible sur ce système** apparaît quand le serveur CodeNomad s'exécute dans WSL ou sur un autre système sans démarrage à l'ouverture de session.
+La désactivation retire uniquement cette tâche, ce LaunchAgent ou ce service ; le serveur CodeNomad et OpenCode en cours d’exécution continuent de tourner. **Indisponible sur ce système.** s’affiche lorsque le serveur CodeNomad tourne dans WSL ou sur un système sans démarrage de session.
 
 ## Mettre à jour, redémarrer ou recharger {#maintenance}
 
