@@ -126,7 +126,15 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
             .into_response();
     };
     let made = fake.created.lock().unwrap().last().map(|body| body["id"].as_str().unwrap().to_owned());
-    let above = (session == "ses_worker").then(|| made.unwrap_or(SESSION.into()));
+    let above = match session.as_str() {
+        "ses_worker" => Some(made.unwrap_or(SESSION.into())),
+        "ses_orphan" => Some("ses_deleted".into()),
+        _ => None,
+    };
+    if path == "/api/session/ses_deleted" {
+        return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": "ses_deleted" })))
+            .into_response();
+    }
     if above.as_ref().is_some_and(|above| path == format!("/api/session/{above}")) {
         return ok(json!({ "id": above, "time": { "created": 1 }, "location": { "directory": fake.directory } }));
     }
@@ -584,7 +592,10 @@ async fn any_conversation_manages_the_missions_of_its_project() {
     *f.fake.session.lock().unwrap() = "ses_worker".into();
     let list = f.call("ses_worker", "list", json!({})).await;
     assert_eq!(list["structuredContent"]["total"], 1, "{list}");
-    let removed = f.call("ses_worker", "control", json!({ "mission": id, "action": "delete" })).await;
+
+    // Even once its conversation is deleted.
+    *f.fake.session.lock().unwrap() = "ses_orphan".into();
+    let removed = f.call("ses_orphan", "control", json!({ "mission": id, "action": "delete" })).await;
     assert_eq!(removed["structuredContent"]["deleted"], json!([id]), "{removed}");
     assert!(f.engine.store.lock().unwrap().mission(id.as_str().unwrap()).is_err());
 }

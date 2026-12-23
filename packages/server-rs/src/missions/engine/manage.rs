@@ -98,8 +98,12 @@ async fn manage(app: &App, record: &Record, session: &str, method: &str, input: 
     let mut asker = vec![session.to_owned()];
     let mut above = caller["parentID"].as_str().map(str::to_owned);
     while let Some(parent) = above.filter(|parent| !reads && !asker.contains(parent)) {
-        let record = crate::opencode::session_record_with_timeout_at(app, &endpoint, &parent, TIMEOUT).await?;
-        above = record["parentID"].as_str().map(str::to_owned);
+        above = match crate::opencode::session_record_with_timeout_at(app, &endpoint, &parent, TIMEOUT).await {
+            Ok(record) => record["parentID"].as_str().map(str::to_owned),
+            // OpenCode keeps the subagents of a deleted conversation.
+            Err((axum::http::StatusCode::NOT_FOUND, _)) => None,
+            Err(failed) => return Err(failed),
+        };
         asker.push(parent);
     }
     let input = translate(input, session).map_err(|why| crate::error(axum::http::StatusCode::BAD_REQUEST, &why))?;
