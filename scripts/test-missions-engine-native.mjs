@@ -1,6 +1,6 @@
 // The Rust Missions engine against a real OpenCode: the server is killed again and again, around deliveries and at
-// random moments. Missions start and are controlled through the routes of the application. Each stop of the agent must still get exactly one turn, and an agent that works with the Mission tools
-// must still do each step once.
+// random moments. Missions start and are controlled through the routes of the application. Each stop of the agent must
+// still get exactly one turn, and an agent that works with the Mission tools must still do each step once.
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { mkdirSync, readFileSync } from "node:fs"
@@ -35,6 +35,17 @@ const at = state => m.steps.find(step => step.state === state)?.key
 if (at("running")) return "OK " + (await tools.missions.report({ step: at("running"), state: "succeeded", summary: "Done" })).state
 if (at("ready")) return "OK " + (await tools.missions.start({ step: at("ready") })).state
 return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Done" })).status`
+// A parent that leaves its only step to a sub-Mission, and ends its turn while that one runs.
+const parent = `const m = await tools.missions.read({})
+const step = m.steps[0]
+if (!step) {
+  await tools.missions.plan({ set: [{ key: "part", title: "PART", brief: "MODE_PART_END", playbook: "custom" }] })
+  await tools.missions.start({ step: "part" })
+  return "OK started"
+}
+if (step.state === "running") return "OK waiting"
+return "OK " + (await tools.missions.finish({ outcome: "completed", summary: step.attempt.summary })).status`
+const codes = { WORK: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
 let toolCalls = 0, toolErrors = 0, lastToolError = ""
 
 await withCodenomadRs({
@@ -56,14 +67,18 @@ await withCodenomadRs({
       response.end('{"error":{"message":"fixture failure","type":"fixture_error"}}')
       return
     }
-    if (mode === "WORK") {
+    if (mode === "PART" && calls.get(mode) === 1) {
+      await new Promise(resolve => response.once("close", resolve))
+      return { role: "assistant", content: "" }
+    }
+    if (codes[mode]) {
       const last = request.messages.at(-1)
       const result = last.role === "tool" ? JSON.stringify(last.content) : ""
       if (result.includes("OK ")) return { role: "assistant", content: "Turn done" }
       // The server is down or its tools are not back yet: try again.
       if (result) { toolErrors++; lastToolError = result; await delay(500) }
       return { role: "assistant", tool_calls: [{ index: 0, id: `call_${++toolCalls}`, type: "function",
-        function: { name: "execute", arguments: JSON.stringify({ code: work }) } }] }
+        function: { name: "execute", arguments: JSON.stringify({ code: codes[mode] }) } }] }
     }
     if (mode === "STOP") await new Promise(resolve => response.once("close", resolve))
     else await delay(400)
@@ -180,6 +195,30 @@ await withCodenomadRs({
   const { missions } = await call("GET", "/v3")
   assert.deepEqual(missions.map(item => item.mission.title).sort(), ["FAIL", "KILL", "WORK"])
   console.log("PASS the application resumes, pauses and deletes a Mission with its conversation")
+
+  // The server dies between the pause of the parent and the interruption of its part.
+  const above = await start("PARENT")
+  await until(() => calls.get("PART"), "the sub-Mission", 60_000, fixture.signal)
+  const part = db.query("SELECT id, session FROM mission WHERE parent = ?1").get(ids.PARENT)
+  await until(async () => !(above in await active()), "the end of the parent's turn", 30_000, fixture.signal)
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert.equal((await turns(above)).length, 1, "A parent that waits gets no turn")
+  await control("PARENT", "pause")
+  kill()
+  await restart()
+  await until(async () => !(part.session in await active()), "the interruption of the part", 30_000, fixture.signal)
+  assert.equal(db.query("SELECT paused FROM pass WHERE mission = ?1").get(part.id).paused, "parent")
+  await control("PARENT", "resume")
+  const statusOf = id => db.query("SELECT status FROM mission WHERE id = ?1").get(id).status
+  await until(() => statusOf(ids.PARENT) === "completed", "the result of the parent", 90_000, fixture.signal)
+  assert.equal(statusOf(part.id), "completed")
+  const told = await read("PARENT")
+  assert.deepEqual([told.summary, told.nodes[0].status, told.nodes[0].childMissionID, told.nodes[0].sessionID],
+    ["RESULT", "completed", part.id, part.session])
+  const parentTurns = (await turns(above)).length
+  assert(parentTurns <= 3, `${parentTurns} turns for the parent`)
+  assert.equal((await turns(part.session)).length, 2)
+  console.log("PASS a sub-Mission pauses and resumes with its parent, then gives it its result")
   } finally {
     killOnSend = 0
     try {

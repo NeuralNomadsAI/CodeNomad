@@ -106,6 +106,7 @@ impl Store {
                     &current.mission,
                     &trigger,
                     Some(note(&current.rule, event)),
+                    true,
                     now,
                 ) {
                     Ok(opened) => pass = opened,

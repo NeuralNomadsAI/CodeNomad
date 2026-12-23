@@ -1,4 +1,4 @@
-use crate::model::{PauseReason, Turn};
+use crate::model::{PauseReason, Running, Turn};
 use sha2::{Digest, Sha256};
 
 /// Turns in a row without a started or settled attempt before the Mission pauses.
@@ -38,9 +38,9 @@ pub enum Move {
     Continue,
 }
 
-/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop, `stalled` the
-/// turns already sent without progress. A turn prepared for this stop overrides both: the user resumed from it.
-pub fn next_move(turn: Option<&Turn>, stalled: i64, seen: &Observed) -> Move {
+/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop. One prepared for
+/// this stop overrides the rest: the user resumed from it.
+pub fn next_move(turn: Option<&Turn>, run: &Running, seen: &Observed) -> Move {
     let Some(stop) = &seen.stop else {
         return Move::Wait;
     };
@@ -55,7 +55,9 @@ pub fn next_move(turn: Option<&Turn>, stalled: i64, seen: &Observed) -> Move {
         Move::Continue
     } else if stop.ending == Ending::Failed {
         Move::Pause(PauseReason::Failed)
-    } else if stalled >= STALLED {
+    } else if run.waits {
+        Move::Wait
+    } else if run.stalled >= STALLED {
         Move::Pause(PauseReason::Stalled)
     } else {
         Move::Continue

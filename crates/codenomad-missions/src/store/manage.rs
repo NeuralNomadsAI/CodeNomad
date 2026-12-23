@@ -1,8 +1,28 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
-use super::{Error, Result, Store, calendar, read_mission, set_status, tag};
+use super::{Error, Result, Store, calendar, children, close, read_mission, set_status, tag};
 use crate::model::*;
-use rusqlite::{OptionalExtension, params};
-use std::collections::HashMap;
+use crate::turn::session_id;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn apply(db: &Connection, mission: &str, edit: &Edit, now: i64) -> Result<()> {
+    db.execute(
+        "UPDATE mission SET title = coalesce(?2, title), objective = coalesce(?3, objective),
+           notes = coalesce(?4, notes), playbook = coalesce(?5, playbook), profiles = coalesce(?6, profiles),
+           updated = ?7
+         WHERE id = ?1",
+        params![
+            mission,
+            edit.title,
+            edit.objective,
+            edit.notes,
+            edit.playbook,
+            edit.profiles.as_ref().map(serde_json::to_string).transpose()?,
+            now
+        ],
+    )?;
+    Ok(())
+}
 
 impl Store {
     /// The Missions of a project, oldest first.
@@ -98,21 +118,15 @@ impl Store {
     ) -> Result<Mission> {
         let mission = self.at_revision(mission, seen)?;
         let tx = self.write()?;
-        tx.execute(
-            "UPDATE mission SET title = coalesce(?2, title), objective = coalesce(?3, objective),
-               notes = coalesce(?4, notes), playbook = coalesce(?5, playbook), profiles = coalesce(?6, profiles),
-               updated = ?7
-             WHERE id = ?1",
-            params![
-                mission.id,
-                edit.title,
-                edit.objective,
-                edit.notes,
-                edit.playbook,
-                edit.profiles.as_ref().map(serde_json::to_string).transpose()?,
-                now
-            ],
-        )?;
+        apply(&tx, &mission.id, edit, now)?;
+        if let Some(parent) = edit.parent.as_ref().filter(|to| **to != mission.parent) {
+            children::unlink(&tx, &mission, now)?;
+            tx.execute(
+                "UPDATE mission SET parent = ?2 WHERE id = ?1",
+                params![mission.id, parent],
+            )?;
+            children::link(&tx, &read_mission(&tx, &mission.id)?, now)?;
+        }
         if let Some(rules) = &edit.calendar {
             calendar::save(&tx, &mission.id, rules, now)?;
         }
@@ -154,10 +168,12 @@ impl Store {
         Ok(())
     }
 
-    /// Removes a Mission and its children. Returns them, children first.
-    pub fn remove(&mut self, mission: &str) -> Result<Vec<Mission>> {
+    /// Removes a Mission and its sub-Missions. Returns them, the deepest first, and whether the conversation of each
+    /// was created for it.
+    pub fn remove(&mut self, mission: &str, now: i64) -> Result<Vec<(Mission, bool)>> {
+        let mut made = HashSet::new();
         let tx = self.write()?;
-        read_mission(&tx, mission)?;
+        let root = read_mission(&tx, mission)?;
         let tree = {
             let mut statement = tx.prepare(
                 "WITH RECURSIVE down(id, depth) AS (
@@ -169,10 +185,27 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let mut removed = Vec::new();
+        for id in &tree {
+            removed.push(read_mission(&tx, id)?);
+            let mut passes = tx.prepare("SELECT id FROM pass WHERE mission = ?1")?;
+            for pass in passes.query_map([id], |r| r.get::<_, String>(0))? {
+                made.insert(session_id(&pass?));
+            }
+        }
+        let open = "SELECT id FROM pass WHERE mission = ?1 AND ended IS NULL";
+        let open: Option<String> = tx.query_row(open, [mission], |r| r.get(0)).optional()?;
+        if let Some(pass) = open {
+            close(&tx, &pass, PassOutcome::Stopped, "", Status::Stopped, now)?;
+        }
+        children::unlink(&tx, &root, now)?;
         for id in tree {
-            removed.push(read_mission(&tx, &id)?);
             tx.execute("DELETE FROM mission WHERE id = ?1", [id])?;
         }
+        let mark = |mission: Mission| {
+            let own = mission.session.as_ref().is_some_and(|id| made.contains(id));
+            (mission, own)
+        };
+        let removed = removed.into_iter().map(mark).collect();
         tx.commit()?;
         Ok(removed)
     }

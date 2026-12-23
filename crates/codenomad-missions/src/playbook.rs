@@ -58,6 +58,7 @@ const TOOLS: &[&str] = &[
     "When the subagent returns, read its actual result and call report. state says whether the work was done, verdict what it concluded: a review that finds faults succeeded with the verdict changes-required. A step stays running until its result is settled. A launch is not a result.",
     "Name an effect when a step acts outside this machine and must not do it twice. If its answer is lost, report unconfirmed, check what happened, then report again.",
     "Decide alone. The user prepared the Mission and reads its end: ask nothing in between, unless the objective or notes request it. Settle open questions from evidence, prefer the choice that is easiest to reverse, and state important choices when you finish. This grants no new authority: leave undone what needs a consent, a credential or a permission you do not have, complete the rest, and say what is missing.",
+    "When a part of the objective needs its own plan of several dependent steps, or another playbook, plan it as a step with a playbook instead of a role: a sub-Mission, whose brief is its whole objective. start launches it with its own coordinator, which works alone, and the summary it ends with becomes the result of the step. While only sub-Missions remain to wait for, end your turn: you are called back when one ends or pauses. A bounded piece of work is an ordinary step.",
     "The user reads every summary. Write in their language, outcome first, in a few short plain sentences: what is now true, what remains, what is missing. Keep IDs, commands and test output for evidence.",
 ];
 
@@ -77,12 +78,15 @@ pub fn opening(mission: &Mission, pass: &Pass) -> String {
         "You coordinate the CodeNomad Mission \"{}\" ({}) with the {} playbook.",
         mission.title, mission.id, playbook.title
     )];
-    if pass.trigger.kind == "schedule" {
-        lines.push("Its calendar launched it: do the whole objective again. The steps stand ready, without the results of earlier launches.".into());
+    if pass.trigger.kind == "parent" {
+        lines.push("It is a part of a larger Mission, whose coordinator launched it and receives the summary you finish with.".into());
+    }
+    if pass.fresh {
+        lines.push("Do the whole objective again: the steps stand ready, without the results of earlier launches.".into());
         lines.extend(
             pass.note
                 .as_ref()
-                .map(|note| format!("This launch: {note}")),
+                .map(|note| format!("Its calendar launched it: {note}")),
         );
     } else if pass.number > 1 {
         lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
@@ -147,6 +151,11 @@ pub fn assignment(mission: &Mission, step: &Step) -> Option<String> {
     lines.extend(safety());
     lines.push(LAST_LINES.into());
     Some(lines.join("\n"))
+}
+
+pub(crate) fn ids() -> Vec<&'static str> {
+    let ids = SOURCE.playbooks.iter().map(|playbook| playbook.id.as_str());
+    ids.collect()
 }
 
 /// Refuses a playbook that does not exist, and profiles that do not fit it.

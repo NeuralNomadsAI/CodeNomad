@@ -41,8 +41,12 @@ CREATE TABLE pass (
   summary TEXT,
   -- What the calendar adds to the opening.
   note TEXT,
+  -- Does the whole plan again, whatever earlier passes did.
+  fresh INTEGER NOT NULL DEFAULT 0,
   paused TEXT,
   resumed INTEGER,
+  -- It stopped with another Mission: its conversation still has to be interrupted.
+  halt INTEGER NOT NULL DEFAULT 0,
   UNIQUE (mission, number),
   UNIQUE (mission, trigger_kind, cause)
 ) STRICT;
@@ -97,7 +101,7 @@ CREATE INDEX rule_due ON rule(due) WHERE due IS NOT NULL;
 
 CREATE TRIGGER mission_changed AFTER UPDATE OF parent, title, objective, notes, playbook, profiles, session, status, plan ON mission
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.id; END;
-CREATE TRIGGER pass_changed AFTER UPDATE ON pass
+CREATE TRIGGER pass_changed AFTER UPDATE OF ended, paused, resumed ON pass
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
 CREATE TRIGGER attempt_opened AFTER INSERT ON attempt
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;

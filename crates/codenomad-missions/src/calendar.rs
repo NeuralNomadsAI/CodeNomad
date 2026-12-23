@@ -85,7 +85,7 @@ impl When {
     /// The launch after the one due at `due`. Those missed since are skipped: a stopped server launches once.
     pub fn following(&self, due: i64, now: i64) -> Result<Option<i64>> {
         Ok(match self {
-            Self::Cron { cron, tz } => Cron::parse(cron)?.next(&zone(tz)?, now),
+            Self::Cron { cron, tz } => Cron::parse(cron)?.next(&zone(tz)?, now.max(due)),
             Self::Every { every, .. } => {
                 let every = interval(every)?;
                 Some(due + ((now - due).max(0) / every + 1) * every)
