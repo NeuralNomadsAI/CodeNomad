@@ -68,7 +68,7 @@ impl Owner {
         Ok(self.content()?.is_some_and(|value| self.owns(&value)) && self.linked())
     }
 
-    pub async fn install(&self, launch: &Launch) -> Result<(), Failure> {
+    fn write_artifact(&self, launch: &Launch) -> Result<(), Failure> {
         let existing = self.content()?;
         if existing.as_deref().is_some_and(|text| !self.owns(text)) {
             return Err(Failure::Failed);
@@ -82,6 +82,11 @@ impl Owner {
         if existing.as_ref() != Some(&content) {
             install_file(&self.file, content.as_bytes())?;
         }
+        Ok(())
+    }
+
+    pub async fn install(&self, launch: &Launch) -> Result<(), Failure> {
+        self.write_artifact(launch)?;
         if self.wanted.is_some() {
             systemctl(&["daemon-reload"]).await?;
             systemctl(&["enable", self.spec.systemd_unit]).await?;
@@ -272,4 +277,46 @@ async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreig
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), snapshot);
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn old_appimage_bin_systemd_unit_file_rewrites_on_disk_and_rejects_foreign_units() {
+    let root = crate::shared::test_dir("login-unit-rewrite");
+    let unit_file = root.join("codenomad-server-login.service");
+    let owner = Owner {
+        spec: super::SERVER_SPEC,
+        file: unit_file.clone(),
+        wanted: Some(root.join("default.target.wants").join("codenomad-server-login.service")),
+    };
+
+    // Write a real old-style CodeNomad/bin/codenomad-rs unit file to disk and rewrite it.
+    let old_launch = super::server_launch_for("/home/u/.local/share/CodeNomad/bin/codenomad-rs");
+    owner.write_artifact(&old_launch).unwrap();
+    let before = std::fs::read_to_string(&unit_file).unwrap();
+    assert!(before.contains("ConditionPathExists=/home/u/.local/share/CodeNomad/bin/codenomad-rs\n"));
+
+    let new_path = "/var/home/u/.local/share/CodeNomad/server/versions/v-0123456789abcdef0123456789abcdef/codenomad-rs";
+    let new_launch = super::server_launch_for(new_path);
+    owner.write_artifact(&new_launch).unwrap();
+    let after = std::fs::read_to_string(&unit_file).unwrap();
+    assert!(after.contains(&format!("ConditionPathExists={new_path}\n")));
+    assert!(after.contains(&format!("ExecStart=\"{new_path}\"")));
+    assert!(!after.contains("/CodeNomad/bin/codenomad-rs"));
+
+    // A foreign unit file on disk is rejected and left untouched.
+    let foreign = "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n";
+    std::fs::write(&unit_file, foreign).unwrap();
+    assert_eq!(owner.write_artifact(&new_launch), Err(Failure::Failed));
+    assert_eq!(std::fs::read_to_string(&unit_file).unwrap(), foreign);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn systemd_unit_round_trips_special_characters_and_spaces() {
+    let command = "/home/my user/Code & $files%\"\\dir/CodeNomad/server/versions/v-1234/codenomad-rs";
+    let launch = super::server_launch_for(command);
+    let unit = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    let parsed = super::appimage_stage::parse_owned_unit_exe(&unit);
+    assert_eq!(parsed.as_deref(), Some(std::path::Path::new(command)));
 }
