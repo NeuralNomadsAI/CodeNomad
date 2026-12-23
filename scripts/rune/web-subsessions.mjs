@@ -224,8 +224,7 @@ try {
     onPress: () => {},
   })
 
-  // Step 3: Connect, browse to and open the isolated synthetic project folder (admitted via fulfillWorkspaceCreation).
-  await press(messages['folderSelection.servers.dialog.connect'])
+  // Step 3: Browse to and open the isolated synthetic project folder (admitted via fulfillWorkspaceCreation).
   await browseProject(page, messages, projectReal, (target, label, role) => press(label, role, target))
   await openSessions()
   assert.equal(policy.workspaces.size, 1, 'Expected one admitted private workspace')

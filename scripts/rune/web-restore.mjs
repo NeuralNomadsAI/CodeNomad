@@ -182,7 +182,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     if(values.outline&&spec.touch)continue
     const record={context:spec.name,phoneEmulated:spec.touch,requests:[],eventSource:[],storage:[],storageLocal:[],history:[],errors:[],forbidden:[],stages:[]}
     results.push(record)
-    let context,page,forbidRelease=false,sequence=0,outlineGate,specError=null,capture=null,localProof=null
+    let context,page,forbidRelease=false,sequence=0,outlineGate,metaGate,specError=null,capture=null,localProof=null
     try {
     if(values['keyboard-viewport'])await resetKeyboard()
     // Keep the launcher's folder controls on screen before entering the short landscape session.
@@ -295,6 +295,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
          outlineGate=undefined
          if(await gate===503)return route.fulfill({status:503})
        }
+       if(metaGate&&method==='GET'&&p==='/api/meta')await metaGate
        await route.continue()
     })
     const mirror=()=>page.locator('[data-rune-a11y]')
@@ -313,11 +314,17 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       await sessions.waitFor()
     }
     const sessionRow=name=>sessions.getByRole('treeitem',{name,exact:true})
-    const connect=async()=>{await press(button(m['folderSelection.servers.dialog.connect']))}
     const boot=async()=>{
       await page.waitForFunction(()=>['ready','failed'].includes(globalThis.__codenomadRuneBoot?.state),undefined,{timeout:60000})
       assert.equal(await page.evaluate(()=>globalThis.__codenomadRuneBoot.state),'ready')
-      await button(m['folderSelection.servers.dialog.connect']).waitFor({state:'attached'})
+    }
+    // The page reconnects by itself: holding its metadata read stops it before it restores, while the server is inspected.
+    const reloadHeld=async()=>{
+      const gate=Promise.withResolvers();metaGate=gate.promise
+      const connecting=page.waitForEvent('framenavigated',frame=>frame===page.mainFrame())
+        .then(()=>page.waitForRequest(request=>new URL(request.url()).pathname==='/api/meta',{timeout:60000}))
+      await page.reload({waitUntil:'domcontentloaded',timeout:60000});await boot();await connecting
+      return ()=>{metaGate=undefined;gate.resolve()}
     }
      const field=async label=>{
        if(values.outline&&label===m['rune.prompt']){
@@ -423,7 +430,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       assert(record.storageLocal.length<=768,'Fixture proof collection exceeded its bound')
       return proof.events.filter(e=>e.sourceDocumentId===documentId)
     }
-      await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:60000});await boot();await connect()
+      await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:60000});await boot()
       await openTypedProject(page,m,values.project,press)
       if(values['keyboard-viewport']){
         if(landscape){
@@ -455,7 +462,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       }
       await openSessions();await press(sessionRow('Existing history'));await reading('ses_existing');await type(m['rune.prompt'],draftA)
       if(values.outline){
-        record.outline=await outlineRestore({page,m,boot,connect,draft:()=>reading('ses_existing',draftA),
+        record.outline=await outlineRestore({page,m,boot,draft:()=>reading('ses_existing',draftA),
           holdNext:gate=>{outlineGate=gate}})
         assert.deepEqual(record.errors,[])
         assert.deepEqual(record.forbidden,[])
@@ -485,14 +492,14 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       assert.equal(new Set(ownedAtDeparture).size,2);assert(ownedAtDeparture.every(id=>workspaces.has(id)))
       record.ownedAtDeparture=ownedAtDeparture
       record.inventoryBeforeDeparture=await page.evaluate(async()=>{const response=await fetch('/api/workspaces',{credentials:'include'});if(!response.ok)throw Error('Departure inventory refused');return (await response.json()).map(row=>row.id)})
-      await page.reload({waitUntil:'domcontentloaded',timeout:60000});await boot()
+      const reconnectAfterDeparture=await reloadHeld()
       record.inventoryAfterDeparture=await page.evaluate(async()=>{const response=await fetch('/api/workspaces',{credentials:'include'});if(!response.ok)throw Error('Departure inventory refused');return (await response.json()).map(row=>row.id)})
       const settleBy=Date.now()+5000
       while(record.inventoryAfterDeparture.some(id=>ownedAtDeparture.includes(id))&&Date.now()<settleBy){
         await page.waitForTimeout(50)
         record.inventoryAfterDeparture=await page.evaluate(async()=>{const response=await fetch('/api/workspaces',{credentials:'include'});if(!response.ok)throw Error('Departure inventory refused');return (await response.json()).map(row=>row.id)})
       }
-      await connect();await reading('ses_another',draftB);await selected(1)
+      reconnectAfterDeparture();await reading('ses_another',draftB);await selected(1)
       await tab(0);await reading('ses_existing',draftA);await selected(0)
       await tab(1);await reading('ses_another',draftB);await selected(1)
       await saved([draftA,draftB]);await capture('restored')
@@ -520,11 +527,11 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       await page.evaluate(()=>{globalThis.__runeRestoreQuota=true});await type(m['rune.prompt'],unsaved)
       await mirror().getByText(m['rune.save_error'],{exact:true}).waitFor()
       const failedStart=sequence,failedDocument=await page.evaluate(()=>globalThis.__runeRestoreProofDocumentId)
-      await page.reload({waitUntil:'domcontentloaded',timeout:60000});await boot()
+      const reconnectAfterFailedDeparture=await reloadHeld()
       assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),KEY),beforeFailedHide,'Failed pagehide keeps the last stored draft, not the unsaved edit')
       record.inventoryAfterFailedDeparture=await page.evaluate(async()=>{const response=await fetch('/api/workspaces',{credentials:'include'});if(!response.ok)throw Error('Departure inventory refused');return (await response.json()).map(row=>row.id)})
       assert.deepEqual([...record.inventoryAfterFailedDeparture].sort(),[...record.inventoryBeforeFailedDeparture].sort(),'Quota failure must retain every real Rust record before restoring any occurrence')
-      await connect();await reading('ses_another',retryDraft);await selected(1)
+      reconnectAfterFailedDeparture();await reading('ses_another',retryDraft);await selected(1)
       const failedLocal=await localProof(failedDocument)
       const failedHide=failedLocal.find(e=>e.kind==='pagehide'&&!e.persisted)
       assert(failedHide&&failedLocal.some(e=>e.kind==='quota-refused'&&e.indexLocal>failedHide.indexLocal),'Failed pagehide must persist its real quota refusal')

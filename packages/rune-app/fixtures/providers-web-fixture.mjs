@@ -23,11 +23,10 @@ try {
   await setupPageHooks(page, ctx)
   await routeGithubStars(page, origin)
   const ui = createPageHelpers(page)
-  await page.goto(`${origin}/?locale=en`)
   await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname==='/api/storage/config/ui'),
     page.waitForRequest(request=>new URL(request.url()).pathname==='/api/storage/state/ui'),
-    ui.click('Connect'),
+    page.goto(`${origin}/?locale=en`),
   ])
   await page.getByRole('button',{name:'Connect',exact:true}).waitFor({state:'detached'})
   assert.equal(await page.getByRole('button',{name:ctx.recentProject,exact:true}).count(),0,'No app content while appearance state is pending')

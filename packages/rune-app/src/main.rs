@@ -368,6 +368,9 @@ fn setup(s: &mut State, wake: rune::Waker) {
         s.workspace = Some(workspace::Ui::new());
         s.renew_scope();
         workspace::connected(s);
+        // The browser already holds the sign-in cookie of the server that served the page.
+        #[cfg(target_arch = "wasm32")]
+        launcher::start_connection(s);
         return;
     }
     transport::start(s, true);

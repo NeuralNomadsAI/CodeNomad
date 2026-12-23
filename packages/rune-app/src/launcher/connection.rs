@@ -64,6 +64,11 @@ pub(crate) fn titlebar_hooks() -> crate::platform::titlebar::LauncherHooks {
 }
 
 pub fn connect(s: &mut State, _: &mut Tx) {
+    start_connection(s);
+}
+
+/// Connects with what the launcher form holds.
+pub(crate) fn start_connection(s: &mut State) {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return;

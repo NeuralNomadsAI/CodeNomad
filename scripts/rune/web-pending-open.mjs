@@ -38,6 +38,9 @@ export async function pendingBrowser({values,m,browser,ownedBrowser,storageState
     const base=origin+'/'
     try {
     context=await browser.newContext({viewport:{width:1100,height:900},storageState})
+    // The reloaded page reconnects by itself; holding its metadata read delays that until departure is qualified.
+    let metaGate
+    await context.route(`${origin}/api/meta`,async route=>{await metaGate;await route.continue()})
     await context.route(`${origin}/api/workspaces`,async route=>{
       const req=route.request();if(req.method()!=='POST')return route.continue()
       const body=req.postDataJSON()
@@ -84,7 +87,7 @@ export async function pendingBrowser({values,m,browser,ownedBrowser,storageState
     const boot=()=>page.waitForFunction(()=>globalThis.__codenomadRuneBoot?.state==='ready',undefined,{timeout:60000})
     const inventory=async()=>{const r=await attestedFetch(`${origin}/api/workspaces`,{headers:authHeaders,signal:AbortSignal.timeout(15000)});assert(r.ok);return (await r.json()).map(row=>row.id)}
       await stage('boot');await page.goto(base+'?locale=fr',{waitUntil:'domcontentloaded',timeout:60000});await boot()
-      await stage('connect');await press(button(m['folderSelection.servers.dialog.connect']))
+      await stage('connect')
       await openTypedProject(page,m,values.project,press);await button(m['window.menu.leftPanel']).waitFor()
       await stage('first-opened');await press(button(m['instanceTabs.new.ariaLabel']))
       if(mode!=='corrupt')await page.waitForFunction(key=>{try{return JSON.parse(sessionStorage.getItem(key)).session.tabs.length===2}catch{return false}},KEY)
@@ -93,6 +96,7 @@ export async function pendingBrowser({values,m,browser,ownedBrowser,storageState
       const before=await inventory();assert.equal(before.length,mode==='post'?1:2)
       assert.deepEqual(new Set(before),policy.workspaces)
       if(mode==='quota')await page.evaluate(()=>globalThis.__pendingQuota=true)
+      const reconnect=Promise.withResolvers();metaGate=reconnect.promise
       await stage('reload-held');await page.reload({waitUntil:'domcontentloaded'});await boot();await stage('reloaded')
       if(mode==='post'){
         const late=await attestedFetch(`${origin}/api/workspaces`,{method:'POST',headers:{'content-type':'application/json',...authHeaders},body:JSON.stringify(heldBody),signal:AbortSignal.timeout(15000)})
@@ -117,7 +121,7 @@ export async function pendingBrowser({values,m,browser,ownedBrowser,storageState
         assert(saved>0&&closing.findIndex(e=>e.kind==='marker')>saved,'snapshot precedes release marker and cancellation')
       }
       // Reconnect only after the authoritative inventory has qualified departure.
-      await press(button(m['folderSelection.servers.dialog.connect']))
+      reconnect.resolve()
       await openTypedProject(page,m,values.project,press);await button(m['window.menu.leftPanel']).waitFor()
       // The inactive project also reopens unless the saved window was corrupt.
       const expected=mode==='corrupt'?1:2

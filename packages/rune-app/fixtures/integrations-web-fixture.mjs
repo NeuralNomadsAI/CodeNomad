@@ -103,8 +103,7 @@ async function exercise(page, origin, useStudio) {
   const recent = `project · ${directory}`
   const open = 'Open a project on Studio'
   await page.goto(`${origin}/?locale=en`,{timeout:30000})
-  await control('Connect').or(control(useStudio ? open : recent)).first().waitFor({state:'attached',timeout:30000})
-  if (await control('Connect').count()) await click('Connect')
+  await control(useStudio ? open : recent).first().waitFor({state:'attached',timeout:30000})
   if (useStudio) await Promise.all([response(`${relay}/api/storage/state/ui`),click(open)])
   await click(recent)
   await click('Status','tab')

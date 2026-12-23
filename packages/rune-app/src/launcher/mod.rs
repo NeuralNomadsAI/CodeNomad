@@ -71,6 +71,8 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
 pub(crate) use connection::browse_local;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use connection::start_connection;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use connection::titlebar_hooks;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
