@@ -70,7 +70,7 @@ Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemede
 
 ### Koordinatör özerkliği {#coordinator-goal}
 
-Görevler işler ilerledikçe tur sınırı olmadan sürer. Koordinatör alt görev raporlarını bekler ve ilerleme olmayan beş turdan sonra duraklar. Görev kontrollerinden devam edin.
+Görevler işler ilerledikçe tur sınırı olmadan sürer. Koordinatör alt görev raporlarını bekler ve ilerleme olmayan beş turdan sonra duraklar. Görev kontrollerinden devam edin. Yalnızca zamanlanmış alt görevleri kalan bir görev, yeni tur olmadan etkin kalır.
 
 ## Zamanlama {#daily-schedules}
 

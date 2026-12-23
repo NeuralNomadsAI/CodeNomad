@@ -70,7 +70,7 @@ Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilise
 
 ### Autonomie du coordinateur {#coordinator-goal}
 
-Les missions continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission.
+Les missions continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission. Une mission à laquelle il ne reste que des sous-missions programmées reste active, sans nouveau tour.
 
 ## Programmation {#daily-schedules}
 

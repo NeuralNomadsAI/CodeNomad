@@ -216,7 +216,7 @@ impl Store {
         })?;
         let mut running = running.collect::<rusqlite::Result<Vec<Running>>>()?;
         for run in &mut running {
-            run.waits = self.waits(&run.mission, &run.pass)?;
+            run.waits = self.waits(&run.mission, &run.pass, run.stalled)?;
         }
         let mut first: Vec<&Running> = running.iter().collect();
         first.sort_by_key(|run| (run.waits, !run.own));

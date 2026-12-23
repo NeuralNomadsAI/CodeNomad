@@ -70,7 +70,7 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ### Coordinator autonomy {#coordinator-goal}
 
-Missions continue while tasks advance, without a round limit. The coordinator waits for reporting sub-Missions and pauses after five turns without progress. Use the Mission controls to resume.
+Missions continue while tasks advance, without a round limit. The coordinator waits for reporting sub-Missions and pauses after five turns without progress. Use the Mission controls to resume. A Mission left with only scheduled sub-Missions stays active without new turns.
 
 ## Scheduling {#daily-schedules}
 

@@ -52,7 +52,7 @@ A step with a playbook instead of a role is a sub-Mission: a Mission of its own,
 
 `start` opens the attempt of the parent and the pass of the sub-Mission in one transaction. When that pass ends, its outcome and summary settle the attempt in the same transaction. In a fresh pass, the first attempt is fresh as well, all the way down.
 
-The parent gets no turn while a sub-Mission runs and nothing else is left to do. It is continued when one ends, or pauses because its agent was interrupted, failed or stalled. It can give one up by reporting its step `cancelled`, which stops it. A sub-Mission with its own calendar launches by itself: its parent neither starts nor waits for it.
+The parent gets no turn while a sub-Mission runs and nothing else is left to do. It is continued when one ends, or pauses because its agent was interrupted, failed or stalled. It can give one up by reporting its step `cancelled`, which stops it. A sub-Mission with its own calendar launches by itself: its parent neither starts nor waits for it. Once every other step has a result, the parent gets one more turn, to end the Mission if it is done; then it stays `running` without turns or pause until its plan gets new work.
 
 Pausing, stopping or ending a Mission does the same to the sub-Missions it launched, and resuming it resumes those that paused with it (`parent`), not those with a reason of their own. The conversations to interrupt are marked in that same change (`halt`), and the engine interrupts them at its next check, even after a restart.
 
