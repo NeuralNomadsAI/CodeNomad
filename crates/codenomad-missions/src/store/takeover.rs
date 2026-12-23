@@ -42,12 +42,21 @@ struct Document {
     revision: i64,
     created_at: i64,
     updated_at: i64,
+    /// Single launches that wait for the Mission to be free, already marked as done in their rule.
+    #[serde(default)]
+    deferred_ticks: Vec<Deferred>,
     launch_limit: Option<i64>,
     launch_ends_at: Option<i64>,
     autonomy: Option<Autonomy>,
     /// Paused with the Mission it is a part of, not by itself.
     #[serde(skip)]
     with_parent: bool,
+}
+
+#[derive(Deserialize)]
+struct Deferred {
+    #[serde(rename = "scheduleID")]
+    schedule: String,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +147,17 @@ impl Document {
         ];
         let limits: Vec<_> = limits.into_iter().flatten().collect();
         (!limits.is_empty()).then(|| limits.join("; "))
+    }
+}
+
+/// The plugin pauses a whole tree, so resuming the first one has to resume the parts it had launched.
+fn pause_with_parent(documents: &mut [Document]) {
+    let paused = |doc: &&Document| doc.status == Status::Paused && doc.open().is_some();
+    let nodes = documents.iter().filter(paused).flat_map(|doc| &doc.nodes);
+    let launched = nodes.filter(|node| node.status == "running");
+    let launched: HashSet<String> = launched.filter_map(|node| node.child.clone()).collect();
+    for doc in documents {
+        doc.with_parent = paused(&&*doc) && launched.contains(&doc.id);
     }
 }
 
@@ -235,6 +255,7 @@ impl Store {
             Ok(read)
         };
         let mut documents = documents.iter().map(read).collect::<Result<Vec<_>>>()?;
+        pause_with_parent(&mut documents);
         hold_limited(&mut documents);
         let known: HashMap<_, _> = documents
             .iter()
@@ -449,8 +470,14 @@ fn save_calendar(db: &Connection, doc: &Document, now: i64) -> Result<()> {
             continue;
         }
         let mut rule = Rule::deserialize(schedule)?;
+        let deferred = doc.deferred_ticks.iter().any(|t| t.schedule == rule.id);
+        if deferred {
+            // They held when its time came.
+            rule.conditions.clear();
+        }
         let due = match &rule.trigger {
             _ if !rule.enabled => Ok(None),
+            When::At { .. } if deferred => Ok(tick.due.or(tick.last_tick_at)),
             When::At { .. } if tick.last_tick_at.is_some() => Ok(None),
             // Missed, it still happens, late.
             When::At { .. } => match tick.due {

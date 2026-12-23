@@ -40,6 +40,33 @@ fn one_bad_document_does_not_hold_the_others() {
     assert_eq!((kept.project.as_str(), kept.updated), ("p", 30));
 }
 
+/// The plugin pauses a Mission with its parts: they must also resume together.
+#[test]
+fn parts_paused_with_their_mission_resume_with_it() {
+    let run = |id: &str, status: &str| json!([{ "id": id, "trigger": "manual", "status": status, "startedAt": 20 }]);
+    let node = |child: &str| {
+        json!({ "key": child, "title": "P", "brief": "B", "status": "running", "blockedBy": [],
+            "childMissionID": child, "createdAt": 10, "updatedAt": 25 })
+    };
+    let documents = [
+        doc(
+            "msn_top",
+            "paused",
+            json!({ "runs": run("run_1", "running"), "nodes": [node("msn_part")] }),
+        ),
+        doc(
+            "msn_part",
+            "paused",
+            json!({ "runs": run("run_2", "running"), "parentID": "msn_top" }),
+        ),
+    ];
+    let mut store = Store::in_memory().unwrap();
+    store
+        .take_over(&documents, &Default::default(), 100)
+        .unwrap();
+    assert_eq!(store.held("run_1").unwrap(), [("run_2".to_owned(), None)]);
+}
+
 /// Without its limit, a Mission set for ten launches would run forever.
 #[test]
 fn a_mission_with_a_limit_waits_for_the_user() {
@@ -242,6 +269,12 @@ fn the_missions_of_the_plugin_are_taken_over() {
     let mut store = Store::in_memory().unwrap();
     store.take_over(&[once.clone()], &live, 100).unwrap();
     assert!(store.due(100).unwrap().is_empty());
+    // One that waited for the Mission to be free was already marked, and has not happened.
+    let mut waits = once.clone();
+    waits["deferredTicks"] = json!([{ "scheduleID": "sch_1", "runID": "run_x" }]);
+    let mut store = Store::in_memory().unwrap();
+    store.take_over(&[waits], &live, 100).unwrap();
+    assert_eq!(store.due(100).unwrap()[0].1.due, Some(20));
     once["schedules"][0]
         .as_object_mut()
         .unwrap()
