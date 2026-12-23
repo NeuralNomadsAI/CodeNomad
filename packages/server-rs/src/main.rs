@@ -272,7 +272,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .merge(opencode::routes())
         .merge(opencode_proxy::routes())
         .merge(opencode::install::routes())
-        .merge(host::upgrade::routes(shutdown.clone()));
+        .merge(host::upgrade::routes(shutdown.clone()))
+        .merge(service::shutdown_routes(shutdown.clone()));
 
     service::stop_on_terminate(shutdown.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).
@@ -324,7 +325,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
         .merge(auth::local_routes())
-        .merge(service::shutdown_routes(shutdown.clone(), launch.allow_local_shutdown))
         .merge(telegram::routes())
         .merge(discord::routes())
         .merge(slack::routes())

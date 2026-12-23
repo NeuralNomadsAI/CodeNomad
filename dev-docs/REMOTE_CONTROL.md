@@ -127,13 +127,10 @@ A replacement forward normally attests the same remote installation through an i
 
 Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
 and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
-The [local relay](../packages/server-rs/src/previews/backend/relay_admin.rs)
-admits `GET /api/opencode/logs` for a local caller. The destination's
-[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) requires an
-authenticated server request from a device paired as a CodeNomad server.
-In the [browser fixture](../packages/server-rs/src/auth/remote_admin.rs),
-a paired browser receives 404 even with the server request header.
-The relay also refuses to forward that request for a remote caller.
+A paired browser opens the same window for its own server. `GET /api/opencode/logs`
+is in the [remote catalog](../packages/server-rs/src/auth_types/catalog.rs), so the
+[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits paired browsers
+and paired servers, and the relay forwards it for local and remote callers.
 
 ### Remote UI operation lifetime
 

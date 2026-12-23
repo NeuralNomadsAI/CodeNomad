@@ -334,20 +334,7 @@ fn log_destination_and_level_follow_flag_env_and_default_precedence() {
 }
 
 #[test]
-fn allow_local_shutdown_defaults_off_and_accepts_flag() {
-    let parse_flag = |args: &[&str]| {
-        let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        let Command::Serve(launch) = parse_with_env(&owned, false, None, None, None).unwrap() else {
-            panic!("expected serve launch");
-        };
-        launch.allow_local_shutdown
-    };
-    assert!(!parse_flag(&["serve", "--config", "cfg"]));
-    assert!(parse_flag(&["serve", "--config", "cfg", "--allow-local-shutdown"]));
-}
-
-#[test]
-fn desktop_daemon_enables_host_from_config_shutdown_and_eager_opencode_without_native_parent() {
+fn desktop_daemon_enables_host_from_config_and_eager_opencode_without_native_parent() {
     let root = crate::shared::test_dir("desktop-daemon-cli");
     let config = root.join("config.yaml");
     std::fs::write(&config, "server:\n  listeningMode: all\n  httpsPort: 10443\n").unwrap();
@@ -371,7 +358,6 @@ fn desktop_daemon_enables_host_from_config_shutdown_and_eager_opencode_without_n
     );
     let launch = prepared(cmd);
     assert!(launch.desktop_daemon);
-    assert!(launch.allow_local_shutdown);
     assert!(launch.start_opencode_on_boot);
     assert!(launch.auth.managed_local);
     let https = launch.https.unwrap().bind;

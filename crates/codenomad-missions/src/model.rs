@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,7 +24,10 @@ pub struct Mission {
     pub objective: String,
     pub notes: String,
     pub playbook: String,
-    /// The coordinator conversation.
+    pub profiles: Profiles,
+    /// Where a new coordinator conversation starts. The conversation can move later.
+    pub directory: String,
+    /// The coordinator conversation. The first launch creates it when the Mission has none.
     pub session: Option<String>,
     pub status: Status,
     /// Current plan revision; 0 before the first step.
@@ -40,7 +44,36 @@ pub struct NewMission {
     pub objective: String,
     pub notes: String,
     pub playbook: String,
+    pub profiles: Profiles,
+    pub directory: String,
     pub session: Option<String>,
+}
+
+/// The agent and model of the coordinator and of each role. What is absent keeps OpenCode's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profiles {
+    #[serde(default)]
+    pub coordinator: Execution,
+    #[serde(default)]
+    pub roles: BTreeMap<String, Execution>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Execution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+/// In OpenCode's own shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    #[serde(rename = "providerID")]
+    pub provider: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,12 +149,14 @@ pub enum PauseReason {
     Gone,
 }
 
-/// A running Mission and the conversation that drives it.
+/// A running Mission and the conversation that drives it, once it has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub mission: String,
     pub pass: String,
-    pub session: String,
+    pub session: Option<String>,
+    /// The coordinator received the opening of this pass.
+    pub opened: bool,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
 }

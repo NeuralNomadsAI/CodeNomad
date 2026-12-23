@@ -230,10 +230,9 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
             assert_eq!(server_req(method.clone(), path.into(), None, true).await.unwrap().status(), Status::NOT_FOUND);
         }
-        for (method, path) in [(Method::GET, "/api/opencode/logs"), (Method::GET, "/api/remote-control/devices")] {
-            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
-            assert_eq!(server_req(method.clone(), path.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
-        }
+        let devices = "/api/remote-control/devices";
+        assert_eq!(browser_req(Method::GET, devices.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+        assert_eq!(server_req(Method::GET, devices.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
         let aliases = "/api/remote-servers/ssh-hosts";
         assert_eq!(
             browser_req(Method::GET, aliases.into(), None).await.unwrap().status(),

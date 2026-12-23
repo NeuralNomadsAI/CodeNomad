@@ -188,6 +188,14 @@ pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::E
                         |h: &mut Harness| &mut h.logging,
                     ));
             } else if h.status.remote_ready() {
+                let logs_action = logs_action_view(
+                    &h.status,
+                    &prefs,
+                    &h.shared,
+                    Some(h.wake.clone()),
+                    &mut layers,
+                    |h: &mut Harness| &mut h.status,
+                );
                 body = body
                     .child(view(
                         &h.status,
@@ -208,7 +216,8 @@ pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::E
                         &h.shared,
                         Some(h.wake.clone()),
                         |h: &mut Harness| &mut h.status,
-                    ));
+                    ))
+                    .child(rune_theme_codenomad::settings::card(logs_action));
             } else {
                 body = body.child(remote_status_view(&h.status, &prefs, |h: &mut Harness| {
                     &mut h.status

@@ -61,7 +61,8 @@ stops the server. OpenCode runs as a separate service and survives both.
    can read the token. If the server refuses it, the window attaches without a
    session and asks for the password. Version changes, updates and **Quit
    Completely** use the same token to stop the server through
-   `POST /api/host/shutdown`.
+   `POST /api/host/shutdown`. Any signed-in client can call that route, paired
+   devices and servers included.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If

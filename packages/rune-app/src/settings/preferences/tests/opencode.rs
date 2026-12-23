@@ -140,7 +140,7 @@ fn audit_prefs_transport_loss_invalidates_a_checked_install_offer() {
 
 #[cfg(not(mobile))]
 #[test]
-fn audit_prefs_paired_desktop_hides_host_only_log_viewer() {
+fn audit_prefs_paired_desktop_offers_the_log_viewer() {
     use crate::settings::view::{self, Window};
     use std::{
         cell::{Cell, RefCell},
@@ -164,7 +164,7 @@ fn audit_prefs_paired_desktop_hides_host_only_log_viewer() {
     rt.pointer_up(x, y);
     rt.frame(0.02);
     assert!(rt.find("opencode-check").is_some());
-    assert!(rt.find("opencode-logs-open").is_none());
+    assert!(rt.find("opencode-logs-open").is_some());
 }
 
 #[test]
