@@ -377,6 +377,74 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
 }
 
 #[test]
+fn turning_restore_on_after_an_unfinished_clear_saves_the_unchanged_content() {
+    let profile = TempProfile::new();
+    let main = profile.open_window(Start::Ordinary);
+    let other = profile.open_window(Start::New);
+    let owner = block_on(TempProfile::open_store(&main));
+    let mut s = chat_window(&other);
+    let (wake, done) = completion_signal();
+    s.wake = wake;
+    let mut tx = Tx::default();
+    s.documents.insert_test_file_draft("a.rs", "open file");
+    s.draft = TextEdit::new("unchanged");
+    crate::workspace::capture(&mut s);
+
+    assert!(block_on(owner.set_restore_enabled(false)).unwrap());
+    let undeletable = other.storage.join("workspace-file-drafts.json");
+    fs::create_dir(&undeletable).unwrap();
+    crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+    settle_policy(&mut s, &done, &mut tx);
+    assert!(!s.workspace.as_ref().unwrap().restore_enabled());
+
+    fs::remove_dir(&undeletable).unwrap();
+    drop((owner, main));
+    turn_restore_on(&mut s);
+    settle_reload(&mut s, &done, &mut tx);
+    crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+    settle_policy(&mut s, &done, &mut tx);
+    assert!(s.workspace.as_ref().unwrap().restore_enabled());
+    crate::lifecycle::close_previews(&mut s);
+    crate::workspace::finish(&mut s, &mut tx);
+    drop((s, other));
+
+    let main = profile.open_window(Start::Ordinary);
+    let args = [main.child_arg(&main.children[0])];
+    let other = profile.open_window(Start::from_args(&args).unwrap());
+    assert_reopened_draft(&other, "unchanged");
+    let store = block_on(TempProfile::open_store(&other));
+    let files = block_on(store.load_file_drafts()).unwrap().unwrap();
+    assert!(String::from_utf8(files).unwrap().contains("open file"));
+}
+
+/// Uses the Settings switch from the only window left, which then owns the preference.
+fn turn_restore_on(s: &mut crate::State) {
+    let ui = s.workspace.as_mut().unwrap();
+    let store = ui.persistence_store().unwrap();
+    store.refresh_profile_control();
+    ui.begin_startup_mutation(0, &s.documents, &mut s.saved_outlines, None);
+    assert!(block_on(store.set_restore_enabled(true)).unwrap());
+    ui.apply_restore_enabled(
+        true,
+        &s.documents,
+        &mut s.saved_outlines,
+        s.wake.clone(),
+        None,
+    );
+}
+
+/// The switch shows as on before the reload that unblocks file drafts has finished.
+fn settle_reload(s: &mut crate::State, done: &mpsc::Receiver<()>, tx: &mut Tx) {
+    crate::workspace::poll(s, 1.0, tx);
+    while !s.workspace.as_ref().unwrap().restore_enabled()
+        || s.documents.file_draft_updates_blocked()
+    {
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        crate::workspace::poll(s, 1.0, tx);
+    }
+}
+
+#[test]
 fn a_failed_reactivation_saves_the_unchanged_draft_once_it_applies() {
     enum Recovery {
         Retry,
@@ -428,29 +496,11 @@ fn a_failed_reactivation_saves_the_unchanged_draft_once_it_applies() {
             Recovery::SettingsSwitch => {
                 // The remaining window takes over the preference.
                 lead = None;
-                let ui = s.workspace.as_mut().unwrap();
-                let store = ui.persistence_store().unwrap();
-                store.refresh_profile_control();
-                ui.begin_startup_mutation(0, &s.documents, &mut s.saved_outlines, None);
-                assert!(block_on(store.set_restore_enabled(true)).unwrap());
+                turn_restore_on(&mut s);
                 assert_eq!(fs::read(&marker).unwrap(), enabled);
-                ui.apply_restore_enabled(
-                    true,
-                    &s.documents,
-                    &mut s.saved_outlines,
-                    s.wake.clone(),
-                    None,
-                );
             }
         }
-        crate::workspace::poll(&mut s, 1.0, &mut tx);
-        // The switch shows as on before the reload that unblocks file drafts has finished.
-        while !s.workspace.as_ref().unwrap().restore_enabled()
-            || s.documents.file_draft_updates_blocked()
-        {
-            done.recv_timeout(Duration::from_secs(5)).unwrap();
-            crate::workspace::poll(&mut s, 1.0, &mut tx);
-        }
+        settle_reload(&mut s, &done, &mut tx);
         crate::lifecycle::close_previews(&mut s);
         crate::workspace::finish(&mut s, &mut tx);
         drop((s, other, lead));
