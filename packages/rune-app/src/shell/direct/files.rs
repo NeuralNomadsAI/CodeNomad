@@ -88,16 +88,23 @@ impl Files {
             .retain(|part| !sent.iter().any(|sent| same_bytes(part, sent)));
     }
 
-    /// Forgets the sent files of `thread` whose reply is delivered.
-    pub(super) fn forget_delivered(&mut self, thread: &str, delivered: impl Fn(&str) -> bool) {
+    /// Keeps the sent files of `thread` that something can still retry.
+    pub(super) fn retain_sent(&mut self, thread: &str, retryable: impl Fn(&str) -> bool) {
         self.sent
-            .retain(|id, (owner, _)| owner != thread || !delivered(id));
+            .retain(|id, (owner, _)| owner != thread || retryable(id));
+    }
+
+    pub(super) fn forget_sent(&mut self, client_message_id: &str) {
+        self.sent.remove(client_message_id);
     }
 
     pub(super) fn retain_threads(&mut self, keep: impl Fn(&str) -> bool) {
         self.fields.retain(|thread, _| keep(thread));
         self.sent.retain(|_, (thread, _)| keep(thread));
         self.reading.retain(|(thread, _)| keep(thread));
+        self.notice.take_if(|(thread, _)| !keep(thread));
+        #[cfg(target_arch = "wasm32")]
+        self.choice.take_if(|(thread, _)| !keep(thread));
     }
 
     fn remove(&mut self, thread: &str, index: usize, expected: &Attachment) {

@@ -129,7 +129,7 @@ pub struct ReplyFile {
     pub uri: String,
 }
 
-/// What a message keeps of an attached file. `sha256` digests its bytes, as the session-attachment route does.
+/// What a message keeps of an attached file. `sha256` digests the bytes as sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageFile {
     pub name: String,

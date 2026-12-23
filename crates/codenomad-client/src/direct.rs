@@ -101,8 +101,8 @@ pub struct FormCard {
     pub answer: Option<serde_json::Value>,
 }
 
-/// What a message keeps of an attached file. To show it, read the session attachment
-/// [`crate::content::Reference`] made of `delivery.opencode_message_id`, its index and `sha256`.
+/// What a message keeps of an attached file. `size` and `sha256` describe the bytes as sent;
+/// OpenCode may re-encode an image, whose session attachment then has another digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageFile {
     pub name: String,

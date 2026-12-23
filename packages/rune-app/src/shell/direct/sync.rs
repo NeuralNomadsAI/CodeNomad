@@ -196,6 +196,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .direct
                         .pending_choice_client_id
                         .retain(|_, cid| cid != &flight.client_message_id);
+                    // The server holds another payload under this ID.
+                    s.shell.direct.files.forget_sent(&flight.client_message_id);
                     if active_backend(s).is_some() {
                         if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
                             s.shell.direct.thread_dirty = Some(tid.clone());

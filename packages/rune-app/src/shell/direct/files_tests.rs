@@ -161,6 +161,30 @@ fn a_retry_carries_the_same_files_and_delivery_keeps_those_added_since() {
 }
 
 #[test]
+fn files_nothing_can_retry_are_not_kept() {
+    let mut rt = two_threads();
+    attach(&mut rt, A, "a.txt", |_| {});
+    let sent = |rt: &Runtime<State>, index: usize| {
+        let id = &request(rt, index).1.client_message_id;
+        rt.state.shell.direct.files.sent(id).len()
+    };
+
+    // Never recorded, then something else is sent.
+    submit(&mut rt);
+    answer(&mut rt, Err(Error::Unavailable));
+    assert_eq!(sent(&rt, 0), 1);
+    rt.update(|s, _| s.shell.direct.active_draft_mut().insert("other"));
+    submit(&mut rt);
+    answer(&mut rt, Err(Error::Unavailable));
+    assert_eq!((sent(&rt, 0), sent(&rt, 1)), (0, 1));
+
+    submit(&mut rt);
+    answer(&mut rt, Err(Error::Conflict));
+    assert_eq!(sent(&rt, 2), 0);
+    assert_eq!(names(&rt, A), ["a.txt"]);
+}
+
+#[test]
 fn a_failed_message_is_retried_with_its_files_or_not_at_all() {
     let mut rt = two_threads();
     attach(&mut rt, A, "a.txt", |s| {

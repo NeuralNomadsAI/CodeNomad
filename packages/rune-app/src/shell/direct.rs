@@ -418,15 +418,6 @@ impl Host {
         let Some(thread) = self.details.get(thread_id) else {
             return;
         };
-        let delivered_as = |cid: &str| {
-            thread.messages.iter().any(|m| {
-                m.sender == Sender::User
-                    && m.client_message_id.as_deref() == Some(cid)
-                    && m.delivery
-                        .as_ref()
-                        .is_none_or(|d| d.status == DeliveryStatus::Delivered)
-            })
-        };
         if let Some(pending) = self.pending_retry_client_id.get(thread_id)
             && let Some(recorded) = thread.messages.iter().find(|m| {
                 m.sender == Sender::User
@@ -452,9 +443,32 @@ impl Host {
                 }
             }
         }
-        self.pending_choice_client_id
-            .retain(|(tid, _, _), cid| tid != thread_id || !delivered_as(cid));
-        self.files.forget_delivered(thread_id, delivered_as);
+        self.pending_choice_client_id.retain(|(tid, _, _), cid| {
+            if tid != thread_id {
+                return true;
+            }
+            !thread.messages.iter().any(|m| {
+                m.sender == Sender::User
+                    && m.client_message_id.as_deref() == Some(cid.as_str())
+                    && m.delivery
+                        .as_ref()
+                        .is_none_or(|d| d.status == DeliveryStatus::Delivered)
+            })
+        });
+        // A sent reply's files serve the field's retry, or its undelivered message's.
+        let pending = self
+            .pending_retry_client_id
+            .get(thread_id)
+            .map(|pending| pending.client_message_id.as_str());
+        self.files.retain_sent(thread_id, |id| {
+            pending == Some(id)
+                || thread.messages.iter().any(|m| {
+                    m.client_message_id.as_deref() == Some(id)
+                        && m.delivery
+                            .as_ref()
+                            .is_some_and(|d| d.status != DeliveryStatus::Delivered)
+                })
+        });
     }
 
     fn prune_to_live_threads(&mut self) {

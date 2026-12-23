@@ -138,10 +138,12 @@ memory for one request, and a **retry sends them again**: an app that no longer
 holds them cannot retry, and a retry with other or no files returns
 `409 Conflict`. The reply stays `failed` until the same files come back.
 
-To show a file, read the [session attachment](../packages/server-rs/src/sessions/history/attachment.rs)
-of message `delivery.opencodeMessageId` at the file's index and `sha256`
-(`Backend::attachment_bytes`, up to 8 MiB, with the project open). Name and type
-stand in when it cannot be read.
+`sha256` and `size` describe the bytes as sent. OpenCode stores other files
+unchanged and may re-encode an image (by default above 2000 px or 5 MiB of
+base64, and for an opaque PNG above 384 KiB of base64 and 256×256 when JPEG is
+smaller). The [session attachment](../packages/server-rs/src/sessions/history/attachment.rs)
+of message `delivery.opencodeMessageId` at the file's index is addressed by the
+digest of the stored bytes.
 
 A reply made of files alone reads as its file names in Telegram, Discord, Slack,
 the voice call, the app's card and its inbox preview.
