@@ -1,22 +1,23 @@
 //! Directory and session ownership admission before upstream relay dispatch.
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+mod location;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::{Json, http::StatusCode as Status};
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::Instant;
 
 use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
-    SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
+    Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
     session_record_list_at, upstream_error,
 };
 use crate::worktrees::VerifiedPlacement;
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
-use crate::{Error, Shared, error, not_found};
+use crate::{Error, Shared, Workspace, error, not_found};
 
 pub(super) struct AdmittedSession {
     pub actual: Option<Value>,
@@ -35,6 +36,20 @@ pub(super) struct AdmittedSession {
 pub(super) fn input_proof_error(send_input: bool, err: Error) -> Error {
     if send_input && err.0.is_server_error() { pre_dispatch_unavailable() } else { err }
 }
+
+/// What the admission steps read from the request.
+#[derive(Clone, Copy)]
+struct Admission<'a> {
+    app: &'a Shared,
+    workspace: &'a Workspace,
+    endpoint: &'a Arc<Endpoint>,
+    principal: &'a crate::auth_types::Principal,
+    list_deadline: Instant,
+    message_list: bool,
+}
+
+/// The permit `message.list` holds through its whole admission.
+type ListSlot = Option<Arc<OwnedSemaphorePermit>>;
 
 pub(super) async fn admit_location_and_session(
     app: &Shared,
@@ -80,34 +95,14 @@ pub(super) async fn admit_location_and_session(
         && matches!(head.method, axum::http::Method::PATCH | axum::http::Method::DELETE)
         && route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'));
 
+    let cx = Admission { app, workspace, endpoint, principal, list_deadline, message_list };
+    let list_admission_slot = Box::pin(location::list_slot(cx)).await?;
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
     let mut requested_checkout = None;
     let mut requested_identity: Option<(PathBuf, PathBuf, String)> = None;
     let mut verified_media_dirs: Vec<(String, PathBuf, Option<DirectoryAuthority>)> = Vec::new();
     let mut extra_mutation_dirs: Vec<(String, PathBuf, String, DirectoryProof)> = Vec::new();
-    // Hold the admission slot across the entire `message.list` admission phase (query/header
-    // checks, `session.get`, session location identity, and `media_directory`/placement inventory),
-    // moving the owned permit into `spawn_blocking` probes so cancellation never frees a slot
-    // while a detached filesystem worker is still executing.
-    static LIST_ADMISSION_SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    let list_admission_slots = || Arc::clone(LIST_ADMISSION_SLOTS.get_or_init(|| Arc::new(Semaphore::new(4))));
-    let list_admission_slot = if message_list {
-        Some(Arc::new(match list_admission_slots().try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-                permit = tokio::time::timeout_at(list_deadline, list_admission_slots().acquire_owned()) => {
-                    permit.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
-                }
-            },
-        }))
-    } else {
-        None
-    };
     let admission_work = Box::pin(async {
         for req_dir in requested_dirs.iter() {
             if message_list {
@@ -252,7 +247,7 @@ pub(super) async fn admit_location_and_session(
         } else {
             (None, None)
         };
-        Ok((actual, pending_env))
+        Ok::<_, Error>((actual, pending_env))
     });
     let (actual, pending_env) = if message_list {
         tokio::select! {
