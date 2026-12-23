@@ -145,19 +145,20 @@ pub fn running_under(root: &Path) -> Vec<u32> {
 }
 
 /// Asks every copy running from `root` to close, as its close button would (so it saves its
-/// windows), and ends those still running after `grace`. True once none runs.
+/// windows), requests graceful shutdown for any matching desktop daemon via its verified loopback
+/// `runtime.json`, and ends those still running after `grace`. True once none runs.
 pub fn close_running(root: &Path, grace: Duration) -> bool {
-    close_matching(|| under(root), grace)
+    close_matching(|| under(root), grace, true)
 }
 
 /// Asks every process running the exact executable `exe` to close, leaving sibling processes in
 /// the same folder (such as `opencode-bun`) untouched.
 pub fn close_executable(exe: &Path, grace: Duration) -> bool {
     let target = crate::root::real_plain(exe).to_lowercase();
-    close_matching(|| matching(|program| program == target), grace)
+    close_matching(|| matching(|program| program == target), grace, false)
 }
 
-fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
+fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_daemon: bool) -> bool {
     let running = find();
     if running.is_empty() {
         return true;
@@ -167,11 +168,27 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
         // SAFETY: posts a message to a window; a window that went meanwhile just fails the call.
         _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
+    if graceful_daemon {
+        crate::daemon::request_graceful_shutdown(&pids);
+    }
     let deadline = Instant::now() + grace;
+    let mut stopped_launcher = false;
     for process in &running {
         if !process.exited(deadline.saturating_duration_since(Instant::now()))
             && let Some(control) = process.control
         {
+            if graceful_daemon
+                && !stopped_launcher
+                && image(process.query).is_some_and(|program| {
+                    Path::new(&program)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.eq_ignore_ascii_case(crate::daemon::SERVER_EXE))
+                })
+            {
+                crate::daemon::stop_server_login_launcher();
+                stopped_launcher = true;
+            }
             // SAFETY: ends the process held open since its program was checked.
             _ = unsafe { TerminateProcess(control, 1) };
             process.exited(Duration::from_secs(2));

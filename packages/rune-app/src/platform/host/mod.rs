@@ -6,6 +6,8 @@ mod lease;
 mod lifecycle;
 mod persistent;
 mod protocol;
+#[cfg(not(mobile))]
+pub(crate) mod runtime;
 mod service_start;
 use codenomad_client::backend::Backend;
 use codenomad_host_process::OwnedProcess;

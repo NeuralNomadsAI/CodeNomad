@@ -1,0 +1,399 @@
+//! Verified `<data>/runtime.json` reader, `serverVersion` mismatch detection, and graceful
+//! loopback shutdown helper for an autonomous desktop `codenomad-rs` daemon.
+//!
+//! Never touches OpenCode or any non-loopback address.
+
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    path::Path,
+    time::{Duration, Instant},
+};
+
+pub(crate) const RUNTIME_FILE: &str = "runtime.json";
+pub(crate) const LOCK_FILE: &str = "server.lock";
+const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
+const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct RuntimeRecord {
+    pub(crate) version: u32,
+    pub(crate) pid: u32,
+    pub(crate) start_id: String,
+    pub(crate) url: String,
+    pub(crate) port: u16,
+    pub(crate) server_id: Option<String>,
+    pub(crate) server_version: String,
+    pub(crate) cookie_name: String,
+    pub(crate) attach_token: Option<String>,
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn parse_canonical_loopback_port(url: &str) -> Option<u16> {
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse::<u16>().ok().filter(|&port| port != 0)
+}
+
+/// Reads and validates `<data_dir>/runtime.json`, rejecting symlinks, reparse points, oversized
+/// files, unknown schema versions, and non-canonical loopback URLs.
+pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
+    let path = data_dir.join(RUNTIME_FILE);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || is_link(&meta) || meta.len() > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(&path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.is_file() || is_link(&opened_meta) || opened_meta.len() > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RUNTIME_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let version = u32::try_from(value.get("version")?.as_u64()?).ok()?;
+    if version != 1 {
+        return None;
+    }
+    let pid = u32::try_from(value.get("pid")?.as_u64()?)
+        .ok()
+        .filter(|&p| p != 0)?;
+    let start_id = value
+        .get("startId")?
+        .as_str()
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let url = value.get("url")?.as_str()?.to_owned();
+    let port = parse_canonical_loopback_port(&url)?;
+    let server_id = match value.get("serverId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
+    };
+    let server_version = value
+        .get("serverVersion")?
+        .as_str()
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let cookie_name = value
+        .get("cookieName")?
+        .as_str()
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let attach_token = match value.get("attachToken") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
+    };
+    Some(RuntimeRecord {
+        version,
+        pid,
+        start_id,
+        url,
+        port,
+        server_id,
+        server_version,
+        cookie_name,
+        attach_token,
+    })
+}
+
+/// Returns `true` when the running server's reported version matches the desktop application's
+/// expected version (ignoring optional leading `v` and surrounding whitespace).
+#[allow(dead_code)]
+pub(crate) fn versions_match(record: &RuntimeRecord, expected_version: &str) -> bool {
+    let normalize = |raw: &str| raw.trim().trim_start_matches('v');
+    let left = normalize(&record.server_version);
+    let right = normalize(expected_version);
+    !left.is_empty() && left == right
+}
+
+/// Non-blockingly probes whether `<data_dir>/server.lock` is currently held by a running server.
+pub(crate) fn is_server_lock_held(data_dir: &Path) -> bool {
+    let lock_path = data_dir.join(LOCK_FILE);
+    let Ok(meta) = fs::symlink_metadata(&lock_path) else {
+        return false;
+    };
+    if !meta.is_file() || is_link(&meta) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&lock_path)
+        {
+            Ok(_) => false,
+            Err(err) if matches!(err.raw_os_error(), Some(32 | 33)) => true,
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+            return false;
+        };
+        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+    }
+}
+
+/// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
+/// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
+/// release. Returns `true` when no daemon remains active for `data_dir`.
+pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
+    let Some(record) = read_verified(data_dir) else {
+        return !is_server_lock_held(data_dir);
+    };
+    let Some(token) = record.attach_token.as_deref() else {
+        return false;
+    };
+    if !shutdown_loopback_server(record.port, token) {
+        return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
+    }
+    wait_for_daemon_exit(data_dir, grace)
+}
+
+fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
+    let runtime_path = data_dir.join(RUNTIME_FILE);
+    let deadline = Instant::now() + grace;
+    loop {
+        if !runtime_path.exists() && !is_server_lock_held(data_dir) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn shutdown_loopback_server(port: u16, attach_token: &str) -> bool {
+    if attach_token.is_empty()
+        || attach_token
+            .bytes()
+            .any(|b| b <= 0x20 || b == b'"' || b == b'\\')
+    {
+        return false;
+    }
+    let body = format!("{{\"token\":\"{attach_token}\"}}");
+    let auth_req = format!(
+        "POST /api/auth/token HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Origin: http://127.0.0.1:{port}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n\
+         {body}",
+        body.len()
+    );
+    let Some(auth_res) = loopback_http_exchange(port, auth_req.as_bytes()) else {
+        return false;
+    };
+    if !http_status_ok(&auth_res) {
+        return false;
+    }
+    let Some(cookie) = extract_set_cookie(&auth_res) else {
+        return false;
+    };
+    let shutdown_req = format!(
+        "POST /api/host/shutdown HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Origin: http://127.0.0.1:{port}\r\n\
+         Cookie: {cookie}\r\n\
+         Content-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    );
+    loopback_http_exchange(port, shutdown_req.as_bytes()).is_some_and(|res| http_status_ok(&res))
+}
+
+fn loopback_http_exchange(port: u16, request: &[u8]) -> Option<String> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT).ok()?;
+    stream.set_read_timeout(Some(HTTP_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(HTTP_TIMEOUT)).ok()?;
+    stream.write_all(request).ok()?;
+    let mut buf = Vec::new();
+    let _ = stream
+        .take(MAX_HTTP_RESPONSE_BYTES as u64)
+        .read_to_end(&mut buf);
+    String::from_utf8(buf).ok()
+}
+
+fn http_status_ok(response: &str) -> bool {
+    response
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .is_some_and(|code| code == "200")
+}
+
+fn extract_set_cookie(response: &str) -> Option<String> {
+    let headers = response.split("\r\n\r\n").next()?;
+    for line in headers.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("set-cookie") {
+            let pair = value.trim().split(';').next()?.trim();
+            if pair.contains('=') && !pair.chars().any(char::is_control) {
+                return Some(pair.to_owned());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "codenomad-runtime-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_verified_accepts_canonical_loopback_and_rejects_bad_records() {
+        let dir = temp_dir("verify");
+        let valid = serde_json::json!({
+            "version": 1,
+            "pid": 1234,
+            "startId": "start-1",
+            "url": "http://127.0.0.1:9899",
+            "serverId": "srv-1",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "secret-tok"
+        });
+        fs::write(dir.join(RUNTIME_FILE), serde_json::to_vec(&valid).unwrap()).unwrap();
+        let rec = read_verified(&dir).unwrap();
+        assert_eq!(rec.pid, 1234);
+        assert_eq!(rec.port, 9899);
+        assert_eq!(rec.server_id.as_deref(), Some("srv-1"));
+        assert!(versions_match(&rec, "2.0.8"));
+        assert!(versions_match(&rec, "v2.0.8"));
+        assert!(!versions_match(&rec, "2.0.9"));
+
+        let null_server_id = serde_json::json!({
+            "version": 1,
+            "pid": 1234,
+            "startId": "start-1",
+            "url": "http://127.0.0.1:9899",
+            "serverId": null,
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": null
+        });
+        fs::write(
+            dir.join(RUNTIME_FILE),
+            serde_json::to_vec(&null_server_id).unwrap(),
+        )
+        .unwrap();
+        let rec_null = read_verified(&dir).unwrap();
+        assert_eq!(rec_null.server_id, None);
+        assert_eq!(rec_null.attach_token, None);
+
+        for bad in [
+            serde_json::json!({"version": 2, "pid": 1, "startId": "s", "url": "http://127.0.0.1:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:0", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:09899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://localhost:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:9899/path", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 0, "startId": "s", "url": "http://127.0.0.1:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+        ] {
+            fs::write(dir.join(RUNTIME_FILE), serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(read_verified(&dir).is_none());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn graceful_shutdown_exchanges_token_calls_shutdown_and_waits_for_exit() {
+        let dir = temp_dir("shutdown");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-2",
+            "url": format!("http://127.0.0.1:{port}"),
+            "serverId": "srv-2",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "tok-graceful"
+        });
+        let runtime_path = dir.join(RUNTIME_FILE);
+        fs::write(&runtime_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let server_runtime = runtime_path.clone();
+        let server = std::thread::spawn(move || {
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut req1 = [0u8; 1024];
+            let n1 = s1.read(&mut req1).unwrap();
+            let text1 = String::from_utf8_lossy(&req1[..n1]);
+            assert!(text1.starts_with("POST /api/auth/token HTTP/1.1"));
+            assert!(text1.contains(r#"{"token":"tok-graceful"}"#));
+            s1.write_all(
+                b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=abc; HttpOnly\r\nContent-Length: 2\r\n\r\n{}",
+            )
+            .unwrap();
+            drop(s1);
+
+            let (mut s2, _) = listener.accept().unwrap();
+            let mut req2 = [0u8; 1024];
+            let n2 = s2.read(&mut req2).unwrap();
+            let text2 = String::from_utf8_lossy(&req2[..n2]);
+            assert!(text2.starts_with("POST /api/host/shutdown HTTP/1.1"));
+            assert!(text2.contains("Cookie: codenomad_session=abc"));
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            let _ = fs::remove_file(&server_runtime);
+        });
+
+        assert!(request_graceful_shutdown(&dir, Duration::from_secs(2)));
+        assert!(!runtime_path.exists());
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
