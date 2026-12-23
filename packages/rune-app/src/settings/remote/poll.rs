@@ -1,11 +1,68 @@
 //! State polling and reply reconciliation for Settings -> Remote Access.
-use super::{Action, ErrorText, Mutation, MutationOutcome, Remote, Reply};
+use super::{
+    Action, CONNECTING_POLL_DELAY, ErrorText, Mutation, MutationOutcome, Remote, Reply,
+    recheck_timer,
+};
 use crate::settings::{Preferences, opencode::remote::ServersSupport};
 use codenomad_client::TryRecvError;
 use rune::Waker;
 
 impl Remote {
     pub(in crate::settings) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: ServersSupport,
+        wake: &Waker,
+    ) -> bool {
+        self.poll_control(prefs, servers_support, wake) | self.poll_bridges(prefs, wake)
+    }
+
+    /// Polls only the Telegram, Discord and Slack cards, for clients without host controls.
+    pub(in crate::settings) fn poll_bridges(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+        let backend_owned = self.active_backend(prefs).cloned();
+        let backend = backend_owned.as_ref();
+        let saved = !self.server.is_local();
+        if saved {
+            // These events come from this window's own server, not the selected one.
+            prefs.take_telegram_dirty();
+            prefs.take_discord_dirty();
+            prefs.take_slack_dirty();
+        }
+        let mut changed = self.telegram.poll(prefs, backend, wake);
+        changed |= self.discord.poll(prefs, backend, wake);
+        changed |= self.slack.poll(prefs, backend, wake);
+
+        // A saved server sends this window no events: recheck until the code is redeemed.
+        let waiting = [
+            self.telegram.awaits_pairing(),
+            self.discord.awaits_pairing(),
+            self.slack.awaits_pairing(),
+        ];
+        let Some(backend) = backend.filter(|_| saved && waiting.contains(&true)) else {
+            self.bridge_recheck = None;
+            return changed;
+        };
+        let Some((_, timer)) = &self.bridge_recheck else {
+            self.bridge_recheck = Some(recheck_timer(CONNECTING_POLL_DELAY, wake));
+            return changed;
+        };
+        if timer.try_recv().is_ok() {
+            self.bridge_recheck = None;
+            if waiting[0] {
+                self.telegram.refresh(prefs, backend, wake);
+            }
+            if waiting[1] {
+                self.discord.refresh(prefs, backend, wake);
+            }
+            if waiting[2] {
+                self.slack.refresh(prefs, backend, wake);
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn poll_control(
         &mut self,
         prefs: &Preferences,
         servers_support: ServersSupport,
@@ -43,9 +100,6 @@ impl Remote {
                 if is_local {
                     self.direct.poll(prefs, Some(backend), wake);
                 }
-                self.telegram.poll(prefs, Some(backend), wake);
-                self.discord.poll(prefs, Some(backend), wake);
-                self.slack.poll(prefs, Some(backend), wake);
             }
             return true;
         }
@@ -77,16 +131,10 @@ impl Remote {
             if is_local {
                 self.direct.on_unverified();
             }
-            self.telegram.on_unverified();
-            self.discord.on_unverified();
-            self.slack.on_unverified();
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             if is_local {
                 self.direct.refresh(prefs, backend, wake);
             }
-            self.telegram.refresh(prefs, backend, wake);
-            self.discord.refresh(prefs, backend, wake);
-            self.slack.refresh(prefs, backend, wake);
             changed = true;
         }
         if self.drain_detached_mutations() {
@@ -103,12 +151,6 @@ impl Remote {
         }
         if is_local {
             changed |= self.direct.poll(prefs, backend, wake);
-        }
-        changed |= self.telegram.poll(prefs, backend, wake);
-        changed |= self.discord.poll(prefs, backend, wake);
-        changed |= self.slack.poll(prefs, backend, wake);
-        if self.awaits_saved_bridge_pairing() {
-            self.sync_status_poll(wake);
         }
         changed |= self.copy.poll();
         let expired = self
@@ -128,11 +170,6 @@ impl Remote {
             if self.flight.is_none()
                 && let Some(backend) = backend
             {
-                if self.awaits_saved_bridge_pairing() {
-                    self.telegram.refresh(prefs, backend, wake);
-                    self.discord.refresh(prefs, backend, wake);
-                    self.slack.refresh(prefs, backend, wake);
-                }
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 changed = true;
             }

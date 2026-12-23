@@ -349,6 +349,7 @@ impl TelegramBridge {
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
                         self.on_unverified();
+                        self.pending_refresh = true;
                     }
                     changed = true;
                 }

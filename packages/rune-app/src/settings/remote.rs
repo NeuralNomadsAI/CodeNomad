@@ -29,6 +29,25 @@ fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
     CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
 }
 
+/// Dropping the sender cancels the wait.
+type Recheck = (Sender<()>, Receiver<()>);
+
+fn recheck_timer(delay: Duration, wake: &Waker) -> Recheck {
+    let (cancel, cancelled) = bounded(1);
+    let (out, ready) = bounded(1);
+    let wake = wake.clone();
+    platform::spawn(async move {
+        if platform::reads::cancellable(&cancelled, platform::sleep(delay))
+            .await
+            .is_some()
+            && out.send(()).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, ready)
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum ErrorText {
     Key(&'static str),
@@ -69,7 +88,8 @@ pub(super) struct Remote {
     start_pairing: Option<remote::StartResponse>,
     detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
     pending_refresh: bool,
-    recheck: Option<(Sender<()>, Receiver<()>)>,
+    recheck: Option<Recheck>,
+    bridge_recheck: Option<Recheck>,
     consecutive_poll_errors: u32,
     error: Option<ErrorText>,
     mutation_error: Option<(MutationOutcome, ErrorText)>,
@@ -375,24 +395,11 @@ impl Remote {
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }
 
-    /// A saved server sends this window no events, so a code redeemed in the messaging app
-    /// is found by rechecking while it is active.
-    fn awaits_saved_bridge_pairing(&self) -> bool {
-        !self.server.is_local()
-            && (self.telegram.awaits_pairing()
-                || self.discord.awaits_pairing()
-                || self.slack.awaits_pairing())
-    }
-
     fn sync_status_poll(&mut self, wake: &Waker) {
         let status = self.snapshot.as_ref().map(|(status, _)| status);
         let connecting = self.starting.is_some() || status.is_some_and(|s| s.state.is_connecting());
         let link_id = self.pairing.as_ref().and_then(|p| p.pairing.id.as_ref());
-        if !connecting
-            && !status.is_some_and(|s| s.enabled)
-            && link_id.is_none()
-            && !self.awaits_saved_bridge_pairing()
-        {
+        if !connecting && !status.is_some_and(|s| s.enabled) && link_id.is_none() {
             self.recheck = None;
             self.consecutive_poll_errors = 0;
             return;
@@ -400,22 +407,10 @@ impl Remote {
         if self.recheck.is_some() || self.flight.is_some() {
             return;
         }
-        let (cancel, cancelled) = bounded(1);
-        let (out, ready) = bounded(1);
-        self.recheck = Some((cancel, ready));
         let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
-        if !connecting && !self.awaits_saved_bridge_pairing() {
+        if !connecting {
             delay = delay.max(Duration::from_secs(15));
         }
-        let wake = wake.clone();
-        platform::spawn(async move {
-            if platform::reads::cancellable(&cancelled, platform::sleep(delay))
-                .await
-                .is_some()
-                && out.send(()).await.is_ok()
-            {
-                wake();
-            }
-        });
+        self.recheck = Some(recheck_timer(delay, wake));
     }
 }

@@ -346,9 +346,11 @@ impl TelegramBridge {
     }
 
     pub(super) fn awaits_pairing(&self) -> bool {
-        self.status
-            .as_ref()
-            .is_some_and(|s| s.active_pairing.is_some())
+        self.status_verified
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.active_pairing.is_some())
     }
 
     #[cfg(test)]

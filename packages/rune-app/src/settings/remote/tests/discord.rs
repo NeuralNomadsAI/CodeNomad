@@ -437,7 +437,7 @@ fn discord_unpair_remove_and_host_only_hidden() {
         })
         .await;
 
-        // Remote host-only 403 hides Discord disclosure completely.
+        // A 403 hides Discord disclosure completely.
         let remote_server = MockServer::start(move |method, path, _body| match (method, path) {
             ("GET", "/api/meta") => (
                 200,

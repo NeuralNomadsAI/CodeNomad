@@ -139,3 +139,74 @@ fn a_saved_server_shows_its_bridges_and_notices_a_redeemed_code() {
         .await;
     });
 }
+
+#[test]
+fn a_paired_browser_manages_bridges_without_host_controls() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId": "tunnel-host", "apiContract": 1, "localRequest": false,
+                    "capabilities": ["remote-control", "device-approval"]
+                }),
+                ("GET", "/api/telegram/status") => telegram_status(false, json!([])),
+                ("POST", "/api/telegram/pairing") => json!({
+                    "code": "CN-SYNTH-00002", "expiresAt": 4102444800000u64,
+                    "status": telegram_status(true, json!([]))
+                }),
+                ("GET", "/api/direct/threads") => json!({"threads": []}),
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        })
+        .await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        backend.attest_server().await.unwrap();
+        let mut rt = crate::settings::web_tests::inline_runtime((1150.0, 2400.0));
+        rt.update(|s, _| {
+            s.settings.web.browser_host_gate = true;
+            let mut prefs = s.settings.shared.borrow_mut();
+            prefs.bind(Some(backend));
+            prefs.main_wake = Some(s.wake.clone());
+            drop(prefs);
+            crate::settings::web::open_section(s, crate::settings::responsive::Section::Remote);
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut clicked = false;
+        while rt
+            .state
+            .settings
+            .web
+            .remote
+            .telegram
+            .pairing_code_for_test()
+            != Some("CN-SYNTH-00002")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "bridge unusable, clicked: {clicked}"
+            );
+            rt.update(|s, _| {
+                let mut prefs = s.settings.shared.borrow_mut();
+                prefs.poll();
+                s.settings.web.poll(&mut prefs, &s.wake, true);
+            });
+            rt.frame(0.02);
+            if !clicked && rt.find("remote-telegram-pair-create").is_some() {
+                rt.frame(1.0);
+                click(&mut rt, "remote-telegram-pair-create");
+                clicked = true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(rt.find("remote-control-start").is_none());
+        assert!(
+            !server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, path, _)| path == "/api/remote-control/status")
+        );
+    });
+}
