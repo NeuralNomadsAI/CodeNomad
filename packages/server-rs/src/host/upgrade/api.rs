@@ -64,6 +64,19 @@ pub(crate) fn restart_supported() -> bool {
     standalone_mode().is_ok()
 }
 
+fn standalone_mode_in(exe_dir: &Path) -> Result<(), &'static str> {
+    if !crate::config::serve() {
+        return Err("not_standalone");
+    }
+    if crate::host::native_parent::available() {
+        return Err("desktop_managed");
+    }
+    if desktop_managed_dir(exe_dir) {
+        return Err("desktop_managed");
+    }
+    Ok(())
+}
+
 fn standalone_mode() -> Result<PathBuf, &'static str> {
     if !crate::config::serve() {
         return Err("not_standalone");
@@ -73,9 +86,7 @@ fn standalone_mode() -> Result<PathBuf, &'static str> {
     }
     let exe = std::env::current_exe().map_err(|_| "exe_unavailable")?;
     let exe_dir = exe.parent().ok_or("exe_unavailable")?;
-    if desktop_managed_dir(exe_dir) {
-        return Err("desktop_managed");
-    }
+    standalone_mode_in(exe_dir)?;
     Ok(exe)
 }
 
@@ -343,5 +354,35 @@ mod tests {
         assert!(restart_requested());
         clear_restart_requested_for_test();
         assert!(!restart_requested());
+    }
+
+    #[test]
+    fn desktop_managed_dir_refuses_codenomad_and_rune_binaries() {
+        let root = crate::shared::test_dir("upgrade-desktop-managed");
+        for sibling in
+            ["CodeNomad.exe", "codenomad.exe", "codenomad-rune.exe", "CodeNomad", "codenomad", "codenomad-rune"]
+        {
+            let dir = root.join(format!("has-{sibling}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(sibling), b"bin").unwrap();
+            assert!(desktop_managed_dir(&dir), "{sibling} must mark desktop-managed");
+            assert_eq!(
+                crate::config::with_serve_for_test(|| standalone_mode_in(&dir)),
+                Err("desktop_managed"),
+                "{sibling} must refuse standalone mode"
+            );
+        }
+        let macos = root.join("CodeNomad.app").join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        assert!(desktop_managed_dir(&macos));
+        assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&macos)), Err("desktop_managed"));
+
+        let standalone = root.join("standalone");
+        std::fs::create_dir_all(standalone.join("codenomad")).unwrap();
+        assert!(!desktop_managed_dir(&standalone), "a sibling directory must not match");
+        if !crate::host::native_parent::available() {
+            assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&standalone)), Ok(()));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

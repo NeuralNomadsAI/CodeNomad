@@ -315,6 +315,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
         .merge(auth::local_routes())
+        .merge(service::shutdown_routes(shutdown.clone(), launch.allow_local_shutdown))
         .merge(telegram::routes())
         .merge(discord::routes())
         .merge(slack::routes())

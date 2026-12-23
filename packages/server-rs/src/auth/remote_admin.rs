@@ -36,6 +36,7 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     const LOCAL_ONLY_PREFIXES: &[&str] = &[
         "/auth/",
         "/api/backends/",
+        "/api/host/",
         "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
@@ -95,9 +96,11 @@ mod tests {
             (Method::DELETE, "/api/remote-control/devices/not-a-uuid"),
             (Method::GET, "/api/servers"),
             (Method::GET, "/api/server/restart"),
+            (Method::POST, "/api/host/shutdown"),
         ] {
             assert!(!is_server_admin_route(&method, path), "{method} {path} must not be server-admin");
         }
+        assert!(is_host_only_path("/api/host/shutdown", &Method::POST));
     }
 
     #[tokio::test]

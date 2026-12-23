@@ -289,11 +289,14 @@ fn is_alpha_label(label: &str) -> bool {
     pre.split(['.', '-']).next().is_some_and(|tok| tok.eq_ignore_ascii_case("alpha"))
 }
 
+const DESKTOP_SIBLINGS: &[&str] =
+    &["CodeNomad.exe", "codenomad.exe", "codenomad-rune.exe", "CodeNomad", "codenomad", "codenomad-rune"];
+
 fn desktop_managed_dir(exe_dir: &Path) -> bool {
     if crate::host::macos_bundle_resources_dir(exe_dir).is_some() {
         return true;
     }
-    exe_dir.join("codenomad-rune").exists() || exe_dir.join("codenomad-rune.exe").exists()
+    DESKTOP_SIBLINGS.iter().any(|name| exe_dir.join(name).is_file())
 }
 
 fn validate_url(raw: &str, allow_loopback_http: bool) -> Result<Url, String> {

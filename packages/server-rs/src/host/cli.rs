@@ -26,7 +26,7 @@ enum Kind {
 }
 use Kind::*;
 
-const OPTIONS: [(&str, Kind, &str); 28] = [
+const OPTIONS: [(&str, Kind, &str); 29] = [
     ("host", Value, "CLI_HOST"),
     ("host-from-config", Flag, ""),
     ("https", Value, "CLI_HTTPS"),
@@ -54,6 +54,7 @@ const OPTIONS: [(&str, Kind, &str); 28] = [
     ("generate-token", Flag, "CODENOMAD_GENERATE_TOKEN"),
     ("remote-control", Flag, "CLI_REMOTE_CONTROL"),
     ("dangerously-skip-auth", Flag, "CODENOMAD_SKIP_AUTH"),
+    ("allow-local-shutdown", Flag, ""),
     ("upgrade", Optional, ""),
 ];
 
@@ -284,6 +285,7 @@ fn parse_with_env(
         ui,
         serve: true,
         remote_control,
+        allow_local_shutdown: flag("allow-local-shutdown")?,
     });
     Ok(if from_config { Command::ServeFromConfig(launch) } else { Command::Serve(launch) })
 }
@@ -356,6 +358,7 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         },
         serve: false,
         remote_control: false,
+        allow_local_shutdown: false,
     })
 }
 
