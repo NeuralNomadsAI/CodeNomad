@@ -23,7 +23,10 @@ fn writable<'a>(s: &'a mut State, scope: &Rc<()>) -> Option<&'a mut EditForm> {
     (!form.saving()).then_some(form)
 }
 
-fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+fn keys(s: &mut State, scope: &Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.current_scope(scope) {
+        return false;
+    }
     let panel = &mut s.status_services.automations;
     if event.key != Key::Escape
         || event.mods != Mods::default()
@@ -112,7 +115,7 @@ pub(in crate::shell) fn overlay(s: &State) -> Option<El> {
 
     let mut fields = vec![
         form_controls::labeled_field(name_label, name),
-        kind,
+        form_controls::labeled_field(t("instanceShell.automations.detail.trigger"), kind),
         form_controls::labeled_field(kind_labels[kind_index], schedule),
         form_controls::labeled_field(prompt_label, prompt),
         form_controls::labeled_field(expires_label, expires),
@@ -153,6 +156,6 @@ pub(in crate::shell) fn overlay(s: &State) -> Option<El> {
         fields,
         [cancel, save],
         s.session_actions.viewport,
-        keys,
+        move |s: &mut State, event: &KeyEvent, tx: &mut Tx| keys(s, &scope, event, tx),
     ))
 }

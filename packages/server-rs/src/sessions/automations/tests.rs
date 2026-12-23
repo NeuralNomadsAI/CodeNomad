@@ -663,8 +663,8 @@ async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
     let wid = uuid::Uuid::new_v4();
     let stored = Arc::new(Mutex::new(json!({
         "id": "aut_1", "name": "Watch", "projectID": "proj_1", "directory": dir_str, "sessionID": "ses_a",
-        "status": "active", "trigger": { "type": "every", "every": "5 minutes" }, "tz": "Europe/Paris",
-        "action": { "type": "prompt", "prompt": "Check", "to": { "subagent": "explore", "model": "p/m" } },
+        "status": "active", "trigger": { "type": "every", "every": "5 minutes", "later": 1 }, "tz": "Europe/Paris",
+        "action": { "type": "prompt", "prompt": "Check", "to": { "subagent": "explore", "model": "p/m" }, "later": 2 },
         "expires": 1_800_000_000_000u64, "runCount": 1, "time": { "created": 1000, "updated": 1000 }
     })));
     let patches = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -708,8 +708,7 @@ async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
             .status()
         }
     };
-    let base = json!({ "name": "Watch", "schedule": { "type": "every", "value": "5 minutes" }, "prompt": "Check",
-        "expires": 1_800_000_000_000.0 });
+    let base = project_automation(&stored.lock().unwrap()).unwrap().automation["revision"].clone();
     let change = json!({ "base": base, "name": "Watch CI", "schedule": { "type": "every", "value": "1 hour" },
         "prompt": "Check CI", "expires": "" });
 
@@ -718,10 +717,17 @@ async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
         automation_update: true,
         ..Default::default()
     });
-    // The agent rewrote the prompt, or turned the automation into a command: nothing is written.
-    for action in [json!({ "type": "prompt", "prompt": "Other" }), json!({ "type": "shell", "command": "ls" })] {
+    assert_eq!(save(json!({ "base": base })).await, Status::BAD_REQUEST);
+    // The agent rewrote the prompt, sent it elsewhere, moved it to another zone or turned it into a command:
+    // nothing is written.
+    for (field, value) in [
+        ("action", json!({ "type": "prompt", "prompt": "Other", "to": { "subagent": "explore", "model": "p/m" } })),
+        ("action", json!({ "type": "prompt", "prompt": "Check", "to": { "session": "ses_b" } })),
+        ("trigger", json!({ "type": "every", "every": "5 minutes", "tz": "Asia/Tokyo" })),
+        ("action", json!({ "type": "shell", "command": "ls" })),
+    ] {
         let before = stored.lock().unwrap().clone();
-        stored.lock().unwrap()["action"] = action;
+        stored.lock().unwrap()[field] = value;
         assert_eq!(save(change.clone()).await, Status::CONFLICT);
         *stored.lock().unwrap() = before;
     }
@@ -734,8 +740,9 @@ async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
         [
             json!({
                 "name": "Watch CI",
-                "trigger": { "type": "every", "every": "1 hour", "tz": "Europe/Paris" },
-                "action": { "type": "prompt", "prompt": "Check CI", "to": { "subagent": "explore", "model": "p/m" } },
+                "trigger": { "type": "every", "every": "1 hour", "tz": "Europe/Paris", "later": 1 },
+                "action": { "type": "prompt", "prompt": "Check CI", "to": { "subagent": "explore", "model": "p/m" },
+                    "later": 2 },
                 "expires": false
             }),
             json!({ "name": "Renamed" }),
@@ -745,7 +752,8 @@ async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A shortened text must never be offered for editing: saving it would cut the stored one.
+/// A shortened text must never be offered for editing: saving it would cut the stored one. Nor an expiry the
+/// form would show as none.
 #[test]
 fn only_a_prompt_on_a_timer_shown_whole_is_editable() {
     let mut raw = json!({
@@ -755,14 +763,20 @@ fn only_a_prompt_on_a_timer_shown_whole_is_editable() {
         "runCount": 0, "time": { "created": 1, "updated": 1 }
     });
     let shown = |raw: &Value| project_automation(raw).unwrap().automation;
-    assert_eq!(shown(&raw)["editable"], true);
+    assert!(shown(&raw)["revision"].is_string());
     // 2027-01-15T08:00:00Z, in the automation's own zone.
     assert_eq!(shown(&raw)["expiresLocal"], "2027-01-15T09:00");
+    // 2026-10-25T01:30:00Z, the second 02:30 of the night the clocks go back: the offset says which.
+    raw["expires"] = json!(1_792_891_800_000u64);
+    assert_eq!(shown(&raw)["expiresLocal"], "2026-10-25T02:30+01:00");
+    raw["expires"] = json!("some day");
+    assert!(shown(&raw).get("revision").is_none());
+    raw["expires"] = json!(1_800_000_000_000u64);
     raw["action"]["prompt"] = json!("x".repeat(64 * 1024 + 1));
-    assert!(shown(&raw).get("editable").is_none());
+    assert!(shown(&raw).get("revision").is_none());
     raw["action"] = json!({ "type": "code", "code": "return" });
-    assert!(shown(&raw).get("editable").is_none());
+    assert!(shown(&raw).get("revision").is_none());
     raw["action"] = json!({ "type": "prompt", "prompt": "Check" });
     raw["trigger"] = json!({ "type": "event", "server": "s", "event": "e" });
-    assert!(shown(&raw).get("editable").is_none());
+    assert!(shown(&raw).get("revision").is_none());
 }

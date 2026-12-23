@@ -1,7 +1,7 @@
 //! `PATCH .../automations/{automation}`: the person's changes to a prompt on a timer, saved in place.
 //!
-//! OpenCode takes no precondition on an update, so the values the person started from are compared with the
-//! stored ones just before writing.
+//! OpenCode takes no precondition on an update, so the revision the person started from is compared with the
+//! stored one just before writing.
 
 use std::time::Duration;
 
@@ -54,18 +54,9 @@ struct Schedule {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Base {
-    name: String,
-    schedule: Schedule,
-    prompt: String,
-    expires: Option<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Edit {
-    /// What the person started from.
-    base: Base,
+    /// The revision of the automation the person started from.
+    base: String,
     name: Option<String>,
     schedule: Option<Schedule>,
     prompt: Option<String>,
@@ -76,25 +67,17 @@ pub(crate) struct Edit {
 impl Edit {
     fn valid(&self) -> bool {
         let filled = |text: &str, limit: usize| !text.trim().is_empty() && text.chars().count() <= limit;
-        self.name.as_deref().is_none_or(|name| filled(name, 1024))
+        let changes = self.name.is_some() || self.schedule.is_some() || self.prompt.is_some() || self.expires.is_some();
+        changes
+            && self.name.as_deref().is_none_or(|name| filled(name, 1024))
             && self.schedule.as_ref().is_none_or(|schedule| filled(&schedule.value, 256))
             && self.prompt.as_deref().is_none_or(|prompt| filled(prompt, 64 * 1024))
             && self.expires.as_deref().is_none_or(|expires| expires.len() <= 128)
     }
 }
 
-/// Whether the projected automation still is what the person started from.
-fn unchanged(base: &Base, current: &Value) -> bool {
-    let kind = base.schedule.kind.as_str();
-    current["editable"] == true
-        && current["name"] == base.name.as_str()
-        && current["trigger"]["type"] == kind
-        && current["trigger"][kind] == base.schedule.value.as_str()
-        && current["action"]["prompt"] == base.prompt.as_str()
-        && current["expires"].as_f64() == base.expires
-}
-
-/// OpenCode keeps what an update leaves out, so only what the person changed is sent.
+/// OpenCode keeps what an update leaves out, so only what the person changed is sent. A trigger or action is
+/// replaced whole: the stored one is sent back with that change.
 fn changes(edit: Edit, record: &Value) -> Value {
     let mut patch = Map::new();
     if let Some(name) = edit.name {
@@ -102,19 +85,21 @@ fn changes(edit: Edit, record: &Value) -> Value {
     }
     if let Some(schedule) = edit.schedule {
         let kind = schedule.kind.as_str();
-        // The zone the automation runs in, so a new wall-clock time keeps its meaning.
-        let zone = if record["trigger"]["tz"].is_string() { &record["trigger"]["tz"] } else { &record["tz"] };
-        let mut trigger = Map::new();
-        trigger.insert("type".into(), json!(kind));
-        trigger.insert(kind.into(), json!(schedule.value));
-        trigger.insert("tz".into(), zone.clone());
-        patch.insert("trigger".into(), Value::Object(trigger));
+        let mut trigger = record["trigger"].clone();
+        if let Some(fields) = trigger.as_object_mut() {
+            fields.retain(|key, _| !matches!(key.as_str(), "at" | "every" | "cron"));
+        }
+        trigger["type"] = json!(kind);
+        trigger[kind] = json!(schedule.value);
+        // OpenCode reads a changed trigger in its configured zone unless it names one: keep the one it runs in.
+        if !trigger["tz"].as_str().is_some_and(|zone| !zone.is_empty()) {
+            trigger["tz"] = record["tz"].clone();
+        }
+        patch.insert("trigger".into(), trigger);
     }
     if let Some(prompt) = edit.prompt {
-        let mut action = json!({ "type": "prompt", "prompt": prompt });
-        if !record["action"]["to"].is_null() {
-            action["to"] = record["action"]["to"].clone();
-        }
+        let mut action = record["action"].clone();
+        action["prompt"] = json!(prompt);
         patch.insert("action".into(), action);
     }
     if let Some(expires) = edit.expires {
@@ -140,7 +125,8 @@ async fn save(app: Shared, wid: String, session_id: String, automation_id: Strin
     if !app.native.capabilities().automation_update {
         return refusal(Status::NOT_IMPLEMENTED, "Editing automations is not supported by this OpenCode runtime");
     }
-    if !unchanged(&edit.base, &current.automation) {
+    // Absent once the automation is no longer a prompt on a timer.
+    if current.automation["revision"] != edit.base.as_str() {
         let changed = json!({ "status": "error", "code": "changed", "error": "The automation changed meanwhile" });
         return no_store((Status::CONFLICT, Json(changed)).into_response());
     }

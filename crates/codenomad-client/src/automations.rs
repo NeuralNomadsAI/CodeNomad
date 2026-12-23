@@ -154,8 +154,8 @@ pub struct SessionAutomation {
     pub state_json: Option<String>,
     /// A run is in progress (OpenCode 2.4.6 and later report it).
     pub running: bool,
-    /// A prompt on a timer, shown whole: see [`SessionAutomation::draft`].
-    pub editable: bool,
+    /// The stored definition of a prompt on a timer, shown whole: see [`SessionAutomation::draft`].
+    pub revision: Option<String>,
     /// The expiry as a wall-clock time in `tz`.
     pub expires_local: Option<String>,
     pub created_at: f64,
@@ -524,7 +524,7 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
         timeout: value["timeout"].as_str().map(str::to_owned),
         state_json: value["stateJson"].as_str().map(str::to_owned),
         running: value["running"].as_bool().unwrap_or(false),
-        editable: value["editable"].as_bool().unwrap_or(false),
+        revision: value["revision"].as_str().map(str::to_owned),
         expires_local: value["expiresLocal"].as_str().map(str::to_owned),
         created_at,
         updated_at,

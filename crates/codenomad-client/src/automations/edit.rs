@@ -1,4 +1,4 @@
-//! Editing a prompt automation: only what changed is sent, with the values the edit started from so the
+//! Editing a prompt automation: only what changed is sent, with the revision the edit started from so the
 //! server can refuse to write over a change made meanwhile.
 
 use super::{AutomationAction, AutomationTrigger, SessionAutomation, parse_automation};
@@ -45,7 +45,7 @@ impl SessionAutomation {
             AutomationTrigger::Cron { cron, .. } => (ScheduleKind::Cron, cron),
             AutomationTrigger::Event { .. } => return None,
         };
-        self.editable.then(|| AutomationDraft {
+        self.revision.as_ref().map(|_| AutomationDraft {
             name: self.name.clone(),
             kind,
             schedule: schedule.clone(),
@@ -73,23 +73,16 @@ const FAILED: EditOutcome = EditOutcome::Failed {
 
 fn body(before: &SessionAutomation, after: &AutomationDraft) -> Option<Value> {
     let from = before.draft()?;
-    let schedule =
-        |draft: &AutomationDraft| json!({ "type": draft.kind.as_str(), "value": draft.schedule });
     let mut body = Map::new();
-    body.insert(
-        "base".into(),
-        json!({
-            "name": from.name,
-            "schedule": schedule(&from),
-            "prompt": from.prompt,
-            "expires": before.expires,
-        }),
-    );
+    body.insert("base".into(), json!(before.revision));
     if after.name != from.name {
         body.insert("name".into(), json!(after.name));
     }
     if (after.kind, &after.schedule) != (from.kind, &from.schedule) {
-        body.insert("schedule".into(), schedule(after));
+        body.insert(
+            "schedule".into(),
+            json!({ "type": after.kind.as_str(), "value": after.schedule }),
+        );
     }
     if after.prompt != from.prompt {
         body.insert("prompt".into(), json!(after.prompt));
@@ -133,7 +126,7 @@ pub async fn edit(
     let Ok(reply) = read_json(response).await else {
         return FAILED;
     };
-    if reply["code"] == "changed" {
+    if !success && reply["code"] == "changed" {
         return EditOutcome::Changed;
     }
     if !success || reply["status"] != "ok" {
@@ -154,10 +147,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sends_the_starting_values_and_only_what_changed() {
+    fn sends_the_starting_revision_and_only_what_changed() {
         let before = parse_automation(&json!({
             "id": "aut_1", "name": "Watch", "status": "active", "tz": "Europe/Paris", "runCount": 0,
-            "trigger": { "type": "every", "every": "5 minutes" }, "editable": true,
+            "trigger": { "type": "every", "every": "5 minutes" }, "revision": "r1",
             "action": { "type": "prompt", "prompt": "Check" },
             "expires": 1_800_000_000_000.0, "expiresLocal": "2027-01-15T09:00",
             "createdAt": 1.0, "updatedAt": 1.0
@@ -169,8 +162,7 @@ mod tests {
         assert_eq!(
             body(&before, &after).unwrap(),
             json!({
-                "base": { "name": "Watch", "schedule": { "type": "every", "value": "5 minutes" },
-                    "prompt": "Check", "expires": 1_800_000_000_000.0 },
+                "base": "r1",
                 "schedule": { "type": "cron", "value": "0 9 * * *" }
             })
         );
