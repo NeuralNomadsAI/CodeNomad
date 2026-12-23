@@ -60,6 +60,8 @@ pub struct Launch {
     pub ui: ui::Source,
     pub serve: bool,
     pub remote_control: bool,
+    /// `--allow-local-shutdown`: enables loopback human-authenticated `POST /api/host/shutdown`.
+    pub allow_local_shutdown: bool,
 }
 
 /// Where and as what the HTTPS listener runs: interface, public name, `tls/` folder,

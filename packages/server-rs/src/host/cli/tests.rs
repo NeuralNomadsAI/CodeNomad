@@ -323,3 +323,16 @@ fn log_destination_and_level_follow_flag_env_and_default_precedence() {
     let (base, dest, _) = parse_log(&["--config", "cfg", "--log-destination", ""], Some("env/out.log"), None);
     assert_eq!(dest, log_file::Destination::Default(base.join("logs").join("server.log")));
 }
+
+#[test]
+fn allow_local_shutdown_defaults_off_and_accepts_flag() {
+    let parse_flag = |args: &[&str]| {
+        let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let Command::Serve(launch) = parse_with_env(&owned, false, None, None, None).unwrap() else {
+            panic!("expected serve launch");
+        };
+        launch.allow_local_shutdown
+    };
+    assert!(!parse_flag(&["serve", "--config", "cfg"]));
+    assert!(parse_flag(&["serve", "--config", "cfg", "--allow-local-shutdown"]));
+}
