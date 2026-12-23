@@ -65,15 +65,15 @@ async fn wanted(app: &Shared) -> (Vec<Value>, bool) {
     let app = app.clone();
     // Settings and the bridge registry are files.
     let read = tokio::task::spawn_blocking(move || {
-        let mut tools = Vec::new();
+        // With another server running, only the plugin finds which one owns a conversation.
+        if !crate::automation::alone() {
+            return (Vec::new(), false);
+        }
+        let mut tools = vec![crate::direct::tool_definition()];
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
         }
-        // With another server running, only the plugin finds which one owns a conversation.
-        if !tools.is_empty() && !crate::automation::alone() {
-            tools.clear();
-        }
-        let missions = !tools.is_empty() && app.missions.get().is_some() && crate::mission_files::switched_on(&app);
+        let missions = app.missions.get().is_some() && crate::mission_files::switched_on(&app);
         (tools, missions)
     });
     read.await.unwrap_or_default()
@@ -94,10 +94,16 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
     let Some(session) = session else {
         return tool_link::refusal("OpenCode did not say which conversation calls");
     };
-    if params["name"] != "memory" {
-        return tool_link::refusal("Unknown tool");
-    }
-    match crate::memory::tool_call(&app, session, &params["arguments"], cancel).await {
+    let input = &params["arguments"];
+    let done = match params["name"].as_str() {
+        Some("memory") => crate::memory::tool_call(&app, session, input, cancel).await,
+        Some("direct") => {
+            let reaches = crate::automation::reaches(&app, session);
+            crate::direct::tool_call(&app, session, input, cancel, reaches).await
+        }
+        _ => return tool_link::refusal("Unknown tool"),
+    };
+    match done {
         // The space keeps it a text for a script, as from the plugin: OpenCode parses one that starts with `{`.
         Ok(result) => json!({ "content": [{ "type": "text", "text": format!(" {result}") }] }),
         Err(message) => tool_link::refusal(&message),

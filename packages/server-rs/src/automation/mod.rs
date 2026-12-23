@@ -182,6 +182,11 @@ enum Claim {
     Nobody,
 }
 
+/// What a `direct-probe` answers, for a tool this server gives itself.
+pub(crate) async fn reaches(app: &Shared, session: &str) -> bool {
+    matches!(probe_owner(app, session).await, Some(Claim::Project | Claim::Folder))
+}
+
 /// Only a verified absence can exclude this backend when another backend claims the session.
 async fn probe_owner(app: &Shared, id: &str) -> Option<Claim> {
     // Attach and location read end before the plugin's shortest probe timeout (5 s).
