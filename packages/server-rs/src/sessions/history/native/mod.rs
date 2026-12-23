@@ -15,6 +15,7 @@ pub(crate) mod parse_fields;
 pub(crate) mod preview;
 pub(crate) mod preview_parse;
 pub(crate) mod project;
+mod proof;
 pub(crate) mod search;
 pub(crate) mod storage;
 #[cfg(test)]
@@ -58,13 +59,9 @@ use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 pub(super) use window_filter::WindowFilter;
-use witness::{
-    MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix,
-    verify_message_head, verify_session_row,
-};
+use witness::{SessionWitness, check_after_updated, verify_session_row};
 
 const MAX_OUTLINE_BYTES: usize = 24 * 1024 * 1024;
-const HEAD_WITNESS_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum NativeRequestKind {
@@ -80,14 +77,6 @@ enum NativeRequest {
 }
 
 impl NativeRequest {
-    fn session_id(&self) -> &str {
-        match self {
-            Self::Outline(r) => &r.session_id,
-            Self::OutlinePreview(r) => &r.session_id,
-            Self::Window(r) => &r.session_id,
-        }
-    }
-
     fn label(&self) -> &'static str {
         match self {
             Self::Outline(_) => "outline",
@@ -111,7 +100,6 @@ pub(super) struct NativeTicket {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
     file_id: FileIdentity,
-    cold_bound: bool,
 }
 
 pub(super) struct NativePlan {
@@ -120,9 +108,7 @@ pub(super) struct NativePlan {
     blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
     witness: SessionWitness,
-    head_witness: Option<MessageHeadWitness>,
     req: NativeRequest,
-    cold_bound: bool,
 }
 
 pub(super) enum NativeOutcome {
@@ -289,59 +275,6 @@ pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpo
     Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
 }
 
-async fn fetch_message_head(
-    app: &crate::App,
-    endpoint: &crate::opencode::Endpoint,
-    session_id: &str,
-    deadline: Instant,
-) -> Option<MessageHeadWitness> {
-    let mut url = endpoint.url.clone();
-    url.path_segments_mut().ok()?.clear().extend(["api", "session", session_id, "message"]);
-    url.query_pairs_mut().append_pair("limit", "1").append_pair("order", "desc");
-
-    let left = deadline.saturating_duration_since(Instant::now());
-    let timeout = left.min(HEAD_WITNESS_TIMEOUT);
-    if timeout.is_zero() {
-        return None;
-    }
-    let mut response = app
-        .native
-        .client_for(endpoint)
-        .get(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(timeout)
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut buf = Vec::with_capacity(4096);
-    let mut complete = true;
-    let read_deadline = Instant::now() + timeout;
-    loop {
-        let step_left = read_deadline.saturating_duration_since(Instant::now());
-        if step_left.is_zero() {
-            return None;
-        }
-        match tokio::time::timeout(step_left, response.chunk()).await {
-            Ok(Ok(Some(chunk))) => {
-                let room = MESSAGE_HEAD_PREFIX_BYTES.saturating_sub(buf.len());
-                if chunk.len() <= room {
-                    buf.extend_from_slice(&chunk);
-                } else {
-                    buf.extend_from_slice(&chunk[..room]);
-                    complete = false;
-                    break;
-                }
-            }
-            Ok(Ok(None)) => break,
-            _ => return None,
-        }
-    }
-    parse_message_head_prefix(&buf, complete)
-}
-
 /// Drops/cancels a running SQLite statement via `rusqlite::InterruptHandle` if the request future
 /// is dropped (client disconnect, timeout, or daemon retirement).
 struct InterruptGuard {
@@ -401,33 +334,16 @@ pub(super) async fn prepare(
         log_fallback_once(generation, label, "session_id_mismatch");
         return None;
     }
-    let cached =
-        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &canonical_path, &file_id);
-
-    let head_witness = if cached {
-        None
-    } else {
-        match fetch_message_head(app, &placement.endpoint, session_id, deadline).await {
-            Some(head) => Some(head),
-            None => {
-                log_fallback_once(generation, label, "head_witness_unavailable");
-                return None;
-            }
-        }
-    };
+    if let Err(cause) =
+        proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, deadline).await
+    {
+        record_fallback(&endpoint_key, label, cause);
+        return None;
+    }
     if !app.native.current(&placement.endpoint) {
         return None;
     }
-    Some(NativePlan {
-        endpoint_key,
-        canonical_path,
-        blobs_dir,
-        file_id,
-        witness,
-        head_witness,
-        req,
-        cold_bound: !cached,
-    })
+    Some(NativePlan { endpoint_key, canonical_path, blobs_dir, file_id, witness, req })
 }
 
 /// Runs the prepared native SQLite history read on `spawn_blocking` while owning `mem`.
@@ -446,7 +362,6 @@ pub(super) async fn execute(
     let endpoint_arc = Arc::clone(endpoint);
     let blobs_dir = plan.blobs_dir;
     let witness = plan.witness;
-    let head_witness = plan.head_witness;
     let label = plan.req.label();
     let req = plan.req;
     let source = outline_cache::Source {
@@ -463,7 +378,6 @@ pub(super) async fn execute(
             source,
             blobs_dir.as_deref(),
             &witness,
-            head_witness.as_ref(),
             &req,
             &cancel,
             &interrupt_slot,
@@ -487,7 +401,6 @@ pub(super) async fn execute(
                 endpoint_key: plan.endpoint_key,
                 canonical_path: plan.canonical_path,
                 file_id: plan.file_id,
-                cold_bound: plan.cold_bound,
             },
             mem,
         },
@@ -504,7 +417,7 @@ pub(super) async fn execute(
     }
 }
 
-/// A database an earlier witnessed read has proven to be this daemon's.
+/// A database proven to be this daemon's.
 struct Proven {
     generation: u64,
     path: PathBuf,
@@ -530,8 +443,10 @@ async fn proven(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>, lab
             return None;
         }
     };
-    if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &path, &file_id) {
-        log_fallback_once(generation, label, "unproven_binding");
+    if let Err(cause) =
+        proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, Instant::now() + proof::TIMEOUT).await
+    {
+        record_fallback(&endpoint_key, label, cause);
         return None;
     }
     Some(Proven { generation, path, file_id })
@@ -587,8 +502,7 @@ async fn read_proven(
     }
 }
 
-/// Validates the post-read session timestamp bracket against `placement.latest()` and commits
-/// a cold binding to the cache only once the upper bound passes.
+/// Validates the post-read session timestamp bracket against `placement.latest()`.
 pub(super) fn confirm_after_read(
     generation: u64,
     action: &'static str,
@@ -596,16 +510,14 @@ pub(super) fn confirm_after_read(
     db_time_updated: i64,
     newest_session: &Value,
 ) -> bool {
-    let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
     if !check_after_updated(db_time_updated, newest_session) {
-        cache.invalidate(&ticket.endpoint_key, &ticket.canonical_path);
-        drop(cache);
+        binding_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .invalidate(&ticket.endpoint_key, &ticket.canonical_path);
         outline_cache::forget(&ticket.endpoint_key, &ticket.canonical_path);
         log_fallback_once(generation, action, "session_after_bound_mismatch");
         return false;
-    }
-    if ticket.cold_bound {
-        cache.insert(ticket.endpoint_key.clone(), ticket.canonical_path.clone(), ticket.file_id.clone());
     }
     true
 }
@@ -622,7 +534,6 @@ fn run_blocking(
     source: outline_cache::Source,
     blobs_dir: Option<&Path>,
     witness: &SessionWitness,
-    head_witness: Option<&MessageHeadWitness>,
     req: &NativeRequest,
     cancel: &CancellationToken,
     interrupt_slot: &Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
@@ -632,7 +543,7 @@ fn run_blocking(
     }
     let (path, file_id) = (source.path.clone(), source.file_id.clone());
     in_snapshot(native_conn, endpoint, &path, &file_id, cancel, interrupt_slot, |conn| {
-        run_in_tx(conn, source, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled())
+        run_in_tx(conn, source, blobs_dir, witness, req, &|| cancel.is_cancelled())
     })
 }
 
@@ -688,7 +599,6 @@ fn run_in_tx(
     source: outline_cache::Source,
     blobs_dir: Option<&Path>,
     witness: &SessionWitness,
-    head_witness: Option<&MessageHeadWitness>,
     req: &NativeRequest,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, i64), BlockingError> {
@@ -698,9 +608,6 @@ fn run_in_tx(
     })?;
 
     let (boundary, db_time_updated) = verify_session_row(conn, witness).map_err(BlockingError::Fallback)?;
-    if let Some(head) = head_witness {
-        verify_message_head(conn, req.session_id(), boundary.as_deref(), head).map_err(BlockingError::Fallback)?;
-    }
 
     let split = match detect_split_storage(conn) {
         Ok(s) => s,

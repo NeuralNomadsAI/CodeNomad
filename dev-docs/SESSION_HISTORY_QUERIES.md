@@ -36,8 +36,8 @@ the local database (`sessions/history/native/search/`) with the plugin's output.
 The plugin answers `stats`, `prune`, the `session_search` tool and every search
 the server has a doubt about.
 
-- A search reads a database once a timeline or window read has
-  [proven it](SESSION_HISTORY_NAVIGATION.md#native-history-reads) to be the
+- A search reads a database
+  [proven](SESSION_HISTORY_NAVIGATION.md#native-history-reads) to be the
   daemon's. Two run at a time, each holding one message, at most 32 MiB parsed.
 - The project is the searched conversation's, or the one `GET /api/location`
   reports for the directory.

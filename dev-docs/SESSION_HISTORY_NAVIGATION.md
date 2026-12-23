@@ -45,29 +45,32 @@ attachments and pruning run on the plugin.
   local regular file are eligible. Resolved candidate paths, blobs directories
   and lasting negative causes (refused path, unknown schema) are cached per
   daemon generation; transient errors stay uncached.
-- **Database binding proof**: verified from the daemon's public HTTP API,
-  split across two layers:
-  1. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
+- **Database binding proof** (`proof.rs`):
+  1. Once per `(endpoint url, pid, version, generation, canonical path, file
+     identity)` (cached in an 8-entry LRU), the daemon stores a fresh random
+     value through `POST /api/experimental/space/write` (OpenCode 2.4.3 or
+     later), and the value must be read back with its revision from the `space`
+     table of the candidate file. Another database, or a copy made before the
+     write, cannot hold it. The space `codenomad.database-proof` has one key,
+     overwritten each time: one row, no deletion marker. Proofs run one at a
+     time and concurrent first reads share one. Searches prove on their own.
+     A 404 or 405 is cached for the daemon generation; any other failure is
+     retried by the next read. The plugin answers both.
+  2. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
      transaction as the scan, `session_v2` must match the pre-read
      `GET /api/session/{id}` placement snapshot on `id`, `project_id`,
      `directory`, `workspace_id`, `time_created`, `revert.messageID`,
      and lower bound `db.time_updated >= before.time.updated`. After the scan,
      the existing `placement.latest()` call enforces upper bound
-     `db.time_updated <= after.time.updated`, rejecting stale copies and
-     restored backups while allowing live message appends during the read.
-  2. On first bind per `(endpoint url, pid, version, generation, canonical path,
-     file identity)` (cached in an 8-entry LRU), a bounded 64 KiB streaming
-     read of `GET /api/session/{id}/message?limit=1&order=desc` witnesses the
-     newest message's `(id, type)` (or empty session, respecting any staged
-     revert boundary) inside the same SQLite transaction, tolerating newer
-     messages appended after the HTTP probe.
-  - **Limits**: if an externally launched daemon uses a custom `OPENCODE_DB`
-    unknown to the broker while the default candidate path holds an exact
-    frozen copy whose `session_v2` metadata and newest `(id, type)` match,
-    this read-only HTTP proof accepts that copy (residual exposure is an
-    in-place edit or prune of an older message that left `session_v2.time_updated`
-    unchanged). Custom-channel builds whose version omits a numeric
-    `major.minor.patch` base or external daemons with non-default `OPENCODE_DB`
+     `db.time_updated <= after.time.updated`, allowing live message appends
+     during the read.
+  - **Limits**: SQLite finds the write-ahead log by file name. On macOS and
+    Linux, if the main file alone is replaced under a running daemon while its
+    `-wal` stays, the new file is read through that log and passes the proof;
+    this already corrupts the daemon's own database. Replacing the file with
+    its `-wal` and `-shm` is refused, and Windows refuses the replacement
+    itself. Custom-channel builds whose version omits a numeric
+    `major.minor.patch` base and external daemons with non-default `OPENCODE_DB`
     fall back to the plugin.
 - **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
   SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,

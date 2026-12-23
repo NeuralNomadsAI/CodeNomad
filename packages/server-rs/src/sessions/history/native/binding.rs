@@ -118,6 +118,7 @@ pub(super) fn is_lasting_fallback(cause: &'static str) -> bool {
             | "unknown_session_schema"
             | "unknown_message_schema"
             | "unexpected_base_schema"
+            | "proof_route_missing"
     )
 }
 
