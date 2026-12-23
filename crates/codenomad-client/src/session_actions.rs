@@ -99,6 +99,17 @@ impl Backend {
         parse_favorites_snapshot(&body)
     }
 
+    /// Drop the restart the server holds until the quota resets
+    /// (`DELETE /api/quota-waits/{session}`).
+    pub async fn cancel_quota_wait(&self, session_id: &str) -> Result<()> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        let url = format!("{}api/quota-waits/{session_id}", self.base);
+        require_success(self.client.delete(url).send().await?)?;
+        Ok(())
+    }
+
     /// Persist a session favorite toggle (`PUT /api/workspaces/{id}/session-favorites/{session}`).
     pub async fn save_session_favorite(
         &self,

@@ -61,6 +61,7 @@ pub struct Feedback {
     bottom_border_width: Option<f32>,
     bottom_border_token: &'static str,
     fill_override: Option<&'static str>,
+    action: Option<El>,
 }
 
 impl Feedback {
@@ -83,6 +84,7 @@ impl Feedback {
             bottom_border_width: None,
             bottom_border_token: "border-divider",
             fill_override: None,
+            action: None,
         }
     }
 
@@ -145,6 +147,12 @@ impl Feedback {
 
     pub(crate) fn fill_token(mut self, token: &'static str) -> Self {
         self.fill_override = Some(token);
+        self
+    }
+
+    /// A control under a banner's message.
+    pub fn action(mut self, action: El) -> Self {
+        self.action = Some(action);
         self
     }
 
@@ -235,6 +243,9 @@ impl Feedback {
                     .description_color(ink);
                 if self.wrap_anywhere {
                     callout = callout.wrap_anywhere();
+                }
+                if let Some(action) = self.action {
+                    callout = callout.action(action);
                 }
                 let mut bar = callout
                     .build(&k)

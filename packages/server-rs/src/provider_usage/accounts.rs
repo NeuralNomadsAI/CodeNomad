@@ -251,6 +251,9 @@ async fn write_policy(
     .await
     .map_err(|_| unavailable())?;
     persisted?;
+    if !input.enabled {
+        app.provider_usage.waits.forget_integration(integration);
+    }
     Ok(json!({
         "supported": snapshot.supported,
         "enabled": input.enabled,
