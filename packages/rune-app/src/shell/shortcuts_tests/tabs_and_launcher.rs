@@ -196,6 +196,7 @@ fn failing_system_folder_dialog_opens_the_built_in_browser() {
     let mut rt = project_runtime(s);
 
     send_key(&mut rt, Key::Command('n'), primary_mods(false));
+    assert!(rt.file_dialog().is_some());
     rt.refuse_file_dialog("no XDG desktop portal");
     settle(&mut rt);
     assert!(crate::shell::directory_browser::is_open(&rt.state));
