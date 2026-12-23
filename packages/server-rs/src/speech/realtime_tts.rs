@@ -114,7 +114,7 @@ pub(super) async fn send_json(
     }
 }
 
-pub(super) async fn next_event(
+async fn next_event(
     ws: &mut UpstreamWs,
     deadline: Instant,
     cancel: &CancellationToken,

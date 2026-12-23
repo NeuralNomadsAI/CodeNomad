@@ -1,4 +1,4 @@
-//! Live dictation and finished recordings against a fake `gpt-live-transcribe` provider.
+//! Live dictation and finished recordings with `gpt-live-transcribe` configured.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
@@ -51,9 +51,9 @@ async fn words(ws: &mut Provider, kind: &str, key: &str, text: &str) {
     say(ws, json!({ "type": kind, "item_id": "item_1", key: text })).await;
 }
 
-/// 200 ms of 8 kHz audio, which the provider must receive at 24 kHz.
-const CAPTURED: [u8; 3200] = [0; 3200];
-const RESAMPLED: usize = (CAPTURED.len() / 2 - 1) * 3 * 2;
+/// 100 ms of 8 kHz audio, the least the provider commits, which it must receive at 24 kHz.
+const CAPTURED: [u8; 1600] = [0; 1600];
+const RESAMPLED: usize = CAPTURED.len() * 3;
 
 async fn appended(ws: &mut Provider) -> usize {
     let append = next_json(ws).await;
@@ -128,40 +128,29 @@ async fn a_provider_error_ends_the_dictation() {
 }
 
 #[tokio::test]
-async fn a_finished_recording_goes_through_a_live_session() {
+async fn audio_held_while_the_provider_connects_goes_out_at_the_pace_it_was_spoken() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let h = harness("dictation-file", listener.local_addr().unwrap());
+    let h = harness("dictation-backlog", listener.local_addr().unwrap());
     let (addr, server) = h.serve(CancellationToken::new()).await;
-    let provider = tokio::spawn(async move {
-        let mut ws = accept(&listener).await;
-        assert_eq!(appended(&mut ws).await, RESAMPLED);
-        assert_eq!(next_json(&mut ws).await["type"], "input_audio_buffer.commit");
-        words(&mut ws, "delta", "delta", "Bon").await;
-        words(&mut ws, "completed", "transcript", "Bonjour.").await;
-    });
-    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data".to_vec();
-    wav.extend_from_slice(&(CAPTURED.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&CAPTURED);
+    let mut client = open(addr, "dictation").await;
+    say(&mut client, json!({ "type": "start", "sampleRate": 8000 })).await;
+    say(&mut client, json!({ "type": "audio", "pcm": STANDARD.encode([0u8; 16_000]) })).await;
+    say(&mut client, json!({ "type": "audio-end" })).await;
+    let mut provider = accept(&listener).await;
 
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .post(format!("http://{addr}/api/speech/transcribe"))
-        .json(&json!({ "audioBase64": STANDARD.encode(wav), "mimeType": "audio/wav" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), Status::OK);
-    assert_eq!(response.json::<Value>().await.unwrap()["text"], "Bonjour.");
-    provider.await.unwrap();
+    let accepted = std::time::Instant::now();
+    for _ in 0..10 {
+        assert_eq!(appended(&mut provider).await, RESAMPLED);
+    }
+    assert!(accepted.elapsed() >= Duration::from_millis(600), "one second of audio arrived as a burst");
+    assert_eq!(next_json(&mut provider).await["type"], "input_audio_buffer.commit");
     server.abort();
 }
 
 #[tokio::test]
-async fn a_recording_the_server_cannot_decode_goes_to_the_file_endpoint() {
+async fn a_finished_recording_goes_to_the_file_endpoint() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let h = harness("dictation-webm", listener.local_addr().unwrap());
+    let h = harness("dictation-file", listener.local_addr().unwrap());
     let upstream = axum::Router::new().fallback(axum::routing::any(|body: String| async move {
         assert!(body.contains("name=\"model\"\r\n\r\ngpt-transcribe\r\n"));
         axum::Json(json!({ "text": "from the file endpoint" }))

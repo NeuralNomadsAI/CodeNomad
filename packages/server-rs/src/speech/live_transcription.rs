@@ -1,6 +1,7 @@
 //! OpenAI live transcription (`gpt-live-transcribe`): one Realtime transcription session with a
-//! manual commit. Live dictation feeds it while the user speaks; a finished recording goes through
-//! it whole, because the file endpoint refuses this model.
+//! manual commit, fed while the user speaks.
+use std::time::Duration;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -9,14 +10,14 @@ use tokio_util::sync::CancellationToken;
 use super::{
     config::NormalizedSpeechSettings,
     provider::ProviderError,
-    realtime_tts::{TOTAL_TIMEOUT, UpstreamWs, next_event, open, realtime_url, send_json, wait_for_type},
+    realtime_tts::{TOTAL_TIMEOUT, UpstreamWs, open, realtime_url, send_json, wait_for_type},
 };
 
 /// The only PCM rate the provider accepts.
 const PROVIDER_RATE: i64 = 24_000;
-/// The provider refuses to commit less than 100 ms.
-pub(super) const MIN_COMMIT_BYTES: usize = PROVIDER_RATE as usize / 10 * 2;
-const APPEND_BYTES: usize = 32 * 1024;
+/// 100 ms of audio: what one `append` carries, and the least the provider accepts to commit.
+pub(super) const CHUNK: Duration = Duration::from_millis(100);
+pub(super) const CHUNK_BYTES: usize = PROVIDER_RATE as usize / 10 * 2;
 
 pub(super) fn uses_live_transcription(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
@@ -39,7 +40,8 @@ impl Resampler {
 
     pub(super) fn push(&mut self, pcm: &[u8], out: &mut Vec<u8>) {
         for sample in pcm.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])) {
-            let Some(previous) = self.previous.replace(sample) else { continue };
+            // One input sample late, so that the audio keeps its whole length.
+            let previous = self.previous.replace(sample).unwrap_or(sample);
             while self.at < PROVIDER_RATE {
                 let step = (i64::from(sample) - i64::from(previous)) * self.at / PROVIDER_RATE;
                 out.extend_from_slice(&((i64::from(previous) + step) as i16).to_le_bytes());
@@ -48,29 +50,6 @@ impl Resampler {
             self.at -= PROVIDER_RATE;
         }
     }
-}
-
-/// The samples of a mono 16-bit PCM WAV at a capture rate, resampled for the provider.
-pub(super) fn wav_samples(wav: &[u8]) -> Option<Vec<u8>> {
-    let mut chunks = wav.get(12..).filter(|_| wav.starts_with(b"RIFF") && &wav[8..12] == b"WAVE")?;
-    let mut resampler = None;
-    while let Some((head, rest)) = chunks.split_at_checked(8) {
-        let size = u32::from_le_bytes(head[4..].try_into().ok()?) as usize;
-        let body = &rest[..size.min(rest.len())];
-        if &head[..4] == b"fmt " {
-            // PCM, one channel, 16 bits.
-            if body.get(..4)? != [1, 0, 1, 0] || body.get(14..16)? != [16, 0] {
-                return None;
-            }
-            resampler = Resampler::new(u32::from_le_bytes(body[4..8].try_into().ok()?).into());
-        } else if &head[..4] == b"data" {
-            let mut out = Vec::new();
-            resampler?.push(body, &mut out);
-            return Some(out);
-        }
-        chunks = rest.get(size.saturating_add(size & 1)..)?;
-    }
-    None
 }
 
 /// Opens a transcription session and waits until the provider accepted its configuration.
@@ -135,32 +114,4 @@ pub(super) fn heard(event: &Value) -> Heard<'_> {
         Some("conversation.item.input_audio_transcription.failed" | "error") => Heard::Failed,
         _ => Heard::Other,
     }
-}
-
-/// Runs a finished recording (24 kHz samples) through one session and returns its text.
-pub(super) async fn transcribe(
-    settings: &NormalizedSpeechSettings,
-    pcm: &[u8],
-    language: Option<&str>,
-    prompt: Option<&str>,
-    cancel: &CancellationToken,
-) -> Result<String, ProviderError> {
-    if pcm.len() < MIN_COMMIT_BYTES {
-        return Ok(String::new());
-    }
-    let deadline = Instant::now() + TOTAL_TIMEOUT;
-    let mut ws = connect(settings, language, prompt, cancel).await?;
-    for chunk in pcm.chunks(APPEND_BYTES) {
-        send_json(&mut ws, &append(chunk), deadline, cancel).await?;
-    }
-    send_json(&mut ws, &commit(), deadline, cancel).await?;
-    let text = loop {
-        match heard(&next_event(&mut ws, deadline, cancel).await?) {
-            Heard::Completed(text) => break text.to_owned(),
-            Heard::Failed => return Err(ProviderError::Upstream),
-            Heard::Delta(_) | Heard::Other => {}
-        }
-    };
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), ws.close(None)).await;
-    Ok(text)
 }

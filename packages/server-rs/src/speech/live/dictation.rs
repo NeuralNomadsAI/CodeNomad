@@ -12,7 +12,7 @@ use super::{
     super::{
         config::resolve_stt_settings,
         live_transcription::{
-            Heard, MIN_COMMIT_BYTES, Resampler, append, commit, connect, heard, uses_live_transcription,
+            CHUNK, CHUNK_BYTES, Heard, Resampler, append, commit, connect, heard, uses_live_transcription,
         },
         provider::{ProviderError, decode_audio_base64},
         realtime_tts::UpstreamWs,
@@ -93,8 +93,10 @@ pub(super) async fn run(
     let mut resampler: Option<Resampler> = None;
     // Bytes of audio the client may still send.
     let mut room = 0usize;
-    // Resampled audio that waits for the provider session.
+    // Resampled audio still to send. The provider drops words fed faster than real time, so what
+    // piled up while it connected goes out at the pace it was spoken, and the commit follows it.
     let mut waiting = Vec::new();
+    let mut next_append = tokio::time::Instant::now();
     let mut sent = 0usize;
     let (mut finished, mut committed) = (false, false);
     let mut text = String::new();
@@ -129,6 +131,7 @@ pub(super) async fn run(
             _ = &mut setup_sleep, if upstream_writer.is_none() => Err(LiveVoiceEndReason::SetupTimeout),
             _ = slot.replaced.cancelled() => Err(LiveVoiceEndReason::Busy),
             _ = &mut idle_sleep => Err(LiveVoiceEndReason::Idle),
+            _ = tokio::time::sleep_until(next_append), if upstream_writer.is_some() && !waiting.is_empty() => Ok(()),
             _ = ping.tick() => {
                 let _ = client_writer.tx.try_send(WriterCmd::Ping);
                 Ok(())
@@ -229,17 +232,21 @@ pub(super) async fn run(
         }
 
         let Some(writer) = upstream_writer.as_ref() else { continue };
-        if !waiting.is_empty() {
-            sent += waiting.len();
-            if let Err(reason) = writer.try_send_text(append(&waiting).to_string()) {
+        let now = tokio::time::Instant::now();
+        if !waiting.is_empty() && now >= next_append {
+            let bytes = waiting.len().min(CHUNK_BYTES);
+            if let Err(reason) = writer.try_send_text(append(&waiting[..bytes]).to_string()) {
                 break 'session reason;
             }
-            waiting.clear();
+            waiting.drain(..bytes);
+            sent += bytes;
+            // A late timer is caught up; a silence earns no burst.
+            next_append = next_append.max(now - CHUNK) + CHUNK * bytes as u32 / CHUNK_BYTES as u32;
         }
-        if finished && !committed {
+        if finished && !committed && waiting.is_empty() {
             committed = true;
             // The provider refuses to commit this little: there is nothing to transcribe.
-            let done = if sent < MIN_COMMIT_BYTES {
+            let done = if sent < CHUNK_BYTES {
                 emit(json!({ "type": "final", "text": "" })).and(Err(LiveVoiceEndReason::Stopped))
             } else {
                 writer.try_send_text(commit().to_string())

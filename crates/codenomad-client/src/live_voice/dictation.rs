@@ -1,5 +1,9 @@
 //! Live dictation: the text of what the user says, while they say it. It exists on a server whose
 //! transcription model is `gpt-live-transcribe` ([`available`]).
+//!
+//! The app keeps its recording and sends it to [`crate::speech::transcribe_audio`] when
+//! [`Dictation::push`] or [`Dictation::finish`] returns `false`, or when the events end before
+//! [`DictationEvent::Final`].
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -15,7 +19,7 @@ pub enum DictationEvent {
     /// The whole text so far; it replaces the previous one.
     Partial(String),
     Final(String),
-    /// The socket ended: a failure unless `Final` came first.
+    /// The socket ended: a failure unless `Final` came first, and the partial text is incomplete.
     Closed(LiveVoiceCloseReason),
 }
 
@@ -35,13 +39,15 @@ pub struct Dictation {
 }
 
 impl Dictation {
-    /// Queues mono 16-bit little-endian PCM, from the start on. `false` when it cannot be queued.
+    /// Queues mono 16-bit little-endian PCM, from the start on; a trailing odd byte is ignored.
     pub fn push(&self, pcm: &[u8]) -> bool {
-        pcm.chunks(AUDIO_CHUNK_BYTES).all(|chunk| {
-            self.send(&LiveVoiceClientMessage::Audio {
-                pcm: STANDARD.encode(chunk),
+        pcm[..pcm.len() & !1]
+            .chunks(AUDIO_CHUNK_BYTES)
+            .all(|chunk| {
+                self.send(&LiveVoiceClientMessage::Audio {
+                    pcm: STANDARD.encode(chunk),
+                })
             })
-        })
     }
 
     /// Ends the audio; [`DictationEvent::Final`] follows.
@@ -58,7 +64,12 @@ impl Dictation {
 
     fn send(&self, message: &LiveVoiceClientMessage) -> bool {
         let text = message.to_json_string();
-        self.outbound.try_send(OutboundCommand::Text(text)).is_ok()
+        let queued = self.outbound.try_send(OutboundCommand::Text(text)).is_ok();
+        if !queued {
+            // A gap would be silently missing from the text: no `Final` may follow one.
+            self.outbound.close();
+        }
+        queued
     }
 }
 

@@ -88,9 +88,11 @@ The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades)
 | `{"type":"audio-end"}` to finish | `{"type":"final","text":...}`, then close `stopped` |
 | `{"type":"stop"}` or closing the socket, to cancel | close; nothing is committed |
 
-A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The provider takes 24 kHz only, so the server resamples from the declared rate. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
+A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The app keeps its recording and posts it to `/api/speech/transcribe` when the events end before `final` or the client library refuses audio.
 
-`POST /api/speech/transcribe` sends a mono PCM16 WAV at one of those rates through the same session. The file endpoint refuses this model, and the server decodes no compressed audio, so other recordings (the browser's WebM) go to it with `gpt-transcribe`.
+The provider takes 24 kHz only, so the server resamples from the declared rate. It drops words fed faster than real time, so the server sends 100 ms chunks no faster than they were spoken: audio held while the provider connected delays the text by as much. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
+
+`POST /api/speech/transcribe` sends every finished recording to the file endpoint with `gpt-transcribe`.
 
 ## Remote-server windows
 

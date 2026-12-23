@@ -150,9 +150,13 @@ pub(super) fn connect<E: 'static>(
     }
 
     let send_holders = holders;
+    let cancelled = queue_until_open.then(|| cmd_tx.clone());
     wasm_bindgen_futures::spawn_local(async move {
-        if queue_until_open {
-            let _ = opened_rx.recv().await;
+        if let Some(cancelled) = cancelled {
+            let opened = async {
+                let _ = opened_rx.recv().await;
+            };
+            futures_lite::future::or(opened, cancelled.closed()).await;
         }
         while let Ok(cmd) = cmd_rx.recv().await {
             // A dictation cancelled before its socket opened sends nothing.
