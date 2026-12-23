@@ -10,6 +10,11 @@ pub(crate) fn fixture_backend(s: &mut State, backend: Backend) {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_refreshing(s: &State) -> bool {
+    s.settings.shared.borrow().fixture_refreshing()
+}
+
+#[cfg(test)]
 pub(crate) fn fixture_state(s: &mut State, value: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_state(value);
 }

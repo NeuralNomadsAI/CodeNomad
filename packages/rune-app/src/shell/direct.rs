@@ -162,6 +162,11 @@ impl Default for Host {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn fixture_loading(s: &State) -> bool {
+    s.shell.direct.list_dirty || s.shell.direct.list_in_flight.is_some()
+}
+
 pub(crate) fn is_open(s: &State) -> bool {
     s.shell.direct.opened
 }
