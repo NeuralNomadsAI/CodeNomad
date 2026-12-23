@@ -372,8 +372,9 @@ lose permission to publish under the shared profile policy.
 [Compare revision, staged sequence and profile generation](#trace-a-desktop-draft-through-restart)
 before treating a save as durable. The [policy watcher](../packages/rune-app/src/platform/window_restore.rs)
 compares bytes because a clear can preserve size and timestamp. A frozen
-startup mutation blocks exit flush; failed generation acceptance restores
-the gate to `RestoreMode::Unknown`.
+startup mutation blocks exit flush. An incomplete clear or a failed
+generation acceptance leaves the gate at `RestoreMode::Unknown`, which keeps
+writes blocked until the pending policy applies.
 
 File drafts have an independent publication boundary:
 
