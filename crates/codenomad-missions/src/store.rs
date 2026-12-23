@@ -1,10 +1,12 @@
 //! SQLite record of Missions. Every method is one transaction: after a crash, a change is either whole or absent.
+mod calendar;
 mod manage;
 mod plan;
 
 use crate::model::*;
 use crate::playbook::opening;
 use crate::turn::message_id;
+pub use calendar::{Look, Scheduled, TickOutcome};
 use plan::{check_links, read_plan, revise};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type,
@@ -95,6 +97,10 @@ impl Store {
                 tag(&Status::Draft)?, now
             ],
         )?;
+        calendar::save(&tx, &id, &new.calendar, now)?;
+        if calendar::alive(&tx, &id)? {
+            set_status(&tx, &id, Status::Idle, now)?;
+        }
         let mission = read_mission(&tx, &id)?;
         tx.commit()?;
         Ok(mission)
@@ -215,46 +221,17 @@ impl Store {
         now: i64,
     ) -> Result<Option<Pass>> {
         let tx = self.write()?;
-        read_mission(&tx, mission)?;
-        let known = "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND trigger_kind = ?2 AND cause = ?3)";
-        if tx.query_row(known, params![mission, trigger.kind, trigger.cause], |r| {
-            r.get(0)
-        })? {
-            return Ok(None);
+        let current = read_mission(&tx, mission)?.status;
+        let pass = launch(&tx, mission, trigger, None, now)?;
+        // Its calendar was inactive: what it missed since is not due.
+        if pass.is_some() && !matches!(current, Status::Idle | Status::Running) {
+            calendar::rearm(&tx, mission, now)?;
         }
-        if tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND ended IS NULL)",
-            [mission],
-            |r| r.get(0),
-        )? {
-            return Err(Error::Conflict(format!(
-                "Mission {mission} is already running"
-            )));
-        }
-        // Each of them would send its own turns.
-        if tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-             WHERE mission.session = (SELECT session FROM mission WHERE id = ?1))",
-            [mission],
-            |r| r.get(0),
-        )? {
-            return Err(Error::Conflict(
-                "This conversation already coordinates a running Mission".into(),
-            ));
-        }
-        let id = new_id(&tx, "run")?;
-        tx.execute(
-            "INSERT INTO pass (id, mission, number, trigger_kind, cause, started)
-             SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5 FROM pass WHERE mission = ?2",
-            params![id, mission, trigger.kind, trigger.cause, now],
-        )?;
-        set_status(&tx, mission, Status::Running, now)?;
-        let pass = read_pass(&tx, &id)?;
         tx.commit()?;
-        Ok(Some(pass))
+        Ok(pass)
     }
 
-    /// Ends the open pass and leaves the Mission in `status`. Open work is cancelled, unsent turns are dropped.
+    /// Ends the open pass and leaves the Mission in `status`, or idle until the next launch of its calendar. Open work is cancelled, unsent turns are dropped.
     pub fn close_pass(
         &mut self,
         pass: &str,
@@ -281,6 +258,11 @@ impl Store {
             params![pass, now],
         )?;
         tx.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
+        let ended = matches!(status, Status::Completed | Status::Failed);
+        let status = match ended && calendar::alive(&tx, &open.mission)? {
+            true => Status::Idle,
+            false => status,
+        };
         set_status(&tx, &open.mission, status, now)?;
         let closed = read_pass(&tx, pass)?;
         tx.commit()?;
@@ -504,6 +486,50 @@ impl Store {
 const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt";
 const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
 
+fn launch(
+    db: &Connection,
+    mission: &str,
+    trigger: &Trigger,
+    note: Option<String>,
+    now: i64,
+) -> Result<Option<Pass>> {
+    let known = "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND trigger_kind = ?2 AND cause = ?3)";
+    if db.query_row(known, params![mission, trigger.kind, trigger.cause], |r| {
+        r.get(0)
+    })? {
+        return Ok(None);
+    }
+    if db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND ended IS NULL)",
+        [mission],
+        |r| r.get(0),
+    )? {
+        return Err(Error::Conflict(format!(
+            "Mission {mission} is already running"
+        )));
+    }
+    // Each of them would send its own turns.
+    if db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+         WHERE mission.session = (SELECT session FROM mission WHERE id = ?1))",
+        [mission],
+        |r| r.get(0),
+    )? {
+        return Err(Error::Conflict(
+            "This conversation already coordinates a running Mission".into(),
+        ));
+    }
+    let id = new_id(db, "run")?;
+    db.execute(
+        "INSERT INTO pass (id, mission, number, trigger_kind, cause, started, note)
+         SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5, ?6 FROM pass WHERE mission = ?2",
+        params![id, mission, trigger.kind, trigger.cause, now, note],
+    )?;
+    set_status(db, mission, Status::Running, now)?;
+    let pass = read_pass(db, &id)?;
+    Ok(Some(pass))
+}
+
 fn version(db: &Connection) -> Result<i64> {
     let version = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > VERSION {
@@ -543,7 +569,7 @@ fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
 
 fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
     db.query_row(
-        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused
+        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note
          FROM pass WHERE id = ?1",
         [id],
         |r| {
@@ -560,6 +586,7 @@ fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
                 outcome: untag_option(r, 7)?,
                 summary: r.get(8)?,
                 paused: untag_option(r, 9)?,
+                note: r.get(10)?,
             })
         },
     )

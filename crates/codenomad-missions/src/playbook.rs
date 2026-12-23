@@ -79,6 +79,11 @@ pub fn opening(mission: &Mission, pass: &Pass) -> String {
     )];
     if pass.trigger.kind == "schedule" {
         lines.push("Its calendar launched it: do the whole objective again. The steps stand ready, without the results of earlier launches.".into());
+        lines.extend(
+            pass.note
+                .as_ref()
+                .map(|note| format!("This launch: {note}")),
+        );
     } else if pass.number > 1 {
         lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
     }

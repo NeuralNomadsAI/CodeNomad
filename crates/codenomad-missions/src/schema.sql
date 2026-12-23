@@ -39,6 +39,8 @@ CREATE TABLE pass (
   ended INTEGER,
   outcome TEXT,
   summary TEXT,
+  -- What the calendar adds to the opening.
+  note TEXT,
   paused TEXT,
   resumed INTEGER,
   UNIQUE (mission, number),
@@ -75,6 +77,24 @@ CREATE TABLE turn (
 ) STRICT;
 CREATE INDEX turn_pass ON turn(pass, prepared);
 
+CREATE TABLE rule (
+  id INTEGER PRIMARY KEY,
+  mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  spec TEXT NOT NULL,
+  -- The next launch. NULL once none remains.
+  due INTEGER,
+  -- What the conditions showed at the last look.
+  seen TEXT NOT NULL,
+  ticks INTEGER NOT NULL DEFAULT 0,
+  last INTEGER,
+  outcome TEXT,
+  pass TEXT,
+  UNIQUE (mission, key)
+) STRICT;
+CREATE INDEX rule_due ON rule(due) WHERE due IS NOT NULL;
+
 CREATE TRIGGER mission_changed AFTER UPDATE OF parent, title, objective, notes, playbook, profiles, session, status, plan ON mission
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.id; END;
 CREATE TRIGGER pass_changed AFTER UPDATE ON pass
@@ -83,5 +103,12 @@ CREATE TRIGGER attempt_opened AFTER INSERT ON attempt
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
 CREATE TRIGGER attempt_changed AFTER UPDATE ON attempt
 BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
+
+CREATE TRIGGER rule_added AFTER INSERT ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER rule_changed AFTER UPDATE ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER rule_removed AFTER DELETE ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = OLD.mission; END;
 
 PRAGMA user_version = 1;

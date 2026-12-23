@@ -234,6 +234,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                 Ended::Failed => (PassOutcome::Failed, Status::Failed),
             };
             store.close_pass(&pass.id, outcome, &summary, status, now)?;
+            let status = store.mission(&mission.id)?.status;
             Ok(json!({ "mission": mission.id, "status": name(&status) }))
         }
     }

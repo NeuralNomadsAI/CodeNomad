@@ -1,5 +1,6 @@
 //! Keeps the Missions recorded in `missions.sqlite` moving: reads where each coordinator stopped, then sends the turn
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
+pub(super) mod calendar;
 mod changes;
 mod link;
 mod observe;
@@ -36,6 +37,10 @@ const TICK: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(30);
 
 pub async fn run(app: Shared, stop: CancellationToken) -> bool {
+    tokio::join!(drive(app.clone(), stop.clone()), calendar::run(app, stop)).0
+}
+
+async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let path = app.data.join(FILE);
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;

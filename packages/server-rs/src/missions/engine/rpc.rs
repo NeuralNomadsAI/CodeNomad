@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Status as State, Store, Trigger, check, continue_text,
+    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Status as State, Store, Trigger, check, continue_text,
     document, session_id,
 };
 use serde::Deserialize;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::{Record, changes, now, observe, with};
 use crate::{
     App, Error, error,
+    git::signals,
     missions::v3_rpc::OpenedWorkspace,
     opencode_wire::{self, Endpoint},
     worktrees::fence,
@@ -37,6 +38,8 @@ struct Create {
     #[serde(rename = "sessionID")]
     session: Option<String>,
     start: Option<bool>,
+    #[serde(default)]
+    schedules: Vec<Rule>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,8 @@ struct Update {
     notes: Option<String>,
     template: Option<String>,
     profiles: Option<Profiles>,
+    schedules: Option<Vec<Rule>>,
+    schedule_enabled: Option<bool>,
 }
 
 pub(in crate::missions) async fn call(
@@ -73,10 +78,8 @@ struct Request<'a> {
 impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
         // Neither engine may accept what it would then ignore.
-        for (field, name) in [("parentID", "Sub-Missions"), ("schedules", "Calendars"), ("scheduleEnabled", "Calendars")] {
-            if matches!(method, "create" | "update") && !input[field].is_null() && input[field] != json!([]) {
-                return Err(error(Status::BAD_REQUEST, &format!("{name} are not available yet")));
-            }
+        if matches!(method, "create" | "update") && !input["parentID"].is_null() {
+            return Err(error(Status::BAD_REQUEST, "Sub-Missions are not available yet"));
         }
         match method {
             "inventory" => self.inventory(&input).await,
@@ -186,7 +189,9 @@ impl Request<'_> {
         let mut documents = self.documents().await?;
         documents.retain(|mission| {
             input["missionID"].as_str().is_none_or(|id| mission["id"] == id)
-                && !(calendars && mission["schedules"].as_array().is_none_or(Vec::is_empty))
+                && !(calendars
+                    && (mission["schedules"].as_array().is_none_or(Vec::is_empty)
+                        || matches!(mission["status"].as_str(), Some("completed" | "failed" | "stopped"))))
         });
         // The newest first.
         documents.reverse();
@@ -204,6 +209,7 @@ impl Request<'_> {
     async fn create(&self, input: Create) -> Reply {
         let playbook = input.template.unwrap_or_else(|| "custom".to_owned());
         check(&playbook, &input.profiles).map_err(refused)?;
+        check_conditions(&input.schedules)?;
         if let Some(session) = &input.session {
             let (_, _, record) =
                 crate::direct::delivery::verify_owned_session_at(self.app, &self.opened.endpoint, session).await?;
@@ -226,8 +232,9 @@ impl Request<'_> {
             profiles: input.profiles,
             directory: self.opened.dir.clone(),
             session: input.session,
+            calendar: input.schedules,
         };
-        let start = input.start.unwrap_or(true);
+        let start = input.start.unwrap_or_else(|| !new.calendar.iter().any(|rule| rule.enabled));
         let id = self
             .with(move |store| {
                 if let Some(other) = new.session.as_deref().map(|session| store.drives(session)).transpose()?.flatten() {
@@ -246,6 +253,7 @@ impl Request<'_> {
     }
 
     async fn update(&self, id: String, input: Update) -> Reply {
+        check_conditions(input.schedules.as_deref().unwrap_or_default())?;
         let seen = self.seen;
         let changed = id.clone();
         self.with(move |store| {
@@ -258,6 +266,8 @@ impl Request<'_> {
                 notes: input.notes,
                 playbook: input.template,
                 profiles: input.profiles,
+                calendar: input.schedules,
+                suspended: input.schedule_enabled.map(|enabled| !enabled),
             };
             store.edit(&changed, seen, &edit, now())
         })
@@ -285,13 +295,16 @@ impl Request<'_> {
         let session = self
             .with(move |store| {
                 store.at_revision(&id, seen)?;
-                let pass = open(store, &id)?;
+                let Some(pass) = store.current_pass(&id)? else {
+                    store.suspend(&id, true, now())?;
+                    return Ok(None);
+                };
                 store.pause(&pass.id, reason, None, now())?;
-                Ok(mission.session.unwrap_or_else(|| session_id(&pass.id)))
+                Ok(Some(mission.session.unwrap_or_else(|| session_id(&pass.id))))
             })
             .await?;
         // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
-        if !graceful {
+        if let Some(session) = session.filter(|_| !graceful) {
             self.interrupt(&session).await?;
         }
         self.affected(mission.id).await
@@ -314,13 +327,15 @@ impl Request<'_> {
         let (seen, id, session) = (self.seen, mission.id.clone(), mission.session);
         self.with(move |store| {
             store.at_revision(&id, seen)?;
-            let pass = open(store, &id)?;
+            let Some(pass) = store.current_pass(&id)? else {
+                return store.suspend(&id, false, now());
+            };
             let owed = stop.as_ref().zip(session.as_ref()).map(|(stop, session)| Owed {
                 session,
                 stop: &stop.id,
                 text: continue_text(0),
             });
-            store.resume(&pass.id, owed.as_ref(), now())
+            store.resume(&pass.id, owed.as_ref(), now()).map(drop)
         })
         .await?;
         self.affected(mission.id).await
@@ -416,9 +431,9 @@ fn manual() -> Trigger {
     Trigger { kind: "manual".into(), cause: None }
 }
 
-fn open(store: &Store, id: &str) -> codenomad_missions::Result<codenomad_missions::Pass> {
-    let missing = || codenomad_missions::Error::Conflict(format!("Mission {id} is not running"));
-    store.current_pass(id)?.ok_or_else(missing)
+fn check_conditions(rules: &[Rule]) -> Result<(), Error> {
+    let mut conditions = rules.iter().flat_map(|rule| &rule.conditions);
+    conditions.try_for_each(|condition| signals::check(condition).map_err(|why| error(Status::BAD_REQUEST, &why)))
 }
 
 fn busy(mission: &Mission) -> bool {

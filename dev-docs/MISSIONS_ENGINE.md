@@ -16,6 +16,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Pass | One execution. Its `cause` names the exact tick or event, which launches once. One pass per Mission can be open. |
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
 | Turn | A message owed to a coordinator, saved before it is sent. |
+| Rule | One line of the calendar: its dates, its conditions, its next launch and what the last one did. |
 
 `revision` moves with every visible change of a Mission, whatever table it touches (triggers in `schema.sql`). The application sends the one it read, and a decision taken from an older state is refused.
 
@@ -49,6 +50,16 @@ The first turn of a pass is its opening: the objective, the playbook and its rol
 
 A Mission without a conversation gets one on its first launch. Its OpenCode ID derives from the pass, so a creation whose answer was lost returns the same conversation. The opening is saved before it is sent, like any turn, and an opening that was not confirmed is sent again under the same ID even if the conversation moved on.
 
+## The calendar
+
+`calendar.rs` in the crate computes dates in the shape the application uses: `cron` with a time zone, `every`, or `at` for a single launch. Launches missed while the server was stopped count once. When clocks go back, a `cron` time that happens twice counts once.
+
+`engine/calendar.rs` looks at the due rules every three seconds, apart from the turns of the agents. `store.tick` consumes a rule and opens the pass in one transaction, and its cause names the rule and its date, so a launch neither repeats nor disappears in a crash. A rule due while the Mission runs is skipped.
+
+`git/signals.rs` reads the conditions of a rule: files, a local or remote branch, the activity of a repository. The first look only sets the starting point. For a forge, the starting point is the forge's own clock; when more happened than four pages show, the Mission launches rather than lose an event. A condition that cannot be read leaves its starting point unchanged for the next look.
+
+Between two launches the Mission is `idle`. Suspending its calendar makes it `paused` without an open pass; resuming skips the dates missed since, except a single launch, which happens late. Once no launch remains, the Mission takes the result of its last pass.
+
 ## Continuing an agent
 
 1. Read the latest `idle` message of the conversation, its background jobs, its inbox, its activity, then the latest `idle` message again. Work moves in that direction, so work that escapes one read shows in a later one. Between the end of a job and its result, OpenCode shows neither: the turn can then arrive just before the result, and the agent receives both.
@@ -79,6 +90,6 @@ A pause is recorded before the conversation is interrupted and its background jo
 
 `changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
 
-Sub-Missions and calendars are refused.
+Sub-Missions are refused.
 
 `scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`.
