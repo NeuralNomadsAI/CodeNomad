@@ -188,29 +188,82 @@ fn words_not_sent_stay_in_their_thread_unless_escape_dropped_them() {
 }
 
 #[test]
-fn delivery_clears_what_was_sent_and_keeps_what_was_added() {
-    for (field, left) in [
-        ("ship it", ""),
-        ("ship it and test it", "and test it"),
-        ("ship items", "ship items"),
-    ] {
-        let mut draft = TextEdit::new(field);
-        clear_sent(&mut draft, "ship it");
-        assert_eq!(draft.text, left);
-    }
+fn delivery_takes_out_the_sent_text_under_the_caret_and_composition() {
+    let pending = |followed| PendingDraftRetry {
+        text: "ship it".into(),
+        in_reply_to: None,
+        source_ref: None,
+        client_message_id: "sent".into(),
+        followed,
+    };
+    // A new reply that begins like the sent one.
+    let mut draft = TextEdit::new("ship it tomorrow");
+    clear_sent(&mut draft, &pending(false));
+    assert_eq!(draft.text, "ship it tomorrow");
+
+    draft.focused = true;
+    draft.set_caret("ship it tom".len());
+    draft.ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+    clear_sent(&mut draft, &pending(true));
+    assert_eq!((draft.text.as_str(), draft.focus), ("tomorrow", 3));
+    assert!(draft.focused && draft.is_composing());
+}
+
+#[test]
+fn words_kept_behind_a_reply_on_its_way_outlive_its_delivery() {
+    let (mut rt, _guard, _mock) = talking();
+    say(&mut rt, "ship it");
+    rt.update_if(poll);
+    say(&mut rt, "test it");
+    let (answer, replies) = bounded(1);
+    answer
+        .try_send(Ok(ReplyResponse {
+            thread: thread(&["before"]),
+            message: agent_msg(THREAD, "done", MessageKind::Reply, "ok", vec![], None),
+            deduplicated: false,
+        }))
+        .unwrap();
+    rt.update(|s, tx| {
+        stop_talking(s);
+        assert_eq!(s.shell.direct.drafts[THREAD].text, "ship it test it");
+        s.shell.direct.send_in_flight.get_mut(THREAD).unwrap().rx = replies;
+        poll(s, tx);
+    });
+    assert_eq!(rt.state.shell.direct.drafts[THREAD].text, "test it");
 }
 
 #[test]
 fn voice_typing_is_opened_once_and_only_in_the_window_of_the_tap() {
     for (front, sends) in [(Some(7), 1), (Some(8), 0), (None, 0)] {
-        let sent = std::cell::Cell::new(0);
+        let (done, _sent) = bounded(1);
+        // A modifier is held at the first two tries.
+        let tries = std::cell::Cell::new(0);
         let send = || {
-            sent.set(sent.get() + 1);
-            Some(true)
+            tries.set(tries.get() + 1);
+            (tries.get() > 2).then_some(true)
         };
-        let done = platform::block_on(send_win_h(Some(7), || front, send));
-        assert_eq!((done, sent.get()), (sends == 1, sends), "{front:?}");
+        let opened = platform::block_on(send_win_h(&done, Some(7), || front, send));
+        assert_eq!((opened, tries.get()), (sends == 1, 3 * sends), "{front:?}");
     }
+}
+
+#[test]
+fn voice_typing_is_not_opened_for_a_talk_that_ended() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let (done, sent) = bounded(1);
+    rt.update(|s, _| {
+        let mut talk = Talk::new(THREAD.into());
+        talk.win_h = Some(sent);
+        s.shell.direct.talk = Some(Box::new(talk));
+        stop_talking(s);
+    });
+    let send = || -> Option<bool> { panic!("sent after the talk ended") };
+    assert!(!platform::block_on(send_win_h(
+        &done,
+        Some(7),
+        || Some(7),
+        send
+    )));
 }
 
 #[test]
