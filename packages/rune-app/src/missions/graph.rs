@@ -1,10 +1,7 @@
 //! Cached per-row left dependency rail (`mission-graph.tsx` / `mission-graph.css` parity)
 //! and task row state classification (`mission-task-tree.tsx` / `mission-task-tree.css`).
 use crate::strings::t;
-use codenomad_client::{
-    history::valid_id,
-    missions::{ActorState, Task, TaskStatus},
-};
+use codenomad_client::missions::{Task, TaskStatus};
 use rune_theme_codenomad::{
     catalogue,
     missions::{
@@ -25,7 +22,6 @@ pub(super) const MAX_RAIL_LANES: usize = 12;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GraphNodeState {
     Done,
-    Active,
     Input,
     Assigned,
     Ready,
@@ -37,7 +33,7 @@ pub(super) enum GraphNodeState {
 
 /// Visual metadata for a classified task state:
 /// - `mark_tone` mirrors `mission-task-tree.css:23-33` (`--accent-primary` for assigned/ready/waiting,
-///   `--session-status-working-fg` for active, `--session-status-permission-fg` for input,
+///   `--session-status-permission-fg` for input,
 ///   `--text-muted` for done/blocked/failed/retired).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TaskStateMeta {
@@ -53,11 +49,6 @@ impl GraphNodeState {
                 label: t("missionsPanel.task.done"),
                 glyph: &mtheme::CHECK,
                 mark_tone: StatusTone::Idle,
-            },
-            Self::Active => TaskStateMeta {
-                label: t("missionsPanel.task.active"),
-                glyph: &mtheme::CIRCLE_DOT,
-                mark_tone: StatusTone::Running,
             },
             Self::Input => TaskStateMeta {
                 label: t("missionsPanel.task.input"),
@@ -98,81 +89,22 @@ impl GraphNodeState {
     }
 }
 
-/// Mirror `missionTaskState` in `packages/ui/src/components/mission-task-tree.tsx`.
-pub(super) fn classify_node_state(
-    task: &Task,
-    observed_activity: Option<ActorState>,
-) -> GraphNodeState {
-    classify_task_status(
-        task.status,
-        task.replaced_by_task_key().is_some(),
-        observed_activity,
-    )
-}
-
-fn classify_task_status(
-    status: TaskStatus,
-    replaced: bool,
-    observed_activity: Option<ActorState>,
-) -> GraphNodeState {
-    if status == TaskStatus::Completed {
-        return GraphNodeState::Done;
-    }
-    if status == TaskStatus::Withdrawn || replaced {
-        return GraphNodeState::Retired;
-    }
-    if status == TaskStatus::Failed {
-        return GraphNodeState::Failed;
-    }
-    if matches!(
-        observed_activity,
-        Some(ActorState::Form | ActorState::Permission)
-    ) {
-        return GraphNodeState::Input;
-    }
-    if status == TaskStatus::NeedsInput {
-        return GraphNodeState::Blocked;
-    }
-    if status == TaskStatus::Blocked {
-        return GraphNodeState::Waiting;
-    }
-    if matches!(
-        observed_activity,
-        Some(ActorState::Running | ActorState::Background)
-    ) {
-        return GraphNodeState::Active;
-    }
-    if matches!(status, TaskStatus::Dispatching | TaskStatus::Queued) {
-        return GraphNodeState::Assigned;
-    }
-    GraphNodeState::Ready
-}
-
 /// Mirror `missionTaskRowState` in `packages/ui/src/components/mission-task-tree.tsx`:
-/// an open question (`asked`) takes precedence, followed by the declared non-coordinator actor's
-/// observed activity, or else the task's owned conversation (`report.session_id`) when no actor is
-/// declared (`target = actor ?? conversation`). Shared by task rows and the Mission Reader header.
-pub(super) fn classify_row_state(
-    task: &Task,
-    coordinator_session_id: &str,
-    activities: Option<&HashMap<String, ActorState>>,
-    asked: bool,
-) -> GraphNodeState {
+/// an open question (`asked`) takes precedence over the declared task status. Shared by task
+/// rows, the graph and the Mission Reader header.
+pub(super) fn classify_row_state(task: &Task, asked: bool) -> GraphNodeState {
     if asked {
         return GraphNodeState::Input;
     }
-    let target = task
-        .actor_session_id()
-        .filter(|id| *id != coordinator_session_id && valid_id(id))
-        .or_else(|| {
-            task.report()
-                .map(|report| report.session_id.as_str())
-                .filter(|id| *id != coordinator_session_id && valid_id(id))
-        });
-    let activity = target
-        .and_then(|id| activities?.get(id).copied())
-        .filter(|state| *state != ActorState::Unknown);
-    classify_node_state(task, activity)
+    match task.status {
+        TaskStatus::Completed => GraphNodeState::Done,
+        TaskStatus::Withdrawn => GraphNodeState::Retired,
+        TaskStatus::Failed => GraphNodeState::Failed,
+        TaskStatus::NeedsInput => GraphNodeState::Blocked,
+        TaskStatus::Blocked => GraphNodeState::Waiting,
+        TaskStatus::Dispatching => GraphNodeState::Assigned,
+        TaskStatus::Ready => GraphNodeState::Ready,
+    }
 }
 
 /// Cached per-row left dependency rail matching `packages/ui/src/components/mission-graph.tsx`.

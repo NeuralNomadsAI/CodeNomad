@@ -80,7 +80,7 @@ fn completed_pass_changes_identity_without_an_intermediate_active_snapshot() {
 }
 
 #[test]
-fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
+fn a_task_worker_can_clear_its_pending_badge() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut state = panel();
@@ -99,11 +99,10 @@ fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
             ],
             ..Default::default()
         };
-        // The panel-page projection covers the coordinator. A separate native read
-        // supplied the task actor's pending state.
+        // A separate native read supplied the task actor's pending state.
         let observed = RowObservation {
             marks: Some(Arc::new(marks)),
-            family_sessions: Some(HashSet::from(["ses_fixture".into()])),
+            activity_read: true,
             actors: Some(HashMap::from([("ses_worker".into(), ActorState::Form)])),
             flag_attempted: true,
             flag_observed: true,

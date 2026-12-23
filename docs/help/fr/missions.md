@@ -176,7 +176,7 @@ Entre les passages, ■ **Arrêter définitivement la programmation** demande co
 
 Conservez la requête d’origine d’une action non confirmée : tant que la vue d’un programme natif ou l’éditeur est ouvert, CodeNomad la relit automatiquement jusqu’à ce qu’elle soit tranchée et ne relance de lui-même qu’une préparation partielle exactement enregistrée. Utilisez **Vérifier l’état** pour les commandes de Mission ponctuelle, et **Actualiser la carte de mission** pour une création ponctuelle ordinaire lorsqu’ils sont proposés ; ne créez pas de remplacement pour contourner l’incertitude.
 
-Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**. Les tâches admissibles proposent la récupération d’un rapport manquant.
+Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**.
 
 ## Modifier, supprimer et nettoyer les conversations {#cleanup}
 

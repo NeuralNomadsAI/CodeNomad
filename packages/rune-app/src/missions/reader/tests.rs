@@ -75,7 +75,6 @@ pub(super) fn header_with_reports(
         tasks: Rc::new(TaskRows::new(tasks)),
         reports: report_map,
         end: loaded,
-        attention_end: 0,
     }
 }
 

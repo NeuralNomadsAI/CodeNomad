@@ -214,8 +214,7 @@ impl Panel {
                     &self.reads,
                     &self.wake,
                 );
-                let coord = snapshot.header.root.coordinator_session_id();
-                if let Some(live) = self.observation.row_activity(coord) {
+                if self.observation.has_current_page() {
                     let (revision, freshness, entry) =
                         self.row_activities.entry(id.clone()).or_insert_with(|| {
                             (snapshot.header.root.revision, 0, RowObservation::default())
@@ -225,9 +224,8 @@ impl Panel {
                             *revision = snapshot.header.root.revision;
                             *freshness = 0;
                             *entry = RowObservation::default();
+                            changed = true;
                         }
-                        changed |= entry.display != live;
-                        entry.display = live;
                     }
                 }
             }
@@ -285,7 +283,7 @@ impl Panel {
 
     fn poll_task_lookups(&mut self) -> bool {
         // Resolve or dispatch pending off-page task lookups AFTER detail.poll() so a lookup queued
-        // behind Refresh/More/Attention starts in the same cycle once detail settles.
+        // behind Refresh/More starts in the same cycle once detail settles.
         let mut changed = false;
         let mut started_lookup = false;
         if let Some((mid, tkey)) = self

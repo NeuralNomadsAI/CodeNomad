@@ -556,7 +556,6 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
             tasks: std::rc::Rc::new(crate::missions::task_rows::TaskRows::new(Vec::new())),
             reports: Default::default(),
             end: 0,
-            attention_end: 0,
         });
     });
     rt.frame(0.02);

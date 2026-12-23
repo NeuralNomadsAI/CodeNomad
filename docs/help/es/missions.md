@@ -176,7 +176,7 @@ Entre ejecuciones, ■ **Detener programación definitivamente** pide confirmaci
 
 Conserva la solicitud original no confirmada: mientras la vista de una programación nativa o el editor estén abiertos, CodeNomad la vuelve a leer automáticamente hasta resolverla y reintenta por sí solo únicamente una preparación parcial exactamente registrada. Usa **Comprobar estado** para controles de Misiones puntuales, y **Actualizar mapa de misión** para una creación puntual ordinaria cuando se ofrezcan; no crees una acción sustitutiva.
 
-Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión interrumpida**. En tareas aptas, puedes recuperar un informe pendiente.
+Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión interrumpida**.
 
 ## Editar, eliminar y limpiar conversaciones {#cleanup}
 

@@ -57,7 +57,6 @@ fn never_publishes_mixed_invalid_or_tampered_pages() {
         ("/window/order", json!(DIGEST)),
         ("/page/pieces/0/offset", json!(1)),
         ("/page/pieces/0/characters", json!(999_999)),
-        ("/discardedEvents", json!(1)),
     ] {
         let mut read = reader();
         assert!(read.accept(envelope(true)).unwrap().is_none());

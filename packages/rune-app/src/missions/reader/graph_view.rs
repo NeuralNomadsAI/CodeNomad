@@ -117,20 +117,13 @@ pub(super) fn graph_body<S: 'static>(
         .iter()
         .map(|task| (task.key.as_str(), title(task)))
         .collect();
-    let coordinator = snapshot.header.root.coordinator_session_id();
-    let actors = panel.observation.actor_states();
     let questions = panel.questions().by_task;
     let nodes = tasks
         .iter()
         .zip(places)
         .map(|(task, place)| {
             let current = snapshot.tasks.contains(&task.key);
-            let state = classify_row_state(
-                task,
-                coordinator,
-                current.then_some(actors.as_ref()),
-                questions.contains_key(&task.id),
-            );
+            let state = classify_row_state(task, questions.contains_key(&task.id));
             let meta = state.meta();
             let kind = if task.is_sub_mission() {
                 t("missions.node.subMission").into()

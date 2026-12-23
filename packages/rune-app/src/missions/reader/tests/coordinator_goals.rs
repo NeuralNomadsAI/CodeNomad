@@ -87,7 +87,6 @@ fn overview_always_renders_coordinator_goal_line() {
                 tasks: Rc::new(TaskRows::new(vec![])),
                 reports: HashMap::new(),
                 end: 0,
-                attention_end: 0,
             }
         };
 
@@ -255,7 +254,6 @@ fn coordinator_goal_commands_omit_unrelated_chat_session_directory_and_surface_e
             tasks: Rc::new(TaskRows::new(vec![])),
             reports: HashMap::new(),
             end: 0,
-            attention_end: 0,
         });
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(
@@ -446,7 +444,6 @@ fn coordinator_goal_recovers_after_suspend_unavailable_and_cancels_read_on_rebin
             tasks: Rc::new(TaskRows::new(vec![])),
             reports: HashMap::new(),
             end: 0,
-            attention_end: 0,
         });
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(

@@ -1,6 +1,5 @@
 //! Display, lifecycle, and programmed-mission contracts for Missions on the workspace's owning backend.
 mod activity;
-mod attention;
 mod calendars;
 mod codec;
 mod compare;
@@ -15,10 +14,7 @@ mod playbooks;
 mod recovery;
 mod task_marks;
 pub mod v3;
-pub use activity::{
-    Activity, Actor, ActorState, Coverage, MissionQuestion, NativeChild, RequestIdentity,
-};
-pub use attention::Attention;
+pub use activity::{Activity, Actor, ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
     CalendarAction, CalendarConfiguration, CalendarLast, CalendarLastOutcome, CalendarLaunch,
     CalendarLaunchHistoryEntry, CalendarMission, CalendarOutcome, CalendarRule,
@@ -59,5 +55,5 @@ pub use one_time::{
 pub use playbooks::{
     CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };
-pub use recovery::{RecoveryOutcome, RecoveryTarget};
+pub use recovery::RecoveryOutcome;
 pub use task_marks::{TaskMark, TaskMarks};

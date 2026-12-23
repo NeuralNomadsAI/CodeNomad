@@ -2,10 +2,8 @@ use super::{
     super::{detail::Snapshot, directory::Panel, task_rows::role_label},
     BodyStatus, MAX_WHOLE_BODY_UNITS,
     compare_view::render_compare_artifact,
-    coordinator_readout_report, current_task_report,
-    overview_view::{
-        actor_activity_label_key, reader_task_link, task_display_name, task_status_label_key,
-    },
+    current_task_report,
+    overview_view::{reader_task_link, task_display_name, task_status_label_key},
     sections::{body_status_note, json_list_section, local_section, remote_section},
     task_history_reports,
     view::Scoped,
@@ -119,34 +117,7 @@ fn render_task_outcome<S: 'static>(
             "report-artifact",
         )
     } else if task.status == TaskStatus::Completed {
-        body = body.child(mtheme::reader_status_line(t("missionsPanel.task.done")));
-        if let Some(readout) = coordinator_readout_report(snapshot, task) {
-            if readout.body("summary").is_some_and(|b| b.characters > 0) {
-                body = body.child(remote_section(
-                    panel,
-                    scoped,
-                    "readout-summary",
-                    "missionsPanel.task.readout",
-                    project_id,
-                    mission_id,
-                    ContentSelector::report(readout.id.clone(), "summary"),
-                    false,
-                ));
-            } else if let Some(excerpt) = readout.excerpt()
-                && !excerpt.is_empty()
-            {
-                body = body.child(local_section(
-                    panel,
-                    scoped,
-                    "readout-summary",
-                    "missionsPanel.task.readout",
-                    excerpt,
-                    false,
-                    true,
-                ));
-            }
-        }
-        body
+        body.child(mtheme::reader_status_line(t("missionsPanel.task.done")))
     } else {
         if matches!(task.status, TaskStatus::Blocked | TaskStatus::NeedsInput) {
             body = body.child(mtheme::reader_status_line(t(task_status_label_key(task))));
@@ -165,7 +136,7 @@ fn render_task_dependencies<S: 'static>(
     has_offpage: bool,
     scoped: &Scoped<S>,
 ) -> El {
-    // 2. Dependencies (`blockedBy`, `unblocks`, `replacedBy`, omitted dependents — `mission-task-reader.tsx:81-87`).
+    // 2. Dependencies (`blockedBy`, `unblocks`, omitted dependents — `mission-task-reader.tsx:81-87`).
     let unblocks: Vec<&Task> = if task.status == TaskStatus::Completed {
         Vec::new()
     } else {
@@ -175,7 +146,6 @@ fn render_task_dependencies<S: 'static>(
             .filter(|other| {
                 other.blocked_by.iter().any(|k| k == &task.key)
                     && other.status != TaskStatus::Withdrawn
-                    && other.replaced_by_task_key().is_none()
             })
             .collect()
     };
@@ -189,12 +159,7 @@ fn render_task_dependencies<S: 'static>(
     } else {
         0
     };
-    let replaced_by = task.replaced_by_task_key();
-    if task.blocked_by.is_empty()
-        && unblocks.is_empty()
-        && replaced_by.is_none()
-        && omitted_dependents == 0
-    {
+    if task.blocked_by.is_empty() && unblocks.is_empty() && omitted_dependents == 0 {
         return body;
     }
 
@@ -231,24 +196,6 @@ fn render_task_dependencies<S: 'static>(
             Some(other),
             &other.key,
             false,
-            scoped,
-        ));
-    }
-    if let Some(next_key) = replaced_by {
-        let target = snapshot.tasks.find_by_key(next_key);
-        let name = target.map(task_display_name).unwrap_or(next_key);
-        let label = catalogue::format(
-            locale(),
-            "missions.control.task.replacedBy",
-            &[("task", name), ("tasks", name)],
-        );
-        deps = deps.child(reader_task_link(
-            &label,
-            format!("mission-reader-replaced-{next_key}"),
-            mission_id,
-            target,
-            next_key,
-            target.is_none() && !has_offpage,
             scoped,
         ));
     }
@@ -473,42 +420,6 @@ fn render_task_technical_details<S: 'static>(
         )))
         .child(mtheme::reader_technical_meta(&task.key, &role, status_text));
 
-    let mut predecessors: Vec<String> = Vec::new();
-    if let Some(prev) = task.replaces_task_key() {
-        predecessors.push(prev.to_owned());
-    }
-    for other in snapshot.tasks.iter() {
-        if other.replaced_by_task_key() == Some(task.key.as_str())
-            && !predecessors.iter().any(|k| k == &other.key)
-        {
-            predecessors.push(other.key.clone());
-        }
-    }
-    if !predecessors.is_empty() {
-        let mut pred_col =
-            col()
-                .full_width()
-                .separate(Space::Xs)
-                .child(mtheme::reader_section_heading(t(
-                    "missions.control.history.before",
-                )));
-        for pred_key in predecessors {
-            let target = snapshot.tasks.find_by_key(&pred_key);
-            let title = target
-                .map(|other| other.title.as_str())
-                .unwrap_or(&pred_key);
-            pred_col = pred_col.child(reader_task_link(
-                title,
-                format!("mission-reader-predecessor-{pred_key}"),
-                mission_id,
-                target,
-                &pred_key,
-                target.is_none() && !has_offpage,
-                scoped,
-            ));
-        }
-        tech_block = tech_block.child(pred_col);
-    }
     if task.status == TaskStatus::Withdrawn && task.outstanding_execution() {
         tech_block = tech_block.child(
             text(t("missions.control.task.retiredRunning"))
@@ -517,26 +428,15 @@ fn render_task_technical_details<S: 'static>(
                 .wrap_anywhere(),
         );
     }
-    let mut exec_facts: Vec<(&str, String)> = Vec::new();
-    if let Some(generation) = task.contract_generation() {
-        exec_facts.push((
-            t("missions.control.native.generation"),
-            generation.to_string(),
-        ));
-    }
-    let actor_state = task
-        .actor_session_id()
-        .and_then(|sid| panel.observation.actor_states().get(sid).copied());
-    exec_facts.push((
+    let activity = (
         t("missions.control.activity.title"),
-        t(actor_activity_label_key(actor_state)).to_owned(),
-    ));
-    let fact_refs: Vec<(&str, &str)> = exec_facts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        t("missions.control.activity.state.unknown"),
+    );
     tech_block = tech_block
         .child(mtheme::reader_section_heading(t(
             "missions.control.execution.title",
         )))
-        .child(mtheme::schedule_facts(&fact_refs));
+        .child(mtheme::schedule_facts(&[activity]));
 
     if let Some(report) = current {
         let outcome = outcome_label(report.outcome);
