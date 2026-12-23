@@ -47,7 +47,7 @@ object VoiceAudio {
     @Volatile private var microphoneLost = false
     @Volatile private var speakerLost = false
 
-    private var inCall = false
+    @Volatile private var inCall = false
     private var microphone: AudioRecord? = null
     private var canceler: AcousticEchoCanceler? = null
     private var speaker: AudioTrack? = null
@@ -92,6 +92,7 @@ object VoiceAudio {
             app = activity.applicationContext
             nativeAttach()
         }
+        if (inCall) keepScreenOn(true)
     }
 
     fun onDestroy(activity: Activity) {
@@ -132,9 +133,12 @@ object VoiceAudio {
     @Suppress("unused")
     fun openMicrophone(rate: Int, call: Boolean): Int = attempt {
         microphoneLost = false
-        inCall = call
-        audio.requestAudioFocus(microphoneFocus)
+        // Refused while the phone is ringing or in a phone call.
+        if (audio.requestAudioFocus(microphoneFocus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return@attempt FAILED
+        }
         if (call) {
+            inCall = true
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             audio.registerAudioDeviceCallback(devices, main)
             keepScreenOn(true)
@@ -174,12 +178,7 @@ object VoiceAudio {
         if (inCall) {
             keepScreenOn(false)
             audio.unregisterAudioDeviceCallback(devices)
-            if (Build.VERSION.SDK_INT >= 31) {
-                audio.clearCommunicationDevice()
-            } else {
-                @Suppress("DEPRECATION")
-                audio.isSpeakerphoneOn = false
-            }
+            unroute()
             audio.mode = AudioManager.MODE_NORMAL
         }
         audio.abandonAudioFocusRequest(microphoneFocus)
@@ -204,6 +203,8 @@ object VoiceAudio {
             .setBufferSizeInBytes(maxOf(size, rate / 10 * 2))
             .build()
         speaker = track
+        // Before Android 12, a track only starts once its buffer is full: the native side fills it.
+        if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(1)
         track.play()
         track.bufferSizeInFrames * 2
     }
@@ -247,8 +248,22 @@ object VoiceAudio {
         }
     }
 
+    /** Ends the call's routing, whatever [route] is still queued on the main thread. */
+    @Synchronized
+    private fun unroute() {
+        inCall = false
+        if (Build.VERSION.SDK_INT >= 31) {
+            audio.clearCommunicationDevice()
+        } else {
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = false
+        }
+    }
+
     /** Plays through the headset if there is one, else through the loudspeaker. */
+    @Synchronized
     private fun route() {
+        if (!inCall) return
         if (Build.VERSION.SDK_INT >= 31) {
             val known = audio.availableCommunicationDevices
             val device = known.firstOrNull { it.type in HEADSETS }

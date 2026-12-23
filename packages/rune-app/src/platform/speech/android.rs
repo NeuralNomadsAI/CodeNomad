@@ -121,6 +121,8 @@ impl Device {
             LocalRef::new(self.env, make(self.env, pcm.cast(), len as jlong))
         };
         if buffer.raw().is_null() {
+            // SAFETY: `self.env` belongs to this thread.
+            unsafe { jni_clear_exception(self.env) };
             return Err(CaptureError::Failed);
         }
         let args = [jvalue { l: buffer.raw() }, jvalue { i: len as i32 }];
@@ -206,7 +208,8 @@ pub(super) fn stream_output(
     mut on_playing: impl FnMut(bool),
     mut on_played: impl FnMut(usize),
 ) -> Result<(), CaptureError> {
-    /// Android only starts a full buffer: after this long without progress, silence fills it.
+    /// Before Android 12, only a full buffer starts: after this long without progress, silence
+    /// fills it.
     const STUCK: u32 = 8;
     with_device(|device| {
         let (buffer, _speaker) =
@@ -217,8 +220,10 @@ pub(super) fn stream_output(
             unsafe { device.lend(c"writeSpeaker", pcm.as_ptr().cast_mut(), pcm.len()) }
         };
         let mut pending: VecDeque<u8> = VecDeque::new();
-        // Bytes given to the speaker, and those it has played, since the last flush.
-        let (mut written, mut played) = (0, 0);
+        // Positions in what the speaker received since the last flush: how much that is, how much
+        // of it was played, where the voice ends and where the last silence is.
+        let (mut written, mut played, mut voice_end) = (0, 0, 0);
+        let mut quiet = 0..0;
         let (mut playing, mut stuck) = (false, 0);
         loop {
             let progress = (device.ask(c"playedFrames")? * 2).clamp(played, written);
@@ -227,7 +232,10 @@ pub(super) fn stream_output(
             } else {
                 0
             };
-            on_played(progress - played);
+            let silent = progress
+                .min(quiet.end)
+                .saturating_sub(played.max(quiet.start));
+            on_played(progress - played - silent);
             played = progress;
             let closing = loop {
                 match next_cmd() {
@@ -235,7 +243,8 @@ pub(super) fn stream_output(
                     OutputStreamCmd::Flush => {
                         pending.clear();
                         device.ask(c"flushSpeaker")?;
-                        (written, played) = (0, 0);
+                        (written, played, voice_end) = (0, 0, 0);
+                        quiet = 0..0;
                     }
                     OutputStreamCmd::Idle => break device.ask(c"speakerLost")? != 0,
                     OutputStreamCmd::Close => break true,
@@ -245,12 +254,12 @@ pub(super) fn stream_output(
                 let taken = write(pending.as_slices().0)?;
                 pending.drain(..taken);
                 written += taken;
-            } else if played < written && stuck > STUCK {
-                on_played(written - played);
+                voice_end = written;
+            } else if played < voice_end && stuck > STUCK && played >= quiet.end {
                 written += write(&silence)?;
-                played = written;
+                quiet = voice_end..written;
             }
-            let busy = !closing && (played < written || !pending.is_empty());
+            let busy = !closing && (played < voice_end || !pending.is_empty());
             if busy != playing {
                 playing = busy;
                 on_playing(busy);
