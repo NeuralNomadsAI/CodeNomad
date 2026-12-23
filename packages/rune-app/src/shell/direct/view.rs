@@ -263,7 +263,7 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
                 let preview = thread
                     .last_message
                     .as_ref()
-                    .map(|m| markdown::plain_text(&m.readable_text()))
+                    .map(|m| one_line(&m.readable_text()))
                     .unwrap_or_default();
                 let time = format_hhmm(thread.updated_at);
                 let unread_aria = (thread.unread_count > 0).then(|| {
@@ -291,6 +291,12 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
             })
             .collect()
     }
+}
+
+/// A message's words on the inbox row's single line.
+fn one_line(source: &str) -> String {
+    let words = markdown::plain_text(source, true);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 struct ThreadHeaderInfo<'a> {

@@ -163,11 +163,23 @@ fn a_retry_carries_the_same_files_and_delivery_keeps_those_added_since() {
 #[test]
 fn a_failed_message_is_retried_with_its_files_or_not_at_all() {
     let mut rt = two_threads();
-    attach(&mut rt, A, "a.txt", |_| {});
+    attach(&mut rt, A, "a.txt", |s| {
+        s.shell.direct.active_draft_mut().insert("see this");
+    });
     submit(&mut rt);
     let first = request(&rt, 0).1.clone();
     answer(&mut rt, Ok(recorded(&first, DeliveryStatus::Failed)));
     assert!(names(&rt, A).is_empty());
+
+    // Copy takes the words shown, not the file names.
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.click("direct-copy-dmsg_u");
+    settle(&mut rt);
+    assert_eq!(
+        clipboard.text().map(|t| t.to_string()).as_deref(),
+        Some("see this")
+    );
 
     rt.click("direct-retry-dmsg_u");
     settle(&mut rt);

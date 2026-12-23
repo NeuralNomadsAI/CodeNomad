@@ -58,7 +58,7 @@ fn prepared_excerpt(text: &str) -> (String, String) {
 }
 
 fn rendered_words(source: &str) -> String {
-    let plain = markdown::plain_text(source);
+    let plain = markdown::plain_text(source, false);
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

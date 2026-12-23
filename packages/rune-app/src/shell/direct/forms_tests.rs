@@ -19,7 +19,7 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
 }
 
-fn question(status: FormStatus, answer: Option<Value>) -> DirectThread {
+pub(super) fn question(status: FormStatus, answer: Option<Value>) -> DirectThread {
     let mut message = agent_msg(
         "dth_form",
         "dmsg_form",
