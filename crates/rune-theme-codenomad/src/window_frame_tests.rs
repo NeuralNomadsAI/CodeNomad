@@ -6,7 +6,7 @@ use crate::{
     test_ui::find_node as find_a11y,
     window_control::CloseKind,
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime, col, text};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, col, el, text};
 
 fn has_role_and_name(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
     if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
@@ -429,4 +429,48 @@ fn persistent_dialog_and_waiting_modal_enforce_distinct_close_contracts() {
     press_key(&mut rt, Key::Escape);
     click_at(&mut rt, 10.0, 10.0);
     assert!(rt.state.waiting_open);
+}
+
+#[test]
+fn inline_confirm_opened_below_the_visible_page_scrolls_into_view() {
+    const HEIGHT: f32 = 240.0;
+    let mut rt = Runtime::new(
+        false,
+        |open: &bool, cx| {
+            layout::render(cx, |_| {
+                let mut page = col()
+                    .key("page")
+                    .full_width()
+                    .full_height()
+                    .scroll(ScrollSpec::default())
+                    .child(el().size(80.0, HEIGHT - 60.0))
+                    .child(
+                        Button::<bool>::secondary("Delete item")
+                            .key("trigger")
+                            .on_press(|open| *open = true)
+                            .build(),
+                    );
+                if *open {
+                    page = page.child(
+                        InlineConfirm::<bool>::new("confirm", "Delete item?")
+                            .message("This action cannot be undone.")
+                            .cancel("Cancel", |open| *open = false)
+                            .confirm_danger("Delete", |_| {})
+                            .confirm_key("accept")
+                            .build(),
+                    );
+                }
+                page
+            })
+        },
+        (420.0, HEIGHT),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    click_key(&mut rt, "trigger");
+    for _ in 0..120 {
+        rt.frame(0.016);
+    }
+    let (_, y) = rt.find("accept").expect("confirm action");
+    assert!((0.0..HEIGHT).contains(&y), "confirm action at y={y}");
 }

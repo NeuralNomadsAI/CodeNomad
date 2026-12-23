@@ -31,6 +31,7 @@ pub enum InlineConfirmHeading {
 /// Inline modal confirmation card (`Card::inset()`, `role="alertdialog"`) with autofocused
 /// Cancel, primary or destructive Confirm, optional inline error, `focus_return`, and busy
 /// dismissal lock (disabling both actions, Escape, and outside clicks while in flight).
+/// Opening scrolls the card into view.
 pub struct InlineConfirm<S: 'static> {
     key: String,
     title: String,
@@ -204,6 +205,7 @@ impl<S: 'static> InlineConfirm<S> {
     pub fn build_for(self, is_dark: bool) -> El {
         let t = tokens(is_dark);
         let dismiss = self.cancel_action.clone();
+        let reveal_key = self.key.clone();
 
         let mut cancel_btn = Button::<S>::secondary(self.cancel_label)
             .disabled(self.busy || self.cancel_disabled)
@@ -276,6 +278,7 @@ impl<S: 'static> InlineConfirm<S> {
                 confirm_btn.build_for(is_dark),
             ))
             .build_for(is_dark)
+            .on_mount(move |_: &mut S, tx| tx.scroll_into_view(reveal_key.clone()))
             .on_key(|_: &mut S, event, _| {
                 // Reflex Enter on the card itself never triggers a destructive action.
                 event.key == Key::Enter && event.mods == Mods::default()
