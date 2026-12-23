@@ -9,6 +9,7 @@ use rune_theme_codenomad::composer as theme_composer;
 
 use super::{
     DictationState, Mode, PendingTranscription, VoiceHold,
+    availability::uses_recognizer,
     guard::{DictationScope, DraftSnapshot},
     unavailable_reason,
 };
@@ -99,6 +100,27 @@ fn begin_transcription(
     });
 }
 
+/// Words the device recognized follow a transcription's answer to the draft.
+fn answer_transcription(
+    s: &mut State,
+    occurrence: Rc<()>,
+    scope: DictationScope,
+    draft_snapshot: DraftSnapshot,
+    text: String,
+) {
+    let (cancel, _) = bounded(1);
+    let (done, replies) = bounded(1);
+    let _ = done.try_send(Ok(text));
+    s.composer.voice.dictation = DictationState::Transcribing(PendingTranscription {
+        occurrence,
+        scope,
+        draft_snapshot,
+        cancel,
+        replies,
+    });
+    (s.wake)();
+}
+
 fn start_recording(s: &mut State) -> bool {
     if s.composer.voice.is_recording()
         || s.composer.voice.is_transcribing()
@@ -126,7 +148,13 @@ fn start_recording(s: &mut State) -> bool {
             platform::speech::API_MAX_PCM_BYTES,
         )
     };
-    match platform::speech::start_capture(sample_rate, max_pcm_bytes, s.wake.clone()) {
+    let capture = if !use_hex && uses_recognizer(s) {
+        let language = crate::settings::selected_locale(s);
+        platform::speech::start_recognition(language, s.wake.clone())
+    } else {
+        platform::speech::start_capture(sample_rate, max_pcm_bytes, s.wake.clone())
+    };
+    match capture {
         Ok(handle) => {
             let scope = DictationScope::capture(s);
             let draft_snapshot = DraftSnapshot::capture(s);
@@ -159,6 +187,7 @@ fn start_recording(s: &mut State) -> bool {
 pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope) -> bool {
     let mut changed = false;
     let mut finished_capture = None;
+    let mut heard = None;
     let mut recording_closed = false;
     let dictation_mode = s.composer.voice.mode == Mode::Dictation;
     if let DictationState::Recording {
@@ -179,6 +208,10 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
                     }
                     Ok(CaptureEvent::Finished(res)) => {
                         finished_capture = Some(res);
+                        break;
+                    }
+                    Ok(CaptureEvent::Heard(text)) => {
+                        heard = Some(text);
                         break;
                     }
                     Err(TryRecvError::Empty) => break,
@@ -216,6 +249,17 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
                     .set_error(Some("promptInput.voiceInput.error.transcribe"));
             }
         }
+        changed = true;
+    } else if let Some(text) = heard
+        && let DictationState::Recording {
+            occurrence,
+            scope,
+            draft_snapshot,
+            ..
+        } = std::mem::take(&mut s.composer.voice.dictation)
+    {
+        s.composer.voice.hold = None;
+        answer_transcription(s, occurrence, scope, draft_snapshot, text);
         changed = true;
     }
     changed

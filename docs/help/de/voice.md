@@ -6,7 +6,7 @@ Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in den m
 
 Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
-1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die mobilen Apps verwenden die API.
+1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die mobilen Apps verwenden die API. Ohne Transkriptionsdienst nutzt das Mikrofon des Eingabefelds auf einem Telefon ab Android 12 dessen Spracherkennung auf dem Gerät, sofern vorhanden: Es ist kein API-Schlüssel nötig, der Ton bleibt auf dem Telefon und der Text erscheint beim Loslassen. Erkannt wird in der Sprache der App, sonst in der des Systems. Fehlt diese Sprache auf dem Telefon, schlägt das Diktat fehl und ab Android 13 wird das Telefon zum Herunterladen aufgefordert; versuchen Sie es nach der Installation erneut.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
 3. **Wiedergabe** zeigt den **Anbieter**. Stellen Sie **Standardstimme**, **Wiedergabemodus** und **Ausgabeformat** ein und wählen Sie **Speichern**.
 

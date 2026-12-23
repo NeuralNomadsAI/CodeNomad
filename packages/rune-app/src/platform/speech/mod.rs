@@ -1,6 +1,7 @@
 //! Platform speech boundary: microphone capture, TTS playback, live audio, and desktop local Hex engine.
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
+#[cfg_attr(test, allow(dead_code))]
 mod android;
 pub(crate) mod capture;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -21,7 +22,8 @@ use core_audio as device;
 
 pub(crate) use capture::{
     API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, CaptureEvent, CaptureHandle, HEX_MAX_PCM_BYTES,
-    HEX_PCM_RATE, RecordedAudio, microphone_available, start_capture,
+    HEX_PCM_RATE, RecordedAudio, microphone_available, recognizer_available, start_capture,
+    start_recognition,
 };
 pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_available};
 

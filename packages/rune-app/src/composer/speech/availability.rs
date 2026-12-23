@@ -44,6 +44,20 @@ fn secure_context() -> bool {
     true
 }
 
+/// Whether the device's recognizer stands in for a transcription service the server does not have.
+pub(super) fn uses_recognizer(s: &State) -> bool {
+    let unconfigured = match &s.composer.voice.state {
+        CapState::Unsupported => true,
+        CapState::Loaded(caps) => !transcribes(caps),
+        CapState::Idle | CapState::Loading | CapState::Error => false,
+    };
+    unconfigured && platform::speech::recognizer_available()
+}
+
+fn transcribes(caps: &SpeechCapabilities) -> bool {
+    caps.available && caps.stt_configured && caps.supports_stt
+}
+
 /// Honest unavailability reason matching `usePromptVoiceInput.ts` order.
 /// Returns `None` when dictation is ready to start (or already active).
 /// When local Hex is selected (or the preference file cannot be read), this NEVER
@@ -78,6 +92,9 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
         }
         platform::speech::DictationRoute::Api => {}
     }
+    if uses_recognizer(s) {
+        return None;
+    }
     match &s.composer.voice.state {
         CapState::Idle | CapState::Loading => Some(if s.composer.picker.backend().is_some() {
             "voice.command.loading"
@@ -87,7 +104,7 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
         CapState::Error => Some("voice.command.capabilitiesError"),
         CapState::Unsupported => Some("voice.command.setupDictation"),
         CapState::Loaded(caps) => {
-            if !caps.available || !caps.stt_configured || !caps.supports_stt {
+            if !transcribes(caps) {
                 Some("voice.command.setupDictation")
             } else if !secure_context() {
                 Some("voice.command.secureContext")

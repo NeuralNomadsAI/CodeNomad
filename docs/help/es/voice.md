@@ -6,7 +6,7 @@ Usa las funciones de voz en escritorio, en navegadores compatibles o en las apli
 
 Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
-1. En la ventana de escritorio **Configuración**, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador y las aplicaciones móviles usan la API.
+1. En la ventana de escritorio **Configuración**, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador y las aplicaciones móviles usan la API. Sin un servicio de transcripción, el micrófono del cuadro de texto en un teléfono con Android 12 o posterior usa su reconocimiento de voz en el dispositivo, cuando lo ofrece: no hace falta clave de API, el audio se queda en el teléfono y el texto llega al soltar. Escucha en el idioma de la aplicación o, en su defecto, en el del sistema. Si el teléfono no tiene ese idioma, el dictado falla y, en Android 13 o posterior, se pide al teléfono que lo descargue; vuelve a intentarlo cuando esté instalado.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
 3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
 

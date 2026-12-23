@@ -6,7 +6,7 @@ Les fonctions vocales sont disponibles sur ordinateur, dans les navigateurs comp
 
 Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
-1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur et les applications mobiles utilisent l’API.
+1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur et les applications mobiles utilisent l'API. Sans service de transcription, le micro de la zone de saisie d'un téléphone sous Android 12 ou plus récent utilise sa reconnaissance vocale sur l'appareil, lorsqu'elle existe : aucune clé API, l'audio reste sur le téléphone et le texte arrive quand vous relâchez. Elle écoute dans la langue de l'application, sinon dans celle du système. Si le téléphone n'a pas cette langue, la dictée échoue et, sous Android 13 ou plus récent, son téléchargement est demandé au téléphone ; réessayez une fois la langue installée.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 
