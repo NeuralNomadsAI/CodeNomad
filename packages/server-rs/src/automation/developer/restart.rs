@@ -108,7 +108,7 @@ impl Reconnect {
         };
         // The receipt names the previous run; only its relaunched window recognizes it.
         let answers = pins.windows.request_all("developer.reconnect", &body["command"], PROBE).await;
-        let Some((native, target)) = answers.into_iter().find_map(|(_, native)| {
+        let Some((native, target)) = answers.into_iter().find_map(|native| {
             let native = native.ok()?;
             let target = expected.successor(&native["status"])?;
             Some((native, target))

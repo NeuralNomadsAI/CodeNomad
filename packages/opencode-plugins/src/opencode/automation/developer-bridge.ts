@@ -41,9 +41,12 @@ export interface DeveloperWindowCandidate {
   target?: string
   /** On another computer connected to this server. */
   remote?: boolean
+  computer?: string
 }
 
 export interface InspectionResult {
+  /** The window's computer, when it is not the server's own. */
+  computer?: string
   target: { title: string; url: string }
   context: { windowId: string; windowInstance?: string; instanceId: string | null; sessionId: string | null; tabId?: string | null }
   snapshot: string
@@ -82,7 +85,7 @@ function inspectionScope(value: Record<string, unknown>, action: string): { ref?
 export function formatInspection(result: InspectionResult): string {
   const { target, context } = result
   const lines = [
-    `CodeNomad window ${context.windowId}${context.tabId ? ` · tab ${context.tabId}` : ""} · workspace ${context.instanceId ?? "none"} · conversation ${context.sessionId ?? "none"}`,
+    `CodeNomad window ${context.windowId}${result.computer ? ` on another computer (${result.computer})` : ""}${context.tabId ? ` · tab ${context.tabId}` : ""} · workspace ${context.instanceId ?? "none"} · conversation ${context.sessionId ?? "none"}`,
     `${target.title} — ${target.url}`,
     "",
     result.snapshot,
@@ -154,6 +157,8 @@ function windowSelector(bridge: ProbedBridge, windowId: string, windowInstance?:
   return formatDeveloperTarget({ nativeIdentity: bridge.nativeIdentity, runId: bridge.runId, windowId, windowInstance })
 }
 
+const runOf = (target: string) => parseDeveloperTarget(target).runId
+
 /** Any window of this computer comes before a remote one. */
 const windowRank = (window: DeveloperWindowCandidate) =>
   ["visible", "open", "elsewhere", "unknown"].indexOf(window.session) + (window.remote ? 4 : 0)
@@ -174,25 +179,23 @@ export async function executeDeveloperTool(inspectedTargets: Map<string, ProbedB
   } else if (command.action === "inspect" && (options.inventory || !target && !command.ref)) {
     const bridges = await probeBridges(await registrations(), sessionID, { inventory: true, limit: MAX_REGISTRATIONS })
     const windows = bridges.flatMap(bridge => (bridge.windows ?? []).map(window => ({
-      bridge, window, target: windowSelector(bridge, window.windowId, window.windowInstance),
+      bridge, rank: windowRank(window), window,
+      target: window.target ?? windowSelector(bridge, window.windowId, window.windowInstance),
     })))
     if (options.inventory) return formatBridgeResult({ targets: windows.map(({ target, window }) => ({ target, ...window })) })
-    const candidates = bridges.flatMap<{ bridge: ProbedBridge; rank: number; selector?: string }>(bridge => {
-      const best = (bridge.windows ?? []).reduce<DeveloperWindowCandidate | undefined>((chosen, window) =>
-        !chosen || windowRank(window) < windowRank(chosen) ? window : chosen, undefined)
-      return best ? [{ bridge, rank: windowRank(best), selector: best.target ?? windowSelector(bridge, best.windowId, best.windowInstance) }] : []
-    }).sort((left, right) => left.rank - right.rank)
-    if (!candidates[0]) {
+    const best = windows.reduce<typeof windows[number] | undefined>((chosen, item) => !chosen || item.rank < chosen.rank ? item : chosen, undefined)
+    if (!best) {
       if (bridges.some(bridge => bridge.windows === undefined)) {
         throw targetError("unsupported-target", "Update CodeNomad to select a window")
       }
       throw targetError("no-window", "No ready CodeNomad window for this session")
     }
-    if (candidates[1]?.rank === candidates[0].rank) {
-      throw targetError("ambiguous-target", "Several CodeNomad profiles match; choose a window in inspect({targets:true})")
+    // Windows of one application share its run; the first is the main one.
+    if (windows.some(item => item.rank === best.rank && (item.bridge !== best.bridge || runOf(item.target) !== runOf(best.target)))) {
+      throw targetError("ambiguous-target", "Several CodeNomad windows match; choose one in inspect({targets:true})")
     }
-    target = candidates[0].bridge
-    select = candidates[0].selector
+    target = best.bridge
+    select = best.target
   }
   if (!target || !freshInspection && !target.pin) {
     throw targetError("inspect-required", target

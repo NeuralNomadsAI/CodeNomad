@@ -76,7 +76,7 @@ export function createDeveloperToolTransform() {
         properties: {
           ref: { type: "string", description: "Expand only this element's subtree (a ref from the latest inspection)" },
           query: { type: "string", description: "Keep only elements whose name, value or description contains this text, or whose role is exactly this text" },
-          targets: { type: "boolean", description: "List eligible windows and their target identifiers without switching windows; remote marks one on another computer connected to this server" },
+          targets: { type: "boolean", description: "List eligible windows and their target identifiers without switching windows; remote and computer mark one on another computer connected to this server" },
           target: { type: "string", description: "Inspect this exact window identifier from targets:true" },
         },
         additionalProperties: false,

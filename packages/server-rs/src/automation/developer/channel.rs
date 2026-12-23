@@ -73,8 +73,8 @@ struct Queued {
 #[derive(Deserialize)]
 struct Caller {
     window: Option<String>,
-    #[serde(default)]
-    remote: bool,
+    /// Names the computer of a remote window.
+    computer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -244,7 +244,7 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
         Ok(admitted) => admitted,
         Err(res) => return res,
     };
-    let Some(window) = app.automation_pins.windows.join(caller.window, caller.remote) else {
+    let Some(window) = app.automation_pins.windows.join(caller.window, caller.computer) else {
         return no_store(Status::GONE.into_response());
     };
     let channel = &window.channel;
@@ -402,7 +402,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A paired computer's window as the remote gate admits it, answering every request with `run`.
+    /// A paired computer's window as the remote gate admits it, answering every request with its run.
     async fn remote_window(app: Shared, run: &'static str) {
         let request = |method: Method, path: String, body: Value| {
             Request::builder()
@@ -420,12 +420,12 @@ mod tests {
                 .unwrap()
         };
         loop {
-            let path = format!("{CHANNEL_PATH}?window={run}&remote=true");
+            let path = format!("{CHANNEL_PATH}?window={run}&computer=Studio%20PC");
             let polled = poll(State(app.clone()), request(Method::GET, path, Value::Null)).await;
             assert_eq!(polled.status(), Status::OK);
             let bytes = axum::body::to_bytes(polled.into_body(), 4096).await.unwrap();
             let id = serde_json::from_slice::<Value>(&bytes).unwrap()["id"].as_str().unwrap().to_owned();
-            let answer = request(Method::POST, "/".into(), json!({"type": "ok", "value": run}));
+            let answer = request(Method::POST, "/".into(), json!({"type": "ok", "value": {"run": run}}));
             assert_eq!(reply(State(app.clone()), Path(id), answer).await.status(), Status::NO_CONTENT);
         }
     }
@@ -442,11 +442,12 @@ mod tests {
         while app.automation_pins.windows.count() < 2 {
             tokio::task::yield_now().await;
         }
-        assert_eq!(ask(json!({"runId": "remote-1"})).await, Ok(json!("remote-1")));
-        assert_eq!(ask(json!({"runId": "remote-2"})).await, Ok(json!("remote-2")));
+        for run in ["remote-1", "remote-2"] {
+            assert_eq!(ask(json!({"runId": run})).await, Ok(json!({"run": run, "computer": "Studio PC"})));
+        }
         assert!(ask(json!({"runId": "gone"})).await.is_err());
 
-        let own = app.automation_pins.windows.join(Some("own".into()), false).unwrap();
+        let own = app.automation_pins.windows.join(Some("own".into()), None).unwrap();
         let polled = Request::get(format!("{CHANNEL_PATH}?window=own"))
             .extension(Principal(CancellationToken::new()))
             .body(axum::body::Body::empty())

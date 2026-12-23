@@ -298,26 +298,24 @@ async fn list_windows(pins: &Pins, session: &str) -> Response {
     let answers = pins.windows.request_all("developer.targets", &json!({}), PROBE).await;
     let ready: Vec<_> = answers
         .iter()
-        .filter_map(|(remote, native)| {
+        .filter_map(|native| {
             let native = native.as_ref().ok()?;
-            Some((*remote, native, Target::ready(native)?))
+            Some((native, Target::ready(native)?))
         })
         .collect();
-    let Some((_, _, first)) = ready.first() else {
-        let error = answers.iter().find_map(|(_, native)| native.as_ref().err());
+    let Some((_, first)) = ready.first() else {
+        let error = answers.iter().find_map(|native| native.as_ref().err());
         return unavailable(false, error.map(String::as_str));
     };
-    let windows = join_all(
-        ready.iter().map(|(remote, native, target)| inventory_windows(pins, native, target, session, *remote)),
-    )
-    .await
-    .concat();
+    let windows =
+        join_all(ready.iter().map(|(native, target)| inventory_windows(pins, native, target, session))).await.concat();
     result(json!({
         "available": true, "nativeIdentity": first.native_identity, "runId": first.run_id, "windows": windows,
     }))
 }
 
-async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session: &str, remote: bool) -> Vec<Value> {
+async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session: &str) -> Vec<Value> {
+    let computer = native["computer"].as_str();
     let windows: Vec<_> = native["windows"]
         .as_array()
         .into_iter()
@@ -337,7 +335,7 @@ async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session
                 Err(_) => None,
             };
             let context = context.as_ref().map(|done| &done["context"]);
-            let mut row = inventory_row(&target.window, focused, session, context, remote);
+            let mut row = inventory_row(&target.window, focused, session, context, computer);
             if let Some(title) = title {
                 row["title"] = json!(title);
             }
@@ -353,13 +351,20 @@ async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session
         .await
 }
 
-fn inventory_row(window: &Window, focused: bool, session: &str, context: Option<&Value>, remote: bool) -> Value {
+fn inventory_row(
+    window: &Window,
+    focused: bool,
+    session: &str,
+    context: Option<&Value>,
+    computer: Option<&str>,
+) -> Value {
     let mut row = json!(window);
-    if remote {
+    if let Some(computer) = computer {
         row["remote"] = json!(true);
+        row["computer"] = json!(computer);
     }
     // `~` marks another server's conversation; for a remote window, that server is this one.
-    let ours = |c: &Value| remote || c["instanceId"].as_str().is_none_or(|id| !id.contains('~'));
+    let ours = |c: &Value| computer.is_some() || c["instanceId"].as_str().is_none_or(|id| !id.contains('~'));
     row["focused"] = json!(focused);
     row["session"] = json!(match context {
         Some(c) if c["sessionId"] == session && ours(c) => {
@@ -412,7 +417,7 @@ mod tests {
     #[test]
     fn inventory_distinguishes_presence_of_the_invoking_session() {
         let window = Target::parse(&json!("tauri:test/r/w/i")).unwrap().window;
-        let row = |context: Option<Value>| inventory_row(&window, true, "caller", context.as_ref(), false);
+        let row = |context: Option<Value>| inventory_row(&window, true, "caller", context.as_ref(), None);
         assert_eq!(
             row(Some(json!({"instanceId": "local", "sessionId": "caller", "tabId": "tab"}))),
             json!({"windowId":"w", "windowInstance":"i", "focused":true, "session":"visible", "tabId":"tab"})

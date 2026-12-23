@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | Projects, conversations, files and history | Backend's folders and native sessions | Connected server's folders and sessions | Host's authorized workspace surfaces (Android uses the system file picker for attachments and saved files) |
 | Settings and windows | Native Settings and multiple desktop windows | Embedded settings | Embedded settings on mobile and web; native Settings in the desktop app |
 | Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
-| Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
+| Native desktop/browser automation | Open windows and previews, including on other computers connected to the server | Not a substitute for native desktop automation | Desktop app windows on a paired computer; phones and browsers cannot be automated |
 | Authentication | Local bootstrap or password session | Password on host loopback; [direct HTTPS pairing](remote-control.md#direct-https) from another device | [Pair by link or QR code](mobile.md#connect) via Remote Control or direct HTTPS |
 | Installation and updates | Native app with signed in-app updates | Web app served by `codenomad-rs` | Android `arm64` APK with in-app updates, sideloaded iPhone/iPad app, or mobile browser |
 

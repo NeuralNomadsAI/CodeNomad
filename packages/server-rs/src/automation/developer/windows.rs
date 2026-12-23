@@ -23,8 +23,20 @@ struct State {
 pub(super) struct Attachment {
     /// The `runId` its commands carry; an older window names none.
     run: Option<String>,
-    remote: bool,
+    /// Its computer's name, for a window that is not on this PC.
+    computer: Option<String>,
     pub(super) channel: Channel,
+}
+
+impl Attachment {
+    /// A remote window's answer also names its `computer`.
+    async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let mut answer = self.channel.request(method, params, timeout).await?;
+        if let (Some(answer), Some(computer)) = (answer.as_object_mut(), &self.computer) {
+            answer.insert("computer".into(), computer.as_str().into());
+        }
+        Ok(answer)
+    }
 }
 
 impl Windows {
@@ -33,7 +45,7 @@ impl Windows {
     }
 
     /// The polling window's channel; `None` once the server is stopping.
-    pub(super) fn join(&self, run: Option<String>, remote: bool) -> Option<Arc<Attachment>> {
+    pub(super) fn join(&self, run: Option<String>, computer: Option<String>) -> Option<Arc<Attachment>> {
         let mut state = self.lock();
         if state.closed {
             return None;
@@ -43,7 +55,7 @@ impl Windows {
         }
         // A poll or a pending command holds its own reference.
         state.windows.retain(|window| Arc::strong_count(window) > 1 || window.channel.attached());
-        let window = Arc::new(Attachment { run, remote, channel: Channel::default() });
+        let window = Arc::new(Attachment { run, computer, channel: Channel::default() });
         state.windows.push(window.clone());
         // A server without its own window offers the desktop tools from its first attached one.
         crate::shared::plugin_lease_sync().notify_one();
@@ -78,7 +90,7 @@ impl Windows {
     fn attached(&self) -> Vec<Arc<Attachment>> {
         let mut windows: Vec<_> =
             self.lock().windows.iter().filter(|window| window.channel.attached()).cloned().collect();
-        windows.sort_by_key(|window| window.remote);
+        windows.sort_by_key(|window| window.computer.is_some());
         windows
     }
 
@@ -90,30 +102,30 @@ impl Windows {
                 .iter()
                 .find(|window| window.run.as_deref() == Some(run))
                 .or_else(|| windows.iter().find(|window| window.run.is_none())),
-            None => windows.first().filter(|window| !window.remote || !native_parent::available()),
+            None => windows.first().filter(|window| window.computer.is_none() || !native_parent::available()),
         };
         match window {
-            Some(window) => window.channel.request(method, params, timeout).await,
+            Some(window) => window.request(method, params, timeout).await,
             None => native_parent::request(method, params, timeout).await,
         }
     }
 
-    /// Asks every window, this PC's own first; each answer says whether its window is remote.
+    /// Asks every window, this PC's own first.
     pub(super) async fn request_all(
         &self,
         method: &str,
         params: &Value,
         timeout: Duration,
-    ) -> Vec<(bool, Result<Value, String>)> {
+    ) -> Vec<Result<Value, String>> {
         let mut windows: Vec<_> = self.attached().into_iter().map(Some).collect();
-        if !matches!(windows.first(), Some(Some(window)) if !window.remote) {
+        if !matches!(windows.first(), Some(Some(window)) if window.computer.is_none()) {
             windows.insert(0, None);
         }
         join_all(windows.into_iter().map(|window| async move {
             let params = params.clone();
             match window {
-                Some(window) => (window.remote, window.channel.request(method, params, timeout).await),
-                None => (false, native_parent::request(method, params, timeout).await),
+                Some(window) => window.request(method, params, timeout).await,
+                None => native_parent::request(method, params, timeout).await,
             }
         }))
         .await

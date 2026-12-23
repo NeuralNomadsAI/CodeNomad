@@ -13,7 +13,9 @@ use std::{
 use codenomad_client::{
     http::{is_loopback_http_url, random_uuid_v4},
     native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
+    pairing::computer_name,
 };
+use serde_json::Value;
 use tokio::sync::watch;
 
 use super::{HostIdentity, global, handle_native_request, lock_recover};
@@ -25,11 +27,14 @@ const LOCAL_RETRY_MAX: Duration = Duration::from_secs(2);
 /// Also the pace at which a server without this route is asked again.
 const REMOTE_RETRY_MAX: Duration = Duration::from_secs(10);
 const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
+const REFUSAL_TIMEOUT: Duration = Duration::from_secs(10);
+const UNSENT: &str = "The window answered, but its reply was too large or could not be sent; inspect the window before retrying";
 
 struct Attachment {
     backend: Backend,
     remote: bool,
     identity: Arc<HostIdentity>,
+    /// `true` cancels the commands in progress; dropping it only ends the polling.
     stop: watch::Sender<bool>,
 }
 
@@ -46,7 +51,8 @@ impl Attachment {
     }
 
     async fn detach(self) {
-        let _ = detach_developer_window(&self.backend, &self.identity.run_id, self.remote).await;
+        let computer = self.remote.then(this_computer);
+        let _ = detach_developer_window(&self.backend, &self.identity.run_id, computer).await;
     }
 }
 
@@ -65,6 +71,11 @@ fn remote_identity() -> Arc<HostIdentity> {
         .clone()
 }
 
+fn this_computer() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| computer_name().unwrap_or_else(|| "unnamed computer".into()))
+}
+
 fn same_server(a: &Backend, b: &Backend) -> bool {
     a.base == b.base
         && (a.client.same_connection(&b.client) || a.client.same_relay_generation(&b.client))
@@ -78,7 +89,7 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
     };
     let mut attached = lock_recover(&ATTACHMENTS);
     if let Some(index) = attached.iter().position(|window| !window.remote) {
-        let _ = attached.remove(index).stop.send(true);
+        drop(attached.remove(index));
     }
     attached.push(Attachment::start(backend, false, Arc::new(identity)));
 }
@@ -119,12 +130,13 @@ pub(crate) fn sync(s: &State) {
             });
     *attached = kept;
     for window in left {
-        let _ = window.stop.send(true);
-        // A renewed connection to the same server takes over below.
+        // Otherwise a renewed connection to the same server takes over below, along with the
+        // replies of the commands in progress.
         if servers
             .iter()
             .all(|server| server.base != window.backend.base)
         {
+            let _ = window.stop.send(true);
             platform::spawn(window.detach());
         }
     }
@@ -226,8 +238,9 @@ async fn run_loop(
     let runtime_handle = tokio::runtime::Handle::current();
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = RETRY;
+    let computer = remote.then(this_computer);
     loop {
-        let poll = next_developer_request(&backend, &identity.run_id, remote);
+        let poll = next_developer_request(&backend, &identity.run_id, computer);
         let payload = match race_stop(&mut stop_rx, poll).await {
             None => return,
             Some(Ok(payload)) => payload,
@@ -287,11 +300,7 @@ async fn run_loop(
                     &is_cancelled,
                 );
                 if !is_cancelled() {
-                    let _ = worker_handle.block_on(answer_developer_request(
-                        &worker_backend,
-                        &worker_id,
-                        result,
-                    ));
+                    worker_handle.block_on(answer(worker_backend, &worker_id, result, expires));
                 }
             });
         if spawned.is_err() {
@@ -312,5 +321,21 @@ fn refused(error: &codenomad_client::history::Error) -> bool {
 }
 
 async fn refuse(backend: Backend, id: String, message: &'static str) {
-    let _ = answer_developer_request(&backend, &id, Err(message.into())).await;
+    let _ = answer_developer_request(&backend, &id, Err(message.into()), REFUSAL_TIMEOUT).await;
+}
+
+/// Replies over the server's current connection, which may have replaced the command's own.
+async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expires: Instant) {
+    let current = lock_recover(&ATTACHMENTS)
+        .iter()
+        .find(|window| window.backend.base == backend.base)
+        .map(|window| window.backend.clone());
+    let backend = current.unwrap_or(backend);
+    let remaining = expires.saturating_duration_since(Instant::now());
+    if answer_developer_request(&backend, id, result, remaining)
+        .await
+        .is_err()
+    {
+        refuse(backend, id.to_owned(), UNSENT).await;
+    }
 }
