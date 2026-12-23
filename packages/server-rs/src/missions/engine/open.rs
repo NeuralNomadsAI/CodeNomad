@@ -16,6 +16,19 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BYTES: usize = 1024 * 1024;
 
 impl Engine {
+    /// A Mission goes on without a window: the server opens its project when it is closed.
+    pub(super) async fn open_project(&self, app: &Shared, mission: &str, place: Option<&str>) -> Result<(), String> {
+        let id = mission.to_owned();
+        let project = self.record(move |store| store.mission(&id)).await?.directory;
+        // Opening it again would not help a conversation that left it.
+        for place in place.into_iter().chain([project.as_str()]) {
+            if ownership::resolve_session_ownership(app, place).await.is_some() {
+                return Ok(());
+            }
+        }
+        crate::workspaces::open(app, &project).await.map_err(|err| format!("its project does not open: {err}"))
+    }
+
     /// Creates the conversation under an ID derived from the pass: after a lost answer or a crash, OpenCode returns
     /// the same one.
     pub(super) async fn open_conversation(
@@ -37,6 +50,7 @@ impl Engine {
             None => None,
         };
         let directory = directory.unwrap_or(mission.directory);
+        self.open_project(app, &run.mission, Some(&directory)).await?;
         let (_, owned) = ownership::resolve_session_ownership(app, &directory)
             .await
             .ok_or_else(|| "its project is not open".to_owned())?;

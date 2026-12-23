@@ -45,7 +45,7 @@ if (!step) {
 }
 if (step.state === "running") return "OK waiting"
 return "OK " + (await tools.missions.finish({ outcome: "completed", summary: step.attempt.summary })).status`
-const codes = { WORK: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
+const codes = { WORK: work, CLOSED: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
 let toolCalls = 0, toolErrors = 0, lastToolError = ""
 
 await withCodenomadRs({
@@ -223,6 +223,13 @@ await withCodenomadRs({
   assert(parentTurns <= 3, `${parentTurns} turns for the parent`)
   assert.equal((await turns(part.session)).length, 2)
   console.log("PASS a sub-Mission pauses and resumes with its parent, then gives it its result")
+
+  await start("CLOSED")
+  await until(() => calls.get("CLOSED"), "the model call", 30_000, fixture.signal)
+  await backend.killServer()
+  backend = await backend.restart()
+  await until(() => statusOf(ids.CLOSED) === "completed", "the end without any window", 120_000, fixture.signal)
+  console.log("PASS a Mission goes on after a restart that opens no project")
   } finally {
     killOnSend = 0
     try {

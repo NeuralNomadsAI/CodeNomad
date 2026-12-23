@@ -92,7 +92,7 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 
 `open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it.
 
-`direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
+`direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. When no window has the project of a Mission open, the server first opens it for itself (`workspaces::open`), so calendars and Missions go on once every window is closed. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
 When the coordinator conversation was deleted, the pass fails and the next launch gets a new conversation.
 

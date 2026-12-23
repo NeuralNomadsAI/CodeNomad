@@ -198,7 +198,8 @@ impl Engine {
 
     async fn advance(&mut self, app: &Shared, run: &Running) -> Result<(), String> {
         let Some(endpoint) = app.native.endpoint() else {
-            return Ok(());
+            // The server only connects to OpenCode for an open project.
+            return self.open_project(app, &run.mission, None).await;
         };
         let session = match &run.session {
             Some(session) => session.clone(),
@@ -274,6 +275,9 @@ impl Engine {
     }
 
     async fn deliver(&self, app: &Shared, endpoint: &Arc<Endpoint>, run: &Running, turn: Turn) -> Result<(), String> {
+        if let Some(home) = self.homes.get(&turn.session) {
+            self.open_project(app, &run.mission, Some(home)).await?;
+        }
         let payload = json!({
             "id": turn.message,
             "text": turn.text,
