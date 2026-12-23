@@ -33,7 +33,17 @@ pub(crate) async fn panel_method(
     limit: usize,
     timeout: Duration,
 ) -> Result<Value, ()> {
-    let (directory, _) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    let (directory, _, session) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    // Read from the local database when that gives the plugin's answer, else ask the plugin.
+    if method == "imageRead"
+        && let Some(session) = &session
+    {
+        let deadline = Instant::now() + timeout;
+        let native = crate::sessions::history::native_image_read(app, endpoint, session, input, deadline);
+        if let Some(output) = tokio::time::timeout_at(deadline, native).await.map_err(|_| ())? {
+            return Ok(output);
+        }
+    }
     let mut payload = input.clone();
     let mut root_permissions = None;
     if method == "imagesConversation" && matches!(payload.get("mode").and_then(Value::as_str), Some("open" | "new")) {
@@ -114,7 +124,7 @@ pub(crate) async fn panel_images_lookup(
     const LIMIT: usize = 64 * 1024;
     let remaining = || deadline.saturating_duration_since(Instant::now());
     let timeout = remaining();
-    let (directory, target) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    let (directory, target, _) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
     let input = json!({"mode":"lookup"});
     let first = send_panel_rpc(app, endpoint, &directory, METHOD, &input, timeout).await?;
     if first.status() != Status::BAD_REQUEST {
@@ -173,7 +183,7 @@ pub(crate) async fn panel_session_directory(
     deadline: Instant,
 ) -> Result<String, ()> {
     let remaining = deadline.saturating_duration_since(Instant::now());
-    let (directory, _) =
+    let (directory, ..) =
         tokio::time::timeout_at(deadline, panel_target(app, workspace, endpoint, Some(session_id), remaining))
             .await
             .map_err(|_| ())??;
@@ -186,17 +196,17 @@ async fn panel_target(
     endpoint: &Arc<Endpoint>,
     session_id: Option<&str>,
     timeout: Duration,
-) -> Result<(String, Option<OwnedTarget>), ()> {
+) -> Result<(String, Option<OwnedTarget>, Option<Value>), ()> {
     if let Some(id) = session_id {
         let session = fetch_session(app, endpoint, id, timeout).await?;
         let directory = read_session_directory(&session, Action::Preview).map_err(|_| ())?;
         let target = prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
-        return Ok((directory, Some(target)));
+        return Ok((directory, Some(target), Some(session)));
     }
     let directory = workspace.location["directory"]
         .as_str()
         .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
-    Ok((directory, None))
+    Ok((directory, None, None))
 }
 
 async fn send_panel_rpc(
