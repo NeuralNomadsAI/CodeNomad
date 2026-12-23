@@ -6,37 +6,42 @@ The authenticated Rust broker exposes three fixed read-only operations under
 staged revert after native I/O (`packages/server-rs/src/sessions/history/`).
 Never expose generic RPC or SQL.
 
-Window, plugin-fallback outline, outline preview and session attachment reads
-reuse a verified database binding only for the same `ctx.storage` object,
+Filtered window reads, plugin-fallback navigation reads and session attachment
+reads reuse a verified database binding only for the same `ctx.storage` object,
 resolved path, device and nonzero inode. Otherwise the plugin issues a fresh
 `ctx.storage` challenge and checks its nonce through the read-only SQLite
 connection (`packages/opencode-plugins/src/opencode/session-pruning/history-database.ts`).
 
-## Native outline read
+## Native history reads
 
-`POST /api/workspaces/:id/session-history/outline` reads directly from the
-local daemon's SQLite database through `packages/server-rs/src/sessions/history/native/`
-(bundled `rusqlite`, single read-only transaction, streaming `serde_json`
-projection) and falls back silently to the bundled plugin on any binding doubt,
-unknown schema, busy/I/O error or unexpected row shape (logging one bounded
-cause line per daemon generation to `history.native` without file paths or
-conversation content). `outlinePreview`, `window`, search, images and pruning
-run on the plugin.
+`POST /api/workspaces/:id/session-history/outline`, `outlinePreview`, and
+unfiltered `window` (both plain `window` and `X-CodeNomad-User-Files:
+reference-v1`) read directly from the local daemon's SQLite database through
+`packages/server-rs/src/sessions/history/native/` (bundled `rusqlite`, single
+read-only transaction, `ROLLBACK` on exit) and fall back silently to the
+bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
+blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
+or unexpected row shape (logging one bounded cause line per action and daemon
+generation to `history.native` without file paths or conversation content).
+Filtered windows (`X-CodeNomad-Window-Filter`), search, images, attachments and
+pruning run on the plugin.
 
 - **Candidate path**: mirrored from `database-path.ts` using the daemon's
   frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
   `OPENCODE_DB`, `OPENCODE_DISABLE_CHANNEL_DB`) and the channel derived from
-  a numeric `major.minor.patch` `endpoint.version`. A set non-local
-  `XDG_DATA_HOME` or a rooted, UNC, WSL, drive-relative or `:memory:`
-  `OPENCODE_DB` is refused outright. Only loopback daemons with an attested
-  PID, a non-WSL local binary, and a canonicalized local regular file are
-  eligible. Resolved candidate paths and lasting negative causes (refused path,
-  unknown schema) are cached per daemon generation; transient errors stay
-  uncached.
+  a numeric `major.minor.patch` `endpoint.version`. The same daemon environment
+  resolves the `blobs/` directory (`<opencodeDataDirectory>/blobs` when
+  `OPENCODE_DB` relocates the database, otherwise sibling to the canonical
+  database file). A set non-local `XDG_DATA_HOME` or a rooted, UNC, WSL,
+  drive-relative or `:memory:` `OPENCODE_DB` is refused outright. Only loopback
+  daemons with an attested PID, a non-WSL local binary, and a canonicalized
+  local regular file are eligible. Resolved candidate paths, blobs directories
+  and lasting negative causes (refused path, unknown schema) are cached per
+  daemon generation; transient errors stay uncached.
 - **Database binding proof**: verified from the daemon's public HTTP API,
   split across two layers:
   1. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
-     transaction as the outline scan, `session_v2` must match the pre-read
+     transaction as the scan, `session_v2` must match the pre-read
      `GET /api/session/{id}` placement snapshot on `id`, `project_id`,
      `directory`, `workspace_id`, `time_created`, `revert.messageID`,
      and lower bound `db.time_updated >= before.time.updated`. After the scan,
@@ -69,13 +74,19 @@ run on the plugin.
   leaves both on disk after the read-only connection closes (a read-only handle
   cannot unlink WAL sidecars until the next read-write close); in a read-only
   directory open fails with `SQLITE_READONLY` and falls back to the plugin.
-- **Schema and cancellation**: base-schema inspection and session/head witness
-  checks run before split-storage inspection so an unrecognized database falls
-  back rather than returning `blocked: unsupported_storage`. Blocking work runs
-  on `spawn_blocking` under `OUTLINE_SLOTS` and `ResponsePool::HistoryOutline`,
-  calling `rusqlite::InterruptHandle::interrupt()` when the request is dropped
-  or times out. Checkpoint digests and JSON payloads match the plugin across
-  `outline`, `outlineLayout` and `outlineLayoutToolsV1`.
+- **Schema, post-processing and cancellation**: base-schema inspection and
+  session/head witness checks run before split-storage inspection so an
+  unrecognized database falls back rather than returning
+  `blocked: unsupported_storage`. Blocking work runs on `spawn_blocking` under
+  `OUTLINE_SLOTS` / `ResponsePool::HistoryOutline` (`outline`, `outlinePreview`)
+  or `WINDOW_SLOTS` / `ResponsePool::HistoryWindow` (`window`), calling
+  `rusqlite::InterruptHandle::interrupt()` when the request is dropped or times
+  out. Native `window` payloads pass through the same streaming schema check,
+  `reference-v1` validation, deferred media rewriting and post-read
+  revalidation order (session/revert conflict, timestamp bracket, then
+  `refs_valid`) as plugin `window` responses. Checkpoint digests and JSON
+  payloads match the plugin across `outline`, `outlineLayout`,
+  `outlineLayoutToolsV1`, `outlinePreview`, `window` and `windowUserFilesV1`.
 
 ## Read contract
 

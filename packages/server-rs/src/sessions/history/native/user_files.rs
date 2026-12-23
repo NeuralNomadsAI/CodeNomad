@@ -1,0 +1,227 @@
+//! Read-only `reference-v1` user-file projection mirroring
+//! `packages/opencode-plugins/src/opencode/session-pruning/user-files.ts` and
+//! `user-file-reference.ts`.
+use super::media::{BlobStorage, OwnedBlobOutcome, check_and_normalize_json, owned_media_blob_size, ref_hash};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::{Connection, types::ValueRef};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+pub(super) const USER_FILES_REFERENCE: &str = "reference-v1";
+pub(super) const USER_MESSAGE_INPUT: i64 = 44 * 1024 * 1024;
+pub(super) const USER_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const USER_FILE_COUNT: i64 = 128;
+pub(super) const USER_FILE_BASE64: usize = (USER_FILE_BYTES as usize).div_ceil(3) * 4;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for &b in &digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+/// Mirrors `readInlineUserFile` in `user-file-reference.ts`: accepts only canonical standard
+/// base64 decoding to at most `USER_FILE_BYTES`.
+fn read_inline_user_file(value: &str) -> Option<Vec<u8>> {
+    if value.len() > USER_FILE_BASE64 {
+        return None;
+    }
+    let bytes = STANDARD.decode(value).ok()?;
+    if (bytes.len() as u64) > USER_FILE_BYTES {
+        return None;
+    }
+    (STANDARD.encode(&bytes) == value).then_some(bytes)
+}
+
+/// Mirrors `userFileLabel` in `user-file-reference.ts`.
+fn user_file_label(raw_name: Option<&str>, raw_mime: Option<&str>, digest: Option<&str>) -> Value {
+    let name = raw_name.and_then(|s| s.rsplit(['/', '\\']).next()).filter(|s| !s.is_empty());
+    let mime = match raw_mime {
+        Some(m) if !m.is_empty() => m.chars().take(256).collect::<String>(),
+        _ => "application/octet-stream".to_owned(),
+    };
+    let source = match digest {
+        Some(sha) => json!({ "type": "deferred", "sha256": sha }),
+        None => json!({ "type": "unavailable" }),
+    };
+    let mut map = Map::with_capacity(3);
+    if let Some(n) = name {
+        map.insert("name".into(), Value::String(n.chars().take(1024).collect()));
+    }
+    map.insert("mime".into(), Value::String(mime));
+    map.insert("source".into(), source);
+    Value::Object(map)
+}
+
+pub(super) enum UserFilesProjection {
+    Ok { data: Map<String, Value>, float_count: usize },
+    UnsupportedStorage,
+    Cancelled,
+    Fallback(&'static str),
+}
+
+fn opt_text<'a>(val: ValueRef<'a>) -> Result<Option<&'a str>, &'static str> {
+    match val {
+        ValueRef::Null => Ok(None),
+        ValueRef::Text(b) => std::str::from_utf8(b).map(Some).map_err(|_| "user_files_utf8"),
+        _ => Ok(None),
+    }
+}
+
+/// Mirrors `projectStoredUserFiles` in `user-files.ts`.
+pub(super) fn project_stored_user_files(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    blob_storage: &mut Option<BlobStorage>,
+    session_id: &str,
+    message_id: &str,
+    budget: i64,
+    cancelled: &dyn Fn() -> bool,
+) -> UserFilesProjection {
+    if cancelled() {
+        return UserFilesProjection::Cancelled;
+    }
+    let header_res = conn.query_row(
+        "SELECT content, typeof(content) AS kind, files FROM (\
+           SELECT CASE WHEN octet_length(json_remove(data,'$.files'))<=? THEN json_remove(data,'$.files') END AS content, \
+             CASE WHEN json_type(data,'$.files') IS NULL THEN 0 \
+               WHEN json_type(data,'$.files')='array' THEN json_array_length(data,'$.files') \
+               ELSE -1 END AS files \
+           FROM session_message WHERE session_id=? AND id=? AND type='user' AND octet_length(data)<=?)",
+        rusqlite::params![budget, session_id, message_id, USER_MESSAGE_INPUT],
+        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+    );
+    let (content_opt, kind, file_count) = match header_res {
+        Ok(row) => row,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return UserFilesProjection::UnsupportedStorage,
+        Err(_) => {
+            return if cancelled() {
+                UserFilesProjection::Cancelled
+            } else {
+                UserFilesProjection::Fallback("user_files_header_query")
+            };
+        }
+    };
+    let Some(content_str) = content_opt else {
+        return UserFilesProjection::UnsupportedStorage;
+    };
+    if kind != "text" || !(0..=USER_FILE_COUNT).contains(&file_count) {
+        return UserFilesProjection::UnsupportedStorage;
+    }
+
+    let mut data_val: Value = match serde_json::from_str(&content_str) {
+        Ok(v) => v,
+        Err(_) => return UserFilesProjection::Fallback("user_files_json_parse"),
+    };
+    let float_count = match check_and_normalize_json(&mut data_val) {
+        Ok(n) => n,
+        Err(cause) => return UserFilesProjection::Fallback(cause),
+    };
+    let Value::Object(mut data) = data_val else {
+        return UserFilesProjection::Fallback("user_files_non_object");
+    };
+    if file_count == 0 {
+        return UserFilesProjection::Ok { data, float_count };
+    }
+
+    let mut stmt = match conn.prepare(
+        "SELECT f.type AS kind, substr(json_extract(f.value,'$.name'),1,1024) AS name, \
+           substr(json_extract(f.value,'$.mime'),1,256) AS mime, substr(json_extract(f.value,'$.uri'),1,71) AS uri, \
+           substr(json_extract(f.value,'$.source.type'),1,16) AS source, \
+           CASE WHEN length(json_extract(f.value,'$.data'))<=? THEN json_extract(f.value,'$.data') END AS inline \
+         FROM session_message m, json_each(\
+           CASE WHEN octet_length(m.data)<=? AND json_type(m.data,'$.files')='array' THEN m.data END,'$.files'\
+         ) f WHERE m.session_id=? AND m.id=? AND m.type='user'",
+    ) {
+        Ok(s) => s,
+        Err(_) => return UserFilesProjection::Fallback("user_files_each_prepare"),
+    };
+    let mut rows =
+        match stmt.query(rusqlite::params![USER_FILE_BASE64 as i64, USER_MESSAGE_INPUT, session_id, message_id]) {
+            Ok(r) => r,
+            Err(_) => {
+                return if cancelled() {
+                    UserFilesProjection::Cancelled
+                } else {
+                    UserFilesProjection::Fallback("user_files_each_query")
+                };
+            }
+        };
+
+    let mut files = Vec::with_capacity(file_count as usize);
+    while let Some(row) = match rows.next() {
+        Ok(r) => r,
+        Err(_) => {
+            return if cancelled() {
+                UserFilesProjection::Cancelled
+            } else {
+                UserFilesProjection::Fallback("user_files_each_step")
+            };
+        }
+    } {
+        if cancelled() {
+            return UserFilesProjection::Cancelled;
+        }
+        let Ok(f_kind) = row.get::<_, String>(0) else {
+            return UserFilesProjection::UnsupportedStorage;
+        };
+        if f_kind != "object" {
+            return UserFilesProjection::UnsupportedStorage;
+        }
+        let name = match row.get_ref(1).map_err(|_| "user_files_col").and_then(opt_text) {
+            Ok(v) => v,
+            Err(c) => return UserFilesProjection::Fallback(c),
+        };
+        let mime = match row.get_ref(2).map_err(|_| "user_files_col").and_then(opt_text) {
+            Ok(v) => v,
+            Err(c) => return UserFilesProjection::Fallback(c),
+        };
+        let uri = match row.get_ref(3).map_err(|_| "user_files_col").and_then(opt_text) {
+            Ok(v) => v,
+            Err(c) => return UserFilesProjection::Fallback(c),
+        };
+        let source = match row.get_ref(4).map_err(|_| "user_files_col").and_then(opt_text) {
+            Ok(v) => v,
+            Err(c) => return UserFilesProjection::Fallback(c),
+        };
+        let inline = match row.get_ref(5).map_err(|_| "user_files_col").and_then(opt_text) {
+            Ok(v) => v,
+            Err(c) => return UserFilesProjection::Fallback(c),
+        };
+
+        let uri_val = uri.map(|u| Value::String(u.to_owned()));
+        let hash = ref_hash(uri_val.as_ref());
+        let digest = if let Some(h) = hash {
+            if blob_storage.is_none() {
+                match BlobStorage::inspect(conn, blobs_dir) {
+                    Ok(s) => *blob_storage = Some(s),
+                    Err(cause) => return UserFilesProjection::Fallback(cause),
+                }
+            }
+            let storage = blob_storage.as_ref().expect("initialized above");
+            match owned_media_blob_size(conn, storage, session_id, message_id, h, cancelled) {
+                OwnedBlobOutcome::Found(sz) if sz <= USER_FILE_BYTES => Some(h.to_owned()),
+                OwnedBlobOutcome::Found(_) | OwnedBlobOutcome::Missing => None,
+                OwnedBlobOutcome::Cancelled => return UserFilesProjection::Cancelled,
+                OwnedBlobOutcome::Fallback(c) => return UserFilesProjection::Fallback(c),
+            }
+        } else if source == Some("uri") {
+            None
+        } else {
+            inline.and_then(read_inline_user_file).map(|bytes| sha256_hex(&bytes))
+        };
+
+        files.push(user_file_label(name, mime, digest.as_deref()));
+    }
+
+    if files.len() as i64 != file_count {
+        return UserFilesProjection::UnsupportedStorage;
+    }
+    data.insert("files".into(), Value::Array(files));
+    UserFilesProjection::Ok { data, float_count }
+}

@@ -54,23 +54,27 @@ struct CachedBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CachedCandidate {
-    Path(PathBuf),
+    Resolved { db_path: PathBuf, blobs_dir: Option<PathBuf> },
     LastingFallback(&'static str),
 }
 
 #[derive(Default)]
 pub(super) struct BindingCache {
     entries: VecDeque<CachedBinding>,
-    endpoint_state: Option<(EndpointKey, CachedCandidate)>,
+    endpoint_states: VecDeque<(EndpointKey, CachedCandidate)>,
 }
 
 impl BindingCache {
     pub(super) fn candidate(&self, endpoint: &EndpointKey) -> Option<CachedCandidate> {
-        self.endpoint_state.as_ref().filter(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
+        self.endpoint_states.iter().find(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
     }
 
     pub(super) fn set_candidate(&mut self, endpoint: EndpointKey, state: CachedCandidate) {
-        self.endpoint_state = Some((endpoint, state));
+        self.endpoint_states.retain(|(k, _)| k != &endpoint);
+        while self.endpoint_states.len() >= MAX_CACHED_BINDINGS {
+            self.endpoint_states.pop_front();
+        }
+        self.endpoint_states.push_back((endpoint, state));
     }
 
     pub(super) fn contains(&mut self, endpoint: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
@@ -212,6 +216,18 @@ pub(super) fn database_path_from_env(env: &[(String, String)], channel: &str) ->
         format!("opencode-{sanitized}.db")
     };
     Some(data.join(file))
+}
+
+/// Mirrors `databaseBlobsDir` in `media-blob.ts` using the daemon's frozen environment: when
+/// `OPENCODE_DB` relocates the database file, OpenCode's BlobStore still writes under
+/// `<opencodeDataDirectory>/blobs`; otherwise blobs sit next to the canonical database file.
+pub(super) fn blobs_dir_from_env(env: &[(String, String)], canonical_db_path: &Path) -> Option<PathBuf> {
+    if let Some(explicit) = env_lookup(env, "OPENCODE_DB")
+        && explicit != ":memory:"
+    {
+        return opencode_data_dir(env).map(|d| d.join("blobs"));
+    }
+    canonical_db_path.parent().map(|p| p.join("blobs"))
 }
 
 /// Rejects relative, UNC, WSL, Windows device, `:memory:` and control-character paths.

@@ -26,6 +26,10 @@ pub(super) fn non_listening_socket() -> tokio::net::TcpSocket {
 
 impl Native {
     pub(crate) fn test_connection(address: SocketAddr) -> Self {
+        Self::test_connection_with_identity(address, 0, "")
+    }
+
+    pub(crate) fn test_connection_with_identity(address: SocketAddr, pid: u64, version: &str) -> Self {
         let url = Url::parse(&format!("http://{address}")).unwrap();
         let client = Client::builder().no_proxy().build().unwrap();
         let keepalive_client = Client::builder().no_proxy().build().unwrap();
@@ -43,8 +47,8 @@ impl Native {
             endpoint: RwLock::new(Some(Arc::new(Endpoint {
                 url,
                 password: "synthetic".into(),
-                version: String::new(),
-                pid: 0,
+                version: version.into(),
+                pid,
             }))),
             capabilities: RwLock::new(admission::Capabilities::default()),
             lifecycle: RwLock::new(None),
