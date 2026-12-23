@@ -280,6 +280,37 @@ async fn a_fork_made_with_its_project_closed_can_be_switched_to_autonomous() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A folder without Git is an ordinary project; a "global" conversation is placed by its folder alone.
+#[tokio::test]
+async fn a_fork_in_a_folder_without_git_is_recorded() {
+    let _git = crate::git::test_git_serial().await;
+    for (open, project) in [(true, "prj_perm"), (true, "global"), (false, "global")] {
+        let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-plain")).unwrap();
+        let plain = dir.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let plain_str = plain.to_string_lossy().into_owned();
+        let (mut parent, native) = supervised_parent(&plain_str, FORKED - 5);
+        parent["projectID"] = json!(project);
+        let (mut fork, event) = add_fork(&native, &plain_str);
+        fork["projectID"] = json!(project);
+        native
+            .lock()
+            .unwrap()
+            .sessions
+            .extend([("ses_parent".into(), parent.clone()), ("ses_fork".into(), fork.clone())]);
+        let (addr, server) = spawn_native(native).await;
+        let app = build_app(&dir, addr, if open { vec![make_workspace(&plain)] } else { vec![] });
+        let endpoint = app.native.endpoint().unwrap();
+        remember(&app.settings, &key(&parent).unwrap(), None, Some(record(&parent, &rules::start(), None))).unwrap();
+
+        process(&app, &endpoint, &CancellationToken::new(), &event).await;
+
+        assert!(saved(&app.settings, &key(&fork).unwrap()).unwrap().is_some(), "open={open} project={project}");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// The fork must stay unrecorded when the folder changes under the proof, or the source after the fork.
 #[tokio::test]
 async fn a_closed_fork_is_not_recorded_once_its_folder_or_its_source_changed() {

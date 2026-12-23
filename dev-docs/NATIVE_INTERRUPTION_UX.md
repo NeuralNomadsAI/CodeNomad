@@ -595,7 +595,9 @@ Supervised write may append a separately identifiable block. A verified root
 fork copy can be rewritten or removed.
 Child-copy verification checks the immediate parent or direct fork source;
 a fork also requires that source untouched since the copy. Verification needs
-no open project: the folder is then proven under the server's root.
+neither Git nor an open project (the folder is then proven under the server's
+root). The conversation's project must be the one OpenCode gives its folder,
+except `"global"`, which the folder alone places.
 Verified copies in children or unowned forks permit additive deny refreshes
 while preserving the stored rules. A new child of an existing subagent can
 therefore inherit that subagent's rules after the root's mode has changed
@@ -681,9 +683,9 @@ also cover a missing CodeNomad route: a plain `404 Not Found` maps to
   differs from the admitted checkout, plus Git project-ID consistency on linked
   worktrees), and passes that explicit `projectID` to `GET /api/permission/saved`
   (avoiding OpenCode's unfiltered listing when `projectID` is empty).
-  An empty native ID fails with `502`. A literal `"global"` ID on an
-  otherwise valid root returns `403` (`global_scope_not_allowed`). Both
-  fixtures record zero requests to the saved-rules endpoint.
+  An empty native ID fails with `502` and records zero requests to the
+  saved-rules endpoint. The `"global"` ID lists like any other: its rules apply
+  to the folder that resolves to it.
 - Every returned row is validated against the resolved `project.id`; mixed or
   malformed rows fail the full request (`502`). Responses are capped at 2 MiB
   and 2,000 items (`413`, `code: "too_large"`), with no silent truncation.

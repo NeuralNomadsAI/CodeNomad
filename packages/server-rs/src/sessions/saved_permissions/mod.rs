@@ -39,12 +39,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_LOCATION_BYTES: usize = 128 * 1024;
 const MAX_UPSTREAM_BYTES: usize = 2 * 1024 * 1024;
 
-/// Policy gate for a literal `"global"` project ID.
-/// Ordinary non-VCS folders receive a per-directory `project.id` (`directoryID`) in OpenCode
-/// (`v2.4.2..v2.6.6`) and are admitted normally; only a literal `"global"` scope is refused
-/// explicitly (never simulating an empty list).
-const ALLOW_GLOBAL_SCOPE: bool = false;
-
 struct AdmittedLocation {
     directory: String,
     canonical: PathBuf,
@@ -316,13 +310,6 @@ async fn resolve_location_project(
         && project_id != expected
     {
         return Err(error(Status::FORBIDDEN, "Location does not belong to workspace"));
-    }
-    if project_id == "global" && !ALLOW_GLOBAL_SCOPE {
-        return Err(coded_error(
-            Status::FORBIDDEN,
-            "Saved permissions are not available for shared global scope",
-            "global_scope_not_allowed",
-        ));
     }
     Ok(ResolvedProject { id: project_id, shared_git_paths })
 }

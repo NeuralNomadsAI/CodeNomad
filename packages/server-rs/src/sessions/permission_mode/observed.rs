@@ -43,8 +43,8 @@ struct Place {
 }
 
 impl Place {
-    /// Without a workspace, no open project owns the conversation: its folder under the authorized root is proven
-    /// as for a Direct reply, and its project must be the one OpenCode gives that folder.
+    /// The folder is an open project's, or without a workspace proven under the authorized root as for a Direct
+    /// reply. Git is not needed: the conversation's project must be the one OpenCode gives that folder.
     async fn load(app: &App, endpoint: &Arc<Endpoint>, workspace: Option<&Workspace>, row: &Value) -> Option<Self> {
         if row["metadata"].get("codenomad.schedule-carrier").is_some() {
             return None;
@@ -52,22 +52,13 @@ impl Place {
         let dir = directory(row)?;
         let project = row["projectID"].as_str()?;
         let owned = match workspace {
-            Some(workspace) => {
-                let owned = worktrees::ownership::resolve(app, workspace, dir).await?;
-                if !worktrees::native_project(app, workspace, project).await.ok()? {
-                    return None;
-                }
-                owned
-            }
-            None => {
-                let owned = worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??;
-                let native = location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()?;
-                if project == "global" || native != project {
-                    return None;
-                }
-                owned
-            }
+            Some(workspace) => worktrees::ownership::resolve(app, workspace, dir).await?,
+            None => worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??,
         };
+        // "global" names no project in particular: only the folder places such a conversation.
+        if project != "global" && location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()? != project {
+            return None;
+        }
         let own = |path: PathBuf| fs_util::host_identity(&path).ok().map(|identity| (path, identity));
         let checkout = fence::identity(&owned.checkout);
         let folder = own(owned.directory.into())?;
