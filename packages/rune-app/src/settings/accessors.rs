@@ -189,6 +189,28 @@ pub(crate) fn invalidate_telegram_status(s: &State, backend: &Backend) {
     }
 }
 
+pub(crate) fn invalidate_discord_status(s: &State, backend: &Backend) {
+    let prefs = s.settings.shared.borrow();
+    if prefs
+        .backend
+        .as_ref()
+        .is_some_and(|bound| bound.client.same_connection(&backend.client))
+    {
+        prefs.invalidate_discord();
+    }
+}
+
+pub(crate) fn invalidate_slack_status(s: &State, backend: &Backend) {
+    let prefs = s.settings.shared.borrow();
+    if prefs
+        .backend
+        .as_ref()
+        .is_some_and(|bound| bound.client.same_connection(&backend.client))
+    {
+        prefs.invalidate_slack();
+    }
+}
+
 pub(crate) fn invalidate_project_visibility(s: &State, source: &Backend) -> bool {
     let mut prefs = s.settings.shared.borrow_mut();
     if prefs

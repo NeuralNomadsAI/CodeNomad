@@ -8,13 +8,16 @@ use rune::{Waker, edit::TextEdit};
 use std::time::Duration;
 
 pub(super) mod approval;
+mod bridge_common;
 mod device_actions;
 mod direct;
+mod discord;
 mod pairing_view;
 mod poll;
 mod qr;
 mod requests;
 mod server_target;
+mod slack;
 mod telegram;
 #[cfg(test)]
 mod tests;
@@ -84,6 +87,8 @@ pub(super) struct Remote {
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
     telegram: telegram::TelegramBridge,
+    discord: discord::DiscordBridge,
+    slack: slack::SlackBridge,
     server: super::opencode::remote::State,
 }
 
@@ -196,6 +201,8 @@ impl Remote {
             || matches!(self.flight, Some((_, None, _)))
             || self.direct.has_unresolved_write()
             || self.telegram.has_unresolved_write()
+            || self.discord.has_unresolved_write()
+            || self.slack.has_unresolved_write()
     }
 
     pub fn close(&mut self) {
@@ -211,13 +218,19 @@ impl Remote {
             || !self.detached_mutations.is_empty();
         self.direct.close();
         self.telegram.close();
+        self.discord.close();
+        self.slack.close();
         let direct = std::mem::take(&mut self.direct);
         let telegram = std::mem::take(&mut self.telegram);
+        let discord = std::mem::take(&mut self.discord);
+        let slack = std::mem::take(&mut self.slack);
         let mut server = std::mem::take(&mut self.server);
         server.dismiss_picker();
         *self = Self {
             direct,
             telegram,
+            discord,
+            slack,
             server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),

@@ -137,3 +137,27 @@ Yerel Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri ar
 Telegram köprüsü yönetimi **yalnızca yerel ana bilgisayara özeldir** (`/api/telegram/*` eşleştirilmiş uzak istemcilerde engellenir). Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Özel bir konudaki yanıtlar, doğrudan mesaj yanıtları ve satır içi seçim düğmeleri ilgili oturuma geri yönlendirilir; konular arası çapraz yanıtlar ve belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
 
 İzinler, yerel formlar ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
+
+## Discord köprüsü {#discord-bridge}
+
+Yerleşik Discord köprüsü, herkese açık bir webhook uç noktası olmadan Discord Gateway v10 üzerinden CodeNomad ile eşleştirilmiş Discord özel mesajları veya özel kanalları arasında Direct konularını çift yönlü yansıtır.
+
+1. Yerel ana bilgisayarda **Ayarlar → Uzaktan erişim → Discord** bölümünü açın.
+2. Ayrı bir Discord botu oluşturmak için **Discord Developer Portal’ı aç** seçeneğini kullanın, belirteci **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** düğmesine basın. CodeNomad belirteci kaydetmeden önce Discord ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanı hemen temizler.
+3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `!pair <CODE>` komutunu kopyalayın ve botla özel mesajda veya özel kanalda gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
+4. **Bağlı Direct konuları** altında bir **Direct konusu** seçip **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
+5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan kanal** seçmek, eşleştirilmiş kanalları yönetmek, **Belirteci değiştir** veya **Botu kaldır** işlemleri için **Gelişmiş** bölümünü açın.
+
+Discord köprüsü yönetimi **yalnızca yerel ana bilgisayarda** kullanılabilir (`/api/discord/*` eşleştirilmiş uzak istemcilerde engellenir). İzinler, yerleşik formlar ve Wayfinder insan kapıları CodeNomad içinde kalır ve Discord’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini kullanın.
+
+## Slack köprüsü {#slack-bridge}
+
+Yerleşik Slack köprüsü, herkese açık bir webhook veya açık bağlantı noktası olmadan Socket Mode üzerinden CodeNomad ile eşleştirilmiş Slack özel mesajları arasında Direct konularını çift yönlü yansıtır.
+
+1. Yerel ana bilgisayarda **Ayarlar → Uzaktan erişim → Slack** bölümünü açın.
+2. Socket Mode etkin bir Slack uygulaması oluşturmak için **Slack Apps’i aç** seçeneğini kullanın, **Bot belirteci (xoxb-)** ve **Uygulama düzeyi belirteci (xapp-)** alanlarını doldurun ve **Doğrula ve kaydet** düğmesine basın. CodeNomad her iki belirteci kaydetmeden önce Slack ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanları hemen temizler.
+3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `pair <CODE>` komutunu kopyalayın ve Slack uygulamasına özel mesaj olarak gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
+4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her aracıyı kendi Slack ileti dizisinde ayırmak için **Özel Slack ileti dizisi oluştur** anahtarını açık bırakın ve **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
+5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan DM** seçmek, eşleştirilmiş Slack özel mesajlarını yönetmek, **Belirteçleri değiştir** veya **Uygulamayı kaldır** işlemleri için **Gelişmiş** bölümünü açın.
+
+Slack köprüsü yönetimi **yalnızca yerel ana bilgisayarda** kullanılabilir (`/api/slack/*` eşleştirilmiş uzak istemcilerde engellenir). İzinler, yerleşik formlar ve Wayfinder insan kapıları CodeNomad içinde kalır ve Slack’ten onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Uygulamayı kaldır** seçeneğini kullanın.

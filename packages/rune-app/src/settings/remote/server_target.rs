@@ -19,7 +19,9 @@ use std::{cell::RefCell, rc::Rc};
 impl Remote {
     pub fn dismiss_picker(&mut self) -> bool {
         let closed_telegram = self.telegram.dismiss_picker();
-        self.server.dismiss_picker() || closed_telegram
+        let closed_discord = self.discord.dismiss_picker();
+        let closed_slack = self.slack.dismiss_picker();
+        self.server.dismiss_picker() || closed_telegram || closed_discord || closed_slack
     }
 
     pub(super) fn local_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
@@ -99,6 +101,8 @@ impl ServerPicker for Remote {
             || self.starting.is_some()
             || !self.detached_mutations.is_empty()
             || self.telegram.has_write_in_flight()
+            || self.discord.has_write_in_flight()
+            || self.slack.has_write_in_flight()
         {
             self.server.dismiss_picker();
             return;

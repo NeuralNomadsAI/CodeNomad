@@ -76,14 +76,14 @@ pub(crate) use accessors::toggle_message_timeline;
 pub(crate) use accessors::{
     add_recent_model, auto_cleanup_blank_sessions, auto_expand_active_subsessions,
     blocks_shell_shortcuts, confirm_mission_delete, hidden_models, hold_long_assistant_replies,
-    icon_session_status, invalidate_device_requests, invalidate_project_visibility,
-    invalidate_telegram_status, is_model_visible, keep_unseen_subagent_idle_status, match_shortcut,
-    message_usage_visibility, model_favorites, model_favorites_only, multi_backend,
-    queues_follow_ups, recent_models, remote_servers_snapshot, scroll_controls_in_timeline_corner,
-    set_model_favorites_only, show_prompt_voice_input, show_provider_usage_credit_balance,
-    show_timeline, speech_playback_mode, speech_tts_format, state_loaded,
-    stop_confirming_mission_delete, toggle_favorite_model, transcript_mode,
-    transcript_visibility_mask, window_filter_header,
+    icon_session_status, invalidate_device_requests, invalidate_discord_status,
+    invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
+    is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
+    model_favorites, model_favorites_only, multi_backend, queues_follow_ups, recent_models,
+    remote_servers_snapshot, scroll_controls_in_timeline_corner, set_model_favorites_only,
+    show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
+    speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
+    toggle_favorite_model, transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(mobile)]
 use android_unconfirmed::sync_android_unconfirmed;
