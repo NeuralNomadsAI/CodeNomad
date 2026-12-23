@@ -1,10 +1,11 @@
-use super::super::{Preferences, ServerOwner, chrome, opencode, remote, responsive::Section};
+use super::super::{Preferences, ServerOwner, opencode, remote, responsive::Section};
 use super::pairing_required;
 use crate::{State, strings::t};
 use rune::{El, col};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
+    settings as chrome,
 };
 
 fn approval_access(s: &mut State) -> Option<&mut remote::Remote> {

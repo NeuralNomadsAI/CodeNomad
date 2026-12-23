@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn router_admits_local_logs_and_refuses_remote_before_discovery() {
+    async fn router_admits_local_and_paired_callers_and_refuses_others_before_discovery() {
         use axum::{Extension, Router, middleware::from_fn_with_state};
         use std::sync::Arc;
         use tokio_util::sync::CancellationToken;
@@ -518,6 +518,15 @@ mod tests {
             .unwrap();
         assert_eq!(paired.status(), Status::OK);
         let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+
+        let unpaired = client
+            .get(format!("http://{remote_addr}/api/opencode/logs"))
+            .header(header::HOST, "10.0.0.5:9898")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unpaired.status(), Status::UNAUTHORIZED);
+        assert!(!marker.exists(), "an unpaired request must be refused before spawning discovery");
 
         let remote_res = client
             .get(format!("http://{remote_addr}/api/opencode/logs"))
