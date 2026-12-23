@@ -162,6 +162,8 @@ Con CodeNomad funcionando, los agentes pueden buscar conversaciones guardadas de
 
 Cerrar un proyecto o todas las ventanas no detiene las misiones: el servidor CodeNomad continúa sus rondas y su calendario. Si se detiene el propio servidor, un agente que ya está trabajando termina su ronda y las misiones siguen cuando el servidor vuelve; las ejecuciones programadas omitidas mientras tanto se realizan una sola vez. Lo que pausaste o detuviste sigue así.
 
+Si vuelve a una versión de CodeNomad anterior a las misiones en el servidor, regresan tal como estaban al actualizar, en pausa: reanude las que deban continuar.
+
 Una Misión puntual en curso sigue asignando sus tareas y entregando sus informes aunque ninguna ventana de CodeNomad tenga el proyecto abierto. Las variables de entorno y los ajustes de permisos cambiados en CodeNomad vuelven a aplicarse a esas conversaciones cuando el proyecto está abierto.
 
 ## Pausa, parada y acciones no confirmadas {#controls-recovery}

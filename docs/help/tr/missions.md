@@ -162,6 +162,8 @@ CodeNomad çalışırken ajanlar kayıtlı proje konuşmalarını arayabilir. Ö
 
 Bir projeyi veya tüm pencereleri kapatmak Görevleri durdurmaz: CodeNomad sunucusu turlarını ve takvimlerini sürdürür. Sunucunun kendisi durursa çalışmakta olan ajan turunu bitirir, sunucu geri geldiğinde Görevler devam eder; bu sırada kaçırılan zamanlanmış çalıştırmalar bir kez yapılır. Duraklattığınız veya durdurduğunuz şeyler öyle kalır.
 
+Görevlerin henüz sunucuda çalışmadığı bir CodeNomad sürümüne dönerseniz, güncelleme anındaki hâlleriyle ve duraklatılmış olarak geri gelirler: sürmesi gerekenleri devam ettirin.
+
 Çalışan tek seferlik Görev, projeyi açık tutan bir CodeNomad penceresi yokken de işlerini atamayı ve raporlarını iletmeyi sürdürür. CodeNomad'da değiştirilen ortam değişkenleri ve izin ayarları, proje açıldığında bu konuşmalara yeniden uygulanır.
 
 ## Duraklatma, durdurma ve doğrulanmamış işlemler {#controls-recovery}

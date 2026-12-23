@@ -162,6 +162,8 @@ While CodeNomad is running, agents can search saved conversations in this projec
 
 Closing a project or every window does not stop Missions: the CodeNomad server goes on with their rounds and schedules. When the server itself stops, an agent already at work finishes its round, then Missions go on once the server is back; scheduled runs missed meanwhile happen once. What you paused or stopped stays that way.
 
+If you go back to a version of CodeNomad from before Missions ran in its server, they return as they were at the update, paused: resume those that should go on.
+
 A running one-time Mission keeps assigning its tasks and delivering their reports while no CodeNomad window has the project open. Environment variables and permission settings changed in CodeNomad apply to those conversations again once the project is open.
 
 ## Pause, Stop and unconfirmed actions {#controls-recovery}

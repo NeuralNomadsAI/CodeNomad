@@ -167,7 +167,8 @@ await withCodenomadRs({
   const calendar = await read(daily.missionID)
   assert.equal(calendar.title, "DAILY")
   const moved = new DatabaseSync(record, { readOnly: true })
-  assert.equal(moved.prepare("SELECT status FROM mission WHERE id = 'msn_orphan'").get().status, "paused")
+  // A plugin that refuses everything does not tell which Missions it no longer finds.
+  assert.equal(moved.prepare("SELECT status FROM mission WHERE id = 'msn_orphan'").get().status, broken ? "idle" : "paused")
   assert.equal(moved.prepare("SELECT count(*) AS count FROM mission").get().count, 5)
   moved.close()
   assert.deepEqual([calendar.status, calendar.schedules[0].trigger.cron, calendar.schedules[0].enabled], ["idle", "0 4 * * *", true])

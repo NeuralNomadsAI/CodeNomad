@@ -162,6 +162,8 @@ Bei laufendem CodeNomad können Agenten gespeicherte Projektunterhaltungen suche
 
 Ein Projekt oder alle Fenster zu schließen stoppt Missionen nicht: Der CodeNomad-Server führt ihre Runden und Zeitpläne weiter. Stoppt der Server selbst, beendet ein bereits arbeitender Agent seine Runde, und die Missionen laufen weiter, sobald der Server zurück ist; inzwischen ausgefallene geplante Läufe werden einmal nachgeholt. Was Sie pausiert oder gestoppt haben, bleibt so.
 
+Wenn Sie zu einer CodeNomad-Version zurückkehren, in der Missionen noch nicht im Server liefen, kommen sie im Stand der Aktualisierung und pausiert zurück: Setzen Sie diejenigen fort, die weiterlaufen sollen.
+
 Eine laufende einmalige Mission weist ihre Aufgaben weiter zu und stellt deren Berichte zu, auch wenn kein CodeNomad-Fenster das Projekt geöffnet hat. In CodeNomad geänderte Umgebungsvariablen und Berechtigungseinstellungen gelten für diese Unterhaltungen wieder, sobald das Projekt geöffnet ist.
 
 ## Pause, Stopp und unbestätigte Aktionen {#controls-recovery}
