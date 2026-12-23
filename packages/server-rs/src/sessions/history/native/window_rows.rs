@@ -282,7 +282,7 @@ pub(super) fn trim_reference_budget(
     Ok(kept)
 }
 
-fn sqlite_json_valid(conn: &Connection, raw: &str) -> Result<bool, rusqlite::Error> {
+pub(super) fn sqlite_json_valid(conn: &Connection, raw: &str) -> Result<bool, rusqlite::Error> {
     let valid: i64 = conn.query_row("SELECT json_valid(?)", rusqlite::params![raw], |r| r.get(0))?;
     Ok(valid != 0)
 }
@@ -292,6 +292,68 @@ pub(super) enum ReconstructOutcome {
     Conflict,
     Cancelled,
     Fallback(&'static str),
+}
+
+/// The statement [`each_part`] walks.
+pub(super) fn parts_sql() -> String {
+    format!(
+        "SELECT session_id, ordinal, type, call_id, data FROM session_part WHERE message_id=? ORDER BY ordinal LIMIT {}",
+        MAX_PARTS + 1
+    )
+}
+
+/// Gives `visit` the type, call ID and JSON text of the message's `session_part` rows in ordinal
+/// order, stopping with `Conflict` wherever `message-storage.ts` rejects the rows themselves.
+pub(super) fn each_part(
+    stmt: &mut rusqlite::Statement<'_>,
+    session_id: &str,
+    message_kind: &str,
+    message_id: &str,
+    cancelled: &dyn Fn() -> bool,
+    visit: &mut dyn FnMut(&str, Option<&str>, &str) -> Result<(), ReconstructOutcome>,
+) -> Result<(), ReconstructOutcome> {
+    let failed = |cause: &'static str| {
+        if cancelled() { ReconstructOutcome::Cancelled } else { ReconstructOutcome::Fallback(cause) }
+    };
+    let mut rows = stmt.query(rusqlite::params![message_id]).map_err(|_| failed("window_parts_query"))?;
+    let mut count: i64 = 0;
+    while let Some(pr) = rows.next().map_err(|_| failed("window_parts_step"))? {
+        if cancelled() {
+            return Err(ReconstructOutcome::Cancelled);
+        }
+        count += 1;
+        if count > MAX_PARTS || message_kind != "assistant" {
+            return Err(ReconstructOutcome::Conflict);
+        }
+        let Ok(p_sid) = pr.get::<_, String>(0) else {
+            return Err(ReconstructOutcome::Conflict);
+        };
+        if p_sid != session_id {
+            return Err(ReconstructOutcome::Conflict);
+        }
+        match pr.get_ref(1) {
+            Ok(ValueRef::Integer(ord)) if (0..=MAX_SAFE_INTEGER).contains(&ord) => {}
+            _ => return Err(ReconstructOutcome::Conflict),
+        }
+        let Ok(p_type) = pr.get::<_, String>(2) else {
+            return Err(ReconstructOutcome::Conflict);
+        };
+        let p_call_id = match pr.get_ref(3) {
+            Ok(ValueRef::Null) => None,
+            Ok(ValueRef::Text(b)) => {
+                Some(std::str::from_utf8(b).map_err(|_| ReconstructOutcome::Fallback("window_part_utf8"))?.to_owned())
+            }
+            _ => return Err(ReconstructOutcome::Conflict),
+        };
+        let p_raw = match pr.get_ref(4) {
+            Ok(ValueRef::Text(b)) => {
+                std::str::from_utf8(b).map_err(|_| ReconstructOutcome::Fallback("window_part_utf8"))?
+            }
+            _ => return Err(ReconstructOutcome::Conflict),
+        };
+        visit(&p_type, p_call_id.as_deref(), p_raw)?;
+    }
+    Ok(())
 }
 
 /// Reconstructs one row's stored JSON object (borrowing SQLite's text buffer directly without an
@@ -382,89 +444,33 @@ pub(super) fn reconstruct_row_json(
     let Some(p_stmt) = parts_stmt.as_mut() else {
         return ReconstructOutcome::Fallback("window_parts_stmt_missing");
     };
-    let mut p_rows = match p_stmt.query(rusqlite::params![&row.id]) {
-        Ok(r) => r,
-        Err(_) => {
-            return if cancelled() {
-                ReconstructOutcome::Cancelled
-            } else {
-                ReconstructOutcome::Fallback("window_parts_query")
-            };
-        }
-    };
-
     let mut split_parts: Vec<Value> = Vec::new();
-    let mut count: i64 = 0;
-    while let Some(pr) = match p_rows.next() {
-        Ok(r) => r,
-        Err(_) => {
-            return if cancelled() {
-                ReconstructOutcome::Cancelled
-            } else {
-                ReconstructOutcome::Fallback("window_parts_step")
-            };
-        }
-    } {
-        if cancelled() {
-            return ReconstructOutcome::Cancelled;
-        }
-        count += 1;
-        if count > MAX_PARTS || row.kind != "assistant" {
-            return ReconstructOutcome::Conflict;
-        }
-        let Ok(p_sid) = pr.get::<_, String>(0) else {
-            return ReconstructOutcome::Conflict;
+    let walked = each_part(p_stmt, session_id, &row.kind, &row.id, cancelled, &mut |p_type, p_call_id, p_raw| {
+        let part = parse_with_sqlite_check(p_raw, &mut remaining, true, "window_part_json_parse")?;
+        let Some(p_obj) = part.as_object() else {
+            return Err(ReconstructOutcome::Conflict);
         };
-        if p_sid != session_id {
-            return ReconstructOutcome::Conflict;
-        }
-        match pr.get_ref(1) {
-            Ok(ValueRef::Integer(ord)) if (0..=MAX_SAFE_INTEGER).contains(&ord) => {}
-            _ => return ReconstructOutcome::Conflict,
-        }
-        let Ok(p_type) = pr.get::<_, String>(2) else {
-            return ReconstructOutcome::Conflict;
-        };
-        let p_call_id = match pr.get_ref(3) {
-            Ok(ValueRef::Null) => None,
-            Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
-                Ok(s) => Some(s.to_owned()),
-                Err(_) => return ReconstructOutcome::Fallback("window_part_utf8"),
-            },
-            _ => return ReconstructOutcome::Conflict,
-        };
-        let p_raw = match pr.get_ref(4) {
-            Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
-                Ok(s) => s,
-                Err(_) => return ReconstructOutcome::Fallback("window_part_utf8"),
-            },
-            _ => return ReconstructOutcome::Conflict,
-        };
-        let part_val = match parse_with_sqlite_check(p_raw, &mut remaining, true, "window_part_json_parse") {
-            Ok(v) => v,
-            Err(out) => return out,
-        };
-        let Some(p_obj) = part_val.as_object() else {
-            return ReconstructOutcome::Conflict;
-        };
-        if p_obj.get("type").and_then(Value::as_str) != Some(p_type.as_str()) {
-            return ReconstructOutcome::Conflict;
+        if p_obj.get("type").and_then(Value::as_str) != Some(p_type) {
+            return Err(ReconstructOutcome::Conflict);
         }
         if p_type == "tool" {
             let Some(id_str) = p_obj.get("id").and_then(Value::as_str) else {
-                return ReconstructOutcome::Conflict;
+                return Err(ReconstructOutcome::Conflict);
             };
-            if p_call_id.as_deref() != Some(id_str) {
-                return ReconstructOutcome::Conflict;
+            if p_call_id != Some(id_str) {
+                return Err(ReconstructOutcome::Conflict);
             }
         } else if p_call_id.is_some() {
-            return ReconstructOutcome::Conflict;
+            return Err(ReconstructOutcome::Conflict);
         }
-        split_parts.push(part_val);
+        split_parts.push(part);
+        Ok(())
+    });
+    if let Err(stopped) = walked {
+        return stopped;
     }
-    drop(p_rows);
 
-    if count == 0 {
+    if split_parts.is_empty() {
         return fetch_and_parse_raw(raw_stmt, &mut remaining, true, false);
     }
 

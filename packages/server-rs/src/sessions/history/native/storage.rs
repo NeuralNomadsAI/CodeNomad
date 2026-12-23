@@ -13,6 +13,12 @@ pub(super) const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 pub(super) const READ_BUSY_TIMEOUT: Duration = Duration::from_millis(1000);
 
 pub(super) const BEFORE_REVERT: &str = " AND seq <= coalesce((SELECT revert_at.seq - 1 FROM session_message revert_at WHERE revert_at.id=?), 9223372036854775807)";
+/// `BEFORE_REVERT` for a search joining `session_message raw` with `session_v2 s`.
+pub(super) const BEFORE_SESSION_REVERT: &str = concat!(
+    " AND (s.revert IS NULL OR json_valid(s.revert)=0 OR json_type(s.revert,'$.messageID')!='text'",
+    " OR raw.seq <= coalesce((SELECT revert_at.seq - 1 FROM session_message revert_at ",
+    "WHERE revert_at.id=json_extract(s.revert,'$.messageID') AND revert_at.session_id=s.id), 9223372036854775807))"
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StorageError {

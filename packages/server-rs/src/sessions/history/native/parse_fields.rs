@@ -39,7 +39,9 @@ pub(super) fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Err
     Ok(())
 }
 
-macro_rules! ignore_non_string_variants {
+/// The visitor methods for the scalars a seed does not read. The two macros below and those of
+/// the sibling parsers build on it, naming it by path: a nested macro resolves where it expands.
+macro_rules! ignore_scalars {
     ($ret:expr) => {
         fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
             Ok($ret)
@@ -59,6 +61,12 @@ macro_rules! ignore_non_string_variants {
         fn visit_none<E>(self) -> Result<Self::Value, E> {
             Ok($ret)
         }
+    };
+}
+
+macro_rules! ignore_non_string_variants {
+    ($ret:expr) => {
+        super::parse_fields::ignore_scalars!($ret);
         fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
             drain_seq(seq)?;
             Ok($ret)
@@ -72,28 +80,11 @@ macro_rules! ignore_non_string_variants {
 
 macro_rules! ignore_non_map_variants {
     ($ret:expr) => {
-        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
+        super::parse_fields::ignore_scalars!($ret);
         fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
             Ok($ret)
         }
         fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_unit<E>(self) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_none<E>(self) -> Result<Self::Value, E> {
             Ok($ret)
         }
         fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
@@ -103,7 +94,7 @@ macro_rules! ignore_non_map_variants {
     };
 }
 
-pub(super) use ignore_non_map_variants;
+pub(super) use {ignore_non_map_variants, ignore_non_string_variants, ignore_scalars};
 
 /// Returns `Some(non_blank)` for JSON strings, `None` for any other JSON type.
 pub(super) struct TextNonBlankSeed;

@@ -12,7 +12,8 @@ See [bounded navigation](SESSION_HISTORY_NAVIGATION.md).
 
 Rune's `packages/rune-app/src/timeline/search/` uses `crates/codenomad-client/src/search/`.
 The fixed authenticated CodeNomad routes in `packages/server-rs/src/sessions/`
-call the bundled `codenomad` plugin:
+serve these methods of the bundled `codenomad` plugin, searches
+[natively](#native-search) when they can:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
@@ -27,6 +28,26 @@ temporary plugin KV state.
 Agents use the same bundle's `codenomad.session_search` Code Mode tool to find
 past discussions. Native tool permissions govern execution. Backend presence
 owns both the tool and RPC registrations.
+
+## Native search
+
+The broker answers `history` with `purpose: "search"` and `historyRanked` from
+the local database (`sessions/history/native/search/`) with the plugin's output.
+The plugin answers `stats`, `prune`, the `session_search` tool and every search
+the server has a doubt about.
+
+- A search reads a database once a timeline or window read has
+  [proven it](SESSION_HISTORY_NAVIGATION.md#native-history-reads) to be the
+  daemon's. Two run at a time, each holding one message, at most 32 MiB parsed.
+- The project is the searched conversation's, or the one `GET /api/location`
+  reports for the directory.
+- Literal cursors are interchangeable with the plugin's. A ranked cursor belongs
+  to the server that sealed it: the plugin answers `restart_required` to a page
+  the server cannot continue.
+- Doubts: a busy or unknown database, JSON that SQLite accepts and `serde_json`
+  refuses, a repeated key, an unpaired surrogate in a returned text, an oversized
+  parsed message, a directory Git discovery cannot settle, or Git discovery
+  variables set on the server.
 
 ## Stored-part coverage
 
@@ -480,6 +501,7 @@ later. The fixture uses its own in-memory database and synthetic inputs.
 
 ## Agent conventions
 
+- Change a search rule of the plugin and its copy in `sessions/history/native/search/` together.
 - Ranked search belongs in `history-ranked-store.ts`, with pure ranking in `history-ranking.ts` and the necessary byte predicate in `history-ranked-prefilter.ts`; share scope SQL, readable extraction, text projection and message bounds through `history-content.ts`. Preserve newest-first bounded streaming, deterministic recent-window coverage and the raw-predicate superset property; use native-style indexes in latency regressions. Compute masks only from decoded shared readable sources; unknown projections stay outside IDF and behind known candidates. Preserve the literal `history` RPC contract. Keep Unicode/control-escape selectivity, dotted-I self-matches, tool-heavy rarity/unknown ordering, large-projection responsiveness/reporting, partial results at the judge deadline and verified-match provenance tests whenever ranking changes. `history-ranked-ownership.ts` owns request-local physical ownership and the uncached publication fence; bind both root and common-directory device/inode identities. It uses the plugin's `checkout-identity.ts` with explicit depth limits. Rust implements its own workspace discovery in `packages/server-rs/src/worktrees/`. Never add Git process spawns to ranked ownership, caller scope selectors, caller-supplied regular-expression execution, transcript indexes or generic RPC routes. Tool registration and disposal follow the pruning bundle's backend presence.
 - Run search outside the transcript store. Keep ranked capability scoped to the
   connection, preserve broker order, and report each ranked window's examined

@@ -134,12 +134,12 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
             return Ok(blocked());
         }
         let owned = owned.ok_or_else(location_denied)?;
-        match scope.verify_native_location(&owned.directory).await {
-            Ok(()) => {}
+        let location = match scope.verify_native_location(&owned.directory).await {
+            Ok(location) => location,
             Err(Some(err)) => return Err(err),
             Err(None) => return Ok(blocked()),
-        }
-        let output = match scope.call(&owned, "historyRanked", &request, None, &selected_fences).await {
+        };
+        let output = match scope.call(&owned, "historyRanked", &request, None, &selected_fences, location).await {
             Some(Call::Result(output)) => output,
             Some(Call::Unsupported) => {
                 if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.owned_current(&root).await {

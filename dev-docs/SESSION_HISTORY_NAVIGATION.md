@@ -22,7 +22,8 @@ bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
 blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
-Search, images, attachments and pruning run on the plugin.
+[Searches](SESSION_HISTORY_QUERIES.md#native-search) are native too; images,
+attachments and pruning run on the plugin.
 
 - **Filtered windows** (`window_filter.rs`, `window_scan.rs`,
   `window_assemble.rs`, `window_usage.rs`) give the plugin's answers: the same
