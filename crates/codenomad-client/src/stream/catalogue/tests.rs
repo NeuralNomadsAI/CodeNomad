@@ -924,9 +924,10 @@ fn quota_waits_are_the_latest_announced_and_end_with_the_connection() {
         watch.signals.observe(&frame);
     };
     announce(json!({"ses_1": {"at": 7, "due": 7, "integration": "openai"}}));
-    let waits = watch.take_quota_waits().unwrap();
-    assert_eq!(waits["ses_1"].at, 7);
-    assert!(watch.take_quota_waits().is_none());
+    assert!(watch.take_quota_waits_changed());
+    assert_eq!(watch.quota_wait("ses_1").unwrap().at, 7);
+    assert!(!watch.take_quota_waits_changed());
     watch.signals.disconnected();
-    assert!(watch.take_quota_waits().unwrap().is_empty());
+    assert!(watch.take_quota_waits_changed());
+    assert!(watch.quota_wait("ses_1").is_none());
 }

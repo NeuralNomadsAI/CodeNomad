@@ -61,7 +61,7 @@ impl Signals {
         let quota_changed = frame["type"] == "storage.stateChanged"
             && frame["owner"] == "quotaWaits"
             && QuotaWaits::deserialize(&frame["value"])
-                .map(|waits| *self.quota_waits.lock().unwrap() = Some(waits))
+                .map(|waits| *self.quota_waits.lock().unwrap() = (waits, true))
                 .is_ok();
         let provider_changed = crate::settings::provider_change(frame).is_some_and(|id| {
             let mut marked = self.mark(&self.providers, Some(id));

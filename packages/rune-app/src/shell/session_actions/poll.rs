@@ -54,15 +54,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    if let Some(waits) = s
+    changed |= s
         .screen
         .launcher()
         .and_then(|l| l.catalogue_watch.as_ref())
-        .and_then(|w| w.take_quota_waits())
-    {
-        changed |= s.session_actions.quota_waits != waits;
-        s.session_actions.quota_waits = waits;
-    }
+        .is_some_and(|w| w.take_quota_waits_changed());
 
     // Reconcile scope against active connected project.
     let current = active_scope(s);

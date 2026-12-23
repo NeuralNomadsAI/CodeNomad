@@ -69,9 +69,10 @@ fn retry_at(millis: u64) -> Option<String> {
 
 /// The restart the server holds until the quota resets, with a way to call it off.
 fn quota_wait_notice(s: &State, session: &str) -> Option<El> {
-    let wait = s.session_actions.quota_waits.get(session)?;
+    let watch = s.screen.launcher()?.catalogue_watch.as_ref()?;
+    let wait = watch.quota_wait(session)?;
     let mut parts = vec![
-        wait.integration.clone(),
+        wait.integration,
         strings::t("sessionList.status.quota").to_owned(),
     ];
     parts.extend(retry_at(wait.at));

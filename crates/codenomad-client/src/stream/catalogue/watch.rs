@@ -1,7 +1,7 @@
 use super::super::{Backend, Duration, Input, SeqCst, State, runtime, start};
 use super::signals::Signals;
 use super::{
-    AttentionHint, CatalogueChanges, ProviderMoves, QuotaWaits, SessionActivityHint,
+    AttentionHint, CatalogueChanges, ProviderMoves, QuotaWait, SessionActivityHint,
     SessionActivityKind, SessionCatalogueChanges, pending_observation,
 };
 use crate::{Wake, bounded, transport::WorkspaceEvent};
@@ -132,8 +132,19 @@ impl CatalogueWatch {
         self.signals.session_favorites.swap(false, SeqCst)
     }
 
-    pub fn take_quota_waits(&self) -> Option<QuotaWaits> {
-        self.signals.quota_waits.lock().unwrap().take()
+    /// Read from the watch each time, so that it goes away with its server.
+    pub fn quota_wait(&self, session: &str) -> Option<QuotaWait> {
+        self.signals
+            .quota_waits
+            .lock()
+            .unwrap()
+            .0
+            .get(session)
+            .cloned()
+    }
+
+    pub fn take_quota_waits_changed(&self) -> bool {
+        std::mem::take(&mut self.signals.quota_waits.lock().unwrap().1)
     }
 
     pub fn take_ui_state_changed(&self) -> bool {

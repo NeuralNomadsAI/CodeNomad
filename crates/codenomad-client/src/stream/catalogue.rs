@@ -33,7 +33,7 @@ pub struct QuotaWait {
 }
 
 /// Every such turn, by conversation.
-pub type QuotaWaits = std::collections::HashMap<String, QuotaWait>;
+type QuotaWaits = std::collections::HashMap<String, QuotaWait>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RetryDetails {

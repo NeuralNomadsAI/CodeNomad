@@ -268,8 +268,6 @@ pub(crate) struct Host {
     auto_page_count: usize,
     auto_page_halted: bool,
     pub(in crate::shell) viewport: (f32, f32),
-    /// Turns the server restarts at their quota's reset. By conversation, whatever the project.
-    pub(in crate::shell) quota_waits: codenomad_client::stream::QuotaWaits,
 }
 
 impl Host {
