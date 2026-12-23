@@ -1,0 +1,38 @@
+//! The thread's reply prompt: multi-line, with the composer's send and new-line keys.
+use super::submit_draft_reply;
+use crate::{State, settings::matches_shortcut, strings::t};
+use rune::{El, KeyEvent, TextEdit, Tx};
+use rune_theme_codenomad::{layout, shell::direct as theme};
+
+pub(super) fn input(draft: &TextEdit, scope: &std::rc::Rc<()>) -> El {
+    let (edit_scope, key_scope) = (scope.clone(), scope.clone());
+    layout::composer_input(draft, t("direct.reply.placeholder"))
+        .key(theme::REPLY_INPUT_KEY)
+        .label(t("direct.reply.placeholder"))
+        .on_edit(move |s: &mut State| {
+            if s.current_scope(&edit_scope) {
+                s.shell.direct.active_draft_mut()
+            } else {
+                &mut s.rejected_edit
+            }
+        })
+        .on_input_key(move |s: &mut State, event, tx| {
+            s.current_scope(&key_scope) && key(s, event, tx)
+        })
+}
+
+fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.shell.direct.active_draft_mut().is_composing() {
+        return false;
+    }
+    if matches_shortcut(s, "prompt-newline", event, tx) {
+        s.shell.direct.active_draft_mut().insert("\n");
+    } else if matches_shortcut(s, "prompt-send", event, tx) {
+        if !tx.key_repeat() {
+            submit_draft_reply(s, tx);
+        }
+    } else {
+        return false;
+    }
+    true
+}

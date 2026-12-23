@@ -10,6 +10,7 @@ mod highlight_cache;
 mod html_presentation;
 mod normalize;
 mod panes;
+mod plain;
 mod search;
 mod stream_cache;
 mod style;
@@ -25,6 +26,7 @@ pub use panes::{
 pub(crate) use panes::{code_body, code_viewport};
 #[cfg(target_arch = "wasm32")]
 pub use panes::{wake_on_web_renderer_load, web_renderers};
+pub use plain::plain_text;
 #[cfg(test)]
 use search::prose_has_match;
 use search::prose_ranges_with_images;
