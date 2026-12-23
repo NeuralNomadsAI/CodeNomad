@@ -4,7 +4,7 @@ Provider authentication belongs to the connected OpenCode service, not to the br
 
 ## Connect a model or search provider {#connect}
 
-1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings.
+1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings and **Sound** the [voice providers](#sound).
 2. In that group, choose **Select provider**, then **Connect**. For a model provider already listed below, use **Add account** (+) in its row, including for its first connection.
 3. For a model provider, complete the native **Authentication method** offered: API key, OAuth or command. For OAuth, use **Open authorization page** and submit an authorization code only when requested. Search providers connect with an API key.
 4. Check the configured-provider row after completion.
@@ -111,6 +111,10 @@ Keep tokens/cookies out of shell history, screenshots and reports.
 Changes save automatically. **Default / inherited** uses inherited configuration or the saved native choice; a Project override wins over Global. **Disabled** turns search off at the selected scope; **Automatic provider** requests native automatic provider selection. **Disconnect** removes a saved search key; a connection supplied by an environment variable is labelled read-only and has no **Disconnect**.
 
 Search credentials remain service-global even when the provider choice is Project-scoped. Saving a key does not select it as the search default. For native configuration details, see [OpenCode documentation](https://opencode.ai/v2/docs/) and [OpenCode setup](opencode.md).
+
+## Sound providers {#sound}
+
+In **Settings → Providers**, expand **Sound**. It lists **OpenAI**, **Gemini** and the services compatible with the OpenAI speech API that you add, each with its key state, models, edit and clear actions. They are CodeNomad server settings, available without an open project, and [Voice](voice.md#configure) chooses among them.
 
 ## Image generation and storage {#images}
 

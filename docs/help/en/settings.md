@@ -8,11 +8,11 @@ The desktop **Settings** window uses the selected project's server for project s
 2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
 3. Check the setting's scope and any **Save** action before leaving.
 
-Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
+Most choices apply immediately, including Mission preferences, which save each change as you make it. Sound providers, voice names, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
 
 | State | What it controls |
 | --- | --- |
-| CodeNomad configuration | Shared UI preferences and **Server setting** controls, including Voice API settings, SideCars, Remote Control and Environment Variables. |
+| CodeNomad configuration | Shared UI preferences and **Server setting** controls, including sound providers and Voice choices, SideCars, Remote Control and Environment Variables. |
 | Voice engines | The [desktop dictation engine](voice.md#desktop-dictation) applies across projects on this device. The [conversation engine](voice.md#conversation) is selected for the desktop profile or the browser profile and connected server. |
 | Window/project-tab layout | CodeNomad view state: open panels, selected tabs, reader state and restorable drafts and layout. |
 | Global/Project OpenCode settings | Native plugin/configuration changes at their displayed scope. Project controls require an active project/Location. |

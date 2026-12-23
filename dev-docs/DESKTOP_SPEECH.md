@@ -1,6 +1,16 @@
 # Desktop dictation and voice
 
-`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
+`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice and the Sound group of Settings → Providers. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
+
+## Sound providers
+
+Providers → **Sound** registers them and Voice chooses among them. They are the CodeNomad server's configuration, so the group needs no project and no OpenCode. `packages/server-rs/src/settings/sound_providers.rs` owns the registry.
+
+- `server.soundProviders.<id>` holds `name`, `baseUrl`, `apiKey`, `sttModel`, `ttsModel`, `liveModel`, `ttsVoice` and `liveVoice`. `openai` and `gemini` are fixed services without a name or URL. Any other id is a service compatible with the OpenAI speech API and needs both.
+- `server.speech.sttProvider` and `ttsProvider` name the provider of each direction; `ttsProvider` also takes `system`, the device's voices. An id without a provider is unconfigured.
+- While an id, entry, model or voice is absent, it resolves from the `speech` and `voiceConversation` fields: the same key and URL give one provider, an `api.openai.com` URL is `openai`, and such a model or voice applies only to the provider it was configured with. A save that writes or selects a provider stores those providers in `soundProviders`; the fields stay and the entry wins.
+- A key goes only to the base URL it was saved with: changing the URL without the key drops it, and clearing a key also clears the `speech` or `voiceConversation` field it came from. `OPENAI_API_KEY` goes only to the host's `OPENAI_BASE_URL` (OpenAI's when unset).
+- Keys stay on the server: `sanitize_server` replaces each with `hasApiKey` in reads, patch replies and `storage.configChanged`, and capabilities list each provider with `key: saved|environment|missing`.
 
 ## Authority and persistence
 
@@ -24,7 +34,7 @@
 | `Unchosen` | the server's transcription, else the system's speech input; neither while the server's capabilities are loading or unreadable |
 | `HexNotReady`, `PreferenceUnavailable` | none |
 
-`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
+`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). A server whose `ttsProvider` is `system` reports synthesis as not configured. Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
 
 ## Where a late dictation result goes
 
@@ -105,7 +115,7 @@ endpoint untouched.
 
 ## System voices
 
-[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`).
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen.
 
 ## System dictation
 
@@ -127,7 +137,7 @@ endpoint untouched.
 
 ## Live dictation
 
-When the configured transcription model is `gpt-live-transcribe` (typed in the Dictation settings), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
+When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Sound), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
 
 The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
 

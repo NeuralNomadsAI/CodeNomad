@@ -4,7 +4,7 @@ Anbieterauthentifizierung gehört zum verbundenen OpenCode-Dienst, nicht zum Bro
 
 ## Modell- oder Suchanbieter verbinden {#connect}
 
-1. Öffnen Sie einen Arbeitsbereich und dann **Einstellungen → Anbieter**. **Modelle** ist anfangs aufgeklappt; klappen Sie für Suchanbieter **Websuche** auf. **Bilder** enthält die Bildeinstellungen.
+1. Öffnen Sie einen Arbeitsbereich und dann **Einstellungen → Anbieter**. **Modelle** ist anfangs aufgeklappt; klappen Sie für Suchanbieter **Websuche** auf. **Bilder** enthält die Bildeinstellungen. **Ton** die [Tonanbieter](#sound).
 2. Wählen Sie in dieser Gruppe zuerst **Anbieter auswählen**, dann **Verbinden**. Verwenden Sie bei einem bereits unten aufgeführten Modellanbieter **Konto hinzufügen** (+) in seiner Zeile, auch für die erste Verbindung.
 3. Durchlaufen Sie bei einem Modellanbieter die angebotene native **Authentifizierungsmethode**: API-Schlüssel, OAuth oder Befehl. Verwenden Sie bei OAuth **Autorisierungsseite öffnen** und übermitteln Sie einen Autorisierungscode nur auf Aufforderung. Suchanbieter verbinden sich mit einem API-Schlüssel.
 4. Prüfen Sie nach Abschluss die Zeile des konfigurierten Anbieters.
@@ -111,6 +111,10 @@ Halten Sie Tokens/Cookies aus Shell-Verlauf, Screenshots und Berichten heraus.
 Änderungen speichern automatisch. **Standard / geerbt** verwendet geerbte Konfiguration oder die gespeicherte native Auswahl; eine Projektüberschreibung hat Vorrang vor Global. **Deaktiviert** schaltet die Suche im gewählten Geltungsbereich aus; **Automatischer Anbieter** fordert native automatische Anbieterauswahl an. **Trennen** entfernt einen gespeicherten Suchschlüssel; eine von einer Umgebungsvariable bereitgestellte Verbindung ist als schreibgeschützt gekennzeichnet und hat kein **Trennen**.
 
 Suchzugangsdaten bleiben dienstglobal, auch bei projektbezogener Anbieterwahl. Das Speichern eines Schlüssels wählt ihn nicht als Suchstandard. Native Konfigurationsdetails finden Sie in der [OpenCode-Dokumentation](https://opencode.ai/v2/docs/) und [OpenCode-Einrichtung](opencode.md).
+
+## Tonanbieter {#sound}
+
+Klappen Sie unter **Einstellungen → Anbieter** die Gruppe **Ton** auf. Sie listet **OpenAI**, **Gemini** und die hinzugefügten Dienste mit OpenAI-kompatibler Sprach-API, jeweils mit Schlüsselstatus, Modellen sowie Bearbeiten und Löschen. Es sind Einstellungen des CodeNomad-Servers, auch ohne geöffnetes Projekt verfügbar; unter [Sprache](voice.md#configure) wird zwischen ihnen gewählt.
 
 ## Bildgenerierung und -speicherung {#images}
 
