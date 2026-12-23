@@ -38,6 +38,11 @@ generic RPC access closed.
 - `claim-fence.ts`: native execution-claim and database-identity checks.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
 - `plugin.ts`: native RPC registration and post-commit notifications.
+
+The server holds a read-only copy of `preview`, `planPrune` and the trim walk in
+`packages/server-rs/src/sessions/history/native/cleanup/`, which no route calls
+yet. Change both sides together; its expected values are the plugin's answers on
+`cleanup/fixture.sql`.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
   `assets` lists references from blob sizes and omits missing blobs. `assetRead`
