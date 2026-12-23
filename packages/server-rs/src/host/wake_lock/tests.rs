@@ -1,24 +1,73 @@
 use super::*;
 use serde_json::json;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-#[derive(Default)]
-struct FakeBackend {
-    held: AtomicUsize,
-    acquires: AtomicUsize,
-    releases: AtomicUsize,
-    fail_next: AtomicBool,
-    next_alive: AtomicBool,
-    next_upgradable: AtomicBool,
+fn fast_timing() -> Timing {
+    Timing {
+        check_interval: Duration::from_millis(25),
+        acquire_timeout: Duration::from_millis(80),
+        gnome_backoff_initial: Duration::from_millis(25),
+        gnome_backoff_max: Duration::from_millis(100),
+        stop_timeout: Duration::from_millis(500),
+    }
 }
 
+fn wait_until(timeout: Duration, cond: impl Fn() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(cond(), "condition not met within {timeout:?}");
+}
+
+struct FakeState {
+    held: AtomicUsize,
+    acquires: AtomicUsize,
+    gnome_tries: AtomicUsize,
+    releases: AtomicUsize,
+    aborted: AtomicUsize,
+    fail: AtomicBool,
+    hang: AtomicBool,
+    fallback: AtomicBool,
+    gnome_available: AtomicBool,
+    alive_handles: Mutex<Vec<Arc<AtomicBool>>>,
+}
+
+impl FakeState {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            held: AtomicUsize::new(0),
+            acquires: AtomicUsize::new(0),
+            gnome_tries: AtomicUsize::new(0),
+            releases: AtomicUsize::new(0),
+            aborted: AtomicUsize::new(0),
+            fail: AtomicBool::new(false),
+            hang: AtomicBool::new(false),
+            fallback: AtomicBool::new(false),
+            gnome_available: AtomicBool::new(false),
+            alive_handles: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn kill_current(&self) {
+        for h in self.alive_handles.lock().unwrap().iter() {
+            h.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+struct FakeBackend(Arc<FakeState>);
+
 struct FakeGuard {
-    backend: Arc<FakeBackend>,
+    state: Arc<FakeState>,
     alive: Arc<AtomicBool>,
-    upgradable: bool,
+    name: &'static str,
 }
 
 impl WakeGuard for FakeGuard {
@@ -26,338 +75,174 @@ impl WakeGuard for FakeGuard {
         self.alive.load(Ordering::SeqCst)
     }
 
-    fn can_upgrade(&self) -> bool {
-        self.upgradable
-    }
-
     fn backend_name(&self) -> &'static str {
-        if self.upgradable { "fallback" } else { "primary" }
+        self.name
     }
 }
 
 impl Drop for FakeGuard {
     fn drop(&mut self) {
-        self.backend.held.fetch_sub(1, Ordering::SeqCst);
-        self.backend.releases.fetch_add(1, Ordering::SeqCst);
+        self.state.held.fetch_sub(1, Ordering::SeqCst);
+        self.state.releases.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-impl FakeBackend {
-    fn new() -> Arc<Self> {
-        Arc::new(Self { next_alive: AtomicBool::new(true), ..Self::default() })
-    }
+impl WakeBackend for FakeBackend {
+    type Guard = FakeGuard;
 
-    fn acquire(self: &Arc<Self>) -> Option<FakeGuard> {
-        self.acquires.fetch_add(1, Ordering::SeqCst);
-        if self.fail_next.swap(false, Ordering::SeqCst) {
+    fn acquire(&self, timeout: Duration, abort: &dyn Fn() -> bool) -> Option<Acquired<Self::Guard>> {
+        self.0.acquires.fetch_add(1, Ordering::SeqCst);
+        if self.0.hang.load(Ordering::SeqCst) {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                if abort() {
+                    self.0.aborted.fetch_add(1, Ordering::SeqCst);
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.0.aborted.fetch_add(1, Ordering::SeqCst);
             return None;
         }
-        self.held.fetch_add(1, Ordering::SeqCst);
-        let alive = Arc::new(AtomicBool::new(self.next_alive.load(Ordering::SeqCst)));
-        let upgradable = self.next_upgradable.load(Ordering::SeqCst);
-        Some(FakeGuard { backend: Arc::clone(self), alive, upgradable })
-    }
-
-    fn acquire_with_handle(self: &Arc<Self>, upgradable: bool) -> (Option<FakeGuard>, Arc<AtomicBool>) {
-        self.acquires.fetch_add(1, Ordering::SeqCst);
+        if self.0.fail.load(Ordering::SeqCst) {
+            return None;
+        }
         let alive = Arc::new(AtomicBool::new(true));
-        self.held.fetch_add(1, Ordering::SeqCst);
-        let guard = FakeGuard { backend: Arc::clone(self), alive: Arc::clone(&alive), upgradable };
-        (Some(guard), alive)
+        self.0.alive_handles.lock().unwrap().push(Arc::clone(&alive));
+        self.0.held.fetch_add(1, Ordering::SeqCst);
+        let retry_gnome = self.0.fallback.load(Ordering::SeqCst);
+        Some(Acquired { guard: FakeGuard { state: Arc::clone(&self.0), alive, name: "fake" }, retry_gnome })
     }
 
-    fn is_held(&self) -> bool {
-        self.held.load(Ordering::SeqCst) > 0
-    }
-
-    fn held_count(&self) -> usize {
-        self.held.load(Ordering::SeqCst)
-    }
-
-    fn acquire_count(&self) -> usize {
-        self.acquires.load(Ordering::SeqCst)
-    }
-
-    fn release_count(&self) -> usize {
-        self.releases.load(Ordering::SeqCst)
+    fn try_gnome(&self, _timeout: Duration, _abort: &dyn Fn() -> bool) -> Option<Self::Guard> {
+        self.0.gnome_tries.fetch_add(1, Ordering::SeqCst);
+        if !self.0.gnome_available.load(Ordering::SeqCst) {
+            return None;
+        }
+        let alive = Arc::new(AtomicBool::new(true));
+        self.0.alive_handles.lock().unwrap().push(Arc::clone(&alive));
+        self.0.held.fetch_add(1, Ordering::SeqCst);
+        Some(FakeGuard { state: Arc::clone(&self.0), alive, name: "gnome-session" })
     }
 }
 
 #[test]
-fn tracker_holds_while_sessions_are_working_and_releases_when_idle() {
-    let mut tracker = WorkTracker::default();
-    assert!(!tracker.is_active());
+fn hung_helper_does_not_delay_callers_and_is_killed() {
+    let state = FakeState::new();
+    state.hang.store(true, Ordering::SeqCst);
+    let lock = WakeController::start(true, false, FakeBackend(Arc::clone(&state)), fast_timing());
 
-    assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_1"})));
-    assert!(tracker.observe_event("session.retry.scheduled", &json!({"sessionID": "ses_2", "attempt": 1})));
-    assert!(tracker.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"})));
-    assert!(tracker.is_active(), "ses_2 still retrying");
-    assert!(!tracker.observe_event("session.execution.failed", &json!({"sessionID": "ses_2"})));
+    let start = Instant::now();
+    lock.set_keep_awake(true);
+    assert!(start.elapsed() < Duration::from_millis(40), "caller must not block on helper");
 
-    assert!(tracker.observe_event("session.compaction.started", &json!({"sessionID": "ses_3"})));
-    assert!(!tracker.observe_event("session.compaction.ended", &json!({"sessionID": "ses_3"})));
-
-    assert!(tracker.observe_event("session.step.started", &json!({"sessionID": "ses_4"})));
-    assert!(!tracker.observe_event("session.execution.interrupted", &json!({"sessionID": "ses_4"})));
-
-    assert!(tracker.observe_event("session.compaction.started", &json!({"sessionID": "ses_5"})));
-    assert!(!tracker.observe_event("session.compaction.failed", &json!({"sessionID": "ses_5"})));
-
-    assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_6"})));
-    assert!(!tracker.observe_event("session.deleted", &json!({"sessionID": "ses_6"})));
-
-    assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_7"})));
-    tracker.clear();
-    assert!(!tracker.is_active());
+    wait_until(Duration::from_secs(1), || state.aborted.load(Ordering::SeqCst) >= 1);
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
+    lock.clear_all();
 }
 
 #[test]
-fn setting_on_holds_without_work_and_releases_on_stop() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, true, || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.acquire_count(), 1);
+fn repeated_deltas_cause_no_new_attempt() {
+    let state = FakeState::new();
+    state.fail.store(true, Ordering::SeqCst);
+    let lock = WakeController::start(
+        true,
+        false,
+        FakeBackend(Arc::clone(&state)),
+        Timing { check_interval: Duration::from_secs(60), ..fast_timing() },
+    );
+    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}));
+    wait_until(Duration::from_secs(1), || state.acquires.load(Ordering::SeqCst) == 1);
+
+    for _ in 0..100 {
+        lock.observe_event("session.part.delta", &json!({"sessionID": "ses_1", "delta": "x"}));
+        lock.observe_event("session.step.started", &json!({"sessionID": "ses_1"}));
+    }
+    std::thread::sleep(Duration::from_millis(40));
+    assert_eq!(state.acquires.load(Ordering::SeqCst), 1);
+    lock.clear_all();
+}
+
+#[test]
+fn dead_helper_at_rest_is_replaced() {
+    let state = FakeState::new();
+    let lock = WakeController::start(true, true, FakeBackend(Arc::clone(&state)), fast_timing());
+    wait_until(Duration::from_secs(1), || state.held.load(Ordering::SeqCst) == 1);
+
+    state.kill_current();
+    wait_until(Duration::from_secs(1), || {
+        state.acquires.load(Ordering::SeqCst) >= 2
+            && state.releases.load(Ordering::SeqCst) >= 1
+            && state.held.load(Ordering::SeqCst) == 1
+    });
+    lock.clear_all();
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn quick_off_on_off_ends_released() {
+    let state = FakeState::new();
+    let lock = WakeController::start(true, false, FakeBackend(Arc::clone(&state)), fast_timing());
+
+    lock.set_keep_awake(false);
+    lock.set_keep_awake(true);
+    lock.set_keep_awake(false);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
+    lock.clear_all();
+}
+
+#[test]
+fn failure_recovers_and_fallback_upgrades_to_gnome() {
+    let state = FakeState::new();
+    state.fail.store(true, Ordering::SeqCst);
+    state.fallback.store(true, Ordering::SeqCst);
+    let lock = WakeController::start(true, true, FakeBackend(Arc::clone(&state)), fast_timing());
+
+    wait_until(Duration::from_secs(1), || state.acquires.load(Ordering::SeqCst) >= 2);
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
+
+    // Recover into fallback, then make GNOME appear.
+    state.fail.store(false, Ordering::SeqCst);
+    wait_until(Duration::from_secs(1), || state.held.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(1), || state.gnome_tries.load(Ordering::SeqCst) >= 1);
+
+    state.gnome_available.store(true, Ordering::SeqCst);
+    wait_until(Duration::from_secs(1), || state.releases.load(Ordering::SeqCst) >= 1);
+    assert_eq!(state.held.load(Ordering::SeqCst), 1);
+
+    // Work ending while setting is on keeps the lock; clear_all releases it.
+    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}));
+    lock.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"}));
+    lock.clear_work();
+    assert_eq!(state.held.load(Ordering::SeqCst), 1);
 
     lock.clear_all();
-    assert!(!backend.is_held());
-    assert_eq!(backend.release_count(), 1);
-
-    // Late settings updates or work events after stop must not re-acquire.
-    lock.set_keep_awake(true, || backend.acquire());
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 1);
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
 }
 
 #[test]
-fn setting_off_holds_only_while_working() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, false, || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 0);
-
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.held_count(), 1);
-
-    lock.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.release_count(), 1);
+fn standalone_never_acquires_or_starts_thread() {
+    let state = FakeState::new();
+    let lock = WakeController::start(false, true, FakeBackend(Arc::clone(&state)), fast_timing());
+    lock.set_keep_awake(true);
+    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}));
+    std::thread::sleep(Duration::from_millis(40));
+    assert_eq!(state.acquires.load(Ordering::SeqCst), 0);
+    assert_eq!(state.held.load(Ordering::SeqCst), 0);
+    lock.clear_all();
 }
 
-#[test]
-fn toggling_setting_while_running_takes_effect_immediately() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, false, || backend.acquire());
-    assert!(!backend.is_held());
-
-    lock.set_keep_awake(true, || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.acquire_count(), 1);
-
-    // Turning it off with no active work releases immediately.
-    lock.set_keep_awake(false, || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.release_count(), 1);
-
-    // Turning it off while work is active keeps the lock until work ends.
-    lock.set_keep_awake(true, || backend.acquire());
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert_eq!(backend.held_count(), 1);
-    lock.set_keep_awake(false, || backend.acquire());
-    assert!(backend.is_held());
-    lock.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(!backend.is_held());
-}
-
-#[test]
-fn work_ending_while_setting_on_keeps_lock() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, true, || backend.acquire());
-    assert_eq!(backend.held_count(), 1);
-
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert_eq!(backend.acquire_count(), 1);
-    lock.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.release_count(), 0);
-
-    drop(lock);
-    assert!(!backend.is_held());
-    assert_eq!(backend.release_count(), 1);
-}
-
-#[test]
-fn clear_work_preserves_setting_lock_and_releases_work_only_lock() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, true, || backend.acquire());
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    lock.clear_work(|| backend.acquire());
-    assert!(backend.is_held());
-
-    lock.set_keep_awake(false, || backend.acquire());
-    assert!(!backend.is_held());
-
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_2"}), || backend.acquire());
-    assert!(backend.is_held());
-    lock.clear_work(|| backend.acquire());
-    assert!(!backend.is_held());
-}
-
-#[test]
-fn failed_acquisition_retries_on_next_change_or_work_event() {
-    let backend = FakeBackend::new();
-    backend.fail_next.store(true, Ordering::SeqCst);
-    let lock = WakeLockCore::new(true, true, || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 1);
-
-    // Next settings notification retries once and succeeds.
-    lock.set_keep_awake(true, || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.acquire_count(), 2);
-
-    // Drop, fail again, and verify a work event also retries once.
-    lock.set_keep_awake(false, || backend.acquire());
-    assert!(!backend.is_held());
-    backend.fail_next.store(true, Ordering::SeqCst);
-    lock.set_keep_awake(true, || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 3);
-
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(backend.is_held());
-    assert_eq!(backend.acquire_count(), 4);
-}
-
-#[test]
-fn exited_guard_is_replaced_on_next_change_or_work_event() {
-    let backend = FakeBackend::new();
-    let mut alive_handle = None;
-    let lock = WakeLockCore::new(true, true, || {
-        let (guard, alive) = backend.acquire_with_handle(false);
-        alive_handle = Some(alive);
-        guard
-    });
-    assert_eq!(backend.held_count(), 1);
-
-    // Simulate child inhibitor exiting unexpectedly.
-    alive_handle.as_ref().unwrap().store(false, Ordering::SeqCst);
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert_eq!(backend.acquire_count(), 2);
-    assert_eq!(backend.release_count(), 1);
-    assert_eq!(backend.held_count(), 1);
-}
-
-#[test]
-fn retry_upgrade_swaps_fallback_for_primary_and_keeps_fallback_on_failure() {
-    let backend = FakeBackend::new();
-    backend.next_upgradable.store(true, Ordering::SeqCst);
-    let lock = WakeLockCore::new(true, true, || backend.acquire());
-    assert!(lock.needs_session_watch());
-    assert_eq!(backend.held_count(), 1);
-
-    // Primary unavailable yet -> fallback stays held without gap.
-    let done = lock.retry_upgrade(|| backend.acquire(), || None);
-    assert!(!done);
-    assert!(lock.needs_session_watch());
-    assert_eq!(backend.held_count(), 1);
-    assert_eq!(backend.release_count(), 0);
-
-    // Primary becomes available -> fallback is replaced cleanly.
-    backend.next_upgradable.store(false, Ordering::SeqCst);
-    let done = lock.retry_upgrade(|| backend.acquire(), || backend.acquire());
-    assert!(done);
-    assert!(!lock.needs_session_watch());
-    assert_eq!(backend.held_count(), 1);
-    assert_eq!(backend.release_count(), 1);
-}
-
-#[test]
-fn standalone_server_never_acquires() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(false, true, || backend.acquire());
-    lock.set_keep_awake(true, || backend.acquire());
-    lock.observe_event("session.execution.started", &json!({"sessionID": "ses_1"}), || backend.acquire());
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 0);
-    assert!(!lock.needs_session_watch());
-}
-
-#[test]
-fn stop_during_in_flight_acquire_drops_guard() {
-    let backend = FakeBackend::new();
-    let lock = WakeLockCore::new(true, false, || backend.acquire());
-    lock.set_keep_awake(true, || {
-        lock.clear_all();
-        backend.acquire()
-    });
-    assert!(!backend.is_held());
-    assert_eq!(backend.acquire_count(), 1);
-    assert_eq!(backend.release_count(), 1);
-}
-
-#[test]
-fn dbus_name_monitor_tracks_gnome_session_appearance_only() {
-    let mut monitor = platform::DbusNameMonitor::default();
-    assert!(monitor.feed_line(
-        "signal time=1.0 sender=org.freedesktop.DBus -> destination=:1.0 serial=2 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired"
-    ));
-    assert!(!monitor.feed_line("   string \":1.0\""));
-    // Second NameAcquired does not re-trigger.
-    assert!(!monitor.feed_line(
-        "signal time=1.1 sender=org.freedesktop.DBus -> destination=:1.0 serial=3 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired"
-    ));
-
-    // Unrelated bus name change is ignored.
-    assert!(!monitor.feed_line(
-        "signal time=2.0 sender=org.freedesktop.DBus -> destination=(null destination) serial=4 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameOwnerChanged"
-    ));
-    assert!(!monitor.feed_line("   string \"org.example.Other\""));
-    assert!(!monitor.feed_line("   string \"\""));
-    assert!(!monitor.feed_line("   string \":1.9\""));
-
-    // GNOME SessionManager acquiring an owner triggers once.
-    assert!(!monitor.feed_line(
-        "signal time=3.0 sender=org.freedesktop.DBus -> destination=(null destination) serial=5 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameOwnerChanged"
-    ));
-    assert!(!monitor.feed_line("   string \"org.gnome.SessionManager\""));
-    assert!(!monitor.feed_line("   string \"\""));
-    assert!(monitor.feed_line("   string \":1.16\""));
-
-    // GNOME SessionManager disappearing (empty new owner) does not trigger.
-    assert!(!monitor.feed_line(
-        "signal time=4.0 sender=org.freedesktop.DBus -> destination=(null destination) serial=6 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameOwnerChanged"
-    ));
-    assert!(!monitor.feed_line("   string \"org.gnome.SessionManager\""));
-    assert!(!monitor.feed_line("   string \":1.16\""));
-    assert!(!monitor.feed_line("   string \"\""));
-}
-
-#[test]
-fn desktop_filter_allows_missing_or_gnome_and_skips_other_desktops() {
-    assert!(platform::desktop_may_start_gnome_session(None));
-    assert!(platform::desktop_may_start_gnome_session(Some("")));
-    assert!(platform::desktop_may_start_gnome_session(Some("ubuntu:GNOME")));
-    assert!(platform::desktop_may_start_gnome_session(Some("GNOME")));
-    assert!(!platform::desktop_may_start_gnome_session(Some("KDE")));
-    assert!(!platform::desktop_may_start_gnome_session(Some("sway")));
-}
-
-#[test]
-fn settings_store_initializes_and_notifies_wake_lock() {
+#[tokio::test]
+async fn patch_config_ui_updates_wake_lock_for_bool_null_and_invalid_values() {
     use crate::{
         App,
-        settings::{self, Kind, Settings, document::Location},
+        settings::{Settings, document::Location, routes},
     };
+    use axum::http::StatusCode;
 
-    let dir = crate::shared::test_dir("wake-lock-settings");
-    let location = Location::resolve(dir.join("config.yaml").to_str().unwrap());
-    let settings = Settings::new(location);
-    assert!(!settings.keep_computer_awake());
-    settings.patch(Kind::Config, "ui", &json!({"settings": {"keepComputerAwake": true}})).ok().unwrap();
-    assert!(settings.keep_computer_awake());
-
+    let dir = crate::shared::test_dir("wake-lock-http-patch");
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
     let auth = crate::auth::Auth::new(crate::auth::Settings {
         username: "fixture".into(),
         password: None,
@@ -366,12 +251,12 @@ fn settings_store_initializes_and_notifies_wake_lock() {
         token: false,
         managed_local: false,
         skip: true,
-        idle: std::time::Duration::from_secs(60),
-        absolute: std::time::Duration::from_secs(60),
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
     })
     .unwrap();
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
-    let app = App::new(
+    let app = Arc::new(App::new(
         auth,
         0,
         dir.clone(),
@@ -383,12 +268,31 @@ fn settings_store_initializes_and_notifies_wake_lock() {
         std::path::PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-    );
-    assert!(app.wake_lock.keep_awake_for_test());
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/api/storage/config/ui", listener.local_addr().unwrap());
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn({
+        let app = Arc::clone(&app);
+        async move {
+            axum::serve(listener, routes().with_state(app))
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown.await;
+                })
+                .await
+                .unwrap()
+        }
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-    settings::patch_owner(&app, Kind::Config, "ui", json!({"settings": {"keepComputerAwake": false}})).ok().unwrap();
-    assert!(!app.wake_lock.keep_awake_for_test());
+    for (val, expected) in
+        [(json!(true), true), (json!(false), false), (json!(true), true), (json!(null), false), (json!("yes"), false)]
+    {
+        let resp = client.patch(&url).json(&json!({"settings": {"keepComputerAwake": val}})).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(app.wake_lock.keep_awake_for_test(), expected, "value={val}");
+    }
 
-    settings::patch_owner(&app, Kind::Config, "ui", json!({"settings": {"keepComputerAwake": true}})).ok().unwrap();
-    assert!(app.wake_lock.keep_awake_for_test());
+    let _ = stop.send(());
+    server.await.unwrap();
 }

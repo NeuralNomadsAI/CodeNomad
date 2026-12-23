@@ -1,4 +1,6 @@
-//! Platform OS system-sleep assertions and Linux GNOME session arrival watcher.
+//! Platform OS system-sleep assertions. Always called on the dedicated `wake-lock` thread.
+
+use std::time::Duration;
 
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 const KEEP_AWAKE_REASON: &str = "CodeNomad keeping system awake";
@@ -8,14 +10,29 @@ pub(super) trait WakeGuard: Send + 'static {
         true
     }
 
-    fn can_upgrade(&self) -> bool {
-        false
-    }
-
     fn backend_name(&self) -> &'static str {
         "os"
     }
 }
+
+pub(super) struct Acquired<G> {
+    pub(super) guard: G,
+    /// True only on Linux when holding a `systemd-inhibit` fallback while `gnome-session-inhibit`
+    /// is installed and worth retrying periodically.
+    pub(super) retry_gnome: bool,
+}
+
+pub(super) trait WakeBackend: Send + 'static {
+    type Guard: WakeGuard;
+
+    fn acquire(&self, timeout: Duration, abort: &dyn Fn() -> bool) -> Option<Acquired<Self::Guard>>;
+
+    fn try_gnome(&self, _timeout: Duration, _abort: &dyn Fn() -> bool) -> Option<Self::Guard> {
+        None
+    }
+}
+
+pub(super) struct OsBackend;
 
 #[cfg(windows)]
 pub(super) struct OsWakeGuard {
@@ -27,8 +44,10 @@ pub(super) struct OsWakeGuard {
 unsafe impl Send for OsWakeGuard {}
 
 #[cfg(windows)]
-impl OsWakeGuard {
-    pub(super) fn acquire() -> Option<Self> {
+impl WakeBackend for OsBackend {
+    type Guard = OsWakeGuard;
+
+    fn acquire(&self, _timeout: Duration, _abort: &dyn Fn() -> bool) -> Option<Acquired<Self::Guard>> {
         use windows_sys::Win32::{
             Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
             System::{
@@ -42,22 +61,16 @@ impl OsWakeGuard {
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
             Reason: REASON_CONTEXT_0 { SimpleReasonString: reason.as_mut_ptr() },
         };
-        // SAFETY: `reason` stays alive across `PowerCreateRequest`, and any returned handle is
-        // checked for null / INVALID_HANDLE_VALUE before use and released in `Drop`.
+        // SAFETY: `reason` stays alive across `PowerCreateRequest`; handle is checked before use.
         let handle = unsafe { PowerCreateRequest(&context) };
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return None;
         }
-        let ok = unsafe { PowerSetRequest(handle, PowerRequestSystemRequired) };
-        if ok == 0 {
+        if unsafe { PowerSetRequest(handle, PowerRequestSystemRequired) } == 0 {
             unsafe { CloseHandle(handle) };
             return None;
         }
-        Some(Self { handle })
-    }
-
-    pub(super) fn acquire_primary() -> Option<Self> {
-        Self::acquire()
+        Some(Acquired { guard: OsWakeGuard { handle }, retry_gnome: false })
     }
 }
 
@@ -75,7 +88,7 @@ impl Drop for OsWakeGuard {
             Foundation::CloseHandle,
             System::Power::{PowerClearRequest, PowerRequestSystemRequired},
         };
-        // SAFETY: `self.handle` was created and activated in `OsWakeGuard::acquire`.
+        // SAFETY: `self.handle` was created and activated in `OsBackend::acquire`.
         unsafe {
             let _ = PowerClearRequest(self.handle, PowerRequestSystemRequired);
             let _ = CloseHandle(self.handle);
@@ -89,8 +102,10 @@ pub(super) struct OsWakeGuard {
 }
 
 #[cfg(target_os = "macos")]
-impl OsWakeGuard {
-    pub(super) fn acquire() -> Option<Self> {
+impl WakeBackend for OsBackend {
+    type Guard = OsWakeGuard;
+
+    fn acquire(&self, _timeout: Duration, _abort: &dyn Fn() -> bool) -> Option<Acquired<Self::Guard>> {
         use std::process::{Command, Stdio};
         let pid = std::process::id().to_string();
         let child = Command::new("/usr/bin/caffeinate")
@@ -100,11 +115,7 @@ impl OsWakeGuard {
             .stderr(Stdio::null())
             .spawn()
             .ok()?;
-        Some(Self { child })
-    }
-
-    pub(super) fn acquire_primary() -> Option<Self> {
-        Self::acquire()
+        Some(Acquired { guard: OsWakeGuard { child }, retry_gnome: false })
     }
 }
 
@@ -127,104 +138,24 @@ impl Drop for OsWakeGuard {
     }
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
-pub(super) fn desktop_may_start_gnome_session(xdg_current_desktop: Option<&str>) -> bool {
-    let Some(raw) = xdg_current_desktop.map(str::trim).filter(|s| !s.is_empty()) else {
-        // Missing in systemd user services started at login before graphical-session env import.
-        return true;
-    };
-    raw.split(':').any(|part| {
-        let lower = part.trim().to_ascii_lowercase();
-        matches!(lower.as_str(), "gnome" | "ubuntu" | "unity" | "cinnamon" | "budgie" | "pantheon")
-            || lower.contains("gnome")
-    })
-}
-
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
-#[derive(Default)]
-pub(super) struct DbusNameMonitor {
-    announced_ready: bool,
-    state: DbusParseState,
-}
-
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
-#[derive(Default, PartialEq, Eq)]
-enum DbusParseState {
-    #[default]
-    Idle,
-    ExpectName,
-    ExpectOldOwner,
-    ExpectNewOwner,
-}
-
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
-impl DbusNameMonitor {
-    /// Feeds one line of `dbus-monitor --session` output. Returns `true` when the subscription
-    /// first activates (`NameAcquired`, closing the startup race) or when `org.gnome.SessionManager`
-    /// acquires a non-empty owner.
-    pub(super) fn feed_line(&mut self, line: &str) -> bool {
-        let trimmed = line.trim();
-        if trimmed.starts_with("signal ") {
-            if !self.announced_ready && trimmed.contains("member=NameAcquired") {
-                self.announced_ready = true;
-                self.state = DbusParseState::Idle;
-                return true;
-            }
-            self.state = if trimmed.contains("member=NameOwnerChanged") {
-                DbusParseState::ExpectName
-            } else {
-                DbusParseState::Idle
-            };
-            return false;
-        }
-        if !trimmed.starts_with("string \"") {
-            return false;
-        }
-        match self.state {
-            DbusParseState::Idle => false,
-            DbusParseState::ExpectName => {
-                self.state = if trimmed == "string \"org.gnome.SessionManager\"" {
-                    DbusParseState::ExpectOldOwner
-                } else {
-                    DbusParseState::Idle
-                };
-                false
-            }
-            DbusParseState::ExpectOldOwner => {
-                self.state = DbusParseState::ExpectNewOwner;
-                false
-            }
-            DbusParseState::ExpectNewOwner => {
-                self.state = DbusParseState::Idle;
-                trimmed != "string \"\""
-            }
-        }
-    }
-}
-
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux {
     use std::{
         env,
-        io::{BufRead, BufReader, Read},
+        io::{self, Read},
+        os::fd::AsRawFd,
         path::Path,
         process::{Child, ChildStdin, Command, Stdio},
-        sync::{
-            Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
-        },
         time::{Duration, Instant},
     };
 
-    use super::{DbusNameMonitor, KEEP_AWAKE_REASON, WakeGuard, desktop_may_start_gnome_session};
+    use super::{Acquired, KEEP_AWAKE_REASON, OsBackend, WakeBackend, WakeGuard};
 
     const GNOME_INHIBIT: &str = "/usr/bin/gnome-session-inhibit";
     const SYSTEMD_INHIBIT: &str = "/usr/bin/systemd-inhibit";
-    const DBUS_MONITOR: &str = "/usr/bin/dbus-monitor";
     const READY_HOLD_SH: &str = "printf x; exec cat";
-    const GNOME_NAME_RULE: &str = "type=signal,sender=org.freedesktop.DBus,interface=org.freedesktop.DBus,member=NameOwnerChanged,arg0=org.gnome.SessionManager";
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy)]
     enum LinuxBackend {
         GnomeSession,
         SystemdSleep,
@@ -238,32 +169,78 @@ mod linux {
     }
 
     fn has_session_bus() -> bool {
-        if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty()) {
-            return true;
-        }
-        env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists())
+        env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
+            || env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists())
     }
 
     fn gnome_inhibit_installed() -> bool {
         Path::new(GNOME_INHIBIT).is_file()
     }
 
-    /// Spawns a wrapper (`gnome-session-inhibit` or `systemd-inhibit`) executing `/bin/sh -c "printf x; exec cat"`.
-    /// The wrapper acquires its inhibitor before spawning the shell, so receiving `'x'` on stdout
-    /// confirms acquisition synchronously; dropping `stdin` (or `SIGKILL` of this process) delivers
-    /// EOF to `cat` and releases the inhibitor immediately.
-    fn spawn_with_ready_pipe(program: &str, args: &[&str], backend: LinuxBackend) -> Option<OsWakeGuard> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
+    fn wait_ready_byte(stdout: &mut std::process::ChildStdout, timeout: Duration, abort: &dyn Fn() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        let fd = stdout.as_raw_fd();
+        loop {
+            if abort() {
+                return false;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let wait_ms = remaining.as_millis().min(50).max(1) as libc::c_int;
+            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // SAFETY: `pfd` points to one valid `pollfd` for `fd`.
+            let rc = unsafe { libc::poll(&mut pfd, 1, wait_ms) };
+            if rc < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return false;
+            }
+            if rc == 0 {
+                continue;
+            }
+            if (pfd.revents & libc::POLLIN) == 0 {
+                return false;
+            }
+            let mut byte = [0u8; 1];
+            return matches!(stdout.read(&mut byte), Ok(1) if byte[0] == b'x');
+        }
+    }
+
+    /// Spawns a wrapper executing `/bin/sh -c "printf x; exec cat"` on the dedicated wake-lock
+    /// thread. Receiving `'x'` within `timeout` confirms acquisition; `PR_SET_PDEATHSIG` plus
+    /// closing `stdin` ensure immediate release on drop or `SIGKILL`.
+    fn spawn_with_ready_pipe(
+        program: &str,
+        args: &[&str],
+        backend: LinuxBackend,
+        timeout: Duration,
+        abort: &dyn Fn() -> bool,
+    ) -> Option<OsWakeGuard> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: `getpid`, `getppid`, `prctl`, and `_exit` are async-signal-safe; this runs
+            // exclusively on the long-lived `wake-lock` thread.
+            let parent_pid = unsafe { libc::getpid() };
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    if libc::getppid() != parent_pid {
+                        libc::_exit(0);
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let mut child = cmd.spawn().ok()?;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take()?;
-        let mut byte = [0u8; 1];
-        if stdout.read_exact(&mut byte).is_ok() && byte[0] == b'x' {
+        if wait_ready_byte(&mut stdout, timeout, abort) {
             drop(stdout);
             return Some(OsWakeGuard { backend, stdin, child });
         }
@@ -274,7 +251,7 @@ mod linux {
         None
     }
 
-    fn acquire_gnome_session() -> Option<OsWakeGuard> {
+    fn acquire_gnome_session(timeout: Duration, abort: &dyn Fn() -> bool) -> Option<OsWakeGuard> {
         if !gnome_inhibit_installed() || !has_session_bus() {
             return None;
         }
@@ -292,10 +269,17 @@ mod linux {
                 READY_HOLD_SH,
             ],
             LinuxBackend::GnomeSession,
+            timeout,
+            abort,
         )
     }
 
-    fn acquire_systemd(what: &str, backend: LinuxBackend) -> Option<OsWakeGuard> {
+    fn acquire_systemd(
+        what: &str,
+        backend: LinuxBackend,
+        timeout: Duration,
+        abort: &dyn Fn() -> bool,
+    ) -> Option<OsWakeGuard> {
         if !Path::new(SYSTEMD_INHIBIT).is_file() {
             return None;
         }
@@ -305,28 +289,35 @@ mod linux {
             SYSTEMD_INHIBIT,
             &[&what_arg, "--who=CodeNomad", &why_arg, "--mode=block", "/bin/sh", "-c", READY_HOLD_SH],
             backend,
+            timeout,
+            abort,
         )
     }
 
-    impl OsWakeGuard {
-        pub(in crate::host::wake_lock) fn acquire_primary() -> Option<Self> {
-            acquire_gnome_session()
+    impl WakeBackend for OsBackend {
+        type Guard = OsWakeGuard;
+
+        fn acquire(&self, timeout: Duration, abort: &dyn Fn() -> bool) -> Option<Acquired<Self::Guard>> {
+            if let Some(guard) = acquire_gnome_session(timeout, abort) {
+                return Some(Acquired { guard, retry_gnome: false });
+            }
+            if abort() {
+                return None;
+            }
+            let retry_gnome = gnome_inhibit_installed();
+            acquire_systemd("sleep", LinuxBackend::SystemdSleep, timeout, abort)
+                .or_else(|| (!abort()).then(|| acquire_systemd("idle", LinuxBackend::SystemdIdle, timeout, abort))?)
+                .map(|guard| Acquired { guard, retry_gnome })
         }
 
-        pub(in crate::host::wake_lock) fn acquire() -> Option<Self> {
-            acquire_gnome_session()
-                .or_else(|| acquire_systemd("sleep", LinuxBackend::SystemdSleep))
-                .or_else(|| acquire_systemd("idle", LinuxBackend::SystemdIdle))
+        fn try_gnome(&self, timeout: Duration, abort: &dyn Fn() -> bool) -> Option<Self::Guard> {
+            acquire_gnome_session(timeout, abort)
         }
     }
 
     impl WakeGuard for OsWakeGuard {
         fn is_alive(&mut self) -> bool {
             matches!(self.child.try_wait(), Ok(None))
-        }
-
-        fn can_upgrade(&self) -> bool {
-            self.backend != LinuxBackend::GnomeSession && gnome_inhibit_installed()
         }
 
         fn backend_name(&self) -> &'static str {
@@ -351,99 +342,5 @@ mod linux {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-    }
-
-    pub(in crate::host::wake_lock) struct SessionWatcher {
-        child: Arc<Mutex<Option<Child>>>,
-        alive: Arc<AtomicBool>,
-    }
-
-    impl SessionWatcher {
-        pub(in crate::host::wake_lock) fn start(on_ready: impl Fn() -> bool + Send + 'static) -> Option<Self> {
-            if !gnome_inhibit_installed() || !Path::new(DBUS_MONITOR).is_file() || !has_session_bus() {
-                return None;
-            }
-            let desktop = env::var("XDG_CURRENT_DESKTOP").ok();
-            if !desktop_may_start_gnome_session(desktop.as_deref()) {
-                return None;
-            }
-            let mut cmd = Command::new(DBUS_MONITOR);
-            cmd.args(["--session", GNOME_NAME_RULE]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::process::CommandExt;
-                // SAFETY: `getpid`, `getppid`, `prctl`, and `_exit` are async-signal-safe.
-                let parent_pid = unsafe { libc::getpid() };
-                unsafe {
-                    cmd.pre_exec(move || {
-                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                        if libc::getppid() != parent_pid {
-                            libc::_exit(0);
-                        }
-                        Ok(())
-                    });
-                }
-            }
-            let mut spawned = cmd.spawn().ok()?;
-            let stdout = spawned.stdout.take()?;
-            let child = Arc::new(Mutex::new(Some(spawned)));
-            let alive = Arc::new(AtomicBool::new(true));
-            let thread_child = Arc::clone(&child);
-            let thread_alive = Arc::clone(&alive);
-            let spawned_thread = std::thread::Builder::new().name("wake-lock-dbus".into()).spawn(move || {
-                let mut monitor = DbusNameMonitor::default();
-                let mut reader = BufReader::new(stdout);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    if monitor.feed_line(&line) && on_ready() {
-                        break;
-                    }
-                    line.clear();
-                }
-                thread_alive.store(false, Ordering::SeqCst);
-                stop_child(&thread_child);
-            });
-            if spawned_thread.is_err() {
-                alive.store(false, Ordering::SeqCst);
-                stop_child(&child);
-                return None;
-            }
-            Some(Self { child, alive })
-        }
-
-        pub(in crate::host::wake_lock) fn is_alive(&self) -> bool {
-            self.alive.load(Ordering::SeqCst)
-        }
-    }
-
-    impl Drop for SessionWatcher {
-        fn drop(&mut self) {
-            self.alive.store(false, Ordering::SeqCst);
-            stop_child(&self.child);
-        }
-    }
-
-    fn stop_child(slot: &Mutex<Option<Child>>) {
-        if let Some(mut child) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(super) use linux::{OsWakeGuard, SessionWatcher};
-
-#[cfg(not(all(unix, not(target_os = "macos"))))]
-pub(super) struct SessionWatcher;
-
-#[cfg(not(all(unix, not(target_os = "macos"))))]
-impl SessionWatcher {
-    pub(super) fn start(_on_ready: impl Fn() -> bool + Send + 'static) -> Option<Self> {
-        None
-    }
-
-    pub(super) fn is_alive(&self) -> bool {
-        false
     }
 }

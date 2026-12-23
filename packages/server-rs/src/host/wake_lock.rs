@@ -1,6 +1,7 @@
 //! Server-side OS system sleep prevention in `--desktop-daemon` mode. Holds a system-sleep lock
 //! (display may still sleep) whenever `ui.settings.keepComputerAwake` is enabled or an agent
 //! session or Mission is actively working, releasing it when neither applies or the server stops.
+//! All OS calls run on one dedicated thread so callers on the Tokio runtime never block.
 
 mod platform;
 #[cfg(test)]
@@ -8,14 +9,45 @@ mod tests;
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
+    thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
 
-use platform::{OsWakeGuard, SessionWatcher, WakeGuard};
+use platform::{Acquired, OsBackend, WakeBackend, WakeGuard};
 
 const MAX_TRACKED_WORK: usize = 1024;
+
+#[derive(Clone, Copy)]
+struct Timing {
+    check_interval: Duration,
+    acquire_timeout: Duration,
+    gnome_backoff_initial: Duration,
+    gnome_backoff_max: Duration,
+    stop_timeout: Duration,
+}
+
+impl Timing {
+    const PRODUCTION: Self = Self {
+        check_interval: Duration::from_secs(30),
+        acquire_timeout: Duration::from_secs(3),
+        gnome_backoff_initial: Duration::from_secs(30),
+        gnome_backoff_max: Duration::from_secs(300),
+        stop_timeout: Duration::from_secs(1),
+    };
+}
+
+const START_EVENTS: &[&str] =
+    &["session.execution.started", "session.step.started", "session.compaction.started", "session.retry.scheduled"];
+const END_EVENTS: &[&str] = &[
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+    "session.compaction.ended",
+    "session.compaction.failed",
+];
 
 #[derive(Default)]
 struct WorkTracker {
@@ -23,39 +55,30 @@ struct WorkTracker {
 }
 
 impl WorkTracker {
+    fn is_tracked_kind(kind: &str) -> bool {
+        START_EVENTS.contains(&kind) || END_EVENTS.contains(&kind) || kind == "session.deleted"
+    }
+
     fn is_active(&self) -> bool {
         !self.sessions.is_empty()
     }
 
-    fn observe_event(&mut self, kind: &str, data: &Value) -> bool {
-        match kind {
-            "session.execution.started"
-            | "session.step.started"
-            | "session.compaction.started"
-            | "session.retry.scheduled" => {
-                if let Some(id) = data["sessionID"].as_str().filter(|s| !s.is_empty())
-                    && self.sessions.len() < MAX_TRACKED_WORK
-                {
-                    self.sessions.insert(id.to_owned());
-                }
+    fn observe_event(&mut self, kind: &str, data: &Value) {
+        if START_EVENTS.contains(&kind) {
+            if let Some(id) = data["sessionID"].as_str().filter(|s| !s.is_empty())
+                && self.sessions.len() < MAX_TRACKED_WORK
+            {
+                self.sessions.insert(id.to_owned());
             }
-            "session.execution.succeeded"
-            | "session.execution.failed"
-            | "session.execution.interrupted"
-            | "session.compaction.ended"
-            | "session.compaction.failed" => {
-                if let Some(id) = data["sessionID"].as_str() {
-                    self.sessions.remove(id);
-                }
+        } else if END_EVENTS.contains(&kind) {
+            if let Some(id) = data["sessionID"].as_str() {
+                self.sessions.remove(id);
             }
-            "session.deleted" => {
-                if let Some(id) = data["sessionID"].as_str().or_else(|| data["info"]["id"].as_str()) {
-                    self.sessions.remove(id);
-                }
-            }
-            _ => {}
+        } else if kind == "session.deleted"
+            && let Some(id) = data["sessionID"].as_str().or_else(|| data["info"]["id"].as_str())
+        {
+            self.sessions.remove(id);
         }
-        self.is_active()
     }
 
     fn clear(&mut self) {
@@ -63,269 +86,240 @@ impl WorkTracker {
     }
 }
 
-struct WakeState<G> {
+struct SharedState {
     tracker: WorkTracker,
     keep_awake: bool,
     stopped: bool,
-    guard: Option<G>,
+    exited: bool,
 }
 
-impl<G> Default for WakeState<G> {
-    fn default() -> Self {
-        Self { tracker: WorkTracker::default(), keep_awake: false, stopped: false, guard: None }
-    }
-}
-
-impl<G> WakeState<G> {
-    fn wants_lock(&self) -> bool {
+impl SharedState {
+    fn wanted(&self) -> bool {
         !self.stopped && (self.keep_awake || self.tracker.is_active())
     }
+}
 
-    fn reason_label(&self) -> &'static str {
-        match (self.keep_awake, self.tracker.is_active()) {
-            (true, true) => "setting+work",
-            (true, false) => "setting",
-            (false, true) => "work",
-            (false, false) => "idle",
-        }
-    }
+struct Shared {
+    state: Mutex<SharedState>,
+    cvar: Condvar,
 }
 
 fn runtime_enabled() -> bool {
     !cfg!(test) && crate::config::desktop_daemon() && !crate::bench::isolated_opencode()
 }
 
-struct WakeLockCore<G> {
-    enabled: bool,
-    inner: Mutex<WakeState<G>>,
+struct WakeController {
+    shared: Arc<Shared>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    stop_timeout: Duration,
 }
 
-impl<G: WakeGuard> WakeLockCore<G> {
-    fn new(enabled: bool, keep_awake: bool, acquire: impl FnOnce() -> Option<G>) -> Self {
-        let lock = Self { enabled, inner: Mutex::new(WakeState { keep_awake, ..WakeState::default() }) };
-        lock.reconcile(acquire);
-        lock
+impl WakeController {
+    fn start<B: WakeBackend>(enabled: bool, keep_awake: bool, backend: B, timing: Timing) -> Self {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(SharedState {
+                tracker: WorkTracker::default(),
+                keep_awake,
+                stopped: false,
+                exited: !enabled,
+            }),
+            cvar: Condvar::new(),
+        });
+        let worker = if enabled {
+            let worker_shared = Arc::clone(&shared);
+            match std::thread::Builder::new()
+                .name("wake-lock".into())
+                .spawn(move || run_worker(worker_shared, backend, timing))
+            {
+                Ok(handle) => Some(handle),
+                Err(_) => {
+                    shared.state.lock().unwrap_or_else(|e| e.into_inner()).exited = true;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self { shared, worker: Mutex::new(worker), stop_timeout: timing.stop_timeout }
     }
 
-    fn set_keep_awake(&self, keep_awake: bool, acquire: impl FnOnce() -> Option<G>) {
-        {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            state.keep_awake = keep_awake;
+    fn update(&self, mutate: impl FnOnce(&mut SharedState)) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let before = state.wanted();
+        mutate(&mut state);
+        if state.wanted() != before {
+            self.shared.cvar.notify_one();
         }
-        self.reconcile(acquire);
     }
 
-    fn observe_event(&self, kind: &str, data: &Value, acquire: impl FnOnce() -> Option<G>) {
-        {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            state.tracker.observe_event(kind, data);
-        }
-        self.reconcile(acquire);
+    fn set_keep_awake(&self, keep_awake: bool) {
+        self.update(|s| s.keep_awake = keep_awake);
     }
 
-    fn clear_work(&self, acquire: impl FnOnce() -> Option<G>) {
-        {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            state.tracker.clear();
+    fn observe_event(&self, kind: &str, data: &Value) {
+        if !WorkTracker::is_tracked_kind(kind) {
+            return;
         }
-        self.reconcile(acquire);
+        self.update(|s| s.tracker.observe_event(kind, data));
+    }
+
+    fn clear_work(&self) {
+        self.update(|s| s.tracker.clear());
     }
 
     fn clear_all(&self) {
-        let dropped_guard = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            state.stopped = true;
-            state.keep_awake = false;
-            state.tracker.clear();
-            state.guard.take()
-        };
-        if dropped_guard.is_some() {
-            drop(dropped_guard);
-            crate::host::log_file::info("wake_lock", "Released system wake lock");
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.stopped = true;
+        state.keep_awake = false;
+        state.tracker.clear();
+        self.shared.cvar.notify_all();
+        let (state, _) = self
+            .shared
+            .cvar
+            .wait_timeout_while(state, self.stop_timeout, |s| !s.exited)
+            .unwrap_or_else(|e| e.into_inner());
+        let exited = state.exited;
+        drop(state);
+        if exited && let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
         }
     }
+}
 
-    fn needs_session_watch(&self) -> bool {
-        if !self.enabled {
-            return false;
-        }
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !state.wants_lock() {
-            return false;
-        }
-        match state.guard.as_mut() {
-            None => true,
-            Some(guard) => !guard.is_alive() || guard.can_upgrade(),
-        }
-    }
+fn run_worker<B: WakeBackend>(shared: Arc<Shared>, backend: B, timing: Timing) {
+    let mut guard: Option<B::Guard> = None;
+    let mut failed_logged = false;
+    let mut next_gnome_retry: Option<Instant> = None;
+    let mut gnome_backoff = timing.gnome_backoff_initial;
 
-    fn reconcile(&self, acquire: impl FnOnce() -> Option<G>) {
-        let (should_acquire, dropped_guard, dropped_dead) = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.enabled || !state.wants_lock() {
-                (false, state.guard.take(), false)
-            } else if state.guard.as_mut().is_some_and(|g| !g.is_alive()) {
-                (true, state.guard.take(), true)
-            } else {
-                (state.guard.is_none(), None, false)
+    let still_wanted = || shared.state.lock().unwrap_or_else(|e| e.into_inner()).wanted();
+    let abort = || !still_wanted();
+
+    loop {
+        let wanted = {
+            let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if state.stopped {
+                    break None;
+                }
+                let wanted = state.wanted();
+                if !wanted && guard.is_none() {
+                    failed_logged = false;
+                    next_gnome_retry = None;
+                    gnome_backoff = timing.gnome_backoff_initial;
+                    state = shared.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+                    continue;
+                }
+                break Some(wanted);
             }
         };
-        if dropped_guard.is_some() {
-            drop(dropped_guard);
-            if !dropped_dead {
+        let Some(wanted) = wanted else { break };
+
+        if !wanted {
+            if guard.take().is_some() {
                 crate::host::log_file::info("wake_lock", "Released system wake lock");
             }
+            failed_logged = false;
+            next_gnome_retry = None;
+            gnome_backoff = timing.gnome_backoff_initial;
+            continue;
         }
-        if !should_acquire {
-            return;
+
+        if guard.as_mut().is_some_and(|g| !g.is_alive()) {
+            guard = None;
         }
-        let Some(guard) = acquire() else {
-            crate::host::log_file::warn("wake_lock", "Failed to acquire system wake lock");
-            return;
-        };
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if self.enabled && state.wants_lock() && state.guard.is_none() {
-            let reason = state.reason_label();
-            let backend = guard.backend_name();
-            state.guard = Some(guard);
-            drop(state);
-            crate::host::log_file::info("wake_lock", &format!("Acquired system wake lock ({reason}, {backend})"));
-        } else {
-            drop(state);
-            drop(guard);
+
+        if guard.is_none() {
+            match backend.acquire(timing.acquire_timeout, &abort) {
+                Some(Acquired { guard: acquired, retry_gnome }) if still_wanted() => {
+                    let name = acquired.backend_name();
+                    let verb = if failed_logged { "Recovered" } else { "Acquired" };
+                    failed_logged = false;
+                    guard = Some(acquired);
+                    crate::host::log_file::info("wake_lock", &format!("{verb} system wake lock ({name})"));
+                    if retry_gnome {
+                        gnome_backoff = timing.gnome_backoff_initial;
+                        next_gnome_retry = Some(Instant::now() + gnome_backoff);
+                    } else {
+                        next_gnome_retry = None;
+                    }
+                }
+                Some(_) => continue,
+                None if still_wanted() => {
+                    if !failed_logged {
+                        failed_logged = true;
+                        crate::host::log_file::warn("wake_lock", "Failed to acquire system wake lock");
+                    }
+                }
+                None => continue,
+            }
+        } else if let Some(at) = next_gnome_retry
+            && Instant::now() >= at
+        {
+            match backend.try_gnome(timing.acquire_timeout, &abort) {
+                Some(gnome_guard) if still_wanted() => {
+                    let name = gnome_guard.backend_name();
+                    guard = Some(gnome_guard);
+                    next_gnome_retry = None;
+                    crate::host::log_file::info("wake_lock", &format!("Upgraded system wake lock ({name})"));
+                }
+                Some(_) => continue,
+                None => {
+                    gnome_backoff = (gnome_backoff * 2).min(timing.gnome_backoff_max);
+                    next_gnome_retry = Some(Instant::now() + gnome_backoff);
+                }
+            }
         }
+
+        let state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.stopped || !state.wanted() {
+            continue;
+        }
+        let wait_for = next_gnome_retry
+            .map(|at| at.saturating_duration_since(Instant::now()).min(timing.check_interval))
+            .unwrap_or(timing.check_interval);
+        let _ = shared.cvar.wait_timeout(state, wait_for);
     }
 
-    /// Retries acquisition when the desktop session becomes reachable (e.g. GNOME starting after a
-    /// login-launched server). Returns `true` when watching is no longer needed.
-    fn retry_upgrade(&self, acquire: impl FnOnce() -> Option<G>, acquire_primary: impl FnOnce() -> Option<G>) -> bool {
-        enum Action {
-            Done,
-            AcquireAny,
-            UpgradePrimary,
-        }
-        let (action, dropped_dead) = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.enabled || !state.wants_lock() {
-                (Action::Done, None)
-            } else if let Some(guard) = state.guard.as_mut() {
-                if !guard.is_alive() {
-                    (Action::AcquireAny, state.guard.take())
-                } else if guard.can_upgrade() {
-                    (Action::UpgradePrimary, None)
-                } else {
-                    (Action::Done, None)
-                }
-            } else {
-                (Action::AcquireAny, None)
-            }
-        };
-        drop(dropped_dead);
-        let new_guard = match action {
-            Action::Done => return true,
-            Action::AcquireAny => acquire(),
-            Action::UpgradePrimary => acquire_primary(),
-        };
-        let Some(guard) = new_guard else {
-            return false;
-        };
-        let done = !guard.can_upgrade();
-        let backend = guard.backend_name();
-        let (stored, replaced, reason) = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.enabled || !state.wants_lock() {
-                (false, Some(guard), "idle")
-            } else if state.guard.as_mut().is_some_and(|g| g.is_alive() && !g.can_upgrade()) {
-                (false, Some(guard), "idle")
-            } else {
-                let reason = state.reason_label();
-                let old = state.guard.replace(guard);
-                (true, old, reason)
-            }
-        };
-        if stored {
-            let upgraded = replaced.is_some();
-            drop(replaced);
-            let verb = if upgraded { "Upgraded" } else { "Acquired" };
-            crate::host::log_file::info("wake_lock", &format!("{verb} system wake lock ({reason}, {backend})"));
-            done
-        } else {
-            drop(replaced);
-            true
-        }
+    if guard.take().is_some() {
+        crate::host::log_file::info("wake_lock", "Released system wake lock");
     }
+    let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    state.exited = true;
+    shared.cvar.notify_all();
 }
 
 /// Holds an OS system-sleep assertion (display may still sleep) whenever `--desktop-daemon`
 /// has `ui.settings.keepComputerAwake` enabled or observes active agent sessions (including
 /// Mission turns), releasing it when neither applies or the server stops.
 pub struct ActivityWakeLock {
-    core: Arc<WakeLockCore<OsWakeGuard>>,
-    watcher: Mutex<Option<SessionWatcher>>,
-}
-
-impl Default for ActivityWakeLock {
-    fn default() -> Self {
-        Self::new(false)
-    }
+    controller: WakeController,
 }
 
 impl ActivityWakeLock {
     pub fn new(keep_awake: bool) -> Self {
-        let lock = Self {
-            core: Arc::new(WakeLockCore::new(runtime_enabled(), keep_awake, OsWakeGuard::acquire)),
-            watcher: Mutex::new(None),
-        };
-        lock.sync_watcher();
-        lock
+        Self { controller: WakeController::start(runtime_enabled(), keep_awake, OsBackend, Timing::PRODUCTION) }
     }
 
     pub fn set_keep_awake(&self, keep_awake: bool) {
-        self.core.set_keep_awake(keep_awake, OsWakeGuard::acquire);
-        self.sync_watcher();
+        self.controller.set_keep_awake(keep_awake);
     }
 
     pub fn observe_event(&self, kind: &str, data: &Value) {
-        self.core.observe_event(kind, data, OsWakeGuard::acquire);
-        self.sync_watcher();
+        self.controller.observe_event(kind, data);
     }
 
     pub fn clear_work(&self) {
-        self.core.clear_work(OsWakeGuard::acquire);
-        self.sync_watcher();
+        self.controller.clear_work();
     }
 
     pub fn clear_all(&self) {
-        self.core.clear_all();
-        self.sync_watcher();
-    }
-
-    fn sync_watcher(&self) {
-        let need_watch = self.core.needs_session_watch();
-        let dropped = {
-            let mut slot = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
-            if !need_watch {
-                slot.take()
-            } else if slot.as_ref().is_none_or(|w| !w.is_alive()) {
-                let old = slot.take();
-                let weak = Arc::downgrade(&self.core);
-                *slot = SessionWatcher::start(move || {
-                    let Some(core) = weak.upgrade() else {
-                        return true;
-                    };
-                    core.retry_upgrade(OsWakeGuard::acquire, OsWakeGuard::acquire_primary)
-                });
-                old
-            } else {
-                None
-            }
-        };
-        drop(dropped);
+        self.controller.clear_all();
     }
 
     #[cfg(test)]
     pub(crate) fn keep_awake_for_test(&self) -> bool {
-        self.core.inner.lock().unwrap_or_else(|e| e.into_inner()).keep_awake
+        self.controller.shared.state.lock().unwrap_or_else(|e| e.into_inner()).keep_awake
     }
 }
 
