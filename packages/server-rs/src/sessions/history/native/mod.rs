@@ -1,6 +1,6 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
 //! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]).
+//! plugin's history searches ([`search`]) and `sessionAttachment` download.
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
@@ -57,6 +57,7 @@ use std::{
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
+use user_files::read_stored_user_file;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 pub(super) use window_filter::WindowFilter;
 use witness::{SessionWitness, check_after_updated, verify_session_row};
@@ -421,11 +422,12 @@ pub(super) async fn execute(
 struct Proven {
     generation: u64,
     path: PathBuf,
+    blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
 }
 
-/// How long a search waits for a proof before the plugin answers it instead.
-const SEARCH_PROOF_WAIT: Duration = Duration::from_millis(500);
+/// How long a single read waits for a proof before the plugin answers it instead.
+const PROOF_WAIT: Duration = Duration::from_millis(500);
 
 /// The proof a read that no session witnesses, such as a search across a project, requires.
 async fn proven(
@@ -444,19 +446,40 @@ async fn proven(
         version: endpoint.version.clone(),
         generation,
     };
-    let (path, _, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
+    let (path, blobs_dir, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
         Ok(found) => found,
         Err(cause) => {
             record_fallback(&endpoint_key, label, cause);
             return None;
         }
     };
-    let wait = deadline.min(Instant::now() + SEARCH_PROOF_WAIT);
+    let wait = deadline.min(Instant::now() + PROOF_WAIT);
     if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }
-    Some(Proven { generation, path, file_id })
+    Some(Proven { generation, path, blobs_dir, file_id })
+}
+
+/// The plugin's `sessionAttachment` for the session `placement` witnessed. `None` sends the request
+/// to the plugin.
+pub(super) async fn attachment(
+    app: &crate::App,
+    placement: &super::Placement,
+    input: Value,
+    deadline: Instant,
+) -> Option<Value> {
+    let witness = SessionWitness::from_placement_source(placement.source())?;
+    if input["sessionID"] != witness.id {
+        return None;
+    }
+    let database = proven(app, &placement.endpoint, "attachment", deadline).await?;
+    let blobs_dir = database.blobs_dir.clone();
+    read_proven(app, &placement.endpoint, database, "attachment", move |conn, _, cancelled| {
+        let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
+        read_stored_user_file(conn, blobs_dir.as_deref(), &input, boundary.as_deref(), cancelled)
+    })
+    .await
 }
 
 /// Runs `read` on one snapshot of the proven database. `None` sends the request to the plugin.
@@ -467,11 +490,11 @@ async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
-    // Bounds the memory of concurrent searches. A third one does not queue for long, since the plugin
-    // answers it; without a plugin it would wait until the request's deadline.
+    // Bounds the memory of concurrent searches and attachment reads. A third one does not queue for long,
+    // since the plugin answers it; without a plugin it would wait until the request's deadline.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     const SLOT_WAIT: Duration = Duration::from_millis(250);
-    let Proven { generation, path, file_id } = database;
+    let Proven { generation, path, file_id, .. } = database;
     let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
         return None;

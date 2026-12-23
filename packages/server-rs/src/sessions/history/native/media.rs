@@ -137,6 +137,26 @@ pub(super) fn base64_len(bytes: u64) -> u64 {
     bytes.div_ceil(3).saturating_mul(4)
 }
 
+/// The decoded length of canonical standard base64, checked without decoding it.
+pub(super) fn base64_decoded_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = bytes.iter().rev().take(2).take_while(|&&b| b == b'=').count();
+    let body = &bytes[..bytes.len() - padding];
+    if !body.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
+        return None;
+    }
+    // The bits that padding leaves unused in the last character must be zero.
+    let zeroed: &[u8] = match padding {
+        0 => return Some(bytes.len() / 4 * 3),
+        1 => b"AEIMQUYcgkosw048",
+        _ => b"AQgw",
+    };
+    zeroed.contains(body.last()?).then(|| bytes.len() / 4 * 3 - padding)
+}
+
 fn unavailable_text(mime: &str, name: Option<&Value>) -> String {
     match name.and_then(Value::as_str) {
         Some(n) => format!("[media unavailable: {n} ({mime})]"),
@@ -239,7 +259,6 @@ pub(super) enum DiskBlobStat {
     Fallback(&'static str),
 }
 
-#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DiskBlobRead {
     Bytes(Vec<u8>),
@@ -284,7 +303,6 @@ pub(super) fn stat_disk_blob(blobs_dir: &Path, hash: &str) -> DiskBlobStat {
     }
 }
 
-#[cfg(test)]
 pub(super) fn read_disk_blob(blobs_dir: &Path, hash: &str, limit: u64) -> DiskBlobRead {
     use std::io::Read;
     let (file, size) = match open_disk_blob_handle(blobs_dir, hash) {
@@ -339,14 +357,14 @@ pub(super) enum MediaError {
 }
 
 pub(super) enum OwnedBlobOutcome {
-    Found(u64),
+    Found(BlobSource),
     Missing,
     Fallback(&'static str),
     Cancelled,
 }
 
-/// Mirrors `ownedMediaBlob(..., load = false, ...)` in `media-blob.ts` for `user-files.ts`.
-pub(super) fn owned_media_blob_size(
+/// Where the blob `ownedMediaBlob` in `media-blob.ts` reads for `user-files.ts` is, and its size.
+pub(super) fn owned_media_blob(
     conn: &Connection,
     storage: &BlobStorage,
     session_id: &str,
@@ -378,7 +396,7 @@ pub(super) fn owned_media_blob_size(
         );
         match owned {
             Ok(()) => match stat_disk_blob(dir, hash) {
-                DiskBlobStat::Size(size) => return OwnedBlobOutcome::Found(size),
+                DiskBlobStat::Size(size) => return OwnedBlobOutcome::Found(BlobSource::Disk(size)),
                 DiskBlobStat::Missing => {}
                 DiskBlobStat::Fallback(cause) => return OwnedBlobOutcome::Fallback(cause),
             },
@@ -403,7 +421,7 @@ pub(super) fn owned_media_blob_size(
         |r| r.get::<_, i64>(0),
     );
     match row {
-        Ok(size) if size >= 0 => OwnedBlobOutcome::Found(size as u64),
+        Ok(size) if size >= 0 => OwnedBlobOutcome::Found(BlobSource::Legacy(size as u64)),
         Ok(_) => OwnedBlobOutcome::Fallback("owned_blob_negative_size"),
         Err(rusqlite::Error::QueryReturnedNoRows) => OwnedBlobOutcome::Missing,
         Err(_) => {

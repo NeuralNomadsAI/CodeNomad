@@ -22,8 +22,13 @@ bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
 blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
-[Searches](SESSION_HISTORY_QUERIES.md#native-search) are native too; images,
-attachments and pruning run on the plugin.
+[Searches](SESSION_HISTORY_QUERIES.md#native-search) and the
+`session-attachment` download are native too; images and pruning run on the
+plugin.
+
+- **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the
+  download and its confirmation, under the database proof. They share the two
+  search slots; after 250 ms without one, the plugin answers.
 
 - **Filtered windows** (`window_filter.rs`, `window_scan.rs`,
   `window_assemble.rs`, `window_usage.rs`) give the plugin's answers: the same
@@ -53,8 +58,9 @@ attachments and pruning run on the plugin.
      table of the candidate file. Another database, or a copy made before the
      write, cannot hold it. The space `codenomad.database-proof` has one key,
      overwritten each time: one row, no deletion marker. Proofs run one at a
-     time and concurrent first reads share one. Searches prove on their own and
-     wait at most 500 ms for it. A 404 or 405 is remembered for the daemon
+     time and concurrent first reads share one. Searches and attachments prove on
+     their own and wait at most 500 ms for it, never past the request's
+     deadline. A 404 or 405 is remembered for the daemon
      generation, apart from the resolved path, which `history::database` still
      returns; any other failure is retried by the next read. The plugin answers
      both. Two servers sharing one daemon can replace each other's value: that
