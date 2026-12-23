@@ -33,7 +33,16 @@ These tools read the source only and answer in seconds. Run the ones that match 
 | Is the code copied, unused or more complex? | `jscpd`, `cargo machete` and `scc`, with the commands [below](#choose-a-measurement); `rust-code-analysis-cli -m -p <file> -O json` for the complexity of each function |
 | Did a changed `Cargo.toml` or `Cargo.lock` bring a vulnerable, withdrawn or duplicate crate? | `cargo +1.99.1 deny --locked check advisories bans sources` and `cargo +1.99.1 tree --locked -d`, at the root and with `--manifest-path packages/server-rs/Cargo.toml` (before `check`). Both print warnings on an unchanged `dev` (Git sources, duplicates): look for new ones. An older toolchain can fail with `no matching package named rune`. |
 
-The [Rune workflow](../.github/workflows/rune-native.yml) builds `dev` and runs its tests on Windows, macOS and Linux after merges. The author of the change repairs what it breaks. Compile locally to reproduce a bug, measure a cost or try the application, once per attempt.
+## Compile once before merging
+
+A line that does not compile stops every test of `dev` until it is found. When Rust code changes, merge the ready pull requests together on the current `dev`, then check once that they compile. One operating system is enough, and only the workspace they touch. Documentation and text need no build.
+
+```bash
+cargo +1.99.1 check --locked --all-targets --keep-going --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 check --locked --all-targets --keep-going --workspace
+```
+
+The [Rune workflow](../.github/workflows/rune-native.yml) then builds `dev` and runs its tests on Windows, macOS and Linux. The author of the change repairs what it breaks. Any other local build reproduces a bug, measures a cost or tries the application, once per attempt.
 
 ## What the structure check counts
 
