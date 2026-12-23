@@ -87,8 +87,15 @@ pub fn remote_control_api() -> Option<String> {
 /// Launched as `serve`: bundled plugins follow the reference (always its set, payloads beside the
 /// binary, any discovery root), never the positional launch's `CNRS_*` switches.
 static SERVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DESKTOP_DAEMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_serve() {
     SERVE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn set_desktop_daemon() {
+    DESKTOP_DAEMON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn desktop_daemon() -> bool {
+    DESKTOP_DAEMON.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn serve() -> bool {
     #[cfg(test)]

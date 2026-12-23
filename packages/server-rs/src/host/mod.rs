@@ -2,6 +2,7 @@
 //! hosts read on stdout and the commands they write on stdin.
 pub mod addresses;
 pub mod cli;
+pub mod daemon;
 pub mod listen_config;
 pub mod log_file;
 pub mod native_parent;
@@ -62,6 +63,10 @@ pub struct Launch {
     pub remote_control: bool,
     /// `--allow-local-shutdown`: enables loopback human-authenticated `POST /api/host/shutdown`.
     pub allow_local_shutdown: bool,
+    /// `--desktop-daemon`: autonomous single-instance profile daemon (`server.lock` + `runtime.json`).
+    pub desktop_daemon: bool,
+    /// `--start-opencode-on-boot`: start/acquire OpenCode at server boot without waiting for a workspace.
+    pub start_opencode_on_boot: bool,
 }
 
 /// Where and as what the HTTPS listener runs: interface, public name, `tls/` folder,

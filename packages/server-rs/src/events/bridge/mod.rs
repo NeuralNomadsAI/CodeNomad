@@ -175,11 +175,21 @@ fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     store.generation
 }
 
+#[cfg(test)]
 pub async fn bridge(app: Shared, shutdown: CancellationToken) {
-    bridge_with_routes(app, shutdown, Arc::default()).await;
+    bridge_with_boot(app, shutdown, false).await;
 }
 
+pub async fn bridge_with_boot(app: Shared, shutdown: CancellationToken, eager_opencode: bool) {
+    bridge_inner(app, shutdown, Arc::default(), eager_opencode).await;
+}
+
+#[cfg(test)]
 async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Arc<Routes>) {
+    bridge_inner(app, shutdown, routes, false).await;
+}
+
+async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Routes>, eager_opencode: bool) {
     // Rotate the `server.connected` daemon token whenever the underlying daemon endpoint/credentials
     // change (TS `instance-events.ts:203-210`).
     let mut daemon_source: Option<(String, String)> = None;
@@ -188,7 +198,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             return;
         }
         let generation = routes.reset_locations();
-        while {
+        while !eager_opencode && {
             let store = app.inner.lock().unwrap();
             store.workspaces.is_empty() && store.generation == 0
         } {

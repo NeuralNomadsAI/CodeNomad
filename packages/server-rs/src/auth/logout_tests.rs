@@ -587,3 +587,122 @@ async fn auth_sweep_sleeps_until_exact_session_expiry_without_1hz_polling() {
     stop.cancel();
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn attach_token_reattaches_across_windows_until_removed_or_password_configured() {
+    let dir = TempDir::new("cn-attach-token");
+    crate::shared::data_owner::protect(&dir.0).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let auth_file = dir.0.join("auth.json");
+    let auth_svc = auth::Auth::for_desktop_daemon(auth::Settings {
+        username: "codenomad".into(),
+        password: None,
+        file: Some(auth_file.clone()),
+        cookie: auth::DEFAULT_COOKIE.into(),
+        token: false,
+        managed_local: true,
+        skip: false,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let app = Arc::new(App::new(
+        auth_svc,
+        addr.port(),
+        dir.0.clone(),
+        dir.0.clone(),
+        false,
+        settings::Settings::new(settings::document::Location::resolve(dir.0.join("config.yaml").to_str().unwrap())),
+        Value::Null,
+        opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+        PathBuf::new(),
+        None,
+        files::watch::Watches::new(tx),
+    ));
+    let runtime_path = dir.0.join(crate::host::daemon::RUNTIME_FILE);
+    let attach_token = app.auth.install_attach_token(runtime_path).unwrap().expect("attach token");
+    let base = format!("http://{addr}");
+    let info = crate::host::daemon::RuntimeInfo {
+        version: 1,
+        pid: std::process::id(),
+        start_id: "start-attach".into(),
+        url: base.clone(),
+        server_id: None,
+        server_version: crate::config::VERSION.into(),
+        cookie_name: auth::DEFAULT_COOKIE.into(),
+        attach_token: Some(attach_token.clone()),
+    };
+    let mut record = crate::host::daemon::RuntimeRecord::publish(&dir.0, &info).unwrap();
+
+    let stop = CancellationToken::new();
+    let router = auth::routes()
+        .merge(auth::local_routes())
+        .layer(from_fn_with_state(app.clone(), auth::admit))
+        .with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // First and second window attachments both succeed with distinct session cookies.
+    let mut cookies_seen = Vec::new();
+    for _ in 0..2 {
+        let res = client
+            .post(format!("{base}/api/auth/token"))
+            .header(header::ORIGIN, &base)
+            .json(&json!({"token": attach_token}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), Status::OK);
+        let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let status: Value = client
+            .get(format!("{base}/api/auth/status"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["authenticated"], true);
+        cookies_seen.push(cookie);
+    }
+    assert_ne!(cookies_seen[0], cookies_seen[1]);
+
+    // Wrong token is rejected.
+    let wrong = client
+        .post(format!("{base}/api/auth/token"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"token": "wrong-secret"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), Status::UNAUTHORIZED);
+
+    // Removing runtime.json invalidates attachToken reuse.
+    record.remove().unwrap();
+    let gone = client
+        .post(format!("{base}/api/auth/token"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"token": attach_token}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), Status::UNAUTHORIZED);
+
+    // Re-publishing runtime.json works until auth.json configures a password.
+    let _record2 = crate::host::daemon::RuntimeRecord::publish(&dir.0, &info).unwrap();
+    std::fs::write(&auth_file, "{}").unwrap();
+    let with_password_file = client
+        .post(format!("{base}/api/auth/token"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"token": attach_token}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(with_password_file.status(), Status::UNAUTHORIZED);
+
+    stop.cancel();
+    server.await.unwrap().unwrap();
+}

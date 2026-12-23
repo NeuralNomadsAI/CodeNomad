@@ -4,7 +4,9 @@ mod bridge;
 mod hub;
 mod upstream;
 
+#[cfg(test)]
 pub use bridge::bridge;
+pub use bridge::bridge_with_boot;
 pub use hub::Hub;
 #[cfg(test)]
 pub use hub::{Next, Sub};
