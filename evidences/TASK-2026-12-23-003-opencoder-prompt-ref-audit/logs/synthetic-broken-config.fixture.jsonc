@@ -1,0 +1,7 @@
+// Synthetic fixture: one valid ref + one deliberately broken {file:...} ref.
+{
+  "agent": {
+    "synthetic-valid": { "prompt": "{file:../../.opencode/agents/opencoder.md}" },
+    "synthetic-broken": { "prompt": "{file:../../.opencode/agents/does-not-exist-zzz.md}" }
+  }
+}

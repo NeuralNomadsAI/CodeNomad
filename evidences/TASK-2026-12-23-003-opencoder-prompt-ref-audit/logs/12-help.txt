@@ -1,0 +1,10 @@
+# --help -> exit 0
+$ node scripts/validate-opencode-prompt-refs.mjs --help
+validate-opencode-prompt-refs.mjs — check every {file:...} prompt ref in an opencode config
+
+USAGE
+  node scripts/validate-opencode-prompt-refs.mjs [config...] [--base DIR] [--no-autodetect] [--list] [--help]
+
+Each ref resolves relative to the config file's directory (not cwd/repo root).
+Exit: 0 all resolve · 1 unresolved ref · 2 read/parse error.
+exit=0

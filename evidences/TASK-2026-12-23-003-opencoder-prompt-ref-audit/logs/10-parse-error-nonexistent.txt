@@ -1,0 +1,9 @@
+# PARSE ERROR: nonexistent config -> expect exit 2
+$ node scripts/validate-opencode-prompt-refs.mjs /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/does-not-exist-config.jsonc
+[ERROR] /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/does-not-exist-config.jsonc: cannot read /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/does-not-exist-config.jsonc: ENOENT: no such file or directory, open '/private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/does-not-exist-config.jsonc'
+
+Checked 1 config(s):
+   - /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/does-not-exist-config.jsonc: PARSE ERROR
+
+Result: ERROR — one or more configs could not be read/parsed.
+exit=2

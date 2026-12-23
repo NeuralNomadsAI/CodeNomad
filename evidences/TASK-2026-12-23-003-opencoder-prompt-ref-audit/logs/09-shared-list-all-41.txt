@@ -1,0 +1,52 @@
+# SHARED --list (all 41 refs, symlink path) -> all OK
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/alexshapiro/.config/opencode/opencode.json --list
+── /Users/alexshapiro/.config/opencode/opencode.json
+   symlink → base is its directory /Users/alexshapiro/.config/opencode (OpenCode loads from the symlink location)
+     OK    agent.opencoder.prompt: {file:.opencode/agents/opencoder.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/opencoder.md
+     OK    agent.openagent.prompt: {file:.opencode/agents/openagent.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/openagent.md
+     OK    agent.eval-runner.prompt: {file:.opencode/agents/eval-runner.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/eval-runner.md
+     OK    agent.copywriter.prompt: {file:.opencode/agents/copywriter.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/copywriter.md
+     OK    agent.technical-writer.prompt: {file:.opencode/agents/technical-writer.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/technical-writer.md
+     OK    agent.data-analyst.prompt: {file:.opencode/agents/data-analyst.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/data-analyst.md
+     OK    agent.solidity-architect.prompt: {file:.nomadworks/agents/solidity-architect.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/solidity-architect.md
+     OK    agent.cinematic-3d-visualizer.prompt: {file:.opencode/agents/cinematic-3d-visualizer.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/cinematic-3d-visualizer.md
+     OK    agent.ceo.prompt: {file:.nomadworks/agents/ceo.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/ceo.md
+     OK    agent.cto.prompt: {file:.nomadworks/agents/cto.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/cto.md
+     OK    agent.cmo.prompt: {file:.nomadworks/agents/cmo.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/cmo.md
+     OK    agent.cso.prompt: {file:.nomadworks/agents/cso.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/cso.md
+     OK    agent.cfo.prompt: {file:.nomadworks/agents/cfo.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/cfo.md
+     OK    agent.cao.prompt: {file:.nomadworks/agents/cao.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/cao.md
+     OK    agent.coo.prompt: {file:.nomadworks/agents/coo.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/coo.md
+     OK    agent.venue_operations_manager.prompt: {file:.nomadworks/agents/venue_operations_manager.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/venue_operations_manager.md
+     OK    agent.product_manager.prompt: {file:.nomadworks/agents/product_manager.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/product_manager.md
+     OK    agent.business_analyst.prompt: {file:.nomadworks/agents/business_analyst.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/business_analyst.md
+     OK    agent.tech_lead.prompt: {file:.nomadworks/agents/tech_lead.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/tech_lead.md
+     OK    agent.technical_architect.prompt: {file:.nomadworks/agents/technical_architect.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/technical_architect.md
+     OK    agent.delivery_manager.prompt: {file:.nomadworks/agents/delivery_manager.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/delivery_manager.md
+     OK    agent.developer.prompt: {file:.nomadworks/agents/developer.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/developer.md
+     OK    agent.qa_engineer.prompt: {file:.nomadworks/agents/qa_engineer.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/qa_engineer.md
+     OK    agent.ui_ux_designer.prompt: {file:.nomadworks/agents/ui_ux_designer.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/ui_ux_designer.md
+     OK    agent.mui_engineer.prompt: {file:.nomadworks/agents/mui_engineer.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/mui_engineer.md
+     OK    agent.workflow_runner.prompt: {file:.nomadworks/agents/workflow_runner.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/workflow_runner.md
+     OK    agent.infra_sme.prompt: {file:.nomadworks/agents/infra_sme.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/infra_sme.md
+     OK    agent.dev_ops.prompt: {file:.nomadworks/agents/dev_ops.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/dev_ops.md
+     OK    agent.matriza-local.prompt: {file:.nomadworks/agents/matriza-local.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/matriza-local.md
+     OK    agent.vercel-mig-pm.prompt: {file:.nomadworks/agents/vercel-mig-pm.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/vercel-mig-pm.md
+     OK    agent.contract_security_auditor.prompt: {file:.nomadworks/agents/contract_security_auditor.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/contract_security_auditor.md
+     OK    agent.evm_optimization_engineer.prompt: {file:.nomadworks/agents/evm_optimization_engineer.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/evm_optimization_engineer.md
+     OK    agent.upgrade_specialist.prompt: {file:.nomadworks/agents/upgrade_specialist.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/upgrade_specialist.md
+     OK    agent.hyperagent-nomad-conductor.prompt: {file:.nomadworks/agents/hyperagent-nomad-conductor.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/hyperagent-nomad-conductor.md
+     OK    agent.hyperagent-code-nomad.prompt: {file:.nomadworks/agents/hyperagent-code-nomad.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/hyperagent-code-nomad.md
+     OK    agent.hyperagent-nomad-works.prompt: {file:.nomadworks/agents/hyperagent-nomad-works.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/hyperagent-nomad-works.md
+     OK    agent.frontend_compliance_agent.prompt: {file:.nomadworks/agents/frontend_compliance_agent.md}  →  /Users/alexshapiro/.config/opencode/.nomadworks/agents/frontend_compliance_agent.md
+     OK    agent.legal_compliance_agent.prompt: {file:.opencode/agents/legal_compliance_agent.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/legal_compliance_agent.md
+     OK    agent.content_evaluator.prompt: {file:.opencode/agents/content_evaluator.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/content_evaluator.md
+     OK    agent.digital_brand_strategist.prompt: {file:.opencode/agents/digital_brand_strategist.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/digital_brand_strategist.md
+     OK    agent.ui_pattern_compliance_agent.prompt: {file:.opencode/agents/ui_pattern_compliance_agent.md}  →  /Users/alexshapiro/.config/opencode/.opencode/agents/ui_pattern_compliance_agent.md
+[PASS] /Users/alexshapiro/.config/opencode/opencode.json — 41 ref(s) (41 unique), 0 unresolved, base /Users/alexshapiro/.config/opencode
+
+Checked 1 config(s):
+   - /Users/alexshapiro/.config/opencode/opencode.json: PASS (41/41 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

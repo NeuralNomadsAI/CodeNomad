@@ -1,0 +1,14 @@
+# PROOF 7: SYNTHETIC broken-ref config -> expect FAIL 1/2 (prints broken ref's resolved path)
+$ node scripts/validate-opencode-prompt-refs.mjs /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/synthetic-broken-config.jsonc --base /Users/alexshapiro/starworld/CodeNomad/.opencode
+── /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/synthetic-broken-config.jsonc
+   --base override → /Users/alexshapiro/starworld/CodeNomad/.opencode
+[FAIL] /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/synthetic-broken-config.jsonc — 1 of 2 ref(s) unresolved, base /Users/alexshapiro/starworld/CodeNomad/.opencode:
+   - agent.synthetic-broken.prompt: {file:../../.opencode/agents/does-not-exist-zzz.md}
+       resolved → /Users/alexshapiro/starworld/.opencode/agents/does-not-exist-zzz.md  (does not exist)
+
+
+Checked 1 config(s):
+   - /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/synthetic-broken-config.jsonc: FAIL (1 unresolved of 2)
+
+Result: FAIL — unresolved {file:...} prompt ref(s). Fix before relying on the affected agent(s).
+exit=1

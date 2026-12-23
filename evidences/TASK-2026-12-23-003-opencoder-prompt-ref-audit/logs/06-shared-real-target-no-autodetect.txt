@@ -1,0 +1,11 @@
+# PROOF 6: SHARED via real target --no-autodetect -> PASS 41/41 (robustness: /Users/Shared/... also carries links)
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/Shared/opencode/config/opencode.json --no-autodetect
+── /Users/Shared/opencode/config/opencode.json
+   base = config file's directory /Users/Shared/opencode/config
+[PASS] /Users/Shared/opencode/config/opencode.json — 41 ref(s) (41 unique), 0 unresolved, base /Users/Shared/opencode/config
+
+Checked 1 config(s):
+   - /Users/Shared/opencode/config/opencode.json: PASS (41/41 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

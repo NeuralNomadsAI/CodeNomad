@@ -1,0 +1,11 @@
+# PROOF 5: SHARED via real target + auto-detect -> expect PASS 41/41
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/Shared/opencode/config/opencode.json
+── /Users/Shared/opencode/config/opencode.json
+   auto-detected shared config: /Users/Shared/opencode/config/opencode.json is the target of symlink /Users/alexshapiro/.config/opencode/opencode.json; effective base /Users/alexshapiro/.config/opencode (use --base to override, --no-autodetect for literal dirname)
+[PASS] /Users/Shared/opencode/config/opencode.json — 41 ref(s) (41 unique), 0 unresolved, base /Users/alexshapiro/.config/opencode
+
+Checked 1 config(s):
+   - /Users/Shared/opencode/config/opencode.json: PASS (41/41 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

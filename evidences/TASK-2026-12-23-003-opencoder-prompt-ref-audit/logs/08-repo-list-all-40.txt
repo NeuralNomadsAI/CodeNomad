@@ -1,0 +1,51 @@
+# REPO --list (all 40 refs, starworld base) -> all OK
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc --base /Users/alexshapiro/starworld/CodeNomad/.opencode --list
+── /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc
+   --base override → /Users/alexshapiro/starworld/CodeNomad/.opencode
+     OK    agent.opencoder.prompt: {file:../../.opencode/agents/opencoder.md}  →  /Users/alexshapiro/starworld/.opencode/agents/opencoder.md
+     OK    agent.openagent.prompt: {file:../../.opencode/agents/openagent.md}  →  /Users/alexshapiro/starworld/.opencode/agents/openagent.md
+     OK    agent.eval-runner.prompt: {file:../../.opencode/agents/eval-runner.md}  →  /Users/alexshapiro/starworld/.opencode/agents/eval-runner.md
+     OK    agent.copywriter.prompt: {file:../../.opencode/agents/copywriter.md}  →  /Users/alexshapiro/starworld/.opencode/agents/copywriter.md
+     OK    agent.technical-writer.prompt: {file:../../.opencode/agents/technical-writer.md}  →  /Users/alexshapiro/starworld/.opencode/agents/technical-writer.md
+     OK    agent.data-analyst.prompt: {file:../../.opencode/agents/data-analyst.md}  →  /Users/alexshapiro/starworld/.opencode/agents/data-analyst.md
+     OK    agent.solidity-architect.prompt: {file:../../.nomadworks/agents/solidity-architect.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/solidity-architect.md
+     OK    agent.ceo.prompt: {file:../../.nomadworks/agents/ceo.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/ceo.md
+     OK    agent.cto.prompt: {file:../../.nomadworks/agents/cto.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/cto.md
+     OK    agent.cmo.prompt: {file:../../.nomadworks/agents/cmo.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/cmo.md
+     OK    agent.cso.prompt: {file:../../.nomadworks/agents/cso.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/cso.md
+     OK    agent.cfo.prompt: {file:../../.nomadworks/agents/cfo.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/cfo.md
+     OK    agent.cao.prompt: {file:../../.nomadworks/agents/cao.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/cao.md
+     OK    agent.coo.prompt: {file:../../.nomadworks/agents/coo.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/coo.md
+     OK    agent.product_manager.prompt: {file:../../.nomadworks/agents/product_manager.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/product_manager.md
+     OK    agent.business_analyst.prompt: {file:../../.nomadworks/agents/business_analyst.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/business_analyst.md
+     OK    agent.tech_lead.prompt: {file:../../.nomadworks/agents/tech_lead.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/tech_lead.md
+     OK    agent.technical_architect.prompt: {file:../../.nomadworks/agents/technical_architect.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/technical_architect.md
+     OK    agent.developer.prompt: {file:../../.nomadworks/agents/developer.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/developer.md
+     OK    agent.qa_engineer.prompt: {file:../../.nomadworks/agents/qa_engineer.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/qa_engineer.md
+     OK    agent.ui_ux_designer.prompt: {file:../../.nomadworks/agents/ui_ux_designer.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/ui_ux_designer.md
+     OK    agent.mui_engineer.prompt: {file:../../.nomadworks/agents/mui_engineer.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/mui_engineer.md
+     OK    agent.workflow_runner.prompt: {file:../../.nomadworks/agents/workflow_runner.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/workflow_runner.md
+     OK    agent.infra_sme.prompt: {file:../../.nomadworks/agents/infra_sme.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/infra_sme.md
+     OK    agent.dev_ops.prompt: {file:../../.nomadworks/agents/dev_ops.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/dev_ops.md
+     OK    agent.contract_security_auditor.prompt: {file:../../.nomadworks/agents/contract_security_auditor.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/contract_security_auditor.md
+     OK    agent.evm_optimization_engineer.prompt: {file:../../.nomadworks/agents/evm_optimization_engineer.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/evm_optimization_engineer.md
+     OK    agent.upgrade_specialist.prompt: {file:../../.nomadworks/agents/upgrade_specialist.md}  →  /Users/alexshapiro/starworld/.nomadworks/agents/upgrade_specialist.md
+     OK    agent.codenomad_agent_runner.prompt: {file:agent/codenomad_agent_runner.md}  →  /Users/alexshapiro/starworld/CodeNomad/.opencode/agent/codenomad_agent_runner.md
+     OK    agent.web_developer.prompt: {file:agent/web_developer.md}  →  /Users/alexshapiro/starworld/CodeNomad/.opencode/agent/web_developer.md
+     OK    agent.context-scout.prompt: {file:../../.opencode/agents/contextscout.md}  →  /Users/alexshapiro/starworld/.opencode/agents/contextscout.md
+     OK    agent.external-scout.prompt: {file:../../.opencode/agents/externalscout.md}  →  /Users/alexshapiro/starworld/.opencode/agents/externalscout.md
+     OK    agent.task-manager.prompt: {file:../../.opencode/agents/task-manager.md}  →  /Users/alexshapiro/starworld/.opencode/agents/task-manager.md
+     OK    agent.coder-agent.prompt: {file:../../.opencode/agents/coder-agent.md}  →  /Users/alexshapiro/starworld/.opencode/agents/coder-agent.md
+     OK    agent.batch-executor.prompt: {file:../../.opencode/agents/batch-executor.md}  →  /Users/alexshapiro/starworld/.opencode/agents/batch-executor.md
+     OK    agent.build-agent.prompt: {file:../../.opencode/agents/build-agent.md}  →  /Users/alexshapiro/starworld/.opencode/agents/build-agent.md
+     OK    agent.test-engineer.prompt: {file:../../.opencode/agents/test-engineer.md}  →  /Users/alexshapiro/starworld/.opencode/agents/test-engineer.md
+     OK    agent.code-reviewer.prompt: {file:../../.opencode/agents/reviewer.md}  →  /Users/alexshapiro/starworld/.opencode/agents/reviewer.md
+     OK    agent.frontend-specialist.prompt: {file:../../.opencode/agents/frontend-specialist.md}  →  /Users/alexshapiro/starworld/.opencode/agents/frontend-specialist.md
+     OK    agent.devops-specialist.prompt: {file:../../.opencode/agents/devops-specialist.md}  →  /Users/alexshapiro/starworld/.opencode/agents/devops-specialist.md
+[PASS] /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc — 40 ref(s) (40 unique), 0 unresolved, base /Users/alexshapiro/starworld/CodeNomad/.opencode
+
+Checked 1 config(s):
+   - /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc: PASS (40/40 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

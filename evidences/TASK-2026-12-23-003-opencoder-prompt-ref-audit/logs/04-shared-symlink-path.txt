@@ -1,0 +1,11 @@
+# PROOF 4: SHARED via symlink path -> expect PASS 41/41
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/alexshapiro/.config/opencode/opencode.json
+── /Users/alexshapiro/.config/opencode/opencode.json
+   symlink → base is its directory /Users/alexshapiro/.config/opencode (OpenCode loads from the symlink location)
+[PASS] /Users/alexshapiro/.config/opencode/opencode.json — 41 ref(s) (41 unique), 0 unresolved, base /Users/alexshapiro/.config/opencode
+
+Checked 1 config(s):
+   - /Users/alexshapiro/.config/opencode/opencode.json: PASS (41/41 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

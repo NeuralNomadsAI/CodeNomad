@@ -1,0 +1,88 @@
+# PROOF 3: REPO --base tokenizin (WRONG base = realpath) -> expect FAIL 38/40 (false-positive demo)
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc --base /Users/alexshapiro/tokenizin/CodeNomad/.opencode
+── /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc
+   --base override → /Users/alexshapiro/tokenizin/CodeNomad/.opencode
+[FAIL] /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc — 38 of 40 ref(s) unresolved, base .opencode:
+   - agent.opencoder.prompt: {file:../../.opencode/agents/opencoder.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/opencoder.md  (does not exist)
+   - agent.openagent.prompt: {file:../../.opencode/agents/openagent.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/openagent.md  (does not exist)
+   - agent.eval-runner.prompt: {file:../../.opencode/agents/eval-runner.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/eval-runner.md  (does not exist)
+   - agent.copywriter.prompt: {file:../../.opencode/agents/copywriter.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/copywriter.md  (does not exist)
+   - agent.technical-writer.prompt: {file:../../.opencode/agents/technical-writer.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/technical-writer.md  (does not exist)
+   - agent.data-analyst.prompt: {file:../../.opencode/agents/data-analyst.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/data-analyst.md  (does not exist)
+   - agent.solidity-architect.prompt: {file:../../.nomadworks/agents/solidity-architect.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/solidity-architect.md  (does not exist)
+   - agent.ceo.prompt: {file:../../.nomadworks/agents/ceo.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/ceo.md  (does not exist)
+   - agent.cto.prompt: {file:../../.nomadworks/agents/cto.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/cto.md  (does not exist)
+   - agent.cmo.prompt: {file:../../.nomadworks/agents/cmo.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/cmo.md  (does not exist)
+   - agent.cso.prompt: {file:../../.nomadworks/agents/cso.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/cso.md  (does not exist)
+   - agent.cfo.prompt: {file:../../.nomadworks/agents/cfo.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/cfo.md  (does not exist)
+   - agent.cao.prompt: {file:../../.nomadworks/agents/cao.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/cao.md  (does not exist)
+   - agent.coo.prompt: {file:../../.nomadworks/agents/coo.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/coo.md  (does not exist)
+   - agent.product_manager.prompt: {file:../../.nomadworks/agents/product_manager.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/product_manager.md  (does not exist)
+   - agent.business_analyst.prompt: {file:../../.nomadworks/agents/business_analyst.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/business_analyst.md  (does not exist)
+   - agent.tech_lead.prompt: {file:../../.nomadworks/agents/tech_lead.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/tech_lead.md  (does not exist)
+   - agent.technical_architect.prompt: {file:../../.nomadworks/agents/technical_architect.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/technical_architect.md  (does not exist)
+   - agent.developer.prompt: {file:../../.nomadworks/agents/developer.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/developer.md  (does not exist)
+   - agent.qa_engineer.prompt: {file:../../.nomadworks/agents/qa_engineer.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/qa_engineer.md  (does not exist)
+   - agent.ui_ux_designer.prompt: {file:../../.nomadworks/agents/ui_ux_designer.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/ui_ux_designer.md  (does not exist)
+   - agent.mui_engineer.prompt: {file:../../.nomadworks/agents/mui_engineer.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/mui_engineer.md  (does not exist)
+   - agent.workflow_runner.prompt: {file:../../.nomadworks/agents/workflow_runner.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/workflow_runner.md  (does not exist)
+   - agent.infra_sme.prompt: {file:../../.nomadworks/agents/infra_sme.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/infra_sme.md  (does not exist)
+   - agent.dev_ops.prompt: {file:../../.nomadworks/agents/dev_ops.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/dev_ops.md  (does not exist)
+   - agent.contract_security_auditor.prompt: {file:../../.nomadworks/agents/contract_security_auditor.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/contract_security_auditor.md  (does not exist)
+   - agent.evm_optimization_engineer.prompt: {file:../../.nomadworks/agents/evm_optimization_engineer.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/evm_optimization_engineer.md  (does not exist)
+   - agent.upgrade_specialist.prompt: {file:../../.nomadworks/agents/upgrade_specialist.md}
+       resolved → /Users/alexshapiro/tokenizin/.nomadworks/agents/upgrade_specialist.md  (does not exist)
+   - agent.context-scout.prompt: {file:../../.opencode/agents/contextscout.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/contextscout.md  (does not exist)
+   - agent.external-scout.prompt: {file:../../.opencode/agents/externalscout.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/externalscout.md  (does not exist)
+   - agent.task-manager.prompt: {file:../../.opencode/agents/task-manager.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/task-manager.md  (does not exist)
+   - agent.coder-agent.prompt: {file:../../.opencode/agents/coder-agent.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/coder-agent.md  (does not exist)
+   - agent.batch-executor.prompt: {file:../../.opencode/agents/batch-executor.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/batch-executor.md  (does not exist)
+   - agent.build-agent.prompt: {file:../../.opencode/agents/build-agent.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/build-agent.md  (does not exist)
+   - agent.test-engineer.prompt: {file:../../.opencode/agents/test-engineer.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/test-engineer.md  (does not exist)
+   - agent.code-reviewer.prompt: {file:../../.opencode/agents/reviewer.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/reviewer.md  (does not exist)
+   - agent.frontend-specialist.prompt: {file:../../.opencode/agents/frontend-specialist.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/frontend-specialist.md  (does not exist)
+   - agent.devops-specialist.prompt: {file:../../.opencode/agents/devops-specialist.md}
+       resolved → /Users/alexshapiro/tokenizin/.opencode/agents/devops-specialist.md  (does not exist)
+
+
+Checked 1 config(s):
+   - /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc: FAIL (38 unresolved of 40)
+
+Result: FAIL — unresolved {file:...} prompt ref(s). Fix before relying on the affected agent(s).
+exit=1

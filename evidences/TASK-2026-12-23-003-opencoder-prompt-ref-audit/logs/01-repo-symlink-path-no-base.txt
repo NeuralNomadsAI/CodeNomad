@@ -1,0 +1,11 @@
+# PROOF 1: REPO via symlink path, no --base (natural load) -> expect PASS 40/40
+$ node scripts/validate-opencode-prompt-refs.mjs /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc
+── /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc
+   base = config file's directory /Users/alexshapiro/starworld/CodeNomad/.opencode
+[PASS] /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc — 40 ref(s) (40 unique), 0 unresolved, base /Users/alexshapiro/starworld/CodeNomad/.opencode
+
+Checked 1 config(s):
+   - /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc: PASS (40/40 resolve)
+
+Result: PASS — every {file:...} prompt ref resolves against its config base.
+exit=0

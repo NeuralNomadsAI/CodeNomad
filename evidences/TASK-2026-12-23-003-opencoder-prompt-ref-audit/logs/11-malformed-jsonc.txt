@@ -1,0 +1,9 @@
+# MALFORMED JSONC -> expect exit 2
+$ node scripts/validate-opencode-prompt-refs.mjs /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/malformed.jsonc
+[ERROR] /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/malformed.jsonc: cannot parse /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/malformed.jsonc as JSONC: Bad control character in string literal in JSON at position 40 (line 1 column 41)
+
+Checked 1 config(s):
+   - /private/var/folders/bb/vspw48jd741689jrls7nxv4w0000gp/T/opencode/malformed.jsonc: PARSE ERROR
+
+Result: ERROR — one or more configs could not be read/parsed.
+exit=2
