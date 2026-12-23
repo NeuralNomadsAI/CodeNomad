@@ -50,7 +50,7 @@ pub(super) struct Dialog {
 
 /// The current project's connection, when its server can import.
 fn project(s: &State) -> Option<Backend> {
-    if s.screen.is_launcher() || launcher_replaces_project(s) {
+    if launcher_replaces_project(s) {
         return None;
     }
     let launcher = s.screen.launcher()?;
