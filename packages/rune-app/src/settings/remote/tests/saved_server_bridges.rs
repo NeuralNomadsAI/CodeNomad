@@ -141,6 +141,66 @@ fn a_saved_server_shows_its_bridges_and_notices_a_redeemed_code() {
 }
 
 #[test]
+fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
+    platform::block_on(async {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Phase {
+            Failing,
+            Dropped,
+            Back,
+        }
+        let phase = Arc::new(Mutex::new(Phase::Failing));
+        let state = phase.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let phase = *state.lock().unwrap();
+            let bridge = path.ends_with("/status") && path != "/api/remote-control/status";
+            let (code, body) = match (method, path) {
+                ("GET", "/api/meta") if phase == Phase::Dropped => (200, json!({})),
+                ("GET", "/api/meta") => (
+                    200,
+                    json!({"serverId": "host", "apiContract": 1, "capabilities": []}),
+                ),
+                ("GET", "/api/remote-control/status") => (200, json!({"manageable": false})),
+                ("GET", "/api/telegram/status") if phase == Phase::Back => {
+                    (200, telegram_status(false, json!([])))
+                }
+                ("GET", _) if bridge && phase == Phase::Back => (
+                    200,
+                    json!({
+                        "configured": false, "enabled": false, "running": false,
+                        "autoMirrorNewThreads": false, "pairedChannels": [], "bindings": []
+                    }),
+                ),
+                ("GET", _) if bridge => (503, json!({})),
+                ("GET", "/api/direct/threads") => (200, json!({"threads": []})),
+                _ => (404, json!({})),
+            };
+            (code, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump_saved(&mut rt, "bridge reads failed", |s| {
+            s.remote.telegram.visible_error().is_some()
+                && s.remote.discord.visible_error().is_some()
+                && s.remote.slack.visible_error().is_some()
+        })
+        .await;
+
+        *phase.lock().unwrap() = Phase::Dropped;
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        let before = backend.client.drop_generation();
+        assert!(backend.server_id().await.is_err());
+        assert_ne!(before, backend.client.drop_generation());
+        *phase.lock().unwrap() = Phase::Back;
+        pump_saved(&mut rt, "bridges loaded again", |s| {
+            s.remote.telegram.status_loaded()
+                && s.remote.discord.status_loaded()
+                && s.remote.slack.status_loaded()
+        })
+        .await;
+    });
+}
+#[test]
 fn a_paired_browser_manages_bridges_without_host_controls() {
     platform::block_on(async {
         let server = MockServer::start(|method, path, _| {

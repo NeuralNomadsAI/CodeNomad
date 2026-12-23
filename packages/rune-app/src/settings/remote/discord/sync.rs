@@ -235,7 +235,7 @@ impl DiscordBridge {
         }
         changed |= self.copy.poll();
         if let Some(backend) = backend
-            && (self.status_verified || self.hidden_unavailable)
+            && (self.status_verified || self.hidden_unavailable || !self.busy())
             && !self.matches_backend(prefs, backend)
         {
             self.on_unverified();

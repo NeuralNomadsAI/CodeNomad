@@ -356,7 +356,7 @@ fn discord_thread_link_send_test_sse_reconcile_and_unlink() {
 }
 
 #[test]
-fn discord_unpair_remove_and_host_only_hidden() {
+fn discord_unpair_remove_and_refused_hidden() {
     platform::block_on(async {
         let dc_state = Arc::new(Mutex::new(configured_discord_status(
             true,

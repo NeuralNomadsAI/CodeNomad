@@ -405,7 +405,7 @@ fn slack_thread_link_send_test_sse_reconcile_and_unlink() {
 }
 
 #[test]
-fn slack_unpair_remove_and_host_only_hidden() {
+fn slack_unpair_remove_and_refused_hidden() {
     platform::block_on(async {
         let sl_state = Arc::new(Mutex::new(configured_slack_status(
             true,

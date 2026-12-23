@@ -2415,7 +2415,7 @@
   "remoteControl.slack.error.invalidTokens": "有効なSlackボットトークン (xoxb-) と Socket Mode トークン (xapp-) を入力してください。",
   "remoteControl.slack.error.saveFailed": "Slackブリッジ設定を保存できませんでした。",
   "remoteControl.slack.error.verifyFailed": "Slackがトークンを拒否したか、接続できませんでした。",
-  "remoteControl.slack.info": "Socket Mode を使うDirect ブリッジです（公開 Webhook 不要）。Socket Mode を有効にした Slack アプリを作成してボットトークン (xoxb-) とアプリレベルトークン (xapp-) を貼り付け、アプリとの DM で pair <CODE> を送信してください。権限、フォーム、Wayfinder ゲートは CodeNomad 内に留まります。",
+  "remoteControl.slack.info": "Socket Mode を使う Direct ブリッジです（公開 Webhook 不要）。Socket Mode を有効にした Slack アプリを作成してボットトークン (xoxb-) とアプリレベルトークン (xapp-) を貼り付け、アプリとの DM で pair <CODE> を送信してください。権限、フォーム、Wayfinder ゲートは CodeNomad 内に留まります。",
   "remoteControl.slack.pairing.active": "ワンタイムペアリングコードが有効",
   "remoteControl.slack.pairing.attemptsRemaining": "残り試行回数: {count}",
   "remoteControl.slack.pairing.cancel": "コードをキャンセル",
