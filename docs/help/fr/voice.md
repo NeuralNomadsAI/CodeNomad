@@ -84,7 +84,7 @@ Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l�
 
 ### Appeler depuis le Fil direct {#direct-call}
 
-Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant lit ce qui attend et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. L’assistant lit à voix haute le formulaire de question d’un agent, mais vous le remplissez à l’écran. Google ou OpenAI reçoit les titres et les messages de vos fils directs au lieu des informations de session. L’application Android ne propose pas les appels.
+Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant vous dit ce qui attend, annonce les nouveaux messages à leur arrivée sans vous couper la parole et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. Il peut aussi remplir le formulaire de question d’un agent : il pose les questions une par une, puis envoie vos choix une fois que vous les avez confirmés. Google ou OpenAI reçoit les titres et les messages de vos fils directs au lieu des informations de session. L’application Android ne propose pas les appels.
 
 ## Flux de données et confidentialité {#privacy}
 

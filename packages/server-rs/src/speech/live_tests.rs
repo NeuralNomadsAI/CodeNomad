@@ -300,7 +300,7 @@ async fn a_direct_call_runs_its_tools_on_the_server() {
         let setup: Value = next_json(&mut ws).await;
         let tools = setup["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
         let names: Vec<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect();
-        assert_eq!(names, ["list_direct_threads", "read_direct_thread", "reply_direct_thread"]);
+        assert_eq!(names, ["list_direct_threads", "read_direct_thread", "reply_direct_thread", "answer_question_form"]);
         ws.send(WsMessage::Text(json!({ "setupComplete": {} }).to_string().into())).await.unwrap();
         let call =
             json!({ "toolCall": { "functionCalls": [{ "id": "c1", "name": "list_direct_threads", "args": {} }] } });
@@ -336,6 +336,77 @@ async fn a_direct_call_runs_its_tools_on_the_server() {
         serde_json::from_str::<Value>(answer["response"]["output"].as_str().unwrap()).unwrap(),
         json!({ "threads": [], "total": 0 })
     );
+    server.abort();
+}
+
+/// Publishes an agent message as the automation bridge does.
+fn agent_says(app: &App, session: &str, text: &str) -> String {
+    let input = crate::direct::store::PublishInput {
+        thread_id: None,
+        target: crate::direct::model::ThreadTarget {
+            session_id: session.into(),
+            directory: "/repo".into(),
+            mission_id: None,
+        },
+        title: None,
+        label: Some(session.into()),
+        kind: crate::direct::model::MessageKind::Info,
+        text: text.into(),
+        choices: Vec::new(),
+        source_ref: None,
+        client_message_id: None,
+        form: None,
+    };
+    let thread = app.direct.publish_agent_message(input, 1).unwrap().thread.id;
+    app.direct.arrived(&thread);
+    thread
+}
+
+#[tokio::test]
+async fn a_direct_call_announces_agent_messages_only_in_a_silence() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-news",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+        absolute_ms: None,
+    });
+    let before = agent_says(&h.app, "orion", "Waiting before the call");
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+    let say = |event: Value| WsMessage::Text(event.to_string().into());
+    ws.send(say(json!({ "setupComplete": {} }))).await.unwrap();
+
+    // The call opens with what was already waiting.
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("[CodeNomad]") && text.contains(&before) && !text.contains("before the call"));
+    ws.send(say(json!({ "serverContent": { "turnComplete": true } }))).await.unwrap();
+
+    // Nothing is announced while the user speaks, nor what they read in the meantime.
+    ws.send(say(json!({ "voiceActivity": { "type": "ACTIVITY_START" } }))).await.unwrap();
+    while next_json(&mut client).await["type"] != "speech-start" {}
+    let read = agent_says(&h.app, "guy", "Already read");
+    let new = agent_says(&h.app, "michel", "Still new");
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
+    for thread in [&before, &read] {
+        let last = h.app.direct.get_thread(thread).unwrap().messages.last().unwrap().id.clone();
+        h.app.direct.mark_read(thread, Some(&last)).unwrap();
+    }
+    ws.send(say(json!({ "voiceActivity": { "type": "ACTIVITY_END" } }))).await.unwrap();
+    ws.send(say(json!({ "serverContent": { "turnComplete": true } }))).await.unwrap();
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains(&new) && !text.contains(&read));
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
     server.abort();
 }
 

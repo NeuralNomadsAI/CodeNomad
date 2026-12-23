@@ -2,6 +2,7 @@
 //! matching `packages/server/src/speech/live-voice-gateway.ts`.
 pub(crate) mod contract;
 mod gemini;
+mod news;
 mod openai;
 pub(super) mod protocol;
 
@@ -52,9 +53,10 @@ use super::config::{
 };
 use contract::{
     LIVE_VOICE_ABSOLUTE_MS, LIVE_VOICE_CLIENT_BYTES, LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS,
-    LIVE_VOICE_PROVIDER_BYTES, LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, pcm_bytes_str,
-    read_client_message, read_object,
+    LIVE_VOICE_PROVIDER_BYTES, LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope,
+    pcm_bytes_str, read_client_message, read_object,
 };
+use news::News;
 use protocol::{ProtocolAction, VoiceProviderProtocol, voice_provider_connection};
 
 const MAX_SESSIONS: usize = 4;
@@ -535,6 +537,7 @@ async fn run_session(
     let mut upstream_write_failed = CancellationToken::new();
     let mut actions = Vec::new();
     let (tool_done, mut tool_results) = mpsc::unbounded_channel::<(String, String)>();
+    let mut news = News::none();
     let shutdown = app.events.shutdown.clone();
 
     let (end_reason, hard): (LiveVoiceEndReason, bool) = 'session: loop {
@@ -593,6 +596,14 @@ async fn run_session(
                 }
                 Ok(())
             }
+            () = news.due(protocol.as_ref().and_then(VoiceProviderProtocol::pause)) => {
+                if let Some(text) = news.take(&app)
+                    && let Some(proto) = protocol.as_mut()
+                {
+                    proto.announce(&text, &mut actions);
+                }
+                Ok(())
+            }
             msg = client_stream.next() => {
                 match msg {
                     None => Err((LiveVoiceEndReason::Stopped, false)),
@@ -617,6 +628,9 @@ async fn run_session(
                                     if protocol.is_some() {
                                         Err((LiveVoiceEndReason::InvalidMessage, false))
                                     } else {
+                                        if scope == LiveVoiceScope::Direct {
+                                            news = News::follow(&app);
+                                        }
                                         protocol = Some(VoiceProviderProtocol::new(&settings, &scope));
                                         pending_connect = Some(Box::pin(connect_upstream(
                                             app.clone(),
@@ -697,6 +711,7 @@ async fn run_session(
                     }
                 }
                 ProtocolAction::EmitClient(val) => {
+                    news.sent(&val);
                     if val.get("type").and_then(Value::as_str) == Some("ready") {
                         setup_active = false;
                         idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_duration);
@@ -715,6 +730,7 @@ async fn run_session(
                     });
                 }
                 ProtocolAction::SpeechActivity => {
+                    news.heard();
                     idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_duration);
                     idle_active = true;
                     let activity = json!({ "type": "activity" });

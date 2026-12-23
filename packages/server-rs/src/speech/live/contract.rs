@@ -15,7 +15,8 @@ pub const LIVE_VOICE_ABSOLUTE_MS: u64 = 8 * 60_000;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
 const SESSION_TOOLS: [&str; 4] = ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
-const DIRECT_TOOLS: [&str; 3] = ["list_direct_threads", "read_direct_thread", "reply_direct_thread"];
+const DIRECT_TOOLS: [&str; 4] =
+    ["list_direct_threads", "read_direct_thread", "reply_direct_thread", "answer_question_form"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveVoiceEngine {
@@ -143,6 +144,7 @@ impl LiveVoiceTool {
             Self::Direct(DirectTool::List) => "list_direct_threads",
             Self::Direct(DirectTool::Read { .. }) => "read_direct_thread",
             Self::Direct(DirectTool::Reply { .. }) => "reply_direct_thread",
+            Self::Direct(DirectTool::AnswerForm { .. }) => "answer_question_form",
         }
     }
 
@@ -229,6 +231,11 @@ pub fn read_live_voice_tool(name: Option<&Value>, args: Option<&Value>) -> Optio
         "reply_direct_thread" => Some(LiveVoiceTool::Direct(DirectTool::Reply {
             thread_id: argument(obj, "threadId"),
             text: argument(obj, "text"),
+        })),
+        "answer_question_form" => Some(LiveVoiceTool::Direct(DirectTool::AnswerForm {
+            thread_id: argument(obj, "threadId"),
+            form_id: argument(obj, "formId"),
+            answers: obj.get("answers").cloned().unwrap_or_default(),
         })),
         _ => None,
     }

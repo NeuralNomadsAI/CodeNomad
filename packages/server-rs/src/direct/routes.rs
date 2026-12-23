@@ -76,6 +76,7 @@ pub(super) fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
 pub(super) fn announce_agent_message(app: &Shared, outcome: &PublishOutcome) {
     let (thread, message) = (&outcome.thread, &outcome.message);
     emit_thread_updated(app, thread);
+    app.direct.arrived(&thread.id);
     crate::push::notify_direct_message(app, &thread.id, &thread.target.session_id, &message.id);
     notify_messengers(app, &thread.id, &message.id);
 }
