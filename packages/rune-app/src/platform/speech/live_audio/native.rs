@@ -1,10 +1,10 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::{Wake, bounded};
+use codenomad_client::Wake;
 #[cfg(windows)]
 use codenomad_host_process::audio::{
     OutputStreamCmd, stream_pcm16_mono_input, stream_pcm16_mono_output,
@@ -51,21 +51,15 @@ pub(super) fn start(
     {
         return Err(CaptureError::Unavailable);
     }
-    let (event_tx, event_rx) = bounded(128);
-    let (output_tx, output_rx) = bounded::<LiveOutputCommand>(128);
-    let muted = Arc::new(AtomicBool::new(false));
+    let (mut handle, event_tx, output_rx) = LiveAudioHandle::new();
     let stop = Arc::new(AtomicBool::new(false));
-    let input_level = Arc::new(AtomicU32::new(0));
-    let output_level = Arc::new(AtomicU32::new(0));
-    let played_bytes = Arc::new(AtomicU64::new(0));
-    let flush_generation = Arc::new(AtomicU64::new(0));
     let echo = Echo::new(input_rate, output_rate);
 
     let in_echo = echo.clone();
     let in_tx = event_tx.clone();
-    let in_muted = muted.clone();
+    let in_muted = handle.muted.clone();
     let in_stop = stop.clone();
-    let in_level = input_level.clone();
+    let in_level = handle.input_level.clone();
     let in_wake = wake.clone();
     std::thread::Builder::new()
         .name("rune-live-mic".into())
@@ -114,8 +108,8 @@ pub(super) fn start(
     let out_tx = event_tx;
     let out_stop = stop.clone();
     let out_wake = wake;
-    let out_played = played_bytes.clone();
-    let out_gen = flush_generation.clone();
+    let out_played = handle.played_bytes.clone();
+    let out_gen = handle.flush_generation.clone();
     std::thread::Builder::new()
         .name("rune-live-spk".into())
         .spawn(move || {
@@ -169,17 +163,8 @@ pub(super) fn start(
         })
         .map_err(|_| CaptureError::Failed)?;
 
-    Ok(LiveAudioHandle {
-        events: event_rx,
-        muted,
-        input_level,
-        output_level,
-        played_bytes,
-        flush_generation,
-        output_tx,
-        flush_hook: None,
-        close_fn: Some(Box::new(move || {
-            stop.store(true, Ordering::Release);
-        })),
-    })
+    handle.close_fn = Some(Box::new(move || {
+        stop.store(true, Ordering::Release);
+    }));
+    Ok(handle)
 }

@@ -158,24 +158,8 @@ pub(crate) fn play_audio(
 
 #[cfg(target_os = "windows")]
 fn platform_playback_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = codenomad_host_process::audio::output_available();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
+    static LAST: super::DeviceCheck = super::DeviceCheck::new();
+    LAST.get(codenomad_host_process::audio::output_available)
 }
 
 #[cfg(target_os = "windows")]
@@ -283,24 +267,8 @@ fn unix_player_command(
 
 #[cfg(all(unix, not(mobile)))]
 fn platform_playback_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = unix_player_command("audio/wav").is_some();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
+    static LAST: super::DeviceCheck = super::DeviceCheck::new();
+    LAST.get(|| unix_player_command("audio/wav").is_some())
 }
 
 #[cfg(all(unix, not(mobile)))]

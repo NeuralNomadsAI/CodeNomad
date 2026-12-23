@@ -20,7 +20,7 @@ use std::sync::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::{Receiver, Sender, Wake};
+use codenomad_client::{Receiver, Sender, Wake, bounded};
 
 use super::CaptureError;
 
@@ -61,6 +61,24 @@ pub struct LiveAudioHandle {
 }
 
 impl LiveAudioHandle {
+    /// A silent call: its handle, where its microphone and speaker report, and what to play.
+    fn new() -> (Self, Sender<LiveAudioEvent>, Receiver<LiveOutputCommand>) {
+        let (event_tx, events) = bounded(128);
+        let (output_tx, output_rx) = bounded(128);
+        let handle = Self {
+            events,
+            muted: Arc::default(),
+            input_level: Arc::default(),
+            output_level: Arc::default(),
+            played_bytes: Arc::default(),
+            flush_generation: Arc::default(),
+            output_tx,
+            flush_hook: None,
+            close_fn: None,
+        };
+        (handle, event_tx, output_rx)
+    }
+
     pub fn play_pcm(&self, pcm_bytes: Vec<u8>) -> bool {
         if pcm_bytes.is_empty() {
             return true;
