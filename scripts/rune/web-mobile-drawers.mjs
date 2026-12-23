@@ -267,7 +267,6 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await page.waitForFunction(() => globalThis.__codenomadRuneBoot?.state === 'ready', undefined, {timeout: 60000})
     await (await page.waitForFunction(() => ['web.handover.done', 'web.gpu.failed', 'web.handover.failed']
       .some(name => performance.getEntriesByName(name).length))).dispose()
-    await press(button(page, m['folderSelection.servers.dialog.connect']))
     await openTypedProject(page, m, values.project, press)
     await mirror(page).getByRole('tab', {name: path.basename(values.project), exact: true}).waitFor()
     await button(page, m['window.menu.leftPanel']).waitFor()
