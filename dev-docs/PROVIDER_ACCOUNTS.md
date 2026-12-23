@@ -81,7 +81,7 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 
 - `session.retry.scheduled`: a quota refusal changes account as above, without setting a delay; a rate limit leaves the account only if it is spent.
 - `session.execution.failed` on a quota refusal: the account is changed, then `session.synthetic` (ID `<failed step>_quota`, so OpenCode accepts it once) restarts the turn.
-- No restart for a subagent, a Mission conversation, a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
+- No restart for a subagent, a Mission conversation (store.drives, or the plugin's `codenomad.mission` session metadata when this server holds no Missions), a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
 - Only the integrations in `ADAPTERS`: `claude-agent` rotates its own configuration directories.
 - When every account is full and one resets within 26 hours, a restart at that time would need a timer in the server; none exists.
 

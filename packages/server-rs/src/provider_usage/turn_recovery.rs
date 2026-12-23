@@ -93,14 +93,11 @@ async fn change_account(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str
 async fn restart(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str) {
     let work = async {
         let session = native_session(app, endpoint, session_id).await.ok()?;
-        // The Missions engine sends its coordinators' turns itself.
-        if crate::missions::engine::coordinates(app, session_id).await {
-            return None;
-        }
+        let driven = crate::missions::engine::drives(app, session_id).await;
         // The inbox first: what leaves it between the two reads shows in the messages.
         let inbox = native_session_list(app, endpoint, session_id, "inbox").await.ok()?;
         let messages = native_session_list(app, endpoint, session_id, "message?order=desc&limit=20").await.ok()?;
-        restart_point(&session, &inbox, &messages).map(str::to_owned)
+        restart_point(&session, driven, &inbox, &messages).map(str::to_owned)
     };
     let timeout = app.provider_usage.accounts.preflight_timeout;
     let Ok(Some(failed)) = tokio::time::timeout(timeout, work).await else { return };
@@ -126,14 +123,20 @@ async fn restart(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str) {
     }
 }
 
-/// The failed step to restart from. None for a subagent (its parent receives the failure), when the
-/// refusal is not the last thing that happened, when Missions drive the conversation, or when the
-/// previous restart got nowhere.
-fn restart_point<'a>(session: &Value, inbox: &[Value], newest_first: &'a [Value]) -> Option<&'a str> {
+/// The failed step to restart from. None for a subagent (its parent receives the failure), for a Mission
+/// conversation, when the refusal is not the last thing that happened, or when the previous restart got
+/// nowhere. `driven` is this server's own answer about Missions; without one, the mark the plugin leaves
+/// on the conversations it creates decides.
+fn restart_point<'a>(
+    session: &Value,
+    driven: Option<bool>,
+    inbox: &[Value],
+    newest_first: &'a [Value],
+) -> Option<&'a str> {
     if !session["parentID"].is_null()
         || !session["revert"].is_null()
         || !inbox.is_empty()
-        || newest_first.iter().any(|message| !message["metadata"]["missionID"].is_null())
+        || driven.unwrap_or_else(|| !session["metadata"]["codenomad.mission"].is_null())
     {
         return None;
     }
@@ -168,19 +171,23 @@ mod tests {
         let idle = json!({"id": "msg_3", "type": "idle", "outcome": "failed"});
         let restart = json!({"id": "msg_4", "type": "synthetic", "metadata": {"source": RESTART_SOURCE}});
         let stopped = [idle.clone(), refused("msg_2"), prompt.clone()];
-        assert_eq!(restart_point(&root, &[], &stopped), Some("msg_2"));
+        assert_eq!(restart_point(&root, None, &[], &stopped), Some("msg_2"));
+        // A Mission conversation: known by this server's record, else by the plugin's mark.
+        let marked = json!({"id": "ses_1", "metadata": {"codenomad.mission": {"missionID": "msn_1"}}});
+        assert_eq!(restart_point(&marked, None, &[], &stopped), None);
+        assert_eq!(restart_point(&root, Some(true), &[], &stopped), None);
 
         let subagent = json!({"id": "ses_2", "parentID": "ses_1"});
-        assert_eq!(restart_point(&subagent, &[], &stopped), None);
+        assert_eq!(restart_point(&subagent, None, &[], &stopped), None);
         // Something was sent meanwhile, still waiting or already in the conversation.
-        assert_eq!(restart_point(&root, std::slice::from_ref(&prompt), &stopped), None);
-        assert_eq!(restart_point(&root, &[], &[prompt.clone(), refused("msg_2")]), None);
+        assert_eq!(restart_point(&root, None, std::slice::from_ref(&prompt), &stopped), None);
+        assert_eq!(restart_point(&root, None, &[], &[prompt.clone(), refused("msg_2")]), None);
         // The restart was refused in its turn: nothing more.
         let again = [refused("msg_5"), restart.clone(), idle.clone(), refused("msg_2"), prompt];
-        assert_eq!(restart_point(&root, &[], &again), None);
+        assert_eq!(restart_point(&root, None, &[], &again), None);
         // A restart that worked leaves the next exhaustion to be handled.
         let worked = json!({"id": "msg_5", "type": "assistant"});
         let later = [refused("msg_6"), worked, restart, refused("msg_2")];
-        assert_eq!(restart_point(&root, &[], &later), Some("msg_6"));
+        assert_eq!(restart_point(&root, None, &[], &later), Some("msg_6"));
     }
 }
