@@ -72,8 +72,11 @@ object VoiceRecognizer : Dictation {
         session = null
         val closed = CountDownLatch(1)
         main.post {
-            closing.close()
-            closed.countDown()
+            try {
+                closing.close()
+            } finally {
+                closed.countDown()
+            }
         }
         if (!main.looper.isCurrentThread) closed.await(1, TimeUnit.SECONDS)
         return 0
@@ -184,7 +187,11 @@ object VoiceRecognizer : Dictation {
                 else -> {
                     // The model arrives for a later press; this one reports the failure.
                     if (Build.VERSION.SDK_INT >= 33) {
-                        missing?.let { recognizer?.triggerModelDownload(intent(it)) }
+                        try {
+                            missing?.let { recognizer?.triggerModelDownload(intent(it)) }
+                        } catch (_: RuntimeException) {
+                            // The recognition service is already gone.
+                        }
                     }
                     state = FAILED
                 }
