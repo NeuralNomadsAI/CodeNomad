@@ -6,7 +6,7 @@ The authenticated Rust broker exposes three fixed read-only operations under
 staged revert after native I/O (`packages/server-rs/src/sessions/history/`).
 Never expose generic RPC or SQL.
 
-Filtered window reads, plugin-fallback navigation reads and session attachment
+Plugin-fallback navigation reads and session attachment
 reads reuse a verified database binding only for the same `ctx.storage` object,
 resolved path, device and nonzero inode. Otherwise the plugin issues a fresh
 `ctx.storage` challenge and checks its nonce through the read-only SQLite
@@ -14,17 +14,23 @@ connection (`packages/opencode-plugins/src/opencode/session-pruning/history-data
 
 ## Native history reads
 
-`POST /api/workspaces/:id/session-history/outline`, `outlinePreview`, and
-unfiltered `window` (both plain `window` and `X-CodeNomad-User-Files:
-reference-v1`) read directly from the local daemon's SQLite database through
+`POST /api/workspaces/:id/session-history/outline`, `outlinePreview` and
+`window` (plain, `X-CodeNomad-User-Files: reference-v1` and filtered) read directly from the local daemon's SQLite database through
 `packages/server-rs/src/sessions/history/native/` (bundled `rusqlite`, single
 read-only transaction, `ROLLBACK` on exit) and fall back silently to the
 bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
 blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
-Filtered windows (`X-CodeNomad-Window-Filter`), search, images, attachments and
-pruning run on the plugin.
+Search, images, attachments and pruning run on the plugin.
+
+- **Filtered windows** (`window_filter.rs`, `window_scan.rs`,
+  `window_assemble.rs`, `window_usage.rs`) give the plugin's answers: the same
+  visibility and usage SQL, scan cap and byte budget. Selection holds only the
+  kept rows' headers; each returned row is projected once to measure it and
+  once to write it, so one message is held at a time. An assistant or `idle`
+  row whose stored data, or one of its parts, exceeds 16 MiB falls back to the
+  plugin before the filter parses it.
 
 - **Candidate path**: mirrored from `database-path.ts` using the daemon's
   frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
@@ -107,7 +113,8 @@ pruning run on the plugin.
   conflict + `refs_valid` revalidation as plugin `window` responses, with the
   post-read timestamp bracket enforced on the native path only. Checkpoint
   digests and JSON payloads match the plugin across `outline`, `outlineLayout`,
-  `outlineLayoutToolsV1`, `outlinePreview`, `window` and `windowUserFilesV1`.
+  `outlineLayoutToolsV1`, `outlinePreview`, `window`, `windowUserFilesV1` and
+  `windowFilteredV1`.
 
 ## Read contract
 
@@ -196,9 +203,9 @@ The bundled plugin implements these operations in
   selectors such as `tools=all;reasoning=1;system=1`. `tools` also accepts a
   comma-separated list of supported tool names. Each selector may appear once.
   The whole header value is limited to 256 bytes and admits no whitespace.
-  An invalid value selects the unfiltered window. The filtered RPC scans
-  batches of 256, up to 16,384 rows per scan, preserving anchors, errors and
-  active tools. The [row filter](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filter.ts)
+  An invalid value selects the unfiltered window. A filtered read scans up to
+  16,384 rows per direction (the plugin in batches of 256), preserving anchors,
+  errors and active tools. The [row filter](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filter.ts)
   keeps `idle` rows with an error. An `idle` marker without an error normally
   drops out unless the [scan](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
   needs it as an anchor or window boundary.
@@ -211,8 +218,8 @@ The bundled plugin implements these operations in
   original array positions. Deferred tool-media references
   use `partIndex` when present and the array position otherwise
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
-  steps can supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
-  or `window` on a declared missing method.
+  steps can supply `priorTurnUsage`. On the plugin path, the broker falls back to
+  `windowUserFilesV1` or `window` on a declared missing method.
 
 ### A filtered page ends after two messages
 

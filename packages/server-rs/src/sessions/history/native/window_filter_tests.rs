@@ -1,0 +1,125 @@
+use super::{
+    project::ReadError,
+    window::{NavigationTarget, WindowRequest, read_window_in_tx},
+    window_filter::WindowFilter,
+    window_tests::{BASE_DDL, SPLIT_DDL},
+};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::cell::Cell;
+
+fn database(split: bool) -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    if split {
+        conn.execute_batch(SPLIT_DDL).unwrap();
+    }
+    conn
+}
+
+fn insert(conn: &Connection, seq: i64, kind: &str, data: Value) {
+    conn.execute(
+        "INSERT INTO session_message VALUES(?,'s1',?,?,?,?,?)",
+        rusqlite::params![format!("m{seq}"), kind, seq, seq, seq, data.to_string()],
+    )
+    .unwrap();
+}
+
+fn hide_all() -> WindowFilter {
+    WindowFilter::from_json(&json!({ "hideAllTools": true, "hideReasoning": true, "hideSystem": true })).unwrap()
+}
+
+fn read(
+    conn: &Connection,
+    target: NavigationTarget,
+    split: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, ReadError> {
+    let req = WindowRequest { session_id: "s1".into(), target, reference_files: false, filter: Some(hide_all()) };
+    let bytes = read_window_in_tx(conn, &req, None, split, None, cancelled)?;
+    Ok(serde_json::from_slice(&bytes).unwrap())
+}
+
+fn step(content: Value) -> Value {
+    json!({
+        "time": { "created": 1, "completed": 2 },
+        "tokens": { "input": 5, "output": 7, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+        "cost": 0.25,
+        "content": content,
+    })
+}
+
+fn tool(id: &str) -> Value {
+    json!({ "type": "tool", "id": id, "name": "shell", "state": { "status": "completed" } })
+}
+
+fn ids(window: &Value) -> Vec<&str> {
+    window["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn hidden_parts_leave_native_ordinals_and_their_usage_behind() {
+    let conn = database(false);
+    insert(&conn, 1, "user", json!({ "time": { "created": 1 }, "text": "q" }));
+    let first = json!([{ "type": "reasoning", "text": "think" }, tool("t1"), { "type": "text", "text": "answer" }]);
+    insert(&conn, 2, "assistant", step(first));
+    insert(&conn, 3, "system", json!({ "time": { "created": 1 } }));
+    insert(&conn, 4, "assistant", step(json!([tool("t2")])));
+    insert(&conn, 5, "assistant", step(json!([{ "type": "text", "text": "done" }])));
+
+    let window = read(&conn, NavigationTarget::Latest, false, &|| false).unwrap();
+    assert_eq!(ids(&window), ["m1", "m2", "m5"]);
+    assert_eq!(
+        window["messages"][1]["content"],
+        json!([{ "type": "text", "text": "answer", "partIndex": 2, "textRunOrdinal": 0 }])
+    );
+    assert_eq!(window["messages"][2]["priorTurnUsage"]["tokens"]["output"], 7);
+    assert_eq!(window["messages"][2]["priorTurnUsage"]["cost"], 0.25);
+    assert_eq!((&window["older"], &window["newer"]), (&Value::Null, &Value::Null));
+}
+
+#[test]
+fn a_filter_matching_nothing_stops_at_the_scan_cap_and_keeps_a_way_back() {
+    let conn = database(false);
+    conn.execute_batch("BEGIN").unwrap();
+    insert(&conn, 0, "user", json!({ "time": { "created": 1 } }));
+    for seq in 1..=16_390 {
+        insert(&conn, seq, "system", json!({ "time": { "created": seq } }));
+    }
+
+    let latest = read(&conn, NavigationTarget::Latest, false, &|| false).unwrap();
+    assert_eq!(latest["messages"], json!([{ "id": "m7", "type": "idle", "time": { "created": 7 } }]));
+    assert_eq!(latest["older"], json!({ "kind": "before", "messageID": "m7" }));
+    let before = read(&conn, NavigationTarget::Before { message_id: "m7".into() }, false, &|| false).unwrap();
+    assert_eq!(ids(&before), ["m0", "m7"]);
+
+    let calls = Cell::new(0);
+    let cancelled = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 100
+    };
+    assert!(matches!(read(&conn, NavigationTarget::Latest, false, &cancelled), Err(ReadError::Cancelled)));
+}
+
+#[test]
+fn split_parts_decide_visibility_and_are_stripped() {
+    let conn = database(true);
+    let envelope = json!({ "time": { "created": 1, "completed": 2 }, "content": [] });
+    insert(&conn, 1, "assistant", envelope.clone());
+    insert(&conn, 2, "assistant", envelope);
+    let parts = [("m1", 0, tool("t1")), ("m1", 1, json!({ "type": "text", "text": "ok" })), ("m2", 0, tool("t2"))];
+    for (message, ordinal, data) in parts {
+        conn.execute(
+            "INSERT INTO session_part VALUES(?,'s1',?,?,?,1,1,?)",
+            rusqlite::params![message, ordinal, data["type"].as_str(), data["id"].as_str(), data.to_string()],
+        )
+        .unwrap();
+    }
+
+    let window = read(&conn, NavigationTarget::Latest, true, &|| false).unwrap();
+    assert_eq!(ids(&window), ["m1"]);
+    assert_eq!(
+        window["messages"][0]["content"],
+        json!([{ "type": "text", "text": "ok", "partIndex": 1, "textRunOrdinal": 0 }])
+    );
+}

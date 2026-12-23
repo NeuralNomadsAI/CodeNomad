@@ -1,5 +1,5 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
-//! (`outline`, `outlinePreview`, and unfiltered `window` / `windowUserFilesV1`).
+//! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`).
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
@@ -19,13 +19,20 @@ pub(crate) mod storage;
 mod tests;
 pub(crate) mod user_files;
 pub(crate) mod window;
+mod window_assemble;
+pub(crate) mod window_filter;
+#[cfg(test)]
+mod window_filter_tests;
 #[cfg(test)]
 mod window_media_tests;
+mod window_project;
 #[cfg(test)]
 mod window_route_tests;
 pub(crate) mod window_rows;
+mod window_scan;
 #[cfg(test)]
 mod window_tests;
+mod window_usage;
 pub(crate) mod witness;
 
 pub(super) use layout::LayoutMode;
@@ -48,6 +55,7 @@ use storage::{StorageError, detect_split_storage, open_readonly, verify_base_sch
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
+pub(super) use window_filter::WindowFilter;
 use witness::{
     MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix,
     verify_message_head, verify_session_row,
@@ -60,7 +68,7 @@ const HEAD_WITNESS_TIMEOUT: Duration = Duration::from_secs(3);
 pub(super) enum NativeRequestKind {
     Outline(LayoutMode),
     OutlinePreview,
-    Window { reference_files: bool },
+    Window { reference_files: bool, filter: Option<WindowFilter> },
 }
 
 enum NativeRequest {
@@ -197,18 +205,18 @@ fn parse_preview_request(input: &Value) -> Option<OutlinePreviewRequest> {
     Some(OutlinePreviewRequest { session_id, message_ids })
 }
 
-fn parse_window_request(input: &Value, reference_files: bool) -> Option<WindowRequest> {
+fn parse_window_request(input: &Value, reference_files: bool, filter: Option<WindowFilter>) -> Option<WindowRequest> {
     let session_id = input.get("sessionID")?.as_str()?.to_owned();
     let target = NavigationTarget::from_json(input.get("target")?)?;
-    Some(WindowRequest { session_id, target, reference_files })
+    Some(WindowRequest { session_id, target, reference_files, filter })
 }
 
 fn parse_request(input: &Value, kind: NativeRequestKind) -> Option<NativeRequest> {
     match kind {
         NativeRequestKind::Outline(mode) => parse_outline_request(input, mode).map(NativeRequest::Outline),
         NativeRequestKind::OutlinePreview => parse_preview_request(input).map(NativeRequest::OutlinePreview),
-        NativeRequestKind::Window { reference_files } => {
-            parse_window_request(input, reference_files).map(NativeRequest::Window)
+        NativeRequestKind::Window { reference_files, filter } => {
+            parse_window_request(input, reference_files, filter).map(NativeRequest::Window)
         }
     }
 }

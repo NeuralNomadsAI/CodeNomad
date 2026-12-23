@@ -1,7 +1,6 @@
 //! `POST /api/workspaces/:id/session-history/:action`: history navigation through the
-//! native read-only SQLite reader (`outline`, `outlinePreview`, and unfiltered `window` /
-//! `windowUserFilesV1`) with plugin fallback, and through the session-pruning plugin for
-//! filtered windows (`windowFilteredV1`), schema-checked both ways.
+//! native read-only SQLite reader (`outline`, `outlinePreview`, `window`, `windowUserFilesV1`
+//! and `windowFilteredV1`) with session-pruning plugin fallback, schema-checked both ways.
 mod attachment;
 mod native;
 pub(crate) use native::{database, storage::open_readonly};
@@ -421,9 +420,13 @@ pub async fn handle(
                     native::LayoutMode::Layout
                 })),
                 "outlinePreview" => Some(native::NativeRequestKind::OutlinePreview),
-                "window" if window_filter.is_none() => {
-                    Some(native::NativeRequestKind::Window { reference_files: reference })
-                }
+                // A filter the native reader cannot represent stays with the plugin.
+                "window" => match window_filter.as_ref().map(native::WindowFilter::from_json) {
+                    Some(None) => None,
+                    filter => {
+                        Some(native::NativeRequestKind::Window { reference_files: reference, filter: filter.flatten() })
+                    }
+                },
                 _ => None,
             };
             if let Some(kind) = native_kind

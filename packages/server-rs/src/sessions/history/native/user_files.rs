@@ -172,11 +172,13 @@ pub(super) fn project_stored_user_files(
     }
 
     // Limit: SQLite's json_each materializes m.data (up to USER_MESSAGE_INPUT) inside SQLite's C heap during this scan.
+    // Fields are read by path: every `f.value` reference would render the whole file, payload included, again.
     let mut stmt = match conn.prepare(
-        "SELECT f.type AS kind, substr(json_extract(f.value,'$.name'),1,1024) AS name, \
-           substr(json_extract(f.value,'$.mime'),1,256) AS mime, substr(json_extract(f.value,'$.uri'),1,71) AS uri, \
-           substr(json_extract(f.value,'$.source.type'),1,16) AS source, \
-           CASE WHEN length(json_extract(f.value,'$.data'))<=? THEN json_extract(f.value,'$.data') END AS inline \
+        "SELECT f.type AS kind, substr(json_extract(m.data,f.fullkey||'.name'),1,1024) AS name, \
+           substr(json_extract(m.data,f.fullkey||'.mime'),1,256) AS mime, \
+           substr(json_extract(m.data,f.fullkey||'.uri'),1,71) AS uri, \
+           substr(json_extract(m.data,f.fullkey||'.source.type'),1,16) AS source, \
+           json_extract(m.data,f.fullkey||'.data') AS inline \
          FROM session_message m, json_each(\
            CASE WHEN octet_length(m.data)<=? AND json_type(m.data,'$.files')='array' THEN m.data END,'$.files'\
          ) f WHERE m.session_id=? AND m.id=? AND m.type='user'",
@@ -190,17 +192,16 @@ pub(super) fn project_stored_user_files(
             };
         }
     };
-    let mut rows =
-        match stmt.query(rusqlite::params![USER_FILE_BASE64 as i64, USER_MESSAGE_INPUT, session_id, message_id]) {
-            Ok(r) => r,
-            Err(_) => {
-                return if cancelled() {
-                    UserFilesProjection::Cancelled
-                } else {
-                    UserFilesProjection::Fallback("user_files_each_query")
-                };
-            }
-        };
+    let mut rows = match stmt.query(rusqlite::params![USER_MESSAGE_INPUT, session_id, message_id]) {
+        Ok(r) => r,
+        Err(_) => {
+            return if cancelled() {
+                UserFilesProjection::Cancelled
+            } else {
+                UserFilesProjection::Fallback("user_files_each_query")
+            };
+        }
+    };
 
     let mut files = Vec::with_capacity(file_count as usize);
     let mut decode_buf = Vec::new();

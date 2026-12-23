@@ -137,7 +137,12 @@ fn streaming_base64_covers_chunk_boundaries_escaped_mime_and_duplicate_data_key(
     )
     .unwrap();
 
-    let req = WindowRequest { session_id: "s1".into(), target: NavigationTarget::Latest, reference_files: false };
+    let req = WindowRequest {
+        session_id: "s1".into(),
+        target: NavigationTarget::Latest,
+        reference_files: false,
+        filter: None,
+    };
     let raw_out = read_window_in_tx(&conn, &req, None, false, Some(&blobs_dir), &|| false).unwrap();
     let raw_text = std::str::from_utf8(&raw_out).unwrap();
     assert!(!raw_text.contains("STALE_VALUE_MUST_BE_REPLACED"), "existing data key must not be duplicated");
