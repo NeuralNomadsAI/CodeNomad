@@ -9,6 +9,7 @@ mod p95_tests;
 mod preview;
 mod repository_source;
 mod scoped_commit;
+pub(crate) mod signals;
 mod stage_scope;
 mod status_read;
 mod unstage;

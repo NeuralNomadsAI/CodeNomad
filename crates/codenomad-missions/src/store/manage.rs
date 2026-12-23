@@ -1,5 +1,5 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
-use super::{Error, Result, Store, read_mission, set_status, tag};
+use super::{Error, Result, Store, calendar, read_mission, set_status, tag};
 use crate::model::*;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
@@ -113,6 +113,20 @@ impl Store {
                 now
             ],
         )?;
+        if let Some(rules) = &edit.calendar {
+            calendar::save(&tx, &mission.id, rules, now)?;
+        }
+        match edit.suspended {
+            // Emptying a suspended calendar leaves it suspended, until the user stops or launches the Mission.
+            Some(true)
+                if mission.status == Status::Paused
+                    && edit.calendar.as_ref().is_some_and(Vec::is_empty) =>
+            {
+                set_status(&tx, &mission.id, Status::Paused, now)?;
+            }
+            Some(suspended) => calendar::hold(&tx, &mission.id, suspended, now)?,
+            None => {}
+        }
         let edited = read_mission(&tx, &mission.id)?;
         tx.commit()?;
         Ok(edited)

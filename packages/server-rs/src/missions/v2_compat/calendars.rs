@@ -1,6 +1,7 @@
 //! Mission calendar HTTP routes: windowed reads enriched with live automations, save/delete, and pause/resume.
 //! Active consumers: `crates/codenomad-client/src/missions/calendars.rs` (+ `pages.rs`),
 //! `packages/rune-app/src/missions/{calendars,lifecycle}/`, and `packages/server-rs/src/previews/backend/relay.rs`.
+use super::super::engine;
 use super::super::inventory;
 use super::super::v2_compat_calendars::{
     calendar_view_id, fetch_live_automations, incomplete_registration, project_calendar_view,
@@ -108,7 +109,13 @@ async fn calendar_window(
             }
         }
     }
-    let automations = fetch_live_automations(app, &opened, &automation_ids).await;
+    let automations = match engine::record(app)? {
+        Some(record) => {
+            let missions = page.missions.iter().filter_map(|doc| doc["id"].as_str().map(str::to_owned)).collect();
+            engine::calendar::automations(record, missions).await.map_err(|_| calendar_unavailable())?
+        }
+        None => fetch_live_automations(app, &opened, &automation_ids).await,
+    };
     if !automation_ids.is_empty() {
         opened.verify_fence(app, wid)?;
     }

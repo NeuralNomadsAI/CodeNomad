@@ -1,3 +1,4 @@
+use crate::calendar::Rule;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -45,6 +46,9 @@ pub struct Edit {
     pub notes: Option<String>,
     pub playbook: Option<String>,
     pub profiles: Option<Profiles>,
+    pub calendar: Option<Vec<Rule>>,
+    /// Suspends the calendar, or resumes it.
+    pub suspended: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -58,6 +62,7 @@ pub struct NewMission {
     pub profiles: Profiles,
     pub directory: String,
     pub session: Option<String>,
+    pub calendar: Vec<Rule>,
 }
 
 /// The agent and model of the coordinator and of each role. What is absent keeps OpenCode's default.
@@ -141,6 +146,8 @@ pub struct Pass {
     pub ended: Option<i64>,
     pub outcome: Option<PassOutcome>,
     pub summary: Option<String>,
+    /// What the calendar adds to the opening.
+    pub note: Option<String>,
     /// Why the pass is paused.
     pub paused: Option<PauseReason>,
 }

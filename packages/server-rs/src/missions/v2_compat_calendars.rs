@@ -541,7 +541,7 @@ fn project_last_state(
             Some("waiting") => "waiting",
             Some("unread" | "failed" | "error") => "unread",
             Some("skipped" | "idle") => "idle",
-            Some("triggered" | "launched") => "launched",
+            Some("triggered" | "launched" | "fired") => "launched",
             _ => {
                 if doc["status"].as_str() == Some("idle") {
                     "waiting"

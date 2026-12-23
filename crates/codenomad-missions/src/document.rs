@@ -2,7 +2,7 @@
 //! views show Missions of both engines.
 use crate::agent::{latest, waiting};
 use crate::model::*;
-use crate::store::{Result, Store};
+use crate::store::{Result, Scheduled, Store};
 use crate::turn::session_id;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         "profiles": mission.profiles,
         "autoReport": mission.parent.is_some(),
         "nodes": nodes,
-        "schedules": [],
+        "schedules": store.calendar(&mission.id)?.iter().map(schedule).collect::<Result<Vec<_>>>()?,
         "launches": passes.len(),
         "runs": runs,
         "reports": reports,
@@ -160,6 +160,22 @@ fn report(attempt: &Attempt, coordinator: Option<&str>) -> Value {
     report
 }
 
+/// Only a rule with a launch left has an `automationID`: views read its next launch from it.
+fn schedule(rule: &Scheduled) -> Result<Value> {
+    let mut schedule = serde_json::to_value(&rule.rule)?;
+    if rule.due.is_some() {
+        schedule["automationID"] = json!(rule.automation());
+    }
+    if let Some(last) = rule.last {
+        schedule["lastTickAt"] = json!(last);
+        schedule["lastOutcome"] = json!(rule.outcome);
+    }
+    if let Some(pass) = &rule.pass {
+        schedule["lastRunID"] = json!(pass);
+    }
+    Ok(schedule)
+}
+
 fn run(pass: &Pass) -> Value {
     let mut run = json!({
         "id": pass.id,
@@ -175,6 +191,14 @@ fn run(pass: &Pass) -> Value {
         },
         "startedAt": pass.started,
     });
+    if let Some((rule, _)) = pass
+        .trigger
+        .cause
+        .as_deref()
+        .and_then(|cause| cause.rsplit_once('@'))
+    {
+        run["scheduleID"] = json!(rule);
+    }
     if let Some(ended) = pass.ended {
         run["endedAt"] = json!(ended);
     }
