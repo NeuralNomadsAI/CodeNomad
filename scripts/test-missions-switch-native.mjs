@@ -1,6 +1,7 @@
 // The Missions of the plugin move to the Rust server against a real OpenCode, while that server is killed twice
 // during the switch: a Mission at work ends with the new tools, one that waits for an answer goes on, the others keep
 // their state and calendar, documents the plugin itself ignored hold nothing, and nothing of it is left in OpenCode.
+// With `broken` after the CLI, the project has a document the plugin cannot read, which makes it refuse every pause.
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
@@ -10,6 +11,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const model = { providerID: "fixture", id: "fixture" }
+const broken = process.argv[3] === "broken"
 const serverEnv = {}
 const calls = new Map()
 let switched = false, kills = 0, cut = false, refuse = false, toolCalls = 0, lastToolError = ""
@@ -114,12 +116,15 @@ await withCodenomadRs({
   const native = new DatabaseSync(path.join(fixture.root, "fixture.db"), { timeout: 5_000 })
   const row = native.prepare("SELECT * FROM kv WHERE key LIKE ?").get(`%missions-v3/%/${daily.missionID}`)
   const saved = JSON.parse(row.value)
-  assert.notEqual(saved.projectID, "global")
+  const [, prefix, own] = /^(.*\/)([^/]+)\/[^/]+$/.exec(row.key)
   const put = (project, id, document) => native.prepare("INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)")
-    .run(row.key.replace(`/${saved.projectID}/${saved.id}`, `/${project}/${id}`), JSON.stringify(document), row.time_created, row.time_updated)
-  put("global", saved.id, { ...saved, projectID: "global", title: "OLD", updatedAt: saved.updatedAt + 60_000 })
+    .run(`${prefix}${project}/${id}`, JSON.stringify(document), row.time_created, row.time_updated)
+  // An older OpenCode gives this folder the `global` project itself.
+  if (saved.projectID !== "global") {
+    put("original", saved.id, { ...saved, projectID: "global", title: "OLD", updatedAt: saved.updatedAt + 60_000 })
+  }
   put("earlier", "msn_orphan", { ...saved, id: "msn_orphan", rootID: "msn_orphan", projectID: "earlier", sessionID: undefined })
-  put(saved.projectID, "msn_bad", { version: 3, id: "msn_bad", nodes: [] })
+  put(broken ? own : "earlier", "msn_bad", { version: 3, id: "msn_bad", nodes: [] })
   native.close()
 
   serverEnv.CODENOMAD_MISSIONS_ENGINE = "server"
@@ -204,6 +209,8 @@ await withCodenomadRs({
   assert.equal((await read(daily.missionID)).status, "idle")
   console.log("PASS the application switches the Missions of the server off and on")
 
+  // The plugin did not pause its copies.
+  if (broken) return
   await backend.killServer()
   // Windows releases the files of a killed process a moment later.
   for (const end of ["", "-wal", "-shm"]) await until(() => {

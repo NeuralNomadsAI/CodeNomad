@@ -1,7 +1,7 @@
 //! Moves the Missions of the plugin to the record of this server, once. Nothing runs twice: the plugin pauses its
 //! Missions before it leaves, so its copies stay still even if an older CodeNomad installs it again.
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::{ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -15,9 +15,10 @@ use tokio::time::Instant;
 
 use super::now;
 use crate::{
-    App, Shared,
+    App, Error, Shared,
     bundled_plugins::lifecycle,
     fs_util::{node_path::Style, private_io::write_private},
+    host::log_file,
     mission_files::{self, FILE},
     missions::v3_rpc,
     opencode_wire::{Endpoint, read_json},
@@ -31,7 +32,8 @@ const TICK_CODE: &str = "return { state: { last: await tools.codenomad.mission_t
 /// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
 /// Another CodeNomad can use the same OpenCode with its own data folder.
 const OWNER: &str = "codenomad-missions";
-/// The Missions to set going again. Written before the plugin pauses them, for a server that stops halfway.
+/// Whether each Mission goes on after the move. Written before the plugin pauses them, for a server that stops halfway:
+/// once the plugin has left, nothing else tells which ones it did not run.
 const LIVE: &str = "missions-live.json";
 const PAUSE: Duration = Duration::from_secs(45);
 const READ: Duration = Duration::from_secs(15);
@@ -66,7 +68,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
             .map_err(|err| err.to_string())?;
         let data = app.data.clone();
         blocking(move || save(&data, &[], &BTreeSet::new())).await?;
-        crate::host::log_file::info("missions", &format!("The Missions of this OpenCode run in {taken}"));
+        log_file::info("missions", &format!("The Missions of this OpenCode run in {taken}"));
         return Ok(());
     }
     if other && Path::new(&taken).join(LIVE).exists() {
@@ -77,15 +79,18 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     lifecycle::prepare(app, endpoint).await;
     let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
-    let mut live: BTreeSet<String> = match tokio::fs::read(&file).await {
+    let known: BTreeMap<String, bool> = match tokio::fs::read(&file).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| format!("{LIVE} cannot be read: {err}"))?,
-        Err(err) if err.kind() == ErrorKind::NotFound => BTreeSet::new(),
+        Err(err) if err.kind() == ErrorKind::NotFound => BTreeMap::new(),
         Err(err) => return Err(format!("{LIVE} cannot be read: {err}")),
     };
+    let ids = |goes: bool| known.iter().filter(move |known| *known.1 == goes).map(|known| known.0.clone());
+    let (mut live, mut unseen): (BTreeSet<String>, BTreeSet<String>) = (ids(true).collect(), ids(false).collect());
     let moving = |documents: &[Value]| -> Vec<String> {
         documents.iter().filter(|doc| moves(doc)).map(|doc| text(doc, "id").to_owned()).collect()
     };
     live.extend(moving(&documents));
+    live.retain(|id| !unseen.contains(id));
 
     // Whatever can fail comes before the first pause: until then, the plugin goes on as if nothing happened.
     let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
@@ -93,11 +98,10 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     survey(app, endpoint, homes(&documents, &live), &mut rules).await?;
     let (data, trial, going) = (app.data.clone(), documents.clone(), live.clone());
     blocking(move || convert(&data, &trial, &going)).await?;
-    let bytes = json!(live).to_string().into_bytes();
-    blocking(move || write_private(&file, &bytes).map_err(|err| err.to_string())).await?;
+    remember(&file, &live, &unseen).await?;
 
     // Pausing a Mission pauses its parts, except those with their own calendar.
-    let mut unseen = HashSet::new();
+    let (mut refused, mut silent) = (HashMap::new(), HashMap::new());
     for round in 0..3 {
         let mut moving: Vec<&Value> = documents.iter().filter(|doc| moves(doc)).collect();
         // Nothing runs in a project that is gone.
@@ -110,14 +114,19 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         }
         moving.sort_by_key(|doc| doc["parentID"].is_string());
         for doc in moving {
-            if pause(app, endpoint, doc).await.is_err() {
-                unseen.insert(text(doc, "id").to_owned());
+            let id = text(doc, "id").to_owned();
+            match pause(app, endpoint, doc).await {
+                Paused::Yes => {}
+                Paused::Unseen => drop(unseen.insert(id)),
+                Paused::Refused(why) => drop(refused.insert(id, why)),
+                Paused::NoAnswer(why) => drop(silent.insert(id, why)),
             }
         }
         (documents, _) = read(&database).await?;
     }
     // The plugin did not run them, so they do not start here either.
     live.retain(|id| !unseen.contains(id));
+    remember(&file, &live, &unseen).await?;
 
     // The plugin can still be at work in the projects of these Missions, paused by an earlier try or not, and in those
     // of the windows.
@@ -133,9 +142,12 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let seen = |doc: &&Value| !unseen.contains(text(doc, "id"));
     let stays = |doc: &&Value| moves(doc) && seen(doc) && homes.contains(text(doc, "projectCanonical"));
     for doc in documents.iter().filter(stays) {
-        // Without the plugin, nothing drives it: it goes on here as it is.
-        if loaded(app, endpoint, text(doc, "projectCanonical")).await != Some(false) {
-            return Err(format!("the plugin did not pause Mission {}", text(doc, "id")));
+        let (id, home) = (text(doc, "id"), text(doc, "projectCanonical"));
+        // Without the plugin, nothing drives it: it goes on here as it is. One it refuses to pause must not stay with it
+        // forever: a document of the project it cannot read, or a folder that moved, makes it refuse them all.
+        if !refused.contains_key(id) && loaded(app, endpoint, home).await != Some(false) {
+            let why = silent.get(id).map(String::as_str).unwrap_or("it is still working");
+            return Err(format!("the plugin did not pause Mission {id} ({why})"));
         }
     }
     {
@@ -146,6 +158,15 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     lifecycle::retire_missions(app, endpoint).await?;
     for home in &homes {
         left(app, endpoint, home).await?;
+    }
+    for doc in documents.iter().filter(|doc| moves(doc) && seen(doc)) {
+        let id = text(doc, "id");
+        let why = refused.get(id).map(String::as_str).unwrap_or("it had left");
+        log_file::warn("missions", &format!("Mission {id} moves without the pause of the plugin: {why}"));
+        // As the pause does. The opening of its pass follows, whatever happens to this.
+        if let Some(session) = doc["sessionID"].as_str().filter(|_| doc["status"] == "running") {
+            let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
+        }
     }
     drop_rules(app, endpoint).await?;
     let (documents, left) = read(&database).await?;
@@ -163,15 +184,21 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     })
     .await?;
     for cause in left {
-        crate::host::log_file::warn("missions", &format!("Left with the plugin: {cause}"));
+        log_file::warn("missions", &format!("Left with the plugin: {cause}"));
     }
-    crate::host::log_file::info("missions", &format!("This server now runs the {count} Missions of the plugin"));
+    log_file::info("missions", &format!("This server now runs the {count} Missions of the plugin"));
     Ok(())
 }
 
 /// The plugin has paused Missions, or was about to, and they are not in the record yet.
 pub(super) fn halfway(app: &App) -> bool {
     app.data.join(LIVE).exists()
+}
+
+async fn remember(file: &Path, live: &BTreeSet<String>, unseen: &BTreeSet<String>) -> Result<(), String> {
+    let all = live.iter().map(|id| (id, true)).chain(unseen.iter().map(|id| (id, false)));
+    let (file, bytes) = (file.to_owned(), json!(all.collect::<BTreeMap<_, _>>()).to_string().into_bytes());
+    blocking(move || write_private(&file, &bytes).map_err(|err| err.to_string())).await
 }
 
 /// The projects of these Missions that are still there.
@@ -227,17 +254,32 @@ async fn read(database: &Path) -> Result<(Vec<Value>, Vec<String>), String> {
     .await
 }
 
-/// The plugin does not find a Mission saved under an earlier ID of its project.
-struct Unseen;
+enum Paused {
+    /// Only what the plugin saved counts: its parent may have paused it since.
+    Yes,
+    /// The plugin does not find a Mission saved under an earlier ID of its project.
+    Unseen,
+    Refused(String),
+    NoAnswer(String),
+}
 
-async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) -> Result<(), Unseen> {
+async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) -> Paused {
     let input = json!({ "input": { "missionID": doc["id"], "action": "pause", "compact": true } });
     let path = format!("/api/rpc/{PLUGIN}/control");
     let home = text(doc, "projectCanonical");
-    // Its parent may have paused it since: only what the plugin saved counts.
+    let why = |(_, body): Error| body["error"].as_str().unwrap_or_default().to_owned();
     match v3_rpc::native_json(app, endpoint, Method::POST, &path, home, Some(input), PAUSE, MAX_BYTES).await {
-        Ok((status, answer)) if v3_rpc::map_rpc_error(status, &answer).1["code"] == "mission-not-found" => Err(Unseen),
-        _ => Ok(()),
+        Err(err) => Paused::NoAnswer(why(err)),
+        Ok((status, answer)) if status.is_success() && answer.get("error").is_none() => Paused::Yes,
+        Ok((status, answer)) => {
+            let own = answer.get("error").unwrap_or(&answer)["type"] == "mission.error";
+            let err = v3_rpc::map_rpc_error(status, &answer);
+            match err.1["code"] == "mission-not-found" {
+                true => Paused::Unseen,
+                false if own => Paused::Refused(why(err)),
+                false => Paused::NoAnswer(why(err)),
+            }
+        }
     }
 }
 
