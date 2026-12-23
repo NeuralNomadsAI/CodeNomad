@@ -19,11 +19,11 @@ use rune::{El, Tx, edit::TextEdit};
 use rune_theme_codenomad::{live_voice::CallStatus, shell::direct as theme};
 
 use super::{
-    View, active_backend, call,
+    PendingDraftRetry, View, active_backend, call, dispatch_reply,
     listen::{Detector, Heard},
     read::{OUTPUT_RATE, Reading, Source},
-    submit_draft_reply,
-    talk_engine::{can_listen, known_server, listener, open_voice_typing},
+    reply_target,
+    talk_engine::{can_listen, known_server, listener},
 };
 use crate::{
     State,
@@ -44,7 +44,7 @@ use crate::{
 const HELD: Duration = Duration::from_millis(300);
 
 pub(crate) struct Talk {
-    thread: String,
+    pub(super) thread: String,
     /// The server's speech settings, read at the tap, before anything listens.
     pub(super) setup: Option<Receiver<SpeechCapabilitiesOutcome>>,
     /// Who takes the words, for the whole talk; `None` until the server's answer decides it.
@@ -52,9 +52,9 @@ pub(crate) struct Talk {
     /// The microphone, unless Windows voice typing takes the words.
     pub(super) audio: Option<LiveAudioHandle>,
     /// The window in front at the tap, which voice typing is opened in.
-    window: Option<isize>,
-    /// Whether voice typing's shortcut was sent, until that is known.
-    pub(super) win_h: Option<Receiver<bool>>,
+    pub(super) window: Option<isize>,
+    /// Voice typing's shortcut while still to be sent, with when it was first tried.
+    pub(super) win_h: Option<Option<f64>>,
     pub(super) detector: Detector,
     pub(super) utterances: VecDeque<Vec<u8>>,
     pub(super) transcription: Option<(Sender<()>, Receiver<Result<String, &'static str>>)>,
@@ -99,7 +99,7 @@ pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
         return None;
     }
     Some(theme::talk_button(
-        t("voice.command.conversation"),
+        t("direct.talk"),
         on,
         screen::action_tx(scope, toggle),
     ))
@@ -123,6 +123,44 @@ fn write(s: &mut State, thread: &str, words: &str) {
     if at_end {
         draft.set_caret(draft.text.len());
     }
+}
+
+/// Sends `words` as said: what is typed in the field stays there.
+fn say(s: &mut State, thread: String, words: String, tx: &mut Tx) {
+    let (in_reply_to, source_ref) = reply_target(s, &thread);
+    dispatch_reply(
+        s,
+        thread.clone(),
+        words.clone(),
+        in_reply_to.clone(),
+        None,
+        source_ref.clone(),
+        None,
+        None,
+        None,
+        tx,
+    );
+    // Kept with the request: the field takes the words only if it fails.
+    if let Some(flight) = s.shell.direct.send_in_flight.get_mut(&thread) {
+        flight.spoken = Some(PendingDraftRetry {
+            text: words,
+            in_reply_to,
+            source_ref,
+            client_message_id: flight.client_message_id.clone(),
+            followed: false,
+        });
+    }
+}
+
+/// Puts a failed spoken reply's words in the field, under their ID: resent alone, they arrive once.
+pub(super) fn keep_unsent(s: &mut State, thread: &str, mut sent: PendingDraftRetry) {
+    let draft = s.shell.direct.drafts.get(thread);
+    sent.followed = draft.is_some_and(|draft| !draft.text.trim().is_empty());
+    write(s, thread, &sent.text);
+    s.shell
+        .direct
+        .pending_retry_client_id
+        .insert(thread.to_owned(), sent);
 }
 
 /// Ends the talk. Words not sent yet stay in their thread's field.
@@ -157,6 +195,8 @@ fn toggle(s: &mut State, tx: &mut Tx) {
     // window and the field are taken here, by the handler of the tapped window.
     if listener(server.or(Some(false))) == Some(Listener::System(SystemDictation::VoiceTyping)) {
         talk.window = platform::speech::front_window();
+        // A thread never typed in has no draft to hold the focus yet.
+        s.shell.direct.active_draft_mut();
         tx.focus(theme::REPLY_INPUT_KEY, false);
     }
     let (done, setup) = bounded(1);
@@ -203,14 +243,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     };
     changed |= heard;
-    match talk.win_h.as_ref().map(|sent| sent.try_recv()) {
-        None | Some(Err(TryRecvError::Empty)) => {}
-        Some(Ok(true)) => talk.win_h = None,
-        Some(_) => {
-            let key = "promptInput.voiceInput.error.transcribe";
-            s.shell.direct.send_error = Some((talk.thread.clone(), key));
-            return true;
-        }
+    if !talk.open_typing(s, tx) {
+        let key = "promptInput.voiceInput.error.transcribe";
+        s.shell.direct.send_error = Some((talk.thread.clone(), key));
+        return true;
     }
     changed |= talk.transcribe(s);
     if (talk.seen.is_some() || is_fresh(s))
@@ -220,16 +256,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     changed |= talk.read(s, tx);
     // Words wait for the end of speech, of its transcription and of the reply on its way.
-    let send =
-        !talk.words.is_empty() && !talk.hearing() && !s.shell.direct.is_sending(&talk.thread);
-    // Through the field, which keeps the words if the send fails.
-    if send {
-        write(s, &talk.thread, &std::mem::take(&mut talk.words));
-    }
+    let send = !talk.words.is_empty()
+        && !talk.hearing()
+        && !s.shell.direct.is_sending(&talk.thread)
+        && active_backend(s).is_some();
+    let words = send.then(|| (talk.thread.clone(), std::mem::take(&mut talk.words)));
     let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);
-    if send {
-        submit_draft_reply(s, tx);
+    if let Some((thread, words)) = words {
+        say(s, thread, words, tx);
         changed = true;
     }
     // After the send, which clears the previous error.
@@ -350,11 +385,6 @@ impl Talk {
                 crate::settings::open_voice(s);
                 return false;
             };
-            // The field focused at the tap may have been left since: nothing is typed elsewhere.
-            let draft = s.shell.direct.drafts.get(&self.thread);
-            if !draft.is_some_and(|draft| draft.focused) {
-                self.window = None;
-            }
             if !self.start(s, listener) {
                 return false;
             }
@@ -379,7 +409,7 @@ impl Talk {
     fn start(&mut self, s: &mut State, listener: Listener) -> bool {
         self.listener = Some(listener);
         if self.typing() {
-            self.win_h = Some(open_voice_typing(self.window, s.wake.clone()));
+            self.win_h = Some(None);
             return true;
         }
         match start_live_audio(HEX_PCM_RATE, OUTPUT_RATE, false, s.wake.clone()) {

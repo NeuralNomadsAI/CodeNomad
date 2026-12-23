@@ -1,15 +1,14 @@
 //! Who listens in a thread: the engine, its transcriptions, and the shortcut that opens Windows
 //! voice typing.
 
-use std::time::Duration;
-
-use codenomad_client::{Receiver, Sender, TryRecvError, Wake, bounded};
+use codenomad_client::{TryRecvError, bounded};
+use rune::Tx;
 
 use super::{active_backend, talk::Talk};
 use crate::{
     State,
     backend::Backend,
-    composer::speech::{Transcriber, loaded_capabilities, transcribes},
+    composer::speech::{Shortcut, Transcriber, loaded_capabilities, transcribes, try_shortcut},
     platform::{
         self,
         speech::{
@@ -46,43 +45,27 @@ pub(super) fn can_listen(s: &State, backend: &Backend) -> bool {
         || live_audio_available()
 }
 
-/// Time for the focus asked at the tap to be applied, and between two tries.
-const FOCUS_DELAY: Duration = Duration::from_millis(100);
-
-/// Opens voice typing in the background; the answer tells whether the shortcut was sent.
-/// Dropping the receiver calls it off.
-pub(super) fn open_voice_typing(window: Option<isize>, wake: Wake) -> Receiver<bool> {
-    let (done, sent) = bounded(1);
-    platform::spawn(async move {
-        let front = platform::speech::front_window;
-        let result = send_win_h(&done, window, front, platform::speech::open_voice_typing).await;
-        let _ = done.send(result).await;
-        wake();
-    });
-    sent
-}
-
-/// Sends the shortcut once, while the talk still waits on `done` and `window`, in front at the
-/// tap, still is. `send` gives `None` while a modifier is held: tried for two seconds.
-pub(super) async fn send_win_h(
-    done: &Sender<bool>,
-    window: Option<isize>,
-    front: impl Fn() -> Option<isize>,
-    send: impl Fn() -> Option<bool>,
-) -> bool {
-    for _ in 0..20 {
-        platform::sleep(FOCUS_DELAY).await;
-        if done.is_closed() || window.is_none() || front() != window {
-            return false;
-        }
-        if let Some(sent) = send() {
-            return sent;
+impl Talk {
+    /// Opens Windows voice typing when it is due, only in the window in front at the tap.
+    /// `false` when it cannot be opened.
+    pub(super) fn open_typing(&mut self, s: &State, tx: &mut Tx) -> bool {
+        let Some(since) = &mut self.win_h else {
+            return true;
+        };
+        let draft = s.shell.direct.drafts.get(&self.thread);
+        let ready = draft.is_some_and(|draft| draft.focused)
+            && self.window.is_some()
+            && platform::speech::front_window() == self.window;
+        match try_shortcut(since, tx, ready, platform::speech::open_voice_typing) {
+            Shortcut::Waiting => true,
+            Shortcut::Sent(true) => {
+                self.win_h = None;
+                true
+            }
+            Shortcut::Sent(false) | Shortcut::GaveUp => false,
         }
     }
-    false
-}
 
-impl Talk {
     /// Transcribes the utterances in order, one at a time.
     pub(super) fn transcribe(&mut self, s: &mut State) -> bool {
         let mut changed = false;

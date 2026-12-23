@@ -356,6 +356,7 @@
   "direct.reply.send": "Отправить",
   "direct.retry": "Повторить",
   "direct.source.missionRun": "Запуск",
+  "direct.talk": "Поговорить с агентом",
   "direct.title": "Прямой",
   "direct.unread": "Непрочитанных: {count}",
   "directoryBrowser.close": "Закрыть",
