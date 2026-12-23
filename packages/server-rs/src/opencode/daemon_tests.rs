@@ -824,3 +824,11 @@ async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status()
     server.abort();
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn detached_daemon_starts_opencode_directly_without_native_parent_delegation() {
+    assert!(!should_delegate_start(true, false, false), "non-parented daemon starts OpenCode directly");
+    assert!(!should_delegate_start(false, true, false), "status/password commands never delegate");
+    assert!(!should_delegate_start(true, true, true), "isolated bench fixtures never delegate");
+    assert!(should_delegate_start(true, true, false), "legacy native_parent still delegates start");
+}

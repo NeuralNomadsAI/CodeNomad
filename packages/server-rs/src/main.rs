@@ -323,6 +323,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let local = routes
         .merge(auth::local_routes())
         .merge(service::shutdown_routes(shutdown.clone(), launch.allow_local_shutdown))
+        .merge(automation::developer_routes())
         .merge(telegram::routes())
         .merge(discord::routes())
         .merge(slack::routes())
@@ -373,7 +374,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     if launch.serve {
         // The remote listener is HTTPS when enabled, else the (then visible) HTTP one.
         host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());
-        if cli_pairing && !launch.remote_control && !host::native_parent::available() {
+        if cli_pairing && !launch.remote_control && !host::native_parent::available() && !launch.desktop_daemon {
             remote_control::cli_pair::announce_direct_hint(&state);
         }
     } else {
@@ -398,8 +399,10 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let served = shared::serve_local(listener, local, done, move || {
         // Event streams end, as `closeSseClients` does, so the drain can finish.
         local_state.events.shutdown.cancel();
-        // Fail pending native-parent calls immediately so local/automation handlers don't block shutdown.
+        local_state.auth.clear_attach_token();
+        // Fail pending native-parent and HTTP developer calls immediately so handlers don't block shutdown.
         host::native_parent::close();
+        local_state.automation_pins.close_channel();
     })
     .await;
     shutdown.cancel();
@@ -414,6 +417,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .await;
     }
     host::native_parent::close();
+    state.automation_pins.close_channel();
     browser_holds.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and

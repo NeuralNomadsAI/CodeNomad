@@ -12,7 +12,10 @@ const SESSIONS: usize = 128;
 const PINS: usize = 8;
 
 #[derive(Default)]
-pub struct Pins(Mutex<State>);
+pub struct Pins {
+    state: Mutex<State>,
+    pub(super) channel: super::channel::Channel,
+}
 
 #[derive(Default)]
 struct State {
@@ -64,7 +67,15 @@ fn order(raw: &str) -> Option<(String, u64)> {
 
 impl Pins {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn close_channel(&self) {
+        self.channel.close();
+    }
+
+    pub(super) fn detach_channel(&self) {
+        self.channel.detach();
     }
 
     /// Selection starts at arrival, before session/native reads can finish out of order.
