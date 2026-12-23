@@ -43,8 +43,8 @@ struct Place {
 }
 
 impl Place {
-    /// Without a workspace, no open project owns the conversation: its folder under the authorized root is proven
-    /// as for a Direct reply, and its project must be the one OpenCode gives that folder.
+    /// The folder is an open project's, or without a workspace proven under the authorized root as for a Direct
+    /// reply. Git is not needed: the conversation's project must be the one OpenCode gives that folder.
     async fn load(app: &App, endpoint: &Arc<Endpoint>, workspace: Option<&Workspace>, row: &Value) -> Option<Self> {
         if row["metadata"].get("codenomad.schedule-carrier").is_some() {
             return None;
@@ -52,28 +52,32 @@ impl Place {
         let dir = directory(row)?;
         let project = row["projectID"].as_str()?;
         let owned = match workspace {
-            Some(workspace) => {
-                let owned = worktrees::ownership::resolve(app, workspace, dir).await?;
-                if !worktrees::native_project(app, workspace, project).await.ok()? {
-                    return None;
-                }
-                owned
-            }
-            None => {
-                let owned = worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??;
-                let native = location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()?;
-                if project == "global" || native != project {
-                    return None;
-                }
-                owned
-            }
+            Some(workspace) => worktrees::ownership::resolve(app, workspace, dir).await?,
+            None => worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??,
         };
+        // The inventory answers for an open Git project. For a folder without Git or a closed project OpenCode
+        // says which project the folder has; "global" names none in particular, so only the folder places it.
+        let listed = match workspace {
+            Some(workspace) => worktrees::native_project(app, workspace, project).await.ok()?,
+            None => false,
+        };
+        if !listed {
+            let native = location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()?;
+            if project != "global" && native != project {
+                return None;
+            }
+        }
         let own = |path: PathBuf| fs_util::host_identity(&path).ok().map(|identity| (path, identity));
         let checkout = fence::identity(&owned.checkout);
         let folder = own(owned.directory.into())?;
         // The conversation's own spelling, which OpenCode was asked with, must keep leading to the proven folder.
         let asked = (PathBuf::from(dir), folder.1.clone());
         Some(Self { paths: [asked, folder, own(owned.checkout)?], checkout })
+    }
+
+    /// The identity of the conversation's proven folder.
+    fn folder(&self) -> &str {
+        &self.paths[1].1
     }
 
     fn current(&self) -> bool {
@@ -125,6 +129,10 @@ async fn observe(
         Some(place)
     };
     let source_place = source_place.as_ref().unwrap_or(&child_place);
+    // Unrelated folders share "global": a copy elsewhere would take on rules that are not its source's.
+    if child["projectID"] == "global" && child_place.folder() != source_place.folder() {
+        return Ok(false);
+    }
     // Locked only now: proving folders must not hold up a mode change or a send.
     let (one, two) = if id < from { (id, from) } else { (from, id) };
     let _locks = (session_lock(one).await, session_lock(two).await);

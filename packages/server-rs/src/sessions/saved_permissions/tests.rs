@@ -261,7 +261,7 @@ async fn rejects_project_id_override_foreign_directory_and_invalid_queries_witho
 }
 
 #[tokio::test]
-async fn refuses_literal_global_scope_and_empty_project_id_without_faking_empty_list() {
+async fn lists_the_global_scope_and_refuses_an_empty_project_id() {
     // Non-Git directory (no `.git` folder) with a per-directory OpenCode project ID succeeds.
     let (app_dir, wid_dir, dir_plain, _) = setup_fixture(
         "saved-perm-non-git-dir-id",
@@ -287,14 +287,13 @@ async fn refuses_literal_global_scope_and_empty_project_id_without_faking_empty_
     assert_eq!(body_dir["items"].as_array().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir_plain);
 
-    // Literal "global" project ID is refused explicitly without simulating an empty list.
+    // The "global" project's rules apply to this folder, so they are listed like any project's.
     let (app, wid, dir, state) =
         setup_fixture("saved-perm-global", "global", Status::OK, json!({ "data": [] }), None, false).await;
-    let (status, cc, body) = call_route(app, &wid.to_string(), None).await;
-    assert_eq!(status, Status::FORBIDDEN);
-    assert_eq!(cc.as_deref(), Some("no-store"));
-    assert_eq!(body["code"], "global_scope_not_allowed");
-    assert_eq!(state.lock().unwrap().saved_calls, 0, "global refusal must happen before saved.list");
+    let (status, _, body) = call_route(app, &wid.to_string(), None).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["projectId"], "global");
+    assert_eq!(state.lock().unwrap().saved_calls, 1);
     let _ = std::fs::remove_dir_all(&dir);
 
     let (app2, wid2, dir2, state2) =
