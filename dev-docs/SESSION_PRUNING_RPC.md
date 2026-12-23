@@ -278,7 +278,9 @@ selection.
   about the database also answers `unknown`, and then no mode creates.
 - `open` creates only when the lookup is `absent`; `new` creates once the
   database has been read. One lock in the server serializes both, from the
-  lookup until OpenCode has answered the creation, even when the caller is gone.
+  lookup until the creation is answered and confirmed, even when the caller is
+  gone. The project and the OpenCode connection are checked again right before
+  the creation.
   Two servers sharing one OpenCode can each create one, and the lookup then
   picks the newest.
 - Creation is `POST /api/session` with the title `Design`, the location and the

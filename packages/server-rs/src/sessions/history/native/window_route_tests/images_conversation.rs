@@ -61,6 +61,7 @@ pub(super) async fn fake_sessions(state: &MockState, req: Request) -> Response {
     }
     let body = axum::body::to_bytes(req.into_body(), 64 * 1024).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
+    state.creating.notify_one();
     // Slow enough for a second caller to read the database before this conversation is in it.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let mut created = state.created.lock().unwrap();
@@ -157,13 +158,39 @@ async fn a_database_that_cannot_be_proven_is_unknown_and_creates_nothing() {
     assert!(h.state.created.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn a_supervised_design_conversation_records_its_ownership_once() {
-    let _pool_guard = super::super::super::WINDOW_POOL_TEST_LOCK.lock().await;
-    let h = start("images-supervised", seed_sessions).await;
+/// `start`, with new conversations Supervised and the database proven.
+async fn start_supervised(label: &str) -> RouteHarness {
+    let h = start(label, seed_sessions).await;
     fs::write(&h.app.settings.location.config, "ui:\n  settings:\n    newConversationPermissions: supervised\n")
         .unwrap();
     prove(&h).await;
+    h
+}
+
+#[tokio::test]
+async fn a_caller_that_leaves_during_the_creation_leaves_its_ownership_record() {
+    let _pool_guard = super::super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = start_supervised("images-left").await;
+    let workspace = h.app.inner.lock().unwrap().workspaces[0].clone();
+    let endpoint = h.app.native.endpoint().unwrap();
+    let conversation = |mode: &'static str| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        crate::sessions::pruning::panel_images_conversation(&h.app, &workspace, &endpoint, None, mode, deadline)
+    };
+
+    tokio::select! {
+        answer = conversation("new") => panic!("answered before OpenCode was asked: {answer:?}"),
+        () = h.state.creating.notified() => {}
+    }
+    // The next opening gets the lock once the creation the caller left is done with it.
+    assert_eq!(conversation("open").await.unwrap()["sessionID"], "ses_design_1");
+    assert_eq!(h.app.settings.private_state_owner("sessionPermissionBlocks").unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_supervised_design_conversation_records_its_ownership_once() {
+    let _pool_guard = super::super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = start_supervised("images-supervised").await;
     let owned = || h.app.settings.private_state_owner("sessionPermissionBlocks").unwrap();
 
     assert_eq!(panel_call(&h, "conversation.startNew").await["created"], true);

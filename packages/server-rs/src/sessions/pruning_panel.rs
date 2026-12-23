@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::{Action, fetch_session, is_json_content_type, prove_ownership, read_session_directory};
 use crate::{
-    App, Workspace,
+    App, Shared, Workspace,
     opencode::{self, Endpoint},
     sessions::images_conversation::images_conversation,
 };
@@ -50,7 +50,7 @@ pub(crate) async fn panel_method(
 /// The Images conversation of the folder a panel script is at, `session_id`'s when it names one:
 /// `mode` is `lookup`, `open` or `new`.
 pub(crate) async fn panel_images_conversation(
-    app: &App,
+    app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     session_id: Option<&str>,
@@ -66,31 +66,11 @@ pub(crate) async fn panel_images_conversation(
             crate::sessions::permission_mode::new_root(app, endpoint, &directory, true).await.map_err(|_| ())?
         };
         // OpenCode's own spelling of the folder is how it stores the folder's sessions.
-        let (stored, project) = location(app, endpoint, &directory, timeout).await?;
-        Ok::<_, ()>((directory, permissions, stored, project))
+        let location = location(app, endpoint, &directory, timeout).await?;
+        Ok::<_, ()>((permissions, location))
     };
-    let (directory, permissions, stored, project) =
-        tokio::time::timeout_at(deadline, prepared).await.map_err(|_| ())??;
-    let output = images_conversation(app, endpoint, &stored, &project, mode, permissions.clone(), deadline).await;
-    // Past the deadline too: a conversation just created must not be left without its ownership record.
-    if let Some(block) = permissions
-        && output["created"] == true
-    {
-        let created = output["sessionID"].as_str().ok_or(())?;
-        crate::sessions::permission_mode::confirm_root(
-            app,
-            endpoint,
-            &directory,
-            &project,
-            created,
-            &block,
-            false,
-            || app.workspace_current(workspace),
-        )
-        .await
-        .map_err(|_| ())?;
-    }
-    Ok(output)
+    let (permissions, location) = tokio::time::timeout_at(deadline, prepared).await.map_err(|_| ())??;
+    Ok(images_conversation(app, endpoint, workspace, &location, mode, permissions, deadline).await)
 }
 
 /// The project OpenCode itself gives `directory`.

@@ -79,6 +79,8 @@ struct MockState {
     proof_writes: AtomicUsize,
     /// The bodies of `POST /api/session`.
     created: Mutex<Vec<Value>>,
+    /// Told when a creation reaches OpenCode.
+    creating: tokio::sync::Notify,
     /// The daemon writes another database than the candidate.
     writes_elsewhere: AtomicBool,
     /// An OpenCode older than the route.
@@ -245,6 +247,7 @@ impl RouteHarness {
             db: canonical_db.clone(),
             proof_writes: AtomicUsize::new(0),
             created: Mutex::new(Vec::new()),
+            creating: tokio::sync::Notify::new(),
             writes_elsewhere: AtomicBool::new(false),
             route_missing: AtomicBool::new(false),
         });
