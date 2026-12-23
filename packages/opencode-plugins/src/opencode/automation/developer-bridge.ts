@@ -37,6 +37,10 @@ export interface DeveloperWindowCandidate {
   focused: boolean
   session: "visible" | "open" | "elsewhere" | "unknown"
   tabId?: string
+  /** The exact window when the backend serves several. */
+  target?: string
+  /** On another computer connected to this server. */
+  remote?: boolean
 }
 
 export interface InspectionResult {
@@ -150,7 +154,9 @@ function windowSelector(bridge: ProbedBridge, windowId: string, windowInstance?:
   return formatDeveloperTarget({ nativeIdentity: bridge.nativeIdentity, runId: bridge.runId, windowId, windowInstance })
 }
 
-const windowRank = (window: DeveloperWindowCandidate) => ["visible", "open", "elsewhere", "unknown"].indexOf(window.session)
+/** Any window of this computer comes before a remote one. */
+const windowRank = (window: DeveloperWindowCandidate) =>
+  ["visible", "open", "elsewhere", "unknown"].indexOf(window.session) + (window.remote ? 4 : 0)
 
 export async function executeDeveloperTool(inspectedTargets: Map<string, ProbedBridge>,
   sessionID: string, command: DeveloperAction,
@@ -174,13 +180,13 @@ export async function executeDeveloperTool(inspectedTargets: Map<string, ProbedB
     const candidates = bridges.flatMap<{ bridge: ProbedBridge; rank: number; selector?: string }>(bridge => {
       const best = (bridge.windows ?? []).reduce<DeveloperWindowCandidate | undefined>((chosen, window) =>
         !chosen || windowRank(window) < windowRank(chosen) ? window : chosen, undefined)
-      return best ? [{ bridge, rank: windowRank(best), selector: windowSelector(bridge, best.windowId, best.windowInstance) }] : []
+      return best ? [{ bridge, rank: windowRank(best), selector: best.target ?? windowSelector(bridge, best.windowId, best.windowInstance) }] : []
     }).sort((left, right) => left.rank - right.rank)
     if (!candidates[0]) {
       if (bridges.some(bridge => bridge.windows === undefined)) {
         throw targetError("unsupported-target", "Update CodeNomad to select a window")
       }
-      throw targetError("no-window", "No ready local CodeNomad window for this session")
+      throw targetError("no-window", "No ready CodeNomad window for this session")
     }
     if (candidates[1]?.rank === candidates[0].rank) {
       throw targetError("ambiguous-target", "Several CodeNomad profiles match; choose a window in inspect({targets:true})")
@@ -234,7 +240,8 @@ async function restartDesktop(inspectedTargets: Map<string, ProbedBridge>, sessi
   const target = readDeveloperTarget(pinned)
   if (!target || !pinned.pin) throw new Error("Restart requires a fresh inspection and matching desktop automation version")
   const existingTokens = new Set((await registrations()).map(({ token }) => token))
-  existingTokens.add(pinned.registration.token)
+  // A remote window restarts without its server, which then confirms the successor itself.
+  existingTokens.delete(pinned.registration.token)
   if (!isCurrent()) throw targetError("stale-inspection", "A newer inspection selected the window")
   inspectedTargets.delete(sessionID)
   const expected = { ...target, restartId: randomUUID() }

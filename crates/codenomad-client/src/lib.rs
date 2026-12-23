@@ -32,6 +32,8 @@ pub mod message_actions;
 pub mod missions;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub mod native_browser;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_developer;
 pub mod pairing;
 pub mod panel_scripts;
 pub mod permission_mode;

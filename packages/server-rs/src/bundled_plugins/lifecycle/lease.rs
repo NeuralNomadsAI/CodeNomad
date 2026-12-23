@@ -53,17 +53,13 @@ fn codenomad_lease(agents_json: &str, memory: bool, automation: bool) -> String 
     Value::Object(map).to_string()
 }
 
-fn automation_lease_requested(native_parent: bool, desktop_daemon: bool) -> bool {
-    native_parent || desktop_daemon
-}
-
 /// `lease-request.ts` content per feature for this backend.
 pub(super) fn content(app: &App, feature: &str) -> String {
     match feature {
         "codenomad" => codenomad_lease(
             &agents_lease(),
             crate::memory::lease_requested(app, crate::automation::published()),
-            automation_lease_requested(crate::config::native_parent(), crate::config::desktop_daemon()),
+            crate::config::native_parent() || crate::config::desktop_daemon() || app.automation_pins.window_seen(),
         ),
         _ => String::new(),
     }
@@ -86,8 +82,5 @@ mod tests {
         assert_eq!(auto_only, json!({"version": 1, "automation": true}));
         let mem_only: Value = serde_json::from_str(&codenomad_lease("", true, false)).unwrap();
         assert_eq!(mem_only, json!({"version": 1, "memory": true}));
-        assert!(!automation_lease_requested(false, false));
-        assert!(automation_lease_requested(true, false));
-        assert!(automation_lease_requested(false, true));
     }
 }

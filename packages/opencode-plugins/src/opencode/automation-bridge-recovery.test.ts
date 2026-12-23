@@ -203,7 +203,7 @@ test("an uncertain restart only reconnects and cannot reuse the old pin", async 
   await inspect({ target: "rune:fixture/old/main/m1" }, { sessionID })
   await act({ action: "restart" }, { sessionID })
   await assert.rejects(act({ action: "restart" }, { sessionID }), { code: "inspect-required" })
-  assert.deepEqual(calls, ["developer-probe", "developer-execute", "developer-restart", "developer-reconnect"])
+  assert.deepEqual(calls, ["developer-probe", "developer-execute", "developer-restart", "developer-reconnect", "developer-reconnect"])
 })
 
 test("ordinary WSL inspection retries a transient discovery failure after its cache deadline", async t => {

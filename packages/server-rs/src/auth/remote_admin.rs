@@ -37,7 +37,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
         "/auth/",
         "/api/backends/",
         "/api/host/",
-        "/api/native-developer/",
         "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
@@ -104,8 +103,10 @@ mod tests {
             assert!(!is_server_admin_route(&method, path), "{method} {path} must not be server-admin");
         }
         assert!(is_host_only_path("/api/host/shutdown", &Method::POST));
-        assert!(is_host_only_path("/api/native-developer/channel", &Method::GET));
-        assert!(is_host_only_path("/api/native-developer/channel", &Method::DELETE));
+        for method in [Method::GET, Method::DELETE] {
+            assert!(!is_host_only_path("/api/native-developer/channel", &method));
+            assert!(remote::in_catalog(&method, "/api/native-developer/channel"));
+        }
     }
 
     #[tokio::test]

@@ -72,10 +72,10 @@ pub(in crate::automation) async fn dispatch(pins: &Pins, session: &str, body: &V
         Ok(_) => return Failure::Document(STALE_DOCUMENT.into()).response(true),
         Err(error) => return error.response(true),
     }
-    let Some(restart) = pins.restart(session, token, run, access) else {
+    let Some(restart) = pins.restart(session, token, run, access, &expected.restart_id) else {
         return stale_inspection();
     };
-    match pins.channel.request(RESTART, body["command"].clone(), NATIVE).await {
+    match pins.windows.request(RESTART, body["command"].clone(), NATIVE).await {
         Ok(done) => {
             restart.finish(true);
             result(done)
@@ -106,14 +106,16 @@ impl Reconnect {
         let Some(expected) = Receipt::read(&body["command"]) else {
             return Err(refuse(Status::BAD_REQUEST, "Invalid developer reconnect target"));
         };
-        let not_found = || refuse(Status::NOT_FOUND, "No matching CodeNomad relaunch");
-        let native = pins
-            .channel
-            .request("developer.reconnect", body["command"].clone(), PROBE)
-            .await
-            .map_err(|_| not_found())?;
+        // The receipt names the previous run; only its relaunched window recognizes it.
+        let answers = pins.windows.request_all("developer.reconnect", &body["command"], PROBE).await;
+        let Some((native, target)) = answers.into_iter().find_map(|(_, native)| {
+            let native = native.ok()?;
+            let target = expected.successor(&native["status"])?;
+            Some((native, target))
+        }) else {
+            return Err(refuse(Status::NOT_FOUND, "No matching CodeNomad relaunch"));
+        };
         let status = &native["status"];
-        let target = expected.successor(status).ok_or_else(not_found)?;
         let ready = status["state"] == "ready"
             && (expected.target.window.window_instance.is_none() || target.window.window_instance.is_some());
         let reconnect = Self { target, restart_id: expected.restart_id, logs: native["logs"].clone() };
