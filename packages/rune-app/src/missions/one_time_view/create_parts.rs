@@ -5,22 +5,79 @@ use crate::{
         task_rows::role_label,
         view::Scoped,
     },
-    settings::missions::{
-        preferred_models, prepare_model_picker_options, prepare_string_picker_options,
+    model_picker::{
+        Highlight,
+        mission::{self as model_field, Choices, Field, FieldView},
     },
+    settings::missions::prepare_string_picker_options,
     strings::t,
 };
 use codenomad_client::settings::missions::{
     MissionModelRef, MissionTaskMode, ProfileModel, legal_profile_agents,
 };
-use rune::El;
+use rune::{El, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
     button::Button,
+    composer::model_picker::ModelPickerFrame,
     feedback, layout,
     missions::{self as mtheme, CalloutTone},
     settings as chrome,
 };
-use std::collections::BTreeMap;
+
+/// What the role model lists need from the application around the Missions panel.
+pub(crate) struct ModelAccess<S> {
+    pub preferences: std::rc::Rc<dyn crate::model_picker::ModelPreferences>,
+    pub open_providers: fn(&mut S, &mut Tx),
+}
+
+struct RoleModelField<S> {
+    role: String,
+    owner: Scoped<S>,
+    open_providers: fn(&mut S, &mut Tx),
+}
+
+impl<S> Clone for RoleModelField<S> {
+    fn clone(&self) -> Self {
+        Self {
+            role: self.role.clone(),
+            owner: self.owner.clone(),
+            open_providers: self.open_providers,
+        }
+    }
+}
+
+impl<S: 'static> Field for RoleModelField<S> {
+    type State = S;
+
+    fn search<'a>(&self, state: &'a mut S) -> &'a mut TextEdit {
+        let (panel, fallback) = self.owner.get(state);
+        panel
+            .and_then(|p| p.one_time.form_mut())
+            .map_or(fallback, |d| &mut d.model_picker.search)
+    }
+
+    fn highlight<'a>(&self, state: &'a mut S) -> Option<Highlight<'a>> {
+        let draft = self.owner.get(state).0?.one_time.form_mut()?;
+        matches!(&draft.open_picker, Some(CreatePicker::RoleModel(role)) if *role == self.role)
+            .then(|| draft.model_picker.highlight())
+    }
+
+    fn set_open(&self, state: &mut S, open: bool) {
+        if let Some(draft) = self.owner.get(state).0.and_then(|p| p.one_time.form_mut()) {
+            draft.set_open_picker(open.then(|| CreatePicker::RoleModel(self.role.clone())));
+        }
+    }
+
+    fn choose(&self, state: &mut S, model: Option<MissionModelRef>) {
+        if let Some(draft) = self.owner.get(state).0.and_then(|p| p.one_time.form_mut()) {
+            draft.set_role_model(&self.role, model);
+        }
+    }
+
+    fn open_providers(&self) -> Option<fn(&mut S, &mut Tx)> {
+        Some(self.open_providers)
+    }
+}
 
 pub(super) fn coordinator_picker<S: 'static>(
     choice: &crate::missions::calendars::CoordinatorChoice,
@@ -161,7 +218,7 @@ pub(super) fn profiles_section<S: 'static>(
     draft: &CreateDraft,
     locked: bool,
     owner: Scoped<S>,
-    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
+    models: &ModelAccess<S>,
     layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
@@ -200,7 +257,6 @@ pub(super) fn profiles_section<S: 'static>(
         .as_ref()
         .map(|cat| cat.models.as_slice())
         .unwrap_or(&[]);
-    let shown_models = preferred_models(catalog_models, model_prefs.0, model_prefs.1);
 
     for role in std::iter::once("coordinator").chain(draft.template.allowed_roles().iter().copied())
     {
@@ -238,22 +294,33 @@ pub(super) fn profiles_section<S: 'static>(
                 .iter()
                 .find(|m| m.provider_id == saved.provider_id && m.id == saved.id)
         });
-        let model_picker = role_model_picker(
-            role,
-            &role_name,
-            selected_model_ref,
-            selected_model,
-            &shown_models,
-            ctrl.catalog.as_ref().map(|cat| &cat.all_model_names),
-            if role == "comparator" {
-                t("missions.control.profiles.role.coordinator")
-            } else {
-                default_label
+        let model_open =
+            draft.open_picker.as_ref() == Some(&CreatePicker::RoleModel(role.to_owned()));
+        let model_picker = model_field::view(
+            RoleModelField {
+                role: role.to_owned(),
+                owner: owner.clone(),
+                open_providers: models.open_providers,
             },
-            unavailable_label,
-            locked || (catalog_models.is_empty() && selected_model_ref.is_none()),
-            draft.open_picker.as_ref() == Some(&CreatePicker::RoleModel(role.to_owned())),
-            owner.clone(),
+            FieldView {
+                key: &format!("mission-one-time-model-{role}"),
+                label: &format!("{role_name} · {}", t("missions.control.execution.model")),
+                fill: true,
+                frame: &ModelPickerFrame::MISSION_FORM,
+                disabled: locked || (catalog_models.is_empty() && selected_model_ref.is_none()),
+                open: model_open.then_some(&draft.model_picker),
+                preferences: models.preferences.clone(),
+            },
+            Choices {
+                models: catalog_models,
+                known_names: ctrl.catalog.as_ref().map(|cat| &cat.all_model_names),
+                current: selected_model_ref,
+                default_label: if role == "comparator" {
+                    t("missions.control.profiles.role.coordinator")
+                } else {
+                    default_label
+                },
+            },
             layers,
         );
 
@@ -381,57 +448,6 @@ fn role_agent_picker<S: 'static>(
             let current = d.execution_for(&role_owned).and_then(|e| e.agent);
             if chosen != current {
                 d.set_role_agent(&role_owned, chosen);
-            }
-        },
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn role_model_picker<S: 'static>(
-    role: &str,
-    role_name: &str,
-    current_model: Option<&MissionModelRef>,
-    selected_model: Option<&ProfileModel>,
-    shown_models: &[&ProfileModel],
-    known_names: Option<&BTreeMap<(String, String), String>>,
-    default_label: &str,
-    unavailable_label: &str,
-    disabled: bool,
-    open: bool,
-    owner: Scoped<S>,
-    layers: &mut Vec<El>,
-) -> El {
-    let options = prepare_model_picker_options(
-        current_model,
-        selected_model,
-        shown_models,
-        known_names,
-        default_label,
-        unavailable_label,
-    );
-    let picker_id = CreatePicker::RoleModel(role.to_owned());
-    let aria = format!("{role_name} · {}", t("missions.control.execution.model"));
-    let role_owned = role.to_owned();
-    one_time_role_picker(
-        &format!("mission-one-time-model-{role}"),
-        &aria,
-        options.labels,
-        options.values,
-        options.current_index,
-        picker_id,
-        disabled,
-        open,
-        owner,
-        layers,
-        move |d, chosen| {
-            let current = d.execution_for(&role_owned).and_then(|e| e.model);
-            let unchanged = match (&current, &chosen) {
-                (Some(cur), Some(next)) => cur.provider_id == next.provider_id && cur.id == next.id,
-                (None, None) => true,
-                _ => false,
-            };
-            if !unchanged {
-                d.set_role_model(&role_owned, chosen);
             }
         },
     )

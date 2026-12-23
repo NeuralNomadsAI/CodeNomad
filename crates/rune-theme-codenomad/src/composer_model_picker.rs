@@ -30,12 +30,47 @@ fn clamped_popover_width(desired: f32, viewport_width: Option<f32>) -> f32 {
 
 pub const PLUG_ZAP: Icon = crate::icons::lucide_24("picker-plug-zap", crate::icons::svg::PLUG_ZAP);
 
+/// Keys and preferred side of one model list. Each place showing one has its own keys, so two
+/// mounted lists never answer to the same key.
+pub struct ModelPickerFrame {
+    pub menu: &'static str,
+    scrim: &'static str,
+    pub search: &'static str,
+    pub list: &'static str,
+    placement: Placement,
+}
+
+impl ModelPickerFrame {
+    pub const COMPOSER: Self = Self {
+        menu: "composer-model-menu",
+        scrim: "composer-model-menu-scrim",
+        search: "model-search",
+        list: "model-list",
+        placement: Placement::TopStart,
+    };
+    pub const MISSION_FORM: Self = Self {
+        menu: "mission-form-model-menu",
+        scrim: "mission-form-model-menu-scrim",
+        search: "mission-form-model-search",
+        list: "mission-form-model-list",
+        placement: Placement::BottomStart,
+    };
+    pub const MISSION_DEFAULTS: Self = Self {
+        menu: "mission-default-model-menu",
+        scrim: "mission-default-model-menu-scrim",
+        search: "mission-default-model-search",
+        list: "mission-default-model-list",
+        placement: Placement::BottomStart,
+    };
+}
+
 #[allow(clippy::too_many_arguments)]
 fn searchable_picker_popover<S: 'static>(
     menu_key: &'static str,
     scrim_key: &'static str,
     search_key: &'static str,
     list_key: &'static str,
+    placement: Placement,
     anchor: &str,
     label: &str,
     search: &rune::TextEdit,
@@ -106,7 +141,7 @@ fn searchable_picker_popover<S: 'static>(
         surface,
         scrim_key,
         anchor,
-        Placement::TopStart,
+        placement,
         crate::tokens::POPOVER_ATTACHED_GAP,
         true,
         move |s: &mut S, tx| scrim_dismiss(s, tx),
@@ -184,10 +219,11 @@ pub fn provider_section_heading(key: String, label: &str) -> El {
     section_heading(key, label, false, false)
 }
 
-/// Floating popover anchored to `"composer-model-selector"` with search input, favorites-only
-/// toggle, scrollable list, `Manage Providers` footer, and Escape / outside-click dismissal.
+/// Floating model list anchored to its field, with search input, favorites-only toggle,
+/// scrollable list, `Manage Providers` footer, and Escape / outside-click dismissal.
 #[allow(clippy::too_many_arguments)]
 pub fn model_picker_popover<S: 'static>(
+    frame: &ModelPickerFrame,
     anchor: &str,
     label: &str,
     search: &rune::TextEdit,
@@ -205,10 +241,11 @@ pub fn model_picker_popover<S: 'static>(
     layer: &mut Vec<El>,
 ) {
     searchable_picker_popover(
-        "composer-model-menu",
-        "composer-model-menu-scrim",
-        "model-search",
-        "model-list",
+        frame.menu,
+        frame.scrim,
+        frame.search,
+        frame.list,
+        frame.placement,
         anchor,
         label,
         search,
@@ -250,6 +287,7 @@ pub fn agent_picker_popover<S: 'static>(
         "composer-agent-menu-scrim",
         "agent-search",
         "agent-list",
+        Placement::TopStart,
         anchor,
         label,
         search,

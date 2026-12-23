@@ -9,6 +9,7 @@ use self::{
 };
 use super::{
     directory::{Kind, Panel},
+    one_time_view::ModelAccess,
     questions::OpenQuestion,
 };
 use crate::strings::{locale, t};
@@ -75,7 +76,10 @@ pub(crate) fn panel_body<S: 'static>(
         open_question,
         touch,
         on_reader_open,
-        (None, None),
+        ModelAccess {
+            preferences: crate::settings::fixture_model_preferences(serde_json::json!({})),
+            open_providers: |_, _| {},
+        },
     )
 }
 
@@ -87,7 +91,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
-    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
+    models: ModelAccess<S>,
 ) -> El {
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
@@ -240,7 +244,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         ui,
         scoped.clone(),
         on_reader_open,
-        model_prefs,
+        &models,
         &mut editor_layers,
     ) {
         body = body.child(editor_el);

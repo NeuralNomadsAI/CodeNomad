@@ -1,5 +1,5 @@
 use super::wire::{from_wire_profiles, to_wire_profiles};
-use crate::missions::briefs::DraftLibrary;
+use crate::{missions::briefs::DraftLibrary, model_picker::PickerState};
 use codenomad_client::{
     missions::{
         CreateMissionRequest, MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX,
@@ -31,6 +31,8 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) profiles_custom: bool,
     pub(in crate::missions) profiles_open: bool,
     pub(in crate::missions) open_picker: Option<CreatePicker>,
+    /// Search and highlight of the open role model list.
+    pub(in crate::missions) model_picker: PickerState,
     pub(in crate::missions) start_on_creation: bool,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
@@ -57,6 +59,7 @@ impl CreateDraft {
             profiles_custom: false,
             profiles_open: false,
             open_picker: None,
+            model_picker: PickerState::default(),
             start_on_creation: false,
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
@@ -71,6 +74,8 @@ impl CreateDraft {
         self.title.is_composing()
             || self.objective.is_composing()
             || self.notes.is_composing()
+            || matches!(self.open_picker, Some(CreatePicker::RoleModel(_)))
+                && self.model_picker.search.is_composing()
             || self
                 .calendar
                 .as_ref()
@@ -168,6 +173,7 @@ impl CreateDraft {
             calendar.coordinator.picker_open = false;
         }
         self.open_picker = picker;
+        self.model_picker = PickerState::default();
     }
 
     pub(in crate::missions) fn set_role_variant(&mut self, role: &str, variant: Option<String>) {

@@ -2,6 +2,7 @@
 //! Deletion confirms in a floating dialog (`delete_confirmation`).
 mod create_parts;
 mod parent;
+pub(crate) use self::create_parts::ModelAccess;
 use self::create_parts::{coordinator_picker, profiles_section};
 use super::{
     briefs::Editor as BriefEditor,
@@ -32,7 +33,7 @@ pub(super) fn view<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
-    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
+    models: &ModelAccess<S>,
     layers: &mut Vec<El>,
 ) -> Option<El> {
     let draft = match ui.one_time.mode.as_ref()? {
@@ -40,14 +41,7 @@ pub(super) fn view<S: 'static>(
         Mode::Edit(edit) => &edit.form,
         Mode::Delete(_) => return None,
     };
-    Some(form_view(
-        ui,
-        draft,
-        owner,
-        on_reader_open,
-        model_prefs,
-        layers,
-    ))
+    Some(form_view(ui, draft, owner, on_reader_open, models, layers))
 }
 
 /// Floating confirmation for deleting a one-time Mission, reopened with the reason when the
@@ -94,7 +88,7 @@ fn form_view<S: 'static>(
     draft: &CreateDraft,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
-    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
+    models: &ModelAccess<S>,
     layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
@@ -349,7 +343,7 @@ fn form_view<S: 'static>(
             draft,
             locked,
             owner.clone(),
-            model_prefs,
+            models,
             layers,
         ));
     }
