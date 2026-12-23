@@ -81,12 +81,16 @@ fn contract_document() -> Value {
 #[test]
 fn the_declared_contract_is_negotiated_like_the_reference() {
     let modern = contract_document();
-    assert_eq!(contract(&modern), Ok(Capabilities { reload: false, automation_run: false, job_cancel: false }));
+    assert_eq!(contract(&modern), Ok(Capabilities::default()));
     let mut reloadable = modern.clone();
     reloadable["paths"]["/api/location/reload"] = json!({"post": {}});
     reloadable["paths"]["/api/experimental/automation/{automationID}/run"] = json!({"post": {}});
     reloadable["paths"]["/api/experimental/job/{id}/cancel"] = json!({"post": {}});
-    assert_eq!(contract(&reloadable), Ok(Capabilities { reload: true, automation_run: true, job_cancel: true }));
+    reloadable["paths"]["/api/experimental/automation/{automationID}"] = json!({"patch": {}});
+    assert_eq!(
+        contract(&reloadable),
+        Ok(Capabilities { reload: true, automation_run: true, job_cancel: true, automation_update: true })
+    );
     let mut retired = modern.clone();
     retired["components"]["schemas"]["Session.Inbox.User"]["properties"]["timeCreated"] = json!({});
     assert_eq!(contract(&retired), Err("canonical_api"));

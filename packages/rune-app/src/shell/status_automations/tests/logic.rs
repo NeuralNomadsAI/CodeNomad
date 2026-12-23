@@ -308,6 +308,7 @@ fn apply_outcomes_fences_confirmations_errors_and_optimistic_updates() {
             ListOutcome::Ok {
                 items: vec![shell],
                 can_run_now: true,
+                can_edit: false,
             },
             Some(before.clone()),
             10_000.0,
@@ -320,6 +321,7 @@ fn apply_outcomes_fences_confirmations_errors_and_optimistic_updates() {
             ListOutcome::Ok {
                 items: vec![settled],
                 can_run_now: true,
+                can_edit: false,
             },
             Some(before),
             12_000.0,

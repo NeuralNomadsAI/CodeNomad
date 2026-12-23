@@ -4,7 +4,10 @@ use super::model::ShellOutputs;
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender,
-    automations::{self, Action, DeleteDoneOutcome, ListOutcome, MutationOutcome},
+    automations::{
+        self, Action, AutomationDraft, DeleteDoneOutcome, EditOutcome, ListOutcome,
+        MutationOutcome, SessionAutomation,
+    },
     bounded,
 };
 
@@ -61,6 +64,24 @@ pub(super) fn spawn_mutate(
         wake();
     });
     (id, action, rx)
+}
+
+pub(super) fn spawn_edit(
+    backend: Backend,
+    before: SessionAutomation,
+    after: AutomationDraft,
+    wake: &rune::Waker,
+) -> Receiver<EditOutcome> {
+    let (tx, rx) = bounded(1);
+    let wake = wake.clone();
+    let workspace = backend.workspace.clone();
+    let session = backend.session.clone();
+    platform::spawn(async move {
+        let outcome = automations::edit(&backend, &workspace, &session, &before, &after).await;
+        let _ = tx.send(outcome).await;
+        wake();
+    });
+    rx
 }
 
 pub(super) fn spawn_delete_done(

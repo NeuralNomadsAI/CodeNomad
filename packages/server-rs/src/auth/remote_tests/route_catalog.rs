@@ -181,6 +181,17 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
                 assert_eq!(res.status(), Status::BAD_REQUEST, "{mode} {label} {method} {path}");
             }
 
+            // A well-formed edit reaches the handler's id check (400), proving the remote gate admitted PATCH.
+            let base = json!({ "name": "n", "schedule": { "type": "at", "value": "v" }, "prompt": "p" });
+            let automation_patch = send(
+                Method::PATCH,
+                format!("/api/workspaces/{ws_id}/sessions/ses_owned/automations/bad"),
+                Some(json!({ "base": base })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(automation_patch.status(), Status::BAD_REQUEST, "{mode} {label} PATCH automation");
+
             // Missing query reaches git handlers (400) rather than gate 404.
             let branches =
                 send(Method::GET, format!("/api/workspaces/{ws_id}/git-branches?directory={root_encoded}"), None)

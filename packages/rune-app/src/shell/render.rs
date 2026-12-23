@@ -48,6 +48,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::new_instance_launcher::append_overlay(s, &mut layer);
         shell::directory_browser::append_overlay(s, cx, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
+        layer.extend(shell::status_services::automation_edit_overlay(s));
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
         layer.extend(s.direct_authentication.dialog(s));
         // Phones add it above Settings and sign-in recovery, outside the safe area.

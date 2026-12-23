@@ -9,6 +9,7 @@ mod mcp_oauth;
 mod plugins;
 mod plugins_cards;
 mod plugins_view;
+pub(super) use super::status_automations::edit_overlay as automation_edit_overlay;
 pub(super) use plugins_view::catalog::layers as integration_layers;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod integration_recovery_tests;

@@ -15,10 +15,10 @@ use crate::{Shared, auth::Principal};
 
 use super::{
     ownership::{
-        ResolveOutcome, RevalidateOutcome, is_current, owned_location, resolve_owned_session, revalidate_owned_session,
-        same_directory,
+        OwnedSession, ResolveOutcome, RevalidateOutcome, is_current, owned_location, resolve_owned_session,
+        revalidate_owned_session, same_directory,
     },
-    projection::{project_automation, valid_automation_id, valid_session_id},
+    projection::{Projected, project_automation, valid_automation_id, valid_session_id},
     upstream::{automation_request, no_store, upstream_error_message},
 };
 
@@ -35,54 +35,76 @@ enum Action {
     Delete,
 }
 
-async fn mutate(app: Shared, wid: String, session_id: String, automation_id: String, action: Action) -> Response {
-    if !valid_session_id(&session_id) || !valid_automation_id(&automation_id) {
-        return no_store(
+/// An automation proven to belong to a conversation the workspace owns.
+pub(super) struct Admitted {
+    pub(super) owned: OwnedSession,
+    pub(super) current: Projected,
+    /// OpenCode's own record, whole.
+    pub(super) record: Value,
+}
+
+fn project_target(body: &Value, automation_id: &str) -> Option<Projected> {
+    let data = &body["data"];
+    if data["id"] != automation_id {
+        return None;
+    }
+    project_automation(data)
+}
+
+/// The checks every change of one automation passes before anything is written.
+pub(super) async fn admit(
+    app: &Shared,
+    wid: &str,
+    session_id: &str,
+    automation_id: &str,
+    deadline: Instant,
+) -> Result<Admitted, Response> {
+    if !valid_session_id(session_id) || !valid_automation_id(automation_id) {
+        return Err(no_store(
             (Status::BAD_REQUEST, Json(json!({ "status": "error", "error": "Invalid automation request" })))
                 .into_response(),
-        );
+        ));
     }
-    let deadline = Instant::now() + if matches!(action, Action::Run) { RUN_TIMEOUT } else { MUTATION_TIMEOUT };
-    let owned = match resolve_owned_session(&app, &wid, &session_id, deadline).await {
+    let owned = match resolve_owned_session(app, wid, session_id, deadline).await {
         ResolveOutcome::Ok(owned) => owned,
         ResolveOutcome::NotFound => {
-            return no_store(
+            return Err(no_store(
                 (Status::NOT_FOUND, Json(json!({ "status": "error", "error": "Session not found" }))).into_response(),
-            );
+            ));
         }
         ResolveOutcome::Forbidden => {
-            return no_store(
+            return Err(no_store(
                 (
                     Status::FORBIDDEN,
                     Json(json!({ "status": "error", "error": "Session does not belong to workspace" })),
                 )
                     .into_response(),
-            );
+            ));
         }
         ResolveOutcome::Unavailable => {
-            return no_store(
+            return Err(no_store(
                 (
                     Status::SERVICE_UNAVAILABLE,
                     Json(json!({ "status": "error", "error": "OpenCode service unavailable" })),
                 )
                     .into_response(),
-            );
+            ));
         }
     };
 
     let inspect_path = format!("/api/experimental/automation/{automation_id}");
     let Ok((inspect_status, inspect_body)) =
-        automation_request(&app, &owned.endpoint, Method::GET, &inspect_path, &owned.directory, &[], deadline).await
+        automation_request(app, &owned.endpoint, Method::GET, &inspect_path, &owned.directory, &[], deadline).await
     else {
-        return no_store(
+        return Err(no_store(
             (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not inspect the automation" })))
                 .into_response(),
-        );
+        ));
     };
     if inspect_status == Status::NOT_FOUND {
-        return no_store(
+        return Err(no_store(
             (Status::NOT_FOUND, Json(json!({ "status": "error", "error": "Automation not found" }))).into_response(),
-        );
+        ));
     }
     if !inspect_status.is_success() {
         let upstream = upstream_error_message(inspect_body.as_ref());
@@ -91,51 +113,51 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
         } else {
             json!({ "status": "error", "error": "Could not inspect the automation" })
         };
-        return no_store((Status::BAD_GATEWAY, Json(payload)).into_response());
+        return Err(no_store((Status::BAD_GATEWAY, Json(payload)).into_response()));
     }
-    let project_target = |body: &Value| {
-        let data = &body["data"];
-        if data["id"] != automation_id {
-            return None;
-        }
-        project_automation(data)
-    };
-    let Some(current) = inspect_body.as_ref().and_then(project_target) else {
-        return no_store(
+    let Some(current) = inspect_body.as_ref().and_then(|body| project_target(body, automation_id)) else {
+        return Err(no_store(
             (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Automation response was invalid" })))
                 .into_response(),
-        );
+        ));
     };
     let dir_owned = same_directory(&current.directory, &owned.directory)
-        || timeout_at(deadline, owned_location(&app, &owned.workspace, &current.directory)).await.unwrap_or(false);
-    if current.session_id.as_deref() != Some(session_id.as_str())
-        || current.project_id != owned.project_id
-        || !dir_owned
-    {
-        return no_store(
+        || timeout_at(deadline, owned_location(app, &owned.workspace, &current.directory)).await.unwrap_or(false);
+    if current.session_id.as_deref() != Some(session_id) || current.project_id != owned.project_id || !dir_owned {
+        return Err(no_store(
             (Status::FORBIDDEN, Json(json!({ "status": "error", "error": "Automation does not belong to session" })))
                 .into_response(),
-        );
+        ));
     }
-    match revalidate_owned_session(&app, &wid, &session_id, &owned, deadline).await {
+    match revalidate_owned_session(app, wid, session_id, &owned, deadline).await {
         RevalidateOutcome::Ok => {}
         RevalidateOutcome::Forbidden => {
-            return no_store(
+            return Err(no_store(
                 (
                     Status::FORBIDDEN,
                     Json(json!({ "status": "error", "error": "Session does not belong to workspace" })),
                 )
                     .into_response(),
-            );
+            ));
         }
         RevalidateOutcome::Unavailable => {
-            return no_store(
+            return Err(no_store(
                 (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not update the automation" })))
                     .into_response(),
-            );
+            ));
         }
     }
 
+    let record = inspect_body.map_or(Value::Null, |mut body| body["data"].take());
+    Ok(Admitted { owned, current, record })
+}
+
+async fn mutate(app: Shared, wid: String, session_id: String, automation_id: String, action: Action) -> Response {
+    let deadline = Instant::now() + if matches!(action, Action::Run) { RUN_TIMEOUT } else { MUTATION_TIMEOUT };
+    let Admitted { owned, current, .. } = match admit(&app, &wid, &session_id, &automation_id, deadline).await {
+        Ok(admitted) => admitted,
+        Err(response) => return response,
+    };
     let (method, target_path) = match action {
         Action::Pause => (Method::POST, format!("/api/experimental/automation/{automation_id}/pause")),
         Action::Resume => (Method::POST, format!("/api/experimental/automation/{automation_id}/resume")),
@@ -173,7 +195,7 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
     if matches!(action, Action::Delete) {
         return no_store(Json(json!({ "status": "ok" })).into_response());
     }
-    if let Some(updated) = body.as_ref().and_then(project_target)
+    if let Some(updated) = body.as_ref().and_then(|body| project_target(body, &automation_id))
         && updated.session_id == current.session_id
         && updated.project_id == current.project_id
         && same_directory(&updated.directory, &current.directory)
