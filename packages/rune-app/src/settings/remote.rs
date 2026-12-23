@@ -15,6 +15,7 @@ mod discord;
 mod pairing_view;
 mod poll;
 mod qr;
+mod replies;
 mod requests;
 mod server_target;
 mod slack;
