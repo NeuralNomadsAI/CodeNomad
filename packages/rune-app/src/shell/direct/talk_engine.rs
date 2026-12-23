@@ -1,4 +1,8 @@
-//! Who listens in a thread, and the native window Windows voice typing writes into.
+//! Who listens in a thread, and the shortcut that opens Windows voice typing.
+
+use std::time::Duration;
+
+use codenomad_client::{Receiver, Wake, bounded};
 
 use crate::{
     State,
@@ -34,43 +38,45 @@ pub(super) fn known_server(s: &State, backend: &Backend) -> Option<bool> {
 
 /// Whether the device has what would listen: Windows voice typing needs no microphone here.
 pub(super) fn can_listen(s: &State, backend: &Backend) -> bool {
-    match listener(known_server(s, backend)) {
-        Some(Listener::System(SystemDictation::VoiceTyping)) => true,
-        Some(_) => live_audio_available(),
-        None => {
-            platform::speech::system_dictation() == Some(SystemDictation::VoiceTyping)
-                || live_audio_available()
-        }
-    }
+    let typing = Listener::System(SystemDictation::VoiceTyping);
+    let may_type = || platform::speech::system_dictation() == Some(SystemDictation::VoiceTyping);
+    listener(known_server(s, backend)).map_or_else(may_type, |known| known == typing)
+        || live_audio_available()
 }
 
-/// The native window that shows the thread: voice typing must find it in front.
-pub(super) fn thread_window(s: &State) -> Option<isize> {
-    #[cfg(windows)]
-    {
-        let window = if super::window::is_hosting(s) {
-            s.shell.direct.native.handle.as_ref()
-        } else {
-            s.preview.window.as_ref()
-        };
-        let hwnd = window.and_then(|w| rune_theme_codenomad::web_preview::win32_hwnd(w).ok());
-        // No window is 0: without a handle, nothing is sent.
-        Some(hwnd.unwrap_or(0))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = s;
-        None
-    }
+/// Time for the focus asked at the tap to be applied.
+const FOCUS_DELAY: Duration = Duration::from_millis(100);
+
+/// Opens voice typing in the background; the answer tells whether the shortcut was sent.
+pub(super) fn open_voice_typing(window: Option<isize>, wake: Wake) -> Receiver<bool> {
+    let (done, sent) = bounded(1);
+    platform::spawn(async move {
+        let front = platform::speech::front_window;
+        let result = send_win_h(window, front, platform::speech::open_voice_typing).await;
+        let _ = done.send(result).await;
+        wake();
+    });
+    sent
+}
+
+/// Sends the shortcut once, and only if `window`, in front at the tap, still is; `send` refuses
+/// while a modifier is held.
+pub(super) async fn send_win_h(
+    window: Option<isize>,
+    front: impl Fn() -> Option<isize>,
+    send: impl FnOnce() -> Option<bool>,
+) -> bool {
+    platform::sleep(FOCUS_DELAY).await;
+    window.is_some() && front() == window && send() == Some(true)
 }
 
 /// Who writes the words of an utterance.
 pub(super) fn transcriber(
+    listener: Listener,
     backend: &Backend,
-    server: Option<bool>,
     language: Option<&'static str>,
 ) -> Option<Transcriber> {
-    match listener(server)? {
+    match listener {
         Listener::Hex => Some(Transcriber::Hex),
         Listener::Server => Some(Transcriber::Server(backend.clone())),
         Listener::System(SystemDictation::Recognizer) => Some(Transcriber::Device(language)),

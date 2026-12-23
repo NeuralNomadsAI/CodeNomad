@@ -123,7 +123,7 @@ endpoint untouched.
 
 ### Windows voice typing
 
-- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) waits for a later frame in which its field has the focus, then sends Win+H once, unless another engine was chosen meanwhile. The composer asks on the release of a click, of Enter or Space, or of the dictation shortcut; a [Direct thread's microphone](DIRECT_CHANNEL.md#thread-voice) asks for its reply field. From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
+- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click, of Enter or Space, or of the dictation shortcut. It focuses the composer, waits for a later frame in which the field has the focus, then sends Win+H once, unless another engine was chosen meanwhile. A [Direct thread's microphone](DIRECT_CHANNEL.md#thread-voice) sends it its own way. From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
 - [`open_voice_typing`](../crates/codenomad-host-process/src/voice_typing.rs) sends the four key events in one `SendInput` call. While Shift, Ctrl, Alt or a Windows key is held, or another application is in front, it sends nothing; the request is dropped after two seconds.
 - Voice typing is Microsoft's [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): the voice leaves the device.
 

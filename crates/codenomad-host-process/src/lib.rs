@@ -41,7 +41,7 @@ pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinato
 #[cfg(unix)]
 use unix::Family;
 #[cfg(windows)]
-pub use voice_typing::open_voice_typing;
+pub use voice_typing::{foreground_window, open_voice_typing};
 #[cfg(windows)]
 use windows::Family;
 

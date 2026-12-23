@@ -21,13 +21,12 @@ const FAILED: usize = 2;
 /// `SystemVoice` runs one synthesis: a new call waits for the last one's.
 static SYNTHESIS: Mutex<()> = Mutex::new(());
 
+/// The device's answer, see [`super::probe`]: an engine installed later shows after a restart.
+pub(super) static AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// Never asks the device: unavailable until it has answered.
 pub(in crate::platform::speech) fn available() -> bool {
-    // An engine installed later shows after a restart. A failed question counts as no, so that
-    // no render asks again: the first one is asked off the UI thread, see `probe_engines`.
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        with_device(|device| device.ask(c"synthesisAvailable")).is_ok_and(|answer| answer == 1)
-    })
+    AVAILABLE.get().copied().unwrap_or(false)
 }
 
 pub(in crate::platform::speech) fn synthesize(
