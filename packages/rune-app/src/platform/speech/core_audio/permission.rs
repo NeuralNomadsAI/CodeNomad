@@ -1,4 +1,4 @@
-use super::{CaptureError, Mode};
+use crate::platform::speech::CaptureError;
 use std::{
     ffi::{c_char, c_void},
     mem,
@@ -74,7 +74,8 @@ impl Drop for AutoreleasePool {
     }
 }
 
-pub(super) fn ensure(control: &dyn Fn() -> Mode) -> Result<(), CaptureError> {
+/// Waits for the user's answer to the system prompt, as long as `wanted` holds.
+pub(crate) fn ensure_permission(wanted: &dyn Fn() -> bool) -> Result<(), CaptureError> {
     type Status = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> isize;
     type Request =
         unsafe extern "C" fn(*const c_void, *const c_void, *const c_void, *const CompletionBlock);
@@ -97,7 +98,7 @@ pub(super) fn ensure(control: &dyn Fn() -> Mode) -> Result<(), CaptureError> {
     }
     let mut requested = false;
     loop {
-        if control() != Mode::Record {
+        if !wanted() {
             return Err(CaptureError::Empty);
         }
         let pending = REQUEST_PENDING.load(Ordering::Acquire);

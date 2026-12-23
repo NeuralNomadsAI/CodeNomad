@@ -1,15 +1,18 @@
 //! Real-time full-duplex PCM16 streaming audio for Live Voice Conversation
-//! (Windows `winmm` streaming, Unix native CLI pipes, Web `AudioContext`, and test mock).
+//! (Windows `winmm`, macOS AudioToolbox, Linux recorder and player pipes, Web `AudioContext`, and
+//! test mock).
 #[cfg(any(target_os = "windows", all(unix, not(mobile))))]
 mod echo;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod native;
 #[cfg(test)]
 pub(crate) mod test_mock;
-#[cfg(all(unix, not(mobile)))]
+#[cfg(all(unix, not(any(target_os = "macos", mobile))))]
 mod unix;
 #[cfg(target_arch = "wasm32")]
 mod web;
-#[cfg(target_os = "windows")]
-mod windows;
 
 use std::sync::{
     Arc,
@@ -148,7 +151,7 @@ fn send_event(tx: &Sender<LiveAudioEvent>, event: LiveAudioEvent) {
 }
 
 pub fn live_audio_available() -> bool {
-    #[cfg(all(unix, not(mobile), not(test)))]
+    #[cfg(all(unix, not(any(target_os = "macos", mobile, test))))]
     {
         return super::microphone_available() && super::playback_available() && unix::available();
     }
@@ -169,11 +172,11 @@ pub fn start_live_audio(
         let _ = (input_rate, output_rate, send_silence_when_muted, wake);
         return Ok(handle);
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        windows::start(input_rate, output_rate, send_silence_when_muted, wake)
+        native::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
-    #[cfg(all(unix, not(mobile)))]
+    #[cfg(all(unix, not(any(target_os = "macos", mobile))))]
     {
         unix::start(input_rate, output_rate, send_silence_when_muted, wake)
     }

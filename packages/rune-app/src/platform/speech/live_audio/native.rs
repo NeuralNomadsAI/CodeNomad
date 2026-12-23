@@ -5,11 +5,14 @@ use std::sync::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codenomad_client::{Wake, bounded};
+#[cfg(windows)]
 use codenomad_host_process::audio::{
     OutputStreamCmd, stream_pcm16_mono_input, stream_pcm16_mono_output,
 };
 
 use super::super::CaptureError;
+#[cfg(target_os = "macos")]
+use super::macos::{OutputStreamCmd, stream_pcm16_mono_input, stream_pcm16_mono_output};
 use super::{
     LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, echo::Echo, pcm16_rms, send_event,
     zero_pcm_base64,
@@ -21,6 +24,7 @@ pub(super) fn start(
     send_silence_when_muted: bool,
     wake: Wake,
 ) -> Result<LiveAudioHandle, CaptureError> {
+    #[cfg(windows)]
     if !codenomad_host_process::audio::input_available()
         || !codenomad_host_process::audio::output_available()
     {
@@ -75,8 +79,12 @@ pub(super) fn start(
                 in_wake();
                 true
             });
-            if res.is_err() && !in_stop.load(Ordering::Acquire) {
-                send_event(&in_tx, LiveAudioEvent::Error(CaptureError::Failed));
+            #[cfg(windows)]
+            let res = res.map_err(|()| CaptureError::Failed);
+            if let Err(error) = res
+                && !in_stop.load(Ordering::Acquire)
+            {
+                send_event(&in_tx, LiveAudioEvent::Error(error));
                 in_wake();
             }
         })
