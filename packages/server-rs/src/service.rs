@@ -12,10 +12,8 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+pub use crate::auth::{SHUTDOWN_PATH, SHUTDOWN_TOKEN_HEADER};
 use crate::{Shared, auth};
-
-pub const SHUTDOWN_PATH: &str = "/api/host/shutdown";
-pub const SHUTDOWN_TOKEN_HEADER: &str = "x-codenomad-shutdown-token";
 
 /// A signal during a stop already under way, from stdin or a first signal, exits 1 at once
 /// (`createServerShutdownHandler`).

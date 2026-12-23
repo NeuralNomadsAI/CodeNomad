@@ -80,7 +80,7 @@ pub use crate::auth_types::{
     AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, Settings, cookies, found, unauthorized,
     unauthorized_before_dispatch,
 };
-pub use attach::{Token, login_page, token, token_page};
+pub use attach::{SHUTDOWN_PATH, SHUTDOWN_TOKEN_HEADER, Token, login_page, token, token_page};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 struct Session {
     born: Instant,
@@ -547,9 +547,8 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
         // The reference's `preHandler`: public auth routes and pages, then the session; pages
         // without one go to `/login`, other non-API paths reach the UI only.
         let principal = app.auth.principal(key.as_deref());
-        let shutdown_with_token = path == crate::service::SHUTDOWN_PATH
-            && *req.method() == Method::POST
-            && req.headers().contains_key(crate::service::SHUTDOWN_TOKEN_HEADER);
+        let shutdown_with_token =
+            path == SHUTDOWN_PATH && *req.method() == Method::POST && req.headers().contains_key(SHUTDOWN_TOKEN_HEADER);
         let public =
             matches!(path.as_str(), "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" | "/api/auth/token")
                 || shutdown_with_token
