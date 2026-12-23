@@ -5,10 +5,19 @@ use serde_json::json;
 
 #[test]
 fn an_already_present_conversation_is_offered_and_opened_not_imported_again() {
-    let http = Http::attested("palette-import", &["session-import"]);
+    let http = Http::attested("palette-import", &["session-import", "history-prefetch"]);
     let mut s = active_session_state("http://127.0.0.1:9/");
     s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
     let project = s.screen.launcher().unwrap().project.clone().unwrap().id;
+    // The present conversation is one the project lists: opening it shows its row at once.
+    s.screen
+        .launcher_mut()
+        .unwrap()
+        .sessions
+        .push(crate::catalog::Session {
+            id: "ses-2".into(),
+            title: "Imported earlier".into(),
+        });
     let (wake, woken) = wake_channel();
     s.wake = wake;
     let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(false, 1.0));
@@ -53,7 +62,10 @@ fn an_already_present_conversation_is_offered_and_opened_not_imported_again() {
     settle(&mut rt);
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!is_open(&rt.state));
-    assert!(crate::launcher::pending_selection(&rt.state).is_some());
+    assert_eq!(
+        crate::launcher::pending_selection(&rt.state).map(|(id, _)| id),
+        Some("ses-2")
+    );
 }
 
 #[test]

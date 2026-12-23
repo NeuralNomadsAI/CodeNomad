@@ -20,7 +20,7 @@ async function handler(file,assets,{connected=true,nextPage,missions=false,admit
   const scope={assert,GITHUB_STARS_URL,githubStarsResponse,url:new URL(origin),values:{connected,project,mobile:!!nextPage},policy,assets,routes:[],errors:[],
     proof:{refused:[]},inflightRoutes:new Set(),isShutdownError:()=>false,failRoute:error=>{throw error},
     forbiddenRequests:[],fulfillWorkspaceCreation,record:{requests:[],forbidden:[],errors:[]},stamp:()=>1,forbidRelease:false,
-    missions:null,holdOlder:null,holdAnchor:null,holdPreview:null,outlineGate:null,holdRecall:false,nextPage,path,linkedReads:[],failLinkedPage:false}
+    missions:null,holdOlder:null,holdAnchor:null,holdPreview:null,outlineGate:null,metaGate:null,holdRecall:false,nextPage,path,linkedReads:[],failLinkedPage:false}
   const callback=new Function(...Object.keys(scope),`return (${callbacks[0].getText(ast)})`)(...Object.values(scope))
   return async(method,pathname,{cookie='private=fixture',body,base=origin,raw=JSON.stringify(body),type='application/json'}={})=>{
     let disposition
