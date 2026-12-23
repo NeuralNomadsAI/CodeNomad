@@ -123,6 +123,14 @@ node packages/rune-app/fixtures/tool-progress-sse.mjs "$env:CARGO_TARGET_DIR/deb
 
 `pending-live-fixture.mjs --opencode <exécutable-absolu>` utilise un OpenCode privé, le serveur Rust et Rune sans fenêtre. Il vérifie trois décisions d’autorisation dans le fil et deux règlements de Forms dans le dock, et écrit ses preuves dans son profil jetable `scripts/perf/run/trial-rune-live-*`.
 
+## Mémoire des conversations gardées
+
+`packages/rune-app/src/workspace/memory_budget_scaling_tests.rs` remplit le cache avec 50 conversations lourdes synthétiques au budget de la machine, puis compare l'estimation aux octets privés du processus (Windows), après éviction et après fermeture des projets. Le test est ignoré par défaut car la mesure porte sur tout le processus : le lancer seul.
+
+```powershell
+cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- fifty_heavy_synthetic_conversations --ignored --nocapture
+```
+
 ## Latence face à la TUI
 
 Le banc `scripts/perf/bench.mjs` définit le protocole : marqueurs `MARKER` de `scripts/perf/lib.mjs`, dates de réception et d'affichage, touches pendant les flux concurrents, contrôle des marqueurs attendus et mesures de p95. `perf-check.mjs` exige trois tours distincts aux niveaux 8 et 32 ; `budget-report.mjs` rapporte les ratios CodeNomad/TUI avec le plancher commun de 50 ms et les budgets existants.

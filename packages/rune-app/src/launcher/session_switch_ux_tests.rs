@@ -8,6 +8,7 @@ use std::{
 
 mod cold_progressive;
 mod selection;
+mod warm_disk_and_prefetch;
 mod warm_preview;
 
 /// Hang guard for one fixture settle loop (matches `files::test_http::FIXTURE_DEADLINE`).
@@ -19,6 +20,10 @@ const SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 struct Gates {
     placement: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
     window: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
+    fast_tail: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
+    deleted: Arc<Mutex<std::collections::HashSet<String>>>,
+    moved: Arc<Mutex<std::collections::HashSet<String>>>,
+    reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
 }
 
@@ -35,6 +40,67 @@ impl Gates {
             .filter(|(k, at)| *k == tag && *at >= since)
             .count()
     }
+}
+
+fn session_record_with_revert(id: &str, revert: Option<&str>) -> serde_json::Value {
+    let mut record = session_record(id);
+    if let Some(boundary) = revert {
+        record["revert"] = json!({ "messageID": boundary });
+    }
+    record
+}
+
+fn rich_numbered_messages(prefix: &str, count: usize) -> Vec<serde_json::Value> {
+    (0..count)
+        .map(|i| {
+            let id = format!("{prefix}-{i:02}");
+            if i % 2 == 0 {
+                json!({
+                    "id": id,
+                    "type": "user",
+                    "time": { "created": 1_700_000_000_000u64 + (i as u64) * 1000 },
+                    "text": format!(
+                        "{prefix} user turn {i:02} {}",
+                        "with enough prose to scroll. ".repeat(10)
+                    )
+                })
+            } else {
+                json!({
+                    "id": id,
+                    "type": "assistant",
+                    "agent": "build",
+                    "model": { "providerID": "fixture", "id": "fixture" },
+                    "time": {
+                        "created": 1_700_000_000_000u64 + (i as u64) * 1000,
+                        "completed": 1_700_000_000_500u64 + (i as u64) * 1000
+                    },
+                    "content": [
+                        {
+                            "type": "reasoning",
+                            "text": format!("Hidden reasoning block {i:02} with multi-line notes.\nSecond line of reasoning.")
+                        },
+                        {
+                            "type": "tool",
+                            "id": format!("tool-{prefix}-{i:02}"),
+                            "name": "bash",
+                            "state": {
+                                "status": "completed",
+                                "input": { "command": format!("echo tool-step-{i:02}") },
+                                "output": format!("tool-output-secret-{i:02}\nline 2\nline 3\nline 4")
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "text": format!(
+                                "{prefix} assistant reply {i:02} {}",
+                                "with settled visible prose. ".repeat(10)
+                            )
+                        }
+                    ]
+                })
+            }
+        })
+        .collect()
 }
 
 fn session_record(id: &str) -> serde_json::Value {
@@ -94,6 +160,7 @@ async fn ux_fixture(
     let (events, incoming) = bounded::<serde_json::Value>(8);
     let warm_rows = Arc::new(numbered_messages("warm", 24));
     let cold_rows = Arc::new(numbered_messages("cold", 36));
+    let rich_rows = Arc::new(rich_numbered_messages("rich", 24));
     crate::platform::spawn(async move {
         while let Some(socket) =
             codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
@@ -103,6 +170,7 @@ async fn ux_fixture(
             let incoming = incoming.clone();
             let warm_rows = warm_rows.clone();
             let cold_rows = cold_rows.clone();
+            let rich_rows = rich_rows.clone();
             crate::platform::spawn(async move {
                 let Some(mut request) = Http::read_until_closed(socket, &hold).await else {
                     return;
@@ -146,9 +214,10 @@ async fn ux_fixture(
                             return;
                         }
                     }
-                    let rows = match id {
+                    let mut rows = match id {
                         "ses-warm" => (*warm_rows).clone(),
                         "ses-cold" => (*cold_rows).clone(),
+                        "ses-rich" => (*rich_rows).clone(),
                         "ses-usage-a" => vec![
                             json!({
                                 "id": "ua-00",
@@ -294,6 +363,14 @@ async fn ux_fixture(
                             "text": "Anchor session message"
                         })],
                     };
+                    let revert = gates.reverted.lock().unwrap().get(id).cloned();
+                    if let Some(boundary) = revert.as_deref() {
+                        let cut = rows
+                            .iter()
+                            .position(|row| row["id"].as_str() == Some(boundary))
+                            .unwrap_or(rows.len());
+                        rows.truncate(cut);
+                    }
                     let value = if outline {
                         json!({"status": "outline", "rows": []})
                     } else {
@@ -305,7 +382,7 @@ async fn ux_fixture(
                             "latest": true
                         })
                     };
-                    let row = session_record(id);
+                    let row = session_record_with_revert(id, revert.as_deref());
                     let scope = json!([
                         row["id"],
                         row["projectID"],
@@ -334,6 +411,14 @@ async fn ux_fixture(
                     && !id.contains('/')
                 {
                     gates.record("fast-tail");
+                    let gate = gates.fast_tail.lock().unwrap().clone();
+                    if let Some(gate) = gate
+                        && codenomad_client::runtime::until_closed(&hold, gate.recv())
+                            .await
+                            .is_none()
+                    {
+                        return;
+                    }
                     let limit = query
                         .split('&')
                         .find_map(|pair| pair.strip_prefix("limit="))
@@ -342,6 +427,7 @@ async fn ux_fixture(
                     let source = match id {
                         "ses-cold" => Some(&*cold_rows),
                         "ses-warm" => Some(&*warm_rows),
+                        "ses-rich" => Some(&*rich_rows),
                         _ => None,
                     };
                     let value = if let Some(rows) = source {
@@ -379,6 +465,7 @@ async fn ux_fixture(
                         "ses-a",
                         "ses-warm",
                         "ses-cold",
+                        "ses-rich",
                         "ses-usage-a",
                         "ses-usage-b",
                         "ses-obs-a",
@@ -407,7 +494,41 @@ async fn ux_fixture(
                             return;
                         }
                     }
-                    json!({"data": session_record(id)})
+                    if gates.deleted.lock().unwrap().contains(id) {
+                        let body = json!({
+                            "_tag": "SessionNotFoundError",
+                            "sessionID": id
+                        })
+                        .to_string();
+                        request
+                            .send(
+                                &format!(
+                                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                ),
+                                body.as_bytes(),
+                            )
+                            .await;
+                        return;
+                    }
+                    if gates.moved.lock().unwrap().contains(id) {
+                        let body = json!({
+                            "reason": "session_located_elsewhere"
+                        })
+                        .to_string();
+                        request
+                            .send(
+                                &format!(
+                                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                ),
+                                body.as_bytes(),
+                            )
+                            .await;
+                        return;
+                    }
+                    let revert = gates.reverted.lock().unwrap().get(id).cloned();
+                    json!({"data": session_record_with_revert(id, revert.as_deref())})
                 } else if path.ends_with("/api/status") {
                     json!({"data": {}})
                 } else {
@@ -463,6 +584,7 @@ fn ux_state(backend: &Backend) -> (State, Backend) {
         "ses-a",
         "ses-warm",
         "ses-cold",
+        "ses-rich",
         "ses-usage-a",
         "ses-usage-b",
         "ses-obs-a",

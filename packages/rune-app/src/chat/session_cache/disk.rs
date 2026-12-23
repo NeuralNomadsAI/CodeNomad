@@ -1,6 +1,6 @@
 #[cfg(test)]
 use super::Cache;
-use super::{Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_SESSIONS, Scope, weight};
+use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::{Message, State, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
@@ -37,8 +37,9 @@ pub(super) struct DiskPayload {
 
 impl DiskPayload {
     pub(super) fn from_entries(entries: &std::collections::VecDeque<Entry>) -> Vec<Self> {
-        entries
+        let mut payloads: Vec<Self> = entries
             .iter()
+            .rev()
             .filter_map(|entry| {
                 if entry
                     .fence
@@ -57,7 +58,10 @@ impl DiskPayload {
                     disk: disk.clone(),
                 })
             })
-            .collect()
+            .take(MAX_DISK_SESSIONS)
+            .collect();
+        payloads.reverse();
+        payloads
     }
 }
 
@@ -113,7 +117,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
     values
         .iter()
         .rev()
-        .take(MAX_SESSIONS)
+        .take(MAX_DISK_SESSIONS)
         .rev()
         .filter_map(|value| {
             let scope = Scope {

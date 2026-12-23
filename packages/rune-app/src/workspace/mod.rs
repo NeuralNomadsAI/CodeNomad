@@ -5,6 +5,8 @@ pub(crate) use hooks::{ShellHooks, ShellTabState};
 pub(crate) mod linked;
 pub(crate) mod memory_budget;
 #[cfg(test)]
+mod memory_budget_scaling_tests;
+#[cfg(test)]
 mod memory_budget_tests;
 #[cfg(test)]
 mod memory_budget_trim_tests;

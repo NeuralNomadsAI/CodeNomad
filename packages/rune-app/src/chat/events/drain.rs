@@ -84,8 +84,18 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         .reader
         .as_ref()
         .is_some_and(chat::reader::Reader::has_unhydrated_preview);
+    // A reader who scrolled up in a disk copy keeps it until the full window replaces it:
+    // the short tail could drop the row under their eyes.
+    let scrolled_up = upgrading_unhydrated
+        && matches!(
+            s.transcript_display.reading().live_bookmark(
+                s.tool_diff_preferences.history_bounds.get(),
+                s.history_detached
+            ),
+            chat::reading::Bookmark::Message { id, .. } if s.messages.iter().any(|row| row.id == id)
+        );
     if visible
-        && (s.messages.is_empty() || upgrading_unhydrated)
+        && (s.messages.is_empty() || upgrading_unhydrated && !scrolled_up)
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
         && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
