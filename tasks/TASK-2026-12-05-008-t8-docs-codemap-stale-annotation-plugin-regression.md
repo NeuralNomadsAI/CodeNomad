@@ -41,7 +41,7 @@ T8: documentation/codemap closure + stale annotation + plugin regression test. N
 - Do NOT invent product overview/features list docs that don't exist. Add a brief architecture note only if a suitable doc exists.
 
 ## Stale annotation
-- Annotate the three TokenizinAgency records with a "Superseded (2026-12-05)" note: current `buildOpencodeConfigContent` MERGES + APPENDS `codenomad.ts` to `plugin[]`; effective `plugin[]` retains all parent plugins (7 incl. `roster.mjs`, NomadWorks, `codenomad.ts`). The prior "411-byte injected content replaces plugin[] with only codenomad.ts" claim is stale. Reference `TASK-2026-2026-12-05-001` runtime evidence and `opencode-plugin.ts:77-92`.
+- Annotate the three TokenizinAgency records with a "Superseded (2026-12-05)" note: current `buildOpencodeConfigContent` MERGES + APPENDS `codenomad.ts` to `plugin[]`; effective `plugin[]` retains all parent plugins (7 incl. `roster.mjs`, NomadWorks, `codenomad.ts`). The prior "411-byte injected content replaces plugin[] with only codenomad.ts" claim is stale. Reference `TASK-2026-12-05-001` runtime evidence and `opencode-plugin.ts:77-92`.
 - Keep annotations concise; do not rewrite the historical records.
 
 ## Plugin regression test
