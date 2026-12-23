@@ -566,8 +566,15 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
         assert!(rt.state.remote.telegram.has_write_in_flight());
         assert!(!rt.state.remote.telegram.status_loaded());
 
-        // Release the write and verify the trailing refresh settles with the post-write status.
+        // Release the write: Remote Access alone must free the server picker, then Chat reads the
+        // post-write status.
         let _ = release_tx.send(());
+        rt.update(|s, _| s.chat = false);
+        pump(&mut rt, "detached write drained on Remote Access", |s| {
+            !s.remote.telegram.has_write_in_flight()
+        })
+        .await;
+        rt.update(|s, _| s.chat = true);
         pump(&mut rt, "detached write settled and refreshed", |s| {
             s.remote.telegram.status_loaded()
         })

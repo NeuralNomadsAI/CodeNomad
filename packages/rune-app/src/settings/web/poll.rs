@@ -154,6 +154,7 @@ impl Panel {
         if !paired {
             self.general.close();
             self.behavior.close();
+            self.remote.close();
             if self.section == Section::OpenCode {
                 prefs.hide_opencode();
                 self.opencode.suspend();

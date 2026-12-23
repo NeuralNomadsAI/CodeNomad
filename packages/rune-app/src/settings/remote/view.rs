@@ -449,6 +449,10 @@ impl Remote {
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
+        // Both settings shells already show the sign-in banner above the page.
+        if prefs.can_reopen_home_auth() {
+            return col();
+        }
         let page = col()
             .full_width()
             .separate(Space::Md)

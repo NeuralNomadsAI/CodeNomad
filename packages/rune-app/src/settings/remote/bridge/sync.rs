@@ -154,7 +154,7 @@ impl<S: Service> Bridge<S> {
         }
     }
 
-    fn drain_detached_writes(&mut self) -> bool {
+    pub(in crate::settings::remote) fn drain_detached_writes(&mut self) -> bool {
         if self.detached_writes.is_empty() {
             return false;
         }

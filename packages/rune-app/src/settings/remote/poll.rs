@@ -94,6 +94,10 @@ impl Remote {
         wake: &Waker,
     ) -> bool {
         let mut changed = self.server.sync(prefs, servers_support, wake);
+        // A bridge write started on Settings -> Chat holds the server picker until drained.
+        changed |= self.telegram.drain_detached_writes()
+            | self.discord.drain_detached_writes()
+            | self.slack.drain_detached_writes();
         let backend_owned = self.active_backend(prefs).cloned();
         let backend = backend_owned.as_ref();
         let link = Link::of(prefs, backend);
