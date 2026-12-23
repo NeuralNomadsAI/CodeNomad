@@ -159,6 +159,37 @@ pub(super) fn is_staged_exe(exe: &Path, xdg_data_home: Option<&OsStr>, home: Opt
         && canonical_exe.parent().and_then(Path::parent) == Some(versions_dir.as_path())
 }
 
+/// True when `target` is a per-user AppImage copy and the running `exe` may take its entry over:
+/// an AppImage, another such copy, or a package install (under `/usr` or `/opt`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn replaces_per_user_copy(
+    target: &Path,
+    exe: &Path,
+    appdir: Option<&OsStr>,
+    xdg_data_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> bool {
+    is_per_user_appimage_copy(target, xdg_data_home, home)
+        && (is_appimage_exe(exe, appdir)
+            || is_per_user_appimage_copy(exe, xdg_data_home, home)
+            || exe.starts_with("/usr")
+            || exe.starts_with("/opt"))
+}
+
+/// True when `target` is a per-user server copy staged from an AppImage (either under
+/// `CodeNomad/server/versions/<key>/codenomad-rs` or the legacy `CodeNomad/bin/codenomad-rs`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_per_user_appimage_copy(target: &Path, xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> bool {
+    if is_staged_exe(target, xdg_data_home, home) {
+        return true;
+    }
+    let Ok(base) = xdg_data_root(xdg_data_home, home, false) else { return false };
+    let Ok(app_dir) = dunce::canonicalize(base.join("CodeNomad")) else { return false };
+    let legacy_bin = app_dir.join("bin").join(SERVER_BIN_NAME);
+    let canonical_target = dunce::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    canonical_target == legacy_bin || dunce::canonicalize(&legacy_bin).is_ok_and(|c| c == canonical_target)
+}
+
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn needs_stage_lock(exe: &Path, appdir: Option<&OsStr>, xdg: Option<&OsStr>, home: Option<&OsStr>) -> bool {
     is_appimage_exe(exe, appdir)

@@ -9,6 +9,7 @@ use std::{
 
 struct CountingOwner {
     installed: AtomicBool,
+    target: std::sync::Mutex<Option<std::path::PathBuf>>,
     installed_calls: AtomicUsize,
     installs: AtomicUsize,
     removes: AtomicUsize,
@@ -16,8 +17,13 @@ struct CountingOwner {
 
 impl CountingOwner {
     fn new(installed: bool) -> Self {
+        Self::with_target(installed, installed.then(|| std::path::PathBuf::from("/bin/codenomad-rs")))
+    }
+
+    fn with_target(installed: bool, target: Option<std::path::PathBuf>) -> Self {
         Self {
             installed: AtomicBool::new(installed),
+            target: std::sync::Mutex::new(target),
             installed_calls: AtomicUsize::new(0),
             installs: AtomicUsize::new(0),
             removes: AtomicUsize::new(0),
@@ -26,19 +32,25 @@ impl CountingOwner {
 }
 
 impl LoginOwner for CountingOwner {
-    async fn is_installed(&self) -> Result<bool, Failure> {
+    async fn entry(&self) -> Result<InstalledEntry, Failure> {
         self.installed_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(self.installed.load(Ordering::SeqCst))
+        if self.installed.load(Ordering::SeqCst) {
+            Ok(InstalledEntry::Owned { target: self.target.lock().unwrap().clone() })
+        } else {
+            Ok(InstalledEntry::Absent)
+        }
     }
 
-    async fn install_launch(&self, _launch: &Launch) -> Result<(), Failure> {
+    async fn install_launch(&self, launch: &Launch) -> Result<(), Failure> {
         self.installs.fetch_add(1, Ordering::SeqCst);
+        *self.target.lock().unwrap() = Some(std::path::PathBuf::from(&launch.command));
         self.installed.store(true, Ordering::SeqCst);
         Ok(())
     }
 
     async fn remove_owned(&self) -> Result<(), Failure> {
         self.removes.fetch_add(1, Ordering::SeqCst);
+        *self.target.lock().unwrap() = None;
         self.installed.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -196,6 +208,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         Some(&legacy),
         false,
+        |_| true,
         || std::future::ready(Ok(())),
         |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
         |(), _| std::future::ready(()),
@@ -212,6 +225,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         Some(&legacy),
         false,
+        |_| true,
         || std::future::ready(Ok(())),
         |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
         |(), _| std::future::ready(()),
@@ -228,6 +242,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         Some(&legacy),
         false,
+        |_| true,
         || std::future::ready(Ok(())),
         |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
         |(), _| std::future::ready(()),
@@ -246,6 +261,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         Some(&legacy),
         true,
+        |_| true,
         || std::future::ready(Ok(())),
         |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
         |(), _| std::future::ready(()),
@@ -262,6 +278,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         None,
         true,
+        |_| true,
         || {
             server.installed.store(false, Ordering::SeqCst);
             std::future::ready(Ok(()))
@@ -282,6 +299,7 @@ async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
         &server,
         None,
         true,
+        |_| true,
         || std::future::ready(Ok(())),
         |()| {
             server.installed.store(false, Ordering::SeqCst);
@@ -330,12 +348,13 @@ async fn contended_lock_from_staged_copy_leaves_unit_unchanged_in_refresh() {
         appimage_stage::stage_payload_in(&src.join("codenomad-rs"), &held.versions_dir, held.has_lock()).unwrap();
 
     // Refresh from the running staged copy (no APPDIR) hits TimedOut -> leaves unit untouched.
-    let server = CountingOwner::new(true);
+    let server = CountingOwner::with_target(true, Some(staged_exe.clone()));
     let built = AtomicBool::new(false);
     refresh_desktop_daemon(
         &server,
         None,
         true,
+        |target| should_refresh_target(target, &staged_exe, None, Some(xdg.as_os_str()), None),
         || {
             std::future::ready(
                 appimage_stage::acquire_guard_for(
@@ -360,5 +379,99 @@ async fn contended_lock_from_staged_copy_leaves_unit_unchanged_in_refresh() {
     assert_eq!(server.installs.load(Ordering::SeqCst), 0);
 
     drop(held);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn startup_refresh_only_rewrites_own_entry_or_a_broken_target() {
+    let root = crate::shared::test_dir("login-start-own-entry");
+    let main_dir = root.join("Install Café Main");
+    let portable_dir = root.join("Portable Copie");
+    std::fs::create_dir_all(&main_dir).unwrap();
+    std::fs::create_dir_all(&portable_dir).unwrap();
+    let bin_name = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
+    let main_exe = main_dir.join(bin_name);
+    let portable_exe = portable_dir.join(bin_name);
+    std::fs::write(&main_exe, b"main").unwrap();
+    std::fs::write(&portable_exe, b"portable").unwrap();
+
+    // 1. Entry points to another existing installation -> left untouched silently (0 locks, 0 installs, 0 legacy probes).
+    let server = CountingOwner::with_target(true, Some(main_exe.clone()));
+    let legacy = CountingOwner::new(false);
+    let guard_taken = AtomicBool::new(false);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |target| should_refresh_target(target, &portable_exe, None, None, None),
+        || {
+            guard_taken.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        },
+        |()| std::future::ready(Ok(server_launch_for(portable_exe.to_str().unwrap()))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert!(!guard_taken.load(Ordering::SeqCst));
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(server.installed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.installed_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(server.target.lock().unwrap().as_deref(), Some(main_exe.as_path()));
+
+    // 2. Same path (including case-insensitive + accents + spaces on Windows) -> refreshed.
+    let same_spelling = if cfg!(windows) {
+        std::path::PathBuf::from(main_exe.to_string_lossy().to_uppercase())
+    } else {
+        main_dir.join(".").join(bin_name)
+    };
+    let server = CountingOwner::with_target(true, Some(same_spelling));
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |target| should_refresh_target(target, &main_exe, None, None, None),
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for(main_exe.to_str().unwrap()))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(server.target.lock().unwrap().as_deref(), Some(main_exe.as_path()));
+
+    // 3. Entry points to a file that no longer exists -> broken entry is repaired.
+    let missing_exe = root.join("Deleted Install").join(bin_name);
+    let server = CountingOwner::with_target(true, Some(missing_exe));
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |target| should_refresh_target(target, &portable_exe, None, None, None),
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for(portable_exe.to_str().unwrap()))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(server.target.lock().unwrap().as_deref(), Some(portable_exe.as_path()));
+
+    // 4. Unreadable target (None) -> left untouched silently.
+    let server = CountingOwner::with_target(true, None);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |target| should_refresh_target(target, &portable_exe, None, None, None),
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for(portable_exe.to_str().unwrap()))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+
+    // 5. Explicit enable from another copy still wins (overwrites existing entry unconditionally).
+    let server = CountingOwner::with_target(true, Some(main_exe.clone()));
+    server.install_launch(&server_launch_for(portable_exe.to_str().unwrap())).await.unwrap();
+    assert_eq!(server.target.lock().unwrap().as_deref(), Some(portable_exe.as_path()));
+
     let _ = std::fs::remove_dir_all(&root);
 }
