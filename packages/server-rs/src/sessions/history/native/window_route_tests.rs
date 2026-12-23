@@ -498,7 +498,7 @@ async fn attachment_image_gallery_and_reference_routes_are_answered_natively() {
         "manifest": {
             "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
             "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
-            "permissions": ["session.images.read", "composer.prefill"]
+            "permissions": ["session.context", "session.images.read", "composer.prefill"]
         },
         "files": { "init.js": "module.exports = {};" },
         "digest": digest,
