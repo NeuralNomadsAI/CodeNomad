@@ -10,7 +10,7 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
 
-/// How long a window waits for its native reservation before taking the plugin's smaller one.
+/// The longest a window waits for its native reservation before taking the plugin's smaller one.
 const POOL_WAIT: Duration = Duration::from_secs(1);
 
 /// `None` leaves the request to the plugin.
@@ -73,7 +73,9 @@ async fn reserve(navigation: &Navigation<'_>) -> Result<Option<OwnedSemaphorePer
         if navigation.read.action == "window" { RPC_LIMIT + 8 * 1024 * 1024 } else { reserve_bytes };
     if native_reserve_bytes > reserve_bytes {
         let reservation = navigation.reserve_memory(native_reserve_bytes);
-        match tokio::time::timeout(POOL_WAIT, reservation).await {
+        // The plugin keeps half of what is left of the request.
+        let left = navigation.read.deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(POOL_WAIT.min(left / 2), reservation).await {
             Ok(Some(permit)) => Ok(Some(permit)),
             Ok(None) => Err(blocked("unavailable")),
             // Pool is busy with slow streaming responses: fall back to the smaller plugin

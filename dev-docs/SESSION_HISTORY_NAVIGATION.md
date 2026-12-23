@@ -30,9 +30,9 @@ too; pruning runs on the plugin.
 
 - **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the
   download and its confirmation, under the database proof. They share the two
-  search slots: a read waits up to 5 s for one, within its request's deadline,
-  before the plugin answers. The route waits for plugin readiness only when it
-  asks the plugin.
+  search slots: a read waits for one at most half of the time its request has
+  left, and at most 5 s, before the plugin answers. The route waits for plugin
+  readiness only when it asks the plugin.
 - **Image gallery** (`gallery/`, `gallery_image.rs`) gives the answers of
   `images` (`assets-gallery.ts` and its proof), `imageRead` and
   `imageReference`, split storage included, under the same database proof and
@@ -140,10 +140,13 @@ too; pruning runs on the plugin.
   digests and JSON payloads match the plugin across `outline`, `outlineLayout`,
   `outlineLayoutToolsV1`, `outlinePreview`, `window`, `windowUserFilesV1` and
   `windowFilteredV1`.
-- **Waiting before the plugin**: a `window` waits 1 s for its native memory
-  reservation before taking the plugin's smaller one. A read that falls back
-  because the session moved or changed its undo boundary answers
-  `blocked: conflict` without the plugin.
+- **Waiting before the plugin**: a `window` waits for its native memory
+  reservation at most half of the time its request has left, and at most 1 s,
+  before taking the plugin's smaller one. The Images conversation, which no
+  plugin answers, waits for the proof as long as the proof runs and for a slot
+  up to 5 s, within its deadline. A read that falls back because the session
+  moved or changed its undo boundary answers `blocked: conflict` without the
+  plugin.
 
 ## Read contract
 
