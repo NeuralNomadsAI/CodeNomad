@@ -9,6 +9,7 @@ mod quota_marks;
 pub(crate) mod quota_recovery;
 #[cfg(test)]
 mod quota_recovery_tests;
+pub(crate) mod quota_wait;
 mod read;
 pub(crate) mod selection;
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub struct State {
     google: Mutex<VecDeque<google::Token>>,
     claude: Mutex<VecDeque<subscriptions::ClaudeRead>>,
     pub(crate) accounts: selection::AccountService,
+    pub(crate) waits: quota_wait::Waits,
 }
 
 #[derive(Default)]
@@ -81,6 +83,7 @@ impl State {
             google: Default::default(),
             claude: Default::default(),
             accounts: selection::AccountService::with_timeouts(settle, preflight_timeout),
+            waits: Default::default(),
         }
     }
     pub(super) fn http(&self) -> &Http {

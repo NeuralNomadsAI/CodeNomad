@@ -1,7 +1,8 @@
 //! Refusals seen only on the event stream.
 use super::super::quota_recovery::handle_retry;
-use super::margin::{accounts, active, event};
+use super::margin::{accounts, active, event, meter};
 use super::*;
+use crate::{provider_usage::quota_wait::Wait, shared::now_ms};
 use std::sync::atomic::Ordering;
 
 fn paused(h: &TestHarness, event_id: &str) {
@@ -58,4 +59,85 @@ async fn a_root_turn_failed_on_quota_is_restarted_under_one_message_id() {
     let sent = h.state.lock().unwrap().synthetics.clone();
     let ids: Vec<_> = sent.iter().map(|body| body["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["msg_2_quota", "msg_2_quota"]);
+}
+
+const SESSION: &str = "ses_1";
+
+async fn settled(h: &TestHarness) {
+    let state = h.app.provider_usage.accounts.connection_state(&h.endpoint);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while state.recoveries.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// A turn refused with all three accounts full, each announcing a reset in an hour.
+async fn all_full(event_id: &str) -> (TestHarness, Wait) {
+    let h = accounts([100.0, 100.0, 100.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+    event(&h, event_id, "session.execution.failed", failure);
+    settled(&h).await;
+    let wait = h.app.provider_usage.waits.get(&h.app.data, SESSION).expect("no wait");
+    (h, wait)
+}
+
+fn sent(h: &TestHarness) -> usize {
+    h.state.lock().unwrap().synthetics.len()
+}
+
+#[tokio::test]
+async fn every_account_full_restarts_once_at_the_reset_and_not_before() {
+    let before = now_ms();
+    let (h, wait) = all_full("evt_full").await;
+    // The hook's time: the announced reset, fifteen seconds and a stagger of under thirty.
+    assert!(wait.at > before + 3_600_000 && wait.at < now_ms() + 3_600_000 + 45_000, "{}", wait.at - before);
+    assert_eq!(sent(&h), 0);
+    meter(&h, "one", 5.0);
+    // The server restarts: the file is all that is left.
+    h.app.provider_usage.waits.reload();
+    h.app.provider_usage.waits.wake(&h.app, wait.at - 1).await;
+    assert_eq!(sent(&h), 0);
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!(sent(&h), 1);
+    assert_eq!(h.state.lock().unwrap().synthetics[0]["metadata"]["waited"], true);
+    h.app.provider_usage.waits.wake(&h.app, wait.at + 60_000).await;
+    assert_eq!(sent(&h), 1);
+}
+
+#[tokio::test]
+async fn an_account_free_at_the_reset_takes_over_before_the_restart() {
+    let (h, wait) = all_full("evt_other").await;
+    meter(&h, "two", 5.0);
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!((active(&h).as_str(), sent(&h)), ("two", 1));
+}
+
+#[tokio::test]
+async fn accounts_still_full_at_the_reset_wait_for_the_next_one() {
+    let (h, wait) = all_full("evt_still").await;
+    let later = now_ms() + 2 * 3_600_000;
+    for id in ["one", "two", "three"] {
+        let payload = codex_usage_payload(100.0, 3 * 3_600_000);
+        h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
+    }
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!(sent(&h), 0);
+    assert!(h.app.provider_usage.waits.get(&h.app.data, SESSION).unwrap().at > later);
+}
+
+#[tokio::test]
+async fn a_conversation_that_moves_or_an_account_the_user_picks_ends_the_wait() {
+    for (kind, data) in [
+        ("session.execution.started", json!({"sessionID": SESSION})),
+        ("session.deleted", json!({"sessionID": SESSION})),
+        ("credential.switched", json!({"integrationID": "openai", "credentialID": "two"})),
+    ] {
+        let (h, _) = all_full("evt_end").await;
+        event(&h, "evt_next", kind, data);
+        assert_eq!(h.app.provider_usage.waits.get(&h.app.data, SESSION), None, "{kind}");
+    }
 }

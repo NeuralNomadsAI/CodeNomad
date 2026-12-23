@@ -87,12 +87,13 @@ impl ConnectionInner {
     }
 
     /// Any switch this service did not ask for is the user's, or another client's, which counts the same.
-    fn switch_reported(&mut self, integration_id: &str, id: &str) {
+    fn switch_reported(&mut self, integration_id: &str, id: &str) -> bool {
         if self.requested.get(integration_id).is_some_and(|requested| requested == id) {
             self.requested.remove(integration_id);
-        } else {
-            self.held.insert(integration_id.to_owned(), id.to_owned());
+            return false;
         }
+        self.held.insert(integration_id.to_owned(), id.to_owned());
+        true
     }
 }
 
@@ -289,6 +290,12 @@ impl AccountService {
     /// Attribution reads and step checks run off the event stream.
     pub(crate) fn observe_event(&self, app: &Shared, endpoint: &Arc<Endpoint>, event: &Value) {
         let Some(kind) = event["type"].as_str() else { return };
+        // A conversation that runs again, is stopped or is gone no longer waits for a reset.
+        if matches!(kind, "session.execution.started" | "session.execution.interrupted" | "session.deleted")
+            && let Some(session_id) = event["data"]["sessionID"].as_str()
+        {
+            app.provider_usage.waits.forget(&app.data, session_id);
+        }
         if !matches!(
             kind,
             "credential.switched"
@@ -333,10 +340,15 @@ impl AccountService {
                     _ => None,
                 };
                 let mut inner = state.inner.lock().unwrap();
-                if let Some(Some(id)) = &cred {
-                    inner.switch_reported(integration_id, id);
-                }
+                let chosen = match &cred {
+                    Some(Some(id)) => inner.switch_reported(integration_id, id),
+                    _ => false,
+                };
                 inner.marks.switched(integration_id, created, cred);
+                drop(inner);
+                if chosen {
+                    app.provider_usage.waits.forget_integration(&app.data, integration_id);
+                }
             }
             return;
         }

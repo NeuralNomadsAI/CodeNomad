@@ -83,7 +83,9 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 - `session.execution.failed` on a quota refusal: the account is changed, then `session.synthetic` (ID `<failed step>_quota`, so OpenCode accepts it once) restarts the turn.
 - No restart for a subagent, a Mission conversation (store.drives, or the plugin's `codenomad.mission` session metadata when this server holds no Missions), a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
 - Only the integrations in `ADAPTERS`: `claude-agent` rotates its own configuration directories.
-- When every account is full and one resets within 26 hours, a restart at that time would need a timer in the server; none exists.
+- When every account is full, the server computes the hook's time (`Ask::Stopped`: earliest announced reset, at most 26 hours, plus the margin and per-session stagger) and `quota_wait.rs` holds it: one timer, rows in `quota-waits.json` in the server's data. A server started more than 26 hours after the time drops the row.
+- At the time, the send admission check reads the accounts once and switches if the active one is spent; with all still full it waits for the next reset. The restart carries `metadata.waited`: it may follow an immediate restart that got nowhere, never another restart at a reset.
+- An execution starting or interrupted on the conversation, its deletion, an account switch this server did not ask for (its integration's rows) or **Auto-select account** off ends the wait. Nothing is shown while it waits: the application's quota countdown follows OpenCode's live retry only.
 
 ### A quota resets during the Usage read
 
