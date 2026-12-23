@@ -25,7 +25,7 @@ pub(crate) const RELAUNCH_HTTPS_PORT_ENV: &str = "CNRS_RELAUNCH_HTTPS_PORT";
 pub(crate) const RELAUNCH_WAIT_PID_ENV: &str = "CNRS_RELAUNCH_WAIT_PID";
 
 #[cfg(windows)]
-const PREDECESSOR_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+const PREDECESSOR_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 const INTENT_NONE: u8 = 0;
 const INTENT_RESTART: u8 = 1;
@@ -80,22 +80,28 @@ impl ShutdownIntent {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PortCarryover {
+    pub requested: u16,
+    pub bound: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoundPorts {
-    pub http: u16,
-    pub https: Option<u16>,
+    pub http: PortCarryover,
+    pub https: Option<PortCarryover>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RememberedPorts {
-    pub http: Option<u16>,
-    pub https: Option<u16>,
+    pub http: Option<PortCarryover>,
+    pub https: Option<PortCarryover>,
 }
 
 impl RememberedPorts {
     fn from_env() -> Self {
         Self {
-            http: parse_port_env(env::var_os(RELAUNCH_HTTP_PORT_ENV).as_deref()),
-            https: parse_port_env(env::var_os(RELAUNCH_HTTPS_PORT_ENV).as_deref()),
+            http: parse_port_carryover(env::var_os(RELAUNCH_HTTP_PORT_ENV).as_deref()),
+            https: parse_port_carryover(env::var_os(RELAUNCH_HTTPS_PORT_ENV).as_deref()),
         }
     }
 }
@@ -138,8 +144,12 @@ fn is_internal_relaunch_env(key: &OsStr) -> bool {
     })
 }
 
-fn parse_port_env(raw: Option<&OsStr>) -> Option<u16> {
-    raw?.to_str()?.trim().parse::<u16>().ok().filter(|&p| p != 0)
+fn parse_port_carryover(raw: Option<&OsStr>) -> Option<PortCarryover> {
+    let text = raw?.to_str()?.trim();
+    let (requested, bound) = text.split_once(':')?;
+    let requested = requested.parse::<u16>().ok()?;
+    let bound = bound.parse::<u16>().ok().filter(|&p| p != 0)?;
+    Some(PortCarryover { requested, bound })
 }
 
 #[cfg(any(windows, test))]
@@ -173,29 +183,36 @@ pub fn remembered_ports() -> RememberedPorts {
     *REMEMBERED_PORTS.get_or_init(RememberedPorts::from_env)
 }
 
-/// Applies remembered HTTP and HTTPS ports from a previous run while keeping fallback behavior
-/// whenever a port was ephemeral or already allowed fallback. Returns true when a remembered HTTPS
-/// port was applied.
+/// Applies remembered HTTP and HTTPS ports from a previous run only when the newly resolved
+/// requested port matches the previous start's request, preserving fallback behavior whenever a
+/// port was ephemeral or already allowed fallback. Re-applies `yield_http_port` so a remembered
+/// HTTP port cannot shadow a newly chosen HTTPS port. Returns true when a remembered HTTPS port
+/// was applied.
 pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, remembered: RememberedPorts) -> bool {
-    if let Some(port) = remembered.http {
+    if let Some(prev) = remembered.http
+        && http.port == prev.requested
+    {
         if http.port == 0 {
-            http.port = port;
+            http.port = prev.bound;
             http.fallback = true;
         } else if http.fallback {
-            http.port = port;
+            http.port = prev.bound;
         }
     }
     let mut https_applied = false;
-    if let (Some(tls), Some(port)) = (https.as_mut(), remembered.https) {
+    if let (Some(tls), Some(prev)) = (https.as_mut(), remembered.https)
+        && tls.bind.port == prev.requested
+    {
         if tls.bind.port == 0 {
-            tls.bind.port = port;
+            tls.bind.port = prev.bound;
             tls.bind.fallback = true;
             https_applied = true;
         } else if tls.bind.fallback {
-            tls.bind.port = port;
+            tls.bind.port = prev.bound;
             https_applied = true;
         }
     }
+    super::listen_config::yield_http_port(http, https.as_ref());
     https_applied
 }
 
@@ -242,11 +259,11 @@ fn build_relaunch_command(
     command.envs(
         snapshot.env.iter().filter(|(k, _)| !is_internal_relaunch_env(k)).map(|(k, v)| (k.as_os_str(), v.as_os_str())),
     );
-    if ports.http != 0 {
-        command.env(RELAUNCH_HTTP_PORT_ENV, ports.http.to_string());
+    if ports.http.bound != 0 {
+        command.env(RELAUNCH_HTTP_PORT_ENV, format!("{}:{}", ports.http.requested, ports.http.bound));
     }
-    if let Some(https) = ports.https.filter(|&p| p != 0) {
-        command.env(RELAUNCH_HTTPS_PORT_ENV, https.to_string());
+    if let Some(https) = ports.https.filter(|p| p.bound != 0) {
+        command.env(RELAUNCH_HTTPS_PORT_ENV, format!("{}:{}", https.requested, https.bound));
     }
     if let Some(token) = wait_token {
         command.env(RELAUNCH_WAIT_PID_ENV, token);
@@ -448,8 +465,14 @@ mod tests {
         // Ephemeral (--http-port 0 --https-port 0): carries over both ports and enables fallback.
         let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 0, fallback: false };
         let mut https = Some(sample_tls(0, false));
-        let applied =
-            apply_remembered_ports(&mut http, &mut https, RememberedPorts { http: Some(51234), https: Some(51235) });
+        let applied = apply_remembered_ports(
+            &mut http,
+            &mut https,
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 0, bound: 51234 }),
+                https: Some(PortCarryover { requested: 0, bound: 51235 }),
+            },
+        );
         assert!(applied);
         assert_eq!((http.port, http.fallback), (51234, true));
         let tls = https.as_ref().unwrap();
@@ -458,7 +481,14 @@ mod tests {
         // Busy default fallback: carries over actual bound port while keeping fallback enabled.
         let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 9899, fallback: true };
         let mut https = Some(sample_tls(9898, true));
-        apply_remembered_ports(&mut http, &mut https, RememberedPorts { http: Some(41001), https: Some(41002) });
+        apply_remembered_ports(
+            &mut http,
+            &mut https,
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 9899, bound: 41001 }),
+                https: Some(PortCarryover { requested: 9898, bound: 41002 }),
+            },
+        );
         assert_eq!((http.port, http.fallback), (41001, true));
         let tls = https.as_ref().unwrap();
         assert_eq!((tls.bind.port, tls.bind.fallback), (41002, true));
@@ -466,12 +496,87 @@ mod tests {
         // Explicit non-zero ports keep fallback disabled.
         let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 19899, fallback: false };
         let mut https = Some(sample_tls(19898, false));
-        let applied =
-            apply_remembered_ports(&mut http, &mut https, RememberedPorts { http: Some(19899), https: Some(19898) });
+        let applied = apply_remembered_ports(
+            &mut http,
+            &mut https,
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 19899, bound: 19899 }),
+                https: Some(PortCarryover { requested: 19898, bound: 19898 }),
+            },
+        );
         assert!(!applied);
         assert_eq!((http.port, http.fallback), (19899, false));
         let tls = https.as_ref().unwrap();
         assert_eq!((tls.bind.port, tls.bind.fallback), (19898, false));
+    }
+
+    #[test]
+    fn config_https_port_and_listening_mode_changes_win_over_remembered_ports_and_yield_http() {
+        let dir = crate::shared::test_dir("relaunch-config-ports");
+        let cfg = dir.join("config.yaml");
+        let resolve_with = |yaml: &str, remembered: RememberedPorts| {
+            std::fs::write(&cfg, yaml).unwrap();
+            let loc = crate::settings::document::Location::resolve(cfg.to_str().unwrap());
+            let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 9899, fallback: true };
+            let mut https = Some(sample_tls(9898, true));
+            super::super::listen_config::open_settings(loc, &mut https, &mut http, true).unwrap();
+            let https_applied = apply_remembered_ports(&mut http, &mut https, remembered);
+            (http, https.unwrap(), https_applied)
+        };
+
+        // 1. Unchanged config keeps a fallen-back bound HTTPS port (55000) and HTTP port (41001).
+        let (http, https, applied) = resolve_with(
+            "server:\n  listeningMode: local\n  httpsPort: 10443\n",
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 9899, bound: 41001 }),
+                https: Some(PortCarryover { requested: 10443, bound: 55000 }),
+            },
+        );
+        assert!(applied);
+        assert_eq!((http.port, http.fallback), (41001, true));
+        assert_eq!((https.bind.ip, https.bind.port, https.bind.fallback), (IpAddr::from([127, 0, 0, 1]), 55000, true));
+
+        // 2. Changing server.httpsPort from a fixed configured port (10443 -> 10444) and
+        //    switching listeningMode (local -> all) applies both new settings.
+        let (http, https, applied) = resolve_with(
+            "server:\n  listeningMode: all\n  httpsPort: 10444\n",
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 9899, bound: 9899 }),
+                https: Some(PortCarryover { requested: 10443, bound: 10443 }),
+            },
+        );
+        assert!(!applied);
+        assert_eq!((http.port, http.fallback), (9899, true));
+        assert_eq!((https.bind.ip, https.bind.port, https.bind.fallback), (IpAddr::from([0, 0, 0, 0]), 10444, true));
+
+        // 3. Changing server.httpsPort from a fallen-back port (10443 -> 55000) back to default
+        //    (omitted => 9898) uses the default 9898 instead of staying on 55000.
+        let (_, https, applied) = resolve_with(
+            "server:\n  listeningMode: local\n",
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 9899, bound: 9899 }),
+                https: Some(PortCarryover { requested: 10443, bound: 55000 }),
+            },
+        );
+        assert!(!applied);
+        assert_eq!((https.bind.ip, https.bind.port, https.bind.fallback), (IpAddr::from([127, 0, 0, 1]), 9898, true));
+
+        // 4. Changing server.httpsPort to the port HTTP previously bound (41001) yields HTTP so
+        //    the remembered HTTP port does not shadow the newly chosen HTTPS port (both local and all).
+        for mode in ["local", "all"] {
+            let (http, https, applied) = resolve_with(
+                &format!("server:\n  listeningMode: {mode}\n  httpsPort: 41001\n"),
+                RememberedPorts {
+                    http: Some(PortCarryover { requested: 9899, bound: 41001 }),
+                    https: Some(PortCarryover { requested: 10443, bound: 10443 }),
+                },
+            );
+            assert!(!applied);
+            assert_eq!(https.bind.port, 41001);
+            assert_eq!(http.port, 0, "HTTP must yield when HTTPS adopts its remembered port ({mode})");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -480,7 +585,11 @@ mod tests {
         let busy_port = occupied.local_addr().unwrap().port();
         let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 0, fallback: false };
         let mut https = None;
-        apply_remembered_ports(&mut http, &mut https, RememberedPorts { http: Some(busy_port), https: None });
+        apply_remembered_ports(
+            &mut http,
+            &mut https,
+            RememberedPorts { http: Some(PortCarryover { requested: 0, bound: busy_port }), https: None },
+        );
         assert_eq!((http.port, http.fallback), (busy_port, true));
 
         let fallback_listener = http.listen().await.unwrap();
@@ -512,15 +621,21 @@ mod tests {
             cwd: Some(cwd.clone()),
             env: vec![
                 (OsString::from("CUSTOM_UNICODE"), OsString::from("val café 日本語")),
-                (OsString::from("cnrs_relaunch_http_port"), OsString::from("1111")),
-                (OsString::from("CNRS_RELAUNCH_HTTPS_PORT"), OsString::from("2222")),
+                (OsString::from("cnrs_relaunch_http_port"), OsString::from("0:1111")),
+                (OsString::from("CNRS_RELAUNCH_HTTPS_PORT"), OsString::from("9898:2222")),
                 (OsString::from("CNRS_RELAUNCH_WAIT_PID"), OsString::from("99:88")),
             ],
         };
 
-        let cmd =
-            build_relaunch_command(&snapshot, BoundPorts { http: 51234, https: Some(51235) }, Some("4242:987654321"))
-                .unwrap();
+        let cmd = build_relaunch_command(
+            &snapshot,
+            BoundPorts {
+                http: PortCarryover { requested: 0, bound: 51234 },
+                https: Some(PortCarryover { requested: 10443, bound: 51235 }),
+            },
+            Some("4242:987654321"),
+        )
+        .unwrap();
 
         assert_eq!(cmd.get_program(), exe.as_os_str());
         assert_eq!(cmd.get_current_dir(), Some(cwd.as_path()));
@@ -537,17 +652,28 @@ mod tests {
         let envs: Vec<(OsString, Option<OsString>)> =
             cmd.get_envs().map(|(k, v)| (k.to_os_string(), v.map(OsStr::to_os_string))).collect();
         assert!(envs.contains(&(OsString::from("CUSTOM_UNICODE"), Some(OsString::from("val café 日本語")))));
-        assert!(envs.contains(&(OsString::from(RELAUNCH_HTTP_PORT_ENV), Some(OsString::from("51234")))));
-        assert!(envs.contains(&(OsString::from(RELAUNCH_HTTPS_PORT_ENV), Some(OsString::from("51235")))));
+        assert!(envs.contains(&(OsString::from(RELAUNCH_HTTP_PORT_ENV), Some(OsString::from("0:51234")))));
+        assert!(envs.contains(&(OsString::from(RELAUNCH_HTTPS_PORT_ENV), Some(OsString::from("10443:51235")))));
         assert!(envs.contains(&(OsString::from(RELAUNCH_WAIT_PID_ENV), Some(OsString::from("4242:987654321")))));
         assert!(!envs.iter().any(|(k, v)| {
             k.to_str().is_some_and(|s| s.eq_ignore_ascii_case(RELAUNCH_HTTP_PORT_ENV))
-                && v.as_deref() == Some(OsStr::new("1111"))
+                && v.as_deref() == Some(OsStr::new("0:1111"))
         }));
     }
 
     #[test]
-    fn parse_wait_token_validates_pid_and_creation_time() {
+    fn parse_port_carryover_and_wait_token_validate_inputs() {
+        assert_eq!(
+            parse_port_carryover(Some(OsStr::new("0:51234"))),
+            Some(PortCarryover { requested: 0, bound: 51234 })
+        );
+        assert_eq!(
+            parse_port_carryover(Some(OsStr::new("10443:55000"))),
+            Some(PortCarryover { requested: 10443, bound: 55000 })
+        );
+        assert_eq!(parse_port_carryover(Some(OsStr::new("10443:0"))), None);
+        assert_eq!(parse_port_carryover(Some(OsStr::new("51234"))), None);
+        assert_eq!(parse_port_carryover(None), None);
         assert_eq!(parse_wait_token(Some(OsStr::new("1234:9876543210"))), Some((1234, 9876543210)));
         assert_eq!(parse_wait_token(Some(OsStr::new("0:9876543210"))), None);
         assert_eq!(parse_wait_token(Some(OsStr::new("1234:0"))), None);

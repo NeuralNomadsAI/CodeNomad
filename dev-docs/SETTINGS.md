@@ -542,9 +542,10 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    [exits with code 75](../packages/server-rs/src/main.rs) for its supervisor.
    A desktop daemon (`--desktop-daemon`) or a server running from the desktop
    app's folder [relaunches itself](../packages/server-rs/src/host/relaunch.rs)
-   preserving its bound HTTP and HTTPS ports (in-place `exec` on Unix using the
-   startup executable path; detached no-window spawn on Windows with a
-   PID-reuse-safe predecessor wait). Servers with `CODENOMAD_NATIVE_PARENT=1`
+   preserving its bound HTTP and HTTPS ports whenever the requested port is
+   unchanged in configuration (in-place `exec` on Unix using the startup
+   executable path; detached no-window spawn on Windows with a PID-reuse-safe
+   predecessor wait). Servers with `CODENOMAD_NATIVE_PARENT=1`
    do not advertise `server-restart`. Info waits three seconds after
    acknowledgement before requesting fresh metadata. Check the returned server
    version to confirm the upgrade, especially if the original response was lost.

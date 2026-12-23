@@ -204,13 +204,17 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     };
     let settings =
         host::listen_config::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
+    let requested_http = launch.http.port;
+    let requested_https = launch.https.as_ref().map(|tls| tls.bind.port);
     let remembered_https =
         host::relaunch::apply_remembered_ports(&mut launch.http, &mut launch.https, host::relaunch::remembered_ports());
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
-    // Reserve fixed or remembered HTTPS ports before an ephemeral bind (including fallback from a busy default).
-    let https_first =
-        launch.https.as_ref().is_some_and(|tls| tls.bind.port != 0 && (!tls.bind.fallback || remembered_https));
+    // Reserve fixed, remembered, or yielded-against HTTPS ports before an ephemeral bind.
+    let https_first = launch
+        .https
+        .as_ref()
+        .is_some_and(|tls| tls.bind.port != 0 && (!tls.bind.fallback || remembered_https || launch.http.port == 0));
     let http = if https_first { None } else { Some(launch.http.listen().await?) };
     let tls = match launch.https {
         Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
@@ -511,12 +515,13 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
         if !missions_engine_ok {
             return Err("Missions engine did not stop cleanly".into());
         }
-        return Ok(RunOutcome {
-            complete: true,
-            restart: false,
-            ports: host::relaunch::BoundPorts { http: port, https: https_port },
-            restart_mode: None,
-        });
+        let ports = host::relaunch::BoundPorts {
+            http: host::relaunch::PortCarryover { requested: requested_http, bound: port },
+            https: requested_https
+                .zip(https_port)
+                .map(|(requested, bound)| host::relaunch::PortCarryover { requested, bound }),
+        };
+        return Ok(RunOutcome { complete: true, restart: false, ports, restart_mode: None });
     }
     Ok(RunOutcome {
         complete: served.is_ok()
@@ -530,7 +535,12 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             && slack_ok
             && missions_engine_ok,
         restart: intent.restart_requested(),
-        ports: host::relaunch::BoundPorts { http: port, https: https_port },
+        ports: host::relaunch::BoundPorts {
+            http: host::relaunch::PortCarryover { requested: requested_http, bound: port },
+            https: requested_https
+                .zip(https_port)
+                .map(|(requested, bound)| host::relaunch::PortCarryover { requested, bound }),
+        },
         restart_mode: host::relaunch::restart_mode().ok(),
     })
 }

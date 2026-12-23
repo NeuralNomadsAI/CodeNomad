@@ -75,7 +75,8 @@ when it starts. Reopening a window does not apply a change to them; restarting
 the server or quitting completely and reopening does. A desktop server
 restarting through `POST /api/server/restart` relaunches itself after releasing
 its listeners, lock, `runtime.json` and plugin leases, carrying over its bound
-HTTP and HTTPS ports (`packages/server-rs/src/host/relaunch.rs`). While
+HTTP and HTTPS ports whenever the requested port is unchanged
+(`packages/server-rs/src/host/relaunch.rs`). While
 `ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live
