@@ -110,7 +110,7 @@ El recuento de no leídos de la campana/historial, que solo cuenta las notificac
 
 Si el sistema admite acciones de notificación, al hacer clic en una notificación se muestra la conversación si sigue abierta. Que la ventana pase al primer plano depende del entorno de escritorio.
 
-En un navegador HTTPS compatible o una aplicación web instalada (en iOS, añada primero CodeNomad a la pantalla de inicio), **Notificaciones push** permite activar alertas Web Push en segundo plano para **Mensajes directos**, **Se requiere respuesta** y **Sesión completada**. Las alertas push muestran etiquetas genéricas sin texto del mensaje ni identificadores de sesión; al abrir una se resuelve el hilo de destino tras autenticarse, y desvincular o revocar el dispositivo cancela la suscripción automáticamente.
+En un navegador HTTPS compatible o una aplicación web instalada (en iOS, añada primero CodeNomad a la pantalla de inicio), **Notificaciones push** permite activar alertas Web Push en segundo plano para **Mensajes directos**, **Se requiere respuesta** y **Sesión completada**. Las alertas push muestran etiquetas genéricas sin texto del mensaje ni identificadores de sesión; al abrir una, tras autenticarse, se muestra el hilo de mensajes directos o la conversación correspondiente, y desvincular o revocar el dispositivo cancela la suscripción automáticamente.
 
 ## Opciones avanzadas {#advanced}
 

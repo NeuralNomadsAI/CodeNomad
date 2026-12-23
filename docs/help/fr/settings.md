@@ -110,7 +110,7 @@ Le nombre de non-lus de la cloche/de l’historique, qui ne compte que les notif
 
 Si le système prend en charge les actions de notification, un clic affiche la conversation si elle est toujours ouverte. Le passage de la fenêtre au premier plan dépend de l’environnement de bureau.
 
-Dans un navigateur HTTPS compatible ou une application web installée (ajoutez d’abord CodeNomad à l’écran d’accueil sur iOS), **Notifications push** permet d’activer les alertes Web Push en arrière-plan pour **Messages Fil direct**, **Réponse attendue** et **Session terminée**. Les alertes push affichent des libellés génériques sans texte de message ni identifiant de session ; leur ouverture résout le fil cible après authentification, et la révocation ou la déconnexion de l’appareil le désabonne automatiquement.
+Dans un navigateur HTTPS compatible ou une application web installée (ajoutez d’abord CodeNomad à l’écran d’accueil sur iOS), **Notifications push** permet d’activer les alertes Web Push en arrière-plan pour **Messages Fil direct**, **Réponse attendue** et **Session terminée**. Les alertes push affichent des libellés génériques sans texte de message ni identifiant de session ; leur ouverture affiche, après authentification, le fil Direct ou la conversation concernée, et la révocation ou la déconnexion de l’appareil le désabonne automatiquement.
 
 ## Options avancées {#advanced}
 

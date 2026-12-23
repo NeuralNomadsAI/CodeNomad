@@ -110,7 +110,7 @@ The bell/history unread count, which only counts notifications routed to History
 
 If your system supports notification actions, clicking a notification opens the conversation if it’s still open. Whether the window comes to the front depends on your desktop environment.
 
-In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; opening one resolves the target thread after authentication, and unpairing or revoking the device unsubscribes it automatically.
+In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; after authentication, opening one shows the Direct thread or the conversation it is about, and unpairing or revoking the device unsubscribes it automatically.
 
 ## Advanced options {#advanced}
 

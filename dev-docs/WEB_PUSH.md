@@ -7,7 +7,22 @@ CodeNomad delivers minimal, principal-bound Web Push alerts directly from `packa
 - VAPID keys, active subscriptions (max 64), and short-lived route tokens (max 512, 24 h TTL) persist atomically under `<data>/web-push.json` with owner-only permissions (`fs_util::private_io`, 256 KiB ceiling).
 - Paired browser/PWA clients bind subscriptions to `(deviceId, origin)` verified by the remote HTTPS/tunnel gate; authenticated local callers require a secure origin (`https://` or `http://localhost` / `http://127.0.0.1`) and are refused when authentication is disabled (`auth.skip`). Paired server devices and `x-codenomad-server-request` calls are refused (`404`).
 - Revoking, logging out (`auth/mod.rs`), or evicting a paired device (`auth/devices/{routes,storage,invitations}.rs`) immediately removes its subscriptions and route tokens (`app.push.revoke_device`), and concurrent subscription writes or route resolutions are fenced against `logout_epoch`. Toggling Remote Previews policy preserves Web Push subscriptions. Rotating the local server password via `POST /api/auth/password` clears local-origin subscriptions (`app.push.revoke_local`).
-- Push payloads carry only `{ v: 1, kind, tag, routeToken, ts }`. Message text, command output, failure details, thread IDs, and session IDs never leave the server in push relays; the authenticated client resolves `routeToken` via `GET /api/push/routes/{token}` (strictly scoped to its owning principal) and reads the thread over `/api/direct/*`.
+- Push payloads carry only `{ v: 1, kind, tag, routeToken, ts }`. Message text, command output, failure details, thread IDs, and session IDs never leave the server in push relays; the authenticated client resolves `routeToken` via `GET /api/push/routes/{token}` (strictly scoped to its owning principal) into a Direct thread or a conversation.
+
+## Needs input and Session done
+
+[`push/attention.rs`](../packages/server-rs/src/push/attention.rs) sends both from the server's OpenCode events, with or without an open window or project, once the server is connected to OpenCode: the desktop's server connects at startup, a standalone server once a project has been opened.
+
+| Alert | Sent | Silent |
+| --- | --- | --- |
+| Needs input | OpenCode still lists a `permission.asked` request 3 s later. A subagent's request names the conversation that started it. | The request was answered, refused or withdrawn, including by an automatic permission mode. |
+| Session done | 3 s after `session.execution.succeeded`, `failed` or `interrupted` for `inactivity`, OpenCode reports the conversation idle (the desktop notification rule). | Subagents, other interruptions, and turns followed by another one (queued message, continuation, retry, compaction). |
+
+Mission schedule carriers ring neither. A question rings as its [Direct card](DIRECT_CHANNEL.md).
+
+Only live events ring: a request already waiting when the server starts or reconnects stays in the dock, so it never rings twice, and a reconnection drops the alerts still in their 3 s. An alert replaces the earlier one of the same conversation and kind. Each phone follows its own preferences, whatever any screen shows.
+
+The route names the conversation and the folder of the open project that owns it. The app selects that folder's tab, opening the folder when no tab has it, then the conversation ([`push_conversation.rs`](../packages/rune-app/src/shell/direct/push_conversation.rs)); any other navigation drops the jump, and a refused step (tab limit, failed opening) shows Notification History instead. While the app is still connecting or restoring, the jump waits up to 30 s after the tap, then is forgotten.
 
 ## Reading a Direct thread while an alert is queued
 
@@ -72,9 +87,10 @@ and in-flight routes.
 
 In the [navigation fixture](../packages/rune-app/src/shell/direct/push_tests.rs),
 `dth_uncached` starts both inbox and detail reads in the same poll.
-For a `SessionDone` alert without a thread ID,
+For an alert without a thread ID,
 [`open_from_push`](../packages/rune-app/src/shell/direct.rs) closes Direct
-and opens Notification History. In both cases the request to close Settings
+and goes to the conversation, or opens Notification History when the route
+names none. In both cases the request to close Settings
 passes through the [draft and save checks](../packages/rune-app/src/settings/web/close.rs).
 If a previous thread is still loading, follow
 [the change of thread](DIRECT_CHANNEL.md#switching-threads-during-a-read).
