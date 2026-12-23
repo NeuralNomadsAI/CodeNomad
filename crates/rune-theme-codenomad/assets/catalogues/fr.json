@@ -3275,7 +3275,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "Remplacement facultatif des points d'accès vocaux compatibles OpenAI.",
   "settings.speech.baseUrl.title": "URL de base",
-  "settings.speech.compatibility.browserStreamingUnavailable": "Ce navigateur ne peut pas lire ce format en flux continu. Choisissez Mis en mémoire tampon ou un autre format.",
   "settings.speech.compatibility.streamingUnavailable": "Le flux continu est indisponible pour ce fournisseur. Choisissez Mis en mémoire tampon.",
   "settings.speech.device.activate": "Activer Hex",
   "settings.speech.device.api": "Fournisseur API",

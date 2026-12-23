@@ -3275,7 +3275,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "עקיפה אופציונלית עבור נקודות קצה קוליות התואמות ל-OpenAI.",
   "settings.speech.baseUrl.title": "כתובת בסיס",
-  "settings.speech.compatibility.browserStreamingUnavailable": "דפדפן זה אינו יכול להזרים פורמט זה. בחר באפר מלא או פורמט אחר.",
   "settings.speech.compatibility.streamingUnavailable": "סטרימינג אינו זמין לספק זה. בחר באפר מלא.",
   "settings.speech.device.activate": "הפעלת Hex",
   "settings.speech.device.api": "ספק API",

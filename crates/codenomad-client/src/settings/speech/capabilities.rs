@@ -11,7 +11,6 @@ use std::collections::HashMap;
 pub enum SpeechPlaybackSupport {
     Available,
     ProviderStreamingUnavailable,
-    BrowserStreamingUnavailable,
     UnsupportedFormat,
 }
 
@@ -43,8 +42,6 @@ pub fn speech_playback_support(
                         .any(|f| f.eq_ignore_ascii_case(format_code)))
             {
                 SpeechPlaybackSupport::ProviderStreamingUnavailable
-            } else if format == SpeechTtsFormat::Wav {
-                SpeechPlaybackSupport::BrowserStreamingUnavailable
             } else {
                 SpeechPlaybackSupport::Available
             }

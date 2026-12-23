@@ -3273,7 +3273,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "Optional override for OpenAI-compatible speech endpoints.",
   "settings.speech.baseUrl.title": "Base URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "This browser cannot stream this format. Choose Buffered or another format.",
   "settings.speech.compatibility.streamingUnavailable": "Streaming is unavailable for this provider. Choose Buffered.",
   "settings.speech.device.activate": "Activate Hex",
   "settings.speech.device.api": "API provider",

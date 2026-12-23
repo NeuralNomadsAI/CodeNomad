@@ -3273,7 +3273,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "OpenAI-संगत वाचन एन्डपोइन्टहरूको लागि वैकल्पिक ओभरराइड।",
   "settings.speech.baseUrl.title": "आधार URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "यस ब्राउजरले यो ढाँचा स्ट्रिम गर्न सक्दैन। बफर्ड वा अर्को ढाँचा रोज्नुहोस्।",
   "settings.speech.compatibility.streamingUnavailable": "यस प्रदायकका लागि स्ट्रिमिङ उपलब्ध छैन। बफर्ड रोज्नुहोस्।",
   "settings.speech.device.activate": "Hex सक्रिय गर्नुहोस्",
   "settings.speech.device.api": "API प्रदायक",

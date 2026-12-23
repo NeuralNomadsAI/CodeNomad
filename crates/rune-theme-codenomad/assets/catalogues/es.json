@@ -3275,7 +3275,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "Anulación opcional para endpoints de voz compatibles con OpenAI.",
   "settings.speech.baseUrl.title": "URL base",
-  "settings.speech.compatibility.browserStreamingUnavailable": "Este navegador no puede reproducir este formato por streaming. Elige Con búfer u otro formato.",
   "settings.speech.compatibility.streamingUnavailable": "Streaming no está disponible para este proveedor. Elige Con búfer.",
   "settings.speech.device.activate": "Activar Hex",
   "settings.speech.device.api": "Proveedor de API",

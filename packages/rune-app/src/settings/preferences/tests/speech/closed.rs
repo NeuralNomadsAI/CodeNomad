@@ -41,7 +41,8 @@ fn audit_prefs_voice_playback_observes_server_changes_with_settings_closed() {
         let (_, root) = refresh_closed_playback(
             json!({"playbackMode":"streaming","ttsFormat":"wav"}),
             json!({"available":true,"configured":true,"supportsTts":true,
-                   "supportsStreamingTts":true,"ttsFormats":["mp3","wav"]}),
+                   "supportsStreamingTts":true,"streamingTtsFormats":["mp3"],
+                   "ttsFormats":["mp3","wav"]}),
             json!({"playbackMode":"buffered","ttsFormat":"wav"}),
         )
         .await;

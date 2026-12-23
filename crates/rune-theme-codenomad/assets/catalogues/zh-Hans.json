@@ -3271,7 +3271,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "可选，用于覆盖 OpenAI 兼容语音端点的基础地址。",
   "settings.speech.baseUrl.title": "基础 URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "此浏览器无法流式播放此格式。请选择缓冲后播放或其他格式。",
   "settings.speech.compatibility.streamingUnavailable": "此提供商无法使用流式播放。请选择缓冲后播放。",
   "settings.speech.device.activate": "启用 Hex",
   "settings.speech.device.api": "API 提供商",
