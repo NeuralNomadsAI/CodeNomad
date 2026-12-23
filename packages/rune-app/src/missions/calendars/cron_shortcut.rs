@@ -240,8 +240,10 @@ pub(crate) fn parse_date(raw: &str) -> Option<String> {
 
 /// Today's UTC date as YYYY-MM-DD, the default of a new one-time launch.
 pub(crate) fn today_utc() -> String {
-    let days = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    // The standard clock panics in the browser.
+    use codenomad_client::runtime::{SystemTime, UNIX_EPOCH};
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 86_400) as i64;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;

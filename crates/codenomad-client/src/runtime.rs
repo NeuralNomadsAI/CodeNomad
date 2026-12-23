@@ -1,6 +1,6 @@
 //! Executor and monotonic timer adapters; shared client tasks always yield.
 use std::{future::Future, time::Duration};
-pub use web_time::Instant;
+pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn(task: impl Future<Output = ()> + Send + 'static) {
