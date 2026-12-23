@@ -143,6 +143,7 @@ impl Info {
             self.flight = None;
             self.failed = value.is_none();
             if let Some(value) = value {
+                self.server_admin.server_answered();
                 self.feed_unconfirmed = !has_reported_feed(&value)
                     && (value.get("updateFeed").is_some()
                         || self.feed_unconfirmed

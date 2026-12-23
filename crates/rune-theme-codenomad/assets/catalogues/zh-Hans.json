@@ -2968,6 +2968,8 @@
   "settings.info.server.restart": "重启服务器",
   "settings.info.server.restarting": "正在重启服务器…",
   "settings.info.server.root": "工作区根目录",
+  "settings.info.server.stop": "停止服务器",
+  "settings.info.server.stop.confirm": "要停止服务器吗？所有设备都将断开连接，直到在服务器所在的电脑上重新启动 CodeNomad。",
   "settings.info.server.update": "更新服务器",
   "settings.info.server.updateUnavailable": "服务器自动更新不可用",
   "settings.info.support.open": "赞助或贡献",

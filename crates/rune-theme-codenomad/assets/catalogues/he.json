@@ -2968,6 +2968,8 @@
   "settings.info.server.restart": "הפעל שרת מחדש",
   "settings.info.server.restarting": "מפעיל את השרת מחדש…",
   "settings.info.server.root": "שורש סביבת העבודה",
+  "settings.info.server.stop": "עצור שרת",
+  "settings.info.server.stop.confirm": "לעצור את השרת? כל המכשירים ינותקו עד ש-CodeNomad יופעל שוב במחשב של השרת.",
   "settings.info.server.update": "עדכן שרת",
   "settings.info.server.updateUnavailable": "עדכון עצמי של השרת אינו זמין",
   "settings.info.support.open": "מתן חסות או השתתפות",

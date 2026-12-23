@@ -1,5 +1,5 @@
-//! Client API for standalone server self-update (`GET/POST /api/server/update`) and restart
-//! (`POST /api/server/restart`).
+//! Client API for standalone server self-update (`GET/POST /api/server/update`), restart
+//! (`POST /api/server/restart`) and stop (`POST /api/host/shutdown`).
 use crate::backend::{Backend, read_json_limited};
 use serde::Deserialize;
 #[cfg(not(target_arch = "wasm32"))]
@@ -116,9 +116,16 @@ pub async fn apply_update(backend: &Backend) -> Result<UpdateApply> {
 }
 
 pub async fn restart(backend: &Backend) -> Result<()> {
-    let request = backend
-        .client
-        .post(format!("{}api/server/restart", backend.base));
+    post(backend, "api/server/restart").await
+}
+
+/// The server replies before it stops.
+pub async fn shutdown(backend: &Backend) -> Result<()> {
+    post(backend, "api/host/shutdown").await
+}
+
+async fn post(backend: &Backend, path: &str) -> Result<()> {
+    let request = backend.client.post(format!("{}{path}", backend.base));
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(15));
     let response = request.send().await.map_err(|_| Error::Transport)?;

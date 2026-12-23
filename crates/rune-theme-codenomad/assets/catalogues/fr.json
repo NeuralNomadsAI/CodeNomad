@@ -2968,6 +2968,8 @@
   "settings.info.server.restart": "Redémarrer le serveur",
   "settings.info.server.restarting": "Redémarrage du serveur…",
   "settings.info.server.root": "Racine de l'espace de travail",
+  "settings.info.server.stop": "Arrêter le serveur",
+  "settings.info.server.stop.confirm": "Arrêter le serveur ? Tous les appareils seront déconnectés jusqu’à ce que CodeNomad soit relancé sur l’ordinateur du serveur.",
   "settings.info.server.update": "Mettre à jour le serveur",
   "settings.info.server.updateUnavailable": "Mise à jour automatique du serveur indisponible",
   "settings.info.support.open": "Parrainer ou contribuer",

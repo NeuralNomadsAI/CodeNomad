@@ -2968,6 +2968,8 @@
   "settings.info.server.restart": "Sunucuyu yeniden başlat",
   "settings.info.server.restarting": "Sunucu yeniden başlatılıyor…",
   "settings.info.server.root": "Workspace kökü",
+  "settings.info.server.stop": "Sunucuyu durdur",
+  "settings.info.server.stop.confirm": "Sunucu durdurulsun mu? CodeNomad sunucunun bilgisayarında yeniden başlatılana kadar tüm cihazların bağlantısı kesilir.",
   "settings.info.server.update": "Sunucuyu güncelle",
   "settings.info.server.updateUnavailable": "Sunucu otomatik güncellemesi kullanılamıyor",
   "settings.info.support.open": "Sponsor olun veya katkıda bulunun",

@@ -2968,6 +2968,8 @@
   "settings.info.server.restart": "Reiniciar servidor",
   "settings.info.server.restarting": "Reiniciando servidor…",
   "settings.info.server.root": "Raíz del workspace",
+  "settings.info.server.stop": "Detener servidor",
+  "settings.info.server.stop.confirm": "¿Detener el servidor? Todos los dispositivos se desconectarán hasta que se vuelva a iniciar CodeNomad en el equipo del servidor.",
   "settings.info.server.update": "Actualizar servidor",
   "settings.info.server.updateUnavailable": "Actualización automática del servidor no disponible",
   "settings.info.support.open": "Patrocinar o contribuir",

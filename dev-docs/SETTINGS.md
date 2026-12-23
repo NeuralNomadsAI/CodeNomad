@@ -515,6 +515,8 @@ discards the offer and requests new metadata and a new check. See also
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
 use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
 reports `serverSelfUpdate.supported` and `server-restart` separately.
+`server-shutdown` announces `POST /api/host/shutdown` to every signed-in client;
+Info shows **Stop server** only when the selected server reports it.
 In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), a
 paired server can check for updates while a paired browser gets a 404.
 
