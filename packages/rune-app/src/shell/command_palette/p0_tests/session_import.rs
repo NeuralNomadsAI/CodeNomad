@@ -99,6 +99,9 @@ fn open_keeps_the_dialog_while_another_load_runs() {
         id: "ses-2".into(),
         title: "Imported earlier".into(),
     });
+    // As in a connected app, preferences are read: otherwise a load blanks the window.
+    crate::settings::fixture_config(&mut s, "http://127.0.0.1:9/", json!({}));
+    crate::settings::fixture_state(&mut s, json!({}));
     let (wake, woken) = wake_channel();
     s.wake = wake;
     let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(false, 1.0));
@@ -127,6 +130,7 @@ fn open_keeps_the_dialog_while_another_load_runs() {
     rt.state.screen.launcher_mut().unwrap().pending = true;
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(is_open(&rt.state));
+    assert!(rt.find("session-import-confirm").is_some());
 
     rt.state.screen.launcher_mut().unwrap().pending = false;
     send_key(&mut rt, Key::Enter, Mods::default());
