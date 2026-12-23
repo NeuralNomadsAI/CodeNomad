@@ -105,7 +105,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    // Cancel active recording if composer becomes locked, shell mode activates, or session scope changes.
+    // Cancel active recording if the composer becomes locked, covered or hidden, shell mode
+    // activates, a voice call starts, or the session scope changes.
     // Keep in-flight transcription alive within the same session scope so the completed transcript
     // can be retained in the recovery buffer instead of silently lost.
     let draft_epoch = s.composer.sync_draft_epoch(&s.draft);
@@ -119,8 +120,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.composer.voice.recovered = None;
         changed = true;
     }
-    let composer_blocked =
-        s.screen.is_launcher() || s.composer.shell_mode || s.composer_editing_locked();
+    let covered =
+        cfg!(any(target_arch = "wasm32", mobile)) && crate::settings::is_preferences_open(s);
+    let composer_blocked = s.screen.is_launcher()
+        || s.composer.shell_mode
+        || s.composer_editing_locked()
+        || s.on_voice_call()
+        || covered;
     if composer_blocked && s.composer.voice.is_recording() {
         changed |= s.composer.voice.cancel_dictation();
     }
@@ -151,15 +157,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(text) => {
                 s.composer.voice.set_error(None);
                 let trimmed = text.trim();
-                if !trimmed.is_empty()
-                    && (!pending.draft_snapshot.matches(s, draft_epoch)
-                        || !try_insert_transcript(s, trimmed, tx))
-                {
-                    s.composer.voice.recovered = Some(RecoveredTranscript {
-                        occurrence: Rc::new(()),
-                        scope: pending.scope,
-                        text: trimmed.to_owned(),
-                    });
+                if !trimmed.is_empty() {
+                    if !pending.draft_snapshot.matches(s, draft_epoch)
+                        || !try_insert_transcript(s, trimmed, tx)
+                    {
+                        s.composer.voice.recovered = Some(RecoveredTranscript {
+                            occurrence: Rc::new(()),
+                            scope: pending.scope,
+                            text: trimmed.to_owned(),
+                        });
+                    } else if let Some(alternate) = pending.send {
+                        crate::composer::send(s, tx, alternate);
+                    }
                 }
             }
             Err(err_key) => {

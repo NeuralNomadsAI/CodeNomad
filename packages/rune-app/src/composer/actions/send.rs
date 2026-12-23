@@ -131,7 +131,7 @@ pub(in crate::composer) fn refuse_send_if_transport_failed(s: &mut State) {
 }
 
 pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
-    if can_send(s) {
+    if can_send(s) || crate::composer::speech::awaits_words(s) {
         send(s, tx, false);
     } else {
         refuse_send_if_transport_failed(s);
@@ -270,6 +270,9 @@ pub(crate) fn send_voice_prompt(
 }
 
 pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
+    if crate::composer::speech::send_after_words(s, alternate) {
+        return;
+    }
     s.composer.agent_picker = None;
     s.composer.thinking_picker = None;
     s.composer.model_picker_active = None;

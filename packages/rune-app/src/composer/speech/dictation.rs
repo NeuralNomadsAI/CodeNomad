@@ -5,14 +5,13 @@ use codenomad_client::{
     speech::{SpeechApiError, TranscribeAudioRequest, transcribe_audio},
 };
 use rune::Tx;
-use rune_theme_codenomad::composer as theme_composer;
 
 use super::{
-    DictationState, Mode, PendingTranscription, VoiceHold,
+    DictationState, Mode, PendingTranscription,
     availability::system_engine,
     guard::{DictationScope, DraftSnapshot},
     partial::Partial,
-    unavailable_reason, voice_typing,
+    unavailable_reason,
 };
 use crate::{
     State,
@@ -29,6 +28,7 @@ fn begin_transcription(
     draft_snapshot: DraftSnapshot,
     audio: RecordedAudio,
     use_hex: bool,
+    send: Option<bool>,
 ) {
     let backend = s.composer.picker.backend().cloned();
     if use_hex && !audio.canonical_wav {
@@ -51,6 +51,7 @@ fn begin_transcription(
         draft_snapshot,
         cancel,
         replies,
+        send,
     });
     let wake = s.wake.clone();
 
@@ -108,6 +109,7 @@ fn answer_transcription(
     scope: DictationScope,
     draft_snapshot: DraftSnapshot,
     text: String,
+    send: Option<bool>,
 ) {
     let (cancel, _) = bounded(1);
     let (done, replies) = bounded(1);
@@ -118,11 +120,12 @@ fn answer_transcription(
         draft_snapshot,
         cancel,
         replies,
+        send,
     });
     (s.wake)();
 }
 
-fn start_recording(s: &mut State) -> bool {
+pub(super) fn start_recording(s: &mut State) -> bool {
     if s.composer.voice.is_recording()
         || s.composer.voice.is_transcribing()
         || unavailable_reason(s).is_some()
@@ -167,7 +170,7 @@ fn start_recording(s: &mut State) -> bool {
         Ok(handle) => {
             let scope = DictationScope::capture(s);
             let draft_snapshot = DraftSnapshot::capture(s);
-            // Only Hex previews its own audio: the API receives nothing before the release.
+            // Only Hex previews its own audio: the API receives nothing before the stop.
             s.composer.voice.partial = if use_hex {
                 Partial::local(tail, s.wake.clone())
             } else {
@@ -181,6 +184,7 @@ fn start_recording(s: &mut State) -> bool {
                 finishing: false,
                 use_hex,
                 handle,
+                send: None,
             };
             true
         }
@@ -255,13 +259,16 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
             scope,
             draft_snapshot,
             use_hex,
+            send,
             ..
         } = std::mem::take(&mut s.composer.voice.dictation)
     {
         s.composer.voice.hold = None;
         s.composer.voice.partial.stop_local();
         match result {
-            Ok(audio) => begin_transcription(s, occurrence, scope, draft_snapshot, audio, use_hex),
+            Ok(audio) => {
+                begin_transcription(s, occurrence, scope, draft_snapshot, audio, use_hex, send)
+            }
             Err(CaptureError::PermissionDenied) => {
                 s.composer
                     .voice
@@ -280,17 +287,18 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
             occurrence,
             scope,
             draft_snapshot,
+            send,
             ..
         } = std::mem::take(&mut s.composer.voice.dictation)
     {
         s.composer.voice.hold = None;
-        answer_transcription(s, occurrence, scope, draft_snapshot, text);
+        answer_transcription(s, occurrence, scope, draft_snapshot, text, send);
         changed = true;
     }
     changed
 }
 
-fn finish_recording(s: &mut State) {
+pub(super) fn finish_recording(s: &mut State) {
     let current_scope = DictationScope::capture(s);
     drain_capture_events(s, &current_scope);
     let cancel_before_start = match &mut s.composer.voice.dictation {
@@ -311,104 +319,6 @@ fn finish_recording(s: &mut State) {
     };
     if cancel_before_start {
         s.composer.voice.cancel_dictation();
-    }
-}
-
-pub(super) fn handle_hold(
-    s: &mut State,
-    event: theme_composer::VoiceHoldEvent,
-    bound: &std::cell::RefCell<Option<Rc<()>>>,
-    recording_button: bool,
-) -> bool {
-    if !recording_button && !s.composer.voice.is_recording() {
-        let typing = system_engine(s) == Some(SystemDictation::VoiceTyping);
-        // The engine may change while the button is down: that press still ends here.
-        let pressed =
-            s.composer.voice.hold.is_some() && s.composer.voice.dictation_occurrence().is_none();
-        if typing || pressed {
-            let handled = voice_typing::handle_hold(s, event);
-            if !typing {
-                s.composer.voice.typing = None;
-            }
-            return handled;
-        }
-    }
-    let matches_bound = |s: &State| {
-        bound
-            .borrow()
-            .as_ref()
-            .is_some_and(|occ| s.composer.voice.is_dictation_occurrence(occ))
-    };
-    match event {
-        theme_composer::VoiceHoldEvent::PointerDown => {
-            if recording_button || s.composer.voice.hold.is_some() {
-                return false;
-            }
-            if start_recording(s) {
-                s.composer.voice.hold = Some(VoiceHold::Pointer);
-                *bound.borrow_mut() = s.composer.voice.dictation_occurrence();
-                return true;
-            }
-            false
-        }
-        theme_composer::VoiceHoldEvent::PointerUp { cancelled } => {
-            if !matches_bound(s) || s.composer.voice.hold != Some(VoiceHold::Pointer) {
-                return false;
-            }
-            *bound.borrow_mut() = None;
-            s.composer.voice.hold = None;
-            if !s.composer.voice.is_recording() {
-                return false;
-            }
-            if cancelled {
-                s.composer.voice.cancel_dictation();
-            } else {
-                finish_recording(s);
-            }
-            true
-        }
-        theme_composer::VoiceHoldEvent::KeyDown(key) => {
-            if recording_button || s.composer.voice.hold.is_some() {
-                return false;
-            }
-            if start_recording(s) {
-                s.composer.voice.hold = Some(VoiceHold::Key(key));
-                *bound.borrow_mut() = s.composer.voice.dictation_occurrence();
-                return true;
-            }
-            false
-        }
-        theme_composer::VoiceHoldEvent::KeyUp(key) => {
-            if !matches_bound(s) || s.composer.voice.hold != Some(VoiceHold::Key(key)) {
-                return false;
-            }
-            *bound.borrow_mut() = None;
-            s.composer.voice.hold = None;
-            if !s.composer.voice.is_recording() {
-                return false;
-            }
-            finish_recording(s);
-            true
-        }
-        theme_composer::VoiceHoldEvent::Blur => {
-            if matches_bound(s) && matches!(s.composer.voice.hold, Some(VoiceHold::Key(_))) {
-                *bound.borrow_mut() = None;
-                s.composer.voice.hold = None;
-                if s.composer.voice.is_recording() {
-                    s.composer.voice.cancel_dictation();
-                }
-                return true;
-            }
-            false
-        }
-        theme_composer::VoiceHoldEvent::Escape => {
-            if matches_bound(s) && s.composer.voice.is_recording() {
-                *bound.borrow_mut() = None;
-                s.composer.voice.cancel_dictation();
-                return true;
-            }
-            false
-        }
     }
 }
 

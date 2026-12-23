@@ -9,7 +9,7 @@
    - **Dosyalar**: boş olmayan aramalarda etkin projenin seçili **Çalışma alanı** checkout'undaki eşleşen yollar (listenin sonunda en fazla 100, **Dosyalar** paneli gizliyken veya etkin oturum yokken bile kullanılabilir, klasörler ve `.git` yolları hariçtir, oturum oluşturmadan **Çalışma alanı** okuyucusunda açılır).
 3. Bu kılavuzu harici bir tarayıcı bağlamında mevcut kullanıcı arayüzü dilinde açmak için **Yardımı aç** komutunu çalıştırın. Yerel **Yardım → CodeNomad Yardımı** aynı kılavuzu açar. **CodeNomad'i destekleyin** (yerel **Yardım → CodeNomad'i destekleyin**) aynı şekilde [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
-Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunabilir olması özelleştirilebilir kısayolu olduğu anlamına gelmez: kısayol yöneticisi her palet veya menü eylemini değil, tüm istemcilerde yapılandırılabilen 68 temel eylem ile 7 yerel masaüstü eylemini (klasör seçimi, proje klasörü, terminal ve düzenleyiciler), toplamda 75 eylemi kapsar. Bu katalog, **Kısayol yok** ile başlayan **Session'ı Sıkıştır**, **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**, **Son Mesajı Geri Al**, **Son Mesajı Yinele**, **Yardımı aç**, **CodeNomad'i destekleyin** ve **CodeNomad hakkında** gibi palet komutlarını içerir.
+Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunabilir olması özelleştirilebilir kısayolu olduğu anlamına gelmez: kısayol yöneticisi her palet veya menü eylemini değil, tüm istemcilerde yapılandırılabilen 69 temel eylem ile 7 yerel masaüstü eylemini (klasör seçimi, proje klasörü, terminal ve düzenleyiciler), toplamda 76 eylemi kapsar. Bu katalog, **Kısayol yok** ile başlayan **Session'ı Sıkıştır**, **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**, **Son Mesajı Geri Al**, **Son Mesajı Yinele**, **Yardımı aç**, **CodeNomad'i destekleyin** ve **CodeNomad hakkında** gibi palet komutlarını içerir.
 
 ## Kaydedin, devre dışı bırakın ve sıfırlayın {#customize}
 
@@ -43,6 +43,7 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | İsteme odaklan / İstemi temizle | `Mod+P` / `Mod+K` |
 | Model / temsilci seçiciyi aç | `Mod+Shift+M` / `Mod+Shift+A` |
 | Model çeşidini seçin | `Mod+Shift+T` |
+| Dikte et (başlatmak veya durdurmak için dokunun, konuşmak için basılı tutun) | `Mod+Shift+D` |
 | Engelleyen araçları arka plana al (ileti düzenleyicisi) | `Mod+B` |
 | İstemi gönder | `Enter` |
 | Alternatif takip davranışıyla gönder | `Alt+Enter` (Windows, Linux) veya `Mod+Shift+Enter` |

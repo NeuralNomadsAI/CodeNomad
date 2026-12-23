@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod gesture;
+
 fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
@@ -322,6 +324,7 @@ fn pointer_push_to_talk_records_on_down_transcribes_on_up_and_cancels_on_lost_ca
 
     // Pointer up (even moved outside the button) stops recording and transcribes into draft.
     rt.pointer_move(vx - 120.0, vy - 80.0);
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx - 120.0, vy - 80.0);
     wait_until(&mut rt, |s| s.draft.text == "spoken via pointer");
     assert!(!rt.state.composer.voice.is_recording());
@@ -373,6 +376,7 @@ fn pointer_push_to_talk_records_on_down_transcribes_on_up_and_cancels_on_lost_ca
     rt.touch(2, TouchPhase::Started, tx, ty, 0.08);
     rt.frame(0.02);
     assert!(rt.state.composer.voice.is_recording());
+    rt.update(|s, _| age_hold_for_test(s));
     rt.touch(2, TouchPhase::Ended, tx, ty, 0.12);
     wait_until(&mut rt, |s| {
         s.draft.text == "spoken via pointer spoken via pointer"
@@ -415,6 +419,7 @@ fn keyboard_hold_to_talk_ignores_repeat_transcribes_on_release_and_cancels_on_bl
         );
 
         // Key up stops recording and transcribes into draft.
+        rt.update(|s, _| age_hold_for_test(s));
         rt.key_up(ev);
         wait_until(&mut rt, |s| s.draft.text == expected);
         assert!(!rt.state.composer.voice.is_recording());
@@ -568,6 +573,7 @@ fn window_deactivation_during_keyboard_hold_cancels_recording_and_releases_hold(
             rt.state.composer.voice.is_recording(),
             "pointer push-to-talk must work after window_focus(false) released {key:?} hold"
         );
+        rt.update(|s, _| age_hold_for_test(s));
         rt.pointer_up(vx, vy);
         wait_until(&mut rt, |s| s.draft.text == "recovered after refocus");
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -592,6 +598,7 @@ fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_p
         .expect("send capture started");
     rt.frame(0.02);
 
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     assert_eq!(
@@ -643,6 +650,7 @@ fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_p
         .try_send(CaptureEvent::Started)
         .expect("send capture started");
     rt.frame(0.02);
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     assert_eq!(stop_rx.try_recv().ok(), Some(true));
@@ -698,6 +706,7 @@ fn heard_words_preview_above_the_editor_and_never_outlive_their_dictation() {
     };
 
     let (vx, vy) = record(&mut rt, &events);
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     events
         .try_send(CaptureEvent::Finished(Ok(sample_audio())))
@@ -745,6 +754,7 @@ fn global_escape_cancels_recording_and_transcribing_when_focus_is_outside_compos
     rt.frame(0.02);
     assert!(!rt.state.composer.voice.is_recording());
     assert!(!rt.state.composer.voice.is_transcribing());
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -762,6 +772,7 @@ fn global_escape_cancels_recording_and_transcribing_when_focus_is_outside_compos
         .try_send(CaptureEvent::Started)
         .expect("send capture started");
     rt.frame(0.02);
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     assert_eq!(stop_rx.try_recv().ok(), Some(true));
@@ -813,6 +824,7 @@ fn window_deactivation_during_pointer_hold_cancels_recording_but_preserves_trans
     rt.pointer_down(vx, vy);
     rt.frame(0.02);
     assert!(rt.state.composer.voice.is_recording());
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     wait_until(&mut rt, |s| s.draft.text == "after pointer refocus");
     assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -830,6 +842,7 @@ fn window_deactivation_during_pointer_hold_cancels_recording_but_preserves_trans
         .try_send(CaptureEvent::Started)
         .expect("send capture started");
     rt.frame(0.02);
+    rt.update(|s, _| age_hold_for_test(s));
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
     assert_eq!(stop_rx.try_recv().ok(), Some(true));
