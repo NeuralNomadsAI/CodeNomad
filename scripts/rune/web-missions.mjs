@@ -11,11 +11,12 @@ const initial=[summary('alpha','Alpha 🦀',1),...Array.from({length:49},(_,i)=>
 const revised=[summary('alpha','Alpha révisée 🦀',2),...initial.slice(1,50),summary('gamma','Gamma',2)]
 const tasks=Array.from({length:52},(_,order)=>({
   id:`tsk-${order}`,key:`task-${order}`,kind:'task',
-  title:order===0?'V�rifier la fiche ??':order===50?'T�che suivante':'�tape '+order,
+  title:order===0?'Vérifier la fiche 🦀':order===50?'Tâche suivante':'Étape '+order,
   ...(order===0?{sessionID:'ses_actor'}:{}),
   status:order===50?'blocked':'ready',blockedBy:order===50?['task-0']:[],role:'specialist',
   createdAt:1,updatedAt:1,texts:{},results:[],
 }))
+const objective='Objectif complet de la fiche 🦀'
 export function missionsFixture({page,messages,artifact,project,getMeta}){
   let summaries=initial, failing=false, changing=false, held, gammaRevision=6
   const reads=[]
@@ -61,14 +62,19 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       }else await respond(route,'summaries',0,{projectID:'fixture-project',missions:summaries})
       return true
     }
+    if(path.endsWith('/missions/v3/gamma/text')){
+      reads.push({path,source:'text'})
+      await route.fulfill({json:{revision:gammaRevision,content:objective}})
+      return true
+    }
     const missionID=path.match(/\/missions\/v3\/([^/]+)\/map$/)?.[1]
     if(!missionID)return false
     reads.push({path,source:'map',missionID})
     const {runState,control}=missionID==='gamma'?lifecycle.header():{runState:'running'}
     await route.fulfill({json:{projectID:'fixture-project',directory:'/fixture',mission:{
-      id:missionID,parentID:null,title:`Fiche ${missionID}`,excerpt:'Objectif de la fiche ??',status:runState,
+      id:missionID,parentID:null,title:`Fiche ${missionID}`,excerpt:'Objectif de la fiche 🦀',status:runState,
       scheduled:false,open:true,lastOutcome:null,sessionID:'ses_existing',revision:gammaRevision,updatedAt:1,
-      template:'custom',projectCanonical:'/fixture',texts:{},schedules:[],control:control??null,
+      template:'custom',projectCanonical:'/fixture',texts:missionID==='gamma'?{objective:objective.length}:{},schedules:[],control:control??null,
       plan:missionID==='gamma'?tasks:[],
     }}})
     return true
@@ -134,6 +140,7 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       .filter({has:page.getByRole('heading',{name:messages['missions.control.overview'],exact:true})})
     await overview.getByRole('button',{name:/^Fiche gamma · /}).waitFor()
     assert.equal(await overview.getByRole('button',{name:/^Fiche beta · /}).count(),0)
+    await overview.getByText(objective,{exact:true}).waitFor()
     await press(messages['missions.control.reader.close'])
     assert(reads.some(read=>read.missionID==='gamma'))
     const last=row('Étape 51'), next=row('Tâche suivante')

@@ -359,6 +359,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         (body.graceful===undefined||body.action==='pause'&&body.graceful===true)
       if(missions&&method==='GET'&&owned[2]==='missions/v3/summaries')return query.size===0
       if(missions&&method==='GET'&&/^missions\/v3\/(alpha|beta|gamma)\/map$/.test(owned[2]))return query.size===0
+      if(missions&&method==='GET'&&owned[2]==='missions/v3/gamma/text')return query.size===1&&query.get('field')==='objective'
        return false
     },
     admit(input,body,responseUrl){
