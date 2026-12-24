@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "उत्पादन डेलिभरी",
   "missions.control.template.delivery.description": "product analysis, architecture, implementation र quality भूमिका समन्वय गर्छ।",
   "missions.control.template.wayfinder": "खोज",
-  "missions.control.template.wayfinder.description": "अनिश्चितता नक्साङ्कन र मानव प्रश्नसहित सीमित निर्णयमार्फत काम गर्छ।",
+  "missions.control.template.wayfinder.description": "अनिश्चितता नक्साङ्कन र सीमित निर्णयमार्फत काम गर्छ।",
   "missions.control.title": "मिसन नियन्त्रण",
   "missions.control.unavailable.diagnostics": "सर्भर निदान",
   "missions.control.unavailable.host": "स्थानीय मिसन ब्रिज उपलब्ध छैन।",

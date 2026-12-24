@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["**/*.ts", "../../codenomad-missions/playbooks/*.ts"]
+  "include": ["**/*.ts"]
 }

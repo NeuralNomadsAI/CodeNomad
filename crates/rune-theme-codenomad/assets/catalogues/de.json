@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "Produktumsetzung",
   "missions.control.template.delivery.description": "Koordiniert Produktanalyse, Architektur, Implementierung und Qualitätsrollen.",
   "missions.control.template.wayfinder": "Erkundung",
-  "missions.control.template.wayfinder.description": "Erfasst Unsicherheiten und arbeitet begrenzte Entscheidungen mit menschlichen Rückfragen ab.",
+  "missions.control.template.wayfinder.description": "Erfasst Unsicherheiten und arbeitet begrenzte Entscheidungen ab.",
   "missions.control.title": "Missionszentrale",
   "missions.control.unavailable.diagnostics": "Serverdiagnose",
   "missions.control.unavailable.host": "Die lokale Missions-Verbindung ist nicht verfügbar.",

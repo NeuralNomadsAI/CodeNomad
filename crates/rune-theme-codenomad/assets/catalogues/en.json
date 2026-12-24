@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "Product delivery",
   "missions.control.template.delivery.description": "Coordinates product analysis, architecture, implementation and quality roles.",
   "missions.control.template.wayfinder": "Exploration",
-  "missions.control.template.wayfinder.description": "Maps uncertainties and works through bounded decisions with human questions.",
+  "missions.control.template.wayfinder.description": "Maps uncertainties and works through bounded decisions.",
   "missions.control.title": "Mission Control",
   "missions.control.unavailable.diagnostics": "Server diagnostics",
   "missions.control.unavailable.host": "The local Missions bridge is unavailable.",
