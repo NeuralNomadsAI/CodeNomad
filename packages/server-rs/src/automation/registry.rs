@@ -147,6 +147,26 @@ mod tests {
         assert!(!crate::memory::started_after(own, now));
     }
 
+    /// Taking its plugin out of OpenCode while a 2.0.7 server runs would cut its conversations off.
+    #[test]
+    fn a_running_older_server_is_seen() {
+        let dir = crate::shared::test_dir("bridges-older");
+        let mut command = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+        command.args(if cfg!(windows) { &["-n", "30", "127.0.0.1"][..] } else { &["30"][..] });
+        let mut older = command.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let (started, pid) = (crate::shared::now_ms(), older.id());
+        // As CodeNomad 2.0.7 writes it, for its server alone and under its desktop application.
+        let body = json!({ "version": 1, "url": format!("http://127.0.0.1:1{PATH}"), "token": "t", "pid": pid,
+            "startedAt": started });
+        fs::write(dir.join(format!("{started}-{pid}-abcdefghijkl.json")), format!("{body}\n")).unwrap();
+        let running = alone(&dir);
+        older.kill().unwrap();
+        older.wait().unwrap();
+        drop(older);
+        assert!(!running);
+        assert!(alone(&dir));
+    }
+
     #[test]
     fn publication_prunes_dead_publishers_and_leaves_the_rest() {
         let dir = crate::shared::test_dir("bridges");
