@@ -223,10 +223,8 @@ fn a_new_native_call_can_resume_either_child() {
                 let request = http.accept().await;
                 assert!(request.header.contains("/session/active "));
                 request.reply(200, json!({"data":{(resumed):true}})).await;
+                // Both tasks can share a conversation: it is asked once.
                 reply_pending(&http, None).await;
-                if distinct {
-                    reply_pending(&http, None).await;
-                }
             });
             let mut tasks = vec![
                 serde_json::from_value(
