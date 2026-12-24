@@ -452,6 +452,8 @@ impl Policy {
             .contains(&name.as_str())
             && !is_ident(path, "link")
             && !is_ident(path, "repr")
+            // The variant `derive(Default)` picks.
+            && !is_ident(path, "default")
             // JNI entry points: a symbol name, never a style.
             && !matches!(meta, Meta::List(list) if is_ident(path, "unsafe") && list.tokens.to_string() == "no_mangle")
         {
