@@ -52,14 +52,9 @@
     "test:native:worktree-families": "bun scripts/test-worktree-families-native.mjs",
     "test:native:worktree-management": "bun scripts/test-native-worktree-management.mjs"
   },
-  "dependencies": {
-    "7zip-bin": "^5.2.0",
-    "google-auth-library": "^10.5.0"
-  },
   "devDependencies": {
     "@opencode/client": "2.6.7",
     "ajv": "^8.20.0",
-    "baseline-browser-mapping": "^2.11.35",
     "jsonc-parser": "^3.3.1",
     "marked": "^12.0.2",
     "node-forge": "^1.4.4",
