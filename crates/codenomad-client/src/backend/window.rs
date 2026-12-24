@@ -199,9 +199,12 @@ impl Backend {
         Ok((page, metadata))
     }
 
-    /// [`Self::page`] without `Message content`'s filter, for an action on what is stored.
+    /// [`Self::page`] for an action on what is stored: whatever `Message content` hides, only system
+    /// messages are left out. Every reply stays, and a filtered window trims itself to its byte
+    /// budget where an unfiltered one is refused whole.
     pub(crate) async fn stored_page(&self, target: Value) -> Result<Page> {
-        let response = self.window_response(&target, false, None).await?;
+        let filter = Some("system=1".into());
+        let response = self.window_response(&target, false, filter).await?;
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
         history::decode_target(value, &target)
     }

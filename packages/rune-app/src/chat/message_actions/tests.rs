@@ -57,7 +57,7 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
 }
 
-/// Answers the reads that find a response: its window, without `Message content`'s filter, then
+/// Answers the reads that find a response: its window, filtered for system messages only, then
 /// each listed reply as stored, followed by its preview.
 async fn serve_response(
     http: &crate::files::test_http::Http,
@@ -67,7 +67,9 @@ async fn serve_response(
     let read = http.accept().await;
     assert!(
         read.header.contains("/session-history/window ")
-            && !read.header.contains("x-codenomad-window-filter")
+            && read
+                .header
+                .contains("x-codenomad-window-filter: system=1\r\n")
     );
     let window =
         json!({"status":"window","messages":window,"older":null,"newer":null,"latest":true});

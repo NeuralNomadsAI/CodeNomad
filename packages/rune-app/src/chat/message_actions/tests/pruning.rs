@@ -373,7 +373,6 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
         let user = json!({"id":"u1","type":"user","text":"Check the repo"});
         let a0 = reply("a0", json!([thought, text("Let me look."), tool("call_0")]));
         let a1 = reply("a1", json!([thought, tool("call_1")]));
-        let note = json!({"id":"sys","type":"system","text":"Instructions changed"});
         let a2 = reply("a2", json!([thought, text("Everything looks clean.")]));
         s.messages = [
             user.clone(),
@@ -447,7 +446,7 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
         };
         serve_response(
             &http,
-            json!([user, a0, a1, note, a2]),
+            json!([user, a0, a1, a2]),
             &[
                 (&a2, preview(&[(0, "reasoning")])),
                 (&a1, preview(&[(0, "reasoning"), (1, "tool")])),

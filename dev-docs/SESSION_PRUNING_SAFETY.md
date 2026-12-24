@@ -102,8 +102,9 @@ protects the write if another turn starts after confirmation.
 1. **Preview and confirmation**: A response is the reply and the replies before it,
    back to the last text. The
    [client](../crates/codenomad-client/src/message_actions/response.rs) lists them
-   from a history window read without `Message content`'s filter, then reads each
-   one as stored: what is hidden or unloaded is cleaned too. Each reply with
+   from history windows filtered for system messages only, each cut at the message
+   it continues from, then reads each one as stored: what is hidden or unloaded is
+   cleaned too, and nothing after the cleaned reply. Each reply with
    technical parts gets a `POST /api/workspaces/:id/session-pruning/preview`, which
    requires `liveMutation: true` and a valid `revision` and whose parts must match
    the stored content. The dialog shows the sum of their counts. Scope changes drop
