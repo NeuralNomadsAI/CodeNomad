@@ -107,7 +107,7 @@ async fn fake_native(State(f): State<Arc<Fixture>>, request: Request) -> Respons
                 }
             }))
         }
-        (Method::DELETE, "/api/session/ses_linked") => Status::NO_CONTENT.into_response(),
+        (Method::PATCH | Method::DELETE, "/api/session/ses_linked") => Status::NO_CONTENT.into_response(),
         (Method::GET, "/api/session/ses_uncertain") => Status::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, "/api/session/active") => {
             let mut data = serde_json::Map::new();

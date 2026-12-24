@@ -1,5 +1,5 @@
 //! Unified filesystem-only and last-known-catalogue lookup for read routes
-//! (`session.get`, `message.list`, `session-history/*`) and conversation deletion.
+//! (`session.get`, `message.list`, `session-history/*`) and writes of a conversation's row alone.
 //!
 //! Serves hits from any lane's last-known catalogue (even expired or invalidated) after
 //! verifying the checkout on disk with filesystem reads only, and settles cold / post-restart

@@ -14,7 +14,7 @@ use axum::{body::Body, http::Method, response::Response};
 use serde_json::Value;
 
 pub(super) use super::account_validation::{VerifiedAccountLocation, verify_account_location_live};
-use super::guards::{foreign, is_account_mutation, is_session_deletion, is_workspace_location_mutation};
+use super::guards::{foreign, is_account_mutation, is_workspace_location_mutation};
 use crate::opencode::{controls, upstream_error};
 use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, not_found};
@@ -65,6 +65,7 @@ pub(super) struct MutationContext<'a> {
     pub session_list: bool,
     pub target: &'a mut reqwest::Url,
     pub initial_checkout_root: Option<&'a Path>,
+    pub row_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +136,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         session_list,
         target,
         initial_checkout_root,
+        row_only,
     } = ctx;
     let flags = MutationRoute::classify(route, &head.method, recheck.session);
     let body::ParsedBody {
@@ -244,8 +246,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && !send_input
         && let Some(session) = recheck.session
     {
-        let deletion = is_session_deletion(recheck.session, route, &head.method);
-        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs, deletion))
+        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs, row_only))
             .await?;
     }
     Ok(MutationOutcome::Ready(PreparedMutation {
