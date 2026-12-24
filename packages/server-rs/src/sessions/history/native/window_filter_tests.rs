@@ -185,3 +185,31 @@ fn an_oversized_reply_keeps_its_place_and_leaves_the_others_readable() {
         assert_eq!(entries.iter().map(|entry| entry.text.as_str()).collect::<Vec<_>>(), ["", "done"]);
     }
 }
+
+#[test]
+fn an_outline_stops_reading_parts_once_their_sum_passes_the_limit() {
+    let conn = database(true);
+    insert(&conn, 1, "assistant", step(json!([])));
+    let part = json!({ "type": "text", "text": "x".repeat(MESSAGE_LIMIT as usize / 3) }).to_string();
+    for ordinal in 0..3 {
+        conn.execute(
+            "INSERT INTO session_part VALUES('m1','s1',?,'text',NULL,1,1,?)",
+            rusqlite::params![ordinal, part],
+        )
+        .unwrap();
+    }
+    // Another session's part, past the limit: reading it would block the whole outline.
+    conn.execute("INSERT INTO session_part VALUES('m1','s2',3,'text',NULL,1,1,'{\"type\":\"text\"}')", []).unwrap();
+
+    let req = OutlineRequest {
+        session_id: "s1".into(),
+        cursor: None,
+        start_after: -1,
+        known: Vec::new(),
+        mode: LayoutMode::Tools,
+    };
+    let OutlineResult::Outline { entries, .. } = read_outline_in_tx(&conn, &req, None, true, &|| false).unwrap() else {
+        panic!("outline blocked");
+    };
+    assert_eq!(entries.iter().map(|entry| (entry.id.as_str(), entry.text)).collect::<Vec<_>>(), [("m1", 1)]);
+}
