@@ -4,7 +4,7 @@ use std::{
     future::{Future, poll_fn},
     pin::Pin,
     sync::Arc,
-    task::{Poll, ready},
+    task::Poll,
     time::Duration,
 };
 use tokio::{
@@ -178,8 +178,11 @@ impl Http {
                         }
                     }
                 }
-                let (socket, _) = ready!(self.listener.poll_accept(cx)).unwrap();
-                opened.push(Box::pin(Self::read_request(socket)));
+                let Poll::Ready(accepted) = self.listener.poll_accept(cx) else {
+                    return Poll::Pending;
+                };
+                let (socket, _) = accepted.unwrap();
+                opened.push(Box::into_pin(Box::new(Self::read_request(socket))));
             }
         }))
         .await
