@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{
-    check_ordinary_session, directory_identity, foreign, is_session_deletion, same_directory,
-    same_directory_off_thread, verify_ordinary_session_before,
+    check_ordinary_session, directory_identity, foreign, same_directory, same_directory_off_thread,
+    verify_ordinary_session_before,
 };
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
@@ -88,6 +88,7 @@ pub(super) async fn prepare_relay(
         inbox_or_background,
         instruction_entry,
         allow_subfolder: _,
+        row_only,
     } = *req;
     let AdmittedSession {
         actual,
@@ -341,8 +342,8 @@ pub(super) async fn prepare_relay(
             return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
         }
         if head.method != Method::GET {
-            // Git's proof of the opened folder guards writes into it; a deletion's own folder is proved above.
-            let exact_root = is_session_deletion(session.as_deref(), &route, &head.method)
+            // Git's proof of the opened folder guards writes into it; a row's own folder is proved above.
+            let exact_root = row_only
                 || tokio::select! {
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
@@ -444,6 +445,7 @@ pub(super) async fn prepare_relay(
         session_list,
         target: &mut target,
         initial_checkout_root: initial_checkout_root.as_deref(),
+        row_only,
     }))
     .await?
     {
