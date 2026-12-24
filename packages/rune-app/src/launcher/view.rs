@@ -74,11 +74,7 @@ fn source_action(
             && l.saved_server
                 .as_ref()
                 .is_none_or(|selected| still_saved(s, &selected.profile))
-            && l.device_tabs.selected.as_ref().is_none_or(|id| {
-                super::device_tabs::devices(s, l)
-                    .iter()
-                    .any(|d| d.id == *id && d.home == l.saved_server.is_none())
-            })
+            && super::device_tabs::selection_available(s, l)
         {
             run(s, tx);
         }
@@ -280,7 +276,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let devices = super::device_tabs::devices(s, l);
     let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
     let selected_device = devices.iter().find(|device| {
-        l.device_tabs.selected.as_ref() == Some(&device.id) && device.home == remote.is_none()
+        super::device_tabs::source(l) == device.id && device.home == remote.is_none()
     });
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");

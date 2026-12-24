@@ -106,6 +106,8 @@ A server without `missions.sqlite` moves the Missions of the plugin once (`engin
 
 One old document never holds the others. Of two with the same ID, the one outside the `global` project counts. A Mission the plugin does not find, saved under an earlier ID of its project, arrives paused. One that cannot be read stays where it is, and the log names it. It also makes the plugin refuse to pause any Mission of its project, as does a folder that moved: when it still refuses at the third try, the takeover goes on, and the server interrupts those coordinators and their tasks itself once the plugin has left. Only the copies of these stay as they were in OpenCode's database, and one the plugin would not have found goes on with them.
 
+The plugin converts the Missions of CodeNomad 1.x only when OpenCode opens their project. The server takes those it never converted itself, straight from OpenCode's database (`codenomad_missions::Old`, `engine/old.rs`), whether their folder is open, closed or gone. They go on only when no version after 1.x ran here for more than a day and their folder is there; otherwise they arrive paused. The log names each folder that is gone and each Mission that cannot be read, which stays in that database. A record made without them gets them at the next start, paused. `missions-1x.done`, next to the record, says that this was done, so that a Mission removed since does not come back.
+
 The engine has no launch limit, end date or token budget. A Mission that had one arrives paused, with its parts, and its notes tell the user which limits no longer apply. The conditions of a calendar take a new starting point at their first look.
 
 This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
@@ -114,7 +116,7 @@ A server that stops halfway starts the steps again. When one fails before the fi
 
 To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start with `CODENOMAD_MISSIONS_ENGINE=plugin`. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
 
-`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause.
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
 
 ## For the application
 

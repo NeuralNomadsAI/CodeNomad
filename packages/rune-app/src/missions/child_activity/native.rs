@@ -11,7 +11,7 @@ use assignments::{assignment, short_assignment};
 use codenomad_client::{
     backend::Backend,
     history::valid_id,
-    missions::{ActorState, MissionQuestion, NativeChild, TaskMark},
+    missions::{ActorState, MissionQuestion, TaskMark},
 };
 use pending::pending_all;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -59,15 +59,15 @@ async fn join_all<T, F: Future<Output = T>>(futures: Vec<F>) -> Vec<T> {
     .await
 }
 
-/// When the family projection hits its descendant limit, the native direct-child
-/// query still proves the parent and project without walking the whole tree.
+/// The coordinator's direct child conversations, proven by the native parent and
+/// project of each.
 pub(in crate::missions) async fn children(
     backend: &Backend,
     project: &str,
     coordinator: &str,
     reads: &Reads,
     signal: &CancelSignal,
-) -> Vec<NativeChild> {
+) -> Vec<String> {
     let path = format!(
         "session?parentID={}&project={}&limit=50",
         utf8_percent_encode(coordinator, NON_ALPHANUMERIC),
@@ -85,11 +85,8 @@ pub(in crate::missions) async fn children(
             let session_id = row["id"]
                 .as_str()
                 .filter(|id| valid_id(id) && *id != coordinator && *id != "global")?;
-            (row["parentID"] == coordinator && row["projectID"] == project).then(|| NativeChild {
-                session_id: session_id.to_owned(),
-                request: None,
-                requests_observed: false,
-            })
+            (row["parentID"] == coordinator && row["projectID"] == project)
+                .then(|| session_id.to_owned())
         })
         .collect()
 }
@@ -108,7 +105,7 @@ pub(in crate::missions) async fn observe(
     mission: &str,
     coordinator: &str,
     tasks: &[TaskMark],
-    children: &[NativeChild],
+    children: &[String],
     prior: &HashMap<String, String>,
     reads: &Reads,
     signal: &CancelSignal,
@@ -127,24 +124,10 @@ pub(in crate::missions) async fn observe(
         .collect();
     let child_order: Vec<&str> = children
         .iter()
-        .filter(|child| {
-            valid_id(&child.session_id)
-                && child.session_id != coordinator
-                && child.session_id != "global"
-                && !owned.contains(child.session_id.as_str())
-        })
-        .map(|child| child.session_id.as_str())
+        .map(String::as_str)
+        .filter(|&id| valid_id(id) && id != coordinator && id != "global" && !owned.contains(id))
         .collect();
-    let children: HashMap<_, _> = children
-        .iter()
-        .filter(|child| {
-            valid_id(&child.session_id)
-                && child.session_id != coordinator
-                && child.session_id != "global"
-                && !owned.contains(child.session_id.as_str())
-        })
-        .map(|child| (child.session_id.as_str(), child))
-        .collect();
+    let children: HashSet<&str> = child_order.iter().copied().collect();
     if keys.is_empty() || children.is_empty() {
         return Evidence::default();
     }
@@ -152,7 +135,7 @@ pub(in crate::missions) async fn observe(
     let kept: HashMap<_, _> = prior
         .iter()
         .filter_map(|(key, id)| {
-            let (&id, _) = children.get_key_value(id.as_str())?;
+            let &id = children.get(id.as_str())?;
             keys.contains(key.as_str()).then(|| (key.clone(), id))
         })
         .collect();
@@ -251,9 +234,9 @@ pub(in crate::missions) async fn observe(
                     let Some(key) = key.filter(|key| keys.contains(key.as_str())) else {
                         continue;
                     };
-                    let Some((id, _)) = state["metadata"]["sessionID"]
+                    let Some(id) = state["metadata"]["sessionID"]
                         .as_str()
-                        .and_then(|id| children.get_key_value(id))
+                        .and_then(|id| children.get(id))
                     else {
                         continue;
                     };
@@ -295,28 +278,18 @@ pub(in crate::missions) async fn observe(
     let mut seen_probe = HashSet::new();
     let to_probe: Vec<&str> = linked
         .iter()
-        .filter_map(|(_, id)| {
-            let child = children[id];
-            (child.request.is_none() && !child.requests_observed && seen_probe.insert(*id))
-                .then_some(*id)
-        })
+        .filter_map(|(_, id)| seen_probe.insert(*id).then_some(*id))
         .collect();
     let observed_pending = pending_all(backend, &to_probe, reads, signal).await;
     let mut evidence = Evidence::default();
     for (key, id) in linked {
         evidence.links.insert(key.clone(), id.to_owned());
-        let child = children[id];
-        let mut state = child.request;
-        if state.is_none()
-            && !child.requests_observed
-            && let Some((observed, request)) = observed_pending.get(id)
-        {
+        let mut state = None;
+        if let Some((observed, request)) = observed_pending.get(id) {
             state = Some(*observed);
             evidence.questions.push(MissionQuestion {
                 request: request.clone(),
-                actor_session_id: coordinator.to_owned(),
-                coordinator_child: Some(id.to_owned()),
-                decision_tasks: Vec::new(),
+                coordinator_child: id.to_owned(),
             });
         }
         if let Some(state) = state.or_else(|| {

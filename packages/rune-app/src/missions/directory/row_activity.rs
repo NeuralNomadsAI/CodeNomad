@@ -2,7 +2,6 @@ use super::Panel;
 use crate::missions::{
     TaskSeen,
     child_activity::{self, TaskFact},
-    observation::RowActivity,
     task_seen::Acknowledgement,
 };
 use codenomad_client::missions::{
@@ -20,12 +19,9 @@ pub(super) const ROW_ACTIVITY_INTERVAL: f64 = 5.0;
 
 #[derive(Default)]
 pub(super) struct RowObservation {
-    pub(super) display: RowActivity,
-    pub(super) flag_questions: Vec<MissionQuestion>,
-    pub(super) task_questions: Vec<MissionQuestion>,
-    pub(super) family_sessions: Option<HashSet<String>>,
     pub(super) known_sessions: HashSet<String>,
-    pub(super) live_flag_supported: Option<bool>,
+    /// The row's activity was read: `known_sessions` lists its actors.
+    pub(super) activity_read: bool,
     // Marks are captured at the summary revision; native activity changes independently.
     pub(super) marks: Option<Arc<child_activity::Marks>>,
     pub(super) detail_marks: Option<child_activity::Marks>,
@@ -71,26 +67,22 @@ impl RowObservation {
     }
 
     fn includes_session(&self, session: &str) -> bool {
-        match &self.family_sessions {
-            Some(family) => family.contains(session) || self.has_known_session(session),
-            None if self.live_flag_supported == Some(false) => self.has_known_session(session),
-            None => true,
-        }
+        !self.activity_read || self.has_known_session(session)
     }
 
     pub(super) fn remove_settled_child_marks(
         &mut self,
         pending: impl Fn(&RequestIdentity) -> bool,
     ) {
-        let questions = self.task_questions.iter().chain(&self.native.questions);
+        let questions = self.native.questions.iter();
         let waiting: HashSet<_> = questions
             .clone()
             .filter(|q| pending(&q.request))
-            .filter_map(|q| q.coordinator_child.as_deref())
+            .map(|q| q.coordinator_child.as_str())
             .collect();
         let settled: HashSet<_> = questions
             .filter(|q| !pending(&q.request))
-            .filter_map(|q| q.coordinator_child.as_deref())
+            .map(|q| q.coordinator_child.as_str())
             .collect();
         self.native.states.retain(|key, state| {
             !matches!(state, ActorState::Form | ActorState::Permission)
@@ -190,34 +182,7 @@ impl Panel {
                     && !self.row_activity_dirty.contains_key(mission)
             })
             .into_iter()
-            .flat_map(|(_, _, row)| row.task_questions.iter().chain(&row.native.questions))
-    }
-
-    pub(in crate::missions) fn closed_row_questions(
-        &self,
-        mission: &str,
-    ) -> impl Iterator<Item = &RequestIdentity> {
-        self.row_activities
-            .get(mission)
-            .filter(move |(revision, epoch, _)| {
-                *epoch == self.row_activity_epoch
-                    && self
-                        .summaries
-                        .iter()
-                        .any(|row| row.id == mission && row.revision == *revision)
-                    && !self.row_activity_dirty.contains_key(mission)
-            })
-            .into_iter()
-            .flat_map(|(_, _, row)| &row.flag_questions)
-            .map(|q| &q.request)
-            .filter(|request| self.observation.request_pending(request))
-    }
-
-    pub(in crate::missions) fn closed_row_question(
-        &self,
-        mission: &str,
-    ) -> Option<RequestIdentity> {
-        self.closed_row_questions(mission).next().cloned()
+            .flat_map(|(_, _, row)| &row.native.questions)
     }
 
     pub(crate) fn settle_question(&mut self, request: &RequestIdentity) {
@@ -298,11 +263,7 @@ impl Panel {
     pub(crate) fn activity_changed(&mut self, now: f64, session: Option<&str>) {
         if self.visible {
             let mut woke = false;
-            let revalidate_observation = self.selected.as_deref().is_some_and(|selected_id| {
-                self.observation
-                    .should_revalidate(session, |sid| self.mission_known_session(selected_id, sid))
-            });
-            if revalidate_observation {
+            if self.selected.is_some() && self.observation.should_revalidate() {
                 self.observation.invalidate(now);
                 woke = true;
             }
@@ -328,9 +289,7 @@ impl Panel {
                             && !self.row_chevron_flights.contains_key(&row.id)
                             && !self.row_activity_dirty.contains_key(&row.id)
                     });
-                if !can_change
-                    && current.is_some_and(|(_, _, entry)| entry.live_flag_supported == Some(false))
-                {
+                if !can_change && current.is_some_and(|(_, _, entry)| entry.activity_read) {
                     continue;
                 }
                 if session
@@ -357,16 +316,9 @@ impl Panel {
                 (self.wake)();
             }
         } else if self.reader.is_open() {
-            let revalidate_observation = self
-                .reader
-                .target()
-                .and_then(|t| t.mission_id())
-                .is_some_and(|target_id| {
-                    self.observation.should_revalidate(session, |sid| {
-                        self.mission_known_session(target_id, sid)
-                    })
-                });
-            if revalidate_observation {
+            if self.reader.target().and_then(|t| t.mission_id()).is_some()
+                && self.observation.should_revalidate()
+            {
                 self.observation.invalidate(now);
                 (self.wake)();
             }
@@ -383,34 +335,19 @@ impl Panel {
             .flatten()
     }
 
-    pub(in crate::missions) fn row_activity(&self, item: &Summary) -> Option<RowActivity> {
-        let base = if self.selected.as_deref() == Some(item.id.as_str())
-            && let Some(live) = self.observation.row_activity(&item.coordinator_session_id)
-        {
-            Some(live)
-        } else {
-            self.row_activities
-                .get(&item.id)
-                .map(|(_, _, activity)| RowActivity {
-                    has_permission: self.closed_row_question(&item.id).is_some(),
-                    ..activity.display
-                })
-        };
-        match self.cached_coordinator_state(item) {
-            Some(state @ (ActorState::Permission | ActorState::Form)) => {
-                let mut activity = base.unwrap_or_default();
-                activity.has_permission = true;
-                activity.coordinator_state = Some(state);
-                Some(activity)
-            }
-            Some(state @ (ActorState::Running | ActorState::Queued | ActorState::Background)) => {
-                let mut activity = base.unwrap_or_default();
-                activity.has_working = true;
-                activity.coordinator_state = Some(state);
-                Some(activity)
-            }
-            _ => base,
-        }
+    #[cfg(test)]
+    pub(in crate::missions) fn fixture_native_questions(
+        &mut self,
+        id: &str,
+        revision: u64,
+        questions: Vec<MissionQuestion>,
+    ) {
+        let mut observation = RowObservation::default();
+        observation.native.questions = questions;
+        self.row_activities.insert(
+            id.to_owned(),
+            (revision, self.row_activity_epoch, observation),
+        );
     }
 
     pub(in crate::missions) fn child_activity(&self, item: &Summary) -> Option<SessionBadgeKind> {
@@ -422,7 +359,7 @@ impl Panel {
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let actors = row.and_then(|row| row.actors.as_ref());
         let live = (selected && self.observation.has_current_page())
-            .then(|| self.observation.actor_states());
+            .then(|| self.observation.current_actors());
         let native = row.map(|row| &row.native.states);
         let seen = |task: TaskFact<'_>| self.task_seen.seen(&item.id, task.id, task.updated_at);
         let detail = selected
@@ -570,24 +507,11 @@ impl Panel {
         {
             return false;
         }
-        // The compatibility page can identify actors without observing their activity.
-        let actors = self.observation.actor_states();
-        let active = |state: &ActorState| {
-            matches!(
-                state,
-                ActorState::Running
-                    | ActorState::Queued
-                    | ActorState::Background
-                    | ActorState::Form
-                    | ActorState::Permission
-            )
-        };
         let working = |id: &str| {
-            actors
-                .get(id)
-                .filter(|state| **state != ActorState::Unknown)
-                .or_else(|| self.cached_session_activity.get(id))
-                .is_some_and(active)
+            matches!(
+                self.cached_session_activity.get(id),
+                Some(ActorState::Running | ActorState::Form | ActorState::Permission)
+            )
         };
         if working(root.coordinator_session_id()) {
             return true;
@@ -595,13 +519,11 @@ impl Panel {
         if let Some(workers) = &root.running_task_session_ids {
             return workers.iter().any(|id| working(id));
         }
-        actors.values().any(active)
-            || snapshot.tasks.iter().any(|task| {
-                task.status == TaskStatus::Dispatching
-                    && !task.is_sub_mission()
-                    && task.replaced_by_task_key().is_none()
-                    && task.actor_session_id().is_some_and(working)
-            })
+        snapshot.tasks.iter().any(|task| {
+            task.status == TaskStatus::Dispatching
+                && !task.is_sub_mission()
+                && task.actor_session_id().is_some_and(working)
+        })
     }
 
     pub(super) fn reopen_unseen_tail(&mut self, before: Option<&TaskSeen>) {
@@ -621,26 +543,6 @@ impl Panel {
             self.row_activity_due = Some(self.now);
             (self.wake)();
         }
-    }
-
-    #[cfg(test)]
-    pub(in crate::missions) fn fixture_row_activity(
-        &mut self,
-        id: &str,
-        revision: u64,
-        activity: RowActivity,
-    ) {
-        self.row_activities.insert(
-            id.to_owned(),
-            (
-                revision,
-                self.row_activity_epoch,
-                RowObservation {
-                    display: activity,
-                    ..RowObservation::default()
-                },
-            ),
-        );
     }
 
     pub(super) fn cancel_row_activities(&mut self) {

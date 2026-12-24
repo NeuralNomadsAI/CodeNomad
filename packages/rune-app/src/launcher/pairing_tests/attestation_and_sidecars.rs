@@ -250,6 +250,9 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
             "{key}"
         );
     };
+    // Recent tabs starts with this browser's own list; the computer's stays one click away.
+    assert!(rt.find(&row_key).is_some());
+    click_key(&mut rt, "browse");
     assert!(rt.find(&row_key).is_none());
     click_key(&mut rt, "launcher-device-mobile");
     assert!(rt.find(&row_key).is_some());
@@ -273,9 +276,6 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     // even before the next metadata poll can replace those controls.
     rt.poll = None;
     rt.frame(0.02);
-    if rt.find(&row_key).is_none() {
-        click_key(&mut rt, "launcher-device-mobile");
-    }
     fn disabled(node: &rune::rune_json::Value, key: &str) -> bool {
         (node["key"] == key
             && node["states"]

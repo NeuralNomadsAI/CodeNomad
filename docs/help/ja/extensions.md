@@ -90,7 +90,7 @@
 2. **右パネルをカスタマイズ → 拡張機能** を開きます。内容を確認して [**Design** をインストール](#install)します。
 3. **Design** パネルを開き、**「Design」会話を開く** を選びます。
 
-拡張機能が有効な間、CodeNomad は Design エージェントと画像スキルを OpenCode に追加します。独自の `design` エージェントや独自の `design-*` スキルが常に優先されます。独自の `design` エージェントを用意した場合、パネルには **独自のDesignエージェントを使用しています。** と表示されます。
+拡張機能が有効な間、CodeNomad は Design エージェントと画像スキルを OpenCode に追加します。CodeNomad を閉じていても OpenCode の TUI と Desktop に残ります。削除するには拡張機能を無効にしてください。編集したファイルは CodeNomad がそのまま残し、以後は更新しません。独自の `design` エージェントや独自の `design-*` スキルが常に優先されます。独自の `design` エージェントを用意した場合、パネルには **独自のDesignエージェントを使用しています。** と表示されます。
 
 ### 「Design」会話 {#design-conversation}
 
@@ -108,6 +108,6 @@
 
 ### CodeNomad なしで Design エージェントを使う {#design-without-codenomad}
 
-Design エージェントとスキルは通常の OpenCode ファイルです。CodeNomad なしで OpenCode の TUI や他のクライアントから使うには、[Design コンテンツフォルダー](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) の中身を、プロジェクトの `.opencode/` フォルダーかグローバルな OpenCode 設定フォルダー（`~/.config/opencode/`）にコピーし、`NOTICE.md` とライセンスも一緒に置いてください。その後 **design** エージェントを選びます。このエージェントはスキルを名前で読み込み、他のエージェントは名前を指定したときだけそれらのスキルを使います。
+Design エージェントとスキルは通常の OpenCode ファイルです。拡張機能が有効な間は、グローバルな OpenCode 設定フォルダーにすでに置かれていて、CodeNomad を閉じていても TUI や他のクライアントで使えます。CodeNomad のないコンピューターでは、[Design コンテンツフォルダー](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) の中身を、プロジェクトの `.opencode/` フォルダーかグローバルな OpenCode 設定フォルダー（`~/.config/opencode/`）にコピーし、`NOTICE.md` とライセンスも一緒に置いてください。その後 **design** エージェントを選びます。このエージェントはスキルを名前で読み込み、他のエージェントは名前を指定したときだけそれらのスキルを使います。
 
 Design エージェントとスキルは [Open Design](https://github.com/nexu-io/open-design)（Apache-2.0）と [taste-skill](https://github.com/Leonxlnx/taste-skill)（MIT）の素材を翻案しています。翻案した各ファイルは `NOTICE.md` に記載されています。Design 拡張機能は MCP Assets 拡張機能のコード（MIT）を再利用しています。

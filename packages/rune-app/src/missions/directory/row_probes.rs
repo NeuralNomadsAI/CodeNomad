@@ -9,26 +9,17 @@ use crate::{
     missions::{
         TaskSeen, child_activity,
         detail::{CancelSignal, CancelToken, read_window},
-        observation::RowActivity,
     },
     platform::{self, reads::Reads},
 };
 use codenomad_client::{
-    Sender, Wake,
-    backend::Backend,
-    history::Result,
-    missions::{Activity, Coverage},
-    runtime::timeout,
+    Sender, Wake, backend::Backend, history::Result, missions::Activity, runtime::timeout,
 };
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
-
-fn activity_live_supported(page: &Activity) -> bool {
-    page.coverage != Coverage::Unknown || page.requests != Coverage::Unknown
-}
 
 impl Panel {
     pub(super) fn poll_row_activities(&mut self) -> bool {
@@ -73,10 +64,7 @@ impl Panel {
                         *entry = RowObservation::default();
                     }
                     changed = true;
-                    entry.display = flag.display;
-                    entry.flag_questions.clone_from(&flag.flag_questions);
-                    entry.family_sessions.clone_from(&flag.family_sessions);
-                    entry.live_flag_supported = flag.live_flag_supported;
+                    entry.activity_read = true;
                     entry.flag_observed = true;
                     entry
                         .known_sessions
@@ -101,11 +89,7 @@ impl Panel {
                     if *old_revision != revision {
                         *old_revision = revision;
                         *freshness = 0;
-                        let display = entry.display;
-                        *entry = RowObservation {
-                            display,
-                            ..RowObservation::default()
-                        };
+                        *entry = RowObservation::default();
                     }
                     entry.marks.clone_from(&stage.marks);
                     entry
@@ -136,7 +120,6 @@ impl Panel {
                     if activity.actors.is_none() && *old_revision == revision {
                         activity.actors = old.actors.take();
                         activity.native = std::mem::take(&mut old.native);
-                        activity.task_questions = std::mem::take(&mut old.task_questions);
                     }
                     if *old_revision == revision {
                         if !answered_marks {
@@ -146,16 +129,8 @@ impl Panel {
                         activity
                             .known_sessions
                             .extend(old.known_sessions.iter().cloned());
-                        if activity.live_flag_supported.is_none() {
-                            activity.live_flag_supported = old.live_flag_supported;
-                        }
-                    }
-                    if !activity.flag_observed {
-                        activity.display = old.display;
-                        if *old_revision == revision {
-                            activity.flag_questions = std::mem::take(&mut old.flag_questions);
-                            activity.flag_observed = old.flag_observed;
-                        }
+                        activity.activity_read |= old.activity_read;
+                        activity.flag_observed |= old.flag_observed;
                     }
                 }
                 let can_change = self
@@ -167,7 +142,7 @@ impl Panel {
                         .marks
                         .as_deref()
                         .is_none_or(|marks| marks.needs_actors());
-                let superseded = (can_change || activity.live_flag_supported != Some(false))
+                let superseded = (can_change || !activity.activity_read)
                     && self
                         .row_activity_dirty
                         .get(&id)
@@ -206,10 +181,9 @@ impl Panel {
             .retain(|id, _| probe_ids.contains(id.as_str()));
         self.row_flag_deferred
             .retain(|id, _| probe_ids.contains(id.as_str()));
-        for (id, (_, epoch, observation)) in &mut self.row_activities {
+        for (id, (_, epoch, _)) in &mut self.row_activities {
             if !probe_ids.contains(id.as_str()) {
                 *epoch = 0;
-                observation.family_sessions = None;
             }
         }
         for lane in [
@@ -267,13 +241,6 @@ impl Panel {
             .collect();
         self.row_activities
             .retain(|id, _| current_ids.contains(id.as_str()));
-        for row in &self.summaries {
-            if !flag_probe_wanted(row)
-                && let Some((_, _, entry)) = self.row_activities.get_mut(&row.id)
-            {
-                entry.display = RowActivity::default();
-            }
-        }
         if self.busy() {
             self.row_activity_due.get_or_insert(self.now + 0.25);
             return;
@@ -424,13 +391,10 @@ impl RowProbeJob {
     }
 
     fn record_activity_sessions(&self, page: &Activity, observation: &mut RowObservation) {
-        observation.live_flag_supported = Some(activity_live_supported(page));
+        observation.activity_read = true;
         observation.record_session(&self.coordinator);
         for actor in &page.actors {
             observation.record_session(&actor.session_id);
-        }
-        for child in &page.native_children {
-            observation.record_session(&child.session_id);
         }
     }
 
@@ -451,29 +415,14 @@ impl RowProbeJob {
         }
         match timeout(Duration::from_secs(30), self.observe_activity()).await {
             Some(Ok(page)) if page.revision >= self.revision => {
-                observation.display = RowActivity::from_activity(&page, &self.coordinator);
                 observation.flag_observed = true;
                 self.record_activity_sessions(&page, observation);
-                if page.revision == self.revision {
-                    observation.flag_questions.extend(
-                        page.questions
-                            .iter()
-                            .filter(|question| question.actor_session_id == self.coordinator)
-                            .cloned(),
-                    );
-                }
                 if self.wants_marks {
                     // The existing flag has its own read deadline. A stalled
                     // task scan or native lookup cannot hide its observation.
                     let flag = RowObservation {
-                        display: observation.display,
-                        flag_questions: observation.flag_questions.clone(),
-                        family_sessions: page
-                            .family_sessions
-                            .clone()
-                            .filter(|_| page.revision == self.revision),
                         known_sessions: observation.known_sessions.clone(),
-                        live_flag_supported: observation.live_flag_supported,
+                        activity_read: true,
                         flag_only: true,
                         flag_attempted: true,
                         flag_observed: true,
@@ -496,11 +445,7 @@ impl RowProbeJob {
     }
 
     async fn collect_actors(&self, activity: Activity, observation: &mut RowObservation) {
-        let child_activity::ActorEvidence {
-            states: mut actors,
-            mut children,
-            questions,
-        } = child_activity::actor_evidence(
+        let mut actors = child_activity::actor_evidence(
             &self.backend,
             &self.project,
             &self.id,
@@ -509,7 +454,7 @@ impl RowProbeJob {
             &self.signal,
         )
         .await;
-        observation.task_questions = questions;
+        let mut children = Vec::new();
         if let Some(marks) = &observation.marks {
             child_activity::native::fill_unknown_actors(
                 &self.backend,
@@ -520,13 +465,12 @@ impl RowProbeJob {
                 &self.signal,
             )
             .await;
-            if observation.family_sessions.is_none()
-                && marks
-                    .tasks
-                    .iter()
-                    .any(|task| child_activity::needs_native(task, &self.coordinator))
+            if marks
+                .tasks
+                .iter()
+                .any(|task| child_activity::needs_native(task, &self.coordinator))
             {
-                let direct = child_activity::native::children(
+                children = child_activity::native::children(
                     &self.backend,
                     &self.project,
                     &self.coordinator,
@@ -534,14 +478,6 @@ impl RowProbeJob {
                     &self.signal,
                 )
                 .await;
-                for child in direct {
-                    if !children
-                        .iter()
-                        .any(|old| old.session_id == child.session_id)
-                    {
-                        children.push(child);
-                    }
-                }
             }
             observation.native = child_activity::native::observe(
                 &self.backend,
@@ -559,7 +495,7 @@ impl RowProbeJob {
             observation.record_session(id);
         }
         for child in &children {
-            observation.record_session(&child.session_id);
+            observation.record_session(child);
         }
         for id in observation.native.links.values() {
             RowObservation::record_known_session(&mut observation.known_sessions, id);
@@ -624,7 +560,7 @@ impl RowProbeJob {
                     Some(activity) => Ok(activity),
                     None => self.observe_activity().await,
                 };
-                let mut activity = match read {
+                let activity = match read {
                     Ok(activity) => activity,
                     Err(_) if observation.marks.is_some() => return Ok(observation),
                     Err(error) => return Err(error),
@@ -634,7 +570,6 @@ impl RowProbeJob {
                 }
                 self.record_activity_sessions(&activity, &mut observation);
                 if self.wants_flag {
-                    observation.display = RowActivity::from_activity(&activity, &self.coordinator);
                     observation.flag_observed = true;
                 }
                 if activity.revision
@@ -643,10 +578,6 @@ impl RowProbeJob {
                         .as_ref()
                         .map_or(self.revision, |marks| marks.revision)
                 {
-                    observation.family_sessions = activity
-                        .family_sessions
-                        .take()
-                        .filter(|_| activity.revision == self.revision);
                     if self.wants_marks {
                         self.collect_actors(activity, &mut observation).await;
                     } else {

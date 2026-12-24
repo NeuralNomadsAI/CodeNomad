@@ -100,8 +100,31 @@ fn device(l: &Launcher) -> &'static str {
     if paired(l) { "mobile" } else { "computer" }
 }
 
+/// Whose history Recent tabs shows. Like a browser, it starts with the device in use.
+pub(super) fn source(l: &Launcher) -> &str {
+    match l.device_tabs.selected.as_deref() {
+        Some(id) => id,
+        None if l.saved_server.is_none()
+            && saved_server::host(l).is_some_and(|host| supports_history(l, host)) =>
+        {
+            device(l)
+        }
+        None => "computer",
+    }
+}
+
 pub(super) fn own_history(l: &Launcher) -> bool {
-    l.saved_server.is_none() && l.device_tabs.selected.as_deref().unwrap_or("computer") == device(l)
+    l.saved_server.is_none() && source(l) == device(l)
+}
+
+pub(super) fn selection_available(s: &State, l: &Launcher) -> bool {
+    let home = l.saved_server.is_none();
+    l.device_tabs.selected.as_deref().is_none_or(|id| {
+        (home && id == "computer")
+            || devices(s, l)
+                .iter()
+                .any(|device| device.id == id && device.home == home)
+    })
 }
 
 fn supports_history(l: &Launcher, host: &Backend) -> bool {
@@ -336,7 +359,7 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
             .and_then(|rows| rows.get("mobile"))
             .filter(|_| supports_history(l, host));
         let history = &l.device_tabs;
-        if snapshot.is_some()
+        if supports_history(l, host)
             || (history.owns(host) && (!history.pending.is_empty() || !history.sent.is_empty()))
         {
             let data = snapshot.unwrap_or(&Value::Null);
@@ -618,10 +641,7 @@ fn open_sidecar(s: &mut State, item: codenomad_client::sidecars::SideCar, tx: &m
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(l) = s.screen.launcher()
-        && let Some(id) = &l.device_tabs.selected
-        && !devices(s, l)
-            .iter()
-            .any(|device| &device.id == id && device.home == l.saved_server.is_none())
+        && !selection_available(s, l)
     {
         s.screen
             .launcher_mut()

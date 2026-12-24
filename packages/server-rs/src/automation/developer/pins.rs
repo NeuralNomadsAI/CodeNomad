@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::Pin;
 
-const SESSIONS: usize = 128;
+pub(super) const SESSIONS: usize = 128;
 const PINS: usize = 8;
 
 #[derive(Default)]

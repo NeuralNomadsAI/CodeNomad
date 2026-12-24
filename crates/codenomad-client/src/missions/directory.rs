@@ -6,7 +6,7 @@ use crate::{
 };
 use futures_lite::StreamExt;
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
@@ -71,10 +71,15 @@ struct Envelope {
     project_id: String,
     source: Source,
     finish_high_water: Option<u64>,
-    discarded_events: u64,
-    control_unavailable: bool,
-    notification_unavailable: bool,
-    cleanup_unavailable: bool,
+    // Always answered empty, and read by older applications.
+    #[serde(rename = "discardedEvents")]
+    _discarded_events: IgnoredAny,
+    #[serde(rename = "controlUnavailable")]
+    _control_unavailable: IgnoredAny,
+    #[serde(rename = "notificationUnavailable")]
+    _notification_unavailable: IgnoredAny,
+    #[serde(rename = "cleanupUnavailable")]
+    _cleanup_unavailable: IgnoredAny,
     window: Option<Window>,
     #[serde(rename = "missionID")]
     mission_id: Option<String>,
@@ -418,13 +423,6 @@ impl PageRead {
                 .is_some_and(|count| count > JS_MAX)
         {
             return invalid();
-        }
-        if envelope.discarded_events != 0
-            || envelope.control_unavailable
-            || envelope.notification_unavailable
-            || envelope.cleanup_unavailable
-        {
-            return Err("Mission directory damaged".into());
         }
         if let Some(first) = &self.first {
             if first.project != envelope.project_id

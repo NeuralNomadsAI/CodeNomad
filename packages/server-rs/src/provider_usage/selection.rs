@@ -10,7 +10,7 @@ mod service;
 use serde_json::Value;
 
 pub(crate) use before_send::before_send;
-pub(super) use before_send::{after_step, on_rate_refusal};
+pub(super) use before_send::{Checked, after_step, before_restart, on_rate_refusal};
 pub(super) use credentials::build_credential;
 #[cfg(test)]
 pub(super) use credentials::display_email;

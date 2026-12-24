@@ -27,7 +27,7 @@ mod calendars;
 mod panel;
 mod projection;
 #[path = "v2_compat_receipts.rs"]
-mod receipts;
+pub(super) mod receipts;
 
 use super::v3_rpc::{OpenedWorkspace, call_rpc, valid_id};
 use crate::{App, Error, Shared, error};

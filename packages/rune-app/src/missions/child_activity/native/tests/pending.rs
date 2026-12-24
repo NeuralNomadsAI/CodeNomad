@@ -1,6 +1,6 @@
 use super::super::{CHILD_CONCURRENCY, fill_unknown_actors, observe, pending::pending};
 use crate::{files::test_http::Http, missions::detail::CancelToken, platform::reads::Reads};
-use codenomad_client::missions::{ActorState, NativeChild, RequestIdentity, TaskMark};
+use codenomad_client::missions::{ActorState, RequestIdentity, TaskMark};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -346,13 +346,7 @@ fn pending_reads_run_with_bounded_concurrency_preserving_order_and_errors() {
                 .unwrap()
             })
             .collect();
-        let children: Vec<NativeChild> = (1..=6)
-            .map(|i| NativeChild {
-                session_id: format!("ses_t{i}"),
-                request: None,
-                requests_observed: false,
-            })
-            .collect();
+        let children: Vec<String> = (1..=6).map(|i| format!("ses_t{i}")).collect();
         let prior: HashMap<String, String> = (1..=6)
             .map(|i| (format!("t{i}"), format!("ses_t{i}")))
             .collect();

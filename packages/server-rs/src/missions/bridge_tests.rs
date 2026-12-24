@@ -330,6 +330,9 @@ async fn stop_can_be_confirmed_by_rereading_the_map_after_a_lost_reply() {
             "completedRevision":5, "pending":0, "receipts":0, "unconfirmedReceipts":0, "partialDescendants":0,
         })
     );
+    let (status, map) = bridge.send(Method::GET, "/v3/msn_root/map", Value::Null).await;
+    assert_eq!(status, Status::OK, "{map}");
+    assert_eq!(map["mission"]["control"], header["control"]);
 }
 
 #[tokio::test]

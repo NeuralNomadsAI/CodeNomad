@@ -66,6 +66,9 @@ pub struct App {
     pub link_served: std::sync::atomic::AtomicBool,
     /// A send found its folder without them.
     pub link_wake: Notify,
+    /// Another CodeNomad server runs: only the folders of the open projects are linked, and texts are written only in
+    /// their conversations.
+    pub link_shared: std::sync::atomic::AtomicBool,
     /// How the folders linked for them stand (`tool_link::Listed`).
     pub(crate) link_listed: std::sync::Arc<crate::tool_link::Listed>,
     pub mission_read_slot: Semaphore,
@@ -77,6 +80,8 @@ pub struct App {
     /// The published automation bridge token.
     pub bridge_token: Option<String>,
     pub automation_pins: crate::automation::Pins,
+    /// The window each conversation inspected, for the automation tools this server answers.
+    pub(crate) automation_selections: crate::automation::Selections,
     pub wake_lock: crate::host::wake_lock::ActivityWakeLock,
     pub mission_control_slot: Semaphore,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
@@ -271,6 +276,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
+            automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
@@ -304,6 +310,7 @@ impl App {
             link_places: Default::default(),
             link_served: Default::default(),
             link_wake: Notify::new(),
+            link_shared: Default::default(),
             link_listed: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),

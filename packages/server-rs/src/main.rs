@@ -327,6 +327,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     let plugins_stop = CancellationToken::new();
     bundled_plugins::lifecycle::init_agents(extensions::scripts::agents_lease(&state));
     let plugins = bundled_plugins::lifecycle::start(&state, plugins_stop.clone())?;
+    if config::writes_opencode_files() {
+        tokio::spawn(extensions::opencode_files::follow(state.clone(), shutdown.clone()));
+    }
     let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
     let telegram = tokio::spawn(telegram::run(state.clone(), shutdown.clone()));
     let discord = tokio::spawn(discord::run(state.clone(), shutdown.clone()));
@@ -335,6 +338,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     let agent_tools = tokio::spawn(agent_tools::run(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
+    tokio::spawn(provider_usage::quota_wait::run(state.clone(), shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
     let remote_bundle = launch.ui.remote_bundle();
     let rune_ui = matches!(remote_bundle, Some(host::ui::RemoteBundle::Rune(_)));

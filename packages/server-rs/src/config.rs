@@ -143,6 +143,11 @@ pub(crate) fn with_desktop_daemon_for_test<R>(build: impl FnOnce() -> R) -> R {
 pub fn provision_plugins() -> Option<String> {
     if serve() { Some("1".into()) } else { env::var("CNRS_PROVISION_PLUGINS").ok() }
 }
+/// Whether this server writes files of its own in the configuration of the connected OpenCode: a served one. A
+/// fixture or a development launch only when asked, so that trying one never writes into a real OpenCode.
+pub fn writes_opencode_files() -> bool {
+    serve() || env::var_os("CNRS_PROVISION_PLUGINS").is_some()
+}
 /// This server takes over the Missions of the plugin, unless `CODENOMAD_MISSIONS_ENGINE=plugin`. A fixture or a debug
 /// build asks for it, so that trying one never moves the Missions of the installed application.
 pub fn server_missions() -> bool {

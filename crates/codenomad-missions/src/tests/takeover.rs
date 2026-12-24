@@ -252,7 +252,7 @@ fn the_missions_of_the_plugin_are_taken_over() {
     try_call(&mut store, "ses_c", "finish", finish, 103).unwrap();
     assert_eq!(read(&store, "msn_top")["nodes"][4]["summary"], "PART");
 
-    assert!(store.take_over(&documents, &live, 104).is_err());
+    assert_eq!(store.take_over(&documents, &live, 104).unwrap(), 0);
 
     // Switched off with the plugin: nothing starts by itself.
     let mut off = documents[2].clone();

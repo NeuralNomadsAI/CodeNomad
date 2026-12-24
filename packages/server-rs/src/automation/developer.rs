@@ -2,6 +2,7 @@
 pub(super) mod channel;
 mod pins;
 pub(super) mod restart;
+pub(in crate::automation) mod tools;
 mod windows;
 
 use std::time::Duration;

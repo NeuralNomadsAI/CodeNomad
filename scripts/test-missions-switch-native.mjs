@@ -14,7 +14,7 @@ const model = { providerID: "fixture", id: "fixture" }
 const broken = process.argv[3] === "broken"
 const serverEnv = {}
 const calls = new Map()
-let switched = false, kills = 0, cut = false, refuse = false, toolCalls = 0, lastToolError = ""
+let switched = false, kills = 0, reads = 0, cut = false, refuse = false, toolCalls = 0, lastToolError = ""
 const work = `const m = await tools.missions.read({})
 if (!m.steps.length) {
   await tools.missions.plan({ set: [{ key: "fix", title: "Fix", role: "r", brief: "b" }] })
@@ -42,6 +42,8 @@ await withCodenomadRs({
     }
     const cuts = [["POST", "/api/rpc/codenomad.missions/control"], ["GET", "/api/experimental/automation"]]
     if (!switched || !cuts[kills] || request.method !== cuts[kills][0] || !url.pathname.startsWith(cuts[kills][1])) return
+    // The server reads them a first time before the plugin leaves.
+    if (kills === 1 && ++reads < 2) return
     const closed = new Promise(resolve => response.once("close", resolve))
     cut = true
     await closed

@@ -424,10 +424,10 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     }
 
     if l.saved_server.is_none() || l.device_tabs.selected.is_some() {
-        if l.device_tabs.selected.is_some() {
+        let source = super::device_tabs::source(l);
+        if source != "computer" {
             entries.clear();
         }
-        let source = l.device_tabs.selected.as_deref().unwrap_or("computer");
         super::device_tabs::append(s, l, &mut entries, Some(source));
     }
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.

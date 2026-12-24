@@ -177,7 +177,6 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
         tasks: Rc::new(TaskRows::new(vec![sub_task, dag_sub_task])),
         reports: HashMap::new(),
         end: 2,
-        attention_end: 0,
     });
 
     let mut rt = Runtime::new(
@@ -280,7 +279,6 @@ fn clicking_off_page_child_mission_node_selects_expands_and_refreshes() {
         tasks: Rc::new(TaskRows::new(vec![sub_task])),
         reports: HashMap::new(),
         end: 1,
-        attention_end: 0,
     });
 
     assert!(!state.busy());

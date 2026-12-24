@@ -185,10 +185,12 @@ async fn navigate(read: &Read) -> Response {
         crate::tool_link::shown(&read.app, directory);
     }
     let navigation = Navigation { read, placement, workspace: &workspace, slots, pool };
+    let mut slot = Some(slot);
     let work = async {
-        if let Some(response) = native_reply::answer(&navigation).await {
+        if let Some(response) = native_reply::answer(&navigation, &mut slot).await {
             return response;
         }
+        let Some(slot) = slot.take() else { return blocked("unavailable") };
         plugin_reply::answer(&navigation, slot).await
     };
     tokio::select! {

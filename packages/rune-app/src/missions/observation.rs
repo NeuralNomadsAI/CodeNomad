@@ -5,67 +5,23 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{
-        Activity, ActorState, Coverage, DirectoryChanged, MissionQuestion, RequestIdentity,
-    },
+    missions::{Activity, DirectoryChanged, RequestIdentity},
     runtime::timeout,
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     rc::Rc,
     time::Duration,
 };
 
-/// Compact row-level activity digest mirroring `missionMark` inputs in `mission-picker-model.ts`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct RowActivity {
-    pub has_permission: bool,
-    pub has_working: bool,
-    pub coordinator_state: Option<ActorState>,
-}
-
-impl RowActivity {
-    pub(super) fn from_activity(activity: &Activity, coordinator_session_id: &str) -> Self {
-        let mut out = Self::default();
-        for actor in &activity.actors {
-            if actor.session_id == coordinator_session_id {
-                out.coordinator_state = Some(actor.state);
-                if matches!(
-                    actor.request,
-                    Some(ActorState::Permission | ActorState::Form)
-                ) {
-                    out.has_permission = true;
-                }
-            }
-            if matches!(
-                actor.state,
-                ActorState::Running | ActorState::Queued | ActorState::Background
-            ) {
-                out.has_working = true;
-            }
-        }
-        out
-    }
-}
-
-fn actor_state_rank(state: ActorState) -> u8 {
-    match state {
-        ActorState::Permission | ActorState::Form => 4,
-        ActorState::Running | ActorState::Background => 3,
-        ActorState::Queued => 2,
-        ActorState::Unknown => 0,
-        _ => 1,
-    }
-}
-
+/// The actors of the selected Mission, and the requests settled since they were read.
 #[derive(Default)]
 pub(super) struct Observation {
     pages: Vec<Activity>,
     settled_requests: VecDeque<RequestIdentity>,
     current_actors: Rc<HashSet<String>>,
-    current_actor_states: Rc<HashMap<String, ActorState>>,
-    family_sessions: Option<HashSet<String>>,
-    live_observation: Option<bool>,
+    /// A current page was read; later activity events cannot change what it says.
+    observed: bool,
     current_end: Option<u64>,
     revision: Option<u64>,
     seen_revision: Option<u64>,
@@ -79,12 +35,10 @@ pub(super) struct Observation {
 impl Observation {
     #[cfg(test)]
     pub(super) fn fixture_actor(&mut self, session_id: &str) {
-        use codenomad_client::missions::{Activity, Actor, Window};
+        use codenomad_client::missions::{Actor, Window};
         let actor = Actor {
             session_id: session_id.into(),
             title: session_id.into(),
-            state: ActorState::Running,
-            request: None,
         };
         if let Some(first) = self.pages.first_mut() {
             first.actors.push(actor);
@@ -98,12 +52,7 @@ impl Observation {
                     end: 1,
                     total: 1,
                 },
-                coverage: Coverage::Observed,
-                requests: Coverage::Observed,
-                questions: Vec::new(),
                 actors: vec![actor],
-                family_sessions: None,
-                native_children: Vec::new(),
             });
             self.current_end = Some(1);
         }
@@ -126,44 +75,13 @@ impl Observation {
         self.current_actors.clone()
     }
 
-    pub fn actor_states(&self) -> Rc<HashMap<String, ActorState>> {
-        self.current_actor_states.clone()
-    }
-
-    pub fn questions(&self) -> impl Iterator<Item = &MissionQuestion> {
-        self.pages
-            .iter()
-            .filter(|page| self.current(page))
-            .flat_map(|page| &page.questions)
-            .filter(|question| self.request_pending(&question.request))
-    }
-
     pub fn request_pending(&self, request: &RequestIdentity) -> bool {
         !self.settled_requests.contains(request)
     }
 
-    pub fn questions_complete(&self) -> bool {
-        self.pages
-            .iter()
-            .any(|page| self.current(page) && page.requests == Coverage::Observed)
-    }
-
-    pub fn should_revalidate(
-        &self,
-        session: Option<&str>,
-        known_sessions: impl Fn(&str) -> bool,
-    ) -> bool {
-        if self.live_observation == Some(false)
-            || !self.has_current_page() && self.active.is_none() && self.failed.is_none()
-        {
-            return false;
-        }
-        match (session, &self.family_sessions) {
-            (Some(sid), Some(family)) => {
-                family.contains(sid) || self.includes_actor(sid) || known_sessions(sid)
-            }
-            _ => true,
-        }
+    /// Activity only owes a read while the first one is in flight or failed.
+    pub fn should_revalidate(&self) -> bool {
+        !self.observed && (self.active.is_some() || self.failed.is_some())
     }
 
     pub fn reset(&mut self) {
@@ -179,7 +97,6 @@ impl Observation {
                 self.settled_requests.pop_front();
             }
             self.settled_requests.push_back(request.clone());
-            self.rebuild_current_actors();
         }
     }
 
@@ -189,90 +106,13 @@ impl Observation {
 
     fn rebuild_current_actors(&mut self) {
         let mut actors = HashSet::new();
-        let mut states: HashMap<String, ActorState> = HashMap::new();
-        let mut current_pages = 0usize;
-        let mut has_live = false;
-        let mut family_complete = true;
-        let mut family_sessions = HashSet::new();
+        let mut current = false;
         for page in self.pages.iter().filter(|page| self.current(page)) {
-            current_pages += 1;
-            has_live |= page.coverage != Coverage::Unknown || page.requests != Coverage::Unknown;
-            match &page.family_sessions {
-                Some(family) if family_complete => {
-                    family_sessions.extend(family.iter().cloned());
-                }
-                _ => {
-                    family_complete = false;
-                    family_sessions.clear();
-                }
-            }
-            let pending: HashSet<_> = page
-                .questions
-                .iter()
-                .filter(|q| self.request_pending(&q.request))
-                .map(|q| q.actor_session_id.as_str())
-                .collect();
-            let settled: HashSet<_> = page
-                .questions
-                .iter()
-                .filter(|q| !self.request_pending(&q.request))
-                .map(|q| q.actor_session_id.as_str())
-                .collect();
-            for actor in &page.actors {
-                actors.insert(actor.session_id.clone());
-                let mut next = actor.request.unwrap_or(actor.state);
-                if matches!(next, ActorState::Form | ActorState::Permission)
-                    && settled.contains(actor.session_id.as_str())
-                    && !pending.contains(actor.session_id.as_str())
-                {
-                    next = match actor.state {
-                        ActorState::Form | ActorState::Permission => ActorState::Unknown,
-                        state => state,
-                    };
-                }
-                states
-                    .entry(actor.session_id.clone())
-                    .and_modify(|prev| {
-                        if actor_state_rank(next) > actor_state_rank(*prev) {
-                            *prev = next;
-                        }
-                    })
-                    .or_insert(next);
-            }
+            current = true;
+            actors.extend(page.actors.iter().map(|actor| actor.session_id.clone()));
         }
         self.current_actors = Rc::new(actors);
-        self.current_actor_states = Rc::new(states);
-        if current_pages > 0 {
-            self.live_observation = Some(has_live);
-        }
-        self.family_sessions = (current_pages > 0 && family_complete).then_some(family_sessions);
-    }
-
-    pub fn row_activity(&self, coordinator_session_id: &str) -> Option<RowActivity> {
-        let mut saw_current = false;
-        let mut out = RowActivity::default();
-        for page in self.pages.iter().filter(|page| self.current(page)) {
-            saw_current = true;
-            let part = RowActivity::from_activity(page, coordinator_session_id);
-            out.has_permission |= part.has_permission;
-            out.has_working |= part.has_working;
-            if out.coordinator_state.is_none() {
-                out.coordinator_state = part.coordinator_state;
-            }
-        }
-        out.has_permission = self
-            .questions()
-            .any(|q| q.actor_session_id == coordinator_session_id);
-        if matches!(
-            out.coordinator_state,
-            Some(ActorState::Form | ActorState::Permission)
-        ) {
-            out.coordinator_state = self
-                .current_actor_states
-                .get(coordinator_session_id)
-                .copied();
-        }
-        saw_current.then_some(out)
+        self.observed |= current;
     }
 
     pub fn refresh(&mut self) {
@@ -362,7 +202,7 @@ impl Observation {
                 _ => Some(offset),
             };
             self.rebuild_current_actors();
-            if adopted && self.live_observation == Some(false) {
+            if adopted && self.observed {
                 self.due = None;
             }
             if let Some(due) = &mut self.due {
@@ -526,12 +366,7 @@ mod tests {
                 end: offset + 1,
                 total,
             },
-            coverage: Coverage::Partial,
-            requests: Coverage::Unknown,
-            questions: Vec::new(),
             actors: vec![],
-            family_sessions: None,
-            native_children: Vec::new(),
         }
     }
 
@@ -586,8 +421,6 @@ mod tests {
         p.actors.push(codenomad_client::missions::Actor {
             session_id: "ses_worker".into(),
             title: "worker".into(),
-            state: ActorState::Running,
-            request: None,
         });
         send.try_send(Ok(p)).ok().unwrap();
         let wake: Wake = std::sync::Arc::new(|| {});
@@ -602,81 +435,23 @@ mod tests {
     }
 
     #[test]
-    fn should_revalidate_filters_unknown_backends_and_foreign_family_sessions() {
-        let mut state = Observation::default();
-        assert!(!state.should_revalidate(None, |_| true));
-        assert!(!state.should_revalidate(Some("ses_coord"), |_| true));
-
-        // Unknown coverage/requests (server-rs contract): session activity never changes it.
-        let mut unknown = page(1, 10.0, 0, 1);
-        unknown.coverage = Coverage::Unknown;
-        unknown.requests = Coverage::Unknown;
-        state.fixture_page(unknown);
-        assert!(!state.should_revalidate(None, |_| true));
-        assert!(!state.should_revalidate(Some("ses_coord"), |_| true));
-
-        // Live observation with a complete family narrows to family, actors, or known sessions.
-        let mut observed = page(2, 20.0, 0, 1);
-        observed.coverage = Coverage::Observed;
-        observed.requests = Coverage::Observed;
-        observed.family_sessions = Some(HashSet::from(["ses_coord".into()]));
-        state.reset();
-        state.fixture_page(observed);
-        assert!(!state.should_revalidate(Some("ses_foreign"), |_| false));
-        assert!(state.should_revalidate(Some("ses_coord"), |_| false));
-        assert!(state.should_revalidate(Some("ses_worker"), |id| id == "ses_worker"));
-        assert!(state.should_revalidate(None, |_| false));
-    }
-
-    #[test]
-    fn should_revalidate_preserves_trailing_reads_in_flight_and_clears_due_for_unknown() {
+    fn activity_events_only_revalidate_until_a_page_is_read() {
         let wake: Wake = std::sync::Arc::new(|| {});
+        let mut state = Observation::default();
+        assert!(!state.should_revalidate());
 
-        // 1. Live backend: event during first flight arms trailing read; settle preserves due.
-        let mut live = Observation::default();
+        // An event during the first flight is dropped once that flight is adopted.
         let (send, inbox) = bounded(1);
-        live.active = Some((0, CancelToken::new().0, inbox));
-        assert!(live.should_revalidate(Some("ses_coord"), |_| false));
-        live.invalidate(1.0);
-        let mut observed = page(2, 10.0, 0, 1);
-        observed.coverage = Coverage::Observed;
-        observed.requests = Coverage::Observed;
-        observed.family_sessions = Some(HashSet::from(["ses_coord".into()]));
-        send.try_send(Ok(observed)).ok().unwrap();
-        assert!(live.settle(Some(2), 2.0, &wake));
-        assert_eq!(live.due, Some(7.0));
+        state.active = Some((0, CancelToken::new().0, inbox));
+        assert!(state.should_revalidate());
+        state.invalidate(1.0);
+        send.try_send(Ok(page(2, 10.0, 0, 1))).ok().unwrap();
+        assert!(state.settle(Some(2), 2.0, &wake));
+        assert_eq!(state.due, None);
 
-        // 2. Live backend after observe(revision) / in-flight reload / offset-0 failure keeps live
-        // capability and accepts revalidation while no current page is loaded yet.
-        live.due = None;
-        live.observe(3);
-        let (_send_reload, inbox_reload) = bounded(1);
-        live.active = Some((0, CancelToken::new().0, inbox_reload));
-        assert!(live.should_revalidate(Some("ses_any"), |_| false));
-        let (send_err, inbox_err) = bounded(1);
-        live.active = Some((0, CancelToken::new().0, inbox_err));
-        send_err.try_send(Err("transient".into())).ok().unwrap();
-        assert!(live.settle(Some(3), 3.0, &wake));
-        assert_eq!(live.failed, Some(0));
-        assert!(live.should_revalidate(Some("ses_any"), |_| false));
-
-        // 3. Unknown (server-rs) backend: event during first flight clears due upon adoption,
-        // and subsequent flights after observe(revision) stay suppressed.
-        let mut unknown = Observation::default();
-        let (send_u, inbox_u) = bounded(1);
-        unknown.active = Some((0, CancelToken::new().0, inbox_u));
-        assert!(unknown.should_revalidate(Some("ses_foreign"), |_| false));
-        unknown.invalidate(1.0);
-        let mut page_u = page(2, 10.0, 0, 1);
-        page_u.coverage = Coverage::Unknown;
-        page_u.requests = Coverage::Unknown;
-        send_u.try_send(Ok(page_u)).ok().unwrap();
-        assert!(unknown.settle(Some(2), 2.0, &wake));
-        assert_eq!(unknown.due, None);
-        unknown.observe(3);
-        let (_send_u2, inbox_u2) = bounded(1);
-        unknown.active = Some((0, CancelToken::new().0, inbox_u2));
-        assert!(!unknown.should_revalidate(Some("ses_coord"), |_| true));
-        assert!(!unknown.should_revalidate(None, |_| true));
+        state.observe(3);
+        let (_send, inbox) = bounded(1);
+        state.active = Some((0, CancelToken::new().0, inbox));
+        assert!(!state.should_revalidate());
     }
 }

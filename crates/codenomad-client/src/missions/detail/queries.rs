@@ -1,9 +1,8 @@
-use super::{DetailRead, MapHeader, SAFE, TaskStatus, TaskWindow, invalid, units, valid_bodies};
+use super::{DetailRead, MapHeader, SAFE, TaskWindow, invalid, units, valid_bodies};
 use crate::{
     backend::Backend,
     history::Result,
     missions::{
-        attention,
         codec::{RevisionChanged, decode_row},
         directory::{DirectoryChanged, PageRead, Source, panel_id},
     },
@@ -22,22 +21,6 @@ impl Backend {
             return invalid();
         }
         task_read(self, project, header, TaskQuery::Window(offset))
-    }
-
-    pub fn mission_task_pins(
-        &self,
-        project: &str,
-        header: &MapHeader,
-    ) -> Result<DetailRead<TaskWindow>> {
-        task_read(
-            self,
-            project,
-            header,
-            TaskQuery::Pins {
-                ids: header.tasks.pins.clone(),
-                reports: header.tasks.report_pins.clone(),
-            },
-        )
     }
 
     pub fn mission_task_lookup(
@@ -59,34 +42,10 @@ impl Backend {
         };
         task_read(self, project, header, query)
     }
-
-    pub fn mission_task_attention(
-        &self,
-        project: &str,
-        header: &MapHeader,
-        offset: u64,
-    ) -> Result<DetailRead<TaskWindow>> {
-        if offset > SAFE
-            || header
-                .tasks
-                .page
-                .attention
-                .as_ref()
-                .is_none_or(|a| offset >= a.omitted)
-        {
-            return invalid();
-        }
-        task_read(self, project, header, TaskQuery::Attention(offset))
-    }
 }
 
 enum TaskQuery {
     Window(u64),
-    Attention(u64),
-    Pins {
-        ids: Vec<String>,
-        reports: Vec<String>,
-    },
     LookupId(String),
     LookupKey(String),
 }
@@ -104,14 +63,8 @@ fn task_read(
     let reports = header.tasks.page.reports;
     let counts = header.tasks.page.counts.clone();
     let task = match &query {
-        TaskQuery::Pins { ids, reports } => {
-            json!({"missionID":mission,"order":order,"ids":ids,"reportIds":reports})
-        }
         TaskQuery::LookupId(id) => json!({"missionID":mission,"order":order,"ids":[id]}),
         TaskQuery::LookupKey(key) => json!({"missionID":mission,"order":order,"keys":[key]}),
-        TaskQuery::Attention(offset) => {
-            json!({"missionID":mission,"order":order,"attention":offset})
-        }
         TaskQuery::Window(offset) => json!({"missionID":mission,"order":order,"offset":offset}),
     };
     let read = PageRead::selected(
@@ -121,8 +74,6 @@ fn task_read(
         mission,
         json!({"source":"tasks","task":task}),
     )?;
-    let base = header.tasks.page.attention.clone();
-    let excluded = header.tasks.pins.clone();
     Ok(DetailRead {
         read,
         decode: Box::new(move |page| {
@@ -133,12 +84,10 @@ fn task_read(
             if row.task_page.order != order {
                 return Err(DirectoryChanged.into());
             }
-            let attention = matches!(query, TaskQuery::Attention(_));
             if row.task_page.total != total
                 || row.task_page.reports != reports
                 || row.task_page.counts != counts
                 || !valid_tasks(&row, &query)
-                || attention && !attention::matches_page(base.as_ref(), &row, &excluded)
             {
                 return invalid();
             }
@@ -149,15 +98,11 @@ fn task_read(
 
 fn valid_tasks(row: &TaskWindow, query: &TaskQuery) -> bool {
     let page = &row.task_page;
-    let (offset, named, attention) = match query {
-        TaskQuery::Window(offset) => (*offset, false, None),
-        TaskQuery::Attention(offset) => (0, true, Some(*offset)),
-        TaskQuery::Pins { .. } | TaskQuery::LookupId(_) | TaskQuery::LookupKey(_) => {
-            (0, true, None)
-        }
+    let (offset, named) = match query {
+        TaskQuery::Window(offset) => (*offset, false),
+        TaskQuery::LookupId(_) | TaskQuery::LookupKey(_) => (0, true),
     };
     if !page.valid(offset, named)
-        || !page.valid_attention(attention)
         || row.tasks.len() > 50
         || row.reports.len() > 200
         || row.reports.len() as u64 > page.reports
@@ -176,10 +121,6 @@ fn valid_tasks(row: &TaskWindow, query: &TaskQuery) -> bool {
         .iter()
         .map(|report| (&report.id, report))
         .collect();
-    let named_reports = |id: &String| match query {
-        TaskQuery::Pins { reports, .. } => reports.contains(id),
-        _ => false,
-    };
     if reports.len() != row.reports.len() || row.reports.iter().any(|report| !report.valid()) {
         return false;
     }
@@ -211,11 +152,7 @@ fn valid_tasks(row: &TaskWindow, query: &TaskQuery) -> bool {
             || late < task.late_reports().len() as u64
             || task.late_reports().len() > 1
             || own.clone().count() as u64 > task.report_count
-            || own
-                .clone()
-                .filter(|report| !named_reports(&report.id))
-                .count()
-                > 3
+            || own.clone().count() > 3
             || task
                 .report()
                 .into_iter()
@@ -229,22 +166,8 @@ fn valid_tasks(row: &TaskWindow, query: &TaskQuery) -> bool {
                 })
             || *count > page.counts.get(&task.status).copied().unwrap_or(0)
             || match query {
-                TaskQuery::Pins { ids, .. } => {
-                    !ids.contains(&task.id) && !own.clone().any(|report| named_reports(&report.id))
-                }
                 TaskQuery::LookupId(id) => &task.id != id,
                 TaskQuery::LookupKey(key) => &task.key != key,
-                TaskQuery::Attention(_) => {
-                    task.order < 50
-                        || !(matches!(task.status, TaskStatus::NeedsInput | TaskStatus::Failed)
-                            || own.clone().any(|report| {
-                                report
-                                    .extra
-                                    .get("notificationStatus")
-                                    .is_some_and(|value| value == "pending")
-                            })
-                            || task.missing_report())
-                }
                 TaskQuery::Window(_) => !(page.offset..page.end).contains(&task.order),
             }
         {
@@ -253,5 +176,5 @@ fn valid_tasks(row: &TaskWindow, query: &TaskQuery) -> bool {
     }
     row.reports
         .iter()
-        .all(|report| keys.contains(&report.task_key) || named_reports(&report.id))
+        .all(|report| keys.contains(&report.task_key))
 }
