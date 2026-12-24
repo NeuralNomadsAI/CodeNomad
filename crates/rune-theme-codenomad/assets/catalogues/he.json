@@ -2538,6 +2538,7 @@
   "rune.no": "לא",
   "rune.older": "הודעות קודמות",
   "rune.open_error": "הפתיחה נכשלה · בדוק תיקייה או הפעלה",
+  "rune.opencode_update_required": "נדרש עדכון של OpenCode · מותקנת {version}, מינימום {minimum}",
   "rune.other_values": "ערכים אחרים",
   "rune.pairing_guide": "באפליקציית CodeNomad במחשב, צרו קישור צימוד דרך הגדרות → גישה מרוחקת. בשרת ללא צג, הריצו codenomad-rs pair. פתחו את הקישור במכשיר הזה.",
   "rune.prompt": "הודעה",

@@ -2538,6 +2538,7 @@
   "rune.no": "No",
   "rune.older": "Older messages",
   "rune.open_error": "Opening failed · Check folder or session",
+  "rune.opencode_update_required": "OpenCode update required · installed {version}, minimum {minimum}",
   "rune.other_values": "Other values",
   "rune.pairing_guide": "On the CodeNomad desktop host, create a pairing link in Settings → Remote Access. On a headless server, run codenomad-rs pair. Open the link on this device.",
   "rune.prompt": "Message",

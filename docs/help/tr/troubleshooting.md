@@ -51,6 +51,8 @@ Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri
 2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.3**; önerilen/doğrulanan sürüm: **2.6.7**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
 
+OpenCode alt sınırdan eskiyse proje açıldığında iki sürüm de gösterilir ve **OpenCode Ayarlarını Aç** sunulur.
+
 **Sorun giderme** altındaki **OpenCode hizmetini yeniden başlat** hemen yeniden başlatır. Yeniden başlatma tüm bağlı istemcilerde etkin işi keser ve oturum geçmişini korur. **OpenCode yapılandırmasını yeniden yükle** de hemen çalışır; süreci çalışır tutar, yüklenmiş konumları yeniden oluşturur ve bekleyen sorularla izinleri iptal eder. Her iki işlemi de çalışmanın kesileceği bir zamana planlayın.
 
 WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost yönlendirmesini doğrulayın. Hizmet yaşam döngüsü Linux içinde çalışır; CodeNomad yine de Windows'tan loopback uç noktasına erişmelidir. Hizmet kaydını/veritabanını asla düzenlemeyin veya Windows'tan tahmini Linux süreç kimliklerine sinyal göndermeyin.

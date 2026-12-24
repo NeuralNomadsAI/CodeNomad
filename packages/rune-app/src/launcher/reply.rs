@@ -18,8 +18,9 @@ use std::collections::{HashMap, HashSet};
 
 fn notify_error(s: &mut State, category: Category, key: &'static str) {
     if let Some(source) = crate::settings::notification_source(s) {
+        let body = super::opencode_update::announcement(s, key);
         s.notifications
-            .enqueue_outcome(source, category, None, crate::strings::t(key), true);
+            .enqueue_outcome(source, category, None, body, true);
     }
 }
 
@@ -649,6 +650,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     l.projects_stale = true;
                 }
                 l.error = Some(key);
+                super::opencode_update::record(l, &error);
                 super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
                 if key == "rune.restore_error" {
                     crate::workspace::clear_failed_background_restore(s);

@@ -29,6 +29,38 @@ fn folder_paths_native_open_sends_the_exact_selected_folder() {
 }
 
 #[test]
+fn a_folder_refused_for_an_outdated_opencode_offers_the_update() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = base_home_state();
+        let (wake, woken) = wake_channel();
+        let l = s.screen.launcher_mut().unwrap();
+        l.wake = wake;
+        l.connection = Some(http.backend.clone());
+        l.folder = rune::TextEdit::new("/repo");
+        launcher::open(&mut s, &mut rune::Tx::default());
+        http.accept()
+            .await
+            .reply(
+                426,
+                json!({"error": "opencode_update_required",
+                    "actualVersion": "2.6.6", "minimumVersion": "2.6.7"}),
+            )
+            .await;
+        wait_woken(&woken, Duration::from_secs(3), "the refusal", || {
+            let _ = launcher::poll(&mut s, &mut rune::Tx::default());
+            !s.screen.launcher().unwrap().pending
+        });
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        assert!(rt.find("launcher-opencode-update").is_some());
+        let text = rt.texts().join("\n");
+        assert!(text.contains("2.6.6") && text.contains("2.6.7"), "{text}");
+    });
+}
+
+#[test]
 fn selection_retry_repeats_failed_title_search() {
     platform::block_on(async {
         let http = Http::new().await;

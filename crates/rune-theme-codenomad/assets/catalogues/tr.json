@@ -2538,6 +2538,7 @@
   "rune.no": "Hayır",
   "rune.older": "Önceki mesajlar",
   "rune.open_error": "Açılamadı · Klasörü veya oturumu kontrol edin",
+  "rune.opencode_update_required": "OpenCode güncellemesi gerekli · yüklü {version}, en az {minimum}",
   "rune.other_values": "Diğer değerler",
   "rune.pairing_guide": "CodeNomad masaüstü uygulamasında Ayarlar → Uzak Erişim bölümünden bir eşleştirme bağlantısı oluşturun. Ekransız bir sunucuda codenomad-rs pair çalıştırın. Bağlantıyı bu cihazda açın.",
   "rune.prompt": "Mesaj",

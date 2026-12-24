@@ -2538,6 +2538,7 @@
   "rune.no": "होइन",
   "rune.older": "पुराना सन्देशहरू",
   "rune.open_error": "खोल्न असफल · फोल्डर वा सत्र जाँच्नुहोस्",
+  "rune.opencode_update_required": "OpenCode अद्यावधिक आवश्यक · स्थापित {version}, न्यूनतम {minimum}",
   "rune.other_values": "अन्य मानहरू",
   "rune.pairing_guide": "CodeNomad को डेस्कटप एपमा सेटिङहरू → रिमोट पहुँचबाट जोडा मिलाउने लिङ्क बनाउनुहोस्। स्क्रिन नभएको सर्भरमा codenomad-rs pair चलाउनुहोस्। यो उपकरणमा लिङ्क खोल्नुहोस्।",
   "rune.prompt": "सन्देश",

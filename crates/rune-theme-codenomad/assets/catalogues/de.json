@@ -2538,6 +2538,7 @@
   "rune.no": "Nein",
   "rune.older": "Ältere Nachrichten",
   "rune.open_error": "Öffnen fehlgeschlagen · Ordner oder Sitzung prüfen",
+  "rune.opencode_update_required": "OpenCode-Update erforderlich · installiert {version}, mindestens {minimum}",
   "rune.other_values": "Andere Werte",
   "rune.pairing_guide": "Erstellen Sie in der CodeNomad-Desktop-App unter Einstellungen → Remote-Zugriff einen Kopplungslink. Führen Sie auf einem Headless-Server codenomad-rs pair aus. Öffnen Sie den Link auf diesem Gerät.",
   "rune.prompt": "Nachricht",
