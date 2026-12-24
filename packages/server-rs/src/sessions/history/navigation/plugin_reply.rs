@@ -158,7 +158,12 @@ async fn call(navigation: &Navigation<'_>, held: &mut Held<'_>) -> Result<(&'sta
                 rpc_input = &read.input;
             }
             Some(_) if held.cached => prove_again(navigation, held).await?,
-            _ => return Err(unanswered(navigation).await),
+            _ => {
+                // Finding the cause reads no response: others get the slot and the memory meanwhile.
+                drop(held.mem.take());
+                drop(held.slot.take());
+                return Err(unanswered(navigation).await);
+            }
         }
         recheck(navigation).await?;
         if held.mem.is_none() {

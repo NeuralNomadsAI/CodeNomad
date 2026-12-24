@@ -25,6 +25,13 @@ pub(in crate::sessions) enum PluginPollMode {
     Builtin,
 }
 
+impl PluginPollMode {
+    /// How our own plugin's catalogue reads: provisioned late while provisioning is active.
+    pub(in crate::sessions) fn codenomad(endpoint: &std::sync::Arc<crate::opencode::Endpoint>) -> Self {
+        if crate::bundled_plugins::lifecycle::provisioning_active(endpoint) { Self::Provisioned } else { Self::Builtin }
+    }
+}
+
 fn settled_non_active(status: &str) -> bool {
     matches!(status, "failed" | "disabled" | "inactive" | "unloaded")
 }
@@ -37,6 +44,7 @@ fn settled_status(status: Option<&str>) -> bool {
 pub(in crate::sessions) async fn plugin_absent(
     plugin: &str,
     directory: &str,
+    mode: PluginPollMode,
     request: reqwest::RequestBuilder,
 ) -> bool {
     let Ok(listed) = request.query(&[("location[directory]", directory)]).send().await else { return false };
@@ -48,7 +56,12 @@ pub(in crate::sessions) async fn plugin_absent(
     catalogue["location"]["directory"] == directory
         && match rows.iter().find(|row| row["id"] == plugin) {
             Some(entry) => entry["state"]["status"].as_str().is_some_and(settled_non_active),
-            None => !rows.is_empty() && rows.iter().all(|row| settled_status(row["state"]["status"].as_str())),
+            // Still to come when it is provisioned.
+            None => {
+                mode == PluginPollMode::Builtin
+                    && !rows.is_empty()
+                    && rows.iter().all(|row| settled_status(row["state"]["status"].as_str()))
+            }
         }
 }
 

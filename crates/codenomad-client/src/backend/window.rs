@@ -156,6 +156,11 @@ impl Backend {
         self.client.history_unreadable(&self.workspace)
     }
 
+    /// A lost connection may come back to another OpenCode or CodeNomad.
+    pub(crate) fn forget_history_unreadable(&self) {
+        self.client.set_history_unreadable(&self.workspace, None);
+    }
+
     fn note_unreadable(&self, window: &Value) {
         let cause = history::Unreadable::of(window);
         self.client.set_history_unreadable(&self.workspace, cause);

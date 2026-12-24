@@ -95,7 +95,8 @@ async fn unanswerable(
         .basic_auth("opencode", Some(&endpoint.password))
         .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
     let plugin = crate::sessions::pending::CODENOMAD_PLUGIN;
-    crate::sessions::pending::plugin_absent(plugin, directory, request).await.then_some(cause)
+    let mode = crate::sessions::pending::PluginPollMode::codenomad(endpoint);
+    crate::sessions::pending::plugin_absent(plugin, directory, mode, request).await.then_some(cause)
 }
 
 async fn project<T: Send + 'static>(

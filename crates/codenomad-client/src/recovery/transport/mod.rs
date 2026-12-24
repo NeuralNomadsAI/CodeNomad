@@ -251,6 +251,7 @@ impl<'a> TransportLoop<'a> {
                 }
                 self.reader.initial_window = None;
                 ReadingLane::invalidate_connection(self.reading);
+                self.backend.forget_history_unreadable();
                 self.stream_gap = self.opened && self.attempts == 0;
                 self.opened = false;
                 self.connection_closed = true;
@@ -296,6 +297,7 @@ impl<'a> TransportLoop<'a> {
                 // history also reflects stream_offline for pagination buttons.
                 self.stream_gap = self.opened;
                 ReadingLane::invalidate_connection(self.reading);
+                self.backend.forget_history_unreadable();
                 self.reader.dirty = true;
                 self.reader.invalidate_inbox_flight();
                 self.reader.inbox_published = false;

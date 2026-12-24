@@ -2,7 +2,7 @@
 use super::{
     BlockingError, InterruptGuard,
     binding::EndpointKey,
-    in_snapshot, proof, resolve_or_cached_candidate,
+    binding_cache, in_snapshot, resolve_or_cached_candidate,
     storage::{StorageError, verify_base_schema},
 };
 use std::sync::Arc;
@@ -25,8 +25,10 @@ pub(crate) async fn unreadable(
         Ok(found) => found,
         Err(fallback) => return cause(fallback),
     };
-    if let Err(fallback) = proof::ensure(app, endpoint, &key, &path, &file_id, deadline).await {
-        return cause(fallback);
+    // Only a database already proven is read. A proof still missing may yet come: the read that
+    // waited for it was the wait.
+    if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&key, &path, &file_id) {
+        return None;
     }
     let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
     let cancel = CancellationToken::new();
