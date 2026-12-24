@@ -338,6 +338,11 @@ and agent (`packages/rune-app/src/chat/reader/pages.rs`).
 First/Latest and [edge paging](#earlier-messages-are-missing-at-the-top) use
 bounded reads. A jump can stay local when the current window contains the endpoint.
 For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
+The reading position is kept with the
+[saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation),
+also alone when the window is an older page, and recorded once the view settles:
+closing the application sends nothing. Reopening reads the window around it. A
+message asked for, such as a search result, wins over the saved position.
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).

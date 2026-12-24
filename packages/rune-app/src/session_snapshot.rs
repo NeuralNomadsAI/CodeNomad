@@ -87,14 +87,26 @@ impl Snapshot {
             let Some(keep) = self.messages.iter().position(|row| row.id == boundary) else {
                 return false;
             };
-            self.messages.truncate(keep);
+            let undone = self.messages.split_off(keep);
             self.cut_at = Some(boundary.to_owned());
+            // A place older than the copy is not among the undone messages: it stays.
             if let Bookmark::Message { id, .. } = &self.bookmark
-                && !self.messages.iter().any(|row| row.id == *id)
+                && undone.iter().any(|row| row.id == *id)
             {
                 self.bookmark = Bookmark::Latest;
             }
         }
         !self.messages.is_empty()
+    }
+
+    /// `false` when the reader was on a message this copy cannot open at, painting it would show
+    /// other messages, then jump. A copy read from disk holds prose only, so no exact place.
+    pub(crate) fn holds_place(&self) -> bool {
+        match &self.bookmark {
+            Bookmark::Latest => true,
+            Bookmark::Message { id, .. } => {
+                self.hydrated && self.messages.iter().any(|row| row.id == *id)
+            }
+        }
     }
 }

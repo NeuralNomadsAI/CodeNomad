@@ -95,6 +95,8 @@ pub(crate) struct Cache {
     max_warm_bytes: usize,
     #[cfg(not(target_arch = "wasm32"))]
     disk: disk::Disk,
+    /// The position on screen, and when to record it.
+    seen: Option<(String, crate::chat::reading::Bookmark, Option<f64>)>,
 }
 
 impl Default for Cache {
@@ -106,6 +108,7 @@ impl Default for Cache {
             max_warm_bytes,
             #[cfg(not(target_arch = "wasm32"))]
             disk: disk::Disk::default(),
+            seen: None,
         }
     }
 }
@@ -118,28 +121,62 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
-/// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
-/// where it was read.
+/// A conversation which cannot be saved as it is (offline, previewed or read on an older page)
+/// still keeps the place where it was read.
 pub(crate) fn remember(s: &mut State) {
-    // An older page, a failed one or a copy not yet scrolled to its place says nothing about it.
+    // A failed page or a copy not yet scrolled to its place says nothing about it.
     if !save(s)
         && !s.messages.is_empty()
-        && !s.history_detached
         && !s.history_error
         && let Some(reader) = &s.reader
         && !reader.has_pending_scroll()
-        && let Some((scope, _)) = reader.snapshot_scope.as_deref()
+        && let Some((scope, fence)) = reader.snapshot_scope.as_deref()
+        && let Some((_, workspace, session)) = s.transcript_display.scope()
+        && scope.session == session
     {
         let bookmark = reader.bookmark_at(
             s.transcript_display.reading(),
             s.tool_diff_preferences.history_bounds.get(),
         );
         let filter_header = shown_filter(s);
-        s.session_snapshots
-            .keep_position(scope, filter_header.as_deref(), bookmark);
+        s.session_snapshots.keep_position(
+            scope,
+            workspace,
+            fence,
+            filter_header.as_deref(),
+            bookmark,
+        );
     }
 }
 
+/// How long a reading position holds before it is recorded.
+const PLACE_SETTLE: f64 = 0.5;
+
+/// Records where the reader stopped: closing the application tells nothing, so a position only
+/// recorded on leaving the conversation is lost.
+pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
+    let Some(reader) = &s.reader else { return };
+    let place = reader.bookmark_at(
+        s.transcript_display.reading(),
+        s.tool_diff_preferences.history_bounds.get(),
+    );
+    let Some((_, _, session)) = s.transcript_display.scope() else {
+        return;
+    };
+    let seen = &mut s.session_snapshots.seen;
+    if seen
+        .as_ref()
+        .is_none_or(|(at, last, _)| at != session || *last != place)
+    {
+        *seen = Some((session.to_owned(), place, Some(now + PLACE_SETTLE)));
+        tx.wake_after(std::time::Duration::from_secs_f64(PLACE_SETTLE));
+    } else if let Some((_, _, due)) = seen
+        && due.is_some_and(|due| now >= due)
+    {
+        *due = None;
+        remember(s);
+    }
+}
 /// The filter of the rows on screen.
 fn shown_filter(s: &State) -> Option<String> {
     s.reader

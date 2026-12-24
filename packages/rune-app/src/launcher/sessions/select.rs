@@ -563,6 +563,11 @@ fn choose_from_inner(
             s.session_snapshots
                 .peek_warm_session(candidate, server, &p.path, &row.id)
         });
+    // A copy which cannot open at the saved place would show other messages, then jump.
+    let elsewhere = warm_preview
+        .as_ref()
+        .is_some_and(|snap| !snap.holds_place());
+    let warm_preview = warm_preview.filter(|_| !elsewhere);
     let ticket = ticket.unwrap_or_else(|| s.notifications.navigation_ticket());
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -595,7 +600,7 @@ fn choose_from_inner(
                 &candidate,
                 &fence,
                 &wake,
-                warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
+                elsewhere || warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
                 goal_drain.clone(),
                 prefetch_done,
             );
@@ -611,7 +616,7 @@ fn choose_from_inner(
                     fast_tail,
                     warm: warm_preview,
                     warm_from_cache,
-                    preview_suppressed: false,
+                    preview_suppressed: elsewhere,
                     undo: candidate.known_undo(),
                     candidate,
                     fence,

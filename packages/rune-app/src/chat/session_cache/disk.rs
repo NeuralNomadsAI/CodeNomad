@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::Cache;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
-use crate::{Message, State, platform};
+use crate::{Message, State, chat::reading::Bookmark, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
 
@@ -49,7 +49,7 @@ impl DiskPayload {
                     return None;
                 }
                 let disk = entry.disk.as_ref()?;
-                if disk.messages.is_empty() {
+                if disk.messages.is_empty() && disk.holds_place() {
                     return None;
                 }
                 Some(Self {
@@ -76,9 +76,13 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
             {
                 return None;
             }
-            if entry.disk.messages.is_empty() {
+            if entry.disk.messages.is_empty() && entry.disk.holds_place() {
                 return None;
             }
+            let place = match &entry.disk.bookmark {
+                Bookmark::Latest => Value::Null,
+                Bookmark::Message { id, offset } => json!([id, offset]),
+            };
             let scope = &entry.scope;
             let messages: Vec<_> = entry
                 .disk
@@ -94,8 +98,9 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 entry.disk.can_older,
                 messages,
                 entry.disk.avail_tokens,
-                // Read by position: an application without this field ignores it.
-                entry.disk.cut_at
+                // Read by position: an application without these fields ignores them.
+                entry.disk.cut_at,
+                place
             ]))
         })
         .collect();
@@ -130,7 +135,17 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
             };
             let can_older = value[4].as_bool()?;
             let rows = value[5].as_array()?;
-            if !scope.valid() || rows.is_empty() || rows.len() > MAX_ROWS {
+            let bookmark = match (value[8][0].as_str(), value[8][1].as_f64()) {
+                (Some(id), Some(offset)) if super::valid_row_id(id) => Bookmark::Message {
+                    id: id.into(),
+                    offset: offset as f32,
+                },
+                _ => Bookmark::Latest,
+            };
+            if !scope.valid()
+                || rows.is_empty() && bookmark == Bookmark::Latest
+                || rows.len() > MAX_ROWS
+            {
                 return None;
             }
             let mut bytes = 0;
@@ -172,7 +187,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     can_older,
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
-                    bookmark: crate::chat::reading::Bookmark::Latest,
+                    bookmark,
                     filter_header: None,
                     cut_at: value[7]
                         .as_str()

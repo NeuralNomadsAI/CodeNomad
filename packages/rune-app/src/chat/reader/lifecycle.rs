@@ -121,6 +121,13 @@ impl Reader {
         self.resume_manual_seq = Some(manual_seq);
     }
 
+    /// Reads the history around the saved place of a conversation being opened; rows already
+    /// `shown` there hold it meanwhile.
+    pub(crate) fn resume_place(&mut self, place: Bookmark, reading: &Reading, shown: bool) {
+        self.resume_watching(place, reading);
+        self.pending_scroll = shown;
+    }
+
     pub(crate) fn reuse_search_resume(
         &mut self,
         message: &str,

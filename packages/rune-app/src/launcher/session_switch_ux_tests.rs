@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod reading_position;
 mod reconnect;
 mod selection;
 mod warm_disk_and_prefetch;
@@ -26,6 +27,8 @@ struct Gates {
     moved: Arc<Mutex<std::collections::HashSet<String>>>,
     reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
+    /// The history comes in pages: the last twelve messages, or those around an anchor.
+    paged: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -383,15 +386,36 @@ async fn ux_fixture(
                             .unwrap_or(rows.len());
                         rows.truncate(cut);
                     }
+                    let mut older = json!(null);
+                    let mut newer = json!(null);
+                    if !outline && gates.paged.load(std::sync::atomic::Ordering::SeqCst) {
+                        let target = &request.body["target"];
+                        let at = target["messageID"]
+                            .as_str()
+                            .and_then(|at| rows.iter().position(|row| row["id"] == at));
+                        let (start, end) = match (target["kind"].as_str(), at) {
+                            (Some("around"), Some(at)) => {
+                                (at.saturating_sub(4), rows.len().min(at + 8))
+                            }
+                            _ => (rows.len().saturating_sub(12), rows.len()),
+                        };
+                        if start > 0 {
+                            older = json!({"kind": "before", "messageID": rows[start]["id"]});
+                        }
+                        if end < rows.len() {
+                            newer = json!({"kind": "after", "messageID": rows[end - 1]["id"]});
+                        }
+                        rows = rows[start..end].to_vec();
+                    }
                     let value = if outline {
                         json!({"status": "outline", "rows": []})
                     } else {
                         json!({
                             "status": "window",
                             "messages": rows,
-                            "older": null,
-                            "newer": null,
-                            "latest": true
+                            "older": older,
+                            "latest": newer.is_null(),
+                            "newer": newer
                         })
                     };
                     let row = session_record_with_revert(id, revert.as_deref());
