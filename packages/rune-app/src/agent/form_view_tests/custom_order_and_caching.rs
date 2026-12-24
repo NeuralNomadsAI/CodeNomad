@@ -1,4 +1,7 @@
-use super::{find_node, focused_key, has_state, press_key, render_form, state_with_form, tap};
+use super::{
+    find_node, focused_key, form_work, has_state, press_key, render_form, state_with_form, tap,
+};
+use crate::agent::string_constraints::MAX_SINGLE_MATCH_STEPS;
 use crate::{State, agent_api::Form, agent_forms};
 use rune::{Cx, Env, Key, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
@@ -228,10 +231,12 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
             fields: hard_fields,
         };
         let (state, _rx) = state_with_form(hard_form);
-        let t0 = std::time::Instant::now();
+        form_work::BUILDS.take();
+        form_work::REGEX_STEPS.take();
         let mut brt = Runtime::new(
             state,
             |s: &State, cx: &mut Cx<State>| {
+                form_work::add(&form_work::BUILDS, 1);
                 layout::render(cx, |_| {
                     let Some(a) = s.agent.as_ref() else {
                         return col();
@@ -245,9 +250,12 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
         );
         brt.frame(0.0);
         brt.frame(1.0 / 60.0);
+        // One distinct match, cached once exhausted; the spare one covers a parallel test
+        // evicting the global cache.
+        let (builds, steps) = (form_work::BUILDS.take(), form_work::REGEX_STEPS.take());
         assert!(
-            t0.elapsed() < std::time::Duration::from_secs(2),
-            "32x a{{256}}b form_panel rebuilds must stay bounded via shared budget + cache"
+            steps > 0 && steps <= (builds + 1) * MAX_SINGLE_MATCH_STEPS,
+            "32x a{{256}}b form_panel rebuilds must stay bounded via shared budget + cache: {steps} steps, {builds} builds"
         );
 
         // 7. 64-radio group with a 1 MiB field description keeps the description once on the

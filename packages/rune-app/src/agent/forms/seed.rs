@@ -82,6 +82,8 @@ fn fresh_draft(field: &Value, owner: &Arc<FormOwner>) -> Draft {
                 let mut raw_default: Vec<MultiselectOrderEntry> = Vec::new();
                 let mut overflow = false;
                 for raw in values.iter().filter_map(Value::as_str) {
+                    #[cfg(test)]
+                    crate::agent::form_work::add(&crate::agent::form_work::DEFAULT_ITEMS, 1);
                     let is_allowed = allowed.iter().any(|opt| opt.value == raw);
                     let is_any_declared =
                         is_allowed || declared.as_ref().is_some_and(|all| all.contains(raw));

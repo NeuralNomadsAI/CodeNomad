@@ -1,4 +1,5 @@
-use super::{find_input, find_node, has_state, render_form, state_with_form};
+use super::{find_input, find_node, form_work, has_state, render_form, state_with_form};
+use crate::agent::string_constraints::{MAX_MATCH_STEPS, MAX_SINGLE_MATCH_STEPS};
 use crate::{agent_api::Form, agent_forms};
 use rune::{Env, Runtime};
 use serde_json::json;
@@ -26,14 +27,17 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
                 "default": long_a
             })],
         };
-        let t0 = std::time::Instant::now();
+        form_work::BUILDS.take();
+        form_work::REGEX_STEPS.take();
         let (state, _rx) = state_with_form(match_dos_form);
         let mut mrt = Runtime::new(state, render_form, (420.0, 520.0), Env::new(false, 1.0));
         mrt.frame(0.0);
         let mtree = mrt.accessibility_json();
+        // Each build evaluates the form twice (fields, actions), with one match per evaluation.
+        let (builds, steps) = (form_work::BUILDS.take(), form_work::REGEX_STEPS.take());
         assert!(
-            t0.elapsed() < std::time::Duration::from_secs(2),
-            "bounded regex matcher must not stall on 20,000-char input"
+            steps > 0 && steps <= builds * 2 * MAX_SINGLE_MATCH_STEPS,
+            "bounded regex matcher must not stall on 20,000-char input: {steps} steps, {builds} builds"
         );
         assert!(
             !has_state(find_node(&mtree, "answer-question").unwrap(), "disabled"),
@@ -253,13 +257,15 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
             title: "Heavy regex".into(),
             fields: heavy_fields,
         };
-        let t_heavy = std::time::Instant::now();
+        form_work::BUILDS.take();
+        form_work::REGEX_STEPS.take();
         let (state, _rx) = state_with_form(heavy_form);
         let mut hrt16 = Runtime::new(state, render_form, (420.0, 620.0), Env::new(false, 1.0));
         hrt16.frame(0.0);
+        let (builds, steps) = (form_work::BUILDS.take(), form_work::REGEX_STEPS.take());
         assert!(
-            t_heavy.elapsed() < std::time::Duration::from_secs(2),
-            "32x64 regex option scan must share a form-level work budget and stay responsive"
+            steps > 0 && steps <= builds * 2 * MAX_MATCH_STEPS,
+            "32x64 regex option scan must share a form-level work budget: {steps} steps, {builds} builds"
         );
 
         // 2. Oversized custom multiselect default (100,000 comma items) does not materialize
@@ -283,14 +289,15 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
                 "default": huge_defaults
             })],
         };
-        let t_huge = std::time::Instant::now();
+        form_work::DEFAULT_ITEMS.take();
         let (state, _rx) = state_with_form(huge_ms_form);
         let mut humrt = Runtime::new(state, render_form, (420.0, 520.0), Env::new(false, 1.0));
         humrt.frame(0.0);
         let humtree = humrt.accessibility_json();
-        assert!(
-            t_huge.elapsed() < std::time::Duration::from_secs(2),
-            "oversized multiselect default must fail fast without allocating 100k checkboxes"
+        assert_eq!(
+            form_work::DEFAULT_ITEMS.take(),
+            0,
+            "oversized multiselect default must be rejected on its length, before any item is read"
         );
         assert!(
             humrt.state.agent.as_ref().unwrap().drafts[&("form-r16-huge-ms".into(), "tags".into())]
