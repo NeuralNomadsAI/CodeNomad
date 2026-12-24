@@ -2528,6 +2528,7 @@
   "rune.no": "No",
   "rune.older": "Mensajes anteriores",
   "rune.open_error": "Error al abrir · Revisa carpeta o sesión",
+  "rune.opencode_update_required": "Actualización de OpenCode necesaria · instalada {version}, mínima {minimum}",
   "rune.other_values": "Otros valores",
   "rune.pairing_guide": "En la aplicación de escritorio de CodeNomad, crea un enlace de emparejamiento en Configuración → Acceso remoto. En un servidor sin pantalla, ejecuta codenomad-rs pair. Abre el enlace en este dispositivo.",
   "rune.prompt": "Mensaje",

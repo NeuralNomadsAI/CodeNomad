@@ -51,6 +51,8 @@ For environment overrides, use **Advanced → Environment Variables**.
 2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.6.7**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
+When OpenCode is older than the minimum, opening a project shows both versions and offers **Open OpenCode Settings**.
+
 **Restart OpenCode service** is available under **Troubleshooting** and restarts immediately. It interrupts active work in every connected client and retains session history. **Reload OpenCode configuration** also runs immediately; it keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.
 
 For a WSL executable, confirm the intended distribution and Windows localhost forwarding. Service lifecycle runs inside Linux; CodeNomad must still reach its loopback endpoint from Windows. Never edit the service registration/database or signal guessed Linux process IDs from Windows.

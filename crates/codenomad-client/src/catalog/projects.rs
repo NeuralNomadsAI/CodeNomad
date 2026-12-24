@@ -3,8 +3,11 @@ use super::{Backend, Project, Result, read_json, valid_id};
 use futures_lite::StreamExt;
 use serde_json::{Value, json};
 
-#[derive(Debug)]
-pub struct CreationRefused;
+#[derive(Debug, Default)]
+pub struct CreationRefused {
+    /// The installed and minimum OpenCode releases, when OpenCode must be updated first.
+    pub opencode_update: Option<(String, String)>,
+}
 impl std::fmt::Display for CreationRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("workspace creation refused before publication")
@@ -13,6 +16,22 @@ impl std::fmt::Display for CreationRefused {
 impl std::error::Error for CreationRefused {}
 
 async fn creation_response(response: reqwest::Response) -> Result<Value> {
+    // The server refuses an OpenCode it cannot work with before publishing anything.
+    if response.status() == reqwest::StatusCode::UPGRADE_REQUIRED {
+        // `super::read_json` rejects an error status before reading what it says.
+        let data = crate::backend::read_json(response).await?;
+        if data["error"] != "opencode_update_required" {
+            return Err("workspace creation rejected with uncertain ownership".into());
+        }
+        let version = |key: &str| {
+            data[key]
+                .as_str()
+                .filter(|v| !v.is_empty() && v.len() <= 64 && !v.contains(char::is_control))
+                .map(str::to_owned)
+        };
+        let opencode_update = version("actualVersion").zip(version("minimumVersion"));
+        return Err(CreationRefused { opencode_update }.into());
+    }
     if response.status() != reqwest::StatusCode::BAD_REQUEST {
         return read_json(response).await;
     }
@@ -37,7 +56,7 @@ async fn creation_response(response: reqwest::Response) -> Result<Value> {
             | "Workspace directory is being removed"
             | "Workspace manager is shutting down"
     ) {
-        return Err(CreationRefused.into());
+        return Err(CreationRefused::default().into());
     }
     Err("workspace creation rejected with uncertain ownership".into())
 }
@@ -46,7 +65,7 @@ impl Backend {
     /// Creates an independent occurrence; the request retains cleanup ownership until released.
     pub async fn create_project(&self, path: &str, request_id: &str) -> Result<Project> {
         if !crate::server_path::absolute(path) {
-            return Err(CreationRefused.into());
+            return Err(CreationRefused::default().into());
         }
         let request_id = claim(request_id)?;
         let data = creation_response(

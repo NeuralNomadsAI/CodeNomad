@@ -27,6 +27,7 @@ pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
 mod menus;
+pub(crate) mod opencode_update;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 mod pairing_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -260,6 +261,7 @@ pub struct Launcher {
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
+    opencode_update: Option<opencode_update::Outdated>,
     pub creation_uncertain: bool,
     pub creation_uncertain_linked: Option<String>,
     pub openings: crate::workspace::opening::Openings,
@@ -682,6 +684,7 @@ impl Launcher {
             pending: starting,
             listing: false,
             error: None,
+            opencode_update: None,
             creation_uncertain: false,
             creation_uncertain_linked: None,
             openings: Default::default(),
@@ -768,7 +771,6 @@ impl Launcher {
         self.result = Some(input);
         let wake = self.wake.clone();
         crate::platform::spawn(async move {
-            // Only the operation label reaches the UI; responses and credentials stay private.
             let result = if cancel_on_close {
                 let Some(result) = codenomad_client::runtime::until_closed(&out, f).await else {
                     return;
@@ -789,7 +791,7 @@ impl Launcher {
                         Err(error.into())
                     }
                 }
-                Err(_) => Err(error.into()),
+                Err(err) => Err(opencode_update::job_error(error, err)),
             };
             let _ = out.send(result).await;
             wake();

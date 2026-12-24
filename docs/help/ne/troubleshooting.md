@@ -51,6 +51,8 @@ owned worktree वा conversation placement verify गर्न नसके �
 2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.6.7**।
 3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
 
+OpenCode minimum भन्दा पुरानो हुँदा project खोल्दा दुवै संस्करण देखाइन्छ र **OpenCode सेटिङहरू खोल्नुहोस्** उपलब्ध हुन्छ।
+
 **समस्या समाधान** अन्तर्गत **OpenCode सेवा पुनः सुरु गर्नुहोस्** तुरुन्तै चल्छ। यसले जडान भएका सबै क्लाइन्टको सक्रिय काम रोक्छ र सत्रको इतिहास राख्छ। **OpenCode कन्फिगरेसन पुनः लोड गर्नुहोस्** पनि तुरुन्तै चल्छ; यसले प्रक्रिया चलिरहने राख्छ, लोड भएका स्थान फेरि बनाउँछ र बाँकी प्रश्न र अनुमति रद्द गर्छ। यी काम गर्नुअघि काम रोकिने समय मिलाउनुहोस्।
 
 WSL executable मा अभिप्रेत वितरण र Windows localhost forwarding जाँच्नुहोस्। service lifecycle Linux भित्र चल्छ; CodeNomad ले Windows बाट loopback endpoint पुग्नुपर्छ। service registration/database सम्पादन वा अनुमानित Linux process ID लाई Windows बाट signal नगर्नुहोस्।

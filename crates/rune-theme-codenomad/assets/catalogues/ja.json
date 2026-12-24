@@ -2528,6 +2528,7 @@
   "rune.no": "いいえ",
   "rune.older": "以前のメッセージ",
   "rune.open_error": "開けません · フォルダーまたはセッションを確認",
+  "rune.opencode_update_required": "OpenCode の更新が必要です · インストール済み {version}、最小 {minimum}",
   "rune.other_values": "その他の値",
   "rune.pairing_guide": "CodeNomad のデスクトップアプリで、設定 → リモートアクセスからペアリングリンクを作成します。ヘッドレスサーバーでは codenomad-rs pair を実行します。この端末でリンクを開いてください。",
   "rune.prompt": "メッセージ",

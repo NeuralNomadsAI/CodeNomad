@@ -239,9 +239,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if busy {
             block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
         }
-        if let Some(error) = l.error {
-            block = block.child(rune_theme_codenomad::feedback::inline_error(t(error)));
-        }
+        block = block.children(launcher::opencode_update::failure(l, &scope));
         Some(block)
     } else {
         None
