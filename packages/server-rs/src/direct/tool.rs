@@ -1,5 +1,4 @@
-//! `tools.codenomad.direct` as this server gives it: the definition and input checks of the plugin over the same
-//! `bridge` as the plugin's requests, with the plugin's words.
+//! `tools.codenomad.direct`: its definition and input checks over the `bridge`.
 use axum::Json;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -7,17 +6,16 @@ use tokio_util::sync::CancellationToken;
 use super::model::{valid_mission_id, valid_thread_id, valid_token};
 use crate::Shared;
 
-const DEFINITION: &str = include_str!("../../../opencode-plugins/src/opencode/direct/tool.json");
+const DEFINITION: &str = include_str!("tool.json");
 /// As memory: a longer result would not fit the frame of the link and would close it for every tool.
 const MAX_RESULT: usize = 512 * 1024;
-/// The checks and the words below: keep in step with `opencode/direct/desktop-plugin.ts`.
 const INVALID: &str = "Invalid direct message input. Use action 'publish' with text (and optional kind/title/label/choices/sourceRef/clientMessageId) or action 'read' (with optional threadId).";
 
 pub fn definition() -> Value {
     serde_json::from_str(DEFINITION).expect("the shared tool definition")
 }
 
-/// The JSON the plugin returns, or its error. `reaches` is asked before a publication only: whether a `direct-probe`
+/// The JSON the call returns, or its error. `reaches` is asked before a publication only: whether a `direct-probe`
 /// would say that this server takes the conversation.
 pub async fn call(
     app: &Shared,
@@ -61,7 +59,7 @@ async fn run(
     command: Value,
     reaches: impl Future<Output = bool>,
 ) -> Result<Value, String> {
-    // As the plugin, which first asks whether a server may take a publication.
+    // Whether a server may take the publication comes first.
     if mode == "direct-publish" && !reaches.await {
         return Err("No owning CodeNomad backend is reachable for this session".to_owned());
     }
@@ -83,7 +81,7 @@ fn shaped(value: &Value, required: &[&str], fields: &[(&str, Check)]) -> bool {
     })
 }
 
-/// A string of 1 to `most` UTF-16 units, as the plugin counts.
+/// A string of 1 to `most` UTF-16 units, as JavaScript counts them.
 fn sized(value: &Value, most: usize) -> bool {
     value.as_str().is_some_and(|text| (1..=most).contains(&text.encode_utf16().count()))
 }
@@ -93,7 +91,7 @@ fn choice(value: &Value) -> bool {
     shaped(value, &["id", "label"], &[("id", id), ("label", |value| sized(value, 120))])
 }
 
-/// What the plugin sends to the bridge for this input: its mode and command.
+/// What this input asks of the bridge: its mode and command.
 fn command(input: &Value) -> Result<(&'static str, Value), &'static str> {
     let mut command = input.clone();
     let action = command.as_object_mut().and_then(|command| command.remove("action"));

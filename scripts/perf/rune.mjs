@@ -32,8 +32,6 @@ export async function withRune(binary, rustBinary, daemon, session, root, run) {
   binary = resolveLocalExecutable(binary, 'Rune client binary')
   rustBinary = resolveLocalExecutable(rustBinary, 'Rust server binary')
   assert.equal((await daemon.call('GET','/api/info')).pid,daemon.pid,'Rune workload must use the owned benchmark daemon')
-  assert(daemon.pruning,'Rune benchmark requires explicitly provisioned pruning capability')
-  await daemon.pruning.window(session)
   return withBackend(daemon, undefined, root, true, async (origin, cookie, {password, backendPid, fetch: backendFetch}) => {
     const opened = await backendFetch(`${origin}/api/workspaces`, {method: 'POST', headers: {'content-type': 'application/json', cookie: `codenomad_session=${cookie}`},
       body: JSON.stringify({path: daemon.project}), signal: AbortSignal.timeout(30_000)})
@@ -45,7 +43,7 @@ export async function withRune(binary, rustBinary, daemon, session, root, run) {
     const historyBody=await history.json()
     await writeFile(path.join(root,'history-capability.json'),JSON.stringify({nativeWindowProven:true,httpStatus:history.status,
       status:historyBody.status??'invalid',reason:historyBody.reason,messages:Array.isArray(historyBody.messages)?historyBody.messages.length:undefined},null,2))
-    assert(history.ok&&historyBody.status==='window','Rust history capability unavailable; inspect history-capability.json and native pruning-proof.json')
+    assert(history.ok&&historyBody.status==='window','Rust history capability unavailable; inspect history-capability.json')
     const rustRelay = await createAttestedRelay(origin, backendPid, {requireClientAttestation: true})
     try {
     const group = process.platform !== 'win32'

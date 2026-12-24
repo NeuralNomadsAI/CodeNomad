@@ -229,17 +229,7 @@ impl PluginsPanel {
                                     self.add_spec = TextEdit::new("");
                                     self.add_error = None;
                                     self.add_info_open = false;
-                                    self.open_info_key = None;
                                     self.feedback_error = None;
-                                    self.runtime_unconfirmed.clear();
-                                } else {
-                                    self.runtime_unconfirmed.retain(|plugin_id| {
-                                        snap.controls.iter().any(|c| {
-                                            c.id == *plugin_id
-                                                && c.managed_by_codenomad
-                                                && c.runtime.is_none()
-                                        })
-                                    });
                                 }
                                 if let Some(backend) = &mut self.backend
                                     && !backend.session.is_empty()

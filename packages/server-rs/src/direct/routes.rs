@@ -1,4 +1,4 @@
-//! Authenticated user HTTP routes (`/api/direct/*`) and loopback plugin bridge modes
+//! Authenticated user HTTP routes (`/api/direct/*`) and the tool's bridge modes
 //! (`direct-probe`, `direct-publish`, `direct-read`).
 use axum::{
     Extension, Json, Router,

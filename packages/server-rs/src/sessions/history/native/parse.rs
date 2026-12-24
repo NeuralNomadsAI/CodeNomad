@@ -29,6 +29,9 @@ pub(super) enum SplitPartOutcome {
 }
 
 pub(super) fn parse_message_envelope(raw: &str, inline_parts: &mut Vec<RawPart>) -> Result<ParsedMessage, ()> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     inline_parts.clear();
     let mut de = serde_json::Deserializer::from_str(raw);
     let parsed = MessageEnvelopeSeed { inline_parts }.deserialize(&mut de).map_err(|_| ())?;
@@ -41,6 +44,9 @@ pub(super) fn parse_split_part(
     expected_type: &str,
     expected_call_id: Option<&str>,
 ) -> Result<SplitPartOutcome, ()> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     let mut de = serde_json::Deserializer::from_str(raw);
     let outcome = SplitPartSeed { expected_type, expected_call_id }.deserialize(&mut de).map_err(|_| ())?;
     de.end().map_err(|_| ())?;

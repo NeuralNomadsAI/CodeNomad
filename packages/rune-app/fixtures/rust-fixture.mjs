@@ -11,6 +11,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {responseFor,textStream} from './fixture-response.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {FixtureStore} from './fixture-store.mjs'
+import {fixtureDatabase} from './fixture-database.mjs'
 import {waitForRustOrigin} from './fixture-origin.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 requireTestSupport()
@@ -48,10 +49,11 @@ if(attachments) {
   await writeFile(path.join(profile,'capture.png'),capture)
 }
 const store = new FixtureStore(fresh||slash||history||attachments?0:10000)
+const database = fixtureDatabase(profile)
 const upstreamStreams = new Set()
 const requests = []
 const commands = []
-let attachmentPrompts=0, attachmentReads=0, projectionReads=0
+let attachmentPrompts=0
 let turn = 0
 const backendPassword=randomUUID(),nativePassword=randomUUID()
 const upstream = fixtureEndpoint(async(req,res)=>{
@@ -60,6 +62,7 @@ const upstream = fixtureEndpoint(async(req,res)=>{
   assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${nativePassword}`).toString('base64')}`)
   let raw=''; for await(const chunk of req) { raw+=chunk; assert(raw.length<262144) }
   const json = value => { res.setHeader('content-type','application/json');res.end(JSON.stringify(value)) }
+  database.sync(record,store.rows)
   if(url.pathname==='/api/event') {
     res.writeHead(200,{'content-type':'text/event-stream'})
     res.write(`data: ${JSON.stringify({id:'connected',type:'server.connected',created:Date.now(),data:{}})}\n\n`)
@@ -82,28 +85,8 @@ const upstream = fixtureEndpoint(async(req,res)=>{
     const limit=Number(url.searchParams.get('limit'));assert([1,200].includes(limit));
     return json({data:store.rows.slice(-limit),cursor:{}})
   }
-  if(url.pathname==='/api/plugin') return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad',state:{status:'active'}}]})
-  if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)) {
-    assert.equal(JSON.parse(raw).input.sessionID,session)
-    const window=store.window(JSON.parse(raw).input.target)
-    if(url.pathname.endsWith('windowUserFilesV1')&&window.status==='window') {
-      window.userFiles='reference-v1'
-      projectionReads++
-    }
-    return json({output:window})
-  }
-  if(attachments&&url.pathname==='/api/rpc/codenomad.session-pruning/sessionAttachment') {
-    const {input}=JSON.parse(raw)
-    assert.equal(input.sessionID,session)
-    assert.equal(input.messageID,store.rows[0]?.id)
-    assert(Number.isInteger(input.fileIndex)&&input.fileIndex>=0&&input.fileIndex<5)
-    const content=input.fileIndex===4?capture:bytes
-    assert.equal(input.sha256,sha(content))
-    if(input.confirm) return json({output:{status:'current'}})
-    attachmentReads++
-    return json({output:{status:'file',data:content.toString('base64')}})
-  }
-  if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead') return json({output:{owned:false}})
+  if(url.pathname==='/api/plugin') return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[]})
+  if(url.pathname==='/api/experimental/space/write')return json(database.write(raw))
   if(url.pathname===`/api/session/${session}/environment`) {
     assert.equal(req.method,'PUT');return json({data:{}})
   }
@@ -138,10 +121,11 @@ const upstream = fixtureEndpoint(async(req,res)=>{
       assert.deepEqual(input.files[4],{name:'clipboard.png',uri:`data:image/png;base64,${capture.toString('base64')}`})
       attachmentPrompts++
       const row=store.appendPrompt(input)
-      row.files=input.files.map(({name},index)=>({
-        name,mime:index===4?'image/png':'text/plain',source:{type:'deferred',sha256:sha(index===4?capture:bytes)}
-      }))
-      const receipt={id:row.id,sessionID:session,type:'user',payload:{text:input.text,files:row.files}}
+      // Stored as OpenCode stores them, bytes inline; its receipt only refers to them.
+      const content=index=>index===4?capture:bytes, mime=index=>index===4?'image/png':'text/plain'
+      row.files=input.files.map(({name},index)=>({name,mime:mime(index),data:content(index).toString('base64')}))
+      const files=input.files.map(({name},index)=>({name,mime:mime(index),source:{type:'deferred',sha256:sha(content(index))}}))
+      const receipt={id:row.id,sessionID:session,type:'user',payload:{text:input.text,files}}
       emit('session.inbox.enqueued',{item:receipt})
       emit('session.inbox.delivered',{item:receipt})
       return json({data:receipt})
@@ -163,7 +147,7 @@ const upstream = fixtureEndpoint(async(req,res)=>{
 await new Promise(r=>upstream.listen(0,'127.0.0.1',r))
 // Build a minimal child environment: user config, credentials and daemon overrides never inherit.
 Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,
-  CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,
+  CNRS_FIXTURE_PASSWORD:nativePassword,OPENCODE_DB:database.file,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,
   CODENOMAD_REMOTE_CONTROL:'disabled',RUST_BACKTRACE:'1'})
 const server=spawnRustFixtureChild(serverBinary,
   [path.dirname(project),path.join(profile,'identity.json'),'0','synthetic-only'],{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
@@ -261,8 +245,6 @@ try {
   }
   if(attachments) {
     assert.equal(attachmentPrompts,1)
-    assert.equal(attachmentReads,5)
-    assert(projectionReads>=2,'Both Rune boots must negotiate the attachment history')
   }
   assert.equal(result,0,'Rune client exit')
   console.log(JSON.stringify({fixture:'real-rust-server-synthetic-opencode',exitCode:result,requests},null,2))

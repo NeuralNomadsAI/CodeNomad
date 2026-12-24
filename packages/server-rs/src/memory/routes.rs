@@ -1,8 +1,7 @@
-//! `server/routes/memory.ts`, the memory modes of `routes/automation-plugin.ts`,
-//! `memory/instructions-capability.ts` and `workspaces/session-memory-context.ts`.
+//! `server/routes/memory.ts`, `memory/instructions-capability.ts` and `workspaces/session-memory-context.ts`.
 
 use super::model::{self, Code, MemoryError, Scope, fail};
-use super::service::{self, Target};
+use super::service;
 use crate::shared::fastify;
 use crate::{App, Error, Shared, auth::Principal, opencode_wire::Endpoint};
 use axum::{
@@ -17,7 +16,6 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio_util::sync::CancellationToken;
 
 pub const KEY: &str = "codenomad.memory";
 
@@ -141,40 +139,6 @@ pub async fn operation(
             .await
             .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")));
     Ok(finish(remote, result, &principal))
-}
-
-/// `memory-probe`, `memory-input` and `memory-context` of the automation bridge.
-pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Value>) -> Result<Json<Value>, Error> {
-    if !matches!(mode, "memory-probe" | "memory-input" | "memory-context") || session.encode_utf16().count() > 256 {
-        return Err(crate::error(Status::BAD_REQUEST, "Invalid automation bridge request"));
-    }
-    let outcome = async {
-        match mode {
-            "memory-probe" => {
-                service::session_target(app, session).await?;
-                Ok(json!({"available": true}))
-            }
-            "memory-context" => {
-                service::session_target(app, session).await?;
-                Ok(prepare(app, session).await)
-            }
-            _ => {
-                let task_app = app.clone();
-                let cmd = command.unwrap_or(Value::Null);
-                let session_id = session.to_owned();
-                // The plugin drops its request when the call is cancelled: a change not yet journaled is not made.
-                let cancel = CancellationToken::new();
-                let _abandoned = cancel.clone().drop_guard();
-                tokio::spawn(async move {
-                    service::execute(&task_app, &cmd, Target::Session(session_id), false, Some(&cancel)).await
-                })
-                .await
-                .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))
-            }
-        }
-    }
-    .await;
-    outcome.map(|r| Json(json!({"result": r}))).map_err(|e| reply(&e))
 }
 
 /// `memoryInstructionsContract` over the authenticated `/openapi.json`.
@@ -335,21 +299,6 @@ fn encode_text(json_text: &str) -> String {
     out
 }
 
-/// `prepareSessionMemoryContext`: optional failures request removal.
-pub async fn prepare(app: &Shared, session: &str) -> Value {
-    let enabled = match service::enabled(app) {
-        Ok(enabled) => enabled,
-        Err(_) => {
-            // The plugin removes the entry.
-            app.instructions.writes(session, None);
-            return json!({"supported": true, "value": null});
-        }
-    };
-    let context = prepare_with_enabled(app, session, enabled).await;
-    app.instructions.writes(session, context["value"].as_str());
-    context
-}
-
 pub(crate) async fn prepare_with_enabled(app: &App, session: &str, enabled: bool) -> Value {
     if !enabled {
         return json!({"supported": true, "value": null});
@@ -365,23 +314,4 @@ pub(crate) async fn prepare_with_enabled(app: &App, session: &str, enabled: bool
         }
     };
     attempt.await.unwrap_or_else(|_: MemoryError| json!({"supported": true, "value": null}))
-}
-
-/// The memory request carried in this backend's memory leases.
-pub fn lease_requested(app: &crate::App, bridge_published: bool) -> bool {
-    static SEEN: Mutex<Option<(Option<(std::time::SystemTime, u64)>, bool)>> = Mutex::new(None);
-    if !bridge_published {
-        return false;
-    }
-    let stamp = std::fs::metadata(&app.settings.location.config).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let mut seen = SEEN.lock().unwrap();
-    if let Some((known, requested)) = *seen
-        && known == stamp
-    {
-        return requested;
-    }
-    // An unreadable or invalid preference requests nothing.
-    let requested = service::enabled(app).unwrap_or(false);
-    *seen = Some((stamp, requested));
-    requested
 }

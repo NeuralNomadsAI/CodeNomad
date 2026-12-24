@@ -4,7 +4,7 @@ mod menu;
 
 use super::{
     plugins::{PluginsPanel, integration_matches_source},
-    plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
+    plugins_cards::{add_source_panel, remove_confirm_card},
 };
 use crate::{
     State, screen,
@@ -103,12 +103,6 @@ pub(super) fn view(s: &State) -> Option<El> {
                 ))
                 .key("plugins-refresh-error"),
             );
-        }
-
-        if let Some(snap) = &panel.snapshot
-            && let Some(attention) = system_attention_block(s, panel, snap)
-        {
-            body = body.child(attention);
         }
 
         if panel.add_open && controls_available {
@@ -503,7 +497,6 @@ fn scope_switch(
     let checked = control.checked(scope);
     let next_enabled = !checked;
     let plugin_id = control.id.clone();
-    let managed = control.managed_by_codenomad;
     let aria = t("instanceServiceStatus.plugins.toggleAriaLabel").replace(
         "{name}",
         &format!("{display_name} — {}", t(scope.i18n_key())),
@@ -523,7 +516,6 @@ fn scope_switch(
                 plugin_id.clone(),
                 scope,
                 next_enabled,
-                managed,
                 &wake,
             );
         }))

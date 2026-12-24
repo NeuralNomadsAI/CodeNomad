@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::{fs_util::node_path::Style, opencode_settings::fail, subagent_depth::Fail};
 
 use super::super::{
-    discovery::{discovery_entrypoint_shape, escapes, file_url_to_path, match_managed_desktop_plugins},
+    discovery::{discovery_entrypoint_shape, escapes, file_url_to_path},
     doc::{PluginConfigEntry, normalize_plugin_entries},
     order::valid_plugin_id,
     spec::git_plugin_revision,
@@ -140,7 +140,7 @@ fn normalize_runtime_entry(
         };
         format!("{kind}:{}:{index}", source_detail(&source))
     });
-    Ok(RuntimeEntry { key, managed_by: None, id, source, features, state })
+    Ok(RuntimeEntry { key, id, source, features, state })
 }
 
 fn classify_scope(ctx: &EvalContext<'_>, service_path: Option<&str>) -> ConfigScope {
@@ -229,13 +229,7 @@ pub(super) fn apply_overlay(
 pub(in crate::plugin_controls) fn snapshot_base(ctx: &EvalContext<'_>) -> Result<SnapshotBase, Fail> {
     let mut runtime = Vec::with_capacity(ctx.runtime.len());
     for (index, entry) in ctx.runtime.iter().enumerate() {
-        let mut item = normalize_runtime_entry(entry, index, ctx.package_versions)?;
-        if let RuntimeSource::Local { ref path } = item.source
-            && match_managed_desktop_plugins(ctx.managed_plugins, path, ctx.style).is_match()
-        {
-            item.managed_by = Some("codenomad");
-        }
-        runtime.push(item);
+        runtime.push(normalize_runtime_entry(entry, index, ctx.package_versions)?);
     }
     let mut runtime_source_ids = HashMap::new();
     let mut runtime_by_id = HashMap::new();

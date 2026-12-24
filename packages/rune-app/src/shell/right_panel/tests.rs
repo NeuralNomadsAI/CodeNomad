@@ -224,7 +224,6 @@ fn status_tab_renders_automations_included_cost_and_respects_custom_order_and_hi
                 controls: Vec::new(),
                 runtime: vec![codenomad_client::plugins::RuntimeEntry {
                     key: "p1".into(),
-                    managed_by_codenomad: false,
                     id: Some("p1".into()),
                     source: codenomad_client::plugins::RuntimeSource::Builtin,
                     gui_feature: false,
@@ -571,7 +570,6 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
                 controls: Vec::new(),
                 runtime: vec![RuntimeEntry {
                     key: "p1".into(),
-                    managed_by_codenomad: false,
                     id: Some("p1".into()),
                     source: RuntimeSource::Package {
                         target: "@acme/alpha".into(),

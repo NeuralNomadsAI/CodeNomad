@@ -64,7 +64,7 @@ When OpenCode launches a local Shell, it looks up the current snapshot by sessio
 
 CodeNomad passes allowed daemon-start overrides to `opencode service start` (`packages/server-rs/src/opencode/launch.rs`, `packages/server-rs/src/opencode/daemon.rs`). OpenCode overlays values saved by `opencode service set env` on that inherited environment when spawning the daemon, keeping inherited `XDG_STATE_HOME` rather than applying a saved value ([OpenCode 2.4.5 service config](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/cli/src/services/service-config.ts#L135-L156), [process spawn](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/client/src/service-contender.ts#L19-L29)).
 
-The Mission plugin delivers instructions directly through OpenCode's `ctx.session.prompt` in [`runtime-instruction.ts`](../packages/opencode-plugins/src/missions-v3/runtime-instruction.ts). Distinguish that native call from a workspace proxy send when diagnosing the environment seen by a scheduled task. See [Missions](MISSIONS.md).
+The server sends a Mission turn behind the same gates as a Direct reply, so its environment is current first ([engine](MISSIONS_ENGINE.md#in-the-server)).
 
 ## Validation
 

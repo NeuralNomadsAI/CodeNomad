@@ -99,7 +99,7 @@ fn elapsed_wait_preserves_stale_unknown_and_long_wait_rules() {
     assert_eq!(schedule(true, Some(start - 1), Some(start))["decision"], "stop");
     assert_eq!(schedule(false, Some(start + 1_000), None)["decision"], "keep");
     assert_eq!(schedule(true, None, Some(start + 1_000)), json!({"decision":"retry","delayMs":2_000}));
-    assert_wait(&schedule(true, Some(end + 26 * HOUR), None), 26);
+    assert_reset(&schedule(true, Some(end + 26 * HOUR), None), 26, "retry");
     assert_eq!(schedule(true, Some(end + 26 * HOUR + 1), None)["decision"], "stop");
 }
 
@@ -145,16 +145,21 @@ async fn session_failure(h: &Harness, session: &str, kind: &str, hours: u64) -> 
         &h.session_record(session),
         &json!({"error":{"type":kind,"retryAfterMs":hours*HOUR}}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await
 }
 
+/// A refusal the server holds until the reset.
 fn assert_wait(result: &Value, hours: u64) {
+    assert_reset(result, hours, "wait");
+}
+
+fn assert_reset(result: &Value, hours: u64, held: &str) {
     if hours > 26 {
         assert_eq!(result["decision"], "stop", "{result}");
     } else {
-        assert_eq!(result["decision"], "retry", "{result}");
+        assert_eq!(result["decision"], held, "{result}");
         assert!(
             (hours * HOUR - 10_000..=hours * HOUR + 45_000).contains(&result["delayMs"].as_u64().unwrap()),
             "{result}"
@@ -248,7 +253,7 @@ async fn binding_usage_supersedes_only_the_quota_hint_before_account_comparison(
 #[tokio::test]
 async fn exact_usage_can_date_a_known_full_version_despite_an_available_family() {
     for (fresh, snapshot, expected) in [
-        ("Claude Sonnet", "Claude Sonnet 4", "retry"),
+        ("Claude Sonnet", "Claude Sonnet 4", "wait"),
         ("Claude Sonnet", "Claude Sonnet", "stop"),
         ("Claude Sonnet 4", "Claude Sonnet", "stop"),
     ] {
@@ -261,7 +266,7 @@ async fn exact_usage_can_date_a_known_full_version_despite_an_available_family()
         reply(&h, "A", 200, sonnet_meter(snapshot, 100, Some(now_ms() + HOUR)));
         let result = decision(&h, json!({"type":"provider.quota"})).await;
         assert_eq!(result["decision"], expected, "{fresh}, {snapshot}");
-        if expected == "retry" {
+        if expected == "wait" {
             assert!((HOUR - 10_000..=HOUR + 45_000).contains(&result["delayMs"].as_u64().unwrap()));
         }
     }

@@ -364,8 +364,6 @@ impl PageRead {
             return Err(match value["reason"].as_str() {
                 Some("changed") => return Err(DirectoryChanged.into()),
                 Some("damaged") => "Mission directory damaged",
-                Some("plugin-failed") => "Missions plugin failed",
-                Some("plugin-unavailable") => "Missions plugin unavailable",
                 _ => "Mission directory unavailable",
             }
             .into());

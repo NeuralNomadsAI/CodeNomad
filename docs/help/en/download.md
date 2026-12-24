@@ -22,7 +22,7 @@ Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAs
 
 ## Standalone Rust server {#standalone-server}
 
-For a headless CodeNomad installation, download the archive for your platform. Each archive contains `codenomad-rs`, its web interface and plugins.
+For a headless CodeNomad installation, download the archive for your platform. Each archive contains `codenomad-rs`, and its web interface.
 
 | Platform | Download |
 | --- | --- |

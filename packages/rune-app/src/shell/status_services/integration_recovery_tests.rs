@@ -321,7 +321,6 @@ fn catalog_refresh_preserves_unconfirmed_revision_backoff_and_recovers_after_fai
                 "blender-plugin".into(),
                 Scope::Global,
                 false,
-                false,
                 &s.wake,
             );
         });
@@ -470,7 +469,6 @@ fn catalog_refresh_preserves_unconfirmed_revision_backoff_and_recovers_after_fai
                 "blender-plugin".into(),
                 Scope::Global,
                 true,
-                false,
                 &s.wake,
             );
         });

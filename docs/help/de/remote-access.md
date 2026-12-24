@@ -83,7 +83,7 @@ Der Proxy braucht ein Zertifikat für `code.example.test`, dem die Clients vertr
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
+Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
 
 Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten Geräten zur Verfügung. Web-Vorschauen (`/previews/`) erfordern ein gültiges Berechtigungstoken und die Host-Einstellung **Web-Vorschauen**. Hinweise zur Serververwaltung: [Remote-Server speichern](#saved-servers).
 

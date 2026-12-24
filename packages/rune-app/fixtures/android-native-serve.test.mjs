@@ -12,9 +12,13 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {runAndroidNativeServe} from './android-native-serve.mjs'
 import {syntheticOpenCode} from './synthetic-opencode.mjs'
 
-async function tempDir(t){
+// `closers` run first: Windows cannot remove a file still open.
+async function tempDir(t,closers=[]){
   const dir=await mkdtemp(path.join(os.tmpdir(),'codenomad-android-serve-test-'))
-  t.after(()=>rm(dir,{recursive:true,force:true}))
+  t.after(async()=>{
+    for(const close of closers)await close()
+    await rm(dir,{recursive:true,force:true})
+  })
   return dir
 }
 
@@ -43,12 +47,12 @@ async function assertLogged(file,expected,timeoutMs=2000){
 }
 
 test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing, and keeps serving',async t=>{
-  const dir=await tempDir(t)
+  const closers=[],dir=await tempDir(t,closers)
   const requests=path.join(dir,'requests.log')
   const password='test-native-password'
   const auth=`Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`
-  const endpoint=await syntheticOpenCode({project:dir,password,requests})
-  t.after(()=>endpoint.close())
+  const endpoint=await syntheticOpenCode({project:dir,password,requests,root:dir})
+  closers.push(endpoint.close)
 
   // Unauthorized request logs 401.
   const unauth=await fetch(`${endpoint.origin}api/location`)
@@ -70,21 +74,13 @@ test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing,
   })
   assert.equal(badCreate.status,400)
 
-  // Missing input on window RPC returns 400.
-  const missingInput=await fetch(`${endpoint.origin}api/rpc/codenomad.session-pruning/window`,{
+  // A handler that throws answers 500 JSON, no crash.
+  const badProof=await fetch(`${endpoint.origin}api/experimental/space/write`,{
     method:'POST',
     headers:{authorization:auth,'content-type':'application/json'},
-    body:JSON.stringify({}),
+    body:'{}',
   })
-  assert.equal(missingInput.status,400)
-
-  // Unsupported target kind triggers FixtureStore.window assert.fail -> 500 JSON, no crash.
-  const badTarget=await fetch(`${endpoint.origin}api/rpc/codenomad.session-pruning/window`,{
-    method:'POST',
-    headers:{authorization:auth,'content-type':'application/json'},
-    body:JSON.stringify({input:{sessionID:'ses_short',target:{kind:'bogus'}}}),
-  })
-  assert.equal(badTarget.status,500)
+  assert.equal(badProof.status,500)
 
   // Invalid JSON on prompt returns 400.
   const badPrompt=await fetch(`${endpoint.origin}api/session/ses_short/prompt`,{
@@ -103,8 +99,7 @@ test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing,
     '401 GET /api/location',
     '413 POST /api/session',
     '400 POST /api/session',
-    '400 POST /api/rpc/codenomad.session-pruning/window',
-    '500 POST /api/rpc/codenomad.session-pruning/window',
+    '500 POST /api/experimental/space/write',
     '400 POST /api/session/ses_short/prompt',
     '200 GET /api/location',
   ])

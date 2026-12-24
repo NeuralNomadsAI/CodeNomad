@@ -1,5 +1,5 @@
 //! Bounded JSON structural validators for `reference-v1` user message file lists.
-pub(crate) use crate::shared::json_bounds::{json_bounds_within_while, json_node_count_within};
+pub(crate) use crate::shared::json_bounds::json_node_count_within;
 use crate::shared::json_scan::{for_each_json_array_item, for_each_json_object_field, parse_short_string};
 
 /// Zero-allocation validator for `reference-v1` user message `files` arrays (matching

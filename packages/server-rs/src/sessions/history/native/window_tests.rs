@@ -421,7 +421,7 @@ fn window_media_v2_legacy_missing_and_blobs_dir_fallback() {
     assert_eq!(files[1]["mime"], "text/plain");
     assert_eq!(files[1]["data"], STANDARD.encode("[media unavailable: gone.bin (image/jpeg)]"));
 
-    // Missing blobs_dir with blob_v2 + media refs must fall back to plugin.
+    // Missing blobs_dir with blob_v2 + media refs must give no answer.
     let fb = read_window(&ro, "s1", NavigationTarget::Latest, false, None, false, None);
     assert_eq!(fb, Err(ReadError::Fallback("blobs_dir_unavailable")));
 }
@@ -664,7 +664,7 @@ fn size_limit_json_fidelity_and_blobs_dir_from_env() {
     assert_eq!(check_limit(50, 100, 1), LimitCheck::Within);
     assert_eq!(check_limit(150, 100, 1), LimitCheck::Exceeded);
 
-    // Near MESSAGE_BYTES with a float falls back to plugin instead of guessing.
+    // Near MESSAGE_BYTES with a float gives no answer instead of guessing.
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(BASE_DDL).unwrap();
     conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,10,20)", []).unwrap();

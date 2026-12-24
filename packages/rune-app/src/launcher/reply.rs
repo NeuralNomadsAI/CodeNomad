@@ -486,18 +486,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     && (s.screen.is_launcher() || selected.as_deref() != Some(id.as_str()))
             }) {
                 dismiss_origin_panel(s, dismiss, tx);
-                if stale_connection {
-                    select_again(
-                        s,
-                        id,
-                        sel.ticket,
-                        sel.close_mission_reader,
-                        sel.mission_navigation,
-                        tx,
-                    );
-                } else {
-                    sessions::await_answer(s, id, step, sel);
-                }
+                sessions::await_answer(s, id, step, sel, stale_connection, tx);
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;

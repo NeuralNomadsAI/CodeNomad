@@ -169,11 +169,10 @@ pub(crate) async fn open(app: &Shared, folder: &str) -> Result<(), String> {
     register(app, path, None, None, &CancellationToken::new(), location).await.map(drop)
 }
 
-/// Where OpenCode sees the folder, once it runs with the bundled plugins.
+/// Where OpenCode sees the folder.
 async fn locate(app: &Shared, path: &std::path::Path) -> Result<Option<Value>, Refusal> {
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
-    let endpoint = app.native.acquire(deadline).await?;
-    crate::bundled_plugins::lifecycle::prepare(app, &endpoint).await;
+    app.native.acquire(deadline).await?;
     let ask =
         || app.native.get("/api/location").query(&[("location[directory]", path)]).timeout(Duration::from_secs(15));
     let mut response = ask().send().await;

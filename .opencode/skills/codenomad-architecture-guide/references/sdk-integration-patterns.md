@@ -2,7 +2,7 @@
 
 ## Shared Service
 
-Use the shared `Native` connection in `packages/server-rs/src/opencode/mod.rs`. Keep connection acquisition and capability admission separate from functional requests. The server runs the host CLI's lifecycle; native plugins share the runtime's Effect and plugin API. See `sdk-api-reference.md` and `dev-docs/SESSION_ENVIRONMENT.md`.
+Use the shared `Native` connection in `packages/server-rs/src/opencode/mod.rs`. Keep connection acquisition and capability admission separate from functional requests. The server runs the host CLI's lifecycle. See `sdk-api-reference.md` and `dev-docs/SESSION_ENVIRONMENT.md`.
 
 ## Locations And Directories
 

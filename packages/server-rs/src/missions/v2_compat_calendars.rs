@@ -1,18 +1,11 @@
 //! Projection of v3 scheduled Missions into the v2 `CalendarView` wire contract,
-//! enriched with live OpenCode Automation schedules (`nextDueAt`, `runCount`, `lastRunAt`).
+//! enriched with where each schedule stands (`nextDueAt`, `runCount`, `lastRunAt`).
 use super::v2_compat::{JS_MAX, normalize_template, rebuild_schedules_from_launch_when, truncate_utf16};
-use super::v3_rpc::{OpenedWorkspace, valid_id};
-use crate::{App, opencode, worktrees::fence};
-use axum::http::Method;
+use super::v3_rpc::valid_id;
 use serde_json::{Map, Value, json};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const CAL_ID_PREFIX: &str = "cal:";
-const AUTOMATION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
-const AUTOMATION_LIST_MAX: usize = 4 * 1024 * 1024;
 const CALENDAR_HISTORY_MAX: usize = 20;
 const CALENDAR_HISTORY_DETAIL_MAX_CHARS: usize = 240;
 const CALENDAR_LIMIT: usize = 8;
@@ -59,69 +52,6 @@ fn epoch_ms_u64(value: Option<&Value>) -> Option<u64> {
     let dt: jiff::Timestamp = text.parse().ok()?;
     let ms = dt.as_millisecond();
     (ms >= 0).then(|| (ms as u64).min(JS_MAX))
-}
-
-pub(super) async fn fetch_live_automations(
-    app: &App,
-    opened: &OpenedWorkspace,
-    wanted_ids: &HashSet<String>,
-) -> HashMap<String, AutomationLive> {
-    if wanted_ids.is_empty() {
-        return HashMap::new();
-    }
-    let Ok(mut url) = opened.endpoint.url.join("/api/experimental/automation") else {
-        return HashMap::new();
-    };
-    url.query_pairs_mut().append_pair("directory", &opened.dir);
-    let encoded_dir =
-        percent_encoding::utf8_percent_encode(&opened.dir, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let Ok(response) = app
-        .native
-        .client
-        .request(Method::GET, url)
-        .basic_auth("opencode", Some(&opened.endpoint.password))
-        .header("x-opencode-directory", encoded_dir)
-        .timeout(AUTOMATION_LIST_TIMEOUT)
-        .send()
-        .await
-    else {
-        return HashMap::new();
-    };
-    if !response.status().is_success() {
-        return HashMap::new();
-    }
-    let Ok(body) = opencode::read_json(response, AUTOMATION_LIST_MAX).await else {
-        return HashMap::new();
-    };
-    let Some(rows) = body["data"].as_array() else {
-        return HashMap::new();
-    };
-    let mut map = HashMap::with_capacity(wanted_ids.len());
-    for row in rows {
-        // OpenCode up to 2.4 owned this folder's Automations as `global` when it had no Git commit.
-        let owner = row["projectID"].as_str();
-        let ours = owner == Some(opened.project.as_str())
-            || owner == Some("global")
-                && row["directory"]
-                    .as_str()
-                    .is_some_and(|dir| fence::contains(&fence::normalize(&opened.canonical), &fence::normalize(dir)));
-        if !ours {
-            continue;
-        }
-        let Some(id) = row["id"].as_str().filter(|id| wanted_ids.contains(*id)) else {
-            continue;
-        };
-        let active = row["status"].as_str() == Some("active");
-        let live = AutomationLive {
-            tz: row["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
-            next_due_at: active.then(|| epoch_ms_u64(row.get("nextDueAt"))).flatten(),
-            last_run_at: epoch_ms_u64(row.get("lastRunAt")),
-            last_outcome: row["lastOutcome"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-            run_count: row["runCount"].as_u64().unwrap_or(0).min(JS_MAX),
-        };
-        map.insert(id.to_owned(), live);
-    }
-    map
 }
 
 fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(String, Value)> {

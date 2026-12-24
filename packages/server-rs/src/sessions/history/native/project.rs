@@ -271,7 +271,7 @@ enum RowProjection {
 
 /// Returns `true` only when SQLite's own `json_valid(?)` rejects `raw` (so the plugin returns
 /// `blocked: unsupported_storage`). If SQLite accepts `raw` despite a `serde_json` failure (e.g.
-/// deep nesting or exotic numbers), returns `false` so the native reader falls back to the plugin.
+/// deep nesting or exotic numbers), returns `false` so the reader gives no answer.
 fn sqlite_json_invalid(conn: &Connection, raw: &str, cancelled: &dyn Fn() -> bool) -> Result<bool, ReadError> {
     match conn.query_row("SELECT json_valid(?)", [raw], |r| r.get::<_, i64>(0)) {
         Ok(0) => Ok(true),

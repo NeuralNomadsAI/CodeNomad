@@ -4,10 +4,6 @@ use std::{
     time::Duration,
 };
 
-use axum::{
-    Json,
-    response::{IntoResponse, Response},
-};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -22,7 +18,7 @@ use super::{
     },
     shared::Http,
 };
-use crate::{App, Shared, shared::now_ms};
+use crate::{App, shared::now_ms};
 
 const SHORT_WAIT_THRESHOLD_MS: u64 = 60_000;
 const SHORT_RETRY_BUFFER_MS: u64 = 2_000;
@@ -78,12 +74,11 @@ pub(super) fn is_quota_refusal(error: &Value) -> bool {
     is_limit_error(error["type"].as_str()) || (error["status"] == 429 && is_quota_text(error["message"].as_str(), body))
 }
 
-/// Who asks: the plugin's hook, which holds the turn and takes a delay, or the server from an event,
-/// which can only change the account and only when Auto-select account is on. Once the turn has
-/// ended (`Stopped`), the server also learns when to restart it.
+/// When the server asks: while OpenCode pauses the turn, when it can only change the account, or once the turn has
+/// ended (`Stopped`), when it also learns when to restart it. A provider with accounts to choose from needs
+/// Auto-select account on for both.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask {
-    Hook,
     Server,
     Stopped,
 }
@@ -290,19 +285,6 @@ pub(super) fn extract_reset_from_snapshot(
     }
 }
 
-/// Bridge handler for `mode: "quota-retry"` invoked by the bundled OpenCode plugin's `retry` hook.
-/// Always fails open (`{ "decision": "keep" }`) when ownership, endpoint or quota state is uncertain.
-pub(crate) async fn handle_retry(app: &Shared, session_id: &str, session_record: &Value, body: &Value) -> Response {
-    let Ok(endpoint) = app.native.acquire(Instant::now() + Duration::from_secs(5)).await else {
-        return Json(json!({ "result": keep() })).into_response();
-    };
-    let state = app.provider_usage.accounts.connection_state(&endpoint);
-    state.inner.lock().unwrap().hook_asked(session_id);
-    let http = app.provider_usage.http();
-    let decision = decide_retry(app, &endpoint, session_id, session_record, body, http, Ask::Hook).await;
-    Json(json!({ "result": decision })).into_response()
-}
-
 pub(super) async fn decide_retry(
     app: &App,
     endpoint: &Arc<Endpoint>,
@@ -318,8 +300,7 @@ pub(super) async fn decide_retry(
     let Some(directory) = session_record["location"]["directory"].as_str().filter(|d| !d.is_empty()) else {
         return keep();
     };
-    // A hook and a session read can straddle a model switch. Never splice their identities.
-    let model = body.get("model").unwrap_or(&session_record["model"]);
+    let model = &session_record["model"];
     let (Some(provider_id), Some(model_id)) = (model["providerID"].as_str(), model["id"].as_str()) else {
         return keep();
     };
@@ -392,14 +373,16 @@ pub(super) async fn decide_retry(
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
         let mut active = ActiveWait::default();
-        let mut adapter = None;
+        // Whether one of the selected accounts can be read and changed.
+        let mut usable = false;
+        let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await else { return keep() };
+        let spec = adapter_for_provider(&provider);
+        let managed = spec.is_some();
 
-        if let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await
-            && let Some(spec) = adapter_for_provider(&provider)
-        {
+        if let Some(spec) = spec {
             let integration_id = spec.integration_id;
             let auto_enabled = service.is_enabled(app, integration_id);
-            if ask != Ask::Hook && !auto_enabled {
+            if !auto_enabled {
                 return keep();
             }
             if let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await
@@ -415,7 +398,7 @@ pub(super) async fn decide_retry(
                     .find(|e| e["integrationID"] == integration_id && e["id"] == selected_id && e["active"] == true)
                 && let Some(current) = build_credential(spec, current_entry, now_ms())
             {
-                adapter = Some(integration_id);
+                usable = true;
                 let current_scope = current.quota_scope(Some(model_id));
                 let switched_for_step = |marks: &QuotaMarks| match step_after_seq {
                     Some(seq) => marks.changed_after(integration_id, seq),
@@ -528,12 +511,12 @@ pub(super) async fn decide_retry(
             }
         }
 
-        // The rest only sets when to try again.
-        if ask == Ask::Server || (ask == Ask::Stopped && adapter.is_none()) {
+        // The rest only sets when to try again. A provider without an account adapter has nothing but that.
+        if ask == Ask::Server || (managed && !usable) {
             return keep();
         }
 
-        if adapter.is_none()
+        if !managed
             && super::resolve(provider_id).is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
             && let Some(limit) = failure_kind.claude_limit_for(&super::model_key(model_id))
         {
@@ -543,8 +526,7 @@ pub(super) async fn decide_retry(
             }
         }
 
-        // Universal Usage lookup: works for EVERY provider that exposes a Usage reading, including
-        // third-party plugins such as `agy-agent` (`provider-usage.<id>/read`).
+        // Every provider with a Usage reading is dated by it, extensions included (`provider-usage.<id>/read`).
         let snapshot = if active.needs_usage(earliest_reset) {
             super::read_snapshot_for_session(
                 app,
@@ -569,15 +551,15 @@ pub(super) async fn decide_retry(
         let mut decision =
             schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms());
         // No turn is left to hold: the server waits the same time, then restarts it.
-        if ask == Ask::Stopped && decision["decision"] == "retry" {
+        if decision["decision"] == "retry" {
             decision["decision"] = json!("wait");
         }
         decision
     };
 
     let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
-    // A native retry can run within the same step, without another step-start event.
-    if decision["decision"] == "keep" && body["proposed"]["retry"] == true {
+    // OpenCode tries again after this pause within the same step, without another step-start event.
+    if ask == Ask::Server && decision["decision"] == "keep" {
         restamp_after_manual_change(&state, session_id, provider_id, model_id, started);
     }
     decision

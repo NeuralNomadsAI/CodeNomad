@@ -1,4 +1,4 @@
-//! `codenomad.session_search` as this server gives it, with no earlier transcript read and no plugin.
+//! `codenomad.session_search` as this server gives it, with no earlier transcript read.
 use super::{
     binding::{CachedCandidate, EndpointKey},
     binding_cache,
@@ -176,7 +176,7 @@ async fn the_tool_answers_two_projects_at_once_each_from_its_own_folder() {
     assert!(one.starts_with("1 hit(s);"), "{one}");
     assert!(one.contains("1970-01-01 project ses_1 \"Fixture\" [user] the needle is here"), "{one}");
     assert!(two.starts_with("1 hit(s);") && two.contains("a needle of another project"), "{two}");
-    // A call that came to another folder than the conversation's is refused, as the plugin refuses it.
+    // A call that came to another folder than the conversation's is refused.
     assert!(search("ses_1", &elsewhere, needle()).await.is_err());
     for input in [json!({ "query": "needle", "limit": 21 }), json!({ "query": "needle", "since": "2026-02-30" })] {
         assert!(search("ses_1", &root, input).await.unwrap_err().starts_with("Invalid session search input."));

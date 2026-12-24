@@ -6,9 +6,9 @@
 
 ## 准备主机 {#prerequisites}
 
-1. 解压完整的服务器压缩包，或[从源码构建](support.md#build-from-source)，并将 `public/`（WebAssembly 界面）和 `plugins/`（随附的 OpenCode 插件）放在 `codenomad-rs` 文件旁。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
+1. 解压完整的服务器压缩包，或[从源码构建](support.md#build-from-source)，并将 `public/`（WebAssembly 界面）放在 `codenomad-rs` 文件旁。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
 2. 将 Git 加入**后端进程的 PATH**。仅 WSL 内的 Git 不满足 Windows 后端。
-3. 安装或选择 OpenCode：必需最低版本为 **2.4.3**（推荐 **2.6.7**）。参阅 [OpenCode 设置](opencode.md)。
+3. 安装或选择 OpenCode：必需最低版本为 **2.6.7**。参阅 [OpenCode 设置](opencode.md)。
 4. 选择启动服务器的文件夹，或显式传入 `--workspace-root`。
 
 没有 Git 时，对话仅在显式打开的物理文件夹内可用；Git 和工作树操作会失败。安装 Git，更改 PATH 后重启后端。工作区根目录限制打开/浏览，而非智能体执行：参阅[安全](security.md)。
@@ -81,7 +81,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
 
-`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。对于从便携归档包解压的服务器，可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新。更新会替换可执行文件及其所在目录下的 `public/` 和 `plugins/`。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
+`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。对于从便携归档包解压的服务器，可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新。更新会替换可执行文件及其所在目录下的 `public/`。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
 
 ### 其他部署环境 {#deployment-environment}
 
@@ -122,6 +122,6 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 
 要隔离 CodeNomad 数据，请为 `--config` 指定单独的目录。同一目录中不同名称的 YAML 文件共用 `state.yaml`、`instances/`、`auth.json` 和 `remote-control-devices.json`。OpenCode 存储仍然共享。**设置 → 信息 → 更新 → 更新通道**决定应用内提供哪些更新。独立服务器的 `upgrade` 命令依次使用通道参数、有效的 `CODENOMAD_UPDATE_FEED` 值和已安装版本的标签。
 
-要手动更新便携服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 和 `plugins/` 目录一起替换，或从同一源码版本重新构建这三项。然后使用所需配置和标志重新启动服务器。共享 OpenCode 服务会以当前版本继续运行。如果使用[签名的用户服务安装方式](../../../packages/server-rs/install/README.md)，请遵循并排安装各发行版本的服务更新流程。保持当前版本和回滚目标不变：请勿在这些目录中原地更新或手动替换文件。
+要手动更新便携服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 目录一起替换，或从同一源码版本重新构建这两项。然后使用所需配置和标志重新启动服务器。共享 OpenCode 服务会以当前版本继续运行。如果使用[签名的用户服务安装方式](../../../packages/server-rs/install/README.md)，请遵循并排安装各发行版本的服务更新流程。保持当前版本和回滚目标不变：请勿在这些目录中原地更新或手动替换文件。
 
 桌面和 Android 维护参阅[更新](updates.md)，源码构建命令参阅[从源码构建](support.md#build-from-source)，提供商计划用量参阅[提供商](providers.md)。

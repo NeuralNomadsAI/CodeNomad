@@ -40,7 +40,7 @@ Each desktop window can have at most one native preview per session. If a duplic
 
 When several windows have a preview for the same session, automation prefers an available page, then an active preview, then the window it used most recently.
 
-Agents can open, navigate and snapshot their session's preview with OpenCode's browser tools (OpenCode 2.4.2 or later) while its project is connected in the desktop app. The preview keeps the same page when you switch projects or conversations. Windows input and PNG capture also target the background preview; if WebView2 refuses an operation while hidden, show the preview and inspect the page before retrying. In a local preview, `localhost` is this computer, even when OpenCode runs in WSL. A saved remote project's preview runs through that project's server, so `localhost` means the remote server.
+Agents can open, navigate and snapshot their session's preview with OpenCode's browser tools (OpenCode 2.6.7 or later) while its project is connected in the desktop app. The preview keeps the same page when you switch projects or conversations. Windows input and PNG capture also target the background preview; if WebView2 refuses an operation while hidden, show the preview and inspect the page before retrying. In a local preview, `localhost` is this computer, even when OpenCode runs in WSL. A saved remote project's preview runs through that project's server, so `localhost` means the remote server.
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 

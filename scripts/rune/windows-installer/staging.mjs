@@ -1,11 +1,10 @@
-// Stage and validate Windows installer payload files (executables, plugins and optional public/).
+// Stage and validate Windows installer payload files (executables and optional public/).
 import { copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises"
 import path from "node:path"
-import { assertServerPayload, REQUIRED_PLUGIN_FEATURES } from "../package-payload.mjs"
+import { assertServerPayload } from "../package-payload.mjs"
 import { assertStaticCrtPe, assertWindowSubsystemPe } from "./pe.mjs"
 
 export const REQUIRED_EXECUTABLES = ["CodeNomad.exe", "codenomad-rs.exe"]
-const OPTIONAL_PLUGIN_FILES = new Map([["missions", new Set(["provider.mjs"])]])
 const FORBIDDEN_EXTENSIONS = new Set([
   ".pdb", ".d", ".ilk", ".exp", ".lib", ".obj", ".o", ".rlib", ".rmeta",
   ".map", ".log", ".tmp", ".bak", ".ts", ".tsx", ".mts", ".cts",
@@ -77,53 +76,6 @@ async function copyPublicTree(sourceDir, destDir, rel = "") {
   return count
 }
 
-async function stagePlugins(pluginsDir, destPluginsDir) {
-  await assertPlainDirectory(pluginsDir, "plugins")
-  const topEntries = await readdir(pluginsDir, { withFileTypes: true })
-  const requiredFeatures = new Set(REQUIRED_PLUGIN_FEATURES)
-  const allowedFeatures = new Set([...REQUIRED_PLUGIN_FEATURES, ...OPTIONAL_PLUGIN_FILES.keys()])
-  const presentOptional = new Set()
-  for (const entry of topEntries) {
-    if (entry.isSymbolicLink()) throw new Error(`Symlink not allowed in plugins/: ${entry.name}`)
-    if (isForbiddenEntryName(entry.name) || !entry.isDirectory() || !allowedFeatures.has(entry.name)) {
-      throw new Error(`Unexpected entry in plugins/: ${entry.name}`)
-    }
-    if (!requiredFeatures.has(entry.name)) presentOptional.add(entry.name)
-  }
-  const featuresToStage = [
-    ...REQUIRED_PLUGIN_FEATURES,
-    ...[...presentOptional].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-  ]
-  const staged = []
-  for (const feature of featuresToStage) {
-    const required = requiredFeatures.has(feature)
-    const srcFeatureDir = path.join(pluginsDir, feature)
-    await assertPlainDirectory(srcFeatureDir, `plugins/${feature}`)
-    const files = (await readdir(srcFeatureDir, { withFileTypes: true })).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    )
-    const optionalSet = OPTIONAL_PLUGIN_FILES.get(feature) ?? new Set()
-    const destFeatureDir = path.join(destPluginsDir, feature)
-    await mkdir(destFeatureDir, { recursive: true })
-    for (const entry of files) {
-      if (entry.isSymbolicLink()) {
-        throw new Error(`Symlink not allowed in plugins/${feature}: ${entry.name}`)
-      }
-      if (!entry.isFile() || isForbiddenEntryName(entry.name)) {
-        throw new Error(`Forbidden entry in plugins/${feature}: ${entry.name}`)
-      }
-      if ((!required || entry.name !== "plugin.mjs") && !optionalSet.has(entry.name)) {
-        throw new Error(`Unexpected file in plugins/${feature}: ${entry.name}`)
-      }
-      const srcFile = path.join(srcFeatureDir, entry.name)
-      await assertRegularNonEmptyFile(srcFile, `plugins/${feature}/${entry.name}`)
-      await copyFile(srcFile, path.join(destFeatureDir, entry.name))
-      staged.push(`plugins/${feature}/${entry.name}`)
-    }
-  }
-  return staged
-}
-
 export async function collectFilesSorted(rootDir, rel = "") {
   const current = rel ? path.join(rootDir, rel) : rootDir
   const entries = (await readdir(current, { withFileTypes: true })).sort((a, b) =>
@@ -165,13 +117,12 @@ export function pathsOverlap(a, b) {
 
 /**
  * Stages and validates the Windows installer directory (`codenomad-rune.exe`, `codenomad-rs.exe`,
- * `plugins/`, optional `public/`).
+ * optional `public/`).
  */
 export async function stageInstallerPayload(options) {
   const {
     runeExe,
     serverExe,
-    pluginsDir,
     publicDir = null,
     stageDir,
     cleanStage = false,
@@ -179,12 +130,10 @@ export async function stageInstallerPayload(options) {
   } = options
   if (!runeExe) throw new Error("Missing --rune-exe (or --from-dir containing CodeNomad.exe or codenomad-rune.exe)")
   if (!serverExe) throw new Error("Missing --server-exe (or --from-dir containing codenomad-rs.exe)")
-  if (!pluginsDir) throw new Error("Missing --plugins-dir (or --from-dir containing plugins/)")
   if (!stageDir) throw new Error("Missing stageDir")
   for (const [label, src] of [
     ["--rune-exe", runeExe],
     ["--server-exe", serverExe],
-    ["--plugins-dir", pluginsDir],
     ...(publicDir ? [["--public-dir", publicDir]] : []),
   ]) {
     if (pathsOverlap(stageDir, src)) {
@@ -226,7 +175,6 @@ export async function stageInstallerPayload(options) {
 
   await copyFile(runeExe, path.join(stageDir, "CodeNomad.exe"))
   await copyFile(serverExe, path.join(stageDir, "codenomad-rs.exe"))
-  const stagedPlugins = await stagePlugins(pluginsDir, path.join(stageDir, "plugins"))
 
   let publicFilesCount = 0
   if (publicDir) {
@@ -235,5 +183,5 @@ export async function stageInstallerPayload(options) {
   }
   const files = await collectFilesSorted(stageDir)
   assertServerPayload(stageDir, files, Boolean(publicDir))
-  return { stageDir, files, plugins: stagedPlugins, publicFilesCount, peImports }
+  return { stageDir, files, publicFilesCount, peImports }
 }

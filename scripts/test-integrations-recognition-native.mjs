@@ -68,7 +68,7 @@ try {
   registry = await startFakeNpmRegistry()
   host = await startFakeHost({ leaky: true })
   catalog = await startCatalog(ids)
-  await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url, onNativeRequest: audit.observe,
+  await withCodenomadRs({ cli: process.argv[2], registry: registry.url, catalog: catalog.url, onNativeRequest: audit.observe,
     afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const packs = [await packFakeIntegration(root), await packFakeIntegration(root, { id: "drift", markerMismatch: true }),

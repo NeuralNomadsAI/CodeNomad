@@ -19,10 +19,8 @@ const OBJECT_GROUP: &str = "codenomad-automation";
 fn registry() -> &'static Value {
     static REGISTRY: OnceLock<Value> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../packages/opencode-plugins/src/automation/page/functions.generated.json"
-        ))
-        .expect("generated fixed function registry")
+        serde_json::from_str(include_str!("../../page/functions.generated.json"))
+            .expect("generated fixed function registry")
     })
 }
 

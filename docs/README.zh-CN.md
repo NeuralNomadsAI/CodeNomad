@@ -56,9 +56,9 @@ chmod +x "$appimage"
 
 在无 FUSE 环境（例如容器）中，可使用 `--appimage-extract-and-run` 启动。
 
-桌面安装包已内置 `CodeNomad`、`codenomad-rs`、随附 OpenCode 插件与 WebAssembly 网页端资源（`public/`），无需安装 Node.js 或 npm。首次启动时会自动检测 OpenCode，并在需要时提供引导安装。
+桌面安装包已内置 `CodeNomad`、`codenomad-rs` 与 WebAssembly 网页端资源（`public/`），无需安装 Node.js 或 npm。首次启动时会自动检测 OpenCode，并在需要时提供引导安装。
 
-**从 CodeNomad 1.x 升级：** CodeNomad 2.0 会保留并导入现有桌面标签与配置，自动将 Missions 迁移至 v3，并在连接时更新随附 OpenCode 插件。
+**从 CodeNomad 1.x 升级：** CodeNomad 2.0 会保留并导入现有桌面标签与配置，并自动将 Missions 迁移至 v3。
 
 ### 💻 独立服务器（`codenomad-rs`）
 
@@ -86,7 +86,7 @@ codenomad-rs serve --remote-control
 
 ## 环境要求
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**：最低 **2.4.3**，推荐 **2.6.7** 及以上。可通过桌面端向导安装，或在服务器主机上提供兼容 CLI。
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**：最低 **2.6.7**。可通过桌面端向导安装，或在服务器主机上提供兼容 CLI。
 - **[Git](https://git-scm.com/downloads)**：需在 CodeNomad 后端的 `PATH` 中可用，用于仓库识别、Git Diff 与 worktree 管理。未安装 Git 时，CodeNomad 仍可以纯目录模式打开本地文件夹并运行对话。
 
 ---

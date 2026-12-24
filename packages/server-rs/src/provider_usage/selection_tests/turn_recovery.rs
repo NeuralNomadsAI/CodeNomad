@@ -1,5 +1,4 @@
 //! Refusals seen only on the event stream.
-use super::super::quota_recovery::handle_retry;
 use super::margin::{accounts, active, event, meter};
 use super::*;
 use crate::{provider_usage::quota_wait::Wait, shared::now_ms};
@@ -14,7 +13,7 @@ fn paused(h: &TestHarness, event_id: &str) {
 }
 
 #[tokio::test]
-async fn a_pause_the_hook_did_not_handle_changes_the_account() {
+async fn a_pause_on_quota_changes_the_account() {
     let h = accounts([100.0, 20.0, 20.0]).await;
     paused(&h, "evt_pause");
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -24,22 +23,6 @@ async fn a_pause_the_hook_did_not_handle_changes_the_account() {
     })
     .await
     .unwrap();
-}
-
-#[tokio::test]
-async fn the_pause_of_a_hook_retry_does_not_leave_the_new_account() {
-    let h = accounts([100.0, 20.0, 20.0]).await;
-    let session = json!({
-        "id": "ses_1",
-        "location": {"directory": h.directory},
-        "model": {"providerID": "openai", "id": "model-1"}
-    });
-    handle_retry(&h.app, "ses_1", &session, &json!({"error": {"type": "provider.quota", "status": 429}})).await;
-    assert_eq!(active(&h), "two");
-    paused(&h, "evt_pause");
-    // Nothing was started: a second change would leave the account the hook just chose.
-    let state = h.app.provider_usage.accounts.connection_state(&h.endpoint);
-    assert_eq!(state.recoveries.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -96,7 +79,7 @@ fn sent(h: &TestHarness) -> usize {
 async fn every_account_full_restarts_once_at_the_reset_and_not_before() {
     let before = now_ms();
     let (h, wait) = all_full("evt_full").await;
-    // The hook's time: the announced reset, fifteen seconds and a stagger of under thirty.
+    // The announced reset, fifteen seconds and a stagger of under thirty.
     assert!(wait.at > before + 3_600_000 && wait.at < now_ms() + 3_600_000 + 45_000, "{}", wait.at - before);
     assert_eq!(sent(&h), 0);
     meter(&h, "one", 5.0);
@@ -168,7 +151,36 @@ async fn at_the_hour_a_busy_choice_is_tried_again_and_auto_select_off_gives_up()
     assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0));
 }
 
-/// The plugin reads nothing at its time and goes ahead.
+/// A provider an extension brings has no account to change: its stopped turn waits for the reset its Usage reading
+/// announces, then restarts once.
+#[tokio::test]
+async fn a_provider_without_accounts_waits_for_its_reset_and_restarts_once() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("agy-agent", "agy-agent", vec![]).await;
+    h.state.lock().unwrap().model = "gemini-neon".into();
+    let reading = |used: f64, reset: u64| {
+        let windows = json!({"5h": {"usedPercent": used, "resetAt": reset}});
+        let output = json!({"providerName": "Antigravity Agent", "configured": true, "ok": true, "windows": windows});
+        h.state.lock().unwrap().plugin_response = Some((Status::OK, json!({"output": output})));
+    };
+    let first = now_ms() + 3_600_000;
+    reading(100.0, first);
+    let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+    event(&h, "evt_usage", "session.execution.failed", failure);
+    settled(&h).await;
+    let wait = h.app.provider_usage.waits.get(SESSION).expect("no wait");
+    assert_eq!((wait.integration.as_str(), wait.usage_only), ("agy-agent", true));
+    assert!(wait.at > first && wait.at < first + 45_000, "{}", wait.at);
+    // Still spent at that hour: the next reset.
+    reading(100.0, first + 3_600_000);
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    let wait = h.app.provider_usage.waits.get(SESSION).unwrap();
+    assert!(sent(&h) == 0 && wait.at > first + 3_600_000);
+    reading(5.0, first + 7_200_000);
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 1));
+}
+
 #[tokio::test]
 async fn an_unreadable_quota_at_the_hour_restarts_the_turn() {
     let h = accounts([100.0, 100.0, 100.0]).await;
@@ -177,7 +189,7 @@ async fn an_unreadable_quota_at_the_hour_restarts_the_turn() {
     let at = now_ms();
     let [integration, provider, model] = ["openai", "openai", "model-1"].map(str::to_owned);
     let waits = &h.app.provider_usage.waits;
-    waits.set(SESSION, Wait { at, due: at, tries: 0, integration, provider, model }, waits.mark());
+    waits.set(SESSION, Wait { at, due: at, tries: 0, integration, usage_only: false, provider, model }, waits.mark());
     waits.wake(&h.app, at).await;
     assert_eq!(sent(&h), 1);
 }

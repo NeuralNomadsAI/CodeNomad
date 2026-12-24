@@ -1,5 +1,4 @@
-//! Native answers to the plugin's `history` (literal search) and `historyRanked` RPCs, with the
-//! same output. `None` sends the request to the plugin.
+//! Answers `history` (literal search) and `historyRanked`. `None` when the database gives no answer.
 mod content;
 mod literal;
 mod ownership;
@@ -61,8 +60,8 @@ fn parts_statement(conn: &Connection, split: bool) -> Result<Option<Statement<'_
     conn.prepare(&parts_sql()).map(Some).map_err(|_| ReadError::Fallback("search_parts_prepare"))
 }
 
-/// Answers the RPC `method` for the location `directory`, once this daemon's database is proven.
-/// `project` is only awaited then. With `alone`, no plugin can answer instead: `proven_by` waits longer.
+/// Answers `method` for the location `directory`, once this daemon's database is proven.
+/// `project` is only awaited then.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer(
     app: &crate::App,
@@ -72,14 +71,13 @@ pub(crate) async fn answer(
     directory: &str,
     project: impl Future<Output = Option<String>>,
     deadline: Instant,
-    alone: bool,
 ) -> Option<Value> {
     let label = match method {
         "history" if input["purpose"] == "search" => "search",
         "historyRanked" => "rankedSearch",
         _ => return None,
     };
-    let database = super::proven_by(app, endpoint, label, deadline, !alone).await?;
+    let database = super::proven(app, endpoint, label, deadline).await?;
     let text = |key: &str| input[key].as_str().map(str::to_owned);
     let query = text("query")?;
     let technical = input["includeTechnical"].as_bool()?;

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { readOpencodeBunManifest, resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
+import { readOpencodeBunManifest, resolveOpencodeBun } from "./opencode-bun.mjs"
 
 const windows = process.platform === "win32"
 const bash = windows ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash"
@@ -118,7 +118,7 @@ test("a fresh Node process resolves the pinned binary from the shim PATH and rej
   const { cwd, sh } = fixture(t)
   sh("bash scripts/setup-opencode-bun.sh --github-path --quiet")
   const dir = readFileSync(path.join(cwd, "github-path"), "utf8").trim()
-  const resolver = new URL("../packages/opencode-plugins/scripts/opencode-bun.mjs", import.meta.url)
+  const resolver = new URL("./opencode-bun.mjs", import.meta.url)
   const resolve = () => execFileSync(node, ["--input-type=module", "-e", `
     import { resolveOpencodeBun } from ${JSON.stringify(resolver.href)}
     console.log(resolveOpencodeBun().command)

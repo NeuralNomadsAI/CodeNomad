@@ -25,10 +25,6 @@ Servers that require OAuth show **Sign in required**. When OpenCode exposes an O
 
 ## Activate plugins at Global or Project scope {#plugins}
 
-CodeNomad-managed plugins stay outside the ordinary plugin list and its activation, update and removal controls.
-
-For **CodeNomad plugins need attention**, open **i** for details. A disabled plugin offers **Re-enable**; check the displayed configuration scope before using it.
-
 1. [Add the plugin](#plugin-sources) or declare it in OpenCode's configuration; then open **Status → Plugins**.
 2. Hover or focus its name to inspect source, runtime failure and configuration-target details.
 3. Toggle **Global** or **Project** deliberately. Wait for the write and use **Refresh plugin controls** if the state is unclear.
@@ -51,7 +47,7 @@ To remove a plugin, open the menu beside its name and select **Remove from Globa
 
 The plugin's code runs with your permissions inside OpenCode. A **Project** entry runs whenever that folder is opened in OpenCode, and packages with parts for OpenCode's desktop app load those parts only from **Global**; the tooltip says so when such a package is declared elsewhere. Local paths, configuration variables and plugin IDs are refused here: declare local plugins in the configuration file. A package already declared in a configuration that applies to this Location is refused, whatever its version, range or form.
 
-The installed package version appears beside the plugin's name. For Git plugins, the details include the commit; if the version is unavailable, a seven-character commit appears beside the name. Hover or focus the name to see details, **Update available** and, for a failed install, the error with its reference in the OpenCode log.
+The installed package version appears beside the plugin's name. For Git plugins, a seven-character commit appears there instead, and the details include the commit. Hover or focus the name to see details, **Update available** and, for a failed install, the error with its reference in the OpenCode log.
 
 ## Attach skills {#skills}
 

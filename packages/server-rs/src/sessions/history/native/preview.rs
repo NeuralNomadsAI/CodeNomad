@@ -1,5 +1,4 @@
-//! Native read-only SQLite `outlinePreview` reader mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts`.
+//! Native read-only SQLite `outlinePreview` reader.
 use super::{
     preview_parse::{BoundedPreview, EnvelopePreview, PartPreview, parse_preview_envelope, parse_preview_split_part},
     project::ReadError,

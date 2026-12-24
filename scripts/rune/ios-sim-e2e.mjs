@@ -277,7 +277,7 @@ async function startFixtureServer(profileRoot) {
   const password = randomUUID()
   const nativePassword = randomUUID()
   const requestsLog = path.join(profileRoot, 'native-requests.log')
-  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog})
+  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot})
   let server
   let closed = Promise.resolve()
   const stop = async () => {
@@ -323,6 +323,7 @@ async function startFixtureServer(profileRoot) {
       CNRS_FIXTURE_INGRESS: '1',
       CNRS_SERVER_PASSWORD: password,
       CNRS_FIXTURE_URL: upstream.origin,
+      OPENCODE_DB: upstream.database,
       CNRS_FIXTURE_PASSWORD: nativePassword,
       CNRS_FIXTURE_STDIN_STOP: '1',
     }
@@ -529,7 +530,7 @@ try {
   await pollUntil('iOS restored workspace + ses_short transcript fetch', 35000, async () => {
     assert(isAlive(chat.pid), 'Connected chat app exited unexpectedly')
     const fresh = (await readFile(fixture.requestsLog, 'utf8').catch(() => '')).slice(beforeRequests)
-    return /200 (?:GET \/api\/session\/ses_short\/message|POST \/api\/rpc\/codenomad\.session-pruning\/window)/.test(fresh)
+    return /200 GET \/api\/session\/ses_short(?:\/message)?$/m.test(fresh)
   })
   console.log('[ios-e2e] verified: restored workspace tab & ses_short transcript over TLS-pinned HTTPS')
 

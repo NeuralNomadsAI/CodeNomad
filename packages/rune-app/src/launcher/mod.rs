@@ -370,12 +370,6 @@ impl Launcher {
     pub fn blocks_prompt(&self) -> bool {
         self.pending && !self.listing || self.awaits_selection()
     }
-    /// Whether the chosen conversation waits for OpenCode to answer, with no job held.
-    fn awaits_selection(&self) -> bool {
-        self.pending_selection
-            .as_ref()
-            .is_some_and(selection::PendingSelection::awaited)
-    }
     pub(crate) fn can_select_session(&self) -> bool {
         !self.pending || self.pending_selection.is_some() && !self.awaits_selection()
     }
