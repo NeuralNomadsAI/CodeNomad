@@ -7,6 +7,7 @@ use super::{
 use crate::{State, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
+    layout::Layout,
     markdown,
     shell::direct as theme,
     window_control::{CloseKind, close_button},

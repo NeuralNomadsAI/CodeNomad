@@ -8,7 +8,9 @@ use crate::{
 };
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
 use rune::{El, Tx};
-use rune_theme_codenomad::{attachment, markdown, shell::direct as theme, transcript};
+use rune_theme_codenomad::{
+    attachment, layout::Layout, markdown, shell::direct as theme, transcript,
+};
 use std::{borrow::Cow, rc::Rc};
 
 pub(super) fn message(
