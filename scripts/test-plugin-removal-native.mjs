@@ -15,7 +15,7 @@ try {
   registry = await startFakeNpmRegistry()
   host = await startFakeHost()
   catalog = await startCatalog([], { unavailable: true })
-  await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url,
+  await withCodenomadRs({ cli: process.argv[2], registry: registry.url, catalog: catalog.url,
     onNativeRequest: audit.observe, afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const pkg = await packFakeIntegration(root)

@@ -18,7 +18,6 @@ const encoded = [..."codenomad.missions"].map(c => c.charCodeAt(0).toString(16).
 
 await withCodenomadRs({
   cli: process.argv[2],
-  plugins: true,
   missions: true,
   deferBackend: true,
   serverEnv,

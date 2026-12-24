@@ -1,5 +1,5 @@
 # install.ps1 -Root <folder> -Release <release> -OpenCode <opencode.exe> -Tools <folder> -PublicKey <release.pub>
-#   [-Port 47911] [-DaemonPort 47913] [-Plugins 1|<list>] [-HttpsBind IP:PORT -HttpsName NAME] [-TestMarkers <folder>]
+#   [-Port 47911] [-DaemonPort 47913] [-HttpsBind IP:PORT -HttpsName NAME] [-TestMarkers <folder>]
 # Idempotent first install of the per-user background service: a scheduled task
 # of the current user (at logon, no elevation) starts bin\cnrs-supervisor.exe, a
 # Windows-subsystem executable without console. -Tools holds cnrs-release.exe and
@@ -8,7 +8,7 @@
 # accepted (see common.ps1 Install-Release). Everything lives under -Root.
 param(
   [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Release, [Parameter(Mandatory)][string]$OpenCode,
-  [string]$Tools = '', [string]$PublicKey = '', [int]$Port = 0, [int]$DaemonPort = 0, [string]$Plugins = '',
+  [string]$Tools = '', [string]$PublicKey = '', [int]$Port = 0, [int]$DaemonPort = 0, 
   [string]$HttpsBind = '', [string]$HttpsName = '', [string]$TestMarkers = ''
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -92,8 +92,10 @@ if (!$rust.Contains('CLI_CONFIG')) {
 $rust.Remove('CNRS_OPENCODE_SERVICE_FILE')
 foreach ($key in 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
     'OPENCODE_DISABLE_MODELS_FETCH', 'OPENCODE_DISABLE_FFF', 'OPENCODE_CONFIG_PROJECT_DISABLE') { $rust[$key] = $daemon[$key] }
-if ($Plugins) { $rust['CNRS_PROVISION_PLUGINS'] = $Plugins } elseif (!$rust.Contains('CNRS_PROVISION_PLUGINS')) { $rust['CNRS_PROVISION_PLUGINS'] = '1' }
-$rust['CNRS_PLUGIN_PROFILE_ROOT'] = $oc
+foreach ($key in 'CNRS_PROVISION_PLUGINS', 'CNRS_PLUGIN_ASSETS', 'CNRS_PLUGIN_PROFILE_ROOT') { $rust.Remove($key) }
+# The files this server writes in the configuration of its own OpenCode.
+$rust['CNRS_WRITE_OPENCODE_FILES'] = '1'
+$rust['CNRS_OPENCODE_PROFILE_ROOT'] = $oc
 if ($HttpsBind) {
   $rust['CNRS_HTTPS_BIND'] = $HttpsBind; $rust['CNRS_HTTPS_NAME'] = $HttpsName
 }

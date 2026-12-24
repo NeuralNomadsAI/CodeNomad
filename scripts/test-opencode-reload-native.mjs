@@ -1,14 +1,11 @@
 import assert from "node:assert/strict"
-import { watch } from "node:fs"
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { probeProcessIdentity } from "./native-fixture-http.mjs"
-import { fixturePath } from "./native-fixture-location.mjs"
 
-const ids = ["codenomad"]
 const head = "Original prompt started. "
 const tail = "Original prompt completed after reload."
 const released = Promise.withResolvers()
@@ -17,7 +14,7 @@ const activePlugins = async (client, location, signal) =>
   (await client.plugin.list({ location }, { signal })).data.filter(plugin => plugin.state.status === "active").map(plugin => plugin.id)
 
 await withCodenomadRs({
-  cli: process.argv[2], plugins: "codenomad",
+  cli: process.argv[2],
   async prepare({ root }) {
     const plugin = path.join(root, "probe-plugin")
     await mkdir(plugin)
@@ -33,11 +30,10 @@ await withCodenomadRs({
   async beforeServer({ root, client, signal }) {
     const location = { directory: root }
     await client.location.get({ location }, { signal })
-    const active = await until(async () => {
+    await until(async () => {
       const current = await activePlugins(client, location, signal)
       return current.includes("reload-fixture-probe") && current
-    }, "probe active before Rust provisions plugins", 20_000, signal)
-    for (const id of ids) assert.ok(!active.includes(id), `${id} is initially absent`)
+    }, "probe active before the server starts", 20_000, signal)
   },
   async *respond() {
     yield { role: "assistant", content: head }
@@ -51,21 +47,6 @@ await withCodenomadRs({
   try {
     const workspace = await openWorkspace()
     const initial = await client.server.info()
-    const provision = await wait(async () => {
-      try {
-        const status = JSON.parse(await readFile(path.join(root, "identity.data", "plugin-provision.json"), "utf8"))
-        return status.state === "provisioned" && status
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error
-      }
-    }, "Rust provisions the bundled plugins", 30_000)
-    assert.deepEqual(provision.features.map(item => item.feature), ["codenomad"])
-    const discovery = fixturePath(root, provision.discovery)
-    const presenceRoot = path.join(path.dirname(discovery), ".codenomad")
-    const leases = (await readdir(presenceRoot, { recursive: true }))
-      .filter(file => /\.lease$/.test(file)).map(file => path.join(presenceRoot, file))
-    assert.equal(leases.length, 1)
-
     const other = path.join(root, "pending-resources")
     await mkdir(other)
     const resourceLocation = { directory: other }
@@ -152,22 +133,6 @@ await withCodenomadRs({
     assert.ok(history.some(message => message.type === "idle" && message.outcome === "succeeded"))
     assert.equal(requests.length, 1, "the admitted model call is never replayed")
 
-    await wait(async () => {
-      const active = await activePlugins(client, workspace.location, signal)
-      return ids.every(id => active.includes(id))
-    }, "the plugins activate after reload", 30_000)
-    await delay(1_500, undefined, { signal })
-    const changes = []
-    const watcher = watch(discovery, { recursive: true }, (event, file) => changes.push([event, file]))
-    try {
-      const before = await Promise.all(leases.map(async file => (await stat(file)).mtimeMs))
-      const setups = await readFile(setupLog(root), "utf8")
-      await wait(async () => (await Promise.all(leases.map(async file => (await stat(file)).mtimeMs)))
-        .every((mtime, index) => mtime > before[index]), "the lease heartbeats")
-      assert.deepEqual(changes, [], "heartbeats leave the entire discovery tree unchanged")
-      assert.equal(await readFile(setupLog(root), "utf8"), setups, "heartbeats preserve loaded plugin instances")
-      assert.equal((await client.server.info()).pid, initial.pid)
-    } finally { watcher.close() }
     const heartbeat = await shellAfter
     const state = await client.shell.get(shellArgs).then(result => result.data.status, error => {
       if (error._tag !== "ShellNotFoundError") throw error
@@ -191,4 +156,4 @@ await withCodenomadRs({
   }
 })
 
-console.log("PASS host reload, late plugin activation, quiet heartbeats and live resource behavior")
+console.log("PASS host reload and live resource behavior")

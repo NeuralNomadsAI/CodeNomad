@@ -107,7 +107,6 @@ function Set-FakeDaemon($key, $value) {
       }
       Set-Text "$Root/state/host.data/config.yaml" "server:`n  serverId: '$storedId'`n"
       Set-Text "$Root/state/host.data/config.yaml.server-id" $uuid
-      Set-Text "$Root/state/host.data/plugin-provision.json" '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","sha256":"fixture","ready":true}],"connections":1}'
       if ($case -ne 'I1') { Set-Text "$Root/state/host.json" "{`"serverId`":`"$uuid`"}" }
       if ($case -in 'I1-custom','I1-stale','I1-missing','I1-terminal','I1-terminal-mismatch') {
         $env:CLI_CONFIG = 'profile.yml'
@@ -240,7 +239,7 @@ exit 0
         }
         if ($blocked) { (Get-Item $blocked).IsReadOnly = $true }
         try {
-          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003 -TestMarkers "$Root/markers" -Plugins 'codenomad'
+          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003 -TestMarkers "$Root/markers"
           $refused = $key -eq 'listen' -and $LASTEXITCODE -ne 0
         }
         catch {

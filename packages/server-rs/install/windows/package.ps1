@@ -1,9 +1,8 @@
-# package.ps1 -Version <v> -Binary <codenomad-rs.exe> -Plugins <plugins folder> -Out <parent> -Tool <cnrs-release.exe> -Key <release.key>
+# package.ps1 -Version <v> -Binary <codenomad-rs.exe> -Out <parent> -Tool <cnrs-release.exe> -Key <release.key>
 #   -Serial <n> [-NextKey <next release.pub>]
-# Builds <parent>\codenomad-rs-<v>\: the binary (its --version must be <v>), the bundled
-# plugin payload (codenomad\plugin.mjs), VERSION,
+# Builds <parent>\codenomad-rs-<v>\: the binary (its --version must be <v>), VERSION,
 # MANIFEST (serial, announced next key), SHA256SUMS and SHA256SUMS.minisig.
-param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Binary, [Parameter(Mandatory)][string]$Plugins,
+param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Binary, 
   [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$Key,
   [Parameter(Mandatory)][string]$Serial, [string]$NextKey = '')
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -11,9 +10,8 @@ $built = "$(& $Binary --version)".Trim()
 if ($LASTEXITCODE -or $built -ne $Version) { throw "binary version '$built' differs from release version $Version" }
 $dest = Join-Path ([IO.Path]::GetFullPath($Out)) "codenomad-rs-$Version"
 Remove-Item -Recurse -Force "$dest.tmp" -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force "$dest.tmp\plugins\codenomad" | Out-Null
+New-Item -ItemType Directory -Force "$dest.tmp" | Out-Null
 Copy-Item $Binary "$dest.tmp\codenomad-rs.exe"
-Copy-Item "$Plugins\codenomad\plugin.mjs" "$dest.tmp\plugins\codenomad\"
 [IO.File]::WriteAllText("$dest.tmp\VERSION", "$Version`n")
 & $Tool manifest "$dest.tmp" $Serial @(if ($NextKey) { $NextKey }) | Out-Null
 if ($LASTEXITCODE) { throw "invalid serial or next key" }

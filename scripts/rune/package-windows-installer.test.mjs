@@ -9,7 +9,6 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { brotliCompressSync } from "node:zlib"
 import {
-  REQUIRED_PLUGIN_FEATURES,
   assertStaticCrtPe,
   createDeterministicZip,
   encodeDosDateTime,
@@ -102,11 +101,6 @@ async function createFakeSource(root, { includePublic = true, dlls = ["KERNEL32.
   // Stray Cargo artifacts beside binaries in --from-dir must be ignored (only the two exes are copied).
   await writeFile(path.join(fromDir, "codenomad-rune.pdb"), "debug-symbols")
 
-  const pluginsDir = path.join(fromDir, "plugins")
-  for (const feature of REQUIRED_PLUGIN_FEATURES) {
-    await mkdir(path.join(pluginsDir, feature), { recursive: true })
-    await writeFile(path.join(pluginsDir, feature, "plugin.mjs"), `export const feature = "${feature}";\n`)
-  }
   if (includePublic) {
     const publicDir = path.join(fromDir, "public")
     await mkdir(path.join(publicDir, "snippets"), { recursive: true })
@@ -206,7 +200,6 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
       [
         "CodeNomad.exe",
         "codenomad-rs.exe",
-        "plugins/codenomad/plugin.mjs",
         "public/app.js",
         "public/app_bg.wasm",
         "public/boot.js",
@@ -215,8 +208,6 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         "public/snippets/glue.js",
       ],
     )
-    const pluginEntry = entries.find((e) => e.name === "plugins/codenomad/plugin.mjs")
-    assert.equal(pluginEntry.data.toString("utf8"), 'export const feature = "codenomad";\n')
 
     // On Windows, verify real System32\tar.exe -xf - with a seekable file stdin
     // (the exact command codenomad-rune-setup/src/install.rs uses) extracts it cleanly.
@@ -236,10 +227,6 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         closeSync(fd)
       }
       assert.equal(tarRes.status, 0, `tar.exe -xf - failed: ${tarRes.stderr?.toString("utf8")}`)
-      assert.equal(
-        await readFile(path.join(unpacked, "plugins", "codenomad", "plugin.mjs"), "utf8"),
-        'export const feature = "codenomad";\n',
-      )
       assert.equal(
         await readFile(path.join(unpacked, "public", "index.html"), "utf8"),
         "<!doctype html><title>CodeNomad</title>\n",
@@ -298,7 +285,7 @@ test("stages a Brotli-only Rune module and refuses a missing or incomplete one",
   }
 })
 
-test("rejects missing required binaries, missing plugins, forbidden junk/PDB files and incomplete public bundles", async () => {
+test("rejects missing required binaries, forbidden junk/PDB files and incomplete public bundles", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cn-pkg-err-"))
   try {
     // Missing server binary
@@ -309,28 +296,12 @@ test("rejects missing required binaries, missing plugins, forbidden junk/PDB fil
       /Missing required file: codenomad-rs\.exe/,
     )
 
-    // Missing required plugin
-    const missingPlugin = await createFakeSource(path.join(root, "case-plugin"))
-    await rm(path.join(missingPlugin, "plugins", "codenomad", "plugin.mjs"))
-    await assert.rejects(
-      () => packageWindowsInstaller({ fromDir: missingPlugin, out: path.join(root, "b.zip") }),
-      /Missing required plugin payload: plugins\/codenomad\/plugin\.mjs/,
-    )
-
     // Forbidden .pdb inside public/
     const dirtyPublic = await createFakeSource(path.join(root, "case-pdb"))
     await writeFile(path.join(dirtyPublic, "public", "leftover.pdb"), "pdb")
     await assert.rejects(
       () => packageWindowsInstaller({ fromDir: dirtyPublic, out: path.join(root, "c.zip") }),
       /Forbidden debug\/cache file in public\/: public\/leftover\.pdb/,
-    )
-
-    // Unexpected stray file inside plugins/
-    const dirtyPlugin = await createFakeSource(path.join(root, "case-stray-plugin"))
-    await writeFile(path.join(dirtyPlugin, "plugins", "codenomad", "extra.map"), "{}")
-    await assert.rejects(
-      () => packageWindowsInstaller({ fromDir: dirtyPlugin, out: path.join(root, "d.zip") }),
-      /Forbidden entry in plugins\/codenomad: extra\.map/,
     )
 
     // Incomplete Rune web bundle (boot.js without app_bg.wasm)
@@ -378,7 +349,7 @@ test("CLI supports --stage-only, --no-public, and refuses to clobber non-empty s
     const summary = JSON.parse(stdout.trim())
     assert.equal(summary.payloadZip, null)
     assert.equal(summary.publicFiles, 0)
-    assert.equal(summary.files, 3) // 2 exes + 1 codenomad/plugin.mjs
+    assert.equal(summary.files, 2)
 
     // Re-running on non-empty stageDir without --clean-stage fails closed.
     const failed = spawnSync(

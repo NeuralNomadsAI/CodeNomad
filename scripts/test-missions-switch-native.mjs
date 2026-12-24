@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
@@ -18,17 +19,17 @@ const RELEASE = "v2.0.7"
 const repo = path.resolve(import.meta.dirname, "..")
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex")
 
-// Built by the script of that release, in a temporary folder that finds the dependencies installed here.
+// Built by the script of that release, in a temporary folder with that release's own dependencies.
 function releasedPlugin() {
-  const dist = path.join(repo, "packages/opencode-plugins/dist")
-  mkdirSync(dist, { recursive: true })
-  const directory = mkdtempSync(path.join(dist, "release-"))
+  const directory = mkdtempSync(path.join(tmpdir(), "codenomad-release-"))
   const run = (cwd, command, args, env) => execFileSync(command, args, { cwd, env, windowsHide: true, stdio: "pipe" })
   try {
     run(repo, "git", ["archive", "--output", path.join(directory, "release.tar"), RELEASE, "packages/opencode-plugins"])
     run(directory, "tar", ["-xf", "release.tar"])
     const source = path.join(directory, "packages/opencode-plugins")
-    run(source, process.execPath, ["scripts/build-codenomad-plugin.mjs"], { ...process.env, BUN_BE_BUN: "1" })
+    const env = { ...process.env, BUN_BE_BUN: "1" }
+    run(source, process.execPath, ["install", "--ignore-scripts"], env)
+    run(source, process.execPath, ["scripts/build-codenomad-plugin.mjs"], env)
     return readFileSync(path.join(source, "dist/plugins/codenomad/plugin.mjs"))
   } finally { rmSync(directory, { recursive: true, force: true }) }
 }
@@ -63,7 +64,6 @@ return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Do
 
 await withCodenomadRs({
   cli: process.argv[2],
-  plugins: "codenomad",
   missions: true,
   deferBackend: true,
   serverEnv,

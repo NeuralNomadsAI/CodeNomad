@@ -13,7 +13,7 @@ import { privatePath } from "./isolation.mjs"
 import { liveChunk, words } from "./bench-stream.mjs"
 import { json, now, sleep } from "./lib.mjs"
 
-export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnabled = false} = {}) {
+export async function withDaemon(cli, root, chunks, run) {
   cli = resolveLocalExecutable(cli, "OpenCode binary")
   await assertNoSystemOpenCodeConfig()
   root = privatePath(root)
@@ -96,9 +96,7 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ model: "fixture/fixture", providers: { fixture: {
     package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
   } } })
-  let pruning
   try {
-    if(pruningEnabled){const {preparePruning}=await import('./pruning.mjs');pruning=await preparePruning(root,env.OPENCODE_CONFIG_DIR,env)}
   } catch(error){provider.closeAllConnections();await new Promise(resolve=>provider.close(resolve));throw error}
   let daemon, attested, nativeRelay
   try {
@@ -110,8 +108,7 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
     nativeRelay = await createAttestedRelay(url, pid, { requireClientAttestation: true, injectAuthorization: authorization })
     const {send} = attested
     const call = (method, route, body) => json(send, route, {method, body})
-    await pruning?.activate({project,url,authorization,send},()=>assert.equal(daemon.child.exitCode,null,'Owned pruning daemon exited'))
-    await run({ project, env, url, relayUrl: nativeRelay.origin, relayPassword: RELAY_PLACEHOLDER_PASSWORD, allowRelayClient: nativeRelay.allowClientPid, password, authorization, call, send, markers, pid, cli, pruning,
+    await run({ project, env, url, relayUrl: nativeRelay.origin, relayPassword: RELAY_PLACEHOLDER_PASSWORD, allowRelayClient: nativeRelay.allowClientPid, password, authorization, call, send, markers, pid, cli,
       arm(pass, size) {
         const { promise: start, resolve: release } = Promise.withResolvers()
         batch = { pass, size, start, release, ready: new Set() }
@@ -119,7 +116,7 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
     })
     if (providerError) throw providerError
   } finally {
-    try {try{await nativeRelay?.close()}finally{try{await daemon?.stop()}finally{try{await attested?.close()}finally{await pruning?.close()}}}} finally {
+    try {try{await nativeRelay?.close()}finally{try{await daemon?.stop()}finally{await attested?.close()}}} finally {
       provider.closeAllConnections()
       batch?.release()
       await new Promise(resolve => provider.close(resolve))
