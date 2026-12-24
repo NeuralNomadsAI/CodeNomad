@@ -197,6 +197,9 @@ pub(super) fn snapshot(source: &Source<'_>, session: &str) -> Result<Snapshot, R
         if let Some(parts) = &mut parts {
             let mut parts = parts.query([id.as_str()]).map_err(failed)?;
             while let Some(part) = parts.next().map_err(failed)? {
+                if (source.cancelled)() {
+                    return Err(ReadError::Cancelled);
+                }
                 if part.get::<_, String>(0).map_err(failed)? != session {
                     return Err(invalid());
                 }

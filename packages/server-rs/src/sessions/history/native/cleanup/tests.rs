@@ -70,6 +70,7 @@ fn previews_and_plans_are_the_plugins() {
     );
     assert_eq!(planned("split", ANSWER, Selection::All), Err("conflict"));
     assert_eq!(planned("answer", ANSWER, Selection::Indexes(&[0])), Err("not_deletable"));
+    assert_eq!(planned("split", SPLIT, Selection::Indexes(&[1, 1])), Err("not_deletable"));
 }
 
 /// Neither would be hashed as the browser hashes it, and nothing would show it.

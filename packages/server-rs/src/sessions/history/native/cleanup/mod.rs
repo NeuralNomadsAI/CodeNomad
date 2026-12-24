@@ -131,6 +131,10 @@ pub(super) fn plan(
             return Err("not_deletable");
         }
         let removed: HashSet<usize> = indexes.iter().copied().collect();
+        // Refused by the plugin's request schema, `contract.ts`.
+        if removed.len() != indexes.len() {
+            return Err("not_deletable");
+        }
         let kept = parts.iter().enumerate().filter(|(index, _)| !removed.contains(index)).map(|(_, part)| part);
         Ok(Plan { revision: revision(kept), indexes })
     })
