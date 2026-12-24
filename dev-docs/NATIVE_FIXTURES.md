@@ -344,7 +344,3 @@ compare `result.json`, `child.jsonl`, `stdout.log`, `stderr.log` and `<fixture>/
      records the stage and `"exit"` with `completed: false` and `exitCode: 1`; `early-seven`
      (`7`), `throw` (`1`), `unsettled-import` (`13` under Node) and a missing script (no
      receipt, loader error in `stderr.log`) likewise leave `completed: false`.
-4. **SQL `blocked` state (separate witness).**
-   [`projectFailureSQL`](../scripts/native-fixture-sql-projection.mjs) filters `document.state`
-   against `["paused", "running", "stopped", "finished", "blocked"]`: the unit test keeps
-   `"blocked"` as `"blocked"` and projects an unknown string (`"arbitrary text"`) to `null`.
