@@ -10,7 +10,7 @@ mod ownership_tests;
 mod registry;
 
 pub use developer::Pins;
-pub(crate) use developer::tools::{Selections, call as tool_call};
+pub(crate) use developer::tools::{Selections, call as tool_call, definitions as tool_definitions};
 
 pub fn developer_routes() -> Router<Shared> {
     developer::channel::routes()

@@ -233,8 +233,8 @@ pub(crate) fn seen(app: &App, kind: &str, event: &Value) {
 /// forgotten `RECENT` after its last work.
 #[derive(Clone, Copy)]
 pub(crate) struct Place {
-    window: Option<uuid::Uuid>,
-    worked: Instant,
+    pub(crate) window: Option<uuid::Uuid>,
+    pub(crate) worked: Instant,
 }
 
 /// The folders Missions link: those of the open projects, and those of them where a conversation worked since the
@@ -284,25 +284,32 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
         let Some(place) = place(app, &folder).await else { continue };
         app.link_places.lock().unwrap().insert(folder, place);
     }
-    let windows: HashMap<uuid::Uuid, Option<String>> = {
+    let windows = || -> HashMap<uuid::Uuid, Option<String>> {
         let inner = app.inner.lock().unwrap();
         let root = |window: &crate::Workspace| window.location["directory"].as_str().map(str::to_owned);
         inner.workspaces.iter().map(|window| (window.id, root(window))).collect()
     };
+    let before = windows();
     // The disk is read with `link_places` free: a slow one must hold neither Missions nor memory.
     let known = app.link_places.lock().unwrap().clone();
     let mut gone = HashMap::new();
     for (folder, place) in known {
-        let wanted = match place.window {
-            Some(window) => windows.contains_key(&window),
-            None => place.worked.elapsed() < RECENT,
-        };
+        let open = place.window.is_some_and(|window| before.contains_key(&window));
+        let wanted = open || place.worked.elapsed() < RECENT;
         if !(wanted && tokio::fs::try_exists(&folder).await.unwrap_or(false)) {
             gone.insert(folder, place.worked);
         }
     }
+    let mut places = app.link_places.lock().unwrap();
     // An entry refreshed meanwhile stays.
-    app.link_places.lock().unwrap().retain(|folder, place| gone.get(folder) != Some(&place.worked));
+    places.retain(|folder, place| gone.get(folder) != Some(&place.worked));
+    // A closed window, at a restart of the application too, leaves its folder as one that never had one.
+    // Read again here: a window opened while the disk was read keeps its folder.
+    let windows = windows();
+    for place in places.values_mut() {
+        place.window = place.window.filter(|window| windows.contains_key(window));
+    }
+    drop(places);
     windows
 }
 

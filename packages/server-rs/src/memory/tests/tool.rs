@@ -264,6 +264,32 @@ async fn a_send_waits_for_the_tools_of_its_folder_only_while_they_are_being_link
     stop.cancel();
 }
 
+#[test]
+fn a_window_opened_while_the_folders_are_read_keeps_its_folder() {
+    // One blocking thread, held: the disk read of the look waits for it.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+    runtime.block_on(async {
+        let base = temp("native-tool-window");
+        let app = memory_app(&base, crate::opencode::Native::test_connection("127.0.0.1:1".parse().unwrap()));
+        let endpoint = app.native.endpoint().unwrap();
+        let directory = base.to_str().unwrap().to_owned();
+        let at_work = |window| tool_link::Place { window, worked: tokio::time::Instant::now() };
+        app.link_places.lock().unwrap().insert(directory.clone(), at_work(None));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let busy = tokio::task::spawn_blocking(move || held.recv());
+        let stop = CancellationToken::new();
+        let mut look = Box::pin(tool_link::recent(&app, &endpoint, &stop));
+        assert!(futures_util::poll!(look.as_mut()).is_pending());
+        open_memory_project(&app, base.clone());
+        let window = app.inner.lock().unwrap().workspaces[0].id;
+        app.link_places.lock().unwrap().insert(directory.clone(), at_work(Some(window)));
+        drop(release);
+        let _ = busy.await;
+        look.await;
+        assert_eq!(app.link_places.lock().unwrap()[&directory].window, Some(window));
+    });
+}
+
 /// With another server on the same OpenCode, this one links the folders of its open projects only.
 #[tokio::test]
 async fn with_another_server_only_the_open_projects_are_linked() {
@@ -293,5 +319,11 @@ async fn with_another_server_only_the_open_projects_are_linked() {
 
     assert!(tool_link::writes_for(&app, &directory).await);
     assert!(!tool_link::writes_for(&app, outside.to_str().unwrap()).await, "not an open project");
+
+    // A window closes, as at a restart of the application: the folder at work stays linked, unless shared.
+    app.inner.lock().unwrap().workspaces.clear();
+    assert!(tool_link::recent(&app, &endpoint, &stop).await.is_empty(), "shared: open projects only");
+    app.link_shared.store(false, Ordering::Relaxed);
+    assert!(tool_link::lately(&app).contains(&directory));
     stop.cancel();
 }
