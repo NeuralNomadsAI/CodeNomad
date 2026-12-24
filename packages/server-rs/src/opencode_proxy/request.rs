@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::guards::{
-    ALLOWED, carrier_denied, foreign, guarded, is_account_no_store_route, is_background_shell_route,
-    is_hop_by_hop_connection_token, is_instruction_entry, is_workspace_location_mutation, parse_location_context,
-    safe_route_with_segments, schedule_input, valid_mcp_route_segment, valid_segment,
+    ALLOWED, carrier_denied, changes_only_the_row, foreign, guarded, is_account_no_store_route,
+    is_background_shell_route, is_hop_by_hop_connection_token, is_instruction_entry, is_session_row,
+    is_workspace_location_mutation, parse_location_context, safe_route_with_segments, schedule_input,
+    valid_mcp_route_segment, valid_segment,
 };
 use super::{active_sessions, shells};
 use crate::opencode::{
@@ -67,6 +68,8 @@ pub(super) struct ParsedRequest {
     pub inbox_or_background: bool,
     pub instruction_entry: bool,
     pub allow_subfolder: bool,
+    /// A write of the conversation's row alone: see `changes_only_the_row`.
+    pub row_only: bool,
 }
 
 pub(super) enum IntakeOutcome {
@@ -158,6 +161,19 @@ pub(super) async fn parse_and_acquire(
         return Err(proxy_body::too_large());
     }
     let mut pending_body = Some(body);
+    // The fields of a row `PATCH` decide its proof. The bytes go back for the usual validation.
+    let mut row_patch = Default::default();
+    if head.method == Method::PATCH && is_session_row(&route) {
+        row_patch = tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+            _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
+            res = proxy_body::read(pending_body.take().ok_or_else(|| upstream_error())?, body_limit, declared) => {
+                res?
+            }
+        };
+        pending_body = Some(Body::from(row_patch.clone()));
+    }
     let mut prompt_directories = Vec::new();
     let mut prompt_raw_bytes = None;
     let mut prompt_input = if send_input {
@@ -420,6 +436,7 @@ pub(super) async fn parse_and_acquire(
             || (route.starts_with("/api/experimental/session/") && route.ends_with("/wait")));
     let allow_subfolder =
         send_input || message_list || inbox_or_background || compact_or_wait || session_control || instruction_entry;
+    let row_only = session.is_some() && is_session_row(&route) && changes_only_the_row(&head.method, &row_patch);
     let parsed = ParsedRequest {
         head,
         principal,
@@ -458,6 +475,7 @@ pub(super) async fn parse_and_acquire(
         inbox_or_background,
         instruction_entry,
         allow_subfolder,
+        row_only,
     };
     Ok(IntakeOutcome::Ready(Box::new(parsed), proof_budget))
 }

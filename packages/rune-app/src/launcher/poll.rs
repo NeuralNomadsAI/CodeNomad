@@ -84,7 +84,12 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             return Some(None);
         }
-        if !s.composer.pending() && !l.pending && !s.status_permissions.writing() {
+        // Rebinding the conversation on screen would drop the one still awaited.
+        if !s.composer.pending()
+            && !l.pending
+            && !s.status_permissions.writing()
+            && !l.awaits_selection()
+        {
             return Some(Some(id.clone()));
         }
         None
@@ -160,6 +165,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if boot_changed {
         crate::workspace::connected(s);
     }
+    changed |= super::sessions::poll_awaited(s, tx);
     let Some(l) = s.screen.launcher_mut() else {
         if changed {
             tx.instant();
@@ -188,6 +194,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .screen
         .launcher()
         .and_then(|l| l.pending_selection.as_ref())
+        .filter(|pending| !pending.awaited())
         .and_then(|pending| pending.mission_navigation.as_ref())
         .is_some_and(|navigation| {
             !crate::workspace::mission_navigation_still_valid(
@@ -220,7 +227,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let pending_stream_generation = l.pending_stream_generation;
     let stopped_during_pending = std::mem::take(&mut l.stopped_during_pending);
     let stopped_during_pending_overflow = std::mem::take(&mut l.stopped_during_pending_overflow);
-    let pending_selection = l.pending_selection.take();
+    // An awaited selection is not the job that just replied.
+    let pending_selection = l.pending_selection.take_if(|pending| !pending.awaited());
     let selection_admit = match (&result, &pending_selection) {
         (Ok(Reply::Selected(occurrence, ..)), Some(pending)) => {
             Some(pending.decide(*occurrence, current_ticket, current_connection_generation))

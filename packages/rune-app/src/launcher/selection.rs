@@ -113,6 +113,15 @@ pub(super) struct PendingSelection {
     pub(super) rebinding_failed: bool,
     /// The conversation it opens.
     pub(super) target: String,
+    pub(super) answer: Option<Answer>,
+}
+
+/// What a selection does about a read OpenCode did not answer.
+pub(super) enum Answer {
+    /// The job under way names here the conversation it got no answer for.
+    Report(codenomad_client::Receiver<(String, Option<usize>)>),
+    /// It is asked again until OpenCode answers; no job is held meanwhile.
+    Awaited(codenomad_client::Receiver<()>, Option<usize>),
 }
 
 #[derive(Default)]
@@ -123,9 +132,15 @@ pub(super) struct SelectionReplyParts {
     pub(super) ticket: Option<u64>,
     pub(super) cold: Option<ColdSelection>,
     pub(super) mission_navigation: Option<MissionNavigation>,
+    /// The conversation the finished job got no answer for, and its history step.
+    pub(super) unanswered: Option<(String, Option<usize>)>,
 }
 
 impl PendingSelection {
+    pub(super) fn awaited(&self) -> bool {
+        matches!(self.answer, Some(Answer::Awaited(..)))
+    }
+
     pub(super) fn into_reply_parts(self) -> SelectionReplyParts {
         SelectionReplyParts {
             had_warm_preview: self.has_warm(),
@@ -134,6 +149,10 @@ impl PendingSelection {
             ticket: Some(self.ticket),
             cold: self.cold,
             mission_navigation: self.mission_navigation,
+            unanswered: match self.answer {
+                Some(Answer::Report(report)) => report.try_recv().ok(),
+                _ => None,
+            },
         }
     }
 
@@ -318,6 +337,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
         mission_navigation: None,
         rebinding_failed: false,
         target: id.into(),
+        answer: None,
     });
 }
 

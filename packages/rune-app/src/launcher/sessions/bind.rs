@@ -161,6 +161,8 @@ pub(crate) fn bind_search(
     message: String,
     tx: &mut Tx,
 ) {
+    // This choice replaces a conversation still waiting to open.
+    super::super::selection::cancel_opening(s, tx);
     bind_at(s, b, title, None, slug, Some(message), false, None, tx);
 }
 

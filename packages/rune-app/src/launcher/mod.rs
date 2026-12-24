@@ -12,6 +12,8 @@ pub(crate) mod desktop_updates;
 pub(crate) mod meta;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod session_switch_ux_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod unanswered_selection_tests;
 #[cfg(all(test, target_os = "windows"))]
 pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,7 +58,9 @@ pub(crate) use sessions::bind as bind_for_test;
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
 
 pub(crate) fn selection_pending(s: &State) -> bool {
-    s.screen.launcher().is_some_and(|launcher| launcher.pending)
+    s.screen
+        .launcher()
+        .is_some_and(|launcher| launcher.pending || launcher.awaits_selection())
 }
 #[cfg(test)]
 mod tests;
@@ -364,10 +368,16 @@ impl Launcher {
         Self::with_boot(std::sync::Arc::new(|| {}), None)
     }
     pub fn blocks_prompt(&self) -> bool {
-        self.pending && !self.listing
+        self.pending && !self.listing || self.awaits_selection()
+    }
+    /// Whether the chosen conversation waits for OpenCode to answer, with no job held.
+    fn awaits_selection(&self) -> bool {
+        self.pending_selection
+            .as_ref()
+            .is_some_and(selection::PendingSelection::awaited)
     }
     pub(crate) fn can_select_session(&self) -> bool {
-        !self.pending || self.pending_selection.is_some()
+        !self.pending || self.pending_selection.is_some() && !self.awaits_selection()
     }
     fn is_rebinding_failed(&self) -> bool {
         self.pending_selection
@@ -383,8 +393,11 @@ impl Launcher {
     }
     fn cancel_pending_selection(&mut self) -> Option<selection::PendingSelection> {
         let pending = self.pending_selection.take()?;
-        self.result = None;
-        self.pending = false;
+        // An awaited one holds no job: the job under way belongs to something else.
+        if !pending.awaited() {
+            self.result = None;
+            self.pending = false;
+        }
         self.adopt_recovered_for = None;
         Some(pending)
     }
@@ -448,6 +461,7 @@ impl Launcher {
             mission_navigation: None,
             rebinding_failed: false,
             target: String::new(),
+            answer: None,
         });
         self.pending_connection_generation = self.connection_generation;
         self.pending = true;

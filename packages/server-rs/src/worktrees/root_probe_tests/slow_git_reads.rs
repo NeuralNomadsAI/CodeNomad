@@ -428,36 +428,59 @@ async fn proxy_session_rename_and_delete_reach_a_plain_subfolder_only() {
 }
 
 #[tokio::test]
-async fn proxy_session_delete_never_waits_for_hung_git() {
+async fn proxy_session_row_writes_never_wait_for_hung_git() {
     let _git = crate::git::test_git_serial().await;
-    let h = Harness::new("slow-git-delete", true, true).await;
+    let h = Harness::new("slow-git-row-writes", true, true).await;
     let linked = h.linked.clone().unwrap();
     let foreign = h.ws.path.parent().unwrap().join("foreign");
     std::fs::create_dir(&foreign).unwrap();
     git_fixture(&foreign, &["init", "--quiet"]).await;
     let _hang = crate::git_exec::block_git_for_test().await;
 
+    let request = |folder: &std::path::Path, method: &Method, query: &str, body: &'static str| {
+        // The fixture answers `session.get` with this folder.
+        *h.fixture.move_linked_on_recheck.lock().unwrap() = Some((folder.to_path_buf(), 1));
+        h.trace.lock().unwrap().clear();
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("{}/api/session/ses_linked{query}", h.ws.proxy_path))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        req.extensions_mut().insert(Principal(CancellationToken::new()));
+        crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req)
+    };
+    let sent = |method: &Method| {
+        let line = format!("native {method} /api/session/ses_linked");
+        h.trace.lock().unwrap().contains(&line)
+    };
+
     // A bulk deletion also names the folder it confirmed.
     for (folder, named, admitted) in
         [(&linked, false, true), (&linked, true, true), (&h.ws.path, false, true), (&foreign, false, false)]
     {
-        // The fixture answers `session.get` with this folder.
-        *h.fixture.move_linked_on_recheck.lock().unwrap() = Some((folder.clone(), 1));
-        h.trace.lock().unwrap().clear();
-        let mut uri = format!("{}/api/session/ses_linked", h.ws.proxy_path);
+        let mut query = String::new();
         if named {
-            uri.push_str("?directory=");
-            uri.extend(url::form_urlencoded::byte_serialize(folder.to_string_lossy().as_bytes()));
+            query.push_str("?directory=");
+            query.extend(url::form_urlencoded::byte_serialize(folder.to_string_lossy().as_bytes()));
         }
-        let mut req = Request::builder().method(Method::DELETE).uri(uri).body(Body::empty()).unwrap();
-        req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let relay = crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req);
-        let response = tokio::time::timeout(FAST_BUDGET, relay).await.expect("a deletion must not wait for Git");
-        let status = response.map_or_else(|refused| refused.0, |sent| sent.status());
-        assert_eq!(status, if admitted { Status::NO_CONTENT } else { Status::FORBIDDEN }, "{folder:?}");
-        let sent = h.trace.lock().unwrap().iter().any(|line| line == "native DELETE /api/session/ses_linked");
-        assert_eq!(sent, admitted, "{folder:?}");
+        for (method, body) in
+            [(Method::DELETE, ""), (Method::PATCH, r#"{"title":"Renamed"}"#), (Method::PATCH, r#"{"archived":true}"#)]
+        {
+            let response = tokio::time::timeout(FAST_BUDGET, request(folder, &method, &query, body))
+                .await
+                .expect("a write of the row alone must not wait for Git");
+            let status = response.map_or_else(|refused| refused.0, |answer| answer.status());
+            let expected = if admitted { Status::NO_CONTENT } else { Status::FORBIDDEN };
+            assert_eq!(status, expected, "{method} {body} {folder:?}");
+            assert_eq!(sent(&method), admitted, "{method} {body} {folder:?}");
+        }
     }
+
+    // Permissions change what the conversation may run: naming them keeps Git's proof.
+    let permissions = request(&linked, &Method::PATCH, "", r#"{"title":"Renamed","permissions":[]}"#);
+    assert!(tokio::time::timeout(FAST_BUDGET, permissions).await.is_err(), "a permissions change waits for Git");
+    assert!(!sent(&Method::PATCH));
 }
 
 #[tokio::test]
