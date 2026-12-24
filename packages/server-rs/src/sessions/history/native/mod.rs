@@ -291,6 +291,16 @@ async fn resolve_or_cached_candidate(
     Ok((found.path, found.blobs_dir, found.file_id))
 }
 
+/// The cache folder of the OpenCode this server starts, where it keeps the packages it installs. Reads the profile.
+pub(crate) fn cache_directory(config_path: Option<&std::path::Path>) -> Option<PathBuf> {
+    let env = if crate::bench::isolated_opencode() {
+        std::env::vars().collect()
+    } else {
+        crate::opencode::launch::daemon_environment_from_config(config_path).ok()?
+    };
+    binding::opencode_cache_dir(&env)
+}
+
 /// The database of this OpenCode, when it runs on this machine.
 pub(crate) async fn database(
     app: &crate::App,

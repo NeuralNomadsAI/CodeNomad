@@ -12,8 +12,8 @@ use super::super::{
     spec::git_plugin_revision,
 };
 use super::{
-    ConfigDocumentView, ConfigScope, EvalContext, Overlay, RuntimeEntry, RuntimeFeatures, RuntimeSource, RuntimeState,
-    SnapshotBase,
+    ConfigDocumentView, ConfigScope, EvalContext, Overlay, PackageVersionInfo, RuntimeEntry, RuntimeFeatures,
+    RuntimeSource, RuntimeState, SnapshotBase,
 };
 
 pub(in crate::plugin_controls) fn discovery_folders(entries: &[Value], style: Style) -> Vec<String> {
@@ -69,7 +69,10 @@ fn source_detail(source: &RuntimeSource) -> &str {
     }
 }
 
-fn normalize_runtime_source(source: &Value) -> Result<RuntimeSource, Fail> {
+fn normalize_runtime_source(
+    source: &Value,
+    package_versions: &HashMap<String, PackageVersionInfo>,
+) -> Result<RuntimeSource, Fail> {
     let invalid = || fail(Status::SERVICE_UNAVAILABLE, "OpenCode returned an invalid plugin source");
     let obj = source.as_object().ok_or_else(invalid)?;
     match obj.get("type").and_then(Value::as_str) {
@@ -83,9 +86,14 @@ fn normalize_runtime_source(source: &Value) -> Result<RuntimeSource, Fail> {
             let target = obj.get("target").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(invalid)?;
             let raw_version = obj.get("version").and_then(Value::as_str);
             let revision = git_plugin_revision(target, raw_version).map(str::to_owned);
-            let version = match revision {
-                Some(ref rev) => Some(rev[..rev.len().min(7)].to_owned()),
-                None => raw_version.map(str::to_owned),
+            let version = if let Some(ref rev) = revision {
+                let installed = package_versions.get(target);
+                Some(match installed {
+                    Some(info) if info.revision == *rev => info.version.clone(),
+                    _ => rev[..rev.len().min(7)].to_owned(),
+                })
+            } else {
+                raw_version.map(str::to_owned)
             };
             let outdated = (obj.get("outdated") == Some(&Value::Bool(true))).then_some(true);
             let updating = (obj.get("updating") == Some(&Value::Bool(true))).then_some(true);
@@ -95,11 +103,15 @@ fn normalize_runtime_source(source: &Value) -> Result<RuntimeSource, Fail> {
     }
 }
 
-fn normalize_runtime_entry(plugin: &Value, index: usize) -> Result<RuntimeEntry, Fail> {
+fn normalize_runtime_entry(
+    plugin: &Value,
+    index: usize,
+    package_versions: &HashMap<String, PackageVersionInfo>,
+) -> Result<RuntimeEntry, Fail> {
     let invalid = || fail(Status::SERVICE_UNAVAILABLE, "OpenCode returned an invalid plugin inventory");
     let obj = plugin.as_object().ok_or_else(invalid)?;
     let state_obj = obj.get("state").and_then(Value::as_object).ok_or_else(invalid)?;
-    let source = normalize_runtime_source(obj.get("source").unwrap_or(&Value::Null))?;
+    let source = normalize_runtime_source(obj.get("source").unwrap_or(&Value::Null), package_versions)?;
     let id = obj.get("id").and_then(Value::as_str).filter(|s| valid_plugin_id(s)).map(str::to_owned);
     let features = match obj.get("features").and_then(Value::as_object) {
         Some(f) => RuntimeFeatures {
@@ -217,7 +229,7 @@ pub(super) fn apply_overlay(
 pub(in crate::plugin_controls) fn snapshot_base(ctx: &EvalContext<'_>) -> Result<SnapshotBase, Fail> {
     let mut runtime = Vec::with_capacity(ctx.runtime.len());
     for (index, entry) in ctx.runtime.iter().enumerate() {
-        runtime.push(normalize_runtime_entry(entry, index)?);
+        runtime.push(normalize_runtime_entry(entry, index, ctx.package_versions)?);
     }
     let mut runtime_source_ids = HashMap::new();
     let mut runtime_by_id = HashMap::new();

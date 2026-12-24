@@ -32,7 +32,7 @@ use super::{
     },
     doc::{PluginConfigEntry, document_plugins, normalize_plugin_entries},
     snapshot::{
-        ControlLocation, EvalContext, LocalIdentity, ResolvedTarget, Snapshot, config_documents,
+        ControlLocation, EvalContext, LocalIdentity, PackageVersionInfo, ResolvedTarget, Snapshot, config_documents,
         configured_local_target, discovery_child, discovery_folders, evaluate_documents, snapshot_base,
     },
 };
@@ -57,6 +57,7 @@ pub(super) struct ReadContext {
     pub(super) style: Style,
     pub(super) global_dir: String,
     pub(super) targets: Vec<ResolvedTarget>,
+    pub(super) package_versions: HashMap<String, PackageVersionInfo>,
     pub(super) existing_entrypoints: Option<HashSet<String>>,
     pub(super) discovery_loaders: Option<Vec<Vec<String>>>,
     pub(super) local_identities: HashMap<String, LocalIdentity>,
@@ -71,6 +72,7 @@ impl ReadContext {
             style: self.style,
             global_dir: &self.global_dir,
             targets: &self.targets,
+            package_versions: &self.package_versions,
             existing_entrypoints: self.existing_entrypoints.as_ref(),
             discovery_loaders: self.discovery_loaders.as_deref(),
             local_identities: &self.local_identities,
@@ -378,8 +380,9 @@ pub(super) async fn read_context(
     }
 
     let (g_copy, p_copy, e_copy) = (global_dir.clone(), location.directory.clone(), entries.clone());
-    let (raw_targets, local_identities) = tokio::join!(
+    let (raw_targets, package_versions, local_identities) = tokio::join!(
         tokio::task::spawn_blocking(move || resolve_targets(style, &g_copy, &p_copy, &e_copy, false)),
+        super::git_versions::read(app.native.config_path(), &runtime),
         resolve_local_identities(&entries, &runtime, &location.directory, style),
     );
     let raw_targets = raw_targets.map_err(|_| Fail::Generic)??;
@@ -405,6 +408,7 @@ pub(super) async fn read_context(
         style,
         global_dir,
         targets,
+        package_versions,
         existing_entrypoints: None,
         discovery_loaders: None,
         local_identities,

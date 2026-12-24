@@ -197,6 +197,12 @@ pub(super) struct LocalIdentity {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct PackageVersionInfo {
+    pub(super) revision: String,
+    pub(super) version: String,
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct ResolvedTarget {
     pub(super) scope: Scope,
     pub(super) path: String,
@@ -222,6 +228,7 @@ pub(super) struct EvalContext<'a> {
     pub(super) style: Style,
     pub(super) global_dir: &'a str,
     pub(super) targets: &'a [ResolvedTarget],
+    pub(super) package_versions: &'a HashMap<String, PackageVersionInfo>,
     pub(super) existing_entrypoints: Option<&'a HashSet<String>>,
     pub(super) discovery_loaders: Option<&'a [Vec<String>]>,
     pub(super) local_identities: &'a HashMap<String, LocalIdentity>,

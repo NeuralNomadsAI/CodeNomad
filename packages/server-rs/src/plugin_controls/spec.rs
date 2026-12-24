@@ -121,6 +121,18 @@ pub(super) fn git_plugin_revision<'a>(target: &str, version: Option<&'a str>) ->
     matches!(parse_npa(target), Some(ParsedSpec::Git { .. })).then_some(version)
 }
 
+/// The alias a Git spec names its package with (`name@git+…`).
+pub(super) fn git_alias(target: &str) -> Option<String> {
+    match parse_npa(target)? {
+        ParsedSpec::Git { name, .. } => name,
+        _ => None,
+    }
+}
+
+pub(super) fn valid_package_name(name: &str) -> bool {
+    validate_package_name(name)
+}
+
 pub(super) fn is_hex_revision(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }

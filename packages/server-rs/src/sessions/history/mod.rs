@@ -11,7 +11,7 @@ pub(super) use native::name_test_database;
 pub(super) use native::outline_preview as native_outline_preview;
 pub(super) use native::search::answer as native_search;
 pub(super) use native::serve as cleanup;
-pub(crate) use native::{database, storage::open_readonly};
+pub(crate) use native::{cache_directory, database, storage::open_readonly};
 mod payload;
 mod placement;
 
