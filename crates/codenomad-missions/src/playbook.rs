@@ -1,13 +1,13 @@
-//! What a coordinator and its subagents are told, from the playbooks shared with the plugin.
+//! What a coordinator and its subagents are told, from the playbooks the Playbook view also shows.
 use crate::model::{Execution, Mission, Pass, Profiles, Step, StepKind};
 use crate::store::{Error, Result};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-/// The plugin and the Playbook view read the same file.
+/// The Playbook view reads the same file.
 static SOURCE: LazyLock<Source> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../packages/opencode-plugins/src/missions-v3/playbooks.json"
+        "../../../packages/opencode-plugins/src/playbooks/playbooks.json"
     ))
     .expect("playbooks.json")
 });
@@ -271,7 +271,7 @@ mod tests {
         }
     }
 
-    /// The plugin has other tools: naming them would send the agent to the wrong engine.
+    /// The shared rules of the Playbook view name other tools: an agent must only hear of those of this engine.
     #[test]
     fn every_playbook_speaks_only_of_the_tools_of_this_engine() {
         for playbook in &SOURCE.playbooks {
