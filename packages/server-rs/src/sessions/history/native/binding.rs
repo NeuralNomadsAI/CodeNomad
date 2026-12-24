@@ -65,7 +65,7 @@ pub(super) struct BindingCache {
     /// Daemons without the route the proof writes through. It says nothing about their database path.
     without_proof_route: VecDeque<EndpointKey>,
     /// The database file each daemon process was first seen on, at each path. OpenCode keeps that
-    /// file open whatever takes its place, so an entry lasts as long as its process.
+    /// file open whatever takes its place. One small entry per daemon seen, kept.
     pins: Vec<CachedBinding>,
 }
 
@@ -78,10 +78,7 @@ impl BindingCache {
         if let Some(pin) = self.pins.iter().find(same) {
             return &pin.file_id == file_id;
         }
-        self.pins.retain(|pin| {
-            pin.endpoint.pid == endpoint.pid
-                || u32::try_from(pin.endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
-        });
+
         self.pins.push(CachedBinding { endpoint: endpoint.clone(), path: path.to_owned(), file_id: file_id.clone() });
         true
     }
@@ -123,12 +120,14 @@ impl BindingCache {
     }
 
     pub(super) fn insert(&mut self, endpoint: EndpointKey, path: PathBuf, file_id: FileIdentity) {
+        // A file proven at a path already pinned to another one is not remembered.
+        if !self.pin(&endpoint, &path, &file_id) {
+            return;
+        }
         self.entries.retain(|e| !(&e.endpoint == &endpoint && e.path == path));
         while self.entries.len() >= MAX_CACHED_BINDINGS {
             self.entries.pop_front();
         }
-        // A file proven at a path already pinned to another one does not take its place.
-        self.pin(&endpoint, &path, &file_id);
         self.entries.push_back(CachedBinding { endpoint, path, file_id });
     }
 

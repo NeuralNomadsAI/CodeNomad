@@ -193,7 +193,9 @@ pub(super) fn audited(conn: &Connection) -> rusqlite::Result<bool> {
         return Ok(false);
     }
     // A row a write or the audited triggers delete (split parts, FTS5 shadow rows included) must
-    // not cascade elsewhere; OpenCode declares no foreign key to them.
+    // not cascade elsewhere; OpenCode declares no foreign key to them. Keys toward the message and
+    // blob tables are not checked: the plugin lists the allowed ones for a trim only, and a prune
+    // follows OpenCode's own cascades. Do not refuse them for a prune.
     let cascades = conn
         .query_row(
             &format!(

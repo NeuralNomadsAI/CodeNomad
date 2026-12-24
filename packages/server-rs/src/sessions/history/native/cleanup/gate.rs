@@ -26,10 +26,12 @@ const BUSY: Duration = Duration::from_secs(1);
 /// How long a write may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
 const HELD: Duration = Duration::from_secs(1);
 
-/// The value OpenCode stored for one write.
+/// The value OpenCode stored for one write, and whether that OpenCode is still connected with its
+/// database file in place.
 pub(super) struct Marker {
     pub(super) value: String,
     pub(super) revision: i64,
+    pub(super) unchanged: Box<dyn Fn() -> bool + Send>,
 }
 
 /// The plugin's `blocked` reason for an SQLite failure.
@@ -109,6 +111,10 @@ pub(super) fn locked<T>(
         if started.elapsed() >= HELD {
             return Err("maintenance_required");
         }
+        // Gone or replaced while the job ran.
+        if !(marker.unchanged)() {
+            return Err("unavailable");
+        }
         conn.execute_batch("COMMIT").map_err(reason)?;
         Ok(value)
     });
@@ -126,9 +132,16 @@ fn open(path: &Path, file_id: &FileIdentity) -> Result<Connection, &'static str>
         return Err("unavailable");
     }
     conn.busy_timeout(BUSY).map_err(reason)?;
+    // OpenCode sets WAL at every opening: any other mode is not a database we know.
+    let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0)).map_err(reason)?;
+    if journal != "wal" {
+        return Err("unsupported_storage");
+    }
     // Removed messages take their split parts with them. `NORMAL`, as OpenCode itself commits, so
     // no commit waits for the disk while holding the lock.
-    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL").map_err(reason)?;
+    // Statement journals in memory, so none is opened or deleted on disk under the lock.
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY")
+        .map_err(reason)?;
     // A checkpoint on close takes the database exclusively. After a commit, SQLite's passive one
     // is kept: it takes no write lock, and spares OpenCode doing it in its own next commit.
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).map_err(reason)?;
@@ -189,14 +202,18 @@ pub(super) async fn write<T: Send + 'static>(
         .await
         .map_err(|_| "unavailable")?
         .map_err(|cause| if cause == proof::NO_ROUTE { "unsupported_storage" } else { "unavailable" })?;
-    let marker = Marker { value, revision };
     let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
+    let (database, proven) = (path.clone(), file_id.clone());
+    let unchanged = Box::new(move || {
+        native.current(&daemon)
+            && u32::try_from(daemon.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
+            && FileIdentity::read(&database).ok().as_ref() == Some(&proven)
+    });
+    let marker = Marker { value, revision, unchanged };
     // Not cancelled with the request: the transaction commits or rolls back whole.
     tokio::task::spawn_blocking(move || {
         let _one = one;
-        if !native.current(&daemon)
-            || !u32::try_from(daemon.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
-        {
+        if !(marker.unchanged)() {
             return Err("unavailable");
         }
         let conn = opened(&path, &file_id, &endpoint_key, &marker)?;

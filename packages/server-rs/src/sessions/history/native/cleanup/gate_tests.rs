@@ -31,7 +31,7 @@ fn build(conn: &Connection, layout: &str) {
 
 /// Removes the message, as a job would, and says whether it is still there afterwards.
 fn attempt(conn: &Connection, value: &str) -> (Result<(), &'static str>, i64) {
-    let marker = Marker { value: value.into(), revision: 7 };
+    let marker = Marker { value: value.into(), revision: 7, unchanged: Box::new(|| true) };
     let target = Target { session: "s", directory: "/repo", project: "p" };
     let done = locked(conn, &marker, &target, |conn| {
         conn.execute("DELETE FROM session_message WHERE id='m'", []).map(drop).map_err(super::gate::reason)
@@ -77,13 +77,19 @@ fn a_write_is_refused_and_leaves_the_history() {
 #[test]
 fn a_failed_job_is_rolled_back() {
     let conn = database(LAYOUTS[0]);
-    let marker = Marker { value: "fresh".into(), revision: 7 };
+    let marker = Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true) };
     let target = Target { session: "s", directory: "/repo", project: "p" };
     let done: Result<(), _> = locked(&conn, &marker, &target, |conn| {
         conn.execute("DELETE FROM session_message", []).unwrap();
         Err("conflict")
     });
     assert_eq!(done, Err("conflict"));
+    // OpenCode went away while the job ran.
+    let gone = Marker { unchanged: Box::new(|| false), ..marker };
+    let done = locked(&conn, &gone, &target, |conn| {
+        conn.execute("DELETE FROM session_message", []).map_err(super::gate::reason)
+    });
+    assert_eq!(done, Err("unavailable"));
     let left: i64 = conn.query_row("SELECT count(*) FROM session_message", [], |row| row.get(0)).unwrap();
     assert_eq!(left, 1);
 }
@@ -91,7 +97,7 @@ fn a_failed_job_is_rolled_back() {
 #[test]
 fn a_job_that_holds_the_lock_too_long_is_stopped_and_rolled_back() {
     let conn = database(LAYOUTS[0]);
-    let marker = Marker { value: "fresh".into(), revision: 7 };
+    let marker = Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true) };
     let target = Target { session: "s", directory: "/repo", project: "p" };
     let done: Result<(), _> = locked(&conn, &marker, &target, |conn| {
         conn.execute("DELETE FROM session_message", []).unwrap();
@@ -125,7 +131,7 @@ fn a_file_is_written_only_while_it_is_the_one_opencode_writes() {
         generation: 0,
     };
     let open = |revision: i64| {
-        let marker = Marker { value: "fresh".into(), revision };
+        let marker = Marker { value: "fresh".into(), revision, unchanged: Box::new(|| true) };
         opened(&path, &FileIdentity::read(&path).unwrap(), &endpoint, &marker)
     };
     assert_eq!(open(8).err(), Some("maintenance_required"));
