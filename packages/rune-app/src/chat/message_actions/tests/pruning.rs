@@ -364,19 +364,26 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
         let mut s = crate::init();
         s.phase = Phase::Ready;
         s.transcript_display.messages.backend = Some(http.backend.clone());
+        // What is stored. `Message content` hides reasoning, so the transcript's window omits it.
+        let tool =
+            |id: &str| json!({"type":"tool","name":"read","id":id,"state":{"status":"completed"}});
+        let thought = json!({"type":"reasoning","text":"Inspecting files"});
+        let reply = |id: &str, content: serde_json::Value| json!({"id":id,"type":"assistant","time":{"completed":1},"content":content});
+        let text = |text: &str| json!({"type":"text","text":text});
+        let user = json!({"id":"u1","type":"user","text":"Check the repo"});
+        let a0 = reply("a0", json!([thought, text("Let me look."), tool("call_0")]));
+        let a1 = reply("a1", json!([thought, tool("call_1")]));
+        let a2 = reply("a2", json!([thought, text("Everything looks clean.")]));
         s.messages = [
-            json!({"id":"u1","type":"user","text":"Check the repo"}),
-            json!({"id":"a1","type":"assistant","time":{"completed":1},"content":[
-                {"type":"reasoning","text":"Inspecting files"},
-                {"type":"tool","name":"read","id":"call_1","state":{"status":"completed"}}
-            ]}),
-            json!({"id":"a2","type":"assistant","time":{"completed":2},"content":[
-                {"type":"text","text":"Everything looks clean."}
-            ]}),
+            user.clone(),
+            reply("a0", json!([text("Let me look."), tool("call_0")])),
+            reply("a1", json!([tool("call_1")])),
+            reply("a2", json!([text("Everything looks clean.")])),
         ]
         .iter()
         .map(|row| crate::history::decode_message(row).unwrap().into())
         .collect();
+        http.backend.set_window_filter(Some("reasoning=1".into()));
 
         let speech_caps = |streaming: bool| SpeechCapabilities {
             available: true,
@@ -415,7 +422,7 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
         );
         assert!(
             rt.find("prune-message-a2").is_some(),
-            "Eraser must appear on a2 because preceding assistant message a1 in the same turn has technical parts"
+            "Eraser must appear on a2: replies before it in the response have technical parts"
         );
 
         // Enabling streaming TTS exposes Speak on a2.
@@ -428,86 +435,59 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             "Speak must appear when speech playback support is available"
         );
 
-        // Clicking eraser on a2 opens turn-wide confirmation (1 tool + 1 reasoning from a1)
-        // and confirming prunes a1's technical parts.
+        // The confirmation counts what is stored, back to a0's text: its reasoning stays.
         activate_inline(&mut rt, "prune-message-a2");
-        assert!(
-            rt.state
-                .transcript_display
+        let preview = |parts: &[(u64, &str)]| {
+            let parts: Vec<_> = parts
+                .iter()
+                .map(|(index, kind)| json!({"index":index,"type":kind,"bytes":16}))
+                .collect();
+            json!({"status":"preview","liveMutation":true,"revision":"1".repeat(64),"parts":parts})
+        };
+        serve_response(
+            &http,
+            json!([user, a0, a1, a2]),
+            &[
+                (&a2, preview(&[(0, "reasoning")])),
+                (&a1, preview(&[(0, "reasoning"), (1, "tool")])),
+                (&a0, preview(&[(0, "reasoning"), (2, "tool")])),
+            ],
+        )
+        .await;
+        received(&mut rt, "turn-wide confirmation", |s| {
+            s.transcript_display
                 .messages
-                .confirmation_open(&rt.state.input_scope),
-            "turn-wide eraser must open confirmation dialog"
-        );
+                .confirmation_open(&s.input_scope)
+        })
+        .await;
+        settle(&mut rt);
         assert!(
             rt.elements().iter().any(|el| {
                 el.text.as_deref().is_some_and(|txt| {
-                    txt.contains("Tool outputs: 1") && txt.contains("reasoning blocks: 1")
+                    txt.contains("Tool outputs: 2") && txt.contains("reasoning blocks: 2")
                 })
             }),
             "confirmation dialog must display turn-wide tool/reasoning counts"
         );
         click(&mut rt, "file-decision-confirm");
-        received(&mut rt, "turn-wide prune dispatch", |s| {
-            s.transcript_display.messages.pending()
-        })
-        .await;
-        let preview = http.accept().await;
-        assert_eq!(
-            preview.body,
-            json!({"sessionID":"session","messageID":"a1"})
-        );
-        preview
-            .reply(
-                200,
-                json!({
-                    "status":"preview",
-                    "liveMutation":true,
-                    "revision":"1".repeat(64),
-                    "parts":[
-                        {"index":0,"type":"reasoning","bytes":16},
-                        {"index":1,"type":"tool","bytes":24}
-                    ]
-                }),
-            )
-            .await;
-        let read_a1 = http.accept().await;
-        assert!(
-            read_a1
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/message/a1 ")
-        );
-        read_a1
-            .reply(
-                200,
-                json!({
-                    "data": {
-                        "id":"a1",
-                        "type":"assistant",
-                        "time":{"completed":1},
-                        "content":[
-                            {"type":"reasoning","text":"Inspecting files"},
-                            {"type":"tool","name":"read","id":"call_1","state":{"status":"completed"}}
-                        ]
-                    }
-                }),
-            )
-            .await;
-        let prune = http.accept().await;
-        assert_eq!(
-            prune.body,
-            json!({
-                "sessionID":"session",
-                "messageID":"a1",
-                "revision":"1".repeat(64),
-                "indexes":[0, 1]
-            })
-        );
-        prune
-            .reply(
-                200,
-                json!({"status":"pruned","messageID":"a1","revision":"2".repeat(64),"removedCount":2}),
-            )
-            .await;
+        for (id, indexes) in [
+            ("a0", json!([2])),
+            ("a1", json!([0, 1])),
+            ("a2", json!([0])),
+        ] {
+            let prune = http.accept().await;
+            let count = indexes.as_array().unwrap().len();
+            assert_eq!(
+                prune.body,
+                json!({"sessionID":"session","messageID":id,"revision":"1".repeat(64),"indexes":indexes})
+            );
+            prune
+                .reply(
+                    200,
+                    json!({"status":"pruned","messageID":id,"revision":"2".repeat(64),"removedCount":count}),
+                )
+                .await;
+        }
         received(&mut rt, "turn-wide prune settled", |s| {
             !s.transcript_display.messages.pending()
         })

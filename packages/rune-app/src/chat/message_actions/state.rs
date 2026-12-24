@@ -298,26 +298,21 @@ impl Actions {
     #[cfg(test)]
     pub(crate) fn fixture_confirmation(&mut self, scope: &Rc<()>, preview: Option<PrunePreview>) {
         self.confirmation = preview.map(|preview| {
-            (
-                Rc::downgrade(scope),
-                PruneConfirmation::Single(preview),
-                None,
-            )
+            let confirmation = PruneConfirmation {
+                anchor: preview.message_id().to_owned(),
+                previews: vec![preview],
+            };
+            (Rc::downgrade(scope), confirmation, None)
         });
     }
 
     #[cfg(test)]
     pub(crate) fn fixture_turn_confirmation(&mut self, scope: &Rc<()>) {
-        self.confirmation = Some((
-            Rc::downgrade(scope),
-            PruneConfirmation::Turn {
-                anchor: "msg_1".into(),
-                tools: 1,
-                reasoning: 0,
-                targets: Vec::new(),
-            },
-            None,
-        ));
+        let confirmation = PruneConfirmation {
+            anchor: "msg_1".into(),
+            previews: Vec::new(),
+        };
+        self.confirmation = Some((Rc::downgrade(scope), confirmation, None));
     }
 
     #[cfg(test)]

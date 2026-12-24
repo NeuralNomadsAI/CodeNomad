@@ -21,6 +21,11 @@ fn audit_chat_narrow_copy_preserves_native_id_containing_segment_delimiter() {
     assert_eq!(clipboard.text().unwrap().as_str(), "Retry this prompt");
 }
 
+/// The window that ends at `state`'s reply.
+fn window() -> serde_json::Value {
+    json!([{"id":"prompt","type":"user","text":"Original **prompt**"}, answer()])
+}
+
 #[test]
 fn copy_omits_technical_parts_and_prune_reports_missing_route() {
     platform::block_on(async {
@@ -56,6 +61,7 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
             !waiting.focusable,
             "PreviewPrune in flight must disable the prune button"
         );
+        serve_response(&http, window(), &[(&answer(), serde_json::Value::Null)]).await;
         let preview = http.accept().await;
         assert!(
             preview
@@ -137,6 +143,7 @@ fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
                 s.transcript_display.messages.pending()
             })
             .await;
+            serve_response(&http, window(), &[(&answer(), serde_json::Value::Null)]).await;
             let preview = http.accept().await;
             if preview_succeeds {
                 preview
@@ -144,7 +151,9 @@ fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
                         200,
                         json!({
                             "status":"preview","liveMutation":true,"revision":"a".repeat(64),
-                            "parts":[{"index":1,"type":"tool","bytes":32}]
+                            "parts":[{"index":1,"type":"tool","bytes":32},
+                                {"index":2,"type":"tool","bytes":32},
+                                {"index":3,"type":"reasoning","bytes":32}]
                         }),
                     )
                     .await;
