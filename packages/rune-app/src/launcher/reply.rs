@@ -658,18 +658,24 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 } else if matches!(key, "sessionList.reload.error" | "rune.create_error") {
                     notify_error(s, Category::Sessions, key);
                 }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    if key == "rune.restore_error" && !s.screen.is_launcher() {
+                // Opening again under a conversation on screen failed: Retry takes it up.
+                if key == "rune.restore_error" && !s.screen.is_launcher() {
+                    #[cfg(target_arch = "wasm32")]
+                    {
                         s.phase = Phase::RestoreFailed;
-                        s.status_permissions.detach();
-                        if let Some(agent) = s.agent.as_mut() {
-                            agent.mark_scope_missing();
-                        }
                     }
-                    if !crate::platform::pairing::required(s) {
-                        crate::platform::pairing::observe(s);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        s.phase = Phase::Failed;
                     }
+                    s.status_permissions.detach();
+                    if let Some(agent) = s.agent.as_mut() {
+                        agent.mark_scope_missing();
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                if !crate::platform::pairing::required(s) {
+                    crate::platform::pairing::observe(s);
                 }
             }
         }

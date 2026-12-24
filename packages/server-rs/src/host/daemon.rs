@@ -73,8 +73,25 @@ fn verify_existing_private_file(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Tries again for about 200 ms: a window probing whether a server runs holds the lock for an instant.
+fn retry_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..8 {
+        match attempt() {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
+    attempt()
+}
+
 impl ServerLock {
     pub fn acquire(data: &Path) -> io::Result<Self> {
+        retry_busy(|| Self::try_acquire(data))
+    }
+
+    fn try_acquire(data: &Path) -> io::Result<Self> {
         verify_owned_dir(data)?;
         let path = data.join(LOCK_FILE);
         verify_existing_private_file(&path)?;
@@ -276,6 +293,19 @@ mod tests {
         let third = ServerLock::acquire(&dir).unwrap();
         drop(third);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_briefly_busy_lock_is_waited_out() {
+        let mut held = 3;
+        let taken = retry_busy(|| {
+            if held == 0 {
+                return Ok(());
+            }
+            held -= 1;
+            Err(busy())
+        });
+        assert!(taken.is_ok());
     }
 
     #[test]

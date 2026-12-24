@@ -1,7 +1,19 @@
-//! What a deletion needs from a project that is not the shown one.
+//! What a deletion or a replaced server needs from projects that are not the shown one.
 use super::{ProjectScope, State, Tab, drafts};
 use crate::{backend::Backend, catalog::Project};
 use codenomad_client::http::ServerSource;
+
+/// The workspaces the tabs of the local server were opened on.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn local_project_ids(s: &State) -> Vec<String> {
+    s.workspace.as_ref().map_or_else(Vec::new, |ui| {
+        ui.entries
+            .iter()
+            .filter(|entry| matches!(&entry.saved, Tab::Workspace(w) if w.backend_id.is_none()))
+            .filter_map(|entry| entry.project.as_ref().map(|project| project.id.clone()))
+            .collect()
+    })
+}
 
 /// `None` once no tab holds the project, else its tab's connection and project when bound.
 pub(crate) fn project_binding(

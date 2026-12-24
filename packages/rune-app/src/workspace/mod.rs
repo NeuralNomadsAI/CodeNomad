@@ -51,6 +51,8 @@ pub(crate) use state::file_wrap;
 pub(crate) use state::fixture_drafts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use state::local_project_ids;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use state::mission_event;
 #[cfg(target_arch = "wasm32")]

@@ -12,6 +12,10 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
     if s.status_permissions.writing() {
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if launcher::retry_local_server(s) {
+        return;
+    }
     // Reconnecting to a saved server cannot bring back a workspace that server no longer has.
     #[cfg(not(target_arch = "wasm32"))]
     if !s.composer.pending()
@@ -22,7 +26,7 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
             .launcher()
             .is_some_and(|l| l.connection.is_some() && !l.authentication_required)
     {
-        launcher::reopen_missing(s);
+        launcher::reopen_missing(s, false);
         return;
     }
     if !s.composer.pending() && launcher::saved_server::reconnect(s) {
