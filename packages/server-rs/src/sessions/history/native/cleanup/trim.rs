@@ -117,7 +117,7 @@ pub(super) fn write(
     let done = gate::timed(conn, marker, target, HELD, |conn| {
         let key = receipt_key(target.session, request);
         if let Some(revision) = receipt(conn, &key)? {
-            return Ok(Some((pruned(request, &revision), Vec::new())));
+            return Ok(Some(pruned(request, &revision)));
         }
         let split = detect_split_storage(conn).map_err(|_| "unsupported_storage")?;
         if !audit::trim_cascades(conn, split).map_err(gate::reason)? {
@@ -131,10 +131,11 @@ pub(super) fn write(
         let snapshot = if current { walked.snapshot } else { read(conn, target) }?;
         remove(conn, target, blobs_dir, request, snapshot, &key).map(Some)
     });
-    Ok(done.0?.map(|(result, released)| {
-        prune::reclaim(conn, blobs_dir, &released);
-        result
-    }))
+    let result = done.0?;
+    if result.is_some() {
+        prune::reclaim(conn, blobs_dir);
+    }
+    Ok(result)
 }
 
 fn pruned(request: &Request<'_>, revision: &str) -> Value {
@@ -162,8 +163,7 @@ fn receipt(conn: &Connection, key: &str) -> Result<Option<String>, &'static str>
     digest.map(Some).ok_or("unsupported_storage")
 }
 
-/// Removes what the walk found older than what is kept, and leaves the receipt. Returns the reply
-/// and the blob files it may have freed.
+/// Removes what the walk found older than what is kept, and leaves the receipt.
 fn remove(
     conn: &Connection,
     target: &Target<'_>,
@@ -171,7 +171,7 @@ fn remove(
     request: &Request<'_>,
     snapshot: Snapshot,
     key: &str,
-) -> Result<(Value, Vec<String>), &'static str> {
+) -> Result<Value, &'static str> {
     let unsupported = "unsupported_storage";
     let boundary = snapshot
         .boundary
@@ -203,7 +203,7 @@ fn remove(
         );
         conn.execute(&sql, params![target.session, boundary.seq]).map_err(gate::reason)?;
     }
-    let released = prune::release_removed(conn, blobs_dir, target.session, boundary.seq, &removed)?;
+    prune::release_removed(conn, blobs_dir, target.session, boundary.seq, &removed)?;
     let deleted = conn
         .execute(&format!("DELETE FROM session_message WHERE {removed}"), params![target.session, boundary.seq])
         .map_err(gate::reason)?;
@@ -222,7 +222,7 @@ fn remove(
     if stored != 1 {
         return Err(unsupported);
     }
-    Ok((pruned(request, &retained), released))
+    Ok(pruned(request, &retained))
 }
 
 /// The reply of the plugin's `previewTrim` RPC.
