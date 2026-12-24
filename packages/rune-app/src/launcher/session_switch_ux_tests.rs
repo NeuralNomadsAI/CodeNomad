@@ -13,6 +13,7 @@ mod reading_position;
 mod reconnect;
 mod reopen;
 mod selection;
+mod undone_place;
 mod warm_disk_and_prefetch;
 mod warm_preview;
 
@@ -523,6 +524,14 @@ async fn ux_fixture(
                             body.as_bytes(),
                         )
                         .await;
+                    return;
+                }
+                if path.ends_with("/revert/stage") {
+                    let message = request.body["messageID"].as_str().unwrap().to_owned();
+                    let id = path.rsplit('/').nth(2).unwrap().to_owned();
+                    gates.reverted.lock().unwrap().insert(id, message.clone());
+                    let data = json!({"data": {"messageID": message}});
+                    request.reply(200, data).await;
                     return;
                 }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);

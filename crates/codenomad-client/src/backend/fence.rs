@@ -80,6 +80,17 @@ impl HistoryFence {
         self.placement_current() && self.history_current()
     }
 
+    /// The identity of the conversation's history, as its record was last read: an undo changes it.
+    pub fn history_stamp(&self) -> Option<String> {
+        let b = &self.backend;
+        b.client.sse_hub().history_stamp(&b.workspace, &b.session)
+    }
+
+    /// A fence of the same conversation as it stands now, for rows read after this one closed.
+    pub fn renewed(&self) -> HistoryFence {
+        self.backend.history_fence()
+    }
+
     /// At most a lost connection closed this fence: nothing says the rows read under it changed,
     /// so they may still be shown, without authority.
     pub fn content_current(&self) -> bool {

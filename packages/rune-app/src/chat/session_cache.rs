@@ -135,7 +135,7 @@ fn recordable(s: &State) -> Option<Place> {
     if s.history_error {
         return None;
     }
-    let reader = s.reader.as_ref()?;
+    let reader = s.reader.as_ref().filter(|r| r.copy_dropped.is_none())?;
     let (scope, fence) = reader.snapshot_scope.as_deref()?;
     let (_, workspace, session) = s.transcript_display.scope()?;
     let with_rows = matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
@@ -260,7 +260,7 @@ fn record(s: &mut State, place: Place) {
 }
 pub(super) fn invalidate_current(s: &mut State) {
     if let Some(reader) = &mut s.reader {
-        reader.snapshot_scope = None;
+        reader.drop_copy();
     }
     if let Some((_, workspace, session)) = s.transcript_display.scope() {
         s.session_snapshots.remove_session(workspace, session);

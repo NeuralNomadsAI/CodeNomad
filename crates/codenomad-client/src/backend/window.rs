@@ -321,7 +321,13 @@ impl Backend {
             return Err("session activity unavailable".into());
         }
         let mut state = read_json(response.error_for_status()?).await?;
-        Ok(state.get_mut("data").map(Value::take).unwrap_or(state))
+        let record = state.get_mut("data").map(Value::take).unwrap_or(state);
+        self.client.sse_hub().note_history_stamp(
+            &self.workspace,
+            &self.session,
+            history_stamp(&record),
+        );
+        Ok(record)
     }
 
     fn apply_running(page: &mut Page, native: &Value) {

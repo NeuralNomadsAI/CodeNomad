@@ -25,6 +25,8 @@ pub(super) struct LocationRevisions {
     overflow_unhealthy: bool,
     /// The staged undo of each conversation known to have, or to have had, one.
     undo: HashMap<(String, String), (u64, Option<String>)>,
+    /// The identity of each conversation's history, as last read from its record.
+    stamps: HashMap<(String, String), String>,
     /// Orders reads, events and commands: what a read says yields to whatever came after it.
     undo_mark: u64,
 }
@@ -42,6 +44,20 @@ impl LocationRevisions {
 }
 
 impl Hub {
+    pub(crate) fn note_history_stamp(&self, workspace: &str, session: &str, stamp: String) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        let key = (workspace.to_owned(), session.to_owned());
+        if rev.stamps.len() >= MAX_TRACKED_LOCATIONS && !rev.stamps.contains_key(&key) {
+            rev.stamps.clear();
+        }
+        rev.stamps.insert(key, stamp);
+    }
+
+    pub(crate) fn history_stamp(&self, workspace: &str, session: &str) -> Option<String> {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.stamps.get(&(workspace.into(), session.into())).cloned()
+    }
+
     /// Numbers a read of the session before it is sent.
     pub(crate) fn begin_undo_read(&self) -> u64 {
         let mut rev = self.location_revisions.lock().unwrap();

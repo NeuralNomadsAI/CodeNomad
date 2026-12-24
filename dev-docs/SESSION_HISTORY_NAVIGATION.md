@@ -283,7 +283,9 @@ reaches the latest message is admitted while the answer is still streaming. An
 older page shown before its read keeps that read owed, through failures and
 reconnections, until a read replaces it or the end is asked for; live messages
 wait for it. A message asked for, such as a search result, wins over the saved
-position.
+position. An undo, redo, revert commit or cleanup drops the saved copy; the
+conversation is recorded again from the first history read asked after it, under
+the identity its record has then.
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).

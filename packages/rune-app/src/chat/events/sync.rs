@@ -123,6 +123,9 @@ pub(super) fn handle_sync(
             );
         }
         reader.install(page.newer.is_some());
+        if reader_version.is_some() {
+            reader.record_again();
+        }
         reader.note_filter_installed();
         reader.sync_activity(stale_activity, page.running);
     }
