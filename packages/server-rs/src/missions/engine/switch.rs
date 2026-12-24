@@ -10,10 +10,11 @@ use std::{
 
 use axum::http::Method;
 use codenomad_missions::Store;
+use reqwest::Response;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::now;
+use super::{now, old};
 use crate::{
     App, Error, Shared,
     bundled_plugins::lifecycle,
@@ -26,7 +27,7 @@ use crate::{
     sessions::history,
 };
 
-const PLUGIN: &str = "codenomad.missions";
+pub(super) const PLUGIN: &str = "codenomad.missions";
 /// What its calendars run in OpenCode (`MISSION_TICK_CODE`).
 const TICK_CODE: &str = "return { state: { last: await tools.codenomad.mission_tick(args) } }";
 /// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
@@ -36,11 +37,11 @@ const OWNER: &str = "codenomad-missions";
 /// once the plugin has left, nothing else tells which ones it did not run.
 const LIVE: &str = "missions-live.json";
 const PAUSE: Duration = Duration::from_secs(45);
-const READ: Duration = Duration::from_secs(15);
+pub(super) const READ: Duration = Duration::from_secs(15);
 const LEAVES: Duration = Duration::from_secs(30);
 /// For a plugin that OpenCode is still loading.
 const LOADS: Duration = Duration::from_secs(10);
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
@@ -77,6 +78,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
     mark.map_err(|err| err.to_string())?;
     lifecycle::prepare(app, endpoint).await;
+    old::convert(app, endpoint, &database).await?;
     let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
     let known: BTreeMap<String, bool> = match tokio::fs::read(&file).await {
@@ -260,9 +262,8 @@ async fn read(database: &Path) -> Result<(Vec<Value>, Vec<String>), String> {
             if !db.table_exists(None::<&str>, "kv")? {
                 return Ok(Vec::new());
             }
-            let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
             let mut find = db.prepare("SELECT value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
-            let rows = find.query_map([format!("plugin:{encoded}:missions-v3/")], |row| row.get(0))?;
+            let rows = find.query_map([old::key("missions-v3/")], |row| row.get(0))?;
             rows.collect()
         };
         let rows = read().map_err(|err| format!("the Missions of the plugin cannot be read: {err}"))?;
@@ -300,24 +301,33 @@ async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) -> Paused {
     }
 }
 
+const RULES: &str = "/api/experimental/automation";
+
+/// The automations of OpenCode, none when it does not have them.
+pub(super) async fn rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<Vec<Value>, String> {
+    let answer = ask_rules(app, endpoint, Method::GET, RULES).await?;
+    if matches!(answer.status().as_u16(), 403 | 404) {
+        return Ok(vec![]);
+    }
+    let mut rules = read_json(answer, MAX_BYTES).await.map_err(|_| "the automations of OpenCode cannot be read")?;
+    match rules["data"].take() {
+        Value::Array(rules) => Ok(rules),
+        _ => Err("the automations of OpenCode cannot be read".to_owned()),
+    }
+}
+
+async fn ask_rules(app: &App, endpoint: &Arc<Endpoint>, method: Method, path: &str) -> Result<Response, String> {
+    let url = endpoint.url.join(path).map_err(|err| err.to_string())?;
+    let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    request.timeout(READ).send().await.map_err(|_| "OpenCode is not available".to_owned())
+}
+
 /// The calendars of the plugin were OpenCode automations that called it.
 async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<(), String> {
-    let path = "/api/experimental/automation";
-    let request = async |method, path: &str| {
-        let url = endpoint.url.join(path).map_err(|err| err.to_string())?;
-        let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
-        request.timeout(READ).send().await.map_err(|_| "OpenCode is not available".to_owned())
-    };
-    let answer = request(Method::GET, path).await?;
-    if matches!(answer.status().as_u16(), 403 | 404) {
-        return Ok(()); // This OpenCode has no automations.
-    }
-    let rules = read_json(answer, MAX_BYTES).await.map_err(|_| "the automations of OpenCode cannot be read")?;
-    let rules = rules["data"].as_array().ok_or("the automations of OpenCode cannot be read")?;
-    for rule in rules {
+    for rule in rules(app, endpoint).await? {
         let ours = rule["action"]["type"] == "code" && rule["action"]["code"] == TICK_CODE;
         if let Some(id) = rule["id"].as_str().filter(|_| ours) {
-            let answer = request(Method::DELETE, &format!("{path}/{id}")).await?;
+            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await?;
             if !answer.status().is_success() && answer.status().as_u16() != 404 {
                 return Err(format!("the automation {id} of the plugin stays in OpenCode"));
             }
@@ -402,7 +412,7 @@ async fn left(app: &App, endpoint: &Arc<Endpoint>, home: &str) -> Result<(), Str
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|err| Err(err.to_string()))

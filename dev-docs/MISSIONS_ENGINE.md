@@ -100,7 +100,7 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 A server without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
 
-1. It reads the configuration of their projects and converts the documents once, so that what can fail does before anything is paused. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
+1. Only the plugin converts the Missions of CodeNomad 1.x, when OpenCode opens their project. So the server first has OpenCode open each folder where some were never converted, and waits up to 45 seconds for the plugin's mark (`engine/old.rs`). The log names a folder where that fails, and its records stay in OpenCode's database. It then reads the configuration of the projects and converts the documents once, so that what can fail does before anything is paused. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
 3. `Store::take_over` reads those copies in one transaction, in a file that takes its name once complete. The listed Missions go on, as does one an agent launched meanwhile, and a coordinator learns in its opening that its tools changed. Those the user had paused stay paused, and so do those of a project where the plugin is switched off.
 
@@ -114,7 +114,7 @@ A server that stops halfway starts the steps again. When one fails before the fi
 
 To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start with `CODENOMAD_MISSIONS_ENGINE=plugin`. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
 
-`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause.
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
 
 ## For the application
 

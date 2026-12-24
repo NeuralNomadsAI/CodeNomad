@@ -6,6 +6,7 @@ mod guide;
 mod link;
 pub(crate) mod manage;
 mod observe;
+mod old;
 mod open;
 pub(super) mod rpc;
 mod stop;
