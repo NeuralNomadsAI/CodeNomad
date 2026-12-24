@@ -17,6 +17,7 @@ pub(super) fn handle_workspace(
         WorkspaceEvent::MentionsChanged => {
             s.composer.picker.mentions_changed(&s.reads, &s.wake);
         }
+        WorkspaceEvent::AgentsChanged => s.composer.agents_refresh.changed(),
         WorkspaceEvent::PermissionModeChanged { root } => {
             s.status_permissions.invalidate(root.as_deref());
         }

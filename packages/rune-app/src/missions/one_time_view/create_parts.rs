@@ -7,9 +7,8 @@ use crate::{
     },
     model_picker::{
         Highlight,
-        mission::{self as model_field, Choices, Field, FieldView},
+        mission::{self as model_field, Choices, Field, FieldView, Select},
     },
-    settings::missions::prepare_string_picker_options,
     strings::t,
 };
 use codenomad_client::settings::missions::{
@@ -251,7 +250,6 @@ pub(super) fn profiles_section<S: 'static>(
 
     let settings_mode = MissionTaskMode::Native;
     let default_label = t("missions.control.execution.nativeDefault");
-    let unavailable_label = t("missions.control.profiles.unavailable");
     let catalog_models: &[ProfileModel] = ctrl
         .catalog
         .as_ref()
@@ -275,17 +273,28 @@ pub(super) fn profiles_section<S: 'static>(
             .unwrap_or_default();
 
         let current_agent = current.as_ref().and_then(|e| e.agent.as_deref());
-        let agent_picker = role_agent_picker(
-            role,
-            &role_name,
-            current_agent,
-            &legal_agents,
-            default_label,
-            unavailable_label,
-            locked || (legal_agents.is_empty() && current_agent.is_none()),
-            draft.open_picker.as_ref() == Some(&CreatePicker::RoleAgent(role.to_owned())),
-            owner.clone(),
+        let agent_id = CreatePicker::RoleAgent(role.to_owned());
+        let role_owned = role.to_owned();
+        let agent_picker = role_select(
+            Select {
+                key: &format!("mission-one-time-agent-{role}"),
+                role: &role_name,
+                kind: t("missions.control.execution.agent"),
+                fill: true,
+                disabled: locked || (legal_agents.is_empty() && current_agent.is_none()),
+                open: draft.open_picker.as_ref() == Some(&agent_id),
+                current: current_agent,
+                default_label,
+            },
+            legal_agents.iter().map(String::as_str),
+            agent_id,
+            &owner,
             layers,
+            move |d: &mut CreateDraft, chosen| {
+                if chosen != d.execution_for(&role_owned).and_then(|e| e.agent) {
+                    d.set_role_agent(&role_owned, chosen);
+                }
+            },
         );
 
         let selected_model_ref = current.as_ref().and_then(|e| e.model.as_ref());
@@ -338,17 +347,33 @@ pub(super) fn profiles_section<S: 'static>(
         let has_variants = selected_model.is_some_and(|m| !m.variants.is_empty())
             || selected_model_ref.is_some_and(|m| m.variant.is_some());
         if selected_model_ref.is_some() && has_variants {
-            let variant_picker = role_variant_picker(
-                role,
-                &role_name,
-                selected_model_ref.and_then(|m| m.variant.as_deref()),
-                selected_model.map(|m| m.variants.as_slice()).unwrap_or(&[]),
-                default_label,
-                unavailable_label,
-                locked,
-                draft.open_picker.as_ref() == Some(&CreatePicker::RoleVariant(role.to_owned())),
-                owner.clone(),
+            let available = selected_model.map(|m| m.variants.as_slice()).unwrap_or(&[]);
+            let variant_id = CreatePicker::RoleVariant(role.to_owned());
+            let role_owned = role.to_owned();
+            let variant_picker = role_select(
+                Select {
+                    key: &format!("mission-one-time-variant-{role}"),
+                    role: &role_name,
+                    kind: t("missions.control.execution.variant"),
+                    fill: true,
+                    disabled: locked,
+                    open: draft.open_picker.as_ref() == Some(&variant_id),
+                    current: selected_model_ref.and_then(|m| m.variant.as_deref()),
+                    default_label,
+                },
+                available.iter().map(String::as_str),
+                variant_id,
+                &owner,
                 layers,
+                move |d: &mut CreateDraft, chosen| {
+                    let current = d
+                        .execution_for(&role_owned)
+                        .and_then(|e| e.model)
+                        .and_then(|m| m.variant);
+                    if chosen != current {
+                        d.set_role_variant(&role_owned, chosen);
+                    }
+                },
             );
             box_el = box_el
                 .child(mtheme::editor_field_label(t(
@@ -360,141 +385,34 @@ pub(super) fn profiles_section<S: 'static>(
     box_el
 }
 
-#[allow(clippy::too_many_arguments)]
-fn one_time_role_picker<S: 'static, T: Clone + 'static>(
-    key: &str,
-    aria: &str,
-    labels: Vec<String>,
-    values: Vec<T>,
-    current_index: usize,
+/// A role's agent or variant select over the form's draft.
+fn role_select<'a, S: 'static>(
+    view: Select<'_>,
+    available: impl IntoIterator<Item = &'a str>,
     picker_id: CreatePicker,
-    disabled: bool,
-    open: bool,
-    owner: Scoped<S>,
+    owner: &Scoped<S>,
     layers: &mut Vec<El>,
-    apply: impl Fn(&mut CreateDraft, T) + 'static,
+    apply: impl Fn(&mut CreateDraft, Option<String>) + 'static,
 ) -> El {
-    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let is_open = open && !disabled;
     let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
-    let control = chrome::full_picker(key, aria, &refs)
-        .current(Some(refs[current_index]))
-        .disabled(disabled)
-        .open(is_open)
-        .on_toggle(move |state: &mut S| {
+    let choose_owner = owner.clone();
+    model_field::select(
+        view,
+        available,
+        move |state: &mut S, open| {
             if let Some(panel) = toggle_owner.get(state).0
                 && let Some(d) = panel.one_time.form_mut()
             {
-                d.set_open_picker((!is_open).then(|| picker_id.clone()));
+                d.set_open_picker(open.then(|| picker_id.clone()));
             }
-        })
-        .on_close(move |state: &mut S| {
-            if let Some(panel) = close_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-            }
-        })
-        .on_choose(move |state: &mut S, value, _| {
+        },
+        move |state: &mut S, chosen| {
             if let Some(panel) = choose_owner.get(state).0
                 && let Some(d) = panel.one_time.form_mut()
             {
-                d.set_open_picker(None);
-                if let Some(pos) = labels.iter().position(|label| label == value) {
-                    apply(d, values[pos].clone());
-                }
-            }
-        });
-    chrome::build_picker(control, layers)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn role_agent_picker<S: 'static>(
-    role: &str,
-    role_name: &str,
-    current_agent: Option<&str>,
-    legal_agents: &[String],
-    default_label: &str,
-    unavailable_label: &str,
-    disabled: bool,
-    open: bool,
-    owner: Scoped<S>,
-    layers: &mut Vec<El>,
-) -> El {
-    let options = prepare_string_picker_options(
-        current_agent,
-        legal_agents.iter().map(String::as_str),
-        default_label,
-        unavailable_label,
-        t("missions.control.execution.agent"),
-    );
-    let picker_id = CreatePicker::RoleAgent(role.to_owned());
-    let aria = format!("{role_name} · {}", t("missions.control.execution.agent"));
-    let role_owned = role.to_owned();
-    one_time_role_picker(
-        &format!("mission-one-time-agent-{role}"),
-        &aria,
-        options.labels,
-        options.values,
-        options.current_index,
-        picker_id,
-        disabled,
-        open,
-        owner,
-        layers,
-        move |d, chosen| {
-            let current = d.execution_for(&role_owned).and_then(|e| e.agent);
-            if chosen != current {
-                d.set_role_agent(&role_owned, chosen);
+                apply(d, chosen);
             }
         },
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn role_variant_picker<S: 'static>(
-    role: &str,
-    role_name: &str,
-    current_variant: Option<&str>,
-    available: &[String],
-    default_label: &str,
-    unavailable_label: &str,
-    disabled: bool,
-    open: bool,
-    owner: Scoped<S>,
-    layers: &mut Vec<El>,
-) -> El {
-    let options = prepare_string_picker_options(
-        current_variant,
-        available.iter().map(String::as_str),
-        default_label,
-        unavailable_label,
-        t("missions.control.execution.variant"),
-    );
-    let picker_id = CreatePicker::RoleVariant(role.to_owned());
-    let aria = format!("{role_name} · {}", t("missions.control.execution.variant"));
-    let role_owned = role.to_owned();
-    one_time_role_picker(
-        &format!("mission-one-time-variant-{role}"),
-        &aria,
-        options.labels,
-        options.values,
-        options.current_index,
-        picker_id,
-        disabled,
-        open,
-        owner,
         layers,
-        move |d, chosen| {
-            let current = d
-                .execution_for(&role_owned)
-                .and_then(|e| e.model)
-                .and_then(|m| m.variant);
-            if chosen != current {
-                d.set_role_variant(&role_owned, chosen);
-            }
-        },
     )
 }

@@ -3559,7 +3559,7 @@
   "toolCall.permission.diff.next": "भिन्नताको अर्को पृष्ठ",
   "toolCall.permission.diff.page": "{total} मध्ये पृष्ठ {page}",
   "toolCall.permission.diff.previous": "भिन्नताको अघिल्लो पृष्ठ",
-  "toolCall.permission.diff.reviewRequired": "स्वीकृति सक्षम गर्न हरेक पृष्ठ समीक्षा गर्नुहोस् वा सम्पूर्ण प्याच प्रतिलिपि गर्नुहोस्।",
+  "toolCall.permission.diff.reviewRequired": "स्वीकृति सक्षम गर्न हरेक पृष्ठ समीक्षा गर्नुहोस् वा सम्पूर्ण पाठ प्रतिलिपि गर्नुहोस्।",
   "toolCall.permission.errors.unableToUpdate": "अनुमति अपडेट गर्न असमर्थ",
   "toolCall.permission.queuedText": "अघिल्लो अनुमति प्रतिक्रियाहरूको लागि पर्खँदै।",
   "toolCall.permission.rejectReason.placeholder": "अस्वीकार गर्दा वैकल्पिक प्रतिक्रिया, जस्तै अझ सुरक्षित आदेश प्रयोग गर्नुहोस्...",

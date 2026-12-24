@@ -3559,7 +3559,7 @@
   "toolCall.permission.diff.next": "Nächste Diff-Seite",
   "toolCall.permission.diff.page": "Seite {page} von {total}",
   "toolCall.permission.diff.previous": "Vorherige Diff-Seite",
-  "toolCall.permission.diff.reviewRequired": "Prüfen Sie jede Seite oder kopieren Sie den vollständigen Patch, um die Genehmigung zu ermöglichen.",
+  "toolCall.permission.diff.reviewRequired": "Prüfen Sie jede Seite oder kopieren Sie den vollständigen Text, um die Genehmigung zu ermöglichen.",
   "toolCall.permission.errors.unableToUpdate": "Berechtigung konnte nicht aktualisiert werden",
   "toolCall.permission.queuedText": "Warten auf vorherige Berechtigungsantworten.",
   "toolCall.permission.rejectReason.placeholder": "Optionales Feedback beim Ablehnen, z. B. einen sichereren Befehl verwenden...",

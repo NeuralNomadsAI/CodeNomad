@@ -8,7 +8,6 @@ pub(crate) mod library;
 mod pickers;
 mod shared;
 
-pub(crate) use pickers::prepare_string_picker_options;
 pub(super) use shared::{ConfigContext, ConfigEffects, SendAuthority, Shared, opener_directory};
 
 use super::{

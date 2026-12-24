@@ -3561,7 +3561,7 @@
   "toolCall.permission.diff.next": "עמוד ההבדלים הבא",
   "toolCall.permission.diff.page": "עמוד {page} מתוך {total}",
   "toolCall.permission.diff.previous": "עמוד ההבדלים הקודם",
-  "toolCall.permission.diff.reviewRequired": "יש לעיין בכל העמודים או להעתיק את התיקון המלא כדי לאפשר אישור.",
+  "toolCall.permission.diff.reviewRequired": "יש לעיין בכל העמודים או להעתיק את הטקסט המלא כדי לאפשר אישור.",
   "toolCall.permission.errors.unableToUpdate": "לא ניתן לעדכן אישור",
   "toolCall.permission.queuedText": "ממתין לתגובות אישור קודמות.",
   "toolCall.permission.rejectReason.placeholder": "משוב אופציונלי בעת דחייה, למשל השתמש בפקודה בטוחה יותר...",

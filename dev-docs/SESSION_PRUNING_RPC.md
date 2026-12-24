@@ -54,6 +54,25 @@ generic RPC access closed.
   including crash residues. Presence leases and other Locations retain their
   own capacity.
 
+The server holds its own `preview`, technical prune and trim walk in
+`packages/server-rs/src/sessions/history/native/cleanup/`, which no route calls
+yet. Change both sides together; the tests' expected values are the plugin's
+answers and written rows on `cleanup/fixture.sql`. `cleanup/gate.rs` is the
+server's only write path: it proves the database with a value written for that
+write and holds it and the `claim-fence.ts` checks under `BEGIN IMMEDIATE`.
+A write still in its job after a second under the lock is rolled back. After a
+slice that held the lock that long, a batch pauses, tries it once more if time
+is why it failed, and refuses the rest after two in a row.
+`cleanup/audited_*.sql` are the triggers and derived objects it accepts,
+generated from the plugin's `search-index.fixture.ts`. `cleanup/prune.rs` removes
+parts with `json_remove`, so kept parts keep their stored spelling, and writes
+the plugin's receipts. `cleanup/trim.rs` walks the history before the lock and
+uses that walk only while `PRAGMA data_version` says nothing was committed
+since; its write has 4 s under the lock, under the 5 s OpenCode's writes wait.
+A write lists the blob files it frees in `kv` (`codenomad/freed-blob/`) inside
+its transaction. After the commit it deletes every listed file that no
+`blob_v2` row names; one that stays is listed until a later write.
+
 `packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
 bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.
 `packages/server-rs/src/extensions/` provisions `codenomad.ts`, owns

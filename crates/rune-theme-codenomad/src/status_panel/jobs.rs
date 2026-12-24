@@ -5,19 +5,19 @@
 //! progress is reported, optional phase/message details and ETA, shared pagination
 //! controls for large lists, and an optional trailing Stop action per row.
 
-use super::compact_ghost_danger_button;
+use super::{compact_badge, compact_ghost_danger_button};
 use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
     card::subtle_border_color,
-    chip::{Chip, ChipTone},
+    chip::ChipTone,
     composer::icons::STOP_SQUARE,
     feedback, kit,
     layout::{self, Layout},
     list_row::{RowFocusRing, apply_focus_ring},
     loading, tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 
 const PROGRESS_BAR_HEIGHT: f32 = 6.0;
 
@@ -139,9 +139,8 @@ pub fn jobs_error_row<S: 'static>(
     message: &str,
     retry: Option<(&str, bool, impl Fn(&mut S, &mut Tx) + 'static)>,
 ) -> El {
-    let error_el = feedback::inline_error(message).key("status-jobs-error");
     let Some((retry_label, disabled, on_retry)) = retry else {
-        return error_el;
+        return feedback::inline_error(message).key("status-jobs-error");
     };
     let retry_btn = Button::<S>::secondary(retry_label)
         .control_size(if layout::touch_controls() {
@@ -153,20 +152,7 @@ pub fn jobs_error_row<S: 'static>(
         .key("status-jobs-retry")
         .on_press_tx(on_retry)
         .build();
-    layout::action_row()
-        .key("status-jobs-error-row")
-        .child(error_el.shrink().min_w(0.0))
-        .child(retry_btn)
-}
-
-fn compact_badge(label: &str, tone: ChipTone, dark: bool) -> El {
-    let t = tokens(dark);
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    Chip::new(label)
-        .tone(tone)
-        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
-        .font(badge_font)
-        .build()
+    feedback::retry_row(message, retry_btn).key("status-jobs-error-row")
 }
 
 fn accessible_row_label(job: &JobRow<'_>) -> String {
@@ -210,12 +196,12 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
     let k = &*kit(dark);
     let row_key = format!("status-job-row-{}", job.id);
 
-    let status_badge = compact_badge(job.status_label, job.tone.chip_tone(), dark)
+    let status_badge = compact_badge(job.status_label, job.tone.chip_tone())
         .key(format!("status-job-badge-{}", job.id))
         .a11y_hidden();
 
     let kind_badge = job.kind_label.filter(|s| !s.is_empty()).map(|kind| {
-        compact_badge(kind, ChipTone::Metadata, dark)
+        compact_badge(kind, ChipTone::Metadata)
             .key(format!("status-job-kind-{}", job.id))
             .a11y_hidden()
     });

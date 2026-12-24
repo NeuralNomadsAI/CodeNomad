@@ -3559,7 +3559,7 @@
   "toolCall.permission.diff.next": "Sonraki fark sayfası",
   "toolCall.permission.diff.page": "Sayfa {page} / {total}",
   "toolCall.permission.diff.previous": "Önceki fark sayfası",
-  "toolCall.permission.diff.reviewRequired": "Onayı etkinleştirmek için her sayfayı inceleyin veya yamanın tamamını kopyalayın.",
+  "toolCall.permission.diff.reviewRequired": "Onayı etkinleştirmek için her sayfayı inceleyin veya metnin tamamını kopyalayın.",
   "toolCall.permission.errors.unableToUpdate": "İzin güncellenemiyor",
   "toolCall.permission.queuedText": "Önceki izin yanıtları bekleniyor.",
   "toolCall.permission.rejectReason.placeholder": "Reddet için isteğe bağlı geri bildirim, örn. daha güvenli bir komut kullanın...",

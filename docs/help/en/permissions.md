@@ -58,7 +58,7 @@ Protected requests for unattended scheduled automations and artifact publication
 - **Unattended automations** show the **Unattended scheduled run** indicator, **Automation** name, **Trigger** schedule (`at`, `every`, or `cron`, with its timezone when set), and either the exact **Shell command** or the exact **Code** together with all declared **Tools**. Long commands or code split into pages (**Previous page** / **Next page**) with their own **Copy command** / **Copy code** action, separate from any **Requested diff**. Use `Tab` to focus the command, code, long tools list, or diff, then use the arrow keys or `Page Up`/`Page Down` to scroll the displayed page.
 - **Artifact publications** show **Visibility** (**Local**, **Private**, or **Public**), **Title**, **Provider**, and **Destination**.
 
-This view is read-only. **Allow Once** and **Always Allow** stay disabled on protected automation and publication requests even after full details load (and whenever details are unavailable). **Deny**, with optional feedback, remains available.
+Once the details are loaded, **Allow Once** and **Always Allow** become available. If the command, code or diff has several pages, go to its last page or copy its full text first. When details are unavailable, you can only **Deny**, with optional feedback.
 
 ## Read permission receipts {#permission-receipts}
 

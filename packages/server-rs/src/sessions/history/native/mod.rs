@@ -4,8 +4,10 @@
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
+mod cleanup;
 mod gallery;
 mod gallery_image;
+mod js;
 pub(crate) mod layout;
 mod lookup;
 pub(crate) mod media;

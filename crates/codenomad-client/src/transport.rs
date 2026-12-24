@@ -38,6 +38,8 @@ pub enum WorkspaceEvent {
     },
     CommandsChanged,
     MentionsChanged,
+    /// The agents, listed by the `@` mentions and the agent selector.
+    AgentsChanged,
     ComposerCataloguesChanged,
     PluginsChanged {
         workspace_id: Option<String>,

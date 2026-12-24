@@ -5,9 +5,11 @@ mod literal;
 mod ownership;
 mod ranked;
 mod ranking;
-mod value;
+
+pub(super) use content::Stored;
 
 use super::{
+    js::without_lone_surrogates,
     project::ReadError,
     storage::{BEFORE_SESSION_REVERT, storage_directory},
     window_rows::{bytes_expr, parts_sql},
