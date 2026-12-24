@@ -241,7 +241,10 @@ leave a conversation mid-history and return. Compare three moments:
    stopped workspace was received, it returns with its position as a preview
    without authority. Leaving it offline still records where it was read, only
    from a screen showing that scope, placement and filter, scrolled to its place.
-   Another server, a new login or a lost pairing clears the cache.
+   Another server, a new login or a lost pairing clears the cache. Binding keeps
+   the rows the click showed: a placement proof outdated by a reconnection is read
+   again under the same copy, and a bound scope with no copy keeps what is on
+   screen, unless its content changed or another placement is proven.
 2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)
    is still provisional. Actions requiring live history wait for
    [synchronization](../packages/rune-app/src/chat/events/sync.rs), which can reuse unchanged rows.

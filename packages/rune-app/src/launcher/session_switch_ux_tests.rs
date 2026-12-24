@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod reconnect;
 mod selection;
 mod warm_disk_and_prefetch;
 mod warm_preview;

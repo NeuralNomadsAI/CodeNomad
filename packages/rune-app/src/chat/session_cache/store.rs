@@ -337,16 +337,19 @@ impl Cache {
         }
     }
 
-    pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) {
+    /// `true` when a copy from another placement was dropped.
+    pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
         let before = self.entries.len();
         self.entries.retain(|entry| {
             !scope.same_session(&entry.scope) || entry.scope.placement == scope.placement
         });
-        if self.entries.len() != before {
+        let dropped = self.entries.len() != before;
+        if dropped {
             self.trim_storage();
             #[cfg(not(target_arch = "wasm32"))]
             self.disk.invalidated();
         }
+        dropped
     }
 
     pub(crate) fn remove_session(&mut self, workspace: &str, session: &str) {

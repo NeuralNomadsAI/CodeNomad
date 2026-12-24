@@ -406,13 +406,14 @@ fn hydrate_cold_preview(
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
     let mut restored_bookmark: Option<crate::session_snapshot::Bookmark> = None;
+    let mut moved = false;
     let cached_snapshot = if may_restore
         && cold.is_some()
         && let Some(scope) = &cache_scope
     {
         let hit = s.session_snapshots.get_for_filter(scope, filter_header);
         if hit.is_none() {
-            s.session_snapshots.invalidate_mismatched_placement(scope);
+            moved = s.session_snapshots.invalidate_mismatched_placement(scope);
         }
         hit
     } else {
@@ -424,6 +425,12 @@ fn hydrate_cold_preview(
         } else {
             (hooks.tail_start_for_visible_rows)(s, &snapshot.messages, hooks.first_draw_rows)
         }
+    });
+    // Binding is nothing better than the rows already on screen for this conversation: they stay
+    // when no copy can be read for the bound scope, unless another placement is proven.
+    let cached_snapshot = cached_snapshot.or_else(|| {
+        let shown = cold.as_mut()?.shown.take()?;
+        (may_restore && !moved).then_some((shown, true))
     });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold

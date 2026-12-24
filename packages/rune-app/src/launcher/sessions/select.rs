@@ -90,7 +90,9 @@ pub(in crate::launcher) fn retry_cold_selection(
         return;
     };
     let id = pending.id.clone();
-    let (_, stamp) = bounded(1);
+    let (stamp_out, stamp) = bounded(1);
+    // The copy on screen outlives the retry, unless its content changed meanwhile.
+    let warm = pending.warm.filter(|_| pending.fence.content_current());
     let occurrence = l.next_selection_occurrence();
     let connection_generation = l.connection_generation;
     l.pending_selection = Some(PendingSelection {
@@ -103,9 +105,9 @@ pub(in crate::launcher) fn retry_cold_selection(
             stamp,
             window: None,
             fast_tail: None,
-            warm: None,
-            warm_from_cache: false,
-            preview_suppressed: false,
+            warm,
+            warm_from_cache: pending.warm_from_cache,
+            preview_suppressed: pending.preview_suppressed,
             fence: candidate.history_fence(),
             candidate,
             retried: true,
@@ -116,7 +118,9 @@ pub(in crate::launcher) fn retry_cold_selection(
     });
     l.launch_job("sessionList.reload.error", true, async move {
         let started = Instant::now();
-        let (bound, session, slug) = b.bind_session_placed(&p, &id, false).await?;
+        let (bound, session, slug, proof, revert_boundary) =
+            b.bind_history_selection_with_revert(&p, &id, false).await?;
+        let _ = stamp_out.try_send((proof, revert_boundary));
         Ok(Reply::Selected(
             occurrence,
             vec![],
