@@ -2,6 +2,8 @@
 
 L’historique enregistré, ce que la transcription affiche actuellement et le contexte compacté du modèle sont distincts. Préférez la navigation ou le filtrage avant toute suppression.
 
+La lecture de l’historique et le nettoyage exigent que CodeNomad tourne sur le même système qu’OpenCode. Si OpenCode tourne dans WSL ou sur un autre ordinateur, exécutez-y aussi CodeNomad.
+
 ## Rechercher dans tout l’historique {#full-history-search}
 
 1. Ouvrez **Rechercher dans l'historique du chat** dans l’en-tête de conversation, ou utilisez son raccourci configuré (**Ctrl/Cmd+F** par défaut).
@@ -37,14 +39,14 @@ La recherche déplie le résultat sélectionné. S’il est masqué, affichez so
 
 | Opération | Où | Portée et conséquence |
 | --- | --- | --- |
-| Filtrage d’affichage | **Contenu des messages**, ou **Paramètres → Chat** | Préférences d’affichage de transcription partagées ; masque/replie le contenu sans le supprimer |
+| Filtrage d’affichage | **Contenu des messages** | Préférences d’affichage de transcription partagées ; masque/replie le contenu sans le supprimer |
 | Compactage | Palette **Compacter la session** | Résumé/compactage natif du contexte de la session sélectionnée, pas une suppression des sorties techniques |
 | Nettoyage d’une réponse | Message **Plus d'actions → Supprimer les outils et raisonnements de cette réponse** | Retire définitivement les parties techniques terminées admissibles ; conserve le texte final |
 | Nettoyage technique de session | Palette **Supprimer les outils et raisonnements de la session** | Supprimer les pensées, les outils ou les anciens messages |
 | Supprimer une session | Ligne de session **Supprimer la session**, ou suppression des sessions sélectionnées | Supprime récursivement la conversation native, ses sous-sessions descendantes et leur historique après confirmation ; aucune annulation |
 | Nettoyer les sessions | Palette de commandes | Suppression plus large de sessions, pas un réglage d’affichage ou de taille du contexte |
 
-**Contenu des messages** s’applique à toutes les conversations. Choisissez un préréglage (**Rien**, **Minimal**, **Équilibré** ou **Tout**) en haut de cette fenêtre ou dans **Paramètres → Chat**, puis ajustez les lignes individuelles ; le menu de préréglage de **Contenu des messages** affiche alors **Personnalisé**. Choisir un autre préréglage conserve ces lignes : choisissez de nouveau **Personnalisé** pour les retrouver. Masquer les outils ne désactive pas les outils, ne change pas les autorisations et ne retire pas les sorties enregistrées. Pour préserver la fluidité de l’affichage, les messages très volumineux affichent **Afficher … de plus** dans un intervalle omis, et les textes ou sorties d’outils très longs s’arrêtent à une ligne **… caractères de plus masqués** avec **Tout afficher**, ou **Afficher … de plus** lorsqu’il en reste beaucoup, ce qui peut demander plusieurs étapes. Révéler l’un ou l’autre ne concerne que l’affichage et ne récupère pas du contenu supprimé. Faites glisser le pointeur sur ses boutons œil ou chevron pour régler plusieurs lignes d'un coup : le premier bouton que vous quittez bascule, et chaque bouton survolé dans la même colonne prend son nouvel état. La conversation se met à jour quand vous relâchez le bouton.
+**Contenu des messages** s’applique à toutes les conversations. Choisissez un préréglage (**Rien**, **Minimal**, **Équilibré** ou **Tout**) en haut de cette fenêtre, puis ajustez les lignes individuelles ; le menu de préréglage de **Contenu des messages** affiche alors **Personnalisé**. Choisir un autre préréglage conserve ces lignes : choisissez de nouveau **Personnalisé** pour les retrouver. Masquer les outils ne désactive pas les outils, ne change pas les autorisations et ne retire pas les sorties enregistrées. Pour préserver la fluidité de l’affichage, les messages très volumineux affichent **Afficher … de plus** dans un intervalle omis, et les textes ou sorties d’outils très longs s’arrêtent à une ligne **… caractères de plus masqués** avec **Tout afficher**, ou **Afficher … de plus** lorsqu’il en reste beaucoup, ce qui peut demander plusieurs étapes. Révéler l’un ou l’autre ne concerne que l’affichage et ne récupère pas du contenu supprimé. Faites glisser le pointeur sur ses boutons œil ou chevron pour régler plusieurs lignes d'un coup : le premier bouton que vous quittez bascule, et chaque bouton survolé dans la même colonne prend son nouvel état. La conversation se met à jour quand vous relâchez le bouton.
 
 Dans **Groupes d’outils**, désactivez l’œil pour afficher chaque appel séparément, ou utilisez le chevron pour ouvrir les groupes par défaut. Chaque type d’outil garde son propre réglage de visibilité. **Tout** ouvre les groupes par défaut ; les autres préréglages les laissent réduits.
 
@@ -93,6 +95,6 @@ Le nettoyage automatique et **Nettoyer les sessions** suppriment uniquement les 
 
 Supprimer une session ferme son aperçu web. Les aperçus des autres serveurs restent ouverts, même si deux sessions ont le même identifiant.
 
-Si une conversation disparaît pendant le nettoyage, retrouvez son texte non envoyé et ses pièces jointes dans le composeur de nouvelle conversation du projet. Utilisez **Changer de brouillon** pour ouvrir un brouillon enregistré sans écraser celui en cours. La récupération fonctionne aussi à la réouverture du projet.
+Si une conversation disparaît pendant le nettoyage, retrouvez son texte non envoyé et ses pièces jointes dans le composeur de nouvelle conversation du projet. La récupération fonctionne aussi à la réouverture du projet.
 
 La suppression retire des conversations, pas des commits Git, et n’annule pas les effets sur le système de fichiers ou les services externes. Si le nettoyage ne réussit qu’en partie, les sessions déjà supprimées le restent. Vérifiez la liste restante et les erreurs avant de réessayer. Voir [Conversations](conversations.md) pour les bifurcations/annulations et [Projets](projects.md) pour supprimer des dossiers temporaires ou worktrees.

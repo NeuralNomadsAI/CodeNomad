@@ -4,7 +4,7 @@ Anbieterauthentifizierung gehört zum verbundenen OpenCode-Dienst, nicht zum Bro
 
 ## Modell- oder Suchanbieter verbinden {#connect}
 
-1. Öffnen Sie einen Arbeitsbereich und dann **Einstellungen → Anbieter**. **Modelle** ist anfangs aufgeklappt; klappen Sie für Suchanbieter **Websuche** auf. **Bilder** enthält die Bildeinstellungen.
+1. Öffnen Sie einen Arbeitsbereich und dann **Einstellungen → Anbieter**. **Modelle** ist anfangs aufgeklappt; klappen Sie für Suchanbieter **Websuche** auf. **Bilder** enthält die Bildeinstellungen. **Sprache** die [Sprachanbieter](#voice).
 2. Wählen Sie in dieser Gruppe zuerst **Anbieter auswählen**, dann **Verbinden**. Verwenden Sie bei einem bereits unten aufgeführten Modellanbieter **Konto hinzufügen** (+) in seiner Zeile, auch für die erste Verbindung.
 3. Durchlaufen Sie bei einem Modellanbieter die angebotene native **Authentifizierungsmethode**: API-Schlüssel, OAuth oder Befehl. Verwenden Sie bei OAuth **Autorisierungsseite öffnen** und übermitteln Sie einen Autorisierungscode nur auf Aufforderung. Suchanbieter verbinden sich mit einem API-Schlüssel.
 4. Prüfen Sie nach Abschluss die Zeile des konfigurierten Anbieters.
@@ -34,9 +34,11 @@ Bei mehreren gespeicherten Zugangsdaten einer unterstützten Integration aktivie
 | GitHub Copilot | OAuth mit lesbarem Premium-Anfragekontingent; Zugangsdaten für Enterprise-Endpunkte sind keine lesbaren Kandidaten. |
 | Coding-Pläne | Schlüsselbasierte `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß größere verfügbare Alternative nicht. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console, Claude und Google können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind.
+Vor einem Prompt oder benutzerdefinierten Befehl und nach einer Ablehnung wegen des Kontingents wechselt CodeNomad nur von einem ausgeschöpften Konto weg. Am Ende jedes Schritts eines Zugs wechselt es auch dann, wenn ein Fenster des aktuellen Kontos zu 95 % genutzt ist, zu einem Konto unter 95 %. Gibt es keines, wird das aktuelle Konto aufgebraucht und dann das nächste mit Restkontingent verwendet. Ein Konto, das Sie selbst bei 95 % oder mehr wählen, bleibt aktiv, bis es ausgeschöpft ist. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console, Claude und Google können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind. Solange drei oder mehr Unterhaltungen bei diesem Anbieter arbeiten, liegt die Schwelle bei 90 % statt 95 %.
 
-Die automatische Auswahl greift vor dem Senden sowie bei Wiederholungsversuchen nach Kontingentfehlern für die oben genannten geeigneten gespeicherten Zugangsdaten. Wenn kein geeignetes Konto mehr Kontingent hat, liest CodeNomad die Rücksetzzeit des ausgeschöpften Fensters aus der Nutzungsanzeige des Anbieters (sowohl für integrierte als auch für Plugin-Anbieter) oder aus der Fehlerantwort: Liegt die Rücksetzung innerhalb von 26 Stunden, plant es OpenCodes nativen Wiederholungsversuch für diesen Zeitpunkt (der laufende Zug bleibt erhalten, bis Sie ihn abbrechen); andernfalls beendet es wiederholte Versuche. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
+Endet ein Zug an einer Kontingentablehnung und ist die Rücksetzung innerhalb von 26 Stunden angekündigt, startet CodeNomad die Unterhaltung zu diesem Zeitpunkt einmal neu. Bei einem Anbieter, der **Konto automatisch auswählen** unterstützt, muss die Option aktiv sein; jeder andere Anbieter, integriert oder per Plugin, braucht keine Einstellung. Die Uhrzeit stammt aus der Nutzungsanzeige des Anbieters oder aus seiner Fehlermeldung. Bis dahin zeigt ein Hinweis in der Unterhaltung diese Uhrzeit an; **Abbrechen** verwirft den Neustart. Nie neu gestartet werden Subagenten- und Mission-Unterhaltungen, von Ihnen abgebrochene Züge, Unterhaltungen, in denen seitdem etwas geschehen ist, und solche mit geändertem Modell. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
+
+Ist **Konto automatisch auswählen** aktiv, wechselt CodeNomad das Konto auch während der Pause, die OpenCode vor einem neuen Versuch einlegt. Die Pause behält ihre Dauer: Um das neue Konto sofort zu nutzen, brechen Sie den Zug ab und senden Sie erneut. Scheitert ein Zug an einer Kontingentablehnung, wechselt CodeNomad das Konto und startet die Unterhaltung einmal neu, ohne sichtbare Nachricht.
 
 Bei ausgeschöpftem Kontingent zeigt der Sitzungskopf **Kontingent erschöpft** und einen Countdown. Über dem Eingabefeld stehen die Ortszeit des nächsten automatischen Versuchs und, falls bekannt, der Anbieter. Der Hinweis verschwindet nach der Wartezeit und wird nicht im Verlauf gespeichert.
 
@@ -109,6 +111,10 @@ Halten Sie Tokens/Cookies aus Shell-Verlauf, Screenshots und Berichten heraus.
 Änderungen speichern automatisch. **Standard / geerbt** verwendet geerbte Konfiguration oder die gespeicherte native Auswahl; eine Projektüberschreibung hat Vorrang vor Global. **Deaktiviert** schaltet die Suche im gewählten Geltungsbereich aus; **Automatischer Anbieter** fordert native automatische Anbieterauswahl an. **Trennen** entfernt einen gespeicherten Suchschlüssel; eine von einer Umgebungsvariable bereitgestellte Verbindung ist als schreibgeschützt gekennzeichnet und hat kein **Trennen**.
 
 Suchzugangsdaten bleiben dienstglobal, auch bei projektbezogener Anbieterwahl. Das Speichern eines Schlüssels wählt ihn nicht als Suchstandard. Native Konfigurationsdetails finden Sie in der [OpenCode-Dokumentation](https://opencode.ai/v2/docs/) und [OpenCode-Einrichtung](opencode.md).
+
+## Sprachanbieter {#voice}
+
+Klappen Sie unter **Einstellungen → Anbieter** die Gruppe **Sprache** auf. Sie listet **OpenAI**, **Gemini** und die hinzugefügten Dienste mit OpenAI-kompatibler Sprach-API, jeweils mit Schlüsselstatus, Fähigkeiten und Aktionen. Hinzufügen und Bearbeiten öffnen einen Dialog; das Löschen eines Schlüssels oder Entfernen eines Dienstes fragt vorher nach. Es sind Einstellungen des CodeNomad-Servers, auch ohne geöffnetes Projekt verfügbar; unter [Sprache](voice.md#configure) wird zwischen ihnen gewählt.
 
 ## Bildgenerierung und -speicherung {#images}
 

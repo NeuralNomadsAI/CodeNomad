@@ -1,16 +1,17 @@
 //! Speech capabilities parsing, playback support checks, and host speech API calls.
 use super::{
     SpeechPlaybackMode, SpeechTtsFormat, VoiceConversationCapabilities, VoiceConversationEngine,
-    VoiceConversationProviderCapabilities, js_trim, non_empty_trimmed,
+    VoiceConversationProviderCapabilities, non_empty_trimmed,
+    providers::{SoundProvider, parse_sound_providers},
 };
 use crate::backend::{Backend, read_json};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeechPlaybackSupport {
     Available,
     ProviderStreamingUnavailable,
-    BrowserStreamingUnavailable,
     UnsupportedFormat,
 }
 
@@ -42,8 +43,6 @@ pub fn speech_playback_support(
                         .any(|f| f.eq_ignore_ascii_case(format_code)))
             {
                 SpeechPlaybackSupport::ProviderStreamingUnavailable
-            } else if format == SpeechTtsFormat::Wav {
-                SpeechPlaybackSupport::BrowserStreamingUnavailable
             } else {
                 SpeechPlaybackSupport::Available
             }
@@ -59,33 +58,64 @@ pub struct SpeechCapabilities {
     pub supports_stt: bool,
     pub supports_tts: bool,
     pub supports_streaming_tts: bool,
-    pub base_url: Option<String>,
     pub stt_model: String,
     pub tts_model: String,
     pub tts_voice: String,
     pub tts_formats: Vec<String>,
     pub streaming_tts_formats: Vec<String>,
-    pub supports_separate_providers: bool,
-    pub separate_providers: bool,
     pub stt_configured: bool,
     pub tts_configured: bool,
-    pub stt_base_url: Option<String>,
-    pub tts_base_url: Option<String>,
+    /// The registered providers; empty when the server keeps no registry.
+    pub sound_providers: Vec<SoundProvider>,
+    /// Who transcribes: a provider id.
+    pub stt_provider: Option<String>,
+    /// Who reads aloud: a provider id.
+    pub tts_provider: Option<String>,
     pub voice_conversation: Option<VoiceConversationCapabilities>,
     pub desktop_voice_conversation_engine: bool,
-    pub desktop_live_voice_consent_gemini: Option<u64>,
-    pub desktop_live_voice_consent_openai: Option<u64>,
+    /// Version of each notice the user agreed to, by [`live_voice_consent_key`].
+    pub desktop_live_voice_consents: HashMap<String, u64>,
+    /// A Direct call of this server also acts on ordinary conversations.
+    pub direct_call_conversations: bool,
 }
 
 impl SpeechCapabilities {
-    pub fn has_desktop_live_voice_consent(&self, engine: VoiceConversationEngine) -> bool {
-        let version = match engine {
-            VoiceConversationEngine::Classic => return true,
-            VoiceConversationEngine::GeminiLive => self.desktop_live_voice_consent_gemini,
-            VoiceConversationEngine::OpenAiRealtime => self.desktop_live_voice_consent_openai,
-        };
-        version == Some(crate::speech::LIVE_VOICE_NOTICE_VERSION)
+    pub fn sound_provider(&self, id: &str) -> Option<&SoundProvider> {
+        self.sound_providers
+            .iter()
+            .find(|provider| provider.id == id)
     }
+
+    pub fn has_desktop_live_voice_consent(
+        &self,
+        engine: VoiceConversationEngine,
+        direct: bool,
+    ) -> bool {
+        engine == VoiceConversationEngine::Classic
+            || self
+                .desktop_live_voice_consents
+                .get(&live_voice_consent_key(
+                    engine,
+                    direct,
+                    self.direct_call_conversations,
+                ))
+                == Some(&crate::speech::LIVE_VOICE_NOTICE_VERSION)
+    }
+}
+
+/// A call about Direct shares every thread, so agreeing to a session conversation does not cover it.
+/// One that also reaches ordinary conversations shares more again.
+pub fn live_voice_consent_key(
+    engine: VoiceConversationEngine,
+    direct: bool,
+    conversations: bool,
+) -> String {
+    let scope = match (direct, conversations) {
+        (false, _) => "",
+        (true, false) => "direct-",
+        (true, true) => "direct-conversations-",
+    };
+    format!("{scope}{}", engine.as_str())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,11 +155,6 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
             .map(str::to_owned)
             .collect()
     };
-    let supports_separate_providers = map.contains_key("separateProviders");
-    let separate_providers = map
-        .get("separateProviders")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let stt_configured = map
         .get("sttConfigured")
         .and_then(Value::as_bool)
@@ -161,15 +186,17 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("desktopVoiceConversationEngine")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let consent = map
+    let desktop_live_voice_consents = map
         .get("desktopLiveVoiceConsent")
-        .and_then(Value::as_object);
-    let desktop_live_voice_consent_gemini = consent
-        .and_then(|c| c.get("gemini-live"))
-        .and_then(Value::as_u64);
-    let desktop_live_voice_consent_openai = consent
-        .and_then(|c| c.get("openai-realtime"))
-        .and_then(Value::as_u64);
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, version)| Some((key.clone(), version.as_u64()?)))
+        .collect();
+    let direct_call_conversations = map
+        .get("directCallConversations")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(SpeechCapabilities {
         available,
         configured,
@@ -177,7 +204,6 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         supports_stt,
         supports_tts,
         supports_streaming_tts,
-        base_url: non_empty_trimmed(map.get("baseUrl")),
         stt_model: map
             .get("sttModel")
             .and_then(Value::as_str)
@@ -195,26 +221,15 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
             .to_owned(),
         tts_formats: string_list("ttsFormats"),
         streaming_tts_formats: string_list("streamingTtsFormats"),
-        supports_separate_providers,
-        separate_providers,
         stt_configured,
         tts_configured,
-        stt_base_url: non_empty_trimmed(map.get("sttBaseUrl")),
-        tts_base_url: non_empty_trimmed(map.get("ttsBaseUrl")),
+        sound_providers: parse_sound_providers(map.get("soundProviders")),
+        stt_provider: non_empty_trimmed(map.get("sttProvider")),
+        tts_provider: non_empty_trimmed(map.get("ttsProvider")),
         voice_conversation,
         desktop_voice_conversation_engine,
-        desktop_live_voice_consent_gemini,
-        desktop_live_voice_consent_openai,
-    })
-}
-
-/// Extract host (including optional port) from an HTTP(S) base URL for display, without leaking paths/userinfo.
-pub fn url_display_host(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(js_trim(raw)).ok()?;
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
+        desktop_live_voice_consents,
+        direct_call_conversations,
     })
 }
 

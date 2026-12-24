@@ -18,6 +18,16 @@ VERIFIER=$CNRS_HOME/bin/cnrs-release
 TRUST=$CNRS_CONFIG/release-trust
 TRUST_COPY=$CNRS_STATE/release-trust
 
+has_identity_tool() {
+  local tool=${1:-$VERIFIER} out
+  [ -f "$tool" ] && [ -x "$tool" ] || return 1
+  out=$("$tool" identity --check 2>/dev/null) || return 1
+  [ "$out" = identity ]
+}
+require_identity_tool() {
+  has_identity_tool "${1:-$VERIFIER}" || die "installed cnrs-release lacks identity support: rerun install.sh ... --verifier <cnrs-release>"
+}
+
 # trust <admit|commit|staged> <release>: prints the version.
 trust() {
   local command=$1 dir=$2 out

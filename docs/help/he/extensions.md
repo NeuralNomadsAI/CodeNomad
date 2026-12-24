@@ -90,7 +90,7 @@
 2. פתחו את **התאמת הלוח הימני → הרחבות**. בדקו ו[התקינו את **Design**](#install).
 3. פתחו את הלוח **Design** ובחרו **פתיחת שיחת Design**.
 
-כל עוד ההרחבה מופעלת, CodeNomad מוסיפה ל-OpenCode את סוכן Design שלה ואת מיומנויות התמונה שלו. סוכן `design` משלכם ומיומנויות `design-*` משלכם תמיד קודמים; כשאתם מספקים סוכן `design` משלכם, הלוח מציג **נעשה שימוש בסוכן Design משלכם.**
+כל עוד ההרחבה מופעלת, CodeNomad מוסיפה ל-OpenCode את סוכן Design שלה ואת מיומנויות התמונה שלו. הם נשארים ב-TUI וב-OpenCode Desktop גם כש-CodeNomad סגורה; השביתו את ההרחבה כדי להסיר אותם. CodeNomad משאירה קובץ שערכתם כפי שהוא ואינה מעדכנת אותו עוד. סוכן `design` משלכם ומיומנויות `design-*` משלכם תמיד קודמים; כשאתם מספקים סוכן `design` משלכם, הלוח מציג **נעשה שימוש בסוכן Design משלכם.**
 
 ### שיחת Design {#design-conversation}
 
@@ -108,6 +108,6 @@
 
 ### שימוש בסוכן Design בלי CodeNomad {#design-without-codenomad}
 
-סוכן Design והמיומנויות שלו הם קובצי OpenCode רגילים. כדי להשתמש בהם ב-TUI של OpenCode או בלקוח אחר בלי CodeNomad, העתיקו את תוכן [תיקיית התוכן של Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) לתיקייה `.opencode/` של פרויקט או לתיקיית התצורה הגלובלית של OpenCode (`~/.config/opencode/`), יחד עם `NOTICE.md` והרישיון. לאחר מכן בחרו בסוכן **design**; הוא טוען את המיומנויות שלו לפי שמן, וסוכנים אחרים משתמשים בהן רק כשאתם נוקבים בשמן.
+סוכן Design והמיומנויות שלו הם קובצי OpenCode רגילים. כל עוד ההרחבה מופעלת, הם כבר נמצאים בתיקיית התצורה הגלובלית של OpenCode, גם עבור ה-TUI ולקוחות אחרים, בין ש-CodeNomad פתוחה ובין שלא. במחשב בלי CodeNomad, העתיקו את תוכן [תיקיית התוכן של Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) לתיקייה `.opencode/` של פרויקט או לתיקיית התצורה הגלובלית של OpenCode (`~/.config/opencode/`), יחד עם `NOTICE.md` והרישיון. לאחר מכן בחרו בסוכן **design**; הוא טוען את המיומנויות שלו לפי שמן, וסוכנים אחרים משתמשים בהן רק כשאתם נוקבים בשמן.
 
 סוכן Design והמיומנויות שלו מעבדים חומר מ-[Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) ומ-[taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT); `NOTICE.md` מפרט כל קובץ שעובד. הרחבת Design עושה שימוש חוזר בקוד מהרחבת MCP Assets (MIT).

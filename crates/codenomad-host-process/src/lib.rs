@@ -19,6 +19,7 @@ mod date;
 #[path = "date/unix.rs"]
 mod date;
 pub mod file_stamp;
+mod memory;
 #[cfg(any(unix, test))]
 #[path = "date/posix.rs"]
 mod posix_date;
@@ -29,13 +30,18 @@ mod unix;
 #[cfg(any(unix, test))]
 mod unix_signal;
 #[cfg(windows)]
+mod voice_typing;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use date::{local_clock, local_clock_seconds, local_month_day};
 pub use date::{local_date_medium, local_date_time, local_date_time_medium, local_time_zone};
-pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
+pub use memory::total_physical_memory_bytes;
+pub use second_launch::LaunchCoordinator;
 #[cfg(unix)]
 use unix::Family;
+#[cfg(windows)]
+pub use voice_typing::{foreground_window, open_voice_typing};
 #[cfg(windows)]
 use windows::Family;
 
@@ -100,7 +106,9 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW; no backend job assignment
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
         command.spawn()
     }
     #[cfg(unix)]

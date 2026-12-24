@@ -2,17 +2,25 @@
 //! Never simulates recording when hardware or permissions are absent.
 use codenomad_client::{Receiver, Wake};
 
-#[cfg(all(target_os = "macos", not(test)))]
-#[allow(unsafe_code)]
-mod macos;
-#[cfg(any(test, all(unix, not(mobile))))]
+#[cfg(all(target_os = "android", not(test)))]
+mod android;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+mod apple;
+#[cfg(any(test, unix))]
 mod pcm;
+mod tail;
+pub use tail::Tail;
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) mod unix;
 
-#[cfg(all(target_os = "macos", not(test)))]
-use macos::{available as platform_microphone_available, start as platform_start_capture};
+#[cfg(all(target_os = "android", not(test)))]
+use android::{
+    available as platform_microphone_available, recognize as platform_start_recognition,
+    recognizer_available as platform_recognizer_available, start as platform_start_capture,
+};
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+use apple::{available as platform_microphone_available, start as platform_start_capture};
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
 use unix::{available as platform_microphone_available, start as platform_start_capture};
 
@@ -39,6 +47,11 @@ pub enum CaptureError {
 pub enum CaptureEvent {
     Started,
     Finished(Result<RecordedAudio, CaptureError>),
+    /// What the device's own recognizer heard, see [`start_recognition`].
+    Heard(String),
+    /// The words heard so far, replacing the previous ones. A preview: the text that reaches
+    /// the draft comes from `Finished` or `Heard`.
+    Partial(String),
 }
 
 pub struct CaptureHandle {
@@ -136,6 +149,29 @@ pub fn microphone_available() -> bool {
     platform_microphone_available()
 }
 
+/// Whether the device can turn speech into text by itself (Android's on-device recognizer).
+pub fn recognizer_available() -> bool {
+    #[cfg(all(target_os = "android", not(test)))]
+    return platform_recognizer_available();
+    #[cfg(not(all(target_os = "android", not(test))))]
+    false
+}
+
+/// Listens with the device's recognizer, which owns the microphone and ends on
+/// [`CaptureEvent::Heard`]. `language` is `None` to follow the system.
+pub fn start_recognition(
+    language: Option<&'static str>,
+    wake: Wake,
+) -> Result<CaptureHandle, CaptureError> {
+    #[cfg(all(target_os = "android", not(test)))]
+    return platform_start_recognition(language, wake);
+    #[cfg(not(all(target_os = "android", not(test))))]
+    {
+        let _ = (language, wake);
+        Err(CaptureError::Unavailable)
+    }
+}
+
 /// Maximum raw 16 kHz mono S16LE PCM payload accepted by local Hex (120 s).
 pub const HEX_MAX_PCM_BYTES: usize = 120 * 16_000 * 2;
 /// Maximum raw mono S16LE PCM payload that fits inside `POST /api/speech/transcribe`'s
@@ -150,9 +186,19 @@ pub fn start_capture(
     max_audio_bytes: usize,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
+    start_tailed_capture(sample_rate, max_audio_bytes, Tail::default(), wake)
+}
+
+/// [`start_capture`] whose latest audio `tail` reads while it records.
+pub fn start_tailed_capture(
+    sample_rate: u32,
+    max_audio_bytes: usize,
+    tail: Tail,
+    wake: Wake,
+) -> Result<CaptureHandle, CaptureError> {
     #[cfg(test)]
     {
-        let _ = (sample_rate, max_audio_bytes);
+        let _ = (sample_rate, max_audio_bytes, tail);
         let mock = test_override::MOCK
             .lock()
             .unwrap()
@@ -188,35 +234,20 @@ pub fn start_capture(
         })
     }
     #[cfg(not(test))]
-    platform_start_capture(sample_rate, max_audio_bytes, wake)
+    platform_start_capture(sample_rate, max_audio_bytes, tail, wake)
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
 fn platform_microphone_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = codenomad_host_process::audio::input_available();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
+    static LAST: super::DeviceCheck = super::DeviceCheck::new();
+    LAST.get(codenomad_host_process::audio::input_available)
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
 fn platform_start_capture(
     sample_rate: u32,
     max_audio_bytes: usize,
+    tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     use codenomad_host_process::audio::{RecordControl, RecordError, record_pcm16_mono};
@@ -242,10 +273,13 @@ fn platform_start_capture(
     std::thread::Builder::new()
         .name("rune-mic-capture".into())
         .spawn(move || {
+            let mut tailed = 0;
             let outcome = record_pcm16_mono(
                 sample_rate,
                 max_audio_bytes,
-                || {
+                |pcm| {
+                    tail.push(&pcm[tailed..]);
+                    tailed = pcm.len();
                     if super::is_shutting_down() {
                         return RecordControl::Cancel;
                     }
@@ -292,16 +326,6 @@ fn platform_start_capture(
     })
 }
 
-#[cfg(all(mobile, not(test)))]
-fn platform_microphone_available() -> bool {
-    false
-}
-
-#[cfg(all(mobile, not(test)))]
-fn platform_start_capture(_: u32, _: usize, _: Wake) -> Result<CaptureHandle, CaptureError> {
-    Err(CaptureError::Unavailable)
-}
-
 #[cfg(target_arch = "wasm32")]
 fn platform_microphone_available() -> bool {
     let Some(window) = web_sys::window() else {
@@ -321,6 +345,7 @@ fn platform_microphone_available() -> bool {
 fn platform_start_capture(
     _sample_rate: u32,
     max_audio_bytes: usize,
+    _tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     use std::{cell::RefCell, rc::Rc};

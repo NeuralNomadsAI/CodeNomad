@@ -78,7 +78,7 @@ pub(crate) fn is_slack_path(path: &str) -> bool {
     is_api_segment_path(path, "slack")
 }
 
-/// Apply no-store to every host-only messaging bridge administration path.
+/// Apply no-store to every messaging bridge administration path.
 pub(crate) fn is_bridge_path(path: &str) -> bool {
     is_telegram_path(path) || is_discord_path(path) || is_slack_path(path)
 }
@@ -150,12 +150,13 @@ pub(crate) fn paired_approval_route(path: &str, method: &Method) -> bool {
 
 /// Strips server-administration capability metadata before sending `/api/meta` to non-`ServerAdmin`
 /// remote callers (paired browsers, mobile clients, or remote browsers relayed through a paired host).
+/// Keeps `server-restart`, which any signed-in client may invoke.
 pub(crate) fn strip_server_admin_meta(meta: &mut serde_json::Value) {
     if let Some(obj) = meta.as_object_mut() {
         obj.remove("serverSelfUpdate");
     }
     if let Some(caps) = meta.get_mut("capabilities").and_then(serde_json::Value::as_array_mut) {
-        caps.retain(|c| c != "server-self-update" && c != "server-restart");
+        caps.retain(|c| c != "server-self-update");
     }
 }
 
@@ -164,12 +165,10 @@ pub(crate) fn strip_server_admin_meta(meta: &mut serde_json::Value) {
 pub(crate) fn is_server_admin_route(method: &Method, path: &str) -> bool {
     let effective = if *method == Method::HEAD { "GET" } else { method.as_str() };
     match (effective, path) {
-        ("GET", "/api/opencode/logs")
-        | ("GET", "/api/remote-control/devices")
+        ("GET", "/api/remote-control/devices")
         | ("POST", "/api/remote-control/pairings")
         | ("PUT", "/api/remote-control/previews")
-        | ("GET" | "POST", "/api/server/update")
-        | ("POST", "/api/server/restart") => true,
+        | ("GET" | "POST", "/api/server/update") => true,
         ("DELETE" | "PATCH", p) => p
             .strip_prefix("/api/remote-control/devices/")
             .is_some_and(|id| !id.is_empty() && !id.contains('/') && uuid::Uuid::parse_str(id).is_ok()),

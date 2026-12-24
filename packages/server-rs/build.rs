@@ -4,6 +4,10 @@ fn main() {
     pairing_page();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build_login_launcher();
+        // The runtime works on the main thread, where a debug build needs more than the 1 MiB of Windows.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo::rustc-link-arg-bins=/STACK:8388608");
+        }
     }
 }
 

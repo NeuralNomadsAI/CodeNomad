@@ -1,5 +1,5 @@
 use super::wire::{from_wire_profiles, to_wire_profiles};
-use crate::missions::briefs::DraftLibrary;
+use crate::{missions::briefs::DraftLibrary, model_picker::PickerState};
 use codenomad_client::{
     missions::{
         CreateMissionRequest, MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX,
@@ -31,6 +31,8 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) profiles_custom: bool,
     pub(in crate::missions) profiles_open: bool,
     pub(in crate::missions) open_picker: Option<CreatePicker>,
+    /// Search and highlight of the open role model list.
+    pub(in crate::missions) model_picker: PickerState,
     pub(in crate::missions) start_on_creation: bool,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
@@ -57,6 +59,7 @@ impl CreateDraft {
             profiles_custom: false,
             profiles_open: false,
             open_picker: None,
+            model_picker: PickerState::default(),
             start_on_creation: false,
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
@@ -71,6 +74,8 @@ impl CreateDraft {
         self.title.is_composing()
             || self.objective.is_composing()
             || self.notes.is_composing()
+            || matches!(self.open_picker, Some(CreatePicker::RoleModel(_)))
+                && self.model_picker.search.is_composing()
             || self
                 .calendar
                 .as_ref()
@@ -168,6 +173,7 @@ impl CreateDraft {
             calendar.coordinator.picker_open = false;
         }
         self.open_picker = picker;
+        self.model_picker = PickerState::default();
     }
 
     pub(in crate::missions) fn set_role_variant(&mut self, role: &str, variant: Option<String>) {
@@ -298,7 +304,6 @@ pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) bodies_ready: bool,
     pub(in crate::missions) loading_bodies: bool,
     pub(in crate::missions) load_failed: bool,
-    pub(in crate::missions) load_changed: bool,
     pub(in crate::missions) needs_reload: bool,
     pub(in crate::missions) conflict: bool,
 }
@@ -378,19 +383,6 @@ impl EditDraft {
                     && (cfg.launch.is_none() || form.start_on_creation != (cfg.status == "idle"))
                 {
                     req.schedule_enabled = Some(form.start_on_creation);
-                }
-                // Preserve inherited choices on schedules created with partial profiles.
-                let explicit = cfg.launch.is_none()
-                    || self.initial_profiles.as_ref().is_some_and(|p| {
-                        p.validate_explicit_for_template(self.initial_template)
-                            .is_ok()
-                    });
-                if explicit
-                    && !profiles
-                        .as_ref()
-                        .is_some_and(|p| p.validate_explicit_for_template(form.template).is_ok())
-                {
-                    return Err("missions.recurrence.profilesRequired");
                 }
             } else if cfg.launch.is_some() {
                 req.launch = Some(None);

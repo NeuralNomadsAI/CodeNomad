@@ -6,9 +6,9 @@ L’accès par navigateur ou mobile ne déplace pas l’exécution hors de l’h
 
 ## Préparer l’hôte {#prerequisites}
 
-1. Extrayez l’archive complète du serveur ou [compilez-le depuis les sources](support.md#build-from-source) et placez les dossiers `public/` (interface WebAssembly) et `plugins/` (extensions OpenCode fournies) à côté de `codenomad-rs`. Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
+1. Extrayez l’archive complète du serveur ou [compilez-le depuis les sources](support.md#build-from-source) et placez le dossier `public/` (interface WebAssembly) à côté de `codenomad-rs`. Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
 2. Placez Git dans le **PATH du processus backend**. Git dans WSL seul ne suffit pas pour un backend Windows.
-3. Installez ou sélectionnez OpenCode : **2.4.2** est le minimum requis (**2.6.7** recommandée). Consultez la [configuration d’OpenCode](opencode.md).
+3. Installez ou sélectionnez OpenCode : **2.6.7** est le minimum requis. Consultez la [configuration d’OpenCode](opencode.md).
 4. Choisissez le dossier depuis lequel démarrer le serveur, ou passez explicitement `--workspace-root`.
 
 Sans Git, les conversations restent disponibles uniquement dans le dossier physique explicitement ouvert ; les opérations Git et worktree échouent. Installez Git et redémarrez le backend après une modification de PATH. Une racine d’espace de travail limite l’ouverture/la navigation, pas l’exécution de l’agent : voir [Sécurité](security.md).
@@ -55,9 +55,9 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `-v, --version` | — | Affiche la version du serveur et quitte. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1` ; `localhost` est normalisé en boucle locale IPv4. Doit être une adresse IP ; les identifiants de zone IPv6 sont refusés. HTTP écoute toujours uniquement sur `127.0.0.1`. |
 | `--https <enabled>` | `CLI_HTTPS` | `true` ; écoute HTTPS. Au moins l’un des deux protocoles, HTTPS ou HTTP, doit être activé. |
-| `--http <enabled>` | `CLI_HTTP` | `false` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, ou `true` avec `--http-port` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` préféré ; `0` automatique. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port si HTTP est activé explicitement ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port HTTP de la boucle locale et active HTTP, sauf avec `--http=false` ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Non défini ; clé privée PEM, nécessite `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Non défini ; certificat PEM, nécessite `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Non défini ; chaîne d’AC PEM facultative pour les certificats fournis. |
@@ -81,7 +81,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées pour la compatibilité CLI ; `codenomad-rs` sert directement son interface intégrée ou celle indiquée par `--ui-dir`. |
 
-`codenomad-rs` refuse `--launch` (`CLI_LAUNCH`) et renvoie une erreur si cette option est passée. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour un serveur extrait d’une archive portable. La mise à jour remplace le binaire, `public/` et `plugins/` dans le répertoire du binaire. Vous pouvez lancer `--check` pendant que le serveur tourne. Arrêtez le serveur avant d’appliquer la mise à jour, puis relancez-le. Les deux modes nécessitent la clé publique de mise à jour intégrée à la compilation (`TAURI_UPDATER_PUBKEY`) ; un binaire compilé depuis les sources ou une Preview non signée dépourvue de cette clé quitte avant la vérification. La signature détachée du manifeste `latest-rune.json.sig` est obligatoire pour les versions stables et vérifiée si elle est présente pour les préversions. La signature de l’archive est vérifiée avant l’installation sur tous les canaux.
+`codenomad-rs` refuse `--launch` (`CLI_LAUNCH`) et renvoie une erreur si cette option est passée. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour un serveur extrait d’une archive portable. La mise à jour remplace le binaire et `public/` dans le répertoire du binaire. Vous pouvez lancer `--check` pendant que le serveur tourne. Arrêtez le serveur avant d’appliquer la mise à jour, puis relancez-le. Les deux modes nécessitent la clé publique de mise à jour intégrée à la compilation (`TAURI_UPDATER_PUBKEY`) ; un binaire compilé depuis les sources ou une Preview non signée dépourvue de cette clé quitte avant la vérification. La signature détachée du manifeste `latest-rune.json.sig` est obligatoire pour les versions stables et vérifiée si elle est présente pour les préversions. La signature de l’archive est vérifiée avant l’installation sur tous les canaux.
 
 ### Environnement de déploiement supplémentaire {#deployment-environment}
 
@@ -122,6 +122,6 @@ Une reconnexion n’autorise pas à répéter un envoi, une suppression, une ré
 
 Utilisez un répertoire distinct pour `--config` afin d’isoler les données CodeNomad. Des fichiers YAML de noms différents dans le même répertoire partagent `state.yaml`, `instances/`, `auth.json` et `remote-control-devices.json`. Le stockage d’OpenCode reste partagé. **Paramètres → Info → Mises à jour → Flux de mises à jour** contrôle les mises à jour proposées dans l’application. La commande autonome `upgrade` utilise d’abord son argument de canal, puis une valeur valide de `CODENOMAD_UPDATE_FEED`, puis le libellé de la version installée.
 
-Pour mettre à jour manuellement un serveur portable, arrêtez le processus en cours. Remplacez ensemble le binaire `codenomad-rs` et ses dossiers `public/` et `plugins/` par ceux de la même version, ou reconstruisez les trois à partir de la même révision des sources. Relancez le serveur avec la configuration et les options prévues. Le service OpenCode partagé continue de tourner dans sa version actuelle. Pour une [installation signée en service utilisateur](../../../packages/server-rs/install/README.md), suivez la procédure de mise à jour du service, qui installe les versions côte à côte. Gardez intactes la version active et la version de repli : ne faites pas de mise à jour sur place ni de remplacement manuel dans ces répertoires.
+Pour mettre à jour manuellement un serveur portable, arrêtez le processus en cours. Remplacez ensemble le binaire `codenomad-rs` et son dossier `public/` par ceux de la même version, ou reconstruisez les deux à partir de la même révision des sources. Relancez le serveur avec la configuration et les options prévues. Le service OpenCode partagé continue de tourner dans sa version actuelle. Pour une [installation signée en service utilisateur](../../../packages/server-rs/install/README.md), suivez la procédure de mise à jour du service, qui installe les versions côte à côte. Gardez intactes la version active et la version de repli : ne faites pas de mise à jour sur place ni de remplacement manuel dans ces répertoires.
 
 Consultez [Mises à jour](updates.md) pour la maintenance sur ordinateur et Android, [Compiler depuis les sources](support.md#build-from-source) pour les commandes de compilation, et [Fournisseurs](providers.md) pour l’utilisation des forfaits fournisseurs.

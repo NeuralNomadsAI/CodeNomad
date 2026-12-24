@@ -195,6 +195,20 @@ impl Native {
         self.inner.lifecycle.read().unwrap().as_ref().map(|lifecycle| lifecycle.binary.clone())
     }
 
+    pub(crate) fn config_path(&self) -> Option<PathBuf> {
+        self.inner
+            .lifecycle
+            .read()
+            .unwrap()
+            .as_ref()
+            .and_then(|lifecycle| lifecycle.config_path.clone())
+            .or_else(|| self.inner.config_path.read().unwrap().clone())
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Acquire)
+    }
+
     pub fn can_restart(&self) -> bool {
         self.inner.lifecycle.read().unwrap().is_some()
     }
@@ -461,6 +475,18 @@ pub(crate) fn is_stale_reused_socket_error(err: &reqwest::Error) -> bool {
     matched
 }
 
+/// The same request on a connection of its own that waits for the answer however long OpenCode
+/// works; the caller bounds it.
+pub(crate) fn without_idle_limit(request: RequestBuilder) -> Result<RequestBuilder, reqwest::Error> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .pool_max_idle_per_host(0)
+        .build()?;
+    let request = request.build_split().1?;
+    Ok(RequestBuilder::from_parts(client, request))
+}
 /// Sends an upstream request, retrying **once** on a fresh connection when an idempotent
 /// `GET` or `HEAD` fails before receiving any HTTP response due to a stale reused keep-alive socket.
 pub(crate) async fn send_idempotent_with_retry(request: RequestBuilder) -> Result<reqwest::Response, reqwest::Error> {

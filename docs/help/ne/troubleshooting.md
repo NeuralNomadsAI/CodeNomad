@@ -48,8 +48,10 @@ owned worktree वा conversation placement verify गर्न नसके �
 वातावरण चर बदल्न **उन्नत → वातावरण चरहरू (Environment Variables)** प्रयोग गर्नुहोस्।
 
 1. **सेटिङहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
-2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.4.2**; recommended/qualified संस्करण: **2.6.7**।
+2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.6.7**।
 3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
+
+OpenCode minimum भन्दा पुरानो हुँदा project खोल्दा दुवै संस्करण देखाइन्छ र **OpenCode सेटिङहरू खोल्नुहोस्** उपलब्ध हुन्छ।
 
 **समस्या समाधान** अन्तर्गत **OpenCode सेवा पुनः सुरु गर्नुहोस्** तुरुन्तै चल्छ। यसले जडान भएका सबै क्लाइन्टको सक्रिय काम रोक्छ र सत्रको इतिहास राख्छ। **OpenCode कन्फिगरेसन पुनः लोड गर्नुहोस्** पनि तुरुन्तै चल्छ; यसले प्रक्रिया चलिरहने राख्छ, लोड भएका स्थान फेरि बनाउँछ र बाँकी प्रश्न र अनुमति रद्द गर्छ। यी काम गर्नुअघि काम रोकिने समय मिलाउनुहोस्।
 
@@ -71,13 +73,13 @@ runtime password हरेक backend start मा दिनुपर्छ; set
 1. होस्टमा पहिलेकै जडानका लागि नयाँ लिङ्क बनाउनुहोस् ([रिमोट कन्ट्रोल](remote-control.md#start-and-pair) वा [प्रत्यक्ष HTTPS](remote-control.md#direct-https))। म्याद सकिनुअघि चाहेको उपकरणमा QR स्क्यान गर्नुहोस् वा लिङ्क खोल्नुहोस्।
 2. client मा **यो उपकरण फेरि जोड्नुहोस्** देखिए host बाट pair गरी client मा **जडान जाँच्नुहोस्** चयन गर्नुहोस्।
 
-revoked वा inactivity-expired device credential लाई re-pair चाहिन्छ। अन्तिम desktop window बन्द हुँदा backend र Remote Control रोकिन्छ; enabled service अर्को app launch मा फर्किन्छ। host-only अनुपलब्ध सतह र revocation का लागि [Remote Control](remote-control.md) हेर्नुहोस्।
+revoked वा inactivity-expired device credential लाई re-pair चाहिन्छ। डेस्कटप विन्डो बन्द गर्दा सर्भर र Remote Control चलिरहन्छन्; **फाइल → पूर्ण रूपमा बन्द गर्नुहोस्** ले दुवै रोक्छ, र enabled service अर्को app launch मा फर्किन्छ। host-only अनुपलब्ध सतह र revocation का लागि [Remote Control](remote-control.md) हेर्नुहोस्।
 
 ## provider, plugin र extension अवस्था {#providers-and-addons}
 
 - थपेको plugin असफल भयो वा **पुष्टि भएको छैन** देखाउँछ — OpenCode host बाट package नाम, संस्करण र रजिस्ट्री पहुँच जाँच्नुहोस्। plugin tooltip को त्रुटि सन्दर्भ OpenCode लगमा खोज्नुहोस्। निष्क्रिय plugin का लागि पनि **पुष्टि भएको छैन** देखिन्छ।
 - स्थापित extension हराएको — panel customization मा यसलाई सक्रिय गर्नुहोस्।
-- **पूरा टाइमलाइन उपलब्ध छैन** — OpenCode लगमा `codenomad-session-pruning` को लोड त्रुटि हेर्नुहोस्।
+- **पूरा टाइमलाइन उपलब्ध छैन** — **पुन: प्रयास गर्नुहोस्** छान्नुहोस्।
 
 [प्रदायक](providers.md), [एकीकरण](integrations.md) र [विस्तार](extensions.md) हेर्नुहोस्।
 
@@ -87,9 +89,14 @@ full-history search हाल loaded transcript row मा सीमित छ�
 
 cancelled वा partial cleanup मा अर्को deletion अघि progress/receipt पढ्नुहोस्। cancel ले dispatched batch undo गर्दैन। native database सम्पादन गरी history मर्मत नगर्नुहोस्।
 
+- **इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।** OpenCode WSL वा अर्को कम्प्युटरमा चलिरहेको छ: CodeNomad त्यही प्रणालीमा चलाउनुहोस्।
+- **इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।** यो OpenCode ले तपाईंको CodeNomad ले पढ्न नसक्ने तरिकाले कुराकानी भण्डारण गर्छ: CodeNomad अद्यावधिक गर्नुहोस्।
+
+दुवै अवस्थामा पछिल्ला सन्देशहरू मात्र देखिन्छन्।
+
 ## log र सुरक्षित निदान {#diagnostics}
 
-1. होस्टमा **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको ग्लोबल लगको अन्तिम बढीमा 128 KiB देखिन्छ। फेरि पढ्न **रिफ्रेस** छान्नुहोस्।
+1. **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको ग्लोबल लगको अन्तिम बढीमा 128 KiB देखिन्छ। फेरि पढ्न **रिफ्रेस** छान्नुहोस्।
 2. थप विवरणका लागि **सेटिङहरू → OpenCode** मा **OpenCode लग स्तर** खोल्नुहोस्। CodeNomad सर्भर लगका लागि [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 3. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोली **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्।
 

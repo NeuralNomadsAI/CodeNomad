@@ -1,7 +1,7 @@
-use super::{super::directory::Panel, BodyKey, BodyStatus, MAX_WHOLE_BODY_UNITS, view::Scoped};
+use super::{super::directory::Panel, BodyKey, BodyStatus, view::Scoped};
 use crate::strings::{locale, t};
 use codenomad_client::missions::{
-    ContentSelector, READER_PAGE_SIZE, body_covers, markdown_page, page_count, utf16_len,
+    ContentSelector, READER_PAGE_SIZE, markdown_page, page_count, utf16_len,
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
@@ -24,38 +24,36 @@ pub(super) fn json_list_section<S: 'static>(
 ) -> El {
     let view = panel.reader.body_view(project_id, mission_id, &selector);
     let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-    if let Some(loaded) = view.body
-        && loaded.utf16_len >= loaded.characters
+    let Some(body) = view.text else {
+        return col()
+            .full_width()
+            .separate(Space::Xs)
+            .key(format!("mission-reader-section-{section_id}"))
+            .child(mtheme::reader_section_heading(t(label_key)))
+            .child(body_status_note(view.status, key, section_id, scoped));
+    };
+    let parsed = serde_json::from_str::<Vec<String>>(body);
+    if let Ok(items) = &parsed
+        && items.is_empty()
     {
-        let parsed = serde_json::from_str::<Vec<String>>(&loaded.text);
-        if let Ok(items) = &parsed
-            && items.is_empty()
-        {
-            if view.status == BodyStatus::Error {
-                return col()
-                    .full_width()
-                    .separate(Space::Xs)
-                    .key(format!("mission-reader-section-{section_id}"))
-                    .child(mtheme::reader_section_heading(t(label_key)))
-                    .child(body_status_note(BodyStatus::Error, key, section_id, scoped));
-            }
-            return rune::el();
-        }
-        let joined = parsed
-            .map(|items| items.join("\n\n"))
-            .unwrap_or_else(|_| loaded.text.clone());
-        let mut section = local_section(panel, scoped, section_id, label_key, &joined, false, true);
         if view.status == BodyStatus::Error {
-            section = section.child(body_status_note(BodyStatus::Error, key, section_id, scoped));
+            return col()
+                .full_width()
+                .separate(Space::Xs)
+                .key(format!("mission-reader-section-{section_id}"))
+                .child(mtheme::reader_section_heading(t(label_key)))
+                .child(body_status_note(BodyStatus::Error, key, section_id, scoped));
         }
-        return section;
+        return rune::el();
     }
-    col()
-        .full_width()
-        .separate(Space::Xs)
-        .key(format!("mission-reader-section-{section_id}"))
-        .child(mtheme::reader_section_heading(t(label_key)))
-        .child(body_status_note(view.status, key, section_id, scoped))
+    let joined = parsed
+        .map(|items| items.join("\n\n"))
+        .unwrap_or_else(|_| body.to_owned());
+    let mut section = local_section(panel, scoped, section_id, label_key, &joined, false, true);
+    if view.status == BodyStatus::Error {
+        section = section.child(body_status_note(BodyStatus::Error, key, section_id, scoped));
+    }
+    section
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -71,65 +69,16 @@ pub(super) fn remote_section<S: 'static>(
 ) -> El {
     let view = panel.reader.body_view(project_id, mission_id, &selector);
     let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-    let mut section = col()
-        .full_width()
-        .separate(Space::Xs)
-        .key(format!("mission-reader-section-{section_id}"))
-        .child(mtheme::reader_section_heading(t(label_key)));
-
-    let mut rendered_page = false;
-    if let Some(loaded) = view.body {
-        let total = page_count(loaded.characters, READER_PAGE_SIZE);
-        let page = panel.reader.page(section_id).min(total.saturating_sub(1));
-        if total > 1 {
-            let copy_owner = scoped.clone();
-            let copy_key = key.clone();
-            let copy_digest = loaded.digest.clone();
-            let copy_chars = loaded.characters;
-            let can_copy = copy_chars <= MAX_WHOLE_BODY_UNITS;
-            section = section.child(section_toolbar(
-                scoped,
-                section_id,
-                page,
-                total,
-                can_copy,
-                move |s: &mut S, tx: &mut Tx| {
-                    if let Some(p) = copy_owner.get(s) {
-                        if let Some(text) = p.reader.request_copy(
-                            copy_key.clone(),
-                            Some(copy_digest.clone()),
-                            copy_chars,
-                        ) {
-                            tx.copy(text);
-                        } else {
-                            p.wake();
-                        }
-                    }
-                },
-            ));
-        }
-        if body_covers(&loaded.text, loaded.characters, page, READER_PAGE_SIZE)
-            && let Some(content) = markdown_page(&loaded.text, page, READER_PAGE_SIZE)
-        {
-            section = section.child(render_page::<S>(
-                &content.source_text,
-                content.markdown_text.as_deref(),
-                if raw {
-                    PageFormat::Json
-                } else {
-                    PageFormat::Markdown
-                },
-            ));
-            rendered_page = true;
-        }
-    }
-
-    if view.status == BodyStatus::Error {
-        section = section.child(body_status_note(BodyStatus::Error, key, section_id, scoped));
-    } else if view.status == BodyStatus::Missing {
-        section = section.child(feedback::status_note(t("missions.control.reader.missing")));
-    } else if !rendered_page {
-        section = section.child(feedback::status_note(t("missions.control.reader.loading")));
+    let mut section = match view.text {
+        Some(body) => local_section(panel, scoped, section_id, label_key, body, raw, true),
+        None => col()
+            .full_width()
+            .separate(Space::Xs)
+            .key(format!("mission-reader-section-{section_id}"))
+            .child(mtheme::reader_section_heading(t(label_key))),
+    };
+    if view.text.is_none() || view.status == BodyStatus::Error {
+        section = section.child(body_status_note(view.status, key, section_id, scoped));
     }
     section
 }
@@ -349,6 +298,7 @@ pub(super) fn body_status_note<S: 'static>(
             feedback::status_note(t("missions.control.reader.loading"))
         }
         BodyStatus::Missing => feedback::status_note(t("missions.control.reader.missing")),
+        BodyStatus::TooLarge => feedback::error_note(t("missions.control.reader.unavailable")),
         BodyStatus::Error => {
             let owner = scoped.clone();
             col()

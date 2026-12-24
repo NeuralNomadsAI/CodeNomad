@@ -2,6 +2,7 @@
 //! 1. Immediate sequential outbound mirroring (Direct -> Slack) with echo/cross-bridge suppression.
 //! 2. Outbound Socket Mode WebSocket supervisor that acknowledges every envelope immediately and
 //!    forwards inbound events to `inbound::inbound_loop`.
+mod forms;
 mod inbound;
 
 use std::time::Duration;
@@ -84,7 +85,7 @@ async fn outbound_loop(app: Shared, mut rx: mpsc::Receiver<OutboundEvent>, stop:
 }
 
 async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, stop: &CancellationToken) {
-    if stop.is_cancelled() || app.slack.is_direct_message_mirrored(thread_id, message_id) {
+    if stop.is_cancelled() {
         return;
     }
     let Some(target) = app.slack.resolve_outbound_target(thread_id) else {
@@ -96,6 +97,13 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
     let Some(message) = thread.messages.iter().find(|m| m.id == message_id) else {
         return;
     };
+    if let Some(form) = &message.form {
+        forms::mirror(app, &target, &thread, message, form, stop).await;
+        return;
+    }
+    if app.slack.is_direct_message_mirrored(thread_id, message_id) {
+        return;
+    }
     // Suppress echo loops and involuntary cross-bridge fan-out for replies from any external bridge.
     if crate::direct::bridge_common::is_external_bridge_device(message.device_id.as_deref()) {
         return;
@@ -183,7 +191,7 @@ fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> Strin
         (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
         (Sender::Agent, _) => format!("[{}]", thread.title),
     };
-    truncate_chars(&format!("{header}\n{}", message.text), SLACK_TEXT_CHAR_LIMIT)
+    truncate_chars(&format!("{header}\n{}", message.readable_text()), SLACK_TEXT_CHAR_LIMIT)
 }
 
 async fn socket_loop(

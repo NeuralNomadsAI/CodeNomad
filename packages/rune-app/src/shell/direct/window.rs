@@ -12,25 +12,12 @@ use {
 };
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
 pub(super) struct NativeWindow {
     pub(super) handle: Option<WindowHandle>,
     pub(super) shown: bool,
-    pub(super) width: f32,
     pub(super) title_locale: Option<&'static str>,
     pub(super) mount: u64,
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-impl Default for NativeWindow {
-    fn default() -> Self {
-        Self {
-            handle: None,
-            shown: false,
-            width: theme::NATIVE_DEFAULT_SIZE.0,
-            title_locale: None,
-            mount: 0,
-        }
-    }
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -45,16 +32,6 @@ pub(super) fn available(_s: &State) -> bool {
 
 pub(super) fn is_hosting(s: &State) -> bool {
     s.shell.direct.opened && available(s)
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn is_split(s: &State) -> bool {
-    theme::is_split_width(s.shell.direct.native.width)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-pub(super) fn is_split(_s: &State) -> bool {
-    false
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -84,7 +61,6 @@ pub(super) fn open_or_focus(s: &mut State, tx: &mut Tx) {
     let wake = s.wake.clone();
     let spec = theme::native_window_spec(title, content, move |_| wake(), close_request, closed);
     let native = &mut s.shell.direct.native;
-    native.width = theme::NATIVE_DEFAULT_SIZE.0;
     native.title_locale = Some(locale);
     native.mount = native.mount.wrapping_add(1);
     native.shown = true;
@@ -177,27 +153,20 @@ pub(crate) fn shutdown(s: &mut State) {
 pub(crate) fn shutdown(_s: &mut State) {}
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn measure_width(s: &mut State, bounds: [f32; 4], tx: &mut Tx) {
-    if bounds[2] > 0.0 && (s.shell.direct.native.width - bounds[2]).abs() >= 0.5 {
-        s.shell.direct.native.width = bounds[2];
-        tx.instant();
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
     if !s.shell.direct.opened {
         return rune::el();
     }
     let locale = crate::settings::app_locale(s);
     let mount = s.shell.direct.native.mount;
+    let reduced_motion = cx.is_reduced_motion();
     rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
     crate::settings::render(s, cx, |_| {
         let mut root = rune::col()
             .key(format!("direct-window-mount-{mount}"))
             .full_width()
             .full_height()
-            .child(super::view::render_native_window(s));
+            .child(super::view::render_native_window(s, reduced_motion));
         if s.shell.direct.native.title_locale != Some(locale) {
             root = root.child(
                 rune::el()

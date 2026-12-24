@@ -70,53 +70,59 @@ pub(crate) fn decode_payload(id: &str, value: &Value) -> Result<Vec<Part>> {
         }));
     }
     let mut image_bytes = media::ROW_IMAGE_BYTES;
-    for (index, file) in files.iter().enumerate() {
-        let mime = string(file, "mime")?;
-        let source = &file["source"];
-        let reference = match source["type"].as_str() {
-            Some("uri" | "inline" | "file" | "unavailable") => None,
-            Some("deferred") => {
-                let sha256 = string(source, "sha256")?;
-                if !digest(sha256) {
-                    return Err("invalid native attachment digest".into());
-                }
-                Some(Reference {
-                    message: id.into(),
-                    ordinal: index,
-                    sha256: sha256.into(),
-                })
-            }
-            _ => return Err("invalid native file source".into()),
-        };
-        let picture = media::is_image(mime).then(|| {
-            if let Some(reference) = &reference {
-                return PictureSource::Attachment(reference.clone());
-            }
-            let picture = match source["type"].as_str() {
-                Some("uri") => source["uri"]
-                    .as_str()
-                    .map(|uri| PictureSource::uri(mime, uri)),
-                Some("inline" | "file") => file["data"]
-                    .as_str()
-                    .or_else(|| source["data"].as_str())
-                    .map(|data| PictureSource::inline(mime, data)),
-                _ => None,
-            };
-            picture
-                .unwrap_or(PictureSource::Unavailable)
-                .fit(&mut image_bytes)
-        });
-        parts.push(Part::File(File {
-            id: format!("{id}-file-{index}"),
-            mime: mime.into(),
-            name: file["name"]
-                .as_str()
-                .filter(|name| !name.trim().is_empty())
-                .map(str::to_owned)
-                .or_else(|| source["uri"].as_str().and_then(basename)),
-            reference,
-            picture,
-        }));
+    for (index, value) in files.iter().enumerate() {
+        let mut file = file(id, index, value)?;
+        if file.reference.is_none() {
+            file.picture = file.picture.map(|picture| picture.fit(&mut image_bytes));
+        }
+        parts.push(Part::File(file));
     }
     Ok(parts)
+}
+/// File `index` of user message `id`, its picture not yet held to a row's image budget.
+pub(crate) fn file(id: &str, index: usize, file: &Value) -> Result<File> {
+    let mime = string(file, "mime")?;
+    let source = &file["source"];
+    let reference = match source["type"].as_str() {
+        Some("uri" | "inline" | "file" | "unavailable") => None,
+        Some("deferred") => {
+            let sha256 = string(source, "sha256")?;
+            if !digest(sha256) {
+                return Err("invalid native attachment digest".into());
+            }
+            Some(Reference {
+                message: id.into(),
+                ordinal: index,
+                sha256: sha256.into(),
+            })
+        }
+        _ => return Err("invalid native file source".into()),
+    };
+    let picture = media::is_image(mime).then(|| {
+        if let Some(reference) = &reference {
+            return PictureSource::Attachment(reference.clone());
+        }
+        let picture = match source["type"].as_str() {
+            Some("uri") => source["uri"]
+                .as_str()
+                .map(|uri| PictureSource::uri(mime, uri)),
+            Some("inline" | "file") => file["data"]
+                .as_str()
+                .or_else(|| source["data"].as_str())
+                .map(|data| PictureSource::inline(mime, data)),
+            _ => None,
+        };
+        picture.unwrap_or(PictureSource::Unavailable)
+    });
+    Ok(File {
+        id: format!("{id}-file-{index}"),
+        mime: mime.into(),
+        name: file["name"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| source["uri"].as_str().and_then(basename)),
+        reference,
+        picture,
+    })
 }

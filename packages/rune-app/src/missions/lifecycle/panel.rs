@@ -51,16 +51,6 @@ impl Panel {
         let mut predecessor = None;
         let mut programming = None;
         let request = match gesture {
-            Gesture::ReadField(part, offset) => {
-                self.read_control_field(part, offset);
-                return;
-            }
-            Gesture::ReceiptDetails(id, witnessed, page) => {
-                if ready && witnessed == revision {
-                    self.control_fields.show_receipt(id, page);
-                }
-                return;
-            }
             Gesture::New(action, graceful, witnessed)
                 if witnessed == revision
                     && action != LifecycleAction::Stop

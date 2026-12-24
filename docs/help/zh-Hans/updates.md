@@ -31,14 +31,20 @@
 
 桌面安装会保存窗口状态、关闭该配置文件的窗口，并在替换和重启应用前停止本地 `codenomad-rs`。共享 OpenCode 服务继续运行；依赖 CodeNomad 后端的功能在应用重启后恢复。
 
+## 从 CodeNomad 2.0.x 更新 {#from-2-0}
+
+CodeNomad 2.1 不需要在 OpenCode 中安装任何插件。它会移除早期版本安装的插件，并将任务迁移到 CodeNomad 服务器，此过程只进行一次。
+
+请停止所有仍在运行的 CodeNomad 2.0.x，包括服务器：在此之前，任务不会迁移，插件也会保留。如果退回 2.0.x，它会按更新时的状态显示任务，且任务处于暂停状态：请恢复您需要的任务。任务在 2.1 中所做的工作不会带回。参见[任务](missions.md#lifetime)。
+
 ## 更新独立服务器 {#standalone-update}
 
 1. 确认 `codenomad-rs` 的运行方式（发行版二进制文件或源码构建），并保存依赖该后端的所有工作。
 2. 使用常规进程或服务控制停止正在运行的 `codenomad-rs` 进程。
-3. 用同一个服务器归档替换 `codenomad-rs` 二进制文件，以及旁边的 `public/` 和 `plugins/` 两个目录。若从源码构建，请参阅[从源码构建](support.md#build-from-source)。
+3. 用同一个服务器归档替换 `codenomad-rs` 二进制文件，以及旁边的 `public/` 目录。若从源码构建，请参阅[从源码构建](support.md#build-from-source)。
 4. 使用相同的 `--config` 路径、认证和 TLS 标志重新启动 `codenomad-rs`；参阅[独立服务器](server.md)。
 
-受支持的独立安装可通过 `codenomad-rs --upgrade` 替换二进制文件、网页界面包和内置插件。渠道优先取自命令参数，其次是 `CODENOMAD_UPDATE_FEED`，最后根据已安装版本选择默认值。设置中的 **更新通道** 控制应用提供哪些版本。参阅[独立服务器](server.md)。
+受支持的独立安装可通过 `codenomad-rs --upgrade` 替换二进制文件和网页界面包。渠道优先取自命令参数，其次是 `CODENOMAD_UPDATE_FEED`，最后根据已安装版本选择默认值。设置中的 **更新通道** 控制应用提供哪些版本。参阅[独立服务器](server.md)。
 
 ## 单独维护 OpenCode {#opencode-separate}
 

@@ -10,11 +10,11 @@ pub(super) type PreConfigStamps = (PathBuf, PathBuf, [Option<ConfigStamp>; 2]);
 
 #[derive(Clone, Debug, Hash, PartialEq)]
 pub(crate) struct Physical {
-    pub(super) root: PathBuf,
+    pub(in crate::worktrees) root: PathBuf,
     pub(super) common: PathBuf,
     pub(super) admin: PathBuf,
     pub(super) root_id: String,
-    pub(super) common_id: String,
+    pub(in crate::worktrees) common_id: String,
     pub(super) admin_id: String,
     pub(super) marker: Option<Vec<u8>>,
     pub(super) backlink: Option<Vec<u8>>,
@@ -277,7 +277,7 @@ async fn parse_checkout(
     .map_err(|_| native_error())?
 }
 
-pub(super) fn physical_checkout(
+pub(in crate::worktrees) fn physical_checkout(
     opened: &Path,
     root: PathBuf,
     admin: PathBuf,

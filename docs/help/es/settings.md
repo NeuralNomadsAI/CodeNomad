@@ -8,11 +8,11 @@ La ventana de escritorio **Configuración** usa el servidor del proyecto selecci
 2. Elige una sección. **Gestionar proveedores** en el selector de modelos y el engranaje del historial de notificaciones abren sus secciones directamente. El engranaje del panel de misiones abre **Configuración**; allí selecciona **Misiones**.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 
-La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Haz clic, pulsa Intro o toca la **i** junto al título de un ajuste para ver una explicación breve, y repite para cerrarla. Cuando el ajuste tiene su propia sección de ayuda, la **i** abre esa sección en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
+La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los proveedores de voz, los nombres de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Haz clic, pulsa Intro o toca la **i** junto al título de un ajuste para ver una explicación breve, y repite para cerrarla. Cuando el ajuste tiene su propia sección de ayuda, la **i** abre esa sección en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
 
 | Estado | Qué controla |
 | --- | --- |
-| Configuración de CodeNomad | Preferencias de interfaz compartidas y opciones marcadas como **Configuración del servidor**, como la API de voz, SideCars, Control remoto y Variables de entorno. |
+| Configuración de CodeNomad | Preferencias de interfaz compartidas y opciones marcadas como **Configuración del servidor**, como los proveedores de voz y las elecciones de Voz, SideCars, Control remoto y Variables de entorno. |
 | Motores de voz | El [motor de dictado de escritorio](voice.md#desktop-dictation) se aplica a todos los proyectos del dispositivo. El [motor de conversación](voice.md#conversation) se elige para el perfil de escritorio o para el perfil del navegador y el servidor conectado. |
 | Disposición de ventana/pestaña de proyecto | Estado de visualización de CodeNomad: paneles abiertos, pestañas seleccionadas, estado del lector y borradores y diseño que se pueden restaurar. |
 | Ajustes Global/Proyecto de OpenCode | Cambios nativos de plugins/configuración en el ámbito mostrado. Los controles de Proyecto requieren un proyecto/Location activo. |
@@ -39,7 +39,7 @@ Si los colores se vuelven difíciles de leer, elige **Contraste → Activado**. 
 
 ## Mantener el ordenador activo {#keep-computer-awake}
 
-En la aplicación de escritorio local, **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivado por defecto. Actívalo para impedir la suspensión del sistema en Windows, macOS y Linux mientras haya una ventana local abierta, incluso minimizada. Si está desactivado, el trabajo activo sigue evitando la suspensión. La pantalla puede apagarse en ambos casos. Un shell en segundo plano que sigue en ejecución en la carpeta de la conversación mostrada cuenta como trabajo activo; los de otras pestañas o carpetas no.
+En la aplicación de escritorio local, **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivada de forma predeterminada. Actívala para impedir la suspensión del sistema en Windows, macOS y Linux mientras el servidor de escritorio local esté en ejecución, incluso con todas las ventanas cerradas o tras iniciarse al iniciar sesión, hasta que cierres el servidor por completo. Si está desactivada, las sesiones activas, las Misiones en curso y un shell en segundo plano en la conversación visible siguen impidiendo la suspensión; cuando termina el trabajo, el sistema entra en suspensión con normalidad. La pantalla puede apagarse en cualquier caso.
 
 ## Permisos autónomos para conversaciones nuevas {#new-conversation-permissions}
 
@@ -79,12 +79,12 @@ Reordena cualquier sección de Estado arrastrando por su asa o con las teclas Ar
 
 Estado incluye información de tokens, Permisos, Uso del proveedor, shells en segundo plano, MCP y Plugins. Mientras la conversación tiene un [objetivo](conversations.md#goal), una línea de objetivo encima de estas secciones lo muestra; esa línea no es una sección y no se puede ocultar ni mover. Ocultar una sección no desactiva su servicio ni revoca permisos. Las disposiciones estrechas cierran los paneles que ya no caben en lugar de estrechar la conversación; un panel abierto en ellas flota sobre la conversación, y abrir un panel flotante cierra el otro.
 
-La disposición integrada pertenece a la ventana. La [casilla Misiones](missions.md#activation) también cambia la activación global del plugin y se omite al arrastrar sobre varias casillas. Las casillas de extensiones activan código en todos los proyectos que usan la configuración. **Restablecer** no cambia el consentimiento de extensiones. Consulta [Extensiones de panel](extensions.md).
+La disposición integrada pertenece a la ventana. La [casilla Misiones](missions.md#activation) también activa o desactiva Misiones y se omite al arrastrar sobre varias casillas. Las casillas de extensiones activan código en todos los proyectos que usan la configuración. **Restablecer** no cambia el consentimiento de extensiones. Consulta [Extensiones de panel](extensions.md).
 
 ## Detalle de la transcripción y tamaño del editor {#transcript-composer}
 
-1. Abre **Chat** para elegir los valores de detalle de la transcripción. Los preajustes son **Nada**, **Mínimo**, **Equilibrado** y **Todo**; los cambios individuales producen **Personalizado**.
-2. Establece el **Estado predeterminado** de cada fila (**Oculto**, **Colapsado** o **Expandido**) o usa el popup **Contenido de los mensajes** de la conversación, que comparte estas opciones. En **Grupos de herramientas**, **Desactivado** muestra una tarjeta por llamada; **Colapsado** y **Expandido** determinan el estado inicial de los grupos.
+1. Abre el popup **Contenido de los mensajes** de la conversación para elegir los valores de detalle de la transcripción. Los preajustes son **Nada**, **Mínimo**, **Equilibrado** y **Todo**; los cambios individuales producen **Personalizado**.
+2. Muestra u oculta cada fila con su botón de ojo y expándela o colápsala con su botón de flecha. En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por separado o usa la flecha para abrir los grupos de forma predeterminada.
 3. En **General**, marca **Mostrar la cronología de mensajes**, **Colocar las flechas de primer/último mensaje bajo la cronología**, **Dividir los diffs de las llamadas a herramientas** y **Poner en cola los prompts enviados** (pone en cola los prompts enviados mientras una sesión trabaja en lugar de dirigirla) según necesites.
 4. Cambia el tamaño del editor con su control; los borradores largos se desplazan dentro del campo.
 
@@ -110,7 +110,7 @@ El recuento de no leídos de la campana/historial, que solo cuenta las notificac
 
 Si el sistema admite acciones de notificación, al hacer clic en una notificación se muestra la conversación si sigue abierta. Que la ventana pase al primer plano depende del entorno de escritorio.
 
-En un navegador HTTPS compatible o una aplicación web instalada (en iOS, añada primero CodeNomad a la pantalla de inicio), **Notificaciones push** permite activar alertas Web Push en segundo plano para **Mensajes directos**, **Se requiere respuesta** y **Sesión completada**. Las alertas push muestran etiquetas genéricas sin texto del mensaje ni identificadores de sesión; al abrir una se resuelve el hilo de destino tras autenticarse, y desvincular o revocar el dispositivo cancela la suscripción automáticamente.
+En un navegador HTTPS compatible o una aplicación web instalada (en iOS, añada primero CodeNomad a la pantalla de inicio), **Notificaciones push** permite activar alertas Web Push en segundo plano para **Mensajes directos**, **Se requiere respuesta** y **Sesión completada**. Las alertas push muestran etiquetas genéricas sin texto del mensaje ni identificadores de sesión; al abrir una, tras autenticarse, se muestra el hilo de mensajes directos o la conversación correspondiente, y desvincular o revocar el dispositivo cancela la suscripción automáticamente.
 
 ## Opciones avanzadas {#advanced}
 
@@ -123,7 +123,7 @@ Los archivos de configuración requieren una conexión a un servicio OpenCode en
 
 | Opción | Efecto y precaución |
 | --- | --- |
-| Limpieza automática de sesiones en blanco | Al crear una sesión se limpian las sesiones vacías del proyecto actual. Las pestañas de otros servidores conservan su historial de navegación. Deja esta opción desactivada para conservar las sesiones vacías. |
+| Limpieza automática de sesiones en blanco | Activada por defecto: al crear una sesión se eliminan las sesiones vacías del proyecto actual. Las pestañas de otros servidores conservan su historial de navegación. Desactívala para conservar las sesiones vacías. |
 | Conservar marcadores de inactividad de subagentes | Conserva los marcadores de inactividad no vistos hasta que se visualizan en lugar de ocultarlos tras cinco segundos. |
 | Enfocar la ventana existente en el segundo inicio | Solo escritorio nativo; cambia el comportamiento de la ventana en el segundo inicio, no la creación de pestañas. |
 | Saldo de créditos del proveedor | Muestra saldos complementarios en Uso; no compra créditos ni cambia de cuenta. |

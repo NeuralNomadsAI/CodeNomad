@@ -39,6 +39,10 @@ Konuşmayı açın ve **Komut Paleti** içinde **Konuşmayı dışa aktar (JSON)
 
 **Dışa aktar** seçeneğini ve ardından kayıt konumunu seçin. Web’de **JSON indir** seçeneğini kullanın. Dosya, görünür geçmişin dışındakiler de dahil olmak üzere OpenCode’un kaydetmeyi tamamladığı mesajları içerir. Devam eden yanıtlar, kabuk komutları ve sıkıştırmalar dışarıda bırakılır. 32 MiB üzerindeki dışa aktarma işlemleri reddedilir.
 
+## Konuşmayı içe aktarma {#import-conversation}
+
+**Komut Paleti** içinde **Konuşmayı içe aktar…** seçeneğini ve ardından dışa aktarılmış bir JSON dosyası seçin. Konuşma, yeni konuşmalar için kendi ayarlarınızla geçerli projede açılır: dosyada kayıtlı izinler, aracı ve model yok sayılır. Zaten sahip olduğunuz bir konuşma değiştirilmez. 32 MiB üzerindeki dosyalar reddedilir.
+
 ## Arşivleme ve geri yükleme {#archive}
 
 Geçmişi koruyup etkin olmayan dalı normal listeden gizlemek için satır eylemlerinden **Oturumu arşivle** seçeneğini kullanın. Seçili konuşma, çalışan işler ve yanıt bekleyen soruları olan konuşmalar erişilebilir kalır. Arşivleme işi durdurmaz, mesajları silmez ve alt oturumların kendi arşiv durumlarını değiştirmez.
@@ -76,6 +80,8 @@ Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullan
 | Beceri | Location bağlamının becerilerini ada/açıklamaya göre arar ve çıkarılabilir bir beceri seçimi ekler |
 
 Cihaz dosyalarının okunabilir olması ve ek bütçesine uygun olması gerekir: her biri en fazla 20 MiB, 10 dosya ve toplamda 20 MiB. Reddedilen bir dosya eklenmez; Tüm seçimin başarılı olduğunu varsaymak yerine bildirimi inceleyin.
+
+**Doğrudan** içindeki bir ileti dizisi de aynı sınırlarla dosya alır: dosyaları yanıt alanına yapıştırın veya bırakın ya da **Dosya ekle…** seçeneğini kullanın. Dosyalı bir mesaj başarısız olduğunda **Tekrar dene** düğmesi yalnızca uygulama dosyaları hâlâ elinde tutarken görünür. Gönderilen bir görsel kendi mesajında görünür; büyütmek için seçin. Yeniden başlattıktan sonra veya başka bir cihazda bunun için dizinin projesi açık olmalıdır; aksi halde yalnızca dosya adı görünür.
 
 Bir beceri seçildiğinde `@query` jetonu kaldırılır ve bir çip eklenir. Gönderme işlemi, OpenCode tarafından gönderilen mesajla birlikte depolanan talimatları değil, ileti düzenleyicisi seçimini temizler. Geçmiş mesajlar beceri etiketlerini korur.
 
@@ -139,6 +145,7 @@ Bir hedef kendi görüşmesine aittir: alt oturumlar ve çatallar hedefsiz başl
 1. Bir konuşmada `/automation` ile (veya ajanın otomasyon araçlarıyla) zamanlanmış ya da olay tabanlı otomasyonlar oluşturun veya yönetin.
 2. Konuşmanın otomasyonları olduğu sürece **Durum**, bunları **Tokenlar** üzerinde (etkin bir hedef varsa **Hedef** altında) listeler: her satır durumu (**Etkin**, **Duraklatıldı** veya **Tamamlandı**), adı, sonraki çalıştırmayı ya da kuralı ve çalıştırma sayısını gösterir. Tamamlananlar açılana kadar **Tamamlananlar (N)** altında katlı kalır.
 3. Tetikleyiciyi, zamanlamayı ve son çıktıyı görmek için satırın üzerine gelin veya odaklanın ya da ayrıntı penceresini açmak için tıklayın. Satırdaki **Şimdi çalıştır** (OpenCode desteklediğinde etkin zamanlanmış otomasyonlar için), **Otomasyonu duraklat**, **Otomasyonu sürdür** veya **Otomasyonu sil** düğmeleriyle doğrudan yönetin. Bir çalıştırma sürerken satır **Çalışıyor** gösterir ve **Şimdi çalıştır** düğmesini gizler.
+4. **Otomasyonu düzenle**, zamanlanmış bir istem otomasyonunun adını, zamanlamasını, istemini ve bitişini değiştirir; geçmişi korunur. Zamanları `2027-01-31T09:00` veya `in 8 hours` biçiminde yazın; bitişi kaldırmak için **Bitiş** alanını boşaltın. Kabuk, kod ve olayla tetiklenen otomasyonlar aracı üzerinden değiştirilir. Otomasyon bu sırada değiştiyse hiçbir şey kaydedilmez.
 
 Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek geri alınamaz ve yapılmış işi geri çevirmez. Otomasyon yoksa veya otomasyon API'sini sunmayan bir OpenCode hizmetinde blok görünmez.
 
@@ -148,17 +155,17 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Sınırlı tam ayrıntıları görmek için satırın üzerine gelin, odaklanın, `Enter` veya `Space` tuşuna basın ya da satıra dokunun.
 3. 32'den fazla iş listelendiğinde tüm girdiler arasında gezinmek için **Önceki sayfa** ve **Sonraki sayfa** düğmelerini kullanın. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
 
-Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
+Çalışan satırda, o işi onay istemeden durduran bir **Durdur** düğmesi bulunur; satır ardından OpenCode'un bildirdiği durumu gösterir. OpenCode işleri iptal edemiyorsa düğme görünmez. Bölüm başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
-Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
+Geri alma, seçilen mesajı ve sonrasındaki her şeyi kaldırır, mesajın metnini de taslağın yerine yazma alanına koyar. Önce devam eden yanıtı durdurur. Git deposunda dosyalar da geri alınır: kaldırılan yanıtların değiştirdiği dosyalar önceki durumlarına döner; sizin veya aynı klasördeki başka bir konuşmanın o zamandan beri bu dosyalarda yaptığı değişiklikler kaybolur. Git'in yok saydığı dosyalar ile 2 MiB'tan büyük yeni dosyalar olduğu gibi kalır; Git bulunmayan bir klasörde ise tüm dosyalar olduğu gibi kalır. Yeni bir mesaj gönderene veya konuşmayı sıkıştırana kadar, konuşmanın üzerindeki **Son Mesajı Yinele** mesajları ve dosyaları geri yükler; bu dosyalarda sonradan yapılan değişikliklerin yerini alır. Hiçbir dosyaya dokunmadan geri dönmek için, tutmak istediğiniz son yanıtta **Bu mesajdan sonra fork'la** öğesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
 
-1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır.
+1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır. Uzun bir konuşmanın kopyalanması zaman alır: düğme kopyalamanın sürdüğünü gösterir ve çalışmaya devam edebilirsiniz. Hâlâ ilk konuşmadaysanız kopya hazır olunca açılır; değilseniz oturum listesinde görünür.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Son tur yüklendiğinde geri alınabilecek bir kullanıcı mesajı varsa palette **Son Mesajı Geri Al**, hazırlanmış bir geri alma işlemi varsa **Son Mesajı Yinele** kullanılabilir.
-3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
+3. Yürütme başarısız olursa, tekrar göndermeden önce yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 
-Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Geri alma yalnızca gezinme değildir. Devam etmeden önce dosya etkilerini ve geri alma sınırını inceleyin; özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
+Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
 

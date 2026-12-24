@@ -9,7 +9,7 @@
    - **Files**: on non-empty searches, matching paths from the active project's selected **Workspace** checkout (up to 100 at the end of the list, even with the **Files** panel hidden or without an active session, excluding directories and `.git` paths, and opening in the **Workspace** reader without creating a session).
 3. Run **Open help** to open this guide in the current UI language in an external browser context. Native **Help → CodeNomad Help** opens the same guide. **Support CodeNomad** (native **Help → Support CodeNomad**) opens the [Support CodeNomad](sponsor.md) page the same way.
 
-Help leaves the application view and draft untouched. A command being discoverable does not mean it has a customizable shortcut: the shortcut manager covers 68 core configurable actions across clients plus 7 local desktop actions (folder browsing, project-folder, terminal and editor commands), 75 in total, rather than every palette or menu action. It includes palette commands such as **Compact Session**, **Remove Session Tools and Reasoning**, **Undo Last Message**, **Redo Last Message**, **Open help**, **Support CodeNomad** and **About CodeNomad** that start with **No shortcut**.
+Help leaves the application view and draft untouched. A command being discoverable does not mean it has a customizable shortcut: the shortcut manager covers 69 core configurable actions across clients plus 7 local desktop actions (folder browsing, project-folder, terminal and editor commands), 76 in total, rather than every palette or menu action. It includes palette commands such as **Compact Session**, **Remove Session Tools and Reasoning**, **Undo Last Message**, **Redo Last Message**, **Open help**, **Support CodeNomad** and **About CodeNomad** that start with **No shortcut**.
 
 ## Record, disable and reset {#customize}
 
@@ -43,6 +43,7 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Focus prompt / Clear prompt | `Mod+P` / `Mod+K` |
 | Open model / agent selector | `Mod+Shift+M` / `Mod+Shift+A` |
 | Select model variant | `Mod+Shift+T` |
+| Dictate (tap to start or stop, hold to talk) | `Mod+Shift+D` |
 | Move blocking tools to background (composer) | `Mod+B` |
 | Send prompt | `Enter` |
 | Send with alternate follow-up behavior | `Alt+Enter` (Windows, Linux) or `Mod+Shift+Enter` |

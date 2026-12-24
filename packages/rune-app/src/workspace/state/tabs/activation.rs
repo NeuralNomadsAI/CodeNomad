@@ -191,6 +191,13 @@ pub(in crate::workspace::state) fn activate(s: &mut State, tx: &mut Tx) {
             .then(|| {
                 let project = item.project.clone()?;
                 let binding = item.binding.as_ref()?;
+                // A folder a replaced server dropped is opened again from its path.
+                if s.screen
+                    .launcher()
+                    .is_some_and(|l| l.lost_project(&project.id))
+                {
+                    return None;
+                }
                 let same_conn = s
                     .screen
                     .launcher()

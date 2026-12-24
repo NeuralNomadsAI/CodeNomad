@@ -10,26 +10,20 @@ fn completed_tone(panel: &Panel) -> StatusTone {
     })
 }
 
-fn first_page(panel: &mut Panel, status: Status, revision: u64, total: u64) {
+fn list(panel: &mut Panel, status: Status, revision: u64) {
     let mut row = summary("m", "Mission");
     row.status = status;
     row.revision = revision;
     row.updated_at = revision as f64;
-    let mut rows = vec![row];
-    rows.extend((1..total.min(50)).map(|i| summary(&format!("other-{i}"), "Other")));
-    assert!(panel.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", &format!("order-{revision}"), 0, total, rows),
-    ));
+    assert!(panel.accept(page("project", vec![row])));
 }
 
 #[test]
 fn a_new_completion_on_the_selected_row_can_be_acknowledged_by_reselecting_it() {
     let mut state = panel();
-    first_page(&mut state, Status::Active, 1, 1);
+    list(&mut state, Status::Active, 1);
     state.select("m");
-    first_page(&mut state, Status::Completed, 2, 1);
+    list(&mut state, Status::Completed, 2);
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
     assert_eq!(completed_tone(&state), StatusTone::Idle);
@@ -46,13 +40,13 @@ fn reviewing_a_scheduled_run_does_not_acknowledge_its_next_completion() {
     }))
     .unwrap();
     state.calendars.fixture_set_entries(vec![calendar]);
-    first_page(&mut state, Status::Active, 1, 1);
-    first_page(&mut state, Status::Completed, 2, 1);
+    list(&mut state, Status::Active, 1);
+    list(&mut state, Status::Completed, 2);
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
     assert_eq!(completed_tone(&state), StatusTone::Prepared);
-    first_page(&mut state, Status::Active, 3, 1);
-    first_page(&mut state, Status::Completed, 4, 1);
+    list(&mut state, Status::Active, 3);
+    list(&mut state, Status::Completed, 4);
     assert_eq!(completed_tone(&state), StatusTone::Completed);
 }
 
@@ -65,46 +59,44 @@ fn completed_pass_changes_identity_without_an_intermediate_active_snapshot() {
         row.revision = revision;
         row.updated_at = revision as f64;
         row.finish_sequence = Some(sequence);
-        page("project", &format!("order-{revision}"), 0, 1, vec![row])
+        page("project", vec![row])
     };
-    first_page(&mut state, Status::Active, 60, 1);
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(61, 30, "Daily")));
+    list(&mut state, Status::Active, 60);
+    assert!(state.accept(completed(61, 30, "Daily")));
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(63, 30, "Renamed")));
+    assert!(state.accept(completed(63, 30, "Renamed")));
     assert_eq!(completed_tone(&state), StatusTone::Idle);
     // Both the launch and its settlement occurred while the panel was hidden.
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(65, 31, "Renamed")));
+    assert!(state.accept(completed(65, 31, "Renamed")));
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
     assert_eq!(completed_tone(&state), StatusTone::Idle);
 }
 
 #[test]
-fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
+fn a_task_worker_can_clear_its_pending_badge() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut state = panel();
         state.backend = http.backend.clone();
         let mut row = summary("m", "Mission");
         row.task_count = Some(1);
-        row.actor_count = 2;
         state.fixture_seed_summaries("project", vec![row]);
         let marks = child_activity::Marks {
-            tasks: vec![
-                serde_json::from_value(json!({
-                    "id":"task","key":"worker-task","status":"ready","updatedAt":1,
-                    "actorSessionId":"ses_worker"
-                }))
-                .unwrap(),
-            ],
+            tasks: vec![mark(
+                "task",
+                "worker-task",
+                TaskStatus::Ready,
+                1.0,
+                Some("ses_worker"),
+            )],
             ..Default::default()
         };
-        // The panel-page projection covers the coordinator. A separate native read
-        // supplied the task actor's pending state.
+        // A separate native read supplied the task actor's pending state.
         let observed = RowObservation {
             marks: Some(Arc::new(marks)),
-            family_sessions: Some(HashSet::from(["ses_fixture".into()])),
+            activity_read: true,
             actors: Some(HashMap::from([("ses_worker".into(), ActorState::Form)])),
             flag_attempted: true,
             flag_observed: true,
@@ -136,20 +128,6 @@ fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
 }
 
 #[test]
-fn loading_the_second_page_preserves_unread_completions_on_the_first() {
-    let mut state = panel();
-    first_page(&mut state, Status::Active, 1, 51);
-    first_page(&mut state, Status::Completed, 2, 51);
-    assert_eq!(completed_tone(&state), StatusTone::Completed);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::More,
-        page("project", "order-2", 50, 51, vec![summary("last", "Last")]),
-    ));
-    assert_eq!(completed_tone(&state), StatusTone::Completed);
-}
-
-#[test]
 fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
     crate::platform::block_on(async {
         let http = Http::new().await;
@@ -163,9 +141,9 @@ fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
         state.wake = Arc::new(move || {
             let _ = wake.try_send(());
         });
-        state.start(Kind::Summaries, Read::Refresh);
+        state.start();
         let old = http.accept().await;
-        assert_eq!(old.body["source"], "summaries");
+        assert!(old.header.contains("/missions/v3/summaries "));
         let serial = state.serial;
         state.submit_one_time();
         let create = http.accept().await;
@@ -187,10 +165,8 @@ fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
         state
             .out
             .try_send(Completion {
-                kind: Kind::Summaries,
-                read: Read::Refresh,
                 serial,
-                page: Ok(page("project", "before", 0, 1, rows)),
+                page: Ok(page("project", rows)),
             })
             .unwrap();
         state.poll();
@@ -200,22 +176,26 @@ fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
 }
 
 #[test]
-fn an_explicit_refresh_queued_behind_a_failed_read_still_runs() {
+fn an_explicit_refresh_queued_behind_a_read_still_runs_whatever_its_outcome() {
     crate::platform::block_on(async {
-        let http = Http::new().await;
-        let mut state = panel();
-        state.backend = http.backend.clone();
-        state.fixture_seed_summaries("project", vec![summary("m", "Mission")]);
-        state.start(Kind::Summaries, Read::Refresh);
-        let read = http.accept().await;
-        assert_eq!(read.body["source"], "summaries");
-        state.refresh();
-        read.reply(503, json!({})).await;
-        let done = wait(state.incoming.recv()).await.unwrap();
-        assert_eq!(done.kind, Kind::Summaries);
-        assert!(done.page.is_err());
-        state.out.try_send(done).unwrap();
-        state.poll();
-        assert!(state.busy(Kind::Summaries), "queued refresh was lost");
+        for (status, body) in [
+            (503, json!({})),
+            (200, json!({"projectID":"project","missions":[]})),
+        ] {
+            let http = Http::new().await;
+            let mut state = panel();
+            state.backend = http.backend.clone();
+            state.fixture_seed_summaries("project", vec![summary("m", "Mission")]);
+            state.start();
+            let read = http.accept().await;
+            assert!(read.header.contains("/missions/v3/summaries "));
+            state.refresh();
+            read.reply(status, body).await;
+            let done = wait(state.incoming.recv()).await.unwrap();
+            assert_eq!(done.page.is_err(), status == 503);
+            state.out.try_send(done).unwrap();
+            state.poll();
+            assert!(state.busy(), "queued refresh was lost");
+        }
     });
 }

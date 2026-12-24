@@ -3,6 +3,7 @@ mod config;
 pub mod live;
 #[cfg(test)]
 mod live_tests;
+mod live_transcription;
 mod provider;
 mod realtime_tts;
 #[cfg(test)]
@@ -28,9 +29,8 @@ use crate::{
 };
 
 use config::{
-    LIVE_VOICE_NOTICE_VERSION, capabilities_json, js_trim, parse_live_voice_engine, parse_tts_format,
-    parse_voice_engine, read_desktop_engine, resolve_stt_settings, resolve_tts_settings, write_desktop_consent,
-    write_desktop_engine,
+    CONSENTS, LIVE_VOICE_NOTICE_VERSION, capabilities_json, js_trim, parse_tts_format, parse_voice_engine,
+    read_desktop_engine, resolve_stt_settings, resolve_tts_settings, write_desktop_consent, write_desktop_engine,
 };
 use provider::{ProviderError, SynthesizeBody, SynthesizeInput, TranscribeInput, decode_audio_base64};
 
@@ -133,7 +133,8 @@ async fn put_consent(
     let value = read_fastify_json(request, CONTROL_BODY_LIMIT, &principal).await?;
     let invalid = || error(Status::BAD_REQUEST, "Invalid voice notice");
     let obj = value.as_object().filter(|o| o.len() == 2).ok_or_else(invalid)?;
-    let engine = obj.get("engine").and_then(Value::as_str).and_then(parse_live_voice_engine).ok_or_else(invalid)?;
+    let engine = obj.get("engine").and_then(Value::as_str);
+    let engine = CONSENTS.into_iter().find(|known| engine == Some(*known)).ok_or_else(invalid)?;
     let version_ok = obj.get("version").and_then(Value::as_f64).is_some_and(|v| v == LIVE_VOICE_NOTICE_VERSION as f64);
     if !version_ok {
         return Err(invalid());

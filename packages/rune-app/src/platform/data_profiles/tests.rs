@@ -3,7 +3,7 @@ use super::relaunch::resolve_relaunch_executable;
 use super::{
     DeleteOutcome, ProfileStatus, Roots, desktop_roots_with, format_size,
     inspect::{dir_in_use, measure_default_profile, scope_key_from_dir_name},
-    manage::{delete_in_roots, list_in_roots},
+    manage::{delete_in_roots, delete_scope, list_in_roots},
     normalize_profile_input,
     relaunch::relaunch_command,
     selection::Selection,
@@ -79,10 +79,14 @@ fn lists_and_deletes_only_non_current_available_scopes() {
         delete_in_roots(&roots, current, &format!("scope:{scope}")),
         DeleteOutcome::Failed
     );
-    assert_eq!(
-        delete_in_roots(&roots, current, "scope:qa-1122334455667788"),
-        DeleteOutcome::Deleted
-    );
+    let mut entries_removed = Vec::new();
+    for id in [scope.as_str(), "qa-1122334455667788", "qa-1122334455667788"] {
+        delete_scope(&roots, current, &format!("scope:{id}"), |folder| {
+            entries_removed.push(folder.to_path_buf())
+        });
+    }
+    // Only the deletion that happened takes its folder's login entry with it.
+    assert_eq!(entries_removed, [qa_dir.clone()]);
     assert!(!qa_dir.exists());
     assert!(!qa_state.exists());
     assert!(dev_dir.exists());

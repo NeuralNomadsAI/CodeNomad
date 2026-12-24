@@ -67,17 +67,18 @@ fn close_input(
 }
 
 /// Records mono signed 16-bit LE PCM at `preferred_rate` Hz (falling back to 16 kHz if the
-/// driver rejects `preferred_rate`) until `control()` returns `Finish` or `Cancel`,
-/// `max_pcm_bytes` is reached, or the 120 s safety limit elapses.
+/// driver rejects `preferred_rate`) until `control` returns `Finish` or `Cancel`,
+/// `max_pcm_bytes` is reached, or the 120 s safety limit elapses. `control` receives the PCM
+/// recorded so far, which only grows.
 /// Returns `(pcm_bytes, actual_sample_rate)` with even, non-empty PCM length.
 pub fn record_pcm16_mono(
     preferred_rate: u32,
     max_pcm_bytes: usize,
-    mut control: impl FnMut() -> RecordControl,
+    mut control: impl FnMut(&[u8]) -> RecordControl,
     started: impl FnOnce(),
 ) -> Result<(Vec<u8>, u32), RecordError> {
     let byte_limit = max_pcm_bytes.clamp(2, MAX_PCM_BYTES) & !1;
-    match control() {
+    match control(&[]) {
         RecordControl::Cancel => return Err(RecordError::Cancelled),
         RecordControl::Finish => return Err(RecordError::Empty),
         RecordControl::Record => {}
@@ -211,7 +212,7 @@ pub fn record_pcm16_mono(
             let deadline = Instant::now() + RECORD_LIMIT;
             let mut pcm = Vec::with_capacity(byte_limit.min(actual_rate as usize * 2 * 10));
             loop {
-                let command = control();
+                let command = control(&pcm);
                 if command == RecordControl::Cancel {
                     break Err(RecordError::Cancelled);
                 }
@@ -233,7 +234,7 @@ pub fn record_pcm16_mono(
                     };
                 }
 
-                // SAFETY: wait briefly for a buffer completion or poll `control()` every 25 ms.
+                // SAFETY: wait briefly for a buffer completion or poll `control` every 25 ms.
                 unsafe {
                     WaitForSingleObject(event.0, 25);
                 }

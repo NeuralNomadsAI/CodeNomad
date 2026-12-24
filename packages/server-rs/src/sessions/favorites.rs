@@ -23,7 +23,7 @@ async fn belonging(app: &App, session: &Value, workspace: &Workspace) -> bool {
     let Some(directory) = session["location"]["directory"].as_str() else {
         return false;
     };
-    crate::worktrees::owns(app, workspace, directory).await
+    matches!(crate::worktrees::conversation_proof(app, workspace, directory).await, Ok(Some(_)))
 }
 fn display(app: &App, state: &Snapshot, key: &str, cached: bool) -> Response {
     let records: BTreeMap<_, [String; 0]> =

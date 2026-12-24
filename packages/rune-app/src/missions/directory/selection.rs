@@ -2,7 +2,7 @@ use super::{Panel, SelectedTask, row_activity::RowObservation};
 use crate::missions::{
     child_activity, reader::ReaderTarget, task_rows, task_seen::Acknowledgement,
 };
-use codenomad_client::missions::{RequestIdentity, Status, TaskStatus};
+use codenomad_client::missions::{ActorState, RequestIdentity, Status, TaskStatus};
 use std::collections::{HashMap, HashSet};
 
 impl Panel {
@@ -20,7 +20,7 @@ impl Panel {
                 .find_by_id_or_key(&selected.task_id, &selected.task_key)?;
             return task_rows::task_conversation_with_actors(
                 snap.header.root.coordinator_session_id(),
-                &self.observation.current_actors(),
+                &self.detail.current_actors(),
                 task,
             );
         }
@@ -158,7 +158,7 @@ impl Panel {
             let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key) else {
                 return false;
             };
-            let actors = self.observation.current_actors();
+            let actors = self.detail.current_actors();
             return task_rows::task_conversation_with_actors(
                 snap.header.root.coordinator_session_id(),
                 &actors,
@@ -183,7 +183,7 @@ impl Panel {
         if snapshot.header.root.coordinator_session_id() == session_id {
             return true;
         }
-        session_id != "global" && self.observation.includes_actor(session_id)
+        session_id != "global" && self.detail.includes_actor(session_id)
     }
 
     pub(in crate::missions) fn toggle_overview(&mut self, id: &str) -> bool {
@@ -191,7 +191,6 @@ impl Panel {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_overview_open(id) {
             self.reader.close();
-            self.detail.cancel_lookup();
             false
         } else {
             if self.selected.as_deref() != Some(id) {
@@ -213,13 +212,11 @@ impl Panel {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_task_open(mission_id, task_id) {
             self.reader.close();
-            self.detail.cancel_lookup();
             false
         } else {
             if self.selected.as_deref() != Some(mission_id) {
                 self.select(mission_id);
             }
-            self.selected_task_lookup_failed = None;
             self.selected_task = Some(SelectedTask {
                 mission_id: mission_id.to_owned(),
                 task_id: task_id.to_owned(),
@@ -245,7 +242,6 @@ impl Panel {
     pub(in crate::missions) fn select_mission(&mut self, id: &str) {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         self.selected_task = None;
-        self.selected_task_lookup_failed = None;
         self.overflow_menu_open = false;
         if self.selected.as_deref() != Some(id) {
             self.briefs.close_selected();
@@ -258,11 +254,7 @@ impl Panel {
                         self.row_activities.entry(previous.clone()).or_default();
                     if *revision != summary.revision {
                         *revision = summary.revision;
-                        let display = entry.display;
-                        *entry = RowObservation {
-                            display,
-                            ..RowObservation::default()
-                        };
+                        *entry = RowObservation::default();
                     }
                     if entry
                         .marks
@@ -274,14 +266,17 @@ impl Panel {
                     }
                 }
                 if let Some((revision, freshness, entry)) = self.row_activities.get_mut(previous) {
-                    let actors = self.observation.actor_states();
-                    if self.observation.revision() == Some(*revision)
-                        && self.observation.has_current_page()
+                    if let Some(actors) = self.detail.live_actors()
+                        && self
+                            .detail
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|snap| snap.header.root.revision == *revision)
                     {
                         entry
                             .actors
                             .get_or_insert_with(HashMap::new)
-                            .extend(actors.iter().map(|(id, state)| (id.clone(), *state)));
+                            .extend(actors.iter().map(|id| (id.clone(), ActorState::Unknown)));
                     }
                     *freshness = 0;
                 }
@@ -289,10 +284,8 @@ impl Panel {
                 self.row_flag_deferred.remove(previous);
             }
             self.calendars.editor = None;
-            self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();
-            self.observation.reset();
             self.selected = Some(id.into());
             self.ensure_ancestors_expanded(id);
             self.reader.follow_selection(Some(id));
@@ -300,7 +293,6 @@ impl Panel {
                 self.row_activity_due = Some(self.now + 0.5);
             }
         } else {
-            self.detail.cancel_lookup();
             self.reader.follow_mission_selection(id);
         }
         if let Some(row) = self
@@ -370,9 +362,6 @@ impl Panel {
             self.overflow_menu_open = false;
         }
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
-        self.selected_task_lookup_failed = None;
-        self.detail.cancel_lookup();
-        self.reader.cancel_pending_lookup();
         self.selected_task = Some(SelectedTask {
             mission_id: mission_id.to_owned(),
             task_id: task_id.to_owned(),

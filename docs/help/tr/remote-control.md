@@ -87,10 +87,10 @@ Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarla
 | Uzaktan Kontrolü başlat | Bu arka ucu bağlar ve sonraki başlatmalar için seçimi hatırlar. |
 | Uzak tarayıcıyı kapatın | Ana bilgisayar arka ucunu durdurmaz veya cihazı iptal etmez. |
 | Uzaktan Kontrolü durdur | Tünel erişimini keser ve başlangıçta otomatik sürdürme tercihini temizler; cihaz kayıtlarını korur. |
-| Arka uç kapatma / son masaüstü penceresi kapatılır ve uygulama sonlandırılır | Uzaktan Kontrol çevrimdışı oluyor. OpenCode'un paylaşılan hizmeti çalışmaya devam edebilir ancak bu kullanıcı arayüzüne durdurulmuş bir arka uç aracılığıyla hizmet veremez. |
+| Arka uç kapatma veya masaüstünde **Dosya → Tamamen çık** | Uzaktan Kontrol çevrimdışı oluyor. OpenCode'un paylaşılan hizmeti çalışmaya devam edebilir ancak bu kullanıcı arayüzüne durdurulmuş bir arka uç aracılığıyla hizmet veremez. |
 | Uzaktan Denetim açık bırakıldıktan sonra başlatma | Arka planda yeniden bağlanır. Arayüzsüz sunucu için [terminal eşleştirme komutlarını](#headless-server) kullanın. |
 
-Otomatik sürdürme için yapılandırma dizini başına bir sunucu kullanın. Masaüstü uygulaması kapandıktan sonra Uzaktan Denetimi kullanılabilir tutmak için [bağımsız bir sunucu](server.md) çalıştırıp açık bırakın.
+Otomatik sürdürme için yapılandırma dizini başına bir sunucu kullanın. Masaüstü pencerelerini kapatmak Uzaktan Denetimi kullanılabilir durumda bırakır. Masaüstü uygulaması olmadan kullanmak için ayrı yönetilen [bağımsız bir sunucu](server.md) çalıştırın.
 
 ## Mevcut ve mevcut olmayan yüzeyler {#remote-surface}
 
@@ -102,12 +102,13 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Parolayla giriş, parola değişiklikleri, yerel belirteçle ilk kurulum | Yalnızca ana bilgisayarın geri döngü bağlantısı üzerinden. Cihazlar eşleştirme ile kimlik doğrular. |
 | Uzaktan Kontrol durumu | Eşleştirilmiş cihazlar kendi tünellerinin veya doğrudan HTTPS adreslerinin durumunu, cihaz listesini ve bekleyen erişim isteklerini görebilir. Uzaktan Kontrolü başlatmak veya durdurmak, eşleştirme bağlantısı oluşturmak ve cihaz erişimini iptal etmek için ana bilgisayara erişim gerekir. |
 | Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayarın yetenekleri izin verdiğinde eşleştirilmiş istemciler ana bilgisayarda kayıtlı sunucuları kullanabilir ve yönetebilir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
-| Eşleştirilmiş sunucu yönetimi | CodeNomad Desktop’ta **Ayarlar → Bilgi**, **Ayarlar → OpenCode**, **Ayarlar → Uzak Erişim** veya **Ayarlar → Yapılandırma Dosyaları** bölümünden eşleştirilmiş bir sunucu seçerek OpenCode günlüklerini inceleyebilir, eşleştirilmiş cihazları yönetebilir (tüneli durdurmadan eşleştirme bağlantıları, yeniden adlandırma, iptal etme ve önizlemeler), OpenCode yapılandırma dosyalarını düzenleyebilir veya bağımsız bir sunucuda **Sunucuyu güncelle** ve **Sunucuyu yeniden başlat** işlemlerini çalıştırabilirsiniz. Eşleştirilmiş bir tarayıcı, kendi sunucusu için **Ayarlar → OpenCode** bölümünü günlükler olmadan açabilir; diğer kontroller engellenmeye devam eder. |
+| Eşleştirilmiş sunucu yönetimi | CodeNomad Desktop’ta **Ayarlar → Bilgi**, **Ayarlar → OpenCode**, **Ayarlar → Uzak Erişim** veya **Ayarlar → Yapılandırma Dosyaları** bölümünden eşleştirilmiş bir sunucu seçerek OpenCode günlüklerini inceleyebilir, eşleştirilmiş cihazları yönetebilir (tüneli durdurmadan eşleştirme bağlantıları, yeniden adlandırma, iptal etme ve önizlemeler), OpenCode yapılandırma dosyalarını düzenleyebilir veya bağımsız bir sunucuda **Sunucuyu güncelle** işlemini çalıştırabilirsiniz. Eşleştirilmiş bir tarayıcı, kendi sunucusu için **Ayarlar → OpenCode** bölümünü açabilir; diğer kontroller engellenmeye devam eder. |
+| Sunucuyu yeniden başlatma | Sunucuda oturum açmış bir telefon, tarayıcı veya başka bir bilgisayardan **Ayarlar → Bilgi → Sunucuyu yeniden başlat** sunucuyu yeniden başlatır ve tüm cihazların bağlantısını kısa süreliğine keser. |
+| Sunucuyu durdurma | Sunucuda oturum açmış bir telefon, tarayıcı veya başka bir bilgisayardan **Ayarlar → Bilgi → Sunucuyu durdur** onayladıktan sonra sunucuyu durdurur ve tüm cihazların bağlantısını keser. CodeNomad'i sunucunun bilgisayarında yeniden başlatın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
 | SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
-| Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
-| Otomasyon köprüsü | `/api/opencode-plugin/` için ana makinenin geri döngü dinleyicisini kullanın. |
+| Web önizleme içeriği | **Web önizlemeleri** açıkken eşleştirilmiş cihazlar kullanabilir. Bkz. [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser). |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
 
 ## Aktarma ve gizlilik {#relay-privacy}
@@ -120,7 +121,7 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller.
+Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller. Masaüstünde **Dosya → Tamamen çık** ile yeniden başlatın: pencereleri kapatmak sunucuyu çalışır durumda bırakır.
 
 ## Telegram köprüsü {#telegram-bridge}
 
@@ -128,12 +129,36 @@ Yerel Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri ar
 
 **Her CodeNomad ana bilgisayarı için ayrı bir Telegram botu** kullanın ve başka Telegram botları veya aktarıcılarıyla paylaşmayın: Telegram her bot belirteci için yalnızca tek bir etkin `getUpdates` tüketicisine izin verir ve ayrı bir bot kullanmak yönlendirme çakışmalarını önler.
 
-1. Yerel ana bilgisayarda **Ayarlar → Uzaktan erişim → Telegram** bölümünü açın.
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Telegram** bölümünü açın.
 2. `/newbot` ile ayrı bir bot oluşturmak için **BotFather’ı aç** seçeneğini seçin (veya mevcut ayrı bir bot kullanın), belirteci **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** seçeneğini seçin. CodeNomad belirteci kaydetmeden önce Telegram ile doğrular (Windows’ta Windows DPAPI, macOS’ta oturum açma Anahtar Zinciri veya Linux’ta yalnızca sahibe açık `0600` dosya izinleriyle korunur) ve giriş alanını hemen temizler.
 3. **Eşleştirme kodu oluştur** seçeneğini seçin, ardından QR kodunu tarayın, **Telegram’da aç** seçeneğini seçin veya oluşturulan `/pair <CODE>` komutunu kişisel bir Telegram hesabından botunuza gönderin. Her kod **on dakika** sonra sona erer, **on deneme** hakkı tanır ve **bir kez** başarılı olur.
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her ajanı kendi adlandırılmış özel konusunda yalıtmak için **Özel Telegram konusu oluştur** seçeneğini açık tutun ve **Konuyu bağla** seçeneğini seçin. Teslimatı doğrulamak için **Test gönder** ve Telegram’da doğrudan konuya gitmek için **Konuyu aç** düğmelerini kullanın; bağlanıp çalıştığında köprü **Hazır** durumunu gösterir.
 5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan sohbet** seçmek, eşleştirilmiş sohbetleri yönetmek, **Belirteci değiştir** seçeneğini kullanmak veya botu kaldırmak için **Gelişmiş** bölümünü açın.
 
-Telegram köprüsü yönetimi **yalnızca yerel ana bilgisayara özeldir** (`/api/telegram/*` eşleştirilmiş uzak istemcilerde engellenir). Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Özel bir konudaki yanıtlar, doğrudan mesaj yanıtları ve satır içi seçim düğmeleri ilgili oturuma geri yönlendirilir; konular arası çapraz yanıtlar ve belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
+Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Özel bir konudaki yanıtlar, doğrudan mesaj yanıtları ve satır içi seçim düğmeleri ilgili oturuma geri yönlendirilir; konular arası çapraz yanıtlar ve belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
 
-İzinler, yerel formlar ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
+Bir ajanın sorusunu Telegram üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan onay kapıları CodeNomad içinde kalır ve Telegram’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünü açıp **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini seçin.
+
+## Discord köprüsü {#discord-bridge}
+
+Yerleşik Discord köprüsü, herkese açık bir webhook uç noktası olmadan Discord Gateway v10 üzerinden CodeNomad ile eşleştirilmiş Discord özel mesajları veya özel kanalları arasında Direct konularını çift yönlü yansıtır.
+
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Discord** bölümünü açın.
+2. Ayrı bir Discord botu oluşturmak için **Discord Developer Portal’ı aç** seçeneğini kullanın, belirteci **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** düğmesine basın. CodeNomad belirteci kaydetmeden önce Discord ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanı hemen temizler.
+3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `!pair <CODE>` komutunu kopyalayın ve botla özel mesajda veya özel kanalda gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
+4. **Bağlı Direct konuları** altında bir **Direct konusu** seçip **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
+5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan kanal** seçmek, eşleştirilmiş kanalları yönetmek, **Belirteci değiştir** veya **Botu kaldır** işlemleri için **Gelişmiş** bölümünü açın.
+
+Bir ajanın sorusunu Discord üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan kapıları CodeNomad içinde kalır ve Discord’dan onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini kullanın.
+
+## Slack köprüsü {#slack-bridge}
+
+Yerleşik Slack köprüsü, herkese açık bir webhook veya açık bağlantı noktası olmadan Socket Mode üzerinden CodeNomad ile eşleştirilmiş Slack özel mesajları arasında Direct konularını çift yönlü yansıtır.
+
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Slack** bölümünü açın.
+2. Socket Mode etkin bir Slack uygulaması oluşturmak için **Slack Apps’i aç** seçeneğini kullanın, **Bot belirteci (xoxb-)** ve **Uygulama düzeyi belirteci (xapp-)** alanlarını doldurun ve **Doğrula ve kaydet** düğmesine basın. CodeNomad her iki belirteci kaydetmeden önce Slack ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanları hemen temizler.
+3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `pair <CODE>` komutunu kopyalayın ve Slack uygulamasına özel mesaj olarak gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
+4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her aracıyı kendi Slack ileti dizisinde ayırmak için **Özel Slack ileti dizisi oluştur** anahtarını açık bırakın ve **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
+5. İsteğe bağlı: köprüyü duraklatmak veya etkinleştirmek, **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açmak, **Varsayılan DM** seçmek, eşleştirilmiş Slack özel mesajlarını yönetmek, **Belirteçleri değiştir** veya **Uygulamayı kaldır** işlemleri için **Gelişmiş** bölümünü açın.
+
+Bir ajanın sorusunu Slack üzerinden düğmeleriyle veya mesaj yazarak yanıtlayın; bağlantı ya da koşullu alan içeren sorular CodeNomad’i açmanızı ister. İzinler ve Wayfinder insan kapıları CodeNomad içinde kalır ve Slack’ten onaylanamaz. Erişimi hemen iptal etmek için **Gelişmiş** bölümünde **Eşleştirmeyi kaldır** veya **Uygulamayı kaldır** seçeneğini kullanın.

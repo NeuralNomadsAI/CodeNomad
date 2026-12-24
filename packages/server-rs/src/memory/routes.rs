@@ -1,10 +1,9 @@
-//! `server/routes/memory.ts`, the memory modes of `routes/automation-plugin.ts`,
-//! `memory/instructions-capability.ts` and `workspaces/session-memory-context.ts`.
+//! `server/routes/memory.ts`, `memory/instructions-capability.ts` and `workspaces/session-memory-context.ts`.
 
 use super::model::{self, Code, MemoryError, Scope, fail};
-use super::service::{self, Target};
+use super::service;
 use crate::shared::fastify;
-use crate::{Error, Shared, auth::Principal, opencode_wire::Endpoint};
+use crate::{App, Error, Shared, auth::Principal, opencode_wire::Endpoint};
 use axum::{
     Json,
     body::Bytes,
@@ -14,120 +13,11 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
 pub const KEY: &str = "codenomad.memory";
-const MAX_CLEANED_SESSIONS: usize = 512;
-
-/// Bounded per-app tracker of sessions confirmed clean of `codenomad.memory` while memory is
-/// disabled. Invalidated whenever memory is enabled or `codenomad.memory` is written.
-#[derive(Default)]
-pub struct SyncState {
-    inner: Mutex<SyncStateInner>,
-}
-
-#[derive(Default)]
-struct SyncStateInner {
-    generation: u64,
-    in_flight_writes: usize,
-    endpoint: Option<Weak<Endpoint>>,
-    cleaned: HashSet<String>,
-    order: VecDeque<String>,
-}
-
-/// RAII fence for an in-flight write of `codenomad.memory` (or enabled-memory sync/prepare).
-/// Invalidates on entry and blocks `mark_cleaned` while held; on drop (success, error, timeout,
-/// or cancellation) decrements `in_flight_writes` and re-invalidates.
-pub(crate) struct WriteGuard<'a> {
-    state: &'a SyncState,
-    session: Option<String>,
-}
-
-impl Drop for WriteGuard<'_> {
-    fn drop(&mut self) {
-        let mut inner = self.state.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.in_flight_writes = inner.in_flight_writes.saturating_sub(1);
-        inner.generation = inner.generation.wrapping_add(1);
-        match self.session.as_deref() {
-            Some(session) => {
-                if inner.cleaned.remove(session) {
-                    inner.order.retain(|s| s != session);
-                }
-            }
-            None => {
-                inner.cleaned.clear();
-                inner.order.clear();
-            }
-        }
-    }
-}
-
-impl SyncState {
-    pub fn invalidate(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.generation = inner.generation.wrapping_add(1);
-        inner.cleaned.clear();
-        inner.order.clear();
-    }
-
-    pub(crate) fn begin_write(&self) -> WriteGuard<'_> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.in_flight_writes = inner.in_flight_writes.saturating_add(1);
-        inner.generation = inner.generation.wrapping_add(1);
-        inner.cleaned.clear();
-        inner.order.clear();
-        WriteGuard { state: self, session: None }
-    }
-
-    pub(crate) fn begin_session_write(&self, session: &str) -> WriteGuard<'_> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.in_flight_writes = inner.in_flight_writes.saturating_add(1);
-        inner.generation = inner.generation.wrapping_add(1);
-        if inner.cleaned.remove(session) {
-            inner.order.retain(|s| s != session);
-        }
-        WriteGuard { state: self, session: Some(session.to_owned()) }
-    }
-
-    fn disabled_epoch_or_clean(&self, endpoint: &Arc<Endpoint>, session: &str) -> Option<u64> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.in_flight_writes == 0 {
-            let same_endpoint =
-                inner.endpoint.as_ref().and_then(Weak::upgrade).is_some_and(|alive| Arc::ptr_eq(&alive, endpoint));
-            if same_endpoint && inner.cleaned.contains(session) {
-                return None;
-            }
-        }
-        Some(inner.generation)
-    }
-
-    fn mark_cleaned(&self, endpoint: &Arc<Endpoint>, session: &str, expected_generation: u64) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.in_flight_writes > 0 || inner.generation != expected_generation {
-            return;
-        }
-        let same_endpoint =
-            inner.endpoint.as_ref().and_then(Weak::upgrade).is_some_and(|alive| Arc::ptr_eq(&alive, endpoint));
-        if !same_endpoint {
-            inner.endpoint = Some(Arc::downgrade(endpoint));
-            inner.cleaned.clear();
-            inner.order.clear();
-        }
-        if inner.cleaned.insert(session.to_owned()) {
-            inner.order.push_back(session.to_owned());
-            while inner.cleaned.len() > MAX_CLEANED_SESSIONS {
-                if let Some(oldest) = inner.order.pop_front() {
-                    inner.cleaned.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-}
 
 pub fn reply(e: &MemoryError) -> Error {
     (Status::from_u16(e.code.status()).expect("status"), Json(model::error_body(e)))
@@ -251,37 +141,6 @@ pub async fn operation(
     Ok(finish(remote, result, &principal))
 }
 
-/// `memory-probe`, `memory-input` and `memory-context` of the automation bridge.
-pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Value>) -> Result<Json<Value>, Error> {
-    if !matches!(mode, "memory-probe" | "memory-input" | "memory-context") || session.encode_utf16().count() > 256 {
-        return Err(crate::error(Status::BAD_REQUEST, "Invalid automation bridge request"));
-    }
-    let outcome = async {
-        match mode {
-            "memory-probe" => {
-                service::session_target(app, session).await?;
-                Ok(json!({"available": true}))
-            }
-            "memory-context" => {
-                service::session_target(app, session).await?;
-                Ok(prepare(app, session).await)
-            }
-            _ => {
-                let task_app = app.clone();
-                let cmd = command.unwrap_or(Value::Null);
-                let session_id = session.to_owned();
-                tokio::spawn(async move {
-                    service::execute(&task_app, &cmd, Target::Session(session_id), false, None).await
-                })
-                .await
-                .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))
-            }
-        }
-    }
-    .await;
-    outcome.map(|r| Json(json!({"result": r}))).map_err(|e| reply(&e))
-}
-
 /// `memoryInstructionsContract` over the authenticated `/openapi.json`.
 fn contract(document: &Value) -> &'static str {
     if !document["openapi"].as_str().is_some_and(|v| v.starts_with("3.")) || !document["paths"].is_object() {
@@ -303,7 +162,7 @@ fn contract(document: &Value) -> &'static str {
 }
 
 /// The endpoint can change before the event bridge advances its generation.
-async fn capability(app: &Shared) -> &'static str {
+pub(crate) async fn capability(app: &App) -> &'static str {
     static CACHE: Mutex<Option<(Weak<Endpoint>, u64, &'static str)>> = Mutex::new(None);
     let Some(endpoint) = app.native.endpoint() else { return "unavailable" };
     let key = Arc::downgrade(&endpoint);
@@ -440,17 +299,7 @@ fn encode_text(json_text: &str) -> String {
     out
 }
 
-/// `prepareSessionMemoryContext`: optional failures request removal.
-pub async fn prepare(app: &Shared, session: &str) -> Value {
-    let enabled = match service::enabled(app) {
-        Ok(enabled) => enabled,
-        Err(_) => return json!({"supported": true, "value": null}),
-    };
-    let _write_guard = enabled.then(|| app.memory_sync.begin_write());
-    prepare_with_enabled(app, session, enabled).await
-}
-
-async fn prepare_with_enabled(app: &Shared, session: &str, enabled: bool) -> Value {
+pub(crate) async fn prepare_with_enabled(app: &App, session: &str, enabled: bool) -> Value {
     if !enabled {
         return json!({"supported": true, "value": null});
     }
@@ -465,158 +314,4 @@ async fn prepare_with_enabled(app: &Shared, session: &str, enabled: bool) -> Val
         }
     };
     attempt.await.unwrap_or_else(|_: MemoryError| json!({"supported": true, "value": null}))
-}
-
-async fn instruction(app: &Shared, endpoint: &Arc<Endpoint>, session: &str, value: Option<&str>) -> bool {
-    if !app.native.current(endpoint) {
-        return false;
-    }
-    let path =
-        format!("/api/experimental/session/{}/instructions/entries/{KEY}", super::identity::encode_component(session));
-    let Ok(url) = endpoint.url.join(&path) else { return false };
-    let request = app
-        .native
-        .client
-        .request(if value.is_some() { Method::PUT } else { Method::DELETE }, url)
-        .basic_auth("opencode", Some(&endpoint.password));
-    let request = if let Some(value) = value { request.json(&json!({"value": value})) } else { request };
-    request
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success() || (value.is_none() && r.status() == Status::NOT_FOUND))
-}
-
-/// `syncSessionMemoryContext` before a prompt send: advisory, within one 2 s budget.
-pub(crate) async fn sync_with_enabled<F, Check>(
-    app: &Shared,
-    endpoint: &Arc<Endpoint>,
-    session: &str,
-    enabled: bool,
-    owns: F,
-) where
-    F: Fn() -> Check,
-    Check: std::future::Future<Output = bool>,
-{
-    if !enabled {
-        let Some(epoch) = app.memory_sync.disabled_epoch_or_clean(endpoint, session) else {
-            return;
-        };
-        let work = async {
-            if !owns().await {
-                return;
-            }
-            if instruction(app, endpoint, session, None).await && app.native.current(endpoint) {
-                app.memory_sync.mark_cleaned(endpoint, session, epoch);
-            }
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(2), work).await;
-        return;
-    }
-    let _write_guard = app.memory_sync.begin_write();
-    let work = async {
-        let context = prepare_with_enabled(app, session, true).await;
-        if context["supported"] != true {
-            return;
-        }
-        if !owns().await {
-            return;
-        }
-        let value = context["value"].as_str().map(str::to_owned);
-        if !instruction(app, endpoint, session, value.as_deref()).await && value.is_some() && owns().await {
-            // An uncertain put can leave the preceding entry installed: never replay it.
-            instruction(app, endpoint, session, None).await;
-        }
-    };
-    let _ = tokio::time::timeout(Duration::from_secs(2), work).await;
-}
-
-/// The memory request carried in this backend's memory leases.
-pub fn lease_requested(app: &crate::App, bridge_published: bool) -> bool {
-    static SEEN: Mutex<Option<(Option<(std::time::SystemTime, u64)>, bool)>> = Mutex::new(None);
-    if !bridge_published {
-        return false;
-    }
-    let stamp = std::fs::metadata(&app.settings.location.config).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let mut seen = SEEN.lock().unwrap();
-    if let Some((known, requested)) = *seen
-        && known == stamp
-    {
-        return requested;
-    }
-    // An unreadable or invalid preference requests nothing.
-    let requested = service::enabled(app).unwrap_or(false);
-    *seen = Some((stamp, requested));
-    requested
-}
-
-#[cfg(test)]
-mod sync_state_tests {
-    use super::*;
-
-    fn test_endpoint() -> Arc<Endpoint> {
-        Arc::new(Endpoint {
-            url: reqwest::Url::parse("http://127.0.0.1:1").unwrap(),
-            password: String::new(),
-            version: "2.5.0".into(),
-            pid: 1,
-        })
-    }
-
-    #[test]
-    fn write_guard_blocks_mark_cleaned_during_and_after_in_flight_write() {
-        let state = SyncState::default();
-        let ep = test_endpoint();
-
-        let initial_epoch = state.disabled_epoch_or_clean(&ep, "ses_a").unwrap();
-        state.mark_cleaned(&ep, "ses_a", initial_epoch);
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_none());
-
-        let before_epoch = state.disabled_epoch_or_clean(&ep, "ses_b").unwrap();
-
-        let guard = state.begin_write();
-        // While a write is in flight, no session short-circuits and mark_cleaned is rejected.
-        let during_epoch = state.disabled_epoch_or_clean(&ep, "ses_a").unwrap();
-        state.mark_cleaned(&ep, "ses_a", during_epoch);
-        state.mark_cleaned(&ep, "ses_b", before_epoch);
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_some());
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_b").is_some());
-
-        drop(guard);
-
-        // Epochs captured before or during the write guard cannot mark clean after drop.
-        state.mark_cleaned(&ep, "ses_a", during_epoch);
-        state.mark_cleaned(&ep, "ses_b", before_epoch);
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_some());
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_b").is_some());
-
-        // A fresh cleanup started strictly after drop succeeds and caches.
-        let after_epoch = state.disabled_epoch_or_clean(&ep, "ses_a").unwrap();
-        state.mark_cleaned(&ep, "ses_a", after_epoch);
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_none());
-    }
-
-    #[test]
-    fn session_write_guard_fences_target_session_and_preserves_other_sessions_after_drop() {
-        let state = SyncState::default();
-        let ep = test_endpoint();
-
-        for sid in ["ses_a", "ses_b"] {
-            let epoch = state.disabled_epoch_or_clean(&ep, sid).unwrap();
-            state.mark_cleaned(&ep, sid, epoch);
-            assert!(state.disabled_epoch_or_clean(&ep, sid).is_none());
-        }
-
-        let guard = state.begin_session_write("ses_b");
-        let during_epoch = state.disabled_epoch_or_clean(&ep, "ses_b").unwrap();
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_some());
-        state.mark_cleaned(&ep, "ses_b", during_epoch);
-
-        drop(guard);
-
-        // Late mark_cleaned for the written session is rejected; unrelated clean session stays cached.
-        state.mark_cleaned(&ep, "ses_b", during_epoch);
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_b").is_some());
-        assert!(state.disabled_epoch_or_clean(&ep, "ses_a").is_none());
-    }
 }

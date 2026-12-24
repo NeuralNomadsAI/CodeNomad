@@ -110,9 +110,10 @@ async function runAndroid() {
   const mirror=page.locator('[data-rune-a11y]')
   const scope=solid?page:mirror
   const button=name=>scope.getByRole('button',{name,exact:true})
-  const connect=solid?page.locator('.folder-home-root').first():button(messages['folderSelection.servers.dialog.connect'])
+  const home=solid?page.locator('.folder-home-root').first():
+    mirror.getByRole('region',{name:messages['folderSelection.browseMenu.title'],exact:true})
   const paint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-  await connect.waitFor()
+  await home.waitFor()
   await paint()
   evidence.timings.pairingToLauncherMs=performance.now()-start
   evidence.timings.landingNavigationToLauncherMs=await page.evaluate(()=>performance.now())
@@ -184,7 +185,6 @@ async function runAndroid() {
     await folder.click()
     await page.getByRole('option',{name:'synthetic Select'}).getByRole('button',{name:'Select',exact:true}).click()
   }else{
-    await hit(connect)
     await browseProject(page,messages,project,target=>hit(mirror.locator(target)))
   }
   if(!await row.isVisible()){

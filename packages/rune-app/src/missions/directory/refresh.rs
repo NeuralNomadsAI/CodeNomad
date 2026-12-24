@@ -1,12 +1,10 @@
-use super::{KINDS, Kind, Panel, PassiveRefresh, Read};
+use super::{Panel, PassiveRefresh};
 
 impl Panel {
     pub(crate) fn refresh(&mut self) {
-        self.selected_task_lookup_failed = None;
         self.passive_refresh = PassiveRefresh::None;
         if self.visible {
             self.detail.refresh();
-            self.observation.refresh();
             self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
             self.cancel_row_activities();
             self.row_activity_dirty.clear();
@@ -17,46 +15,22 @@ impl Panel {
             }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
-            for kind in KINDS {
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
+            self.reread();
         } else if self.reader.is_open() {
             self.detail.refresh();
-            self.observation.refresh();
         }
     }
 
     fn refresh_targeted(&mut self, target_detail: bool) {
         if self.visible {
             if target_detail {
-                self.selected_task_lookup_failed = None;
                 self.detail.refresh();
-                self.observation.refresh();
             }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
-            let needs_cleanups = !self.cleanups.is_empty()
-                || self.failed(Kind::Cleanups)
-                || self.one_time.deleting().is_some()
-                || self.one_time.delete_dialog().is_some();
-            for kind in KINDS {
-                if kind == Kind::Cleanups && !needs_cleanups {
-                    continue;
-                }
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
+            self.reread();
         } else if self.reader.is_open() && target_detail {
-            self.selected_task_lookup_failed = None;
             self.detail.refresh();
-            self.observation.refresh();
         }
     }
 
@@ -85,7 +59,6 @@ impl Panel {
             let target_matches = matches_selected || matches_reader;
             if target_matches {
                 self.detail.observe(id, revision);
-                self.observation.observe(revision);
             }
             if !self.visible {
                 if matches_reader {
@@ -107,17 +80,13 @@ impl Panel {
             return;
         }
         // A reconnect retires publication authority while keeping the display.
-        self.selected_task_lookup_failed = None;
-        self.mark_panel_flights(true, false, false);
+        self.mark_panel_flights(true, false);
         self.detail.cancel();
-        self.observation.cancel();
         self.cancel_row_activities();
         self.calendars.on_reconnect();
         self.reader.invalidate();
-        for lane in &mut self.lanes {
-            if let Some((_, cancel)) = lane.active.take() {
-                cancel.cancel();
-            }
+        if let Some((_, cancel)) = self.lane.active.take() {
+            cancel.cancel();
         }
         if self.visible || self.reader.is_open() {
             self.schedule_passive_refresh(PassiveRefresh::Full, now);
@@ -126,7 +95,6 @@ impl Panel {
 
     pub(crate) fn refresh_when_due(&mut self, now: f64, tx: &mut rune::Tx) {
         self.now = now;
-        self.observation.schedule(now, tx);
         if let Some(due) = self.row_activity_due {
             if due > now {
                 tx.wake_at(due);

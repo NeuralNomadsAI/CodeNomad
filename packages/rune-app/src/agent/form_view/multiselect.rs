@@ -6,6 +6,7 @@ use rune_theme_codenomad::form_controls;
 
 pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
     let d = ctx.draft;
+    let host = ctx.host;
     let valid = agent_forms::normalized_options(ctx.field);
     let allow_custom = ctx.field["custom"] == true;
     let has_choices = !valid.is_empty() || (allow_custom && !d.preserved_custom.is_empty());
@@ -38,6 +39,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
         let value = option.value.to_string();
         let id = ctx.identity.clone();
         let (shown_desc, reveal_button) = bounded_option_description(
+            host,
             ctx.scope,
             ctx.identity,
             ctx.key,
@@ -57,9 +59,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
             multi_locked,
             checkbox_invalid,
             crate::screen::action(ctx.scope, move |s: &mut State| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.toggle_multiselect_option(&id.0, &id.1, &value, false);
-                }
+                host.toggle(s, &id, &value, false);
             }),
         ));
         if let Some(btn) = reveal_button {
@@ -87,9 +87,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
                 multi_locked,
                 checkbox_invalid,
                 crate::screen::action(ctx.scope, move |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.toggle_multiselect_option(&id.0, &id.1, &value, true);
-                    }
+                    host.toggle(s, &id, &value, true);
                 }),
             ));
         }
@@ -113,12 +111,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
             &clear_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, _tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&clear_id))
-                {
+                if let Some(d) = host.editable_draft_mut(s, &clear_id) {
                     d.clear_multiselect();
                 }
             }),
@@ -147,7 +140,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
             multi_locked,
             ctx.required && !has_choices,
             ctx.is_invalid,
-            crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id)),
+            crate::screen::edit(ctx.scope, host.custom_editor(id)),
         ));
     }
     if let Some(msg) = ctx.error_text {

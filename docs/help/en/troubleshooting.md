@@ -48,8 +48,10 @@ If an owned worktree or conversation placement cannot be verified, open its phys
 For environment overrides, use **Advanced → Environment Variables**.
 
 1. Open **Settings → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
-2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.4.2**; recommended/qualified version: **2.6.7**.
+2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.6.7**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
+
+When OpenCode is older than the minimum, opening a project shows both versions and offers **Open OpenCode Settings**.
 
 **Restart OpenCode service** is available under **Troubleshooting** and restarts immediately. It interrupts active work in every connected client and retains session history. **Reload OpenCode configuration** also runs immediately; it keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.
 
@@ -71,13 +73,13 @@ Runtime passwords must be supplied on every backend start; a password saved thro
 1. On the host, create a fresh link for the original connection: [Remote Control](remote-control.md#start-and-pair) or [direct HTTPS](remote-control.md#direct-https). Scan its QR code or open the link on the intended device before it expires.
 2. If the client shows **Pair this device again**, select **Check connection** after pairing.
 
-Pairing links are single-use and short-lived. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
+Pairing links are single-use and short-lived. Revoked or inactivity-expired device credentials require re-pairing. Closing the desktop windows leaves the server and Remote Control running; **File → Quit Completely** stops both, and an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
 
 ## Provider, plugin and extension state {#providers-and-addons}
 
 - Added plugin failed or shows **Not confirmed** — Check the package name, version and registry access of the OpenCode host. Search the OpenCode log for the error reference in the plugin tooltip. **Not confirmed** also appears for a disabled plugin.
 - Installed extension missing — Enable it in panel customization.
-- **Full timeline unavailable** — Read the load error for `codenomad-session-pruning` in the OpenCode log.
+- **Full timeline unavailable** — Choose **Retry**.
 
 See [Providers](providers.md), [Integrations](integrations.md) and [Extensions](extensions.md).
 
@@ -87,9 +89,14 @@ Full-history search is not limited to the transcript rows currently loaded. A di
 
 For cancelled or partial cleanup, read its progress/receipts before starting another deletion. Cancelling does not undo an already dispatched batch. Do not repair history by editing the native database.
 
+- **History can't be read: CodeNomad must run on the same system as OpenCode.** OpenCode runs in WSL or on another computer: run CodeNomad in that same system.
+- **History can't be read: update CodeNomad for this OpenCode version.** This OpenCode stores conversations in a way your CodeNomad does not read: update CodeNomad.
+
+In both cases, only the latest messages are shown.
+
 ## Logs and safe diagnostics {#diagnostics}
 
-1. On the host, open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
+1. Open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
 2. Open **OpenCode Log Level** in **Settings → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 

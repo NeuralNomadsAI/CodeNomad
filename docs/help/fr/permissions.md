@@ -23,6 +23,8 @@ Les questions, Forms et demandes d’autorisation natives se traitent dans le do
 2. Lorsqu’un champ de choix autorise les réponses personnalisées, un champ supplémentaire permet de saisir votre propre réponse. Dans une question native à choix unique, il s’agrandit sur plusieurs lignes et conserve les retours à la ligne et les virgules tels que saisis. Dans un champ à choix multiples, séparez vos valeurs personnalisées par des virgules. Répondez à chaque question obligatoire.
 3. Choisissez **Envoyer** ; n’utilisez **Annuler** pour une question ou un Form que si vous souhaitez cette annulation native.
 
+Les questions natives des agents apparaissent aussi dans le **Fil direct**, dans le fil de leur conversation : remplissez-y les mêmes champs puis choisissez **Envoyer**. Répondre ou annuler à un endroit ferme la question aux deux. Une question posée pendant l’arrêt du serveur CodeNomad n’apparaît que dans le bandeau de la conversation.
+
 Hors des champs de texte d’une question native développée, `1`–`9` choisit une option : sur une question unique à choix unique il envoie immédiatement, sur un choix multiple il bascule l’option, et le numéro suivant place le focus sur le champ libre. `Maj+Entrée` sélectionne ou bascule sans envoyer, et `Entrée` avance ou envoie dès que chaque question a une réponse. Dans le champ libre d’une question à choix unique, `Entrée` et `Maj+Entrée` insèrent une ligne, et `Ctrl+Entrée` / `Cmd+Entrée` envoie depuis tout champ. La soumission au clavier est ignorée pendant 800 ms après l’arrivée, le remplacement ou la réouverture d’une question, sauf interaction volontaire plus tôt dans le dock. Les commandes au pointeur, les permissions et les autres Forms restent inchangés.
 
 L’énoncé d’une question native affiche un Markdown simple en lecture seule (mise en forme, listes, citations, code en ligne et blocs de code simples) jusqu’à 10 000 caractères, sélectionnable en copie texte brut sans lien cliquable, case interactive ni média externe. Les énoncés contenant des liens, images, tableaux, HTML brut, diagrammes ou un texte plus long restent affichés intégralement en texte brut ; les autres Forms restent en texte brut.
@@ -56,7 +58,7 @@ Les demandes protégées concernant des automatisations planifiées sans surveil
 - **Automatisations sans surveillance** : affichent l’indicateur **Exécution planifiée sans surveillance**, le nom d’**Automatisation**, le **Déclencheur** (`at`, `every` ou `cron`, avec son fuseau horaire s’il est défini) et soit la **Commande shell** exacte, soit le **Code** exact accompagné de tous les **Outils** déclarés. Les commandes ou codes longs sont paginés (**Page précédente** / **Page suivante**) avec leur propre action **Copier la commande** / **Copier le code**, séparée de tout **Diff demandé**. Appuyez sur `Tab` pour placer le focus sur la commande, le code, la longue liste d’outils ou le diff, puis utilisez les touches fléchées ou `Page Up`/`Page Down` pour faire défiler la page affichée.
 - **Publications d’artefacts** : affichent la **Visibilité** (**Local**, **Privé** ou **Public**), le **Titre**, le **Fournisseur** et la **Destination**.
 
-Cette consultation est en lecture seule. **Autoriser une fois** et **Toujours autoriser** restent désactivés sur les demandes protégées d’automatisation et de publication même lorsque tous les détails sont chargés (et chaque fois que les détails sont indisponibles). **Refuser**, avec commentaire facultatif, reste disponible.
+Une fois les détails chargés, **Autoriser une fois** et **Toujours autoriser** deviennent disponibles. Si la commande, le code ou le diff compte plusieurs pages, allez d’abord jusqu’à la dernière ou copiez le texte complet. Lorsque les détails sont indisponibles, vous pouvez seulement **Refuser**, avec un commentaire facultatif.
 
 ## Lire les reçus d’autorisation {#permission-receipts}
 
@@ -64,7 +66,7 @@ Cette consultation est en lecture seule. **Autoriser une fois** et **Toujours au
 2. Pour les décisions sans message source, ouvrez **Décisions d’autorisation de la session**.
 3. Continuez à choisir **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Après un échec de lecture, choisissez **Réessayer**.
 
-Les reçus enregistrent les demandes et ressources connues, la décision confirmée, ainsi que tout motif et toute origine disponibles. **Décision dans CodeNomad** et **Décision automatique** identifient les réponses attribuées à ces sources. **Décision native** enregistre une réponse d’autorisation observée dans OpenCode.
+Les reçus enregistrent les demandes et ressources connues, la décision confirmée, ainsi que tout motif et toute origine disponibles. **Décision dans CodeNomad** identifie les réponses données dans l’application ; **Décision automatique** figure sur les anciens reçus. **Décision native** enregistre une réponse d’autorisation observée dans OpenCode.
 
 Les reçus sont des annotations CodeNomad en lecture seule, pas des messages natifs ou des éditeurs de règles d’autorisation. Ils sont exclus de la recherche native dans tout l’historique, de la copie des messages et de l’export. Ils ne peuvent pas reconstruire les décisions manquées quand CodeNomad était hors ligne, et un résultat d’outil réussi ne remplace pas un reçu manquant. Supprimer une session retire ses reçus.
 
@@ -98,6 +100,6 @@ Ouvrez **Statut → Permissions** et dépliez **Règles Toujours autoriser** pou
 1. Vérifiez l’indicateur de connexion et reconnectez-vous au même backend/projet.
 2. Laissez la récupération réconcilier les demandes natives en attente ; les demandes connues et brouillons restent conservés si la couverture est incomplète.
 
-Les échecs temporaires de récupération sont réessayés en arrière-plan sans créer de notification. Si le plugin OpenCode intégré ne peut pas lister les demandes en attente, un seul avis par backend s’affiche dans l’onglet du navigateur jusqu’à ce que la récupération réussisse.
+Les échecs temporaires de récupération sont réessayés en arrière-plan sans créer de notification.
 
-Une réponse incomplète n’est pas une file vide faisant autorité, et un avis de plugin indisponible n’autorise pas à répéter un prompt, une réponse ou une approbation. Recharger la configuration peut annuler des Forms/autorisations natifs ; ne l’utilisez pas comme bouton d’actualisation habituel des demandes. Voir [Dépannage](troubleshooting.md) et [Configuration d’OpenCode](opencode.md).
+Une réponse incomplète n’est pas une file vide faisant autorité. Recharger la configuration peut annuler des Forms/autorisations natifs ; ne l’utilisez pas comme bouton d’actualisation habituel des demandes. Voir [Dépannage](troubleshooting.md) et [Configuration d’OpenCode](opencode.md).

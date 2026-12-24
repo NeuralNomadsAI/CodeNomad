@@ -104,10 +104,12 @@ pub fn copy_action<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 's
 /// Borderless message header fork action matching Solid `.message-action-button`.
 pub fn fork_action<S: 'static>(
     label: &str,
+    loading: bool,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    bare_action(&SPLIT, label, None, disabled, press)
+    let glyph = if loading { &LOADER } else { &SPLIT };
+    bare_action(glyph, label, None, disabled || loading, press)
 }
 
 /// Borderless message header revert/edit action matching Solid `.message-action-button`.
@@ -138,7 +140,7 @@ pub fn prune_action<S: 'static>(
     )
 }
 
-pub fn pruning_menu_trigger(label: &str, description: &str) -> crate::action_menu::MenuTrigger {
+pub fn busy_menu_trigger(label: &str, description: &str) -> crate::action_menu::MenuTrigger {
     crate::action_menu::MenuTrigger::compact(label)
         .glyph(&LOADER)
         .description(description)

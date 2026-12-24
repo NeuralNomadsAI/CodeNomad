@@ -8,6 +8,7 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
+pub(crate) use attachments::device_chip;
 #[cfg(test)]
 pub(crate) use input::enter_shell_from_edit;
 pub(crate) use input::{changed, enter_shell_mode};
@@ -163,7 +164,7 @@ pub fn view(
             "promptInput.send.ariaLabel"
         },
     );
-    let send_disabled = !can_send(s);
+    let send_disabled = !can_send(s) && !super::speech::awaits_words(s);
     let (send_label, send_description) = if s.composer.shell_mode {
         (t("promptInput.send.ariaLabel"), None)
     } else {
@@ -202,6 +203,7 @@ pub fn view(
         body = body.child(section);
     }
     let composer_body = body
+        .children(super::speech::heard_line(s))
         .child(theme_composer::editor_slot_focusable(
             editor,
             s.draft.focused,
@@ -214,7 +216,14 @@ pub fn view(
         ))
         .child(footer)
         .children(
-            (retry || (s.history_error && s.phase != Phase::Failed)).then(|| {
+            crate::launcher::opencode_update::above_conversation(s)
+                .map(|notice| theme_composer::notice_slot("composer-opencode-update-slot", notice)),
+        )
+        .children(
+            // A history that can never be read says why above the transcript: no retry here.
+            ((retry || (s.history_error && s.phase != Phase::Failed))
+                && crate::timeline::history_unreadable(s).is_none())
+            .then(|| {
                 let label = t(if s.paging {
                     "rune.loading"
                 } else {

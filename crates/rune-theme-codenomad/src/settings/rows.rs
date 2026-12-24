@@ -1,7 +1,7 @@
 use super::{icons, stacked_controls};
 use crate::{
     Space,
-    card::{Card, CardPadding},
+    card::{Card, CardBorder, CardPadding},
     layout::{self, Layout},
     section_header::{HeaderScale, SectionHeader, heading},
     tokens,
@@ -10,6 +10,15 @@ use rune::{El, col, el, row, text};
 
 pub fn card(child: El) -> El {
     Card::section().child(child).build()
+}
+
+/// A [`card`] listed inside a settings section, whose own line closes the last one.
+pub fn listed_card(child: El, last: bool) -> El {
+    if !last {
+        return card(child);
+    }
+    let closing = Card::section().frame_border(CardBorder::None);
+    closing.child(child).build().pb(0.0)
 }
 
 pub(crate) fn setting_label_style() -> rune::TextStyle {
@@ -195,6 +204,24 @@ pub fn divided_rows(rows: impl IntoIterator<Item = El>) -> El {
         });
     }
     stack
+}
+
+/// A row of [`divided_rows`] with what explains or completes it underneath.
+pub fn row_with_notes(content: El, notes: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    let notes: Vec<El> = notes.into_iter().collect();
+    let bottom = if notes.is_empty() {
+        0.0
+    } else {
+        t.space(Space::Xs).px()
+    };
+    col()
+        .full_width()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .pb(bottom)
+        .child(content)
+        .children(notes)
 }
 
 pub fn setting_row(label: &str, control: El) -> El {

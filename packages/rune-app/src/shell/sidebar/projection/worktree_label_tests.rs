@@ -17,7 +17,7 @@ fn worktree_label_map_matches_host_service_root_and_preserves_precedence() {
                 label: "Duplicate A".into(),
             },
         ];
-        let map = build_worktree_label_map(&options, Some(r"D:\Repo"));
+        let map = build_checkouts(&options, Some(r"D:\Repo"));
 
         // Matches host directory case/slash-insensitively on Windows paths, keeping first option.
         assert_eq!(worktree_label_for_dir(&map, r"d:/repo/WT-A/"), "Feature A");
@@ -34,6 +34,12 @@ fn worktree_label_map_matches_host_service_root_and_preserves_precedence() {
         );
         // Falls back to Workspace label for project root, and raw dir for unknown paths.
         assert_eq!(worktree_label_for_dir(&map, r"d:/repo/"), "Workspace");
+        // A subfolder takes the label of the nearest checkout containing it.
+        assert_eq!(worktree_label_for_dir(&map, r"D:\Repo\pkg"), "Workspace");
+        assert_eq!(
+            worktree_label_for_dir(&map, r"D:\Repo\wt-a\pkg"),
+            "Feature A"
+        );
         assert_eq!(worktree_label_for_dir(&map, "/other/dir"), "/other/dir");
         assert_eq!(worktree_label_for_dir(&map, ""), "");
     });
@@ -507,4 +513,56 @@ fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selecti
         vec!["ses_fav", "ses_a", "ses_b"],
         "launcher screen must not attribute s.agent pending input to ses_a or pending target B"
     );
+}
+
+#[test]
+fn a_subfolder_match_stays_once_the_title_search_ends() {
+    use crate::{files::test_http::Http, platform};
+    use serde_json::json;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(http.backend.clone());
+        l.project = Some(codenomad_client::catalog::Project {
+            id: "owned".into(),
+            path: "/repo".into(),
+            temporary: false,
+        });
+        l.sessions = vec![codenomad_client::catalog::Session {
+            id: "ses_sub".into(),
+            title: "Alpha".into(),
+        }];
+        l.show_search = true;
+        l.search = rune::TextEdit::new("Alpha");
+        let (woken, waits) = codenomad_client::bounded::<()>(1);
+        l.wake = std::sync::Arc::new(move || {
+            let _ = woken.try_send(());
+        });
+        assert!(launcher::search::poll_fixture(&mut s));
+        http.accept()
+            .await
+            .reply(200, json!({"data": [], "cursor": {}}))
+            .await;
+        waits.recv().await.unwrap();
+        // The first folder is published, and the search asks to go on.
+        assert!(launcher::search::poll_fixture(&mut s));
+        waits.recv().await.unwrap();
+        assert!(launcher::search::poll_fixture(&mut s));
+        for reply in [
+            json!({"isGitRepo": true, "worktrees": [{"slug": "root", "directory": "/repo"}]}),
+            json!({"directory": "/repo", "project": {"id": "prj"}}),
+            json!({"data": [{"id": "ses_sub", "title": "Alpha",
+                "location": {"directory": "/repo/pkg"}, "time": {"updated": 1}}], "cursor": {}}),
+        ] {
+            http.accept().await.reply(200, reply).await;
+        }
+        waits.recv().await.unwrap();
+        assert!(launcher::search::poll_fixture(&mut s));
+        let l = s.screen.launcher().unwrap();
+        assert!(launcher::search::Search::exhaustive(&s, l));
+        assert!(visible_session_ids(&s).contains(&"ses_sub".to_owned()));
+    });
 }

@@ -6,6 +6,7 @@ mod select;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod unanswered;
 
 #[cfg(target_arch = "wasm32")]
 pub(super) use bind::attach;
@@ -27,5 +28,6 @@ pub(crate) use select::{
     choose_after, choose_child_ticket, choose_destination, choose_mission_conversation,
 };
 pub(super) use select::{
-    dismiss_origin_panel, retry_cold_selection, retry_mission_conversation, reveal_mission_question,
+    dismiss_origin_panel, retry_cold_selection, reveal_mission_question, select_again,
 };
+pub(super) use unanswered::{await_answer, poll_awaited};

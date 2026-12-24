@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 mod agent;
-pub(crate) use agent::{forms as agent_forms, view as agent_view};
+pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
 mod breakpoints;
 mod clipboard_epoch;
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
@@ -21,6 +21,7 @@ mod lifecycle;
 mod links;
 mod mission_seen;
 mod missions;
+mod model_picker;
 mod panel_layout;
 mod panel_scripts;
 pub(crate) use launcher::view as launcher_view;
@@ -63,6 +64,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     pairing: platform::pairing::Recovery,
     transcript_display: Box<transcript_state::Display>,
+    forks: chat::message_actions::Forks,
     rail_excerpts: Box<timeline::ExcerptCache>,
     saved_outlines: Box<workspace::outlines::Cache>,
     rail_filter_revision: u64,
@@ -109,6 +111,8 @@ struct State {
     loading_from_connected_workspace: bool,
     draft: TextEdit,
     composer: Box<composer::Owner>,
+    /// The voice call about Direct, which outlives the open conversation and its composer.
+    direct_call: Box<composer::live_voice::LiveVoice>,
     pending_auto_session: Option<Box<composer::AutoSession>>,
     prompt_history: Box<composer::recall::History>,
     command_receipts: Box<composer::command_receipts::CommandReceipts>,
@@ -184,6 +188,16 @@ impl State {
                 .is_some_and(|reader| reader.pending_placement)
     }
 
+    pub(crate) fn on_voice_call(&self) -> bool {
+        self.composer.live_voice.is_running()
+            || self.direct_call.is_running()
+            || shell::direct::is_talking(self)
+    }
+
+    pub(crate) fn stop_talking(&mut self) {
+        shell::direct::stop_talking(self);
+    }
+
     pub(crate) fn close_timeline_search(&mut self) {
         timeline::search::close(self);
     }
@@ -210,8 +224,7 @@ pub(crate) fn sync_wake_lock(s: &mut State) {
 
 #[cfg(all(not(target_arch = "wasm32"), any(not(mobile), test)))]
 pub(crate) fn should_focus_existing(s: &State) -> bool {
-    let focus = settings::focus_existing_window_on_second_launch(s);
-    platform::launch::should_focus_existing(s, is_local_window(s), focus)
+    is_local_window(s) && settings::focus_existing_window_on_second_launch(s)
 }
 
 fn titlebar_hooks() -> platform::titlebar::Hooks {
@@ -254,6 +267,7 @@ fn init() -> State {
         #[cfg(target_arch = "wasm32")]
         pairing: Default::default(),
         transcript_display: Default::default(),
+        forks: Default::default(),
         rail_excerpts: Default::default(),
         saved_outlines: Default::default(),
         rail_filter_revision: 0,
@@ -299,6 +313,7 @@ fn init() -> State {
         loading_from_connected_workspace: false,
         draft: TextEdit::new(""),
         composer: Default::default(),
+        direct_call: Default::default(),
         preview: Box::new(preview::Host::new(workspace::preview_hooks())),
         html_preview: Default::default(),
         pending_auto_session: None,
@@ -360,6 +375,9 @@ fn setup(s: &mut State, wake: rune::Waker) {
         s.workspace = Some(workspace::Ui::new());
         s.renew_scope();
         workspace::connected(s);
+        // The browser already holds the sign-in cookie of the server that served the page.
+        #[cfg(target_arch = "wasm32")]
+        launcher::start_connection(s);
         return;
     }
     transport::start(s, true);
@@ -520,6 +538,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= workspace::sync_no_session_draft(s);
     changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
+    // After the agent and `@` replies above.
+    changed |= composer::agents_refresh::poll(s, now, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);
@@ -599,6 +619,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
     changed |= shell::direct::poll(s, tx);
+    changed |= shell::direct::poll_zoom(s, now, tx);
     if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
         let opened = if backend.client.relayed() {
             launcher::open_remote_sidecar(s, sidecar, backend, tx)
@@ -612,7 +633,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= preview::poll(s, tx);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    preview::native_browser_hold::sync(s);
+    {
+        preview::native_browser_hold::sync(s);
+        platform::automation::http_channel::sync(s);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     sync_wake_lock(s);
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]

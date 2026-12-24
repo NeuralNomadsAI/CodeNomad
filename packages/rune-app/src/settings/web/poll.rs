@@ -1,4 +1,4 @@
-use super::super::{Preferences, host_support::DeferredOutcome, responsive::Section};
+use super::super::{Preferences, host_support::DeferredOutcome, opencode, responsive::Section};
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,8 +34,7 @@ impl Panel {
         if paired && self.shown && self.section == Section::Info {
             self.info.announce(prefs, tx);
         }
-        let transcript_error = ((self.shown && self.section == Section::Conversation)
-            || filters_open)
+        let transcript_error = filters_open
             .then(|| prefs.transcript_connection_error())
             .flatten();
         if transcript_error != self.announced_transcript_error {
@@ -111,7 +110,6 @@ impl Panel {
     }
 
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &rune::Waker, paired: bool) -> bool {
-        let mut picker_closed = false;
         #[cfg(not(target_arch = "wasm32"))]
         let mut drain_settled = false;
         #[cfg(target_arch = "wasm32")]
@@ -156,13 +154,11 @@ impl Panel {
         if !paired {
             self.general.close();
             self.behavior.close();
+            self.remote.close();
             if self.section == Section::OpenCode {
                 prefs.hide_opencode();
                 self.opencode.suspend();
             }
-            picker_closed = self.transcript_picker.take().is_some();
-        } else if !prefs.transcript_ready() {
-            picker_closed = self.transcript_picker.take().is_some();
         }
         let scope_changed = self.poll_scope(prefs, wake, paired);
         let environment = self.environment.poll(
@@ -186,6 +182,7 @@ impl Panel {
             wake,
             self.shown && paired && self.section == Section::Missions,
         );
+        self.speech.sound.shown = self.shown && self.section == Section::Providers;
         let speech = if paired {
             self.speech
                 .poll(prefs, wake, self.shown && self.section == Section::Voice)
@@ -245,8 +242,7 @@ impl Panel {
         if memory_restored {
             wake();
         }
-        picker_closed
-            | drain_settled
+        drain_settled
             | editor
             | palette_settled
             | scope_changed
@@ -265,9 +261,14 @@ impl Panel {
             | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))
             | (self.shown
                 && paired
-                && self.section == Section::Remote
-                && self.remote_ready(prefs)
-                && self.remote.poll(prefs, wake))
+                && match self.section {
+                    Section::Remote => self.remote_ready(prefs) && self.remote.poll(prefs, wake),
+                    Section::Conversation => {
+                        let support = opencode::ServersSupport::Unsupported;
+                        self.remote.poll_bridges(prefs, support, wake)
+                    }
+                    _ => false,
+                })
     }
 
     fn poll_notification_permission(&self) -> bool {

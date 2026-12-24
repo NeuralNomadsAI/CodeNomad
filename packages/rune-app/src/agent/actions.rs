@@ -154,7 +154,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
-                    && permission.detail.is_none()
+                    && permission_diff::detail_reviewed(self, permission)
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
@@ -293,57 +293,21 @@ impl Ui {
         if self.forms_mutating() {
             return false;
         }
-        let identity = (form_id.to_owned(), field_key.to_owned());
-        if self
-            .drafts
-            .get(&identity)
-            .is_none_or(|d| d.oversized_multiselect_default)
-        {
-            return false;
+        let toggled = agent_forms::toggle_multiselect_option(
+            &self.forms,
+            &mut self.drafts,
+            &(form_id.to_owned(), field_key.to_owned()),
+            value,
+            preserved_custom,
+        );
+        if toggled {
+            self.note_question_interaction(form_id);
         }
-        self.note_question_interaction(form_id);
-        if let Some(d) = self.drafts.get_mut(&identity)
-            && (d.custom.focused || d.custom_was_focused)
-        {
-            d.custom.focused = false;
-            d.custom_was_focused = true;
-        }
-        self.reconcile_custom_focus();
-        let Some(d) = self.drafts.get_mut(&identity) else {
-            return false;
-        };
-        if preserved_custom {
-            d.toggle_preserved_custom(value);
-        } else {
-            d.toggle(value);
-        }
-        true
+        toggled
     }
 
     pub(crate) fn reconcile_custom_focus(&mut self) -> bool {
-        let mut changed = false;
-        for form in &self.forms {
-            for field in &form.fields {
-                if field["type"] != "multiselect" || field["custom"] != true {
-                    continue;
-                }
-                let Some(key) = field["key"].as_str() else {
-                    continue;
-                };
-                let Some(draft) = self.drafts.get_mut(&(form.id.clone(), key.to_string())) else {
-                    continue;
-                };
-                if draft.custom.focused {
-                    draft.custom_was_focused = true;
-                } else if draft.custom_was_focused {
-                    let options = agent_forms::normalized_options(field);
-                    if draft.reconcile_committed_multiselect_custom(&options) {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        changed
+        agent_forms::reconcile_custom_focus(&self.forms, &mut self.drafts)
     }
     pub(super) fn clear_form_editor_focus(&mut self) {
         for draft in self.drafts.values_mut() {

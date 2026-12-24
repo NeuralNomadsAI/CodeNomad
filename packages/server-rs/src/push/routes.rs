@@ -280,6 +280,7 @@ pub fn notify_direct_message(app: &Shared, thread_id: &str, session_id: &str, me
         thread_id: Some(thread_id.to_owned()),
         workspace_id: None,
         session_id: Some(session_id.to_owned()),
+        directory: None,
     };
     let tid = thread_id.to_owned();
     let mid = message_id.to_owned();

@@ -1,6 +1,9 @@
-//! Fixed brokers for the bundled plugin's chronological and ranked history reads.
-mod cursor;
+//! Chronological and ranked history reads.
+mod chronological;
+pub(super) mod cursor;
 mod ranked;
+mod tool;
+pub(crate) use tool::{call as tool_call, definition as tool_definition};
 
 use axum::{
     Json,
@@ -107,14 +110,13 @@ pub(super) async fn handle(
     let root = display(&workspace.path);
     let run = async {
         let Ok(endpoint) = app.native.acquire(deadline).await else { return Ok(blocked()) };
-        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let endpoint_retire = endpoint.clone();
         let scope = Scope { app: &app, workspace, endpoint, root, deadline, inventory: Mutex::new(None) };
         let work = async {
             if ranked {
                 ranked::run(&scope, input, token.as_deref()).await
             } else {
-                query(&scope, input, token.as_deref()).await
+                chronological::query(&scope, input, token.as_deref()).await
             }
         };
         let result = tokio::select! {
@@ -289,34 +291,16 @@ impl Scope<'_> {
     }
     /// Matches TS `session-history.ts:67-72` & `session-history-ranked.ts:73-75`: for any non-root
     /// worktree target, resolve native `GET /api/location` and confirm it echoes the exact owned
-    /// directory with no `workspaceID` before preparing plugins or calling the history RPC.
-    async fn verify_native_location(&self, directory: &str) -> Result<(), Option<Error>> {
+    /// directory with no `workspaceID` before reading it.
+    /// Returns the location it asked for, `None` for the root, which needs no check.
+    async fn verify_native_location(&self, directory: &str) -> Result<Option<Value>, Option<Error>> {
         if self.workspace.location["directory"].as_str() == Some(directory) {
-            return Ok(());
+            return Ok(None);
         }
-        let left = self.remaining();
-        if left.is_zero() || !self.current() {
-            return Err(None);
+        if crate::fs_util::paths::names_folder(&self.app.scope, &self.workspace.path, directory).await {
+            return Ok(None);
         }
-        let response = self
-            .app
-            .native
-            .client
-            .get(self.endpoint.url.join("/api/location").map_err(|_| None)?)
-            .basic_auth("opencode", Some(&self.endpoint.password))
-            .query(&[("location[directory]", directory)])
-            .timeout(left)
-            .send()
-            .await
-            .map_err(|_| None)?;
-        if !self.current() || !response.status().is_success() {
-            return Err(None);
-        }
-        let raw = crate::opencode::read_json(response, 128 * 1024).await.map_err(|_| None)?;
-        let loc = raw.get("data").unwrap_or(&raw);
-        if !self.current() {
-            return Err(None);
-        }
+        let Some(loc) = self.location(directory).await else { return Err(None) };
         let Some(loc_dir) = loc.get("directory").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) else {
             // Invalid native `/api/location` payload shape -> `blocked/unavailable` (TS `session-history.ts:65-72, 109`).
             return Err(None);
@@ -341,7 +325,37 @@ impl Scope<'_> {
         if rechecked.is_none() {
             return Err(Some(location_denied()));
         }
-        Ok(())
+        Ok(Some(loc))
+    }
+    /// What OpenCode's `GET /api/location` answers for `directory`, while this request still holds.
+    async fn location(&self, directory: &str) -> Option<Value> {
+        let left = self.remaining();
+        if left.is_zero() || !self.current() {
+            return None;
+        }
+        let answer = location_of(self.app, &self.endpoint, directory, left).await?;
+        self.current().then_some(answer)
+    }
+    /// The project read for `directory`: the searched session's, or the one of
+    /// the location OpenCode resolves under this very name. `location` is that answer, if already read.
+    async fn project(
+        &self,
+        directory: &str,
+        source: Option<(&str, &Value)>,
+        location: Option<Value>,
+    ) -> Option<String> {
+        let location = match location {
+            Some(location) => location,
+            None => self.location(directory).await?,
+        };
+        if location["directory"] != directory || location.get("workspaceID").is_some() {
+            return None;
+        }
+        let project = match source {
+            Some((_, session)) => &session["projectID"],
+            None => &location["project"]["id"],
+        };
+        project.as_str().map(str::to_owned)
     }
     async fn directories(&self) -> Option<Vec<String>> {
         let root = self.workspace.location["directory"].as_str()?.to_owned();
@@ -373,37 +387,19 @@ impl Scope<'_> {
         input: &Value,
         source: Option<(&str, &Value)>,
         extra_fences: &[Arc<AtomicBool>],
-    ) -> Option<Call> {
-        let ready = self.deadline.min(Instant::now() + Duration::from_secs(5));
-        let still_valid = || {
-            self.current()
-                && owned.fences.iter().all(|f| f.load(Relaxed))
-                && extra_fences.iter().all(|f| f.load(Relaxed))
+        location: Option<Value>,
+    ) -> Option<Value> {
+        let (directory, deadline) = (&owned.directory, self.deadline);
+        let mut output = if input["purpose"] == "prune" {
+            let token = input["cursor"].as_str().map(str::to_owned);
+            history::cleanup::list(self.app, &self.endpoint, source?.1, token, deadline).await?
+        } else {
+            let project = self.project(directory, source, location);
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline).await?
         };
-        history::prepare(self.app, &self.endpoint, &owned.directory, ready, still_valid).await?;
-        if extra_fences.iter().any(|f| !f.load(Relaxed))
-            || !self.session_current(source).await
-            || !self.owned_current(owned).await
-        {
-            return None;
-        }
-        let left = self.remaining();
-        let (status, bytes) =
-            history::rpc_with_timeout(self.app, &self.endpoint, &owned.directory, method, input, left).await.ok()?;
         if extra_fences.iter().any(|f| !f.load(Relaxed)) || !self.current() || !self.session_current(source).await {
             return None;
         }
-        let value: Value = serde_json::from_slice(&bytes).ok()?;
-        if status == Status::BAD_REQUEST
-            && crate::opencode::native_rpc_absent(&value, status)
-            && value["type"] == "rpc.method_not_found"
-        {
-            return Some(Call::Unsupported);
-        }
-        if !status.is_success() {
-            return None;
-        }
-        let mut output = value.get("output")?.clone();
         let action = if method == "historyRanked" { "ranked" } else { "query" };
         if action == "ranked" && output["status"] == "ranked" {
             let result = output.as_object_mut()?;
@@ -426,7 +422,7 @@ impl Scope<'_> {
         // `restart_required` or `blocked`) immediately while the connection and deletion fences
         // hold, even if `worktree.updated` removed the queried location from inventory mid-RPC.
         if (action == "ranked" && output["status"] != "ranked") || self.owned_current(owned).await {
-            Some(Call::Result(output))
+            Some(output)
         } else {
             None
         }
@@ -501,151 +497,25 @@ impl Scope<'_> {
         Some((out, kept_fences))
     }
 }
-enum Call {
-    Result(Value),
-    Unsupported,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct QueryCursor {
-    index: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    page: Option<String>,
-    binding: String,
-}
-
-impl QueryCursor {
-    fn for_query(workspace: uuid::Uuid, input: &Value, directories: &[String], token: Option<&str>) -> Option<Self> {
-        let binding = cursor::digest(&json!([
-            workspace,
-            input["sessionID"],
-            input["query"],
-            input["includeTechnical"],
-            input["purpose"],
-            directories
-        ]));
-        let Some(token) = token else { return Some(Self { index: 0, page: None, binding }) };
-        let cursor: Self = cursor::decode(token)?;
-        if cursor.binding != binding
-            || cursor.index >= directories.len()
-            || cursor.page.as_ref().is_some_and(|page| page.encode_utf16().count() > 4096)
-        {
-            return None;
-        }
-        Some(cursor)
-    }
-
-    fn next(mut self, page: Option<&str>, directory_count: usize) -> Option<Value> {
-        self.page = page.filter(|page| !page.is_empty()).map(str::to_owned);
-        if self.page.is_none() {
-            self.index += 1;
-            if self.index == directory_count {
-                return Some(Value::Null);
-            }
-        }
-        let token = Value::String(cursor::encode(&self)?);
-        contracts::valid(&contracts::get("query", false)["properties"]["cursor"], &token).then_some(token)
-    }
-}
-
-async fn query(scope: &Scope<'_>, mut input: Value, token: Option<&str>) -> Result<Response, Error> {
-    let session = input["sessionID"].as_str().map(str::to_owned);
-    let source = if let Some(session) = &session {
-        let left = scope.remaining();
-        if left.is_zero() {
-            return Ok(blocked());
-        }
-        let Ok(record) = crate::opencode::session_record_opaque_at(
-            scope.app,
-            &scope.endpoint,
-            session,
-            left,
-            true,
-            16 * 1024 * 1024,
-        )
+/// What OpenCode's `GET /api/location` answers for `directory`.
+async fn location_of(app: &crate::App, endpoint: &Endpoint, directory: &str, left: Duration) -> Option<Value> {
+    let response = app
+        .native
+        .client
+        .get(endpoint.url.join("/api/location").ok()?)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .query(&[("location[directory]", directory)])
+        .timeout(left)
+        .send()
         .await
-        else {
-            return Ok(blocked());
-        };
-        if record["location"].get("workspaceID").is_some() {
-            return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
-        }
-        let Some(directory) = record["location"]["directory"].as_str() else { return Ok(blocked()) };
-        let owned = scope.own(directory).await;
-        if !scope.current() {
-            return Ok(blocked());
-        }
-        if owned.is_none() {
-            return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
-        }
-        Some(record)
-    } else {
-        None
-    };
-    let directories = if let Some(record) = &source {
-        vec![record["location"]["directory"].as_str().unwrap_or_default().to_owned()]
-    } else {
-        let Some(directories) = scope.directories().await else { return Ok(blocked()) };
-        directories
-    };
-    let cursor = QueryCursor::for_query(scope.workspace.id, &input, &directories, token)
-        .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid history cursor"))?;
-    let directory =
-        directories.get(cursor.index).ok_or_else(|| error(Status::NOT_FOUND, "History location not found"))?;
-    let owned = scope.own(directory).await;
-    if !scope.current() {
-        return Ok(blocked());
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
     }
-    let owned = owned.ok_or_else(location_denied)?;
-    if source.is_none() {
-        match scope.verify_native_location(directory).await {
-            Ok(()) => {}
-            Err(Some(err)) => return Err(err),
-            Err(None) => return Ok(blocked()),
-        }
-    }
-    if let Some(page) = &cursor.page {
-        input["cursor"] = json!(page);
-    }
-    let Some(Call::Result(mut output)) =
-        scope.call(&owned, "history", &input, session.as_deref().zip(source.as_ref()), &[]).await
-    else {
-        return Ok(blocked());
-    };
-    if output["status"] != "page" {
-        return Ok(Json(output).into_response());
-    }
-    let owners = output.as_object_mut().and_then(|out| out.remove("sessions")).unwrap_or_default();
-    let Some((approved, contributor_fences)) = scope.filter(list(&owners), session.as_deref()).await else {
-        return Ok(blocked());
-    };
-    if !scope.owned_current(&owned).await {
-        return Ok(blocked());
-    }
-    for fence in &contributor_fences {
-        if !scope.owned_current(fence).await {
-            return Ok(blocked());
-        }
-    }
-    let ids: HashSet<_> = approved.iter().filter_map(|owner| owner["sessionID"].as_str()).collect();
-    let Some(next) = cursor.next(output["cursor"].as_str(), directories.len()) else { return Ok(blocked()) };
-    for key in ["scanned", "tools", "reasoning", "skipped"] {
-        let Some(count) = sum(&approved, key) else { return Ok(blocked()) };
-        output[key] = json!(count);
-    }
-    output["hits"] = json!(
-        list(&output["hits"])
-            .iter()
-            .filter(|hit| hit["sessionID"].as_str().is_some_and(|id| ids.contains(id)))
-            .collect::<Vec<_>>()
-    );
-    if !session.as_deref().is_some_and(|session| ids.contains(session)) {
-        output["candidates"] = json!([]);
-    }
-    output["cursor"] = next;
-    Ok(Json(output).into_response())
+    let raw = crate::opencode::read_json(response, 128 * 1024).await.ok()?;
+    Some(raw.get("data").unwrap_or(&raw).clone())
 }
+
 fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -662,57 +532,6 @@ mod tests {
     use crate::{App, Workspace, opencode::Native};
     use axum::{Router, routing::any};
     use uuid::Uuid;
-
-    #[test]
-    fn literal_continuation_fits_the_next_query_for_multibyte_directories() {
-        // history-store.ts emits base64url JSON with two positions and a SHA-256 binding.
-        let page = cursor::encode(&json!({"after": 1, "through": 33, "binding": "a".repeat(64)})).unwrap();
-        let schema = contracts::get("query", false);
-        let input = json!({"sessionID":"ses_1","query":"needle","includeTechnical":true,"purpose":"search"});
-        for letter in ["a", "界"] {
-            let root = if cfg!(windows) { "C:/repo" } else { "/repo" };
-            let directory = format!("{root}{}", format!("/{}", letter.repeat(75)).repeat(14));
-            let owner = json!({"sessionID":"ses_1","directory":directory,
-                "scanned":32,"tools":0,"reasoning":0,"skipped":0});
-            let native = json!({"status":"page","scanned":32,"tools":0,"reasoning":0,"skipped":0,
-                "sessions":[owner],"hits":[],"candidates":[],"cursor":page});
-            assert!(contracts::valid(contracts::get("query", true), &native));
-            let directories = [directory];
-            let cursor = QueryCursor::for_query(Uuid::nil(), &input, &directories, None).unwrap();
-            let mut next = input.clone();
-            next["cursor"] = cursor.next(native["cursor"].as_str(), directories.len()).unwrap();
-            assert!(contracts::valid(schema, &next), "broker cursor rejected on the next query");
-            let resumed = QueryCursor::for_query(Uuid::nil(), &input, &directories, next["cursor"].as_str()).unwrap();
-            assert_eq!(resumed.index, 0);
-            assert_eq!(resumed.page.as_deref(), Some(page.as_str()));
-        }
-    }
-
-    #[test]
-    fn literal_continuation_advances_only_within_the_bound_inventory() {
-        let input = json!({"query":"needle","includeTechnical":true,"purpose":"search"});
-        let directories = ["a".to_owned(), "b".to_owned()];
-        let start = QueryCursor::for_query(Uuid::nil(), &input, &directories, None).unwrap();
-        let token = start.next(None, directories.len()).unwrap();
-        let resumed = QueryCursor::for_query(Uuid::nil(), &input, &directories, token.as_str()).unwrap();
-        assert_eq!(resumed.index, 1);
-        assert!(resumed.page.is_none());
-        let reordered = [directories[1].clone(), directories[0].clone()];
-        assert!(QueryCursor::for_query(Uuid::nil(), &input, &reordered, token.as_str()).is_none());
-        let invalid = cursor::encode(&json!({"index":directories.len(),"binding":resumed.binding})).unwrap();
-        assert!(QueryCursor::for_query(Uuid::nil(), &input, &directories, Some(&invalid)).is_none());
-        assert_eq!(resumed.next(None, directories.len()), Some(Value::Null));
-    }
-
-    #[test]
-    fn literal_continuation_rejects_an_oversized_envelope_instead_of_ending_the_scan() {
-        let schema = contracts::get("query", false);
-        let page = "a".repeat(4096);
-        assert!(contracts::valid(schema, &json!({"cursor":page})));
-        assert!(!contracts::valid(schema, &json!({"cursor":"a".repeat(4097)})));
-        let cursor = QueryCursor::for_query(Uuid::nil(), &json!({}), &["a".into()], None).unwrap();
-        assert!(cursor.next(Some(&page), 1).is_none());
-    }
 
     #[tokio::test]
     async fn filter_dedups_owned_current_checks_per_unique_directory() {

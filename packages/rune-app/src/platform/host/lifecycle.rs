@@ -234,18 +234,9 @@ impl ChildHost {
         self.authority.load(Ordering::SeqCst) == self.generation
     }
 
-    pub fn has_exited(&mut self) -> bool {
-        self.stopped || self.process.try_wait().ok().flatten().is_some()
-    }
-
     #[cfg(test)]
     pub fn generation(&self) -> u64 {
         self.generation
-    }
-
-    #[cfg(not(mobile))]
-    pub fn cookie_name(&self) -> &str {
-        &self.cookie
     }
 
     pub fn connect(&mut self) -> io::Result<Backend> {

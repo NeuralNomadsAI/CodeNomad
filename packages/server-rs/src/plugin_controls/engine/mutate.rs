@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::{
     doc::{PluginConfigEntry, document_plugins, replace_plugin_control_rules},
-    order::{AppliedSequence, defined_before_if, enabled_through, matches_selector},
+    order::{AppliedSequence, defined_before_if, enabled_through},
     snapshot::{
         ActivationControl, ConfigDocumentView, ConfigScope, ConfiguredRule, ConfiguredSource, ControlLocation,
         ControlTarget, Overlay, ResolvedTarget, RuntimeEntry, ScopeRuleState, Snapshot, another_loader,
@@ -17,7 +17,7 @@ use super::super::{
 use super::{
     ReadContext, compute_discovery_loaders,
     pin::{PinnedLocation, check_pinned_location_sync, document_revision, revision_eq},
-    read_context, read_context_with_versions, read_targets_context, verify_discovered_entrypoints,
+    read_context, read_targets_context, verify_discovered_entrypoints,
 };
 use crate::{
     Shared,
@@ -117,11 +117,12 @@ pub(in crate::plugin_controls) async fn mutate(
     verify_discovered_entrypoints(app, &mut ctx, principal.as_ref()).await?;
     ctx.discovery_loaders = compute_discovery_loaders(&ctx).await;
 
-    let exact = req.scope == Scope::Global
+    // The Missions are this server's: switching them edits no plugin rule.
+    let missions = req.scope == Scope::Global
         && req.plugin_id.as_deref() == Some(MISSIONS_PLUGIN_ID)
         && req.managed_by.as_deref() == Some("codenomad");
     let target = ctx.targets[target_idx].clone();
-    let load_path = if exact { target.requested_io_path.clone() } else { target.io_path.clone() };
+    let load_path = target.io_path.clone();
     let doc =
         tokio::task::spawn_blocking(move || fs::load(&load_path)).await.map_err(|_| Fail::Generic)?.map_err(mapped)?;
     let raw_plugins = document_plugins(&doc).map_err(mapped)?;
@@ -143,39 +144,30 @@ pub(in crate::plugin_controls) async fn mutate(
         return Err(fail(Status::FORBIDDEN, "Plugin ID is not present in the authorized inventory"));
     };
     let control = before.controls.iter().find(|c| c.id == plugin_id);
-    let authorized = control.is_some_and(|c| req.managed_by.as_deref().is_none_or(|m| c.managed_by == Some(m)));
-    if !authorized {
+    if missions && crate::mission_files::present(app) {
+        let changed = crate::mission_files::switched_on(app) != req.enabled;
+        crate::mission_files::switch(app, req.enabled).map_err(|_| Fail::Generic)?;
+        return Ok(ActivationMutationResponse {
+            snapshot: before,
+            rule: plugin_id.to_owned(),
+            target: target.public(),
+            changed,
+            reload_pending: false,
+        });
+    }
+    // No plugin is managed by CodeNomad.
+    let Some(control) = control.filter(|_| req.managed_by.is_none()) else {
         return Err(fail(Status::FORBIDDEN, "Plugin ID is not present in the authorized inventory"));
-    }
-    let control = control.unwrap();
-    if exact && !ctx.style.same(&target.requested_io_path, &doc.write) {
-        return Err(fail(
-            Status::SERVICE_UNAVAILABLE,
-            "Missions activation requires a direct OpenCode global configuration file",
-        ));
-    }
+    };
 
     let desired = if req.enabled { ScopeRuleState::Enabled } else { ScopeRuleState::Disabled };
     let rule = if req.enabled { plugin_id.to_owned() } else { format!("-{plugin_id}") };
-    let exact_global = |snap: &Snapshot, plugins: &[PluginConfigEntry]| -> bool {
-        let deciding = snap
-            .configured
-            .rules
-            .iter()
-            .rev()
-            .find(|r| r.scope == ConfigScope::Global && matches_selector(&r.selector, plugin_id));
-        deciding.is_some_and(|r| {
-            r.path.as_deref().is_some_and(|p| ctx.style.same(p, &target.path))
-                && plugins.get(r.entry_index).and_then(PluginConfigEntry::as_str) == Some(rule.as_str())
-        })
-    };
-
     assert_current(app, &ctx.endpoint, &ctx.workspace, principal.as_ref())?;
     let current_scope_state = match req.scope {
         Scope::Global => control.global,
         Scope::Project => control.project,
     };
-    if no_op_safe && current_scope_state == desired && (!exact || exact_global(&before, &raw_plugins)) {
+    if no_op_safe && current_scope_state == desired {
         return Ok(ActivationMutationResponse {
             snapshot: before,
             rule,
@@ -211,9 +203,6 @@ pub(in crate::plugin_controls) async fn mutate(
     let scope_cfg: ConfigScope = req.scope.into();
     let mut chosen: Option<(Vec<usize>, Option<String>, Snapshot)> = None;
     for (rem, cand_rule) in candidates {
-        if exact && cand_rule.is_none() {
-            continue;
-        }
         let mut plugins = if rem.is_empty() && cand_rule.is_some() { projected_plugins.clone() } else { kept.clone() };
         if let Some(r) = cand_rule {
             plugins.push(PluginConfigEntry::Str(r.to_owned()));
@@ -233,9 +222,6 @@ pub(in crate::plugin_controls) async fn mutate(
         };
         let through = evaluated.documents.iter().filter(|d| d.scope == scope_cfg).map(|d| d.order).max().unwrap_or(pos);
         if enabled_through(&evaluated.sequence, plugin_id, through) != req.enabled {
-            continue;
-        }
-        if exact && !exact_global(&evaluated.snapshot, &plugins) {
             continue;
         }
         if cand_rule.is_some() && req.enabled {
@@ -427,9 +413,7 @@ where
     let global_guard = fence::serialize(format!("{workspace_id}\nglobal")).await;
     let project_guard = fence::serialize(fence::project_key(workspace_id, &location.directory)).await;
 
-    let mut ctx = read_context_with_versions(app, workspace_id, location, principal.as_ref(), None, false)
-        .await
-        .map_err(map_fail)?;
+    let mut ctx = read_context(app, workspace_id, location, principal.as_ref(), None).await.map_err(map_fail)?;
     if !ctx.targets.iter().any(|t| t.scope == scope) {
         return Err(map_fail(fail(Status::SERVICE_UNAVAILABLE, "OpenCode configuration scope is unavailable")));
     }

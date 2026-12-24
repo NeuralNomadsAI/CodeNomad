@@ -31,14 +31,20 @@ In-app installation verifies the payload signature and checks SHA-256 when prese
 
 Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The shared OpenCode daemon keeps running while CodeNomad's backend-dependent features wait for the app to return.
 
+## Update from CodeNomad 2.0.x {#from-2-0}
+
+CodeNomad 2.1 needs no plugin in OpenCode. It removes the one that earlier versions installed and moves your Missions to the CodeNomad server, once.
+
+Stop every CodeNomad 2.0.x that is still running, servers included: until then, the Missions do not move and the plugin stays. If you go back to 2.0.x, it shows the Missions as they were at the update, paused: resume the ones you want. What they did in 2.1 is not carried back. See [Missions](missions.md#lifetime).
+
 ## Update a standalone server {#standalone-update}
 
 1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.
 2. Stop the running `codenomad-rs` process using its normal process or service control.
-3. Replace the `codenomad-rs` binary and both sibling directories, `public/` and `plugins/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
+3. Replace the `codenomad-rs` binary and its sibling directory, `public/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
 4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
-For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
+For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary and web bundle in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 

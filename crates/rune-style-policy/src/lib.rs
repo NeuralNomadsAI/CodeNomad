@@ -448,10 +448,14 @@ impl Policy {
             for nested in items.iter().skip(1) {
                 self.check_attribute_meta(nested);
             }
-        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
+        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "must_use", "doc"]
             .contains(&name.as_str())
             && !is_ident(path, "link")
             && !is_ident(path, "repr")
+            // The variant `derive(Default)` picks.
+            && !is_ident(path, "default")
+            // JNI entry points: a symbol name, never a style.
+            && !matches!(meta, Meta::List(list) if is_ident(path, "unsafe") && list.tokens.to_string() == "no_mangle")
         {
             self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
         }

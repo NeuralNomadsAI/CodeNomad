@@ -41,7 +41,7 @@ Para problemas con controladores gráficos de Linux o al iniciar con FUSE, consu
 
 | Requisito | Dónde debe estar disponible | Requisito actual |
 | --- | --- | --- |
-| CLI de OpenCode | Equipo de ejecución seleccionado, incluida la distribución WSL seleccionada cuando corresponda | Mínimo **2.4.2**; **2.6.7** es la versión recomendada/verificada. Las versiones más nuevas o personalizadas pasan una validación de contratos en lugar de prohibirse por no haberse probado. |
+| CLI de OpenCode | Equipo de ejecución seleccionado, incluida la distribución WSL seleccionada cuando corresponda | Mínimo **2.6.7**. Las versiones más nuevas o personalizadas se aceptan si ofrecen lo que CodeNomad necesita. Para leer el historial y limpiarlo, CodeNomad tiene que estar en el mismo sistema que OpenCode. |
 | Git | `PATH` de la cuenta del backend de CodeNomad | Necesario para la identidad del repositorio, las operaciones Git y los worktrees. No está incluido con CodeNomad. |
 | Carpeta del espacio de trabajo | Disco accesible para el backend | Una carpeta física abierta explícitamente, no una carpeta local del dispositivo deducida por un navegador remoto o un teléfono. |
 | Cadena de herramientas de compilación *(solo compilaciones desde el código fuente)* | Equipo de compilación | Rust `1.99.1`, Git y el Bun integrado de OpenCode fijado en `.opencode-bun` para los scripts de empaquetado y ayuda; consulta [Compilar desde el código fuente](support.md#build-from-source). Las versiones de escritorio, los binarios independientes `codenomad-rs` y las compilaciones desde el código fuente no requieren Node.js ni npm. |
@@ -68,4 +68,4 @@ Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-acc
 
 ## Actualizar desde CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 importa tus pestañas y configuración existentes sin borrar datos de usuario, migra automáticamente las Misiones a v3 y actualiza los complementos integrados de OpenCode al conectar. En Windows, el instalador 2.0 reemplaza limpiamente una instalación 1.x y sus accesos directos; elimina manualmente cualquier archivo portable 1.x cuando 2.0 esté funcionando.
+CodeNomad 2 importa tus pestañas y configuración existentes sin borrar datos de usuario. A partir de la 2.1, tus Misiones se trasladan automáticamente al servidor CodeNomad. En Windows, el instalador reemplaza limpiamente una instalación 1.x y sus accesos directos; elimina manualmente cualquier archivo portable 1.x cuando CodeNomad 2 esté funcionando.

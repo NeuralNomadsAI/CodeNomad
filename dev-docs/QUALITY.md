@@ -21,6 +21,35 @@ comparison. Drop a repeated walkthrough when it adds no decision or evidence.
 
 After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
 
+## Check a change without compiling
+
+These tools read the source only and answer in seconds. Run the ones that match the change before opening the pull request.
+
+| Question | Tool |
+|---|---|
+| Is the format right? | `rustfmt +1.99.1 --edition 2024 --config skip_children=true --check <changed files>` and `git diff --check` |
+| Did a file grow too large, or two domains start depending on each other? | `bun run check:structure` |
+| Does every caller follow a changed signature? | `git grep -n <name>` on the branch merged with the current `dev`. Two branches can merge without a conflict and no longer compile together. |
+| Is the code copied, unused or more complex? | `jscpd`, `cargo machete` and `scc`, with the commands [below](#choose-a-measurement); `rust-code-analysis-cli -m -p <file> -O json` for the complexity of each function |
+| Did a changed `Cargo.toml` or `Cargo.lock` bring a vulnerable, withdrawn or duplicate crate? | `cargo +1.99.1 deny --locked check advisories bans sources` and `cargo +1.99.1 tree --locked -d`, at the root and with `--manifest-path packages/server-rs/Cargo.toml` (before `check`). Both print warnings on an unchanged `dev` (Git sources, duplicates): look for new ones. An older toolchain can fail with `no matching package named rune`. |
+
+## Compile once before merging, when it is worth it
+
+A line that does not compile stops every test of `dev` until it is found. The person who merges judges whether the change carries that risk. Some pointers, not rules:
+
+- Worth a build: a signature, type, trait or enum variant used elsewhere; code inside a macro such as `json!`; a module moved or split; a dependency or feature changed; two ready pull requests in the same code, or a branch far behind `dev`.
+- Rarely worth it: documentation, translations, a constant, a few lines using what the function already uses.
+- Code limited to another operating system stays invisible to this build: read it more closely and watch its CI job.
+
+When it is worth it, merge the ready pull requests together in a local checkout of the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch. Add `--features` when an optional feature changed.
+
+```bash
+cargo +1.99.1 check --locked --all-targets --keep-going --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 check --locked --all-targets --keep-going --workspace
+```
+
+The [Rune workflow](../.github/workflows/rune-native.yml) then builds `dev` and runs its tests on Windows, macOS and Linux. The author of the change repairs what it breaks. Any other local build reproduces a bug, measures a cost or tries the application, once per attempt.
+
 ## What the structure check counts
 
 From the repository root with the [pinned Bun](../CONTRIBUTING.md#prerequisites):
@@ -42,8 +71,8 @@ These are optional, local investigations. Compare the same paths, feature sets a
 
 | Question | Starting point | What to verify |
 |---|---|---|
-| Where did size or complexity grow? | `scc --by-file --include-ext rs,ts packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src packages/opencode-plugins/src` | Separate production code, embedded tests, fixtures and generated files. Follow the branching decisions in the largest changes. |
-| Which code might be duplicated? | `jscpd --min-lines 25 --min-tokens 180 --format rust,typescript --reporters json --output target/duplicates packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src packages/opencode-plugins/src` | Compare the matched fragments, their inputs and failure handling. Check for test helpers and generated bindings. Report counts with the thresholds; shorter matches are filtered out. |
+| Where did size or complexity grow? | `scc --by-file --include-ext rs,ts packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src crates/codenomad-desktop-webview/page` | Separate production code, embedded tests, fixtures and generated files. Follow the branching decisions in the largest changes. |
+| Which code might be duplicated? | `jscpd --min-lines 25 --min-tokens 180 --format rust,typescript --reporters json --output target/duplicates packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src crates/codenomad-desktop-webview/page` | Compare the matched fragments, their inputs and failure handling. Check for test helpers and generated bindings. Report counts with the thresholds; shorter matches are filtered out. |
 | Can a dependency go? | `cargo machete`, `cargo tree --locked -d`, `cargo tree --locked --manifest-path packages/server-rs/Cargo.toml -d` | Check `cargo tree -i name@version` against the relevant manifest, platform features, build scripts and macro use. Several versions can serve distinct targets. |
 | Can a function go? | Start with the [Clippy invocations](../CONTRIBUTING.md#3-validate-your-changes) and reference search. For a focused pass add `-W dead_code -W unreachable_pub -W clippy::complexity -W clippy::perf` to the lint flags. | Check public consumers, re-exports, bindings and platform-specific callers. `cargo llvm-cov` shows which paths a workload executed. A cold path may still protect recovery or migration. |
 | Did runtime cost change? | [Rune qualification](../scripts/rune/QUALIFICATION.md) for latency, `samply` for CPU samples, `cargo bloat --release` for native code size on a supported target. | Keep binary size, resident memory and interaction latency separate. Record the executable, provider, workload, cold/warm state and observed endpoint. |

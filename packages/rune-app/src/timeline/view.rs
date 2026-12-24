@@ -395,12 +395,22 @@ fn rail_scroll(s: &State, el: El) -> El {
         })
 }
 
+/// Why the open conversation's history can never be read; a retry cannot change it.
+pub(crate) fn history_unreadable(s: &State) -> Option<codenomad_client::history::Unreadable> {
+    s.transcript_display
+        .messages
+        .backend()?
+        .history_unreadable()
+}
+
 pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
     if !super::conversation_shown(s) {
         return None;
     }
     let t = &s.transcript_display.timeline;
-    if t.jump.filtered && !super::search::is_open(s) {
+    if history_unreadable(s).is_some() {
+        Some("history-unreadable")
+    } else if t.jump.filtered && !super::search::is_open(s) {
         Some("timeline-destination-filtered")
     } else if t.jump.retry.is_some() {
         Some("timeline-jump-retry")
@@ -463,6 +473,8 @@ pub(crate) fn transcript_area(
         scroll_controls,
     ));
     let notice = match notice_key(s) {
+        Some(key @ "history-unreadable") => history_unreadable(s)
+            .map(|cause| timeline::filtered_notice(key, crate::strings::t(cause.message_key()))),
         Some("timeline-destination-filtered") => Some(timeline::filtered_notice(
             "timeline-destination-filtered",
             crate::strings::t("history.destinationFiltered"),

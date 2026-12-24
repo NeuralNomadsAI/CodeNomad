@@ -3,6 +3,8 @@
 //! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
 mod http;
 mod http_scan;
+mod last_known;
+mod revisions;
 mod sse;
 
 use super::Catalogue;
@@ -11,12 +13,14 @@ use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
+pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, git_unusable, last_known_catalogue};
+pub(in crate::worktrees) use revisions::{authority_revision, event_revision, workspace_revision};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 pub use sse::event_catalogue;
 pub use sse::event_catalogue_at;
-pub(in crate::worktrees) use sse::receipt_catalogue;
+pub(in crate::worktrees) use sse::{receipt_catalogue, trigger_background_sse_refresh};
 use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
@@ -362,10 +366,15 @@ pub struct InventoryCache {
     blocking_reset: u64,
     next_generation: u64,
     changed: HashMap<String, u64>,
+    /// Per workspace, the last project invalidation that may concern it.
+    concerned: HashMap<Uuid, u64>,
     sse_generation: HashMap<Uuid, u64>,
     http_authority: HashMap<Uuid, HttpAuthority>,
     sse_entries: HashMap<Uuid, SseEntry>,
     http_entries: HashMap<HttpKey, HttpEntry>,
+    last_known: HashMap<Uuid, (Option<Arc<crate::opencode_wire::Endpoint>>, Arc<Catalogue>)>,
+    /// Proofs that run after a read: `None` while one runs, else the earliest next attempt.
+    read_proofs: HashMap<Uuid, Option<Instant>>,
     #[cfg(test)]
     test_joins: usize,
     #[cfg(test)]
@@ -375,6 +384,31 @@ pub struct InventoryCache {
 }
 
 impl InventoryCache {
+    fn record_last_known(
+        &mut self,
+        id: Uuid,
+        endpoint: Option<Arc<crate::opencode_wire::Endpoint>>,
+        cat: Arc<Catalogue>,
+    ) {
+        if let Some((prev_ep, prev)) = self.last_known.get(&id)
+            && prev.observation > cat.observation
+            && match (prev_ep, &endpoint) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return;
+        }
+        if self.last_known.len() >= MAX_ENTRIES
+            && !self.last_known.contains_key(&id)
+            && let Some(oldest) = self.last_known.iter().min_by_key(|(_, (_, c))| c.observation).map(|(&k, _)| k)
+        {
+            self.last_known.remove(&oldest);
+        }
+        self.last_known.insert(id, (endpoint, cat));
+    }
+
     pub(in crate::worktrees) fn stamp(&self) -> u64 {
         self.serial
     }
@@ -404,12 +438,18 @@ impl InventoryCache {
             .map(Arc::clone)
     }
 
-    #[cfg(test)]
-    fn invalidate_project(&mut self, project: &str) {
+    fn invalidate_project(&mut self, project: &str, open: impl IntoIterator<Item = Uuid>) {
         self.serial += 1;
         self.changed.insert(project.into(), self.serial);
+        // A workspace known to hold another project keeps its revision.
+        for id in open {
+            if self.last_known.get(&id).is_none_or(|(_, cat)| cat.project == project) {
+                self.concerned.insert(id, self.serial);
+            }
+        }
+        // Failed cold entries stay: their retry delay holds back a scan of an unknown project.
         self.sse_entries
-            .retain(|_, entry| entry.value.as_ref().is_some_and(|v| v.project != project) || entry.loading.is_some());
+            .retain(|_, entry| entry.value.as_ref().is_none_or(|v| v.project != project) || entry.loading.is_some());
         for entry in self.sse_entries.values_mut() {
             if entry.value.as_ref().is_some_and(|v| v.project == project) {
                 entry.value = None;
@@ -417,7 +457,8 @@ impl InventoryCache {
             }
         }
         for entry in self.http_entries.values_mut() {
-            if entry.value.as_ref().and_then(HttpSnapshot::project) == Some(project) {
+            // A non-Git answer names no project: this event may be the `git init` that ends it.
+            if entry.value.as_ref().is_some_and(|v| v.project().is_none_or(|p| p == project)) {
                 entry.expired = true;
                 entry.retry_at = None;
             }
@@ -555,10 +596,21 @@ fn invalidate_mode(app: &App, blocking: bool) {
     app.linked_authority_changed.notify_waiters();
 }
 
-/// Lazy invalidation (`worktree.updated`): retains the last HTTP display snapshot while fencing
-/// running scans and forcing `Validated`/`Fresh` callers to reload (TS `worktree-inventory.ts:45-55`).
+/// Lazy invalidation (`worktree.updated` without `projectID`): retains the last HTTP display
+/// snapshot while fencing running scans and forcing `Validated`/`Fresh` callers to reload.
 pub fn invalidate(app: &App) {
     invalidate_mode(app, false);
+}
+
+/// Project-scoped lazy invalidation (`worktree.updated` with `data.projectID`): invalidates
+/// only entries belonging to `project` while leaving unrelated open projects warm.
+pub fn invalidate_project(app: &App, project: &str) {
+    {
+        let workspaces = app.inner.lock().unwrap();
+        let open = workspaces.workspaces.iter().map(|w| w.id);
+        app.linked_events.lock().unwrap().invalidate_project(project, open);
+    }
+    app.linked_authority_changed.notify_waiters();
 }
 
 /// Blocking invalidation (`create`/`remove`/`place`/`git-init`): forces even `Cached` display
@@ -589,23 +641,6 @@ pub fn blocking_invalidation(app: &App) -> BlockingInvalidation<'_> {
 
 pub(in crate::worktrees) fn revision(app: &App) -> u64 {
     app.linked_events.lock().unwrap().stamp()
-}
-
-pub(in crate::worktrees) fn event_revision(app: &App, workspace_id: Uuid) -> (u64, u64) {
-    let cache = app.linked_events.lock().unwrap();
-    (cache.stamp(), cache.sse_gen(workspace_id))
-}
-
-pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) -> (u64, u64) {
-    let cache = app.linked_events.lock().unwrap();
-    (
-        cache.stamp(),
-        cache
-            .http_authority
-            .get(&workspace_id)
-            .and_then(|authority| authority.latest.as_ref())
-            .map_or(0, |latest| latest.revision),
-    )
 }
 
 pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
@@ -723,6 +758,9 @@ pub fn forget(app: &App, id: Uuid) {
     cache.http_entries.retain(|(workspace, _), _| *workspace != id);
     cache.sse_generation.remove(&id);
     cache.http_authority.remove(&id);
+    cache.last_known.remove(&id);
+    cache.read_proofs.remove(&id);
+    cache.concerned.remove(&id);
 }
 
 #[cfg(test)]
@@ -738,9 +776,21 @@ mod tests {
     fn invalidation_retires_only_the_project_read() {
         let mut cache = super::InventoryCache::default();
         let captured = cache.stamp();
-        cache.invalidate_project("project_a");
+        cache.invalidate_project("project_a", []);
         assert!(!cache.valid(captured, Some("project_a")));
         assert!(cache.valid(captured, Some("project_b")));
         assert!(cache.valid(cache.stamp(), Some("project_a")));
+    }
+
+    #[test]
+    fn a_project_event_expires_a_non_git_answer() {
+        let mut cache = super::InventoryCache::default();
+        let key = (uuid::Uuid::new_v4(), super::HttpLane::Discovery);
+        let mut entry = super::HttpEntry::empty(std::time::Instant::now());
+        entry.expired = false;
+        entry.value = Some(super::HttpSnapshot::NonGit);
+        cache.http_entries.insert(key, entry);
+        cache.invalidate_project("project_a", []);
+        assert!(cache.http_entries[&key].expired);
     }
 }

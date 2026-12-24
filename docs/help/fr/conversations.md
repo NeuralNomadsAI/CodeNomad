@@ -39,6 +39,10 @@ Ouvrez la conversation, puis choisissez **Exporter la conversation (JSON)** dans
 
 Choisissez **Exporter**, puis sélectionnez la destination ou, sur le Web, **Télécharger le JSON**. Le fichier contient les messages enregistrés par OpenCode, y compris ceux hors de l’historique visible. Les réponses, commandes shell et compactages en cours sont exclus. Les exports de plus de 32 Mio sont refusés.
 
+## Importer une conversation {#import-conversation}
+
+Choisissez **Importer une conversation…** dans la **Palette de commandes**, puis un fichier JSON exporté. La conversation s’ouvre dans le projet actuel avec vos réglages des nouvelles conversations : les permissions, l’agent et le modèle enregistrés dans le fichier sont ignorés. Une conversation que vous avez déjà reste inchangée. Les fichiers de plus de 32 Mio sont refusés.
+
 ## Archiver et restaurer {#archive}
 
 Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.
@@ -76,6 +80,8 @@ Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajus
 | Compétence | Recherche les compétences de la Location par nom/description et joint une sélection de compétence retirable |
 
 Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
+
+Un fil de **Fil direct** accepte aussi des fichiers, dans les mêmes limites : collez-les ou déposez-les dans son champ de réponse, ou utilisez **Joindre un fichier…**. Quand un message avec des fichiers échoue, son bouton **Réessayer** n’apparaît que tant que l’application les détient. Une image envoyée apparaît dans son message ; sélectionnez-la pour l’agrandir. Après un redémarrage ou sur un autre appareil, le projet du fil doit être ouvert ; sinon, seul le nom du fichier s’affiche.
 
 Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
 
@@ -139,6 +145,7 @@ Un objectif appartient à sa conversation : les sous-sessions et les bifurcation
 1. Créez ou gérez des automations planifiées ou événementielles dans une conversation avec `/automation` (ou via les outils d’automation de l’agent).
 2. Tant que la conversation comporte des automations, **Statut** les affiche au-dessus de **Tokens** (sous **Objectif** lorsqu’un objectif est actif) : chaque ligne montre son état (**Active**, **En pause** ou **Terminée**), son nom, la prochaine exécution ou la règle, et le nombre d’exécutions. Les automations terminées restent repliées sous **Terminées (N)** jusqu’à ouverture.
 3. Survolez une ligne ou donnez-lui le focus pour lire son déclencheur, sa planification et sa dernière sortie, ou cliquez dessus pour ouvrir la fenêtre de détail. Utilisez **Exécuter maintenant** (pour les automations planifiées actives quand OpenCode le prend en charge), **Mettre l'automation en pause**, **Reprendre l'automation** ou **Supprimer l'automation** sur une ligne pour la piloter directement. Pendant une exécution, la ligne affiche **En cours** et masque **Exécuter maintenant**.
+4. **Modifier l'automation** change le nom, la planification, le prompt et l'expiration d'une automation de prompt programmée, en conservant son historique. Écrivez les dates comme `2027-01-31T09:00` ou `in 8 hours`, et videz **Expiration** pour la retirer. Les automations shell, code ou déclenchées par un événement se modifient par l'agent. Si l'automation a changé entre-temps, rien n'est enregistré.
 
 Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
 
@@ -148,17 +155,17 @@ Seules les automations appartenant à la conversation active s’affichent. La s
 2. Chaque ligne affiche une tâche d’arrière-plan hors shell (**Sous-agent**, **Image**, **Vidéo** ou **Mode Code**) avec son état (**En cours**, **Terminée**, **Échec** ou **Annulée**), son titre, une barre de progression réelle lorsqu’elle est transmise, la phase ou le message d’état et le temps restant estimé pendant l’exécution. Survolez une ligne, donnez-lui le focus, appuyez sur `Entrée` ou `Espace`, ou touchez-la pour lire ses détails complets bornés.
 3. Au-delà de 32 tâches, utilisez **Page précédente** et **Page suivante** pour parcourir toute la liste. Repliez **Tâches en arrière-plan**, masquez la section ou changez son ordre depuis **Personnaliser le panneau droit**.
 
-Cette section est en lecture seule et ne propose aucun contrôle d’arrêt ou d’annulation. Elle démarre repliée, charge uniquement lorsque vous la dépliez pour la conversation active, se replie lors d’un changement de conversation, s’actualise sur les événements de mise à jour des tâches tant qu’elle est dépliée, affiche **Aucune tâche en arrière-plan.** lorsqu’elle est vide et propose **Réessayer** en cas d’erreur temporaire de lecture. Si un service OpenCode n’expose pas cette route, la section reste masquée.
+Une ligne en cours propose un bouton **Arrêter** qui arrête cette tâche sans confirmation ; la ligne affiche ensuite l’état indiqué par OpenCode. Si OpenCode ne sait pas annuler les tâches, le bouton est absent. La section démarre repliée, charge uniquement lorsque vous la dépliez pour la conversation active, se replie lors d’un changement de conversation, s’actualise sur les événements de mise à jour des tâches tant qu’elle est dépliée, affiche **Aucune tâche en arrière-plan.** lorsqu’elle est vide et propose **Réessayer** en cas d’erreur temporaire de lecture. Si un service OpenCode n’expose pas cette route, la section reste masquée.
 
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
-L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
+L’annulation retire le message choisi et tout ce qui le suit, et remet son texte dans le composeur, à la place du brouillon. Elle arrête d’abord une réponse en cours. Dans un dépôt Git, les fichiers reviennent aussi en arrière : ceux que les réponses retirées ont modifiés retrouvent leur état antérieur, et perdent les changements que vous ou une autre conversation du même dossier y avez apportés depuis. Les fichiers ignorés par Git et les nouveaux fichiers de plus de 2 Mio restent tels quels, comme tous les fichiers d’un dossier sans Git. Tant que vous n’avez pas envoyé de nouveau message ni compacté la conversation, **Rétablir le dernier message**, au-dessus de la conversation, restaure les messages et les fichiers, en remplaçant tout changement apporté depuis à ces fichiers. Pour revenir en arrière sans toucher aux fichiers, choisissez **Bifurquer après ce message** sur la dernière réponse à garder. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
 
-1. Choisissez **Bifurquer après ce message** pour démarrer une conversation distincte à partir de ce point. La copie apparaît à la racine de la liste des sessions. L’originale reste intacte.
+1. Choisissez **Bifurquer après ce message** pour démarrer une conversation distincte à partir de ce point. La copie apparaît à la racine de la liste des sessions. L’originale reste intacte. Une longue conversation prend du temps à copier : le bouton indique que la copie est en cours et vous pouvez continuer à travailler. La copie s’ouvre une fois prête si vous êtes toujours sur l’originale ; sinon elle apparaît dans la liste des sessions.
 2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** quand le dernier tour est chargé et qu’un message utilisateur peut être annulé, et **Rétablir le dernier message** quand une annulation est en cours.
-3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
+3. Si l’exécution échoue, consultez l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
 
-La bifurcation copie le contexte de conversation jusqu’au point sélectionné ; elle ne crée pas de worktree Git et n’isole pas les fichiers. Le retour en arrière n’est pas une simple navigation. Vérifiez les effets sur les fichiers et la limite d’annulation avant de continuer ; utilisez une bifurcation pour une discussion alternative sans réécrire le parcours initial.
+La bifurcation copie le contexte de conversation jusqu’au point sélectionné ; elle ne crée pas de worktree Git et n’isole pas les fichiers. Utilisez une bifurcation pour une discussion alternative sans réécrire le parcours initial.
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
 

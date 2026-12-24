@@ -1,4 +1,5 @@
 mod external;
+mod host;
 mod multiselect;
 mod scalar;
 mod text;
@@ -16,7 +17,10 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
+use host::FormHost;
+
 struct FieldContext<'a> {
+    host: FormHost,
     scope: &'a Rc<()>,
     locked: bool,
     is_question: bool,
@@ -45,7 +49,7 @@ pub fn form_panel(s: &State, form: &Form) -> (El, El) {
         eval.supported && !eval.has_unanswerable_active && !eval.has_invalid_hidden_active;
     let expected = a.observe_rendered_form(form, supported);
     (
-        fields_with_eval(s, form, &eval),
+        dock_fields(s, a, form, &eval),
         actions_with_eval(s, expected, eval.can_answer),
     )
 }
@@ -56,15 +60,59 @@ pub fn fields(s: &State, form: &Form) -> El {
         return rune::el();
     };
     let eval = agent_forms::evaluate_form(form, &a.drafts);
-    fields_with_eval(s, form, &eval)
+    dock_fields(s, a, form, &eval)
 }
 
-fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'_>) -> El {
-    let Some(a) = s.agent.as_ref() else {
-        return rune::el();
+/// Fields of a question card in Direct, and whether its form can be sent.
+pub(crate) fn direct_fields(
+    scope: &Rc<()>,
+    form: &Form,
+    drafts: &agent_forms::Drafts,
+    sending: bool,
+) -> (El, bool) {
+    let eval = agent_forms::evaluate_form(form, drafts);
+    let view = FormFields {
+        host: FormHost::Direct,
+        scope,
+        drafts,
+        locked: sending,
+        status: None,
     };
-    let scope = s.input_scope.clone();
-    let locked = a.forms_mutating();
+    (render_fields(view, form, &eval), eval.can_answer)
+}
+
+fn dock_fields(
+    s: &State,
+    a: &super::Ui,
+    form: &Form,
+    eval: &agent_forms::FormEvaluation<'_>,
+) -> El {
+    let view = FormFields {
+        host: FormHost::Dock,
+        scope: &s.input_scope,
+        drafts: &a.drafts,
+        locked: a.forms_mutating(),
+        status: super::view::offline_status(a),
+    };
+    render_fields(view, form, eval)
+}
+
+struct FormFields<'a> {
+    host: FormHost,
+    scope: &'a Rc<()>,
+    drafts: &'a agent_forms::Drafts,
+    locked: bool,
+    status: Option<El>,
+}
+
+fn render_fields(view: FormFields<'_>, form: &Form, eval: &agent_forms::FormEvaluation<'_>) -> El {
+    let FormFields {
+        host,
+        scope,
+        drafts,
+        locked,
+        status,
+    } = view;
     let is_question = super::question_keys::is_question_form(form);
     let visible: Vec<(
         &serde_json::Value,
@@ -80,8 +128,9 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     let single_field_title = (visible_count == 1)
         .then(|| text::field_title(visible[0].0))
         .flatten();
+    let docked = host == FormHost::Dock;
     let promote_field_title =
-        text::is_generic_question_title(display_title) && single_field_title.is_some();
+        docked && text::is_generic_question_title(display_title) && single_field_title.is_some();
     let header_title = if promote_field_title {
         single_field_title.unwrap_or(display_title)
     } else {
@@ -95,15 +144,17 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         FormOwner::Global(_) => t("interruption.projectRequest"),
         FormOwner::Session | FormOwner::OtherSession(_) => "",
     };
-    let mut body = col()
-        .full_width()
-        .separate(Space::Sm)
-        .child(form_controls::form_header(
+    let mut body = col().full_width().separate(Space::Sm);
+    if docked {
+        body = body.child(form_controls::form_header(
             eyebrow,
             header_title,
             header_required,
         ));
-    if let Some(status) = super::view::offline_status(a) {
+    } else if !text::is_generic_question_title(display_title) {
+        body = body.child(form_controls::field_heading(display_title, header_required));
+    }
+    if let Some(status) = status {
         body = body.child(status);
     }
     if !eval.supported || eval.has_unanswerable_active || eval.has_invalid_hidden_active {
@@ -117,7 +168,8 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     for (field, field_result) in visible {
         let key = field["key"].as_str().unwrap_or_default();
         let identity = (form.id.clone(), key.to_string());
-        let Some(d) = a.drafts.get(&identity) else {
+        let ui_key = host.key(&form.id, key);
+        let Some(d) = drafts.get(&identity) else {
             continue;
         };
         if text::field_title(field).is_none() {
@@ -139,7 +191,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         if is_question {
             if let Some(raw_desc) = text::raw_field_description(field) {
                 let prompt_key = format!(
-                    "question-prompt:{}:{}:{}:{key}",
+                    "question-prompt:{}:{}:{}:{ui_key}",
                     form.id.len(),
                     form.id,
                     key.len()
@@ -152,9 +204,9 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         } else if let Some(desc) = field_desc {
             body = body.child(form_controls::question_prompt(desc));
         }
-        let group_key = agent_forms::field_group_key(key);
-        let container_key = agent_forms::field_container_key(key);
-        let error_key = agent_forms::field_error_key(key);
+        let group_key = agent_forms::field_group_key(&ui_key);
+        let container_key = agent_forms::field_container_key(&ui_key);
+        let error_key = agent_forms::field_error_key(&ui_key);
         let validation_error = field_result
             .as_ref()
             .err()
@@ -164,11 +216,12 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         let short_caption = text::bounded_note(&field_name, 160);
         let short_desc = field_desc.map(|desc| text::bounded_note(desc, 240));
         let ctx = FieldContext {
-            scope: &scope,
+            host,
+            scope,
             locked,
             is_question,
             field,
-            key,
+            key: &ui_key,
             identity: &identity,
             draft: d,
             required,
@@ -205,6 +258,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     }
     body
 }
+
 #[cfg(test)]
 pub fn actions(s: &State, form: &Form) -> El {
     let Some(a) = s.agent.as_ref() else {

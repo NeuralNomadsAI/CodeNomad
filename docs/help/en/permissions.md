@@ -23,6 +23,8 @@ Native questions, Forms and permission requests are answered in the interruption
 2. When a choice field allows custom answers, an extra field appears for your own answer. On a single-choice native question, it expands across multiple lines and keeps line breaks and commas as typed. On a multiple-choice field, separate custom values with commas. Answer every required question.
 3. Choose **Submit**; use **Cancel** for a question or Form only when you intend that native cancellation.
 
+Agents' native questions also appear in **Direct**, in the thread of their conversation: fill in the same fields there and choose **Submit**. Answering or cancelling in one place closes the question in both. A question asked while the CodeNomad server was stopped appears only in the dock.
+
 Outside text fields in an expanded native question, `1`–`9` picks an option: it submits a sole single-choice question immediately, toggles multiple-choice options, or focuses the custom field on the next number. `Shift+Enter` selects or toggles without submitting, and `Enter` advances or submits once every question is answered. Inside a single-choice question's custom field, `Enter` and `Shift+Enter` insert a new line, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Keyboard submission is ignored for 800 ms after a question arrives, is replaced, or is reopened, unless you interact in the dock earlier. Pointer controls, permissions and other Forms stay unchanged.
 
 Native question prompts render simple read-only Markdown (emphasis, lists, quotes, inline code, and plain code blocks) up to 10,000 characters, keeping text selectable for plain-text copy without interactive links, checkboxes, or external media. Prompts with links, images, tables, raw HTML, diagrams, or longer text display as full plain text; other Forms stay plain text.
@@ -56,7 +58,7 @@ Protected requests for unattended scheduled automations and artifact publication
 - **Unattended automations** show the **Unattended scheduled run** indicator, **Automation** name, **Trigger** schedule (`at`, `every`, or `cron`, with its timezone when set), and either the exact **Shell command** or the exact **Code** together with all declared **Tools**. Long commands or code split into pages (**Previous page** / **Next page**) with their own **Copy command** / **Copy code** action, separate from any **Requested diff**. Use `Tab` to focus the command, code, long tools list, or diff, then use the arrow keys or `Page Up`/`Page Down` to scroll the displayed page.
 - **Artifact publications** show **Visibility** (**Local**, **Private**, or **Public**), **Title**, **Provider**, and **Destination**.
 
-This view is read-only. **Allow Once** and **Always Allow** stay disabled on protected automation and publication requests even after full details load (and whenever details are unavailable). **Deny**, with optional feedback, remains available.
+Once the details are loaded, **Allow Once** and **Always Allow** become available. If the command, code or diff has several pages, go to its last page or copy its full text first. When details are unavailable, you can only **Deny**, with optional feedback.
 
 ## Read permission receipts {#permission-receipts}
 
@@ -64,7 +66,7 @@ This view is read-only. **Allow Once** and **Always Allow** stay disabled on pro
 2. For decisions without a source message, open **Session permission decisions**.
 3. Keep choosing **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
 
-Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** and **Automatic decision** identify replies attributed to those sources. **Native decision** records a permission reply observed in OpenCode.
+Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** identifies replies given there; **Automatic decision** appears on older records. **Native decision** records a permission reply observed in OpenCode.
 
 Receipts are read-only CodeNomad annotations, not native messages or permission-rule editors. They are excluded from native full-history search, message copy and export. They cannot reconstruct decisions missed while CodeNomad was offline, and a successful tool result is not substituted for a missing receipt. Session deletion removes its receipts.
 
@@ -98,6 +100,6 @@ Open **Status → Permissions** and expand **Always Allow rules** to inspect the
 1. Check the connection indicator and reconnect to the same backend/project.
 2. Let recovery reconcile pending native requests; known requests and drafts are retained if coverage is incomplete.
 
-Transient recovery failures retry in the background without creating notifications. If the bundled OpenCode plugin cannot list waiting requests, one notice per backend appears in the browser tab until recovery succeeds.
+Transient recovery failures retry in the background without creating notifications.
 
-An incomplete response is not an authoritative empty queue, and a missing-plugin notice is not permission to repeat a prompt, answer or approval. Configuration reload can cancel native Forms/permissions; do not use it as a routine request-refresh button. See [Troubleshooting](troubleshooting.md) and [OpenCode setup](opencode.md).
+An incomplete response is not an authoritative empty queue. Configuration reload can cancel native Forms/permissions; do not use it as a routine request-refresh button. See [Troubleshooting](troubleshooting.md) and [OpenCode setup](opencode.md).

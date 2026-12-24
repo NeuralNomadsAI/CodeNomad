@@ -460,6 +460,7 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
             sender: Sender::User,
             kind: MessageKind::Reply,
             text: "OK".into(),
+            files: vec![],
             choices: vec![],
             in_reply_to: Some("dmsg_q2".into()),
             choice_id: None,
@@ -474,6 +475,7 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
                 error: None,
                 attempts: 1,
             }),
+            form: None,
         };
         let q3 = agent_msg(
             "dth_q",
@@ -636,6 +638,7 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
             sender: Sender::User,
             kind: MessageKind::Reply,
             text: "Yes".into(),
+            files: vec![],
             choices: vec![],
             in_reply_to: Some("dmsg_cp1".into()),
             choice_id: None,
@@ -650,6 +653,7 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
                 error: None,
                 attempts: 0,
             }),
+            form: None,
         };
         let pending_choice_msg = DirectMessage {
             id: "dmsg_uc1".into(),

@@ -57,23 +57,15 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             location: json!({"directory": root}),
             temporary: None,
         });
-        // Mount real 200 handlers for host-only paths not already registered by auth/opencode
+        // Mount real 200 handlers for host-only paths absent from the shared
         // routers so the assertions below prove `auth::remote::admit` rejects them with 404.
         let host_only_probe = axum::Router::new()
             .route("/api/remote-control/start", axum::routing::post(|| async { Status::OK }))
             .route("/api/remote-control", axum::routing::delete(|| async { Status::OK }))
-            .route("/api/remote-servers/ssh-hosts", axum::routing::get(|| async { Status::OK }))
             .route("/sidecars/sc_1", axum::routing::get(|| async { Status::OK }))
             .route("/api/push/register", axum::routing::post(|| async { Status::OK }));
-        let router = auth::routes()
+        let router = crate::shared_routes(&CancellationToken::new(), &crate::host::relaunch::ShutdownIntent::new())
             .merge(auth::remote_routes())
-            .merge(crate::sessions::routes(CancellationToken::new()))
-            .merge(crate::git::routes())
-            .merge(crate::missions::routes())
-            .merge(crate::opencode::routes())
-            .merge(crate::opencode_proxy::routes())
-            .merge(crate::files::routes())
-            .merge(crate::extensions::routes())
             .merge(host_only_probe)
             .layer(from_fn_with_state((app.clone(), None), admit))
             .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), ingress)))
@@ -189,6 +181,14 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
                 assert_eq!(res.status(), Status::BAD_REQUEST, "{mode} {label} {method} {path}");
             }
 
+            // A well-formed edit reaches the handler's id check (400), proving the remote gate admitted PATCH.
+            let edit = json!({ "base": "r1", "name": "n", "schedule": { "type": "at", "value": "v" }, "prompt": "p" });
+            let automation_patch =
+                send(Method::PATCH, format!("/api/workspaces/{ws_id}/sessions/ses_owned/automations/bad"), Some(edit))
+                    .await
+                    .unwrap();
+            assert_eq!(automation_patch.status(), Status::BAD_REQUEST, "{mode} {label} PATCH automation");
+
             // Missing query reaches git handlers (400) rather than gate 404.
             let branches =
                 send(Method::GET, format!("/api/workspaces/{ws_id}/git-branches?directory={root_encoded}"), None)
@@ -210,6 +210,30 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             // Panel scripts reach extensions::scripts handlers for both paired browser and paired server device.
             let scripts_list = send(Method::GET, "/api/panel-scripts".into(), None).await.unwrap();
             assert_eq!(scripts_list.status(), Status::OK, "{mode} {label} GET /api/panel-scripts");
+            for bridge in ["telegram", "discord", "slack"] {
+                let status = send(Method::GET, format!("/api/{bridge}/status"), None).await.unwrap();
+                assert_eq!(status.status(), Status::OK, "{mode} {label} GET {bridge} status");
+                let thread = format!("/api/{bridge}/bindings/dth_missing");
+                let chat = if bridge == "telegram" { "chats/1" } else { "channels/123456789012345678" };
+                for (method, path) in [
+                    (Method::DELETE, format!("/api/{bridge}/pairing")),
+                    (Method::PUT, format!("/api/{bridge}/config")),
+                    (Method::POST, format!("/api/{bridge}/pairing")),
+                    (Method::PUT, thread.clone()),
+                    (Method::DELETE, thread),
+                    (Method::DELETE, format!("/api/{bridge}/{chat}")),
+                    (Method::POST, format!("/api/{bridge}/test")),
+                    (Method::DELETE, format!("/api/{bridge}/config")),
+                ] {
+                    let reply = send(method.clone(), path.clone(), None).await.unwrap();
+                    let status = reply.status();
+                    let body = reply.text().await.unwrap();
+                    assert!(
+                        (status.is_success() || body.contains("error")) && !body.contains("\"Not found\""),
+                        "{mode} {label} {method} {path} never reached its handler: {status} {body}"
+                    );
+                }
+            }
             let scripts_inspect =
                 send(Method::POST, "/api/panel-scripts/inspect".into(), Some(json!({}))).await.unwrap();
             assert_eq!(scripts_inspect.status(), Status::BAD_REQUEST, "{mode} {label} POST /api/panel-scripts/inspect");
@@ -230,10 +254,9 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
             assert_eq!(server_req(method.clone(), path.into(), None, true).await.unwrap().status(), Status::NOT_FOUND);
         }
-        for (method, path) in [(Method::GET, "/api/opencode/logs"), (Method::GET, "/api/remote-control/devices")] {
-            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
-            assert_eq!(server_req(method.clone(), path.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
-        }
+        let devices = "/api/remote-control/devices";
+        assert_eq!(browser_req(Method::GET, devices.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+        assert_eq!(server_req(Method::GET, devices.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
         let aliases = "/api/remote-servers/ssh-hosts";
         assert_eq!(
             browser_req(Method::GET, aliases.into(), None).await.unwrap().status(),

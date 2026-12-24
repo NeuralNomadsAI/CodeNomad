@@ -48,8 +48,10 @@ Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, 
 Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 
 1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
-2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.2**; empfohlene/qualifizierte Version: **2.6.7**.
+2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.6.7**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
+
+Ist OpenCode älter als das Minimum, zeigt das Öffnen eines Projekts beide Versionen und bietet **OpenCode-Einstellungen öffnen** an.
 
 **OpenCode-Dienst neu starten** unter **Fehlerbehebung** startet sofort neu. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. **OpenCode-Konfiguration neu laden** wird ebenfalls sofort ausgeführt; der Prozess läuft weiter, geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
 
@@ -71,13 +73,13 @@ Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Eins
 1. Erstellen Sie auf dem Host einen neuen Link für die ursprüngliche Verbindung ([Fernsteuerung](remote-control.md#start-and-pair) oder [direktes HTTPS](remote-control.md#direct-https)). Scannen Sie den QR-Code oder öffnen Sie den Link vor Ablauf auf dem vorgesehenen Gerät.
 2. Zeigt der Client **Dieses Gerät erneut koppeln**, koppeln Sie vom Host aus und wählen dann **Verbindung prüfen** im Client.
 
-Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen erneute Kopplung. Das Schließen des letzten Desktop-Fensters stoppt dessen Backend und damit die Fernsteuerung; ein aktivierter Dienst setzt beim nächsten App-Start fort. Nur auf dem Host verfügbare Oberflächen und Widerruf erläutert [Fernsteuerung](remote-control.md).
+Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen erneute Kopplung. Beim Schließen der Desktop-Fenster laufen Server und Fernsteuerung weiter; **Datei → Vollständig beenden** stoppt beide, und ein aktivierter Dienst setzt beim nächsten App-Start fort. Nur auf dem Host verfügbare Oberflächen und Widerruf erläutert [Fernsteuerung](remote-control.md).
 
 ## Anbieter-, Plugin- und Erweiterungszustand {#providers-and-addons}
 
 - Hinzugefügtes Plugin fehlgeschlagen oder **Nicht bestätigt** — Prüfen Sie Paketname, Version und Registry-Zugriff des OpenCode-Hosts. Suchen Sie im OpenCode-Protokoll nach der Fehlerreferenz aus dem Plugin-Tooltip. **Nicht bestätigt** erscheint auch für ein deaktiviertes Plugin.
 - Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung.
-- **Vollständige Zeitleiste nicht verfügbar** — Lesen Sie den Ladefehler von `codenomad-session-pruning` im OpenCode-Protokoll.
+- **Vollständige Zeitleiste nicht verfügbar** — Wählen Sie **Erneut versuchen**.
 
 Siehe [Anbieter](providers.md), [Integrationen](integrations.md) und [Erweiterungen](extensions.md).
 
@@ -87,9 +89,14 @@ Vollverlaufssuche ist nicht auf aktuell geladene Verlaufszeilen begrenzt. Ein An
 
 Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiterer Löschung. Abbrechen macht bereits versandte Stapel nicht rückgängig. Reparieren Sie Verlauf nicht durch Bearbeitung der nativen Datenbank.
 
+- **Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.** OpenCode läuft in WSL oder auf einem anderen Computer: Starten Sie CodeNomad in demselben System.
+- **Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.** Dieses OpenCode speichert Unterhaltungen in einer Form, die Ihr CodeNomad nicht liest: Aktualisieren Sie CodeNomad.
+
+In beiden Fällen werden nur die neuesten Nachrichten angezeigt.
+
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie auf dem Host **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
+1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
 2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 

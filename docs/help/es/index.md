@@ -8,7 +8,7 @@ El cliente nativo en Rust de OpenCode para desarrolladores: un espacio de trabaj
 
 ## Delega el trabajo largo a las Misiones {#missions}
 
-Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
+Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Una misión creada en el formulario queda en pausa por defecto; activa **Iniciar automáticamente** para iniciarla tras crearla. Una creada por un agente empieza enseguida, salvo que tenga una programación. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
 
 ## Sigue trabajando desde tu teléfono {#phone-access}
 
@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | Proyectos, conversaciones, archivos e historial | Carpetas del backend y sesiones nativas | Carpetas y sesiones del servidor conectado | Superficies autorizadas del espacio de trabajo anfitrión (Android usa el selector de archivos del sistema para adjuntos y archivos guardados) |
 | Ajustes y ventanas | Ajustes nativos y varias ventanas de escritorio | Ajustes integrados | Ajustes integrados en móvil y web; ventana nativa en escritorio |
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
-| Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
+| Automatización nativa de escritorio/navegador | Ventanas y vistas previas abiertas, también en otros ordenadores conectados al servidor | No sustituye la automatización nativa de escritorio | Ventanas de la aplicación de escritorio en un ordenador vinculado; los teléfonos y navegadores no se pueden automatizar |
 | Autenticación | Inicialización local o sesión con contraseña | Contraseña en el bucle local del anfitrión; [vinculación por HTTPS directo](remote-control.md#direct-https) desde otro dispositivo | [Vinculación por enlace o QR](mobile.md#connect) mediante Control remoto o HTTPS directo |
 | Instalación y actualizaciones | App nativa con actualizaciones firmadas | Aplicación web servida por `codenomad-rs` | APK Android `arm64` con actualización integrada, app iPhone/iPad instalada manualmente o navegador móvil |
 

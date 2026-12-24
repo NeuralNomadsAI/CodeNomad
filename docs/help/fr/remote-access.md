@@ -17,14 +17,14 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 ## Activer l’accès direct {#enable-direct-access}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
-2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
+2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis **Fichier → Quitter complètement**, et rouvrez CodeNomad.
 3. Utilisez une adresse LAN ou Tailscale dans **Adresses accessibles**, ou [configurez un alias DNS](#upgrading). Pour une adresse directe avec certificat généré, CodeNomad vérifie le certificat à partir du lien d’appairage ou du code QR. Les navigateurs et les alias configurés utilisent un [TLS de confiance](#tls).
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
-Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour cesser d’écouter sur les interfaces réseau, désactivez l’option et redémarrez, ou relancez le serveur en boucle locale. Si vous utilisez aussi un proxy inverse, supprimez sa route pour couper l’accès par ce proxy.
+Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour cesser d’écouter sur les interfaces réseau, désactivez l’option, choisissez **Fichier → Quitter complètement** et rouvrez CodeNomad, ou relancez le serveur en boucle locale. D’ici là, le serveur continue d’écouter. Si vous utilisez aussi un proxy inverse, supprimez sa route pour couper l’accès par ce proxy.
 
-Pour utiliser un autre port HTTPS, saisissez-le dans **Port** sous **Mode d'écoute** (1024 à 65535 ; vide pour 9898), choisissez **Enregistrer**, puis redémarrez CodeNomad. Si ce port est occupé au lancement, CodeNomad en prend un libre et l'affiche dans **Adresses accessibles**. Les appareils appairés en HTTPS direct doivent être appairés à nouveau après un changement de port.
+Pour utiliser un autre port HTTPS, saisissez-le dans **Port** sous **Mode d'écoute** (1024 à 65535 ; vide pour 9898), choisissez **Enregistrer**, puis **Fichier → Quitter complètement**, et rouvrez CodeNomad. Si ce port est occupé au lancement, CodeNomad en prend un libre et l'affiche dans **Adresses accessibles**. Les appareils appairés en HTTPS direct doivent être appairés à nouveau après un changement de port.
 
 ### Serveur sans écran sur un réseau local {#headless-local-network}
 
@@ -67,7 +67,7 @@ Ne supposez pas le port 9898 ou 9899 : les ports omis peuvent changer s’ils so
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau de la machine, suivi d’un redémarrage. Cette variable prime sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage HTTPS direct ou `127.0.0.1` pour l’accès local. `CODENOMAD_REMOTE_CONTROL=disabled` coupe le tunnel, bloque les nouveaux appairages et refuse les identifiants déjà appairés, y compris en HTTPS direct. Voir la [politique d’administration](remote-control.md#administrator-policy).
+Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau de la machine, suivi d’un redémarrage. Cette variable prime sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage HTTPS direct ou `127.0.0.1` pour l’accès local. `CODENOMAD_REMOTE_CONTROL=disabled` coupe le tunnel, bloque les nouveaux appairages et refuse les identifiants déjà appairés, y compris en HTTPS direct. Voir la [politique d’administration](remote-control.md#administrator-policy). Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 
 ## Adresses HTTPS acceptées {#upgrading}
 
@@ -83,7 +83,7 @@ Le proxy doit présenter aux clients un certificat de confiance pour `code.examp
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 
-Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
+Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
 
 Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux et aux appareils appairés. Les aperçus web (`/previews/`) exigent un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Pour gérer les serveurs, voir [Enregistrer un serveur distant](#saved-servers).
 
@@ -93,7 +93,7 @@ Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux e
 
 1. Utilisez un certificat dont les noms alternatifs du sujet (SAN) couvrent l’adresse ouverte par le navigateur : l’IP annoncée ou le nom d’hôte d’un [alias HTTPS configuré](#upgrading). Pour une IP de réseau local privé, utilisez l’[autorité locale générée](#generated-certificates) ou une autre autorité à laquelle le navigateur fait confiance.
 2. Fournissez `--tls-key <path>` et `--tls-cert <path>` sous forme de fichiers PEM. Ajoutez `--tls-ca <path>` si une chaîne de certification est nécessaire. Si un proxy inverse termine le TLS du navigateur, placez le certificat destiné au navigateur sur le proxy et configurez séparément le certificat du serveur pour la connexion HTTPS du proxy.
-3. Redémarrez CodeNomad, sélectionnez l’**Adresse HTTPS** correspondante pour l’appairage, puis ouvrez le lien dans un navigateur qui fait confiance au certificat de cette adresse.
+3. Redémarrez CodeNomad, sélectionnez l’**Adresse HTTPS** correspondante pour l’appairage, puis ouvrez le lien dans un navigateur qui fait confiance au certificat de cette adresse. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 
 Les fichiers de certificat personnalisés sont lus au démarrage et jamais réécrits par CodeNomad. Vous gérez leur renouvellement et le redémarrage nécessaire au chargement des fichiers renouvelés. `--tlsSANs` configure les certificats générés ; il ne peut pas ajouter des noms à un certificat fourni. Protégez les clés privées et ne faites confiance qu’aux certificats dont vous avez vérifié l’identité d’hôte.
 
@@ -136,7 +136,7 @@ L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le ch
 
 Dans la barre d’onglets, une icône de serveur indique un projet distant et une fenêtre d’application indique un SideCar.
 
-Sur un appareil appairé, **Parcourir** affiche par défaut les onglets récents de l’ordinateur hôte. Sélectionnez le téléphone pour voir les onglets ouverts depuis l’application mobile ou le globe pour ceux du navigateur.
+Sur un téléphone ou un navigateur jumelé, **Onglets récents** affiche d’abord les onglets ouverts depuis celui-ci. Pour voir ceux de l’ordinateur hôte ou d’un autre appareil, sélectionnez-le dans **Parcourir**.
 
 Dans **Parcourir**, le nom et l’icône de l’appareil sélectionné prennent la couleur d’accent du thème. Les champs d’adresse du serveur et de recherche restent au-dessus de leurs listes pendant le défilement. **SideCars** reste en bas, sous le séparateur.
 
@@ -144,7 +144,7 @@ Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enre
 
 Les téléphones jumelés restent visibles quand vous parcourez un serveur. Cliquez sur l’icône du serveur dans l’en-tête **Onglets récents** pour voir son nom et son adresse. Les téléphones jumelés uniquement au serveur apparaissent dans ses **Onglets récents**.
 
-Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux.
+Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux. S’il ne peut pas s’ouvrir, le sélecteur de dossiers de l’application s’ouvre à sa place.
 
 **Onglets récents** regroupe les dossiers et SideCars par appareil d’ouverture. Un dossier distant ouvert depuis cet ordinateur reste dans son historique. Sélectionnez un téléphone jumelé pour voir ses récents et ses onglets ouverts lors de la dernière synchronisation. Ouvrir un onglet ici le laisse ouvert sur le téléphone. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 

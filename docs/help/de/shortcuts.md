@@ -9,7 +9,7 @@
    - **Dateien**: bei einer nicht leeren Suche passende Pfade aus dem ausgewählten **Arbeitsbereich**-Checkout des aktiven Projekts (bis zu 100 am Ende der Liste, auch bei ausgeblendetem Bereich **Dateien** oder ohne aktive Sitzung, ohne Ordner und `.git`-Pfade, die ohne Erstellen einer Sitzung im **Arbeitsbereich**-Reader geöffnet werden).
 3. Führen Sie **Hilfe öffnen** aus, um diese Anleitung in der aktuellen Oberflächensprache in einem externen Browserkontext zu öffnen. Natives **Hilfe → CodeNomad-Hilfe** öffnet dieselbe Anleitung. **CodeNomad unterstützen** (natives **Hilfe → CodeNomad unterstützen**) öffnet ebenso die Seite [CodeNomad unterstützen](sponsor.md).
 
-Hilfe lässt Anwendungsansicht und Entwurf unangetastet. Ein auffindbarer Befehl hat nicht zwangsläufig ein anpassbares Tastenkürzel: Die Verwaltung umfasst 68 konfigurierbare Kernaktionen über alle Clients sowie 7 lokale Desktop-Aktionen (Ordnerauswahl, Projektordner, Terminal und Editoren), insgesamt 75, nicht jede Palette- oder Menüaktion. Sie enthält Palettenbefehle wie **Sitzung komprimieren**, **Sitzungs-Tools und Denkprozesse entfernen**, **Letzte Nachricht rückgängig machen**, **Letzte Nachricht wiederherstellen**, **Hilfe öffnen**, **CodeNomad unterstützen** und **Über CodeNomad**, die mit **Kein Tastenkürzel** beginnen.
+Hilfe lässt Anwendungsansicht und Entwurf unangetastet. Ein auffindbarer Befehl hat nicht zwangsläufig ein anpassbares Tastenkürzel: Die Verwaltung umfasst 69 konfigurierbare Kernaktionen über alle Clients sowie 7 lokale Desktop-Aktionen (Ordnerauswahl, Projektordner, Terminal und Editoren), insgesamt 76, nicht jede Palette- oder Menüaktion. Sie enthält Palettenbefehle wie **Sitzung komprimieren**, **Sitzungs-Tools und Denkprozesse entfernen**, **Letzte Nachricht rückgängig machen**, **Letzte Nachricht wiederherstellen**, **Hilfe öffnen**, **CodeNomad unterstützen** und **Über CodeNomad**, die mit **Kein Tastenkürzel** beginnen.
 
 ## Aufzeichnen, deaktivieren und zurücksetzen {#customize}
 
@@ -43,6 +43,7 @@ Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clien
 | Eingabe fokussieren / leeren | `Mod+P` / `Mod+K` |
 | Modell- / Agentenauswahl öffnen | `Mod+Shift+M` / `Mod+Shift+A` |
 | Modellvariante wählen | `Mod+Shift+T` |
+| Diktieren (tippen zum Starten oder Beenden, halten zum Sprechen) | `Mod+Shift+D` |
 | Blockierende Werkzeuge in Hintergrund verschieben (Eingabefeld) | `Mod+B` |
 | Eingabe senden | `Enter` |
 | Mit alternativem Folgeprompt-Verhalten senden | `Alt+Enter` (Windows, Linux) oder `Mod+Shift+Enter` |

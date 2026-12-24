@@ -360,3 +360,34 @@ async fn verify_session_list_batch_has_stale_reclassifies_pass1_linked_dirs_agai
         assert_eq!(batch.get(&linked_b_s), Some(&false));
     }
 }
+
+#[tokio::test]
+async fn verify_session_list_batch_lists_plain_subfolders_without_a_rescan() {
+    let _git = crate::git::test_git_serial().await;
+    let fx = BatchFixture::new("batch-subfolders", false).await;
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let inside = fx.root.join("sub");
+    let linked_inside = fx.linked_a.join("sub");
+    let other_repository = fx.root.join("other");
+    for folder in [&inside, &linked_inside, &other_repository] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    git_run(&other_repository, &["init"]).await;
+
+    let checkouts = [text(&fx.root), text(&fx.linked_a)];
+    verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &checkouts).await.unwrap();
+    let scans = fx.mock.refreshes.load(Ordering::Relaxed);
+
+    let plain = [text(&inside), text(&linked_inside)];
+    let owned = verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &plain).await.unwrap();
+    for folder in &plain {
+        assert_eq!(owned.get(folder), Some(&true), "{folder}");
+    }
+    assert_eq!(fx.mock.refreshes.load(Ordering::Relaxed), scans, "a subfolder is not an inventory miss");
+
+    let foreign = [text(&other_repository), text(&fx.miss_dir)];
+    let owned = verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &foreign).await.unwrap();
+    for folder in &foreign {
+        assert_eq!(owned.get(folder), Some(&false), "{folder}");
+    }
+}

@@ -1,6 +1,8 @@
-//! View builder for the host-only native Telegram bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Telegram bridge disclosure inside Settings -> Chat.
 use super::{
-    Action, Confirm, Preferences, Remote, TelegramBridge, bridge_state,
+    Action, Confirm, Preferences, Remote, TelegramBridge,
+    bridge::{on_backend, with_backend},
+    bridge_state,
     chats_view::chat_picker_label,
 };
 use crate::strings::t;
@@ -63,9 +65,7 @@ impl TelegramBridge {
         if self.hidden_unavailable || (self.status.is_none() && self.read_error.is_none()) {
             return None;
         }
-        let open = self
-            .disclosure_override
-            .unwrap_or_else(|| self.is_configured_or_enabled());
+        let open = self.is_open();
         let configured = self.status.as_ref().is_some_and(|s| s.configured);
         let show_pairing = self.status.as_ref().is_some_and(|s| {
             s.configured
@@ -115,21 +115,7 @@ impl TelegramBridge {
                 body,
                 move |s: &mut S| {
                     if let Some(state) = access(s) {
-                        let currently_open = state
-                            .telegram
-                            .disclosure_override
-                            .unwrap_or_else(|| state.telegram.is_configured_or_enabled());
-                        let next_open = !currently_open;
-                        state.telegram.disclosure_override = Some(next_open);
-                        if !next_open {
-                            state.telegram.info_open = false;
-                            state.telegram.token_form_open = false;
-                            state.telegram.wipe_token_field();
-                            state.telegram.confirm = None;
-                            state.telegram.default_chat_open = false;
-                            state.telegram.thread_picker_open = false;
-                            state.telegram.advanced_open = false;
-                        }
+                        state.telegram.toggle_disclosure();
                     }
                 },
             )
@@ -145,20 +131,13 @@ impl TelegramBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
-        let refresh_shared = shared.clone();
+        let ready = self.ready(available);
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
             !available || busy,
-            move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.telegram.explicit_refresh(&prefs, &backend, wake);
-                }
-            },
+            on_backend(shared, access, |state, prefs, backend, wake| {
+                state.telegram.explicit_refresh(prefs, backend, wake)
+            }),
         )
         .key("remote-telegram-refresh");
 
@@ -223,12 +202,7 @@ impl TelegramBridge {
                             !ready,
                             move |s: &mut S| {
                                 if let Some(state) = access(s) {
-                                    state.telegram.token_form_open =
-                                        !state.telegram.token_form_open;
-                                    state.telegram.confirm = None;
-                                    if !state.telegram.token_form_open {
-                                        state.telegram.wipe_token_field();
-                                    }
+                                    state.telegram.toggle_token_form();
                                 }
                             },
                         )
@@ -247,7 +221,12 @@ impl TelegramBridge {
             card = card.child(feedback::inline_error(t(err)));
         }
 
-        chrome::card(card)
+        // Before setup this is the bridge's last block: the card around the bridge draws its line.
+        if self.status.as_ref().is_some_and(|s| s.configured) {
+            chrome::card(card)
+        } else {
+            card
+        }
     }
 
     fn advanced_disclosure<S: 'static>(
@@ -260,7 +239,7 @@ impl TelegramBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let mut inner = col()
             .full_width()
             .separate(Space::Sm)
@@ -278,11 +257,7 @@ impl TelegramBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.telegram.token_form_open = !state.telegram.token_form_open;
-                            state.telegram.confirm = None;
-                            if !state.telegram.token_form_open {
-                                state.telegram.wipe_token_field();
-                            }
+                            state.telegram.toggle_token_form();
                         }
                     },
                 )
@@ -294,9 +269,7 @@ impl TelegramBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.telegram.token_form_open = false;
-                            state.telegram.wipe_token_field();
-                            state.telegram.confirm = Some(Confirm::DeleteConfig);
+                            state.telegram.ask(Confirm::DeleteConfig);
                         }
                     },
                 )
@@ -321,7 +294,6 @@ impl TelegramBridge {
         }
 
         if self.confirm == Some(Confirm::DeleteConfig) {
-            let delete_shared = shared.clone();
             inner = inner.child(
                 InlineConfirm::new(
                     "remote-telegram-delete-confirm",
@@ -341,17 +313,14 @@ impl TelegramBridge {
                     },
                 )
                 .cancel_key("remote-telegram-delete-cancel")
-                .confirm_danger(t("remoteControl.telegram.bot.remove"), move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
+                .confirm_danger(
+                    t("remoteControl.telegram.bot.remove"),
+                    on_backend(shared, access, |state, prefs, backend, wake| {
                         state
                             .telegram
-                            .start(&prefs, &backend, wake, Action::DeleteConfig);
-                    }
-                })
+                            .start(prefs, backend, wake, Action::DeleteConfig)
+                    }),
+                )
                 .confirm_key("remote-telegram-delete-apply")
                 .confirm_disabled(!ready)
                 .build(),
@@ -361,16 +330,10 @@ impl TelegramBridge {
         chrome::disclosure(
             t("remoteControl.telegram.advanced.title"),
             self.advanced_open,
-            chrome::card(inner),
+            inner,
             move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.telegram.advanced_open = !state.telegram.advanced_open;
-                    if !state.telegram.advanced_open {
-                        state.telegram.default_chat_open = false;
-                        state.telegram.token_form_open = false;
-                        state.telegram.wipe_token_field();
-                        state.telegram.confirm = None;
-                    }
+                    state.telegram.toggle_advanced();
                 }
             },
         )
@@ -386,11 +349,12 @@ impl TelegramBridge {
     ) -> El {
         let saving = self.write_flight.is_some();
         let label = t("remoteControl.telegram.bot.tokenLabel");
-        let submit_shared = shared.clone();
-        let save_shared = shared.clone();
+        let submit = on_backend(shared, access, |state, prefs, backend, wake| {
+            state.telegram.submit_token(prefs, backend, wake)
+        });
         let token_input = form_controls::build_text_input(
             layout::hinted_literal_field(
-                &self.token,
+                &self.own.token,
                 t("remoteControl.telegram.bot.tokenPlaceholder"),
             )
             .label(label)
@@ -398,17 +362,10 @@ impl TelegramBridge {
             .autofill(rune::Autofill::NewPassword)
             .invalid(self.token_error.is_some())
             .disabled(saving)
-            .on_edit(move |s: &mut S| &mut edit(s).telegram.token)
+            .on_edit(move |s: &mut S| &mut edit(s).telegram.own.token)
             .on_submit(move |s: &mut S, _| {
-                if !ready {
-                    return;
-                }
-                let Some(state) = access(s) else { return };
-                let prefs = submit_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.telegram.submit_token(&prefs, &backend, wake);
+                if ready {
+                    submit(s);
                 }
             }),
         )
@@ -428,16 +385,9 @@ impl TelegramBridge {
                             "remoteControl.telegram.bot.saveToken"
                         }),
                         !ready,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = save_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.telegram.submit_token(&prefs, &backend, wake);
-                            }
-                        },
+                        on_backend(shared, access, |state, prefs, backend, wake| {
+                            state.telegram.submit_token(prefs, backend, wake)
+                        }),
                     )
                     .key("remote-telegram-token-save"),
                 ),
@@ -453,53 +403,43 @@ impl TelegramBridge {
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
         let next_enabled = !status.enabled;
-        let enable_shared = shared.clone();
         let enable_switch = Switch::new(t("remoteControl.telegram.enabled.label"), status.enabled)
             .disabled(!ready)
-            .on_toggle(move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = enable_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.telegram.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            enabled: Some(next_enabled),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
-            })
+            .on_toggle(on_backend(
+                shared,
+                access,
+                move |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        enabled: Some(next_enabled),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .telegram
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                },
+            ))
             .build()
             .key("remote-telegram-enabled-switch");
 
         let next_auto = !status.auto_mirror_new_threads;
-        let auto_shared = shared.clone();
         let auto_switch = Switch::new(
             t("remoteControl.telegram.autoMirror.label"),
             status.auto_mirror_new_threads,
         )
         .disabled(!ready)
-        .on_toggle(move |s: &mut S| {
-            let Some(state) = access(s) else { return };
-            let prefs = auto_shared.borrow();
-            if let Some(backend) = state.local_backend(&prefs).cloned()
-                && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-            {
-                state.telegram.start(
-                    &prefs,
-                    &backend,
-                    wake,
-                    Action::UpdateConfig(UpdateConfigRequest {
-                        auto_mirror_new_threads: Some(next_auto),
-                        ..UpdateConfigRequest::default()
-                    }),
-                );
-            }
-        })
+        .on_toggle(on_backend(
+            shared,
+            access,
+            move |state, prefs, backend, wake| {
+                let request = UpdateConfigRequest {
+                    auto_mirror_new_threads: Some(next_auto),
+                    ..UpdateConfigRequest::default()
+                };
+                state
+                    .telegram
+                    .start(prefs, backend, wake, Action::UpdateConfig(request));
+            },
+        ))
         .build()
         .key("remote-telegram-automirror-switch");
 
@@ -542,20 +482,20 @@ impl TelegramBridge {
             .step_closed(true)
             .selected_index(Some(current_idx))
             .disabled(!ready)
-            .open(self.default_chat_open && ready)
+            .open(self.default_picker_open && ready)
             .on_toggle(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.telegram.default_chat_open = !state.telegram.default_chat_open;
+                    state.telegram.default_picker_open = !state.telegram.default_picker_open;
                 }
             })
             .on_close(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.telegram.default_chat_open = false;
+                    state.telegram.default_picker_open = false;
                 }
             })
             .on_choose(move |s: &mut S, chosen_id, _| {
                 let Some(state) = access(s) else { return };
-                state.telegram.default_chat_open = false;
+                state.telegram.default_picker_open = false;
                 let target_chat = if chosen_id.is_empty() {
                     None
                 } else if let Ok(id) = chosen_id.parse::<i64>() {
@@ -563,20 +503,15 @@ impl TelegramBridge {
                 } else {
                     return;
                 };
-                let prefs = pick_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.telegram.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            default_chat_id: Some(target_chat),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
+                with_backend(state, &pick_shared, |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        default_chat_id: Some(target_chat),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .telegram
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                });
             });
             block = block.child(chrome::picker_row(
                 t("remoteControl.telegram.defaultChat.label"),

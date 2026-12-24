@@ -8,11 +8,11 @@ Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbie
 2. Wählen Sie einen Abschnitt. **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Benachrichtigungsverlauf öffnen direkt ihre Abschnitte. Das Zahnrad im Missionspanel öffnet die **Einstellungen**; wählen Sie dort **Missionen**.
 3. Prüfen Sie vor dem Verlassen den Geltungsbereich und mögliche **Speichern**-Aktionen.
 
-Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderung sofort speichern. Einstellungen für Sprach-APIs, eigene Palettenfarben und Konfigurationsdateien erfordern **Speichern**. Klicken oder tippen Sie auf das **i** neben dem Einstellungstitel oder drücken Sie Eingabe für eine kurze Erklärung; ein erneuter Klick schließt sie. Hat die Einstellung einen eigenen Hilfeabschnitt, öffnet das **i** diesen Abschnitt in der Oberflächensprache im Systembrowser oder in einem separaten Tab. **Einstellungen → Info** enthält außerdem die Karte **CodeNomad unterstützen**: **Sponsern oder mitwirken** öffnet die Seite [CodeNomad unterstützen](sponsor.md).
+Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderung sofort speichern. Sprachanbieter, Stimmennamen, eigene Palettenfarben und Konfigurationsdateien erfordern **Speichern**. Klicken oder tippen Sie auf das **i** neben dem Einstellungstitel oder drücken Sie Eingabe für eine kurze Erklärung; ein erneuter Klick schließt sie. Hat die Einstellung einen eigenen Hilfeabschnitt, öffnet das **i** diesen Abschnitt in der Oberflächensprache im Systembrowser oder in einem separaten Tab. **Einstellungen → Info** enthält außerdem die Karte **CodeNomad unterstützen**: **Sponsern oder mitwirken** öffnet die Seite [CodeNomad unterstützen](sponsor.md).
 
 | Zustand | Was er steuert |
 | --- | --- |
-| CodeNomad-Konfiguration | Gemeinsame UI-Einstellungen und als **Server-Einstellung** gekennzeichnete Optionen, darunter die Sprach-API, SideCars, Fernsteuerung und Umgebungsvariablen. |
+| CodeNomad-Konfiguration | Gemeinsame UI-Einstellungen und als **Server-Einstellung** gekennzeichnete Optionen, darunter Sprachanbieter und Sprachauswahl, SideCars, Fernsteuerung und Umgebungsvariablen. |
 | Sprach-Engines | Die [Diktier-Engine der Desktop-App](voice.md#desktop-dictation) gilt für alle Projekte auf diesem Gerät. Die [Gesprächs-Engine](voice.md#conversation) gilt für das Desktop-Profil bzw. das Browserprofil und den verbundenen Server. |
 | Fenster-/Projekt-Tab-Layout | CodeNomad-Ansichtszustand: offene Panels, ausgewählte Tabs, Zustand des Lesebereichs sowie wiederherstellbare Entwürfe und Layout. |
 | Globale/projektbezogene OpenCode-Einstellungen | Native Plugin-/Konfigurationsänderungen im angezeigten Umfang. Projektsteuerung benötigt ein aktives Projekt/eine Location. |
@@ -39,7 +39,7 @@ Werden Farben schwer lesbar, wählen Sie **Kontrast → Ein**. Sie können auch 
 
 ## Computer wach halten {#keep-computer-awake}
 
-In der lokalen Desktop-App ist **Einstellungen → Allgemein → Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Einstellung, um unter Windows, macOS und Linux den Ruhezustand bei einem geöffneten lokalen Fenster zu verhindern, auch wenn es minimiert ist. Bei deaktivierter Einstellung verhindert aktive Arbeit weiterhin den Ruhezustand. Der Bildschirm kann sich in beiden Fällen abschalten. Eine noch laufende Hintergrund-Shell im Ordner der angezeigten Unterhaltung zählt als aktive Arbeit; Shells in anderen Tabs oder Ordnern nicht.
+In der lokalen Desktop-App ist **Einstellungen → Allgemein → Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Option, um den System-Ruhezustand unter Windows, macOS und Linux zu verhindern, solange der lokale Desktop-Server läuft, auch bei geschlossenen Fenstern oder nach dem Start bei der Anmeldung, bis Sie den Server vollständig beenden. Ist sie deaktiviert, verhindern aktive Agenten-Sitzungen, laufende Missionen und eine Hintergrund-Shell in der angezeigten Unterhaltung weiterhin den Ruhezustand; nach Abschluss der Arbeit geht das System normal in den Ruhezustand. Der Bildschirm kann sich in beiden Fällen abschalten.
 
 ## Autonome Berechtigungen für neue Unterhaltungen {#new-conversation-permissions}
 
@@ -79,12 +79,12 @@ Ordnen Sie jeden Statusabschnitt per Ziehen an seinem Griff oder mit den Tasten 
 
 Status enthält Tokeninformationen, Berechtigungen, Anbieternutzung, Hintergrund-Shells, MCP und Plugins. Solange die Unterhaltung ein [Ziel](conversations.md#goal) hat, zeigt eine Zielzeile über diesen Abschnitten es an; diese Zeile ist kein Abschnitt und lässt sich weder ausblenden noch verschieben. Ausblenden deaktiviert keinen Dienst und widerruft keine Rechte. Schmale Layouts schließen Panels, die nicht mehr passen, statt die Unterhaltung einzuengen; ein dort geöffnetes Panel schwebt über ihr, und ein schwebendes Panel zu öffnen schließt das andere.
 
-Das integrierte Layout gilt für das Fenster. Das [Kästchen Missionen](missions.md#activation) ändert auch die globale Plugin-Aktivierung und wird beim Ziehen über Kästchen übersprungen. Erweiterungskästchen aktivieren Code in allen Projekten dieser Konfiguration. **Zurücksetzen** ändert keine Erweiterungszustimmung. Siehe [Panel-Erweiterungen](extensions.md).
+Das integrierte Layout gilt für das Fenster. Das [Kästchen Missionen](missions.md#activation) schaltet Missionen auch ein oder aus und wird beim Ziehen über Kästchen übersprungen. Erweiterungskästchen aktivieren Code in allen Projekten dieser Konfiguration. **Zurücksetzen** ändert keine Erweiterungszustimmung. Siehe [Panel-Erweiterungen](extensions.md).
 
 ## Verlaufsdetails und Eingabegröße {#transcript-composer}
 
-1. Öffnen Sie **Chat**, um Standarddetails des Verlaufs zu wählen. Vorgaben sind **Nichts**, **Minimal**, **Ausgewogen** und **Alles**; Einzeländerungen erzeugen **Benutzerdefiniert**.
-2. Legen Sie den **Standardzustand** jeder Zeile fest (**Ausgeblendet**, **Eingeklappt** oder **Erweitert**), oder verwenden Sie das Popup **Nachrichteninhalt** der Unterhaltung mit denselben Einstellungen. Bei **Werkzeuggruppen** zeigt **Deaktiviert** jeden Aufruf auf einer eigenen Karte; **Eingeklappt** und **Erweitert** legen den Anfangszustand der Gruppen fest.
+1. Öffnen Sie das Popup **Nachrichteninhalt** der Unterhaltung, um Standarddetails des Verlaufs zu wählen. Vorgaben sind **Nichts**, **Minimal**, **Ausgewogen** und **Alles**; Einzeländerungen erzeugen **Benutzerdefiniert**.
+2. Blenden Sie jede Zeile mit ihrer Augen-Schaltfläche ein oder aus und klappen Sie sie mit ihrer Pfeilschaltfläche auf oder zu. Unter **Werkzeuggruppen** schalten Sie das Auge aus, um jeden Aufruf einzeln anzuzeigen, oder verwenden den Pfeil, um Gruppen standardmäßig zu öffnen.
 3. Aktivieren Sie unter **Allgemein** nach Bedarf **Nachrichten-Zeitleiste anzeigen**, **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen**, **Diffs von Tool-Aufrufen geteilt anzeigen** und **Gesendete Prompts in die Warteschlange stellen** (Prompts, die während der Arbeit einer Sitzung gesendet werden, einreihen statt sie einzuschieben).
 4. Ändern Sie die Größe des Eingabefelds über dessen Größensteuerung; lange Entwürfe scrollen im Feld.
 
@@ -110,7 +110,7 @@ Die ungelesene Glocken-/Verlaufszahl, die nur an den Verlauf geleitete Benachric
 
 Wenn das System Benachrichtigungsaktionen unterstützt, zeigt ein Klick auf die Benachrichtigung die Unterhaltung an, sofern sie noch geöffnet ist. Ob das Fenster in den Vordergrund kommt, hängt von der Desktop-Umgebung ab.
 
-In einem unterstützten HTTPS-Browser oder einer installierten Web-App (fügen Sie CodeNomad unter iOS zuerst zum Home-Bildschirm hinzu) können Sie unter **Push-Benachrichtigungen** Web-Push-Meldungen im Hintergrund für **Direktnachrichten**, **Eingabe erforderlich** und **Sitzung abgeschlossen** aktivieren. Push-Meldungen zeigen nur generische Beschriftungen ohne Nachrichtentext oder Sitzungs-IDs; beim Öffnen wird der Ziel-Thread nach der Authentifizierung geladen, und beim Entkoppeln oder Widerrufen des Geräts wird das Abonnement automatisch beendet.
+In einem unterstützten HTTPS-Browser oder einer installierten Web-App (fügen Sie CodeNomad unter iOS zuerst zum Home-Bildschirm hinzu) können Sie unter **Push-Benachrichtigungen** Web-Push-Meldungen im Hintergrund für **Direktnachrichten**, **Eingabe erforderlich** und **Sitzung abgeschlossen** aktivieren. Push-Meldungen zeigen nur generische Beschriftungen ohne Nachrichtentext oder Sitzungs-IDs; beim Öffnen wird nach der Authentifizierung der betreffende Direktnachrichten-Thread oder die betreffende Unterhaltung angezeigt, und beim Entkoppeln oder Widerrufen des Geräts wird das Abonnement automatisch beendet.
 
 ## Erweiterte Optionen {#advanced}
 
@@ -123,7 +123,7 @@ Für Konfigurationsdateien muss eine Verbindung zu einem laufenden OpenCode-Dien
 
 | Option | Wirkung und Vorsicht |
 | --- | --- |
-| Automatische Bereinigung leerer Sitzungen | Beim Erstellen einer Sitzung werden leere Sitzungen im aktuellen Projekt bereinigt. Tabs anderer Server behalten ihren Navigationsverlauf. Lassen Sie die Option aus, um leere Sitzungen zu behalten. |
+| Automatische Bereinigung leerer Sitzungen | Standardmäßig aktiviert: Beim Erstellen einer Sitzung werden die leeren Sitzungen des aktuellen Projekts gelöscht. Tabs anderer Server behalten ihren Navigationsverlauf. Schalten Sie die Option aus, um leere Sitzungen zu behalten. |
 | Statusanzeigen von Unteragenten beibehalten | Behält ungesehene Inaktivitätsmarkierungen bis zur Ansicht, statt sie nach fünf Sekunden auszublenden. |
 | Vorhandenes Fenster beim zweiten Start fokussieren | Nur nativer Desktop; ändert Zweitstartverhalten, nicht Tab-Erstellung. |
 | Anbieterguthaben | Zeigt zusätzliche Guthaben unter Nutzung; kauft keine Guthaben und wechselt keine Konten. |

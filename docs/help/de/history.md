@@ -2,6 +2,8 @@
 
 Gespeicherter Verlauf, aktuell angezeigter Gesprächsverlauf und komprimierter Modellkontext sind getrennte Dinge. Wählen Sie Navigation oder Filter, bevor Sie etwas löschen.
 
+Um den Verlauf zu lesen und zu bereinigen, muss CodeNomad auf demselben System laufen wie OpenCode. Läuft OpenCode in WSL oder auf einem anderen Computer, betreiben Sie CodeNomad auch dort.
+
 ## Gesamten Verlauf durchsuchen {#full-history-search}
 
 1. Öffnen Sie **Chat-Verlauf durchsuchen** im Unterhaltungskopf oder verwenden Sie das zugewiesene Tastenkürzel (standardmäßig **Ctrl/Cmd+F**).
@@ -37,14 +39,14 @@ Die Suche klappt das gewählte Ergebnis auf. Ist es ausgeblendet, blende seinen 
 
 | Vorgang | Wo | Umfang und Folgen |
 | --- | --- | --- |
-| Anzeigefilter | **Nachrichteninhalt** oder **Einstellungen → Chat** | Gemeinsame Anzeigeeinstellungen; Inhalte ausblenden/einklappen, ohne sie zu löschen |
+| Anzeigefilter | **Nachrichteninhalt** | Gemeinsame Anzeigeeinstellungen; Inhalte ausblenden/einklappen, ohne sie zu löschen |
 | Komprimierung | Palette **Sitzung komprimieren** | Native Zusammenfassung/Kontextkomprimierung der ausgewählten Sitzung, keine Löschung technischer Ausgabe |
 | Einzelantwort bereinigen | Nachricht **Weitere Aktionen → Tools und Denkprozesse aus dieser Antwort entfernen** | Entfernt geeignete abgeschlossene technische Teile dauerhaft; behält endgültigen Text |
 | Technische Sitzungsbereinigung | Palette **Sitzungs-Tools und Denkprozesse entfernen** | Denkprozesse, Tools oder ältere Nachrichten entfernen |
 | Sitzung löschen | Sitzungszeile **Sitzung löschen** oder Löschung ausgewählter Sitzungen | Löscht die native Unterhaltung und ihre nachgeordneten Untersitzungen/Verläufe nach Bestätigung rekursiv; nicht rückgängig zu machen |
 | Sitzungen bereinigen | Befehlspalette | Weiter gefasste Sitzungslöschung, keine Anzeige- oder Kontextgrößeneinstellung |
 
-**Nachrichteninhalt** gilt unterhaltungsübergreifend. Wählen Sie oben darin oder in **Einstellungen → Chat** eine Voreinstellung (**Nichts**, **Minimal**, **Ausgewogen** oder **Alles**) und passen Sie dann einzelne Zeilen an; das Voreinstellungsmenü von **Nachrichteninhalt** zeigt dann **Benutzerdefiniert**. Eine andere Voreinstellung bewahrt diese Zeilen: Wählen Sie erneut **Benutzerdefiniert**, um zu ihnen zurückzukehren. Werkzeuge auszublenden deaktiviert sie nicht, ändert keine Berechtigungen und entfernt keine gespeicherten Ausgaben. Damit die Darstellung reaktionsfähig bleibt, zeigen sehr große Nachrichten an einer Auslassung **… weitere anzeigen**, und sehr langer Text oder sehr lange Werkzeugausgabe endet an einer Zeile **… weitere Zeichen ausgeblendet** mit **Alles anzeigen** oder, wenn noch viel übrig ist, **… weitere anzeigen**, was mehrere Schritte erfordern kann. Beides einzublenden betrifft nur die Anzeige und stellt keine gelöschten Inhalte wieder her. Ziehen Sie über die Augen- oder Pfeilschaltflächen, um mehrere Zeilen auf einmal einzustellen: Die erste Schaltfläche, die Sie verlassen, wird umgeschaltet, und jede überstrichene Schaltfläche derselben Spalte übernimmt ihren neuen Zustand. Die Unterhaltung wird aktualisiert, sobald Sie loslassen.
+**Nachrichteninhalt** gilt unterhaltungsübergreifend. Wählen Sie oben darin eine Voreinstellung (**Nichts**, **Minimal**, **Ausgewogen** oder **Alles**) und passen Sie dann einzelne Zeilen an; das Voreinstellungsmenü von **Nachrichteninhalt** zeigt dann **Benutzerdefiniert**. Eine andere Voreinstellung bewahrt diese Zeilen: Wählen Sie erneut **Benutzerdefiniert**, um zu ihnen zurückzukehren. Werkzeuge auszublenden deaktiviert sie nicht, ändert keine Berechtigungen und entfernt keine gespeicherten Ausgaben. Damit die Darstellung reaktionsfähig bleibt, zeigen sehr große Nachrichten an einer Auslassung **… weitere anzeigen**, und sehr langer Text oder sehr lange Werkzeugausgabe endet an einer Zeile **… weitere Zeichen ausgeblendet** mit **Alles anzeigen** oder, wenn noch viel übrig ist, **… weitere anzeigen**, was mehrere Schritte erfordern kann. Beides einzublenden betrifft nur die Anzeige und stellt keine gelöschten Inhalte wieder her. Ziehen Sie über die Augen- oder Pfeilschaltflächen, um mehrere Zeilen auf einmal einzustellen: Die erste Schaltfläche, die Sie verlassen, wird umgeschaltet, und jede überstrichene Schaltfläche derselben Spalte übernimmt ihren neuen Zustand. Die Unterhaltung wird aktualisiert, sobald Sie loslassen.
 
 Unter **Werkzeuggruppen** schalten Sie das Auge aus, um jeden Aufruf einzeln anzuzeigen, oder verwenden den Pfeil, um Gruppen standardmäßig zu öffnen. Jeder Werkzeugtyp behält seine eigene Sichtbarkeitseinstellung. **Alles** öffnet Gruppen standardmäßig; bei den anderen Voreinstellungen bleiben sie eingeklappt.
 
@@ -93,6 +95,6 @@ Die automatische Bereinigung und **Sitzungen bereinigen** löschen nur nachweisl
 
 Beim Löschen einer Sitzung schließt sich ihre Webvorschau. Vorschauen auf anderen Servern bleiben geöffnet, auch wenn zwei Sitzungen dieselbe ID haben.
 
-Wenn eine Unterhaltung beim Bereinigen verschwindet, finden Sie ihren Entwurf und ihre Anhänge im Eingabefeld für eine neue Unterhaltung im Projekt. Mit **Entwurf wechseln** öffnen Sie einen gespeicherten Entwurf, ohne den aktuellen zu überschreiben. Das gilt auch beim erneuten Öffnen des Projekts.
+Wenn eine Unterhaltung beim Bereinigen verschwindet, finden Sie ihren Entwurf und ihre Anhänge im Eingabefeld für eine neue Unterhaltung im Projekt. Das gilt auch beim erneuten Öffnen des Projekts.
 
 Löschen entfernt Unterhaltungen, keine Git-Commits, und macht keine Dateisystem-/externen Auswirkungen rückgängig. Bei teilweise erfolgreicher Bereinigung bleiben bereits gelöschte Sitzungen gelöscht. Prüfen Sie vor dem Wiederholen die verbleibende Liste und Fehler. Siehe [Unterhaltungen](conversations.md) zu Forks/Rücknahme und [Projekte](projects.md) zum Löschen temporärer Ordner oder Worktrees.

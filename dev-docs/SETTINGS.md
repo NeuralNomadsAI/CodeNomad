@@ -21,22 +21,24 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 
 | Section | Current behavior and source (under `packages/rune-app/src/settings/`) |
 |---|---|
-| General | `general.rs`, `fonts.rs`, `behavior.rs`, `data_profiles.rs`, `startup_state.rs`: locale, appearance, optional custom interface and monospace font stacks (`ui.settings.uiFontFamily`, `ui.settings.monoFontFamily`, applied live via `Tx::set_font_families`), defaults for new conversations, active-subsession auto-expansion, and startup restoration. **Autonomous permissions for new conversations** is checked by default (`ui.settings.newConversationPermissions`: `autonomous`); unchecking it selects `supervised`. **Status → Permissions** controls the mode of an existing conversation. Data profiles are folded inside Restore previous state. **Keep computer awake** (`platform/wake_lock.rs`) uses Rune's system-sleep lock (`rune::KeepAwakeGuard`, `KeepAwakeScope::System`) on desktop (Windows, macOS, and Linux D-Bus/portal) while enabled on a local window or when eligible conversations are working or a workspace background shell runs; it permits display sleep. |
+| General | `general.rs`, `fonts.rs`, `behavior.rs`, `data_profiles.rs`, `startup_state.rs`: locale, appearance, optional custom interface and monospace font stacks (`ui.settings.uiFontFamily`, `ui.settings.monoFontFamily`, applied live via `Tx::set_font_families`), defaults for new conversations, active-subsession auto-expansion, and startup restoration. **Autonomous permissions for new conversations** is checked by default (`ui.settings.newConversationPermissions`: `autonomous`); unchecking it selects `supervised`. **Status → Permissions** controls the mode of an existing conversation. Data profiles are folded inside Restore previous state. **Keep computer awake** (`platform/wake_lock.rs`) uses Rune's system-sleep lock (`rune::KeepAwakeGuard`, `KeepAwakeScope::System`) on desktop (Windows, macOS, and Linux D-Bus/portal) while enabled on a local window or when eligible conversations are working or a workspace background shell runs; the desktop server (`packages/server-rs/src/host/wake_lock.rs`) also holds a system-sleep lock while `ui.settings.keepComputerAwake` is enabled (including with all windows closed or after login start) or a session works. Both permit display sleep. |
 | Memory in General | `memory.rs`, `memory/`: enable, global/project review, revision-checked edit and Forget, and one-shot Tidy up under the captured workspace and authorized directory. See [Agent memory](AGENT_MEMORY.md). |
-| Chat | `conversation.rs`, `transcript_preset.rs`, `transcript_filters/`: message detail presets and per-row visibility/expansion share the transcript popover's owner. Pointer sweeps commit as a batch and restore the last visible expansion. |
+| Chat | `remote/telegram.rs`, `remote/discord.rs`, `remote/slack.rs`: the Telegram, Discord and Slack bridge cards of the selected server. Every connected client manages them. While the server is only being rechecked the cards stay, actions disabled; a failed read replaces them with the connection error. |
 | Keyboard shortcuts | `shortcuts.rs`, `shortcuts/`: [keyboard shortcuts](HOTKEYS.md). |
 | Notifications | `notification_routing.rs`, `notification_settings.rs`: nine categories with independent Screen, History and System choices. The first routing table uses `osNotificationsEnabled`, `notifyOnNeedsInput` and `notifyOnIdle` for System defaults. Enabling a System route requests OS/browser permission in that gesture only in the `Ask` state. |
-| Voice | `speech/{view,device,conversation,shared}.rs`: Dictation, Playback and Conversation; lazy `/api/speech/capabilities`, server-owned speech credentials, and Classic as the conversation default. Preserve sibling settings when saving credentials; explicit `null` clears a saved key. `speech/device.rs` protects `device-speech/choice.json` with `choices.lock` (15-second stale threshold), shows remaining Hex bytes before activation and cancels owned preparation on departure. The server exposes only credential presence, model and voice for Gemini Live and OpenAI Realtime (`packages/server-rs/src/speech/config.rs`). See [desktop speech](DESKTOP_SPEECH.md). |
-| Remote Access | `remote.rs`, `remote/`: host tunnel lifecycle, web preview permission, paired devices, one-time pairing links and QR codes. `remote/direct.rs` manages saved listening mode, advertised addresses and password; it rechecks the auth state after password settlement. On restart, the server applies the saved mode only for a native-parent launch with HTTPS, `--host-from-config` and no address override (`packages/server-rs/src/host/cli.rs`). Standalone deployments choose their listen address at launch with `--host` or `CLI_HOST`, subject to `CODENOMAD_LOCKED_HOST`. See [Remote Control](REMOTE_CONTROL.md). |
+| Voice | `speech/{view,device,conversation,shared,voice}.rs`: one card each for Dictation, Playback and Conversation, without headings: an `aligned_picker_row` choosing among what works (and the current choice) of the registered [voice providers](DESKTOP_SPEECH.md#voice-providers), with `+` to Providers → Voice and, for server dictation and playback, a test button, both before the list when wide so it lines up with the rows below. Below it come the card's own rows: the prompt voice input switch and the Hex download, the voice field, then the playback mode and output format (hidden while the device's voices read). A problem is written under its row and one retry row at the top covers an unreachable server. Lazy `/api/speech/capabilities`, Classic as the conversation default. Selectors save at once and each save is a patch that preserves sibling settings. `speech/device.rs` protects `device-speech/choice.json` with `choices.lock` (15-second stale threshold), shows remaining Hex bytes before activation and cancels owned preparation on departure. See [desktop speech](DESKTOP_SPEECH.md). |
+| Remote Access | `remote.rs`, `remote/`: host tunnel lifecycle, web preview permission, paired devices, one-time pairing links and QR codes. `remote/direct.rs` manages saved listening mode, advertised addresses and password; it rechecks the auth state after password settlement. The server reads the saved mode at startup, only for a desktop launch with HTTPS, `--host-from-config` and no address override (`packages/server-rs/src/host/cli.rs`); on desktop, **File → Quit Completely** then reopening applies a change. Standalone deployments choose their listen address at launch with `--host` or `CLI_HOST`, subject to `CODENOMAD_LOCKED_HOST`. See [Remote Control](REMOTE_CONTROL.md). |
 | Servers | `servers.rs`, `host_support.rs`: saved server profiles, offline SSH alias saves and TLS consent on certificate-trust failures. Rune echoes `X-CodeNomad-Server-Profiles-Revision` on saved-profile PATCHes only if the authoritative UI-state read supplied it. Under the write lock, the server returns 409 for a supplied revision that mismatches `ui.remoteServers`. The `saved-profile-open` flow hands the selected destination to the originating project window. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership). |
-| OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Desktop Preferences can also [view a paired server's log](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
-| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Follow [a favorite in the composer](#which-model-does-enter-select-after-a-star-click). Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
+| OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Logs open for [the local target, a paired browser's own server and an admitted saved server](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. From the desktop, the entry starts the CodeNomad server, which then starts OpenCode; a standalone server's entry starts OpenCode directly, including an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
+| Providers | `providers.rs`, `providers/`: Models opens by default; Web search, Images and Voice load on demand. Voice (`speech/sound/`) edits the CodeNomad server's [voice providers](DESKTOP_SPEECH.md#voice-providers), their keys and models: it needs no project and never receives a key. It follows Models: a picker with **Connect** offers OpenAI and Gemini while they have no key, and a compatible service; each connected service is a card with what it does and, in its header, edit and remove. Connecting and editing use the shared dialog; the trash clears a saved key or removes a compatible service after confirmation, and an environment key shows a lock instead. Models handles saved accounts and model visibility. Follow [a favorite in the composer](#which-model-does-enter-select-after-a-star-click). Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
 | Stats | `stats.rs`, `stats/{controls,dates,state,view}.rs`: [period navigation](#returning-to-the-same-stats-period) and [project and tool filters](#reading-project-stats-without-changing-the-saved-period) use the captured project's backend. Reads cancel on attachment loss or a hidden web document and revalidate on return. Model and tool tables use 25-row pages with **First**, **Previous**, **Next** and **Last** controls and clamp the page when the list shrinks. |
 | SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
 | Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
 | Info | `info.rs`, `info/diagnostics.rs`: versions, support, update feed (`stable`, `preview`, `alpha`), and copy/save diagnostics. The bug report prefills CodeNomad and OpenCode versions, client OS, runtime/platform and window context, UI source, server OS and architecture, and browser information when available. It checks the published form and uses a Markdown fallback for a confirmed incompatible schema (`crates/codenomad-client/src/settings/info.rs`). |
+
+Message detail presets and per-row visibility/expansion are in the conversation header's **Message content** menu (`settings/transcript_preset.rs`, `settings/transcript_filters/`). Pointer sweeps commit as a batch and restore the last visible expansion.
 
 `settings/{appearance,contrast,web_contrast,palettes}.rs` separates contrast writes from palette edits and reconciles failed contrast writes authoritatively. Host `ui.settings.highContrast` defaults to `auto`, following the platform contrast preference, including `prefers-contrast: more` on Web. The 13-color workbench supports live drafts and built-in overrides and reset. The 50-preset limit applies to creation; valid saved presets beyond it remain readable. Preserve unrelated slots and merge only edited fields into a freshly read preset. See [contrast curve](PALETTE_SOURCES.md#contrast-curve).
 
@@ -66,8 +68,61 @@ During a [cold Servers opening](COMMAND_PALETTE.md#why-did-preferences-open-on-g
 delay `GET /api/meta` and tab to **Restore previous state**. A supported
 destination replaces General. If support is withdrawn on a verified local
 host, General stays open and the switch should keep focus as Memory appears.
-For a disabled switch, check primary workspace ownership and pending startup
-commands before investigating focus.
+For a disabled switch, check [profile ownership](../packages/rune-app/src/workspace/state/persistence_state.rs),
+pending startup commands and any profile change or reload in progress.
+
+## Which drafts return after turning restoration back on?
+
+Use two desktop windows in one temporary profile. Turn **Restore previous
+state** off in A, type a short unsent message in each window, then turn
+restoration on in A. Let B finish applying the change and quit without
+editing anything else. Both messages return:
+
+- **A issued the command.** After a confirmed disable, the
+  [store](../packages/rune-app/src/platform/storage/native/lifecycle.rs)
+  removes old startup files before enabling restoration. The
+  [workspace](../packages/rune-app/src/workspace/persistence/mutations.rs)
+  then marks everything still open for saving.
+- **B received a new generation.** An explicit clear also produces a new
+  generation with restoration enabled. The
+  [registry](../packages/rune-app/src/platform/storage/native/windows.rs)
+  records whether the last clear ran while restoration was off. Only then
+  does the policy report `reactivated`, and B marks its open content for
+  saving once its old files are gone.
+
+After an explicit clear with restoration on, B's unchanged revision
+[suppresses the snapshot](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+even on exit. An edit made in B after it starts applying the clear lets it
+[rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
+
+The [two-window test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+also covers a window that misses the disabled step, and a clear that lands
+before B reads the reactivation result. B finishes the first policy before
+starting the next one, so the later clear wins.
+
+Turning restoration off then on saves what is still open, including content
+that survived an earlier clear on screen.
+
+### A notification arrives during a local change
+
+If A loses its draft, trace the [watcher](../packages/rune-app/src/platform/window_restore.rs).
+It can read the new generation while `restore-enabled.json` still says
+`false`. The [restart test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+queues that observation, confirms the local command, then delivers the final
+policy. Check the message after reopening A without another edit.
+
+Before removing files, the [store](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
+rereads both values. A stale notification leaves the live draft eligible
+for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
+**Retry** applies the same policy again, because the watcher reports each
+change once. It keeps the revisions of the first attempt, so text typed since
+the clear is saved. If the window had already accepted that generation while
+restoration was off, its content is marked for saving once the preference is
+read again, through **Retry**, a repeated notification or the Settings switch.
+
+Repairing an unreadable preference within the same generation reloads the
+existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
+blocks a blank revision 8 from overwriting revision 7 during that read.
 
 ## Why did a file draft return after clearing startup state?
 
@@ -126,7 +181,9 @@ In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_p
 **Enter**. The first row now belongs to **Favorites**. The request still
 selects `claude-sonnet`, even though its position changed.
 
-Trace three decisions in the [picker](../packages/rune-app/src/composer/model_picker.rs):
+The composer and Mission model fields share one [picker](../packages/rune-app/src/model_picker/mod.rs).
+Trace three decisions, with `choose_base` in the
+[composer's adapter](../packages/rune-app/src/composer/model_picker.rs):
 
 1. `overlay` reads favorites and hidden models from settings. With an empty
    search and the favorites filter inactive, `visible_groups` puts each
@@ -350,10 +407,6 @@ with the Chromium fixture:
 For a failed save, trace `settings.preferenceSaveFailed` from the
 [settings poll](../packages/rune-app/src/settings/poll.rs) through
 [`variant_for`](../packages/rune-app/src/shell/notifications/messages.rs).
-In the [Chat preset fixture](../packages/rune-app/fixtures/providers-web/checks-providers.mjs),
-selecting **Everything** returns `503` on the configuration PATCH.
-Check the assertive region for **Could not save the preference.** and
-the dialog for **Retry**. Activating Retry sends a PATCH that returns `200`.
 
 ## Counting conversations on the app icon
 
@@ -457,38 +510,64 @@ after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
 discards the offer and requests new metadata and a new check. See also
 [the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
 
-### Did the standalone server restart?
+### Did the server restart?
 
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
 use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
 reports `serverSelfUpdate.supported` and `server-restart` separately.
-In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), a
-paired server can check for updates while a paired browser gets a 404.
+`server-shutdown` announces `POST /api/host/shutdown` to every signed-in client;
+Info shows **Stop server** only when the selected server reports it.
+In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), any
+signed-in client (local caller, paired browser or paired server, including
+browsers relayed through a paired host) can see `server-restart` and call
+`POST /api/server/restart`, while `GET`/`POST /api/server/update` remain
+standalone and paired-server only (`404` for paired browsers).
 
 Follow the [requests](../crates/codenomad-client/src/settings/server_admin.rs)
-to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
+to the [server](../packages/server-rs/src/host/upgrade/api.rs):
 
 1. `GET /api/server/update` checks availability. In the
    [loopback test](../packages/server-rs/src/host/upgrade/tests.rs),
    the check finds `1.3.0` and leaves the `1.2.1` installation intact.
 2. `POST /api/server/update` runs the upgrade in a separate task that holds
    the update lock through a client disconnect. A successful upgrade replaces
-   the binary, web files and plugins, then schedules a restart.
+   the binary and web files, then schedules a restart.
    `POST /api/server/restart` requests a restart on its own. Both return
-   `409 update_in_progress` if the update lock is busy.
-3. `restarting: true` acknowledges the request. The server schedules shutdown
-   after 250 ms and [exits with code 75](../packages/server-rs/src/main.rs)
-   for its supervisor. Info waits three seconds after acknowledgement before
-   requesting fresh metadata. Check the returned server version to confirm
-   the upgrade, especially if the original response was lost.
+   `409 update_in_progress` if the update lock is busy. A quick second restart
+   request is harmless; a shutdown request (`POST /api/host/shutdown` or a
+   termination signal) overrides a pending restart. The first signal finishes a
+   clean stop; a second exits at once.
+3. `restarting: true` acknowledges the request (if a shutdown won during
+   `POST /api/server/update`, the response reports `restarting: false`).
+   `POST /api/server/restart` answers `409 exe_unavailable` and keeps serving
+   when the startup executable file is missing. Once accepted, the server
+   schedules shutdown after 250 ms, drains listeners, and
+   releases `runtime.json` and `server.lock` immediately before the replacement
+   starts. Only a Windows desktop daemon under
+   `server-login-launcher.exe --supervise` [exits with code 75](../packages/server-rs/src/main.rs):
+   that launcher restarts it at once, outside its crash count, and a requested
+   stop leaves it with code 0 even when a drain times out. Every other `serve`
+   server [relaunches itself](../packages/server-rs/src/host/relaunch.rs):
+   `exec` of the startup executable path on Unix, which keeps the PID for a
+   shell, service manager or container, and a no-window spawn on Windows that
+   waits for its predecessor. A self-update installs the new version at that
+   same path. The exiting server writes its requested and bound ports to
+   `restart-ports.json` in the data folder and deletes it if the relaunch fails.
+   The next server reads and deletes that file at startup (a desktop daemon once
+   it holds `server.lock`), ignores it after five minutes, and keeps a bound
+   port when the requested one is unchanged.
+   Servers with `CODENOMAD_NATIVE_PARENT=1` omit `server-restart`. Info waits
+   three seconds after acknowledgement before requesting fresh metadata. Check
+   the returned server version to confirm the upgrade, especially if the
+   original response was lost.
 
 ### Which files survived a failed portable server update?
 
 For `502 update_failed` from `POST /api/server/update`, check the server's
 `upgrade` log for `Server update failed` and the paths following
 `rollback incomplete`. The [handler](../packages/server-rs/src/host/upgrade/api.rs)
-schedules a restart only on `Upgraded`. Inspect the executable, `public/`
-and `plugins/` separately before retrying.
+schedules a restart only on `Upgraded`. Inspect the executable and `public/`
+separately before retrying.
 
 The [portable installer](../packages/server-rs/src/host/upgrade/mod.rs)
 records each successful rename and installs the executable last. Compare
@@ -497,7 +576,7 @@ three cases in the [rollback tests](../packages/server-rs/src/host/upgrade/tests
 | Failure | Expected state |
 |---|---|
 | Incomplete archive | Validation precedes the swap. The current executable and any existing `.old` copy remain intact. |
-| A broken `plugins/` link blocks installation after a new `public/` was installed | Undo runs in reverse order. The original executable returns and the newly added `public/` disappears, restoring its initial absence. |
+| A broken `public/` link blocks installation of the new web files | Undo runs in reverse order. The original executable returns and the link stays. |
 | A restore destination is occupied | The saved copy and the occupant both survive. Rollback still attempts the remaining paths and reports each failed move. Preserve those backups. |
 
 For a [managed user service](../packages/server-rs/install/README.md#release-serial-and-key-rotation),

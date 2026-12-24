@@ -10,18 +10,24 @@
 //! Every location also stays under the authorized scope (`App::scope`). WSL is not ported.
 mod git_discovery;
 mod media_path;
+mod session;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use git_discovery::shares_common_directory_strict;
 pub use git_discovery::{common_directory, resolve_directory, within};
 use git_discovery::{head_cannot_name_repository, repository_root, shares_common_directory};
-pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
+pub(crate) use git_discovery::{shares_common_directory_strict, strict_discover_common_directory};
+pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
+pub(in crate::worktrees) use media_path::{FastPlacement, fs_event_owner, plain_subfolder, resolve_read_placement};
 pub(crate) use media_path::{
-    catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory, media_directory_with_slot,
-    resolve_media_path, resolve_media_path_checked,
+    awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
+    media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
+};
+pub(crate) use session::{
+    canonical_standalone, capture_standalone_git_common, resolve_session_directory, resolve_session_target,
+    resolve_standalone_checked, standalone_checkout_live,
 };
 
 use crate::{App, Workspace};
@@ -82,6 +88,14 @@ impl DirectoryProof {
 
     pub(crate) fn media_root(root: PathBuf, root_id: String) -> Self {
         Self { tree: None, source: None, root: Some((root, root_id)), external: false, media: true, authority: None }
+    }
+
+    pub(super) fn from_media_trees(
+        tree: super::inventory::Tree,
+        source: Option<super::inventory::Tree>,
+        external: bool,
+    ) -> Self {
+        Self { tree: Some(tree), source, root: None, external, media: true, authority: None }
     }
 
     pub(crate) fn root_direct() -> Self {
@@ -235,42 +249,6 @@ pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
         }
     }
     None
-}
-
-/// Capture the checkout that authorizes an existing folder on the SSE event path using only the
-/// isolated registered-only SSE inventory cache (never triggering HTTP `worktree.refresh` or
-/// acquiring a new daemon connection, matching TS `manager.ts:485-503`).
-pub(crate) async fn capture_event_directory(
-    app: &crate::Shared,
-    workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
-    physical: &Path,
-) -> Option<DirectoryProof> {
-    if !physical.starts_with(&app.scope) || !physical.is_dir() {
-        return None;
-    }
-    let external = !physical.starts_with(&workspace.path);
-    if physical == workspace.path
-        || !external && matches!(crate::diagnostics::suppress(super::root_only(workspace)).await, Ok(Some(true)))
-    {
-        return Some(DirectoryProof { external, ..DirectoryProof::root_direct() });
-    }
-    if external && !shares_common_directory(&workspace.path, physical).await.ok()? {
-        return None;
-    }
-    let catalogue = super::inventory::receipt_catalogue(app, workspace, endpoint).await?;
-    let opened = workspace.path.clone();
-    let physical_owned = physical.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        if !catalogue.root_live_for(&opened) {
-            return None;
-        }
-        let proof = catalogue_proof(&catalogue, &physical_owned, external, ProofMode::Live)?;
-        proof.live(&physical_owned).then_some(proof)
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 /// Capture the checkout that authorizes an existing folder, for a final
@@ -468,6 +446,10 @@ impl LoadedOwnership {
         self.inventory.is_some() || self.directory_only
     }
 
+    pub(crate) fn project(&self) -> Option<&str> {
+        self.inventory.as_ref().map(|c| c.project.as_str())
+    }
+
     pub(crate) fn valid(&self, app: &App) -> bool {
         app.linked_events.lock().unwrap().valid(self.revision, self.inventory.as_ref().map(|c| c.project.as_str()))
     }
@@ -552,8 +534,7 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
-/// Memory and Direct channels need the authorized directory, owning workspace, and checkout root,
-/// so an exact opened root needs no worktree inventory lookup.
+/// The open project owning `directory`, if any. An exact opened root needs no worktree inventory lookup.
 pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Option<(Workspace, Owned)> {
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     if workspaces.is_empty() {
@@ -578,16 +559,6 @@ pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Opt
         }
     }
     None
-}
-
-/// Memory and Direct channels need the authorized directory (and owning workspace ID),
-/// so an exact opened root needs no checkout lookup.
-pub(crate) async fn resolve_session_owner(app: &App, directory: &str) -> Option<(uuid::Uuid, String)> {
-    resolve_session_ownership(app, directory).await.map(|(ws, owned)| (ws.id, owned.directory))
-}
-
-pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
-    resolve_session_owner(app, directory).await.map(|(_, dir)| dir)
 }
 
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered

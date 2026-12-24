@@ -41,6 +41,7 @@ fn check_root_dir_sync(dir: &str, expected: &std::path::Path) -> Result<bool, ()
 
 fn classify_batch_linked_dir(
     scope: &std::path::Path,
+    opened: &std::path::Path,
     cat: &linked::Catalogue,
     verified_common: Option<&inventory::Physical>,
     dir: &str,
@@ -65,6 +66,8 @@ fn classify_batch_linked_dir(
     }
     match cat.classify_canonical_directory(&path, verified_common, true) {
         Ok(Some(_)) => BatchDirOutcome::Owned,
+        // A conversation started in a plain subfolder is listed with its checkout's.
+        Ok(None) if ownership::plain_subfolder(scope, opened, &path) => BatchDirOutcome::Owned,
         Ok(None) => BatchDirOutcome::Miss,
         Err(()) => BatchDirOutcome::Stale,
     }
@@ -176,7 +179,7 @@ async fn run_refreshed_batch(
         let linked_res: Vec<(String, BatchDirOutcome)> = linked_candidates
             .into_iter()
             .map(|dir| {
-                let outcome = classify_batch_linked_dir(&scope, &cat, verified_common, &dir);
+                let outcome = classify_batch_linked_dir(&scope, &opened, &cat, verified_common, &dir);
                 (dir, outcome)
             })
             .collect();
@@ -314,7 +317,7 @@ pub(crate) async fn verify_session_list_batch(
             let linked_res: Vec<(String, BatchDirOutcome)> = linked_candidates
                 .into_iter()
                 .map(|dir| {
-                    let outcome = classify_batch_linked_dir(&scope, &cat, verified_common, &dir);
+                    let outcome = classify_batch_linked_dir(&scope, &opened, &cat, verified_common, &dir);
                     (dir, outcome)
                 })
                 .collect();

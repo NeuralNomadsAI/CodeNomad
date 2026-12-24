@@ -449,11 +449,6 @@ fn remove_session_preview(s: &mut State, session_id: &str) {
 }
 
 pub(crate) fn close_all(s: &mut State) {
-    // A running clear keeps only pages with an owner: apply it before releasing them.
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    crate::settings::startup_state::wait_for_flight(s, std::time::Duration::from_secs(5));
-    // Record which preview is open for the next launch before closing it.
-    crate::workspace::capture_files_mode(s);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         s.preview.native_browser_bridge = None;

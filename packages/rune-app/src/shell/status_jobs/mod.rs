@@ -1,7 +1,7 @@
-//! Right-panel Status: read-only non-shell session background jobs section.
+//! Right-panel Status: non-shell session background jobs section.
 //!
 //! Splits pure display projection and formatting (`model`), cancellable visible
-//! read state and invalidation (`state`), and Rune presentation (`view`).
+//! read state, invalidation and job stops (`state`), and Rune presentation (`view`).
 
 mod model;
 mod state;

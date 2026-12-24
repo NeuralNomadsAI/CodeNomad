@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::config::{VoiceConversationProvider, js_trim};
+use crate::direct::{voice::DirectTool, voice_conversation::ConversationTool};
 
 pub const LIVE_VOICE_PATH: &str = "/api/speech/conversation/live";
 pub const LIVE_VOICE_CLIENT_BYTES: usize = 32 * 1024;
@@ -10,11 +11,23 @@ pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
 pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
 pub const LIVE_VOICE_TRACKED_IDS: usize = 32;
 pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
-pub const LIVE_VOICE_ABSOLUTE_MS: u64 = 8 * 60_000;
+/// What a resumed call may repeat of its transcript.
+const HISTORY_BYTES: usize = 16 * 1024;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
-pub const LIVE_VOICE_TOOL_NAMES: [&str; 4] =
-    ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
+const SESSION_TOOLS: [&str; 4] = ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
+/// The last three act on ordinary conversations: an application that does not follow the open
+/// one gets the first four only.
+const DIRECT_TOOLS: [&str; 7] = [
+    "list_direct_threads",
+    "read_direct_thread",
+    "reply_direct_thread",
+    "answer_question_form",
+    "list_conversations",
+    "read_conversation",
+    "send_to_conversation",
+];
+const THREAD_TOOLS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveVoiceEngine {
@@ -54,7 +67,6 @@ pub enum LiveVoiceEndReason {
     Busy,
     SetupTimeout,
     Idle,
-    Duration,
     Limit,
     InvalidMessage,
     ProviderError,
@@ -71,7 +83,6 @@ impl LiveVoiceEndReason {
             Self::Busy => "busy",
             Self::SetupTimeout => "setup-timeout",
             Self::Idle => "idle",
-            Self::Duration => "duration",
             Self::Limit => "limit",
             Self::InvalidMessage => "invalid-message",
             Self::ProviderError => "provider-error",
@@ -106,12 +117,33 @@ impl LiveVoiceContext {
     }
 }
 
+/// What a call talks to. The client runs a session's tools; the server, which owns the
+/// threads, runs Direct's, so that call depends on no open conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveVoiceScope {
+    Session(LiveVoiceContext),
+    /// `Some` when the application follows the conversation open on screen, itself `None` when
+    /// there is none. Only then does the call reach ordinary conversations.
+    Direct(Option<Option<String>>),
+}
+
+impl LiveVoiceScope {
+    pub fn tool_names(&self) -> &'static [&'static str] {
+        match self {
+            Self::Session(_) => &SESSION_TOOLS,
+            Self::Direct(None) => &DIRECT_TOOLS[..THREAD_TOOLS],
+            Self::Direct(Some(_)) => &DIRECT_TOOLS,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveVoiceTool {
     SendToAgent { text: String },
     GetSessionStatus,
     GetLastReply,
     GetRecentErrors,
+    Direct(DirectTool),
 }
 
 impl LiveVoiceTool {
@@ -121,25 +153,51 @@ impl LiveVoiceTool {
             Self::GetSessionStatus => "get_session_status",
             Self::GetLastReply => "get_last_reply",
             Self::GetRecentErrors => "get_recent_errors",
+            Self::Direct(DirectTool::List) => "list_direct_threads",
+            Self::Direct(DirectTool::Read { .. }) => "read_direct_thread",
+            Self::Direct(DirectTool::Reply { .. }) => "reply_direct_thread",
+            Self::Direct(DirectTool::AnswerForm { .. }) => "answer_question_form",
+            Self::Direct(DirectTool::Conversation(ConversationTool::List { .. })) => "list_conversations",
+            Self::Direct(DirectTool::Conversation(ConversationTool::Read { .. })) => "read_conversation",
+            Self::Direct(DirectTool::Conversation(ConversationTool::Send { .. })) => "send_to_conversation",
         }
     }
 
     pub fn arguments_json(&self) -> Value {
         match self {
             Self::SendToAgent { text } => json!({ "text": text }),
-            Self::GetSessionStatus | Self::GetLastReply | Self::GetRecentErrors => json!({}),
+            Self::GetSessionStatus | Self::GetLastReply | Self::GetRecentErrors | Self::Direct(_) => json!({}),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveVoiceClientMessage {
-    Start { context: LiveVoiceContext },
-    Audio { pcm: String },
+    /// `history` is what was said before the connection was cut, when the call resumes.
+    Start {
+        scope: LiveVoiceScope,
+        history: Option<String>,
+    },
+    Audio {
+        pcm: String,
+    },
     AudioEnd,
-    Interrupt { response_id: String },
-    Truncate { item_id: String, content_index: u32, audio_end_ms: u64 },
-    ToolResult { id: String, output: String },
+    Interrupt {
+        response_id: String,
+    },
+    Truncate {
+        item_id: String,
+        content_index: u32,
+        audio_end_ms: u64,
+    },
+    ToolResult {
+        id: String,
+        output: String,
+    },
+    /// The conversation now open on the user's screen, during a Direct call.
+    Conversation {
+        session: Option<String>,
+    },
     Stop,
 }
 
@@ -201,8 +259,50 @@ pub fn read_live_voice_tool(name: Option<&Value>, args: Option<&Value>) -> Optio
         "get_session_status" if obj.is_empty() => Some(LiveVoiceTool::GetSessionStatus),
         "get_last_reply" if obj.is_empty() => Some(LiveVoiceTool::GetLastReply),
         "get_recent_errors" if obj.is_empty() => Some(LiveVoiceTool::GetRecentErrors),
+        // A wrong thread or an empty text is answered as a tool error, so the model can correct it.
+        "list_direct_threads" => Some(LiveVoiceTool::Direct(DirectTool::List)),
+        "read_direct_thread" => Some(LiveVoiceTool::Direct(DirectTool::Read { thread_id: argument(obj, "threadId") })),
+        "reply_direct_thread" => Some(LiveVoiceTool::Direct(DirectTool::Reply {
+            thread_id: argument(obj, "threadId"),
+            text: argument(obj, "text"),
+        })),
+        "answer_question_form" => Some(LiveVoiceTool::Direct(DirectTool::AnswerForm {
+            thread_id: argument(obj, "threadId"),
+            form_id: argument(obj, "formId"),
+            answers: obj.get("answers").cloned().unwrap_or_default(),
+        })),
+        "list_conversations" => conversation_tool(ConversationTool::List { title: argument(obj, "title") }),
+        "read_conversation" => conversation_tool(ConversationTool::Read { session_id: session_argument(obj) }),
+        "send_to_conversation" => {
+            conversation_tool(ConversationTool::Send { session_id: session_argument(obj), text: argument(obj, "text") })
+        }
         _ => None,
     }
+}
+
+fn conversation_tool(tool: ConversationTool) -> Option<LiveVoiceTool> {
+    Some(LiveVoiceTool::Direct(DirectTool::Conversation(tool)))
+}
+
+/// A session ID, or `null` when no conversation is open.
+fn read_open_conversation(value: &Value) -> Option<Option<String>> {
+    match value {
+        Value::Null => Some(None),
+        other => valid_identifier(Some(other)).map(|id| Some(id.to_owned())),
+    }
+}
+
+fn argument(obj: &Map<String, Value>, key: &str) -> String {
+    obj.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
+}
+
+/// Empty, the open conversation, only when the model named none. Anything but a string or null becomes an
+/// ID no session has, so the call is refused as a tool error.
+fn session_argument(obj: &Map<String, Value>) -> String {
+    if obj.get("sessionId").is_some_and(|id| !id.is_string() && !id.is_null()) {
+        return "?".to_owned();
+    }
+    argument(obj, "sessionId")
 }
 
 pub fn read_object(bytes: &[u8]) -> Option<Map<String, Value>> {
@@ -227,35 +327,56 @@ fn json_u64_int(value: Option<&Value>) -> Option<u64> {
     if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= (u64::MAX as f64) { Some(f as u64) } else { None }
 }
 
+fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
+    let history = match obj.remove("history") {
+        None => None,
+        Some(Value::String(text)) if text.len() <= HISTORY_BYTES => Some(text),
+        Some(_) => return None,
+    };
+    if obj.contains_key("scope") {
+        let open = match obj.remove("conversation") {
+            None => None,
+            Some(value) => Some(read_open_conversation(&value)?),
+        };
+        return (keys_match(&obj, &["type", "scope"]) && obj["scope"] == "direct")
+            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct(open), history });
+    }
+    if !keys_match(&obj, &["type", "context"]) {
+        return None;
+    }
+    let ctx = obj.get("context")?.as_object()?;
+    if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
+        return None;
+    }
+    let label =
+        |key: &str| ctx.get(key).and_then(Value::as_str).filter(|s| s.encode_utf16().count() <= 256).map(str::to_owned);
+    let status = match ctx.get("status")?.as_str()? {
+        "running" => "running",
+        "idle" => "idle",
+        "waiting_permission" => "waiting_permission",
+        "waiting_question" => "waiting_question",
+        _ => return None,
+    };
+    Some(LiveVoiceClientMessage::Start {
+        scope: LiveVoiceScope::Session(LiveVoiceContext {
+            project: label("project")?,
+            branch: label("branch")?,
+            worktree: label("worktree")?,
+            title: label("title")?,
+            status,
+        }),
+        history,
+    })
+}
+
 pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMessage> {
     match obj.get("type")?.as_str()? {
-        "start" => {
-            if !keys_match(obj, &["type", "context"]) {
+        "start" => read_start(obj.clone()),
+        "conversation" => {
+            if !keys_match(obj, &["type", "sessionId"]) {
                 return None;
             }
-            let ctx = obj.get("context")?.as_object()?;
-            if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
-                return None;
-            }
-            let label = |key: &str| {
-                ctx.get(key).and_then(Value::as_str).filter(|s| s.encode_utf16().count() <= 256).map(str::to_owned)
-            };
-            let status = match ctx.get("status")?.as_str()? {
-                "running" => "running",
-                "idle" => "idle",
-                "waiting_permission" => "waiting_permission",
-                "waiting_question" => "waiting_question",
-                _ => return None,
-            };
-            Some(LiveVoiceClientMessage::Start {
-                context: LiveVoiceContext {
-                    project: label("project")?,
-                    branch: label("branch")?,
-                    worktree: label("worktree")?,
-                    title: label("title")?,
-                    status,
-                },
-            })
+            Some(LiveVoiceClientMessage::Conversation { session: read_open_conversation(&obj["sessionId"])? })
         }
         "stop" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::Stop),
         "audio-end" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::AudioEnd),
@@ -277,7 +398,7 @@ pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMe
             }
             let item_id = valid_identifier(obj.get("itemId"))?.to_owned();
             let content_index = json_u64_int(obj.get("contentIndex")).filter(|v| *v <= 32)? as u32;
-            let audio_end_ms = json_u64_int(obj.get("audioEndMs")).filter(|v| *v <= LIVE_VOICE_ABSOLUTE_MS)?;
+            let audio_end_ms = json_u64_int(obj.get("audioEndMs"))?;
             Some(LiveVoiceClientMessage::Truncate { item_id, content_index, audio_end_ms })
         }
         "tool-result" => {

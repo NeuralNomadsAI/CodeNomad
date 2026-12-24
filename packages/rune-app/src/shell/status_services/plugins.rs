@@ -71,7 +71,6 @@ pub(crate) struct PluginsPanel {
     confirmed_package_generations: HashMap<String, u64>,
     attempted_package_generations: HashMap<String, u64>,
     unconfirmed_packages: HashSet<String>,
-    pub(super) runtime_unconfirmed: HashSet<String>,
     read: Option<ReadFlight>,
     controls_placement: Option<HistoryFence>,
     pending_activation: Option<PendingActivation>,
@@ -88,7 +87,6 @@ pub(crate) struct PluginsPanel {
     pub(super) add_scope: Scope,
     pub(super) add_error: Option<String>,
     pub(super) add_info_open: bool,
-    pub(super) open_info_key: Option<String>,
     pub(super) open_overflow_key: Option<String>,
     pub(super) integration_actions: IntegrationActions,
     pub(super) conversation: Conversation,
@@ -128,7 +126,6 @@ impl Default for PluginsPanel {
             confirmed_package_generations: HashMap::new(),
             attempted_package_generations: HashMap::new(),
             unconfirmed_packages: HashSet::new(),
-            runtime_unconfirmed: HashSet::new(),
             read: None,
             controls_placement: None,
             pending_activation: None,
@@ -145,7 +142,6 @@ impl Default for PluginsPanel {
             add_scope: Scope::Global,
             add_error: None,
             add_info_open: false,
-            open_info_key: None,
             open_overflow_key: None,
             integration_actions: IntegrationActions::default(),
             conversation: Conversation::default(),
@@ -325,10 +321,8 @@ impl PluginsPanel {
         self.add_spec = TextEdit::new("");
         self.add_error = None;
         self.add_info_open = false;
-        self.open_info_key = None;
         self.open_overflow_key = None;
         self.integration_actions.close_after_move();
-        self.runtime_unconfirmed.clear();
         self.revoke_consent();
         if let Some(backend) = &mut self.backend {
             backend.session_directory = None;
@@ -387,7 +381,6 @@ impl PluginsPanel {
                 self.revision_retry_at = None;
                 self.pause_integrations_read();
                 self.add_info_open = false;
-                self.open_info_key = None;
                 self.open_overflow_key = None;
                 self.integration_actions.close();
                 self.revoke_consent();
@@ -398,7 +391,6 @@ impl PluginsPanel {
     pub(super) fn toggle_section(&mut self) {
         self.expanded = !self.expanded;
         self.add_info_open = false;
-        self.open_info_key = None;
         self.open_overflow_key = None;
         if self.expanded {
             self.dirty = true;
@@ -409,14 +401,6 @@ impl PluginsPanel {
             self.pause_integrations_read();
             self.integration_actions.close();
             self.revoke_consent();
-        }
-    }
-
-    pub(super) fn toggle_info(&mut self, key: String) {
-        if self.open_info_key.as_deref() == Some(key.as_str()) {
-            self.open_info_key = None;
-        } else {
-            self.open_info_key = Some(key);
         }
     }
 

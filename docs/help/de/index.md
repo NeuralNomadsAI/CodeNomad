@@ -8,7 +8,7 @@ Der native Rust-Client für OpenCode für Entwickler: ein Arbeitsbereich für De
 
 ## Lange Arbeit an Missionen übergeben {#missions}
 
-Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
+Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Eine im Formular erstellte Mission ist standardmäßig pausiert; **Automatisch starten** startet sie nach dem Erstellen. Eine von einem Agenten erstellte Mission startet sofort, außer sie hat einen Zeitplan. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
 
 ## Vom Smartphone aus weiterarbeiten {#phone-access}
 
@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | Projekte, Unterhaltungen, Dateien und Verlauf | Ordner und native Sitzungen des Backends | Ordner und Sitzungen des verbundenen Servers | Autorisierte Arbeitsbereichsoberflächen des Hosts (Android nutzt die System-Dateiauswahl für Anhänge und gespeicherte Dateien) |
 | Einstellungen und Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen | Eingebettet in Browser- und Mobil-Apps; natives Fenster in der Desktop-App |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
-| Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
+| Native Desktop-/Browser-Automatisierung | Geöffnete Fenster und Vorschauen, auch auf anderen mit dem Server verbundenen Computern | Kein Ersatz für native Desktop-Automatisierung | Fenster der Desktop-App auf einem gekoppelten Computer; Telefone und Browser lassen sich nicht automatisieren |
 | Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Passwort über Loopback auf dem Host; [direkte HTTPS-Kopplung](remote-control.md#direct-https) von anderen Geräten | [Kopplung per Link oder QR-Code](mobile.md#connect) über Fernsteuerung oder direktes HTTPS |
 | Installation und Updates | Native App mit signierten In-App-Updates | Von `codenomad-rs` bereitgestellte Web-App | Android-APK (`arm64`) mit In-App-Updates, per Sideload installierte iPhone/iPad-App oder mobiler Browser |
 

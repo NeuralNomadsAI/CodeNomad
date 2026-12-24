@@ -1,5 +1,5 @@
 //! Pure projection, bounds, sorting, real progress calculation and ETA formatting
-//! for read-only session background jobs (`subagent`, `image`, `video`, `codemode`).
+//! for session background jobs (`subagent`, `image`, `video`, `codemode`).
 
 use crate::backend::Backend;
 use codenomad_client::{

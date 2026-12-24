@@ -486,7 +486,7 @@ fn parked_reader_failure_with_online_stream_leaves_connecting_phase() {
     s.phase = Phase::Loading;
     s.stream_offline = true;
     s.conversation_stream_connected = true;
-    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    lane.events.try_send((0, 0, Event::Failed(false))).unwrap();
     assert!(crate::chat::events::poll_chat(&mut s, 16));
     assert!(s.history_error);
     assert!(!s.stream_offline);

@@ -1,4 +1,5 @@
-//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Unix native players).
+//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, phones
+//! through `speech::device`, Unix native players).
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -25,7 +26,7 @@ pub(crate) fn synthesize(
     mode: SpeechPlaybackMode,
     wake: Wake,
 ) -> (Sender<()>, Replies) {
-    // Native players require WAV on Unix and WAV or MP3 on Windows.
+    // Native players require WAV on Unix, phones included, and WAV or MP3 on Windows.
     let format = if cfg!(all(unix, not(target_arch = "wasm32")))
         || cfg!(target_os = "windows")
             && matches!(format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
@@ -56,6 +57,38 @@ pub(crate) fn synthesize(
         if let Some(result) = crate::platform::reads::cancellable(&cancelled, prepare).await
             && tx.send(result).await.is_ok()
         {
+            wake();
+        }
+    });
+    (cancel, replies)
+}
+
+/// Mono PCM16 as audio the players take.
+pub(crate) fn wav_audio(pcm: &[u8], sample_rate: u32) -> Result<Audio, SpeechApiError> {
+    let bytes = super::wav::wrap_mono_s16le(pcm, sample_rate).ok_or(SpeechApiError::Failed)?;
+    Ok(Audio::Buffered(SynthesizedAudio {
+        bytes,
+        mime_type: "audio/wav".into(),
+    }))
+}
+
+/// [`synthesize`] with the device's own voice. `language` is `None` to follow the system.
+pub(crate) fn synthesize_device(
+    text: String,
+    language: Option<&'static str>,
+    wake: Wake,
+) -> (Sender<()>, Replies) {
+    let (cancel, cancelled) = bounded(1);
+    let (tx, replies) = bounded(1);
+    crate::platform::spawn(async move {
+        let speech = super::system_voice::synthesize(&text, language);
+        let Some(spoken) = crate::platform::reads::cancellable(&cancelled, speech).await else {
+            return;
+        };
+        let audio = spoken
+            .ok_or(SpeechApiError::Failed)
+            .and_then(|spoken| wav_audio(&spoken.pcm, spoken.sample_rate));
+        if tx.send(audio).await.is_ok() {
             wake();
         }
     });
@@ -157,24 +190,8 @@ pub(crate) fn play_audio(
 
 #[cfg(target_os = "windows")]
 fn platform_playback_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = codenomad_host_process::audio::output_available();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
+    static LAST: super::DeviceCheck = super::DeviceCheck::new();
+    LAST.get(codenomad_host_process::audio::output_available)
 }
 
 #[cfg(target_os = "windows")]
@@ -282,24 +299,8 @@ fn unix_player_command(
 
 #[cfg(all(unix, not(mobile)))]
 fn platform_playback_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = unix_player_command("audio/wav").is_some();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
+    static LAST: super::DeviceCheck = super::DeviceCheck::new();
+    LAST.get(|| unix_player_command("audio/wav").is_some())
 }
 
 #[cfg(all(unix, not(mobile)))]
@@ -426,13 +427,61 @@ fn platform_play_audio(
 }
 
 #[cfg(all(mobile, not(test)))]
-fn platform_playback_available() -> bool {
-    false
-}
+use super::device::available as platform_playback_available;
 
 #[cfg(mobile)]
-fn platform_play_audio(_: Vec<u8>, _: String, _: Wake) -> Result<PlaybackHandle, ()> {
-    Err(())
+fn platform_play_audio(bytes: Vec<u8>, _: String, wake: Wake) -> Result<PlaybackHandle, ()> {
+    use super::live_audio::OutputStreamCmd;
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    let wav = super::wav::parse_pcm16_wav(&bytes).ok_or(())?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let worker_stopped = stopped.clone();
+    let (tx, rx) = bounded(1);
+    std::thread::Builder::new()
+        .name("rune-tts-playback".into())
+        .spawn(move || {
+            // The first channel is enough for a voice.
+            let frame = usize::from(wav.channels) * 2;
+            let pcm = wav.pcm.chunks_exact(frame).flat_map(|f| [f[0], f[1]]);
+            let mut pcm = Some(pcm.collect());
+            let finished = Cell::new(false);
+            let played = super::device::stream_output(
+                wav.sample_rate,
+                false,
+                || {
+                    if finished.get()
+                        || worker_stopped.load(Ordering::Acquire)
+                        || super::is_shutting_down()
+                    {
+                        return OutputStreamCmd::Close;
+                    }
+                    pcm.take()
+                        .map_or(OutputStreamCmd::Idle, OutputStreamCmd::Chunk)
+                },
+                |playing| finished.set(!playing),
+                |_| {},
+            );
+            let _ = tx.try_send(match played {
+                Ok(()) => PlaybackOutcome::Finished,
+                Err(_) => PlaybackOutcome::Failed,
+            });
+            wake();
+        })
+        .map_err(|_| ())?;
+
+    Ok(PlaybackHandle {
+        done: rx,
+        stop_fn: Some(Box::new(move || {
+            stopped.store(true, Ordering::Release);
+        })),
+    })
 }
 
 #[cfg(target_arch = "wasm32")]

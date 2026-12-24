@@ -82,6 +82,31 @@ impl PrunePreview {
     pub fn counts(&self) -> (usize, usize) {
         (self.tools, self.indexes.len() - self.tools)
     }
+
+    /// Keeps the parts from `from` on, once the preview names those of `content`, the message as
+    /// stored.
+    pub(super) fn keep_from(mut self, content: &[Value], from: usize) -> Result<Self> {
+        let kind = |index: u64| content.get(index as usize)?["type"].as_str();
+        let technical = content
+            .iter()
+            .filter(|part| matches!(part["type"].as_str(), Some("tool" | "reasoning")))
+            .count();
+        if technical != self.indexes.len()
+            || !self
+                .indexes
+                .iter()
+                .all(|index| matches!(kind(*index), Some("tool" | "reasoning")))
+        {
+            return Err("pruning selection changed".into());
+        }
+        self.indexes.retain(|index| *index >= from as u64);
+        self.tools = self
+            .indexes
+            .iter()
+            .filter(|index| kind(**index) == Some("tool"))
+            .count();
+        Ok(self)
+    }
 }
 
 impl Backend {
@@ -165,6 +190,31 @@ impl Backend {
         Ok(())
     }
 
+    /// The parts of a completed reply as OpenCode holds them.
+    pub(super) async fn stored_content(
+        &self,
+        session_url: &str,
+        message: &str,
+    ) -> Result<Vec<Value>> {
+        let response = self
+            .client
+            .get(format!("{session_url}/message/{message}"))
+            .timeout(DEADLINE)
+            .send()
+            .await?;
+        let mut record = read_json_limited(response.error_for_status()?, LIST_LIMIT).await?;
+        if let Some(data) = record.get_mut("data") {
+            record = data.take();
+        }
+        if record["type"].as_str() != Some("assistant") || record["time"]["completed"].is_null() {
+            return Err("pruning selection changed".into());
+        }
+        match record["content"].take() {
+            Value::Array(parts) if parts.len() <= 100_001 => Ok(parts),
+            _ => Err("invalid message content".into()),
+        }
+    }
+
     pub async fn prune_selected_parts(
         &self,
         targets: &[PrunePartTarget],
@@ -241,24 +291,7 @@ impl Backend {
             if cancel.is_closed() {
                 return Err("pruning cancelled".into());
             }
-            let message_response = self
-                .client
-                .get(format!("{session_url}/message/{message_id}"))
-                .timeout(DEADLINE)
-                .send()
-                .await?;
-            let message_record =
-                read_json_limited(message_response.error_for_status()?, LIST_LIMIT).await?;
-            let message = message_record.get("data").unwrap_or(&message_record);
-            if message["type"].as_str() != Some("assistant")
-                || message["time"]["completed"].is_null()
-            {
-                return Err("pruning selection changed".into());
-            }
-            let content = message["content"]
-                .as_array()
-                .filter(|parts| parts.len() <= 100_001)
-                .ok_or("invalid message content")?;
+            let content = self.stored_content(&session_url, &message_id).await?;
             let mut observed = std::collections::HashMap::new();
             for (index, part) in content.iter().enumerate() {
                 if let Some(kind) = part["type"]

@@ -8,13 +8,20 @@ use crate::{
 };
 use rune::{El, ScrollSpec, col, el, row, text};
 
-/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right.
-pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
-    SectionHeader::new(title)
+/// Provider card header row: name + optional info icon on the left, optional actions on the right.
+/// Without an info icon the actions are icon buttons, which stay beside a long name.
+pub fn provider_card_header(
+    title: &str,
+    info: Option<El>,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    let header = SectionHeader::new(title)
         .scale(HeaderScale::Card)
         .wrap_anywhere(true)
-        .inline_after_title(info)
-        .maybe_trailing(manage_btn)
+        .wrap_row(info.is_some());
+    info.into_iter()
+        .fold(header, SectionHeader::inline_after_title)
+        .trailing_items(actions)
         .build()
 }
 
@@ -39,6 +46,22 @@ pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<It
     setting_row_with_info(label, None, controls)
 }
 
+/// [`account_picker_row`] with its buttons before the list when wide, which then spans the same
+/// width as the pickers and fields under it.
+pub fn aligned_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
+    if stacked_controls() {
+        return account_picker_row(label, picker, actions);
+    }
+    let controls = row()
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .children(actions)
+        .child(el().shrink().min_w(0.0).child(picker));
+    setting_row_with_info(label, None, controls)
+}
+
 /// Compact bordered icon button for provider accounts and config-file toolbars.
 pub fn tool_icon_button<S: 'static>(
     icon_kind: &str,
@@ -53,10 +76,7 @@ pub fn tool_icon_button<S: 'static>(
         "lock" => &icons::LOCK,
         "save" => &icons::SAVE,
         "reload" => &crate::icons::REFRESH_CW,
-        "back" => &icons::ARROW_LEFT,
-        "mic" => &icons::MIC,
-        "volume" => &icons::VOLUME_2,
-        _ => &icons::INFO,
+        _ => super::actions::icon_label_glyph(icon_kind),
     };
     let mut button = if icon_kind == "trash" {
         crate::icon_button::IconButton::danger(glyph, label)

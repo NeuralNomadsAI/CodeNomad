@@ -6,9 +6,9 @@ Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 
 ## Ana bilgisayarı hazırlayın {#prerequisites}
 
-1. Sunucu arşivinin tamamını çıkarın veya [sunucuyu kaynaktan derleyin](support.md#build-from-source) ve `public/` (WebAssembly arayüzü) ile `plugins/` (birlikte gelen OpenCode eklentileri) dizinlerini `codenomad-rs` dosyasının yanına koyun. `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
+1. Sunucu arşivinin tamamını çıkarın veya [sunucuyu kaynaktan derleyin](support.md#build-from-source) ve `public/` (WebAssembly arayüzü) dizinini `codenomad-rs` dosyasının yanına koyun. `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
 2. Git'i **arka uç sürecinin PATH** değişkenine ekleyin. Yalnızca WSL içindeki Git, Windows arka ucu için yeterli değildir.
-3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.6.7** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
+3. OpenCode'u yükleyin veya seçin: **2.6.7** gerekli minimum sürümdür. Bkz. [OpenCode kurulumu](opencode.md).
 4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root` bayrağını açıkça iletin.
 
 Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullanılabilir durumda kalır; Git ve çalışma ağacı işlemleri başarısız olur. Git'i yükleyin ve PATH değişikliğinden sonra arka ucu yeniden başlatın. Çalışma alanı kökü, aracının yürütülmesini değil, açmayı/göz atmayı sınırlar: bkz. [Güvenlik](security.md).
@@ -55,9 +55,9 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. Bir IP adresi olmalıdır; IPv6 bölge tanımlayıcıları reddedilir. HTTP her zaman yalnızca `127.0.0.1` adresine bağlanır. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyicisi. HTTPS veya HTTP seçeneklerinden en az biri etkin olmalıdır. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, `--http-port` ile `true`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP açıkça etkinleştirildiğinde bağlantı noktasını belirler; `9899` tercih edilir, `0` otomatik atamadır. Geçersiz bir değer, `--http=false` ile bile başlatmayı engeller. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Geri döngü HTTP portunu belirler ve `--http=false` verilmedikçe HTTP’yi etkinleştirir; `9899` tercih edilir, `0` otomatik atamadır. Geçersiz bir değer, `--http=false` ile bile başlatmayı engeller. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Ayarlanmadı; PEM özel anahtarı, `--tls-cert` gerektirir. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası, `--tls-key` gerektirir. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Ayarlanmadı; sağlanan sertifikalar için isteğe bağlı PEM CA zinciri. |
@@ -81,7 +81,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
 
-`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Taşınabilir arşivden çıkarılan sunucuyu güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın. Güncelleme, yürütülebilir dosyayı ve aynı dizindeki `public/` ile `plugins/` dizinlerini değiştirir. Sunucu çalışırken `--check` kullanılabilir. Güncellemeyi uygulamadan önce sunucuyu durdurun, ardından yeniden başlatın. Her iki mod da derleme sırasında gömülen açık güncelleme anahtarını (`TAURI_UPDATER_PUBKEY`) gerektirir; bu anahtarı içermeyen kaynak derlemesi veya imzasız Preview derlemesi denetimden önce çıkar. Kararlı sürümlerde ayrı bildirim imzası `latest-rune.json.sig` zorunludur; ön sürümlerde mevcutsa doğrulanır. Her kanalda arşiv imzası kurulumdan önce doğrulanır.
+`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Taşınabilir arşivden çıkarılan sunucuyu güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın. Güncelleme, yürütülebilir dosyayı ve aynı dizindeki `public/` dizinini değiştirir. Sunucu çalışırken `--check` kullanılabilir. Güncellemeyi uygulamadan önce sunucuyu durdurun, ardından yeniden başlatın. Her iki mod da derleme sırasında gömülen açık güncelleme anahtarını (`TAURI_UPDATER_PUBKEY`) gerektirir; bu anahtarı içermeyen kaynak derlemesi veya imzasız Preview derlemesi denetimden önce çıkar. Kararlı sürümlerde ayrı bildirim imzası `latest-rune.json.sig` zorunludur; ön sürümlerde mevcutsa doğrulanır. Her kanalda arşiv imzası kurulumdan önce doğrulanır.
 
 ### Ek dağıtım ortamı {#deployment-environment}
 
@@ -122,6 +122,6 @@ Yeniden bağlanma, yanıtı kaybolan bir gönderme, silme, yanıtlama veya başk
 
 CodeNomad verilerini yalıtmak için `--config` ile ayrı bir dizin kullanın. Aynı dizindeki farklı adlı YAML dosyaları `state.yaml`, `instances/`, `auth.json` ve `remote-control-devices.json` öğelerini paylaşır. OpenCode depolama alanı ortak kalır. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, uygulamada sunulan güncellemeleri belirler. Bağımsız `upgrade` komutu önce kanal bağımsız değişkenini, sonra geçerli bir `CODENOMAD_UPDATE_FEED` değerini, son olarak yüklü sürümün etiketini kullanır.
 
-Taşınabilir sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` ile `plugins/` dizinlerini aynı sürümdekilerle birlikte değiştirin veya üçünü de aynı kaynak revizyonundan yeniden oluşturun. Sunucuyu istediğiniz yapılandırma ve bayraklarla yeniden başlatın. Paylaşılan OpenCode hizmeti mevcut sürümüyle çalışmaya devam eder. [İmzalı kullanıcı hizmeti kurulumu](../../../packages/server-rs/install/README.md) için sürümleri yan yana kuran hizmet güncelleme yordamını kullanın. Etkin sürümü ve geri alma hedefini olduğu gibi bırakın: bu dizinlerde yerinde güncelleme yapmayın veya dosyaları elle değiştirmeyin.
+Taşınabilir sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` dizinini aynı sürümdekilerle birlikte değiştirin veya ikisini de aynı kaynak revizyonundan yeniden oluşturun. Sunucuyu istediğiniz yapılandırma ve bayraklarla yeniden başlatın. Paylaşılan OpenCode hizmeti mevcut sürümüyle çalışmaya devam eder. [İmzalı kullanıcı hizmeti kurulumu](../../../packages/server-rs/install/README.md) için sürümleri yan yana kuran hizmet güncelleme yordamını kullanın. Etkin sürümü ve geri alma hedefini olduğu gibi bırakın: bu dizinlerde yerinde güncelleme yapmayın veya dosyaları elle değiştirmeyin.
 
 Masaüstü ve Android bakımı için [Güncellemeler](updates.md) sayfasına, kaynaktan derleme komutları için [Kaynaktan derleyin](support.md#build-from-source) bölümüne ve sağlayıcı planı kullanımı için [Sağlayıcılar](providers.md) sayfasına bakın.

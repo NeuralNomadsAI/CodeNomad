@@ -17,14 +17,14 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 ## Direktzugriff aktivieren {#enable-direct-access}
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
-2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
+2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, wählen Sie dann **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut.
 3. Verwenden Sie eine LAN- oder Tailscale-Adresse unter **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). Bei einer direkten Adresse mit generiertem Zertifikat prüft CodeNomad das Zertifikat anhand des Kopplungslinks oder QR-Codes. Browser und konfigurierte Aliase nutzen [vertrauenswürdiges TLS](#tls).
 4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
 5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 
-Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhost` lauscht. Damit der Server nicht mehr auf Netzwerkschnittstellen lauscht, schalten Sie die Option aus und starten Sie neu, oder starten Sie den Server mit Loopback-Bindung. Wenn Sie auch einen Reverse-Proxy verwenden, entfernen Sie dessen Route, um den Zugriff darüber zu beenden.
+Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhost` lauscht. Damit der Server nicht mehr auf Netzwerkschnittstellen lauscht, schalten Sie die Option aus, wählen Sie **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut, oder starten Sie den Server mit Loopback-Bindung. Bis dahin lauscht der Server weiter. Wenn Sie auch einen Reverse-Proxy verwenden, entfernen Sie dessen Route, um den Zugriff darüber zu beenden.
 
-Um einen anderen HTTPS-Port zu verwenden, geben Sie ihn unter **Abhörmodus (Listening mode)** in **Port** ein (1024 bis 65535; leer für 9898), wählen Sie **Speichern** und starten Sie CodeNomad neu. Ist der Port beim Start belegt, verwendet CodeNomad einen freien Port und zeigt ihn unter **Erreichbare Adressen** an. Über direktes HTTPS gekoppelte Geräte müssen nach einer Portänderung neu gekoppelt werden.
+Um einen anderen HTTPS-Port zu verwenden, geben Sie ihn unter **Abhörmodus (Listening mode)** in **Port** ein (1024 bis 65535; leer für 9898), wählen Sie **Speichern**, dann **Datei → Vollständig beenden**, und öffnen Sie CodeNomad erneut. Ist der Port beim Start belegt, verwendet CodeNomad einen freien Port und zeigt ihn unter **Erreichbare Adressen** an. Über direktes HTTPS gekoppelte Geräte müssen nach einer Portänderung neu gekoppelt werden.
 
 ### Headless-Server im lokalen Netzwerk {#headless-local-network}
 
@@ -67,7 +67,7 @@ Setzen Sie Port 9898 oder 9899 nicht voraus: Nicht angegebene Ports können bei 
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeben und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie für direktes HTTPS eine Intranet-Adresse oder für lokalen Zugriff `127.0.0.1`. `CODENOMAD_REMOTE_CONTROL=disabled` schaltet den Tunnel ab und sperrt neue Kopplungen und bestehende Gerätekennungen, auch für direktes HTTPS. Siehe [Administratorrichtlinie](remote-control.md#administrator-policy).
+Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeben und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie für direktes HTTPS eine Intranet-Adresse oder für lokalen Zugriff `127.0.0.1`. `CODENOMAD_REMOTE_CONTROL=disabled` schaltet den Tunnel ab und sperrt neue Kopplungen und bestehende Gerätekennungen, auch für direktes HTTPS. Siehe [Administratorrichtlinie](remote-control.md#administrator-policy). Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
@@ -83,7 +83,7 @@ Der Proxy braucht ein Zertifikat für `code.example.test`, dem die Clients vertr
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
+Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
 
 Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten Geräten zur Verfügung. Web-Vorschauen (`/previews/`) erfordern ein gültiges Berechtigungstoken und die Host-Einstellung **Web-Vorschauen**. Hinweise zur Serververwaltung: [Remote-Server speichern](#saved-servers).
 
@@ -93,7 +93,7 @@ Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten G
 
 1. Verwenden Sie ein Zertifikat, dessen Subject Alternative Names (SANs) die im Browser geöffnete Adresse abdecken: die angezeigte IP oder den Hostnamen eines [konfigurierten HTTPS-Alias](#upgrading). Verwenden Sie für eine private LAN-IP die [generierte lokale CA](#generated-certificates) oder eine andere CA, der der Browser vertraut.
 2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie bei Bedarf `--tls-ca <path>` für die Zertifikatskette. Terminiert ein Reverse-Proxy die TLS-Verbindung des Browsers, hinterlegen Sie das Browser-Zertifikat am Proxy und konfigurieren Sie das Backend-Zertifikat für die HTTPS-Verbindung des Proxys separat.
-3. Starten Sie CodeNomad neu, wählen Sie die passende **HTTPS-Adresse** für die Kopplung und öffnen Sie den Link in einem Browser, der dem Zertifikat für diese Adresse vertraut.
+3. Starten Sie CodeNomad neu, wählen Sie die passende **HTTPS-Adresse** für die Kopplung und öffnen Sie den Link in einem Browser, der dem Zertifikat für diese Adresse vertraut. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 
 Eigene Zertifikatsdateien werden beim Start gelesen und niemals von CodeNomad umgeschrieben. Erneuerung und erforderlicher Neustart zum Laden erneuerter Dateien liegen bei Ihnen. `--tlsSANs` konfiguriert erzeugte Zertifikate; es kann einem bereitgestellten Zertifikat keine Namen hinzufügen. Schützen Sie private Schlüssel und vertrauen Sie nur Zertifikaten mit überprüfter Hostidentität.
 
@@ -136,7 +136,7 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 In der Tableiste steht ein Serversymbol für ein Remote-Projekt und ein App-Fenster für einen SideCar.
 
-Auf gekoppelten Geräten zeigt **Durchsuchen** standardmäßig die zuletzt verwendeten Tabs des Hostcomputers. Wähle das Smartphone für die in der mobilen App geöffneten Tabs oder die Weltkugel für die im Browser geöffneten Tabs.
+Auf einem gekoppelten Smartphone oder in einem gekoppelten Browser zeigt **Zuletzt verwendete Tabs** zuerst die dort geöffneten Tabs. Um die Tabs des Hostcomputers oder eines anderen Geräts zu sehen, wählen Sie es unter **Durchsuchen** aus.
 
 Unter **Durchsuchen** erscheinen Name und Symbol des ausgewählten Geräts in der Akzentfarbe des Designs. Beim Scrollen bleiben die Felder für Serveradresse und Suche über der jeweiligen Liste. **SideCars** bleibt unten unter der Trennlinie.
 
@@ -144,7 +144,7 @@ Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser C
 
 Gekoppelte Telefone bleiben sichtbar, wenn Sie einen Server durchsuchen. Wählen Sie das Serversymbol in der Kopfzeile **Zuletzt verwendete Tabs**, um Name und Adresse anzuzeigen. Nur mit dem Server gekoppelte Telefone erscheinen unter **Zuletzt verwendete Tabs** des Servers.
 
-Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems.
+Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems. Lässt sich diese nicht öffnen, erscheint stattdessen die eigene Ordnerauswahl der App.
 
 **Zuletzt verwendete Tabs** gruppiert Ordner und SideCars nach dem Gerät, auf dem sie geöffnet wurden. Remote-Ordner bleiben im Verlauf dieses Computers, wenn Sie sie hier öffnen. Wählen Sie ein gekoppeltes Telefon, um seine letzten und bei der letzten Synchronisierung offenen Tabs zu sehen. Sie bleiben beim Öffnen hier auf dem Telefon geöffnet. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 

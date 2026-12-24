@@ -2,6 +2,7 @@ use super::{
     Cx, El, Layout, Preferences, Section, Window, chrome, col, general, layout,
     notification_settings, opencode, providers, t,
 };
+use rune_theme_codenomad::Space;
 
 pub(super) fn content(
     s: &Window,
@@ -42,18 +43,14 @@ pub(super) fn content(
             let mut body = col().full_width().children(selector);
             if s.opencode.is_local() || s.opencode.remote_ready() {
                 let is_local = s.opencode.is_local();
-                let logs_action = if !is_local || s.host_support.is_local(prefs) {
-                    opencode::logs_action_view(
-                        &s.opencode,
-                        prefs,
-                        &s.shared,
-                        wake.clone(),
-                        layers,
-                        |s: &mut Window| &mut *s.opencode,
-                    )
-                } else {
-                    rune::el()
-                };
+                let logs_action = opencode::logs_action_view(
+                    &s.opencode,
+                    prefs,
+                    &s.shared,
+                    wake.clone(),
+                    layers,
+                    |s: &mut Window| &mut *s.opencode,
+                );
                 body = body.child(opencode::view(
                     &s.opencode,
                     prefs,
@@ -95,25 +92,19 @@ pub(super) fn content(
             }
             ("opencode", body)
         }
-        Section::Conversation => {
-            if !prefs.transcript_ready() {
-                s.transcript_picker.set(None);
-            }
-            (
-                "conversation",
-                super::super::conversation::content(
-                    prefs,
-                    s.transcript_picker.get(),
-                    cx.window_layout_with("transcript-presets", |rect| {
-                        chrome::preset_columns(rect[2])
-                    })
-                    .unwrap_or_else(|| chrome::preset_columns(s.narrow.width())),
-                    layers,
-                    |s: &mut Window, row| s.transcript_picker.set(row),
-                    |s: &mut Window, row, mode| s.shared.borrow_mut().set_transcript(row, mode),
-                ),
-            )
-        }
+        Section::Conversation => (
+            "conversation",
+            s.remote.bridges_view(
+                &s.shared,
+                s.servers_support(prefs),
+                layers,
+                |s: &mut Window| {
+                    (s.section == Section::Conversation && !s.closing && s.confirm_close.is_none())
+                        .then_some(&mut *s.remote)
+                },
+                |s: &mut Window| &mut *s.remote,
+            ),
+        ),
         Section::General => (
             "general",
             general::view(s, cx, prefs, system_dark, system_more, layers),
@@ -141,19 +132,32 @@ pub(super) fn content(
                 !s.closing && s.confirm_close.is_none(),
                 layers,
                 |s: &mut Window| &mut *s.speech,
+                |s: &mut Window, tx| {
+                    s.select_nav_section(Section::Providers.nav_key(), Some(tx));
+                },
             ),
         ),
         Section::Providers => (
             "providers",
-            providers::view(
-                s,
-                prefs.can_retry()
-                    && prefs
-                        .provider_target
-                        .as_ref()
-                        .is_some_and(providers::Target::online),
-                layers,
-            ),
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(providers::view(
+                    s,
+                    prefs.can_retry()
+                        && prefs
+                            .provider_target
+                            .as_ref()
+                            .is_some_and(providers::Target::online),
+                    layers,
+                ))
+                // The server's own configuration: no project is needed.
+                .child(s.speech.sound_view(
+                    &s.shared,
+                    !s.closing && s.confirm_close.is_none(),
+                    layers,
+                    |s: &mut Window| &mut *s.speech,
+                )),
         ),
         Section::Missions => (
             "missions",
@@ -165,6 +169,10 @@ pub(super) fn content(
                     (s.section == Section::Missions && !s.closing && s.confirm_close.is_none())
                         .then_some(&mut *s.missions)
                 },
+                |s: &mut Window| s.missions.model_search(),
+                Some(|s: &mut Window, _| {
+                    s.apply_requested_section(Section::Providers);
+                }),
             ),
         ),
         Section::Servers => (

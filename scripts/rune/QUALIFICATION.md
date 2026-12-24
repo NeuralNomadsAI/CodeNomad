@@ -90,26 +90,6 @@ La recherche utilise le même banc Rust, via `node packages/rune-app/fixtures/la
 
 `node packages/rune-app/fixtures/launcher-fixture.mjs --web-outline-restore` vérifie en Chromium un rechargement réel avec le repère restauré avant la réponse du broker, la réutilisation de la plage inchangée et le retour à une lecture à froid quand le cache est corrompu. Les deux rechargements conservent le brouillon.
 
-Pour le [rejeu natif](../../packages/rune-app/src/timeline/tests/full_history.rs), lancer le serveur depuis la racine du dépôt avec les [25 600 messages synthétiques](../../packages/rune-app/tests/fixtures/full-history-replay.sql). La réponse 1001 contient deux outils.
-
-```sh
-export REPLAY_DB="$(mktemp)"
-bun -e 'new (require("node:sqlite").DatabaseSync)(process.env.REPLAY_DB).exec(require("node:fs").readFileSync("packages/rune-app/tests/fixtures/full-history-replay.sql", "utf8"))'
-bun packages/rune-app/tests/fixtures/full-history-replay.ts "$REPLAY_DB" ses_replay
-```
-
-Dans un autre terminal, coller l’URL locale affichée à l’invite de `read` :
-
-```sh
-read -r RUNE_HISTORY_REPLAY
-export RUNE_HISTORY_REPLAY RUNE_HISTORY_SESSIONS=ses_replay
-cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- --ignored --exact timeline::tests::full_history::full_history_replay --nocapture
-```
-
-Après `restored timeline seed`, les deux réponses `with checkpoints` doivent totaliser [49 plages inchangées](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again) et 512 entrées renvoyées. Arrêter le serveur puis supprimer le fichier temporaire avec `rm "$REPLAY_DB"` dans le premier terminal.
-
-Le rejeu lit les fenêtres avec les références de fichiers et sans filtre. Pour mesurer une [fenêtre filtrée](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-filtered-window-takes-longer-than-the-full-history-replay), reprendre les cinq directions de lecture et les options du [test du plugin](../../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts). Relever séparément le nombre de requêtes et les index utilisés.
-
 `node packages/rune-app/fixtures/transcript-images-browser.mjs <bundle-test-support> <sortie>` vérifie les pièces jointes et l’agrandissement au clavier, une image d’outil AVIF animée, une référence authentifiée, et deux chargements externes avec et sans CORS. Le fichier `animated-32.avif.b64` contient deux images de `ffmpeg -f lavfi -i testsrc2=size=32x32:rate=2 -frames:v 2 -c:v libaom-av1 animated.avif`.
 
 Le banc Code Mode vérifie quatre écritures de 70 Kio, la relecture après une trame hors borne et l’actualisation du fil enfant sur la connexion d’origine :
@@ -123,15 +103,23 @@ node packages/rune-app/fixtures/tool-progress-sse.mjs "$env:CARGO_TARGET_DIR/deb
 
 `pending-live-fixture.mjs --opencode <exécutable-absolu>` utilise un OpenCode privé, le serveur Rust et Rune sans fenêtre. Il vérifie trois décisions d’autorisation dans le fil et deux règlements de Forms dans le dock, et écrit ses preuves dans son profil jetable `scripts/perf/run/trial-rune-live-*`.
 
+## Mémoire des conversations gardées
+
+`packages/rune-app/src/workspace/memory_budget_scaling_tests.rs` remplit le cache avec 50 conversations lourdes synthétiques au budget de la machine, puis compare l'estimation aux octets privés du processus (Windows), après éviction et après fermeture des projets. Le test est ignoré par défaut car la mesure porte sur tout le processus : le lancer seul.
+
+```powershell
+cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- fifty_heavy_synthetic_conversations --ignored --nocapture
+```
+
 ## Latence face à la TUI
 
 Le banc `scripts/perf/bench.mjs` définit le protocole : marqueurs `MARKER` de `scripts/perf/lib.mjs`, dates de réception et d'affichage, touches pendant les flux concurrents, contrôle des marqueurs attendus et mesures de p95. `perf-check.mjs` exige trois tours distincts aux niveaux 8 et 32 ; `budget-report.mjs` rapporte les ratios CodeNomad/TUI avec le plancher commun de 50 ms et les budgets existants.
 
 L'adaptateur `scripts/perf/rune.mjs` pilote la sonde `tests/probes/latency.rs`, compilée avec `test-support`. Elle utilise le vrai état et le rendu CPU Rune, les clips et positions des glyphes, puis vérifie l'encre contre un tampon sans glyphes avant horodatage monotone. La mesure inclut cette validation et porte sur le tampon CPU. Le pilote corrèle les horloges et réutilise les mêmes marqueurs, touches et budgets que la TUI.
 
-Un préflight L1 d'un tour qualifie le parcours. L'admission exige des builds optimisés, trois tours L8/L32 et le contrôle des budgets, avec le vrai OpenCode privé et son fournisseur local. Le plugin d'historique utilise l'installateur du produit dans le seul profil du banc.
+Un préflight L1 d'un tour qualifie le parcours. L'admission exige des builds optimisés, trois tours L8/L32 et le contrôle des budgets, avec le vrai OpenCode privé et son fournisseur local.
 
-Pour la latence, même avec `--rune-only`, la référence TUI requiert `@lydell/node-pty` et `@xterm/headless` dans `scripts/perf/tools/node_modules`. La préparation seule se vérifie avec le Bun épinglé sur le `PATH` : `bun test ./scripts/perf/pruning.test.mjs` et `node --test scripts/perf/pruning.test.mjs`.
+Pour la latence, même avec `--rune-only`, la référence TUI requiert `@lydell/node-pty` et `@xterm/headless` dans `scripts/perf/tools/node_modules`.
 
 Le banc atteste via l'OS le propriétaire du socket d'écoute avant l'ouverture et le pair TCP établi après l'ouverture de chaque nouvelle connexion, avant d'envoyer le premier `/api/info` de contrôle d'identité puis toute requête authentifiée. Les requêtes JSON, le flux SSE du pilote (`daemon.send`), le serveur Rust et la TUI passent par ce pool ou relais loopback attesté, sans proxy ni redirection ; la TUI démarre dans un environnement purgé des variables proxy, sous Job Object Windows avec héritage ConPTY (`codenomad-fixture-job --inherit-console`) ou sous le superviseur POSIX dédié en même groupe (`native-fixture-posix-supervisor.mjs --same-group`). Construire `codenomad-fixture-job` ou fournir son chemin absolu dans `CODENOMAD_FIXTURE_JOB_EXE` (requis sous Windows ; un superviseur POSIX prend le relais pour les autres fixtures si le binaire n'est pas construit).
 

@@ -9,7 +9,7 @@ use codenomad_client::missions::{ActorState, CalendarView, RunState, Status, Sum
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     button::Button,
-    catalogue, feedback,
+    feedback,
     missions::{self as mtheme, CalloutTone, StatusTone},
 };
 use std::rc::Rc;
@@ -119,53 +119,6 @@ pub(super) fn detail<S: 'static>(
         if let Some(actions) = actions {
             result = result.child(actions);
         }
-        if let Some(attention) = &snapshot.header.tasks.page.attention {
-            let (remaining, exact) = snapshot.attention_remaining();
-            let counts = &attention.counts;
-            if remaining > 0 {
-                let count = remaining.to_string();
-                let label = if exact {
-                    catalogue::format(
-                        locale(),
-                        if remaining == 1 {
-                            "missionsPanel.tasks.attention.one"
-                        } else {
-                            "missionsPanel.tasks.attention.other"
-                        },
-                        &[("count", &count)],
-                    )
-                } else {
-                    t("missionsPanel.tasks.attention.show").into()
-                };
-                let help = catalogue::format(
-                    locale(),
-                    "missionsPanel.tasks.attention.counts",
-                    &[
-                        ("blocked", &counts.blocked.to_string()),
-                        ("failed", &counts.failed.to_string()),
-                        ("recovery", &counts.recovery.to_string()),
-                        ("notifications", &counts.notifications.to_string()),
-                    ],
-                );
-                let attention_owner = owner.clone();
-                result = result.child(
-                    mtheme::action_bar().child(
-                        Button::ghost(&label)
-                            .disabled(detail.busy() || detail.failed)
-                            .on_press_tx(move |s, tx| {
-                                if let Some(panel) = attention_owner.get(s).0 {
-                                    panel.detail.attention();
-                                    tx.instant();
-                                }
-                            })
-                            .key("mission-attention-more")
-                            .build()
-                            .help(&help)
-                            .description(help),
-                    ),
-                );
-            }
-        }
         let selected_task_id = ui
             .selected_task
             .as_ref()
@@ -216,10 +169,6 @@ pub(super) fn detail<S: 'static>(
         result = result.child(snapshot.tasks.view_tasks_in_tree::<S>(
             selected_task_id,
             Some(on_select),
-            Some((
-                snapshot.header.root.coordinator_session_id().to_owned(),
-                ui.observation.actor_states(),
-            )),
             Some(marks),
             Rc::new(ui.questions().by_task.into_keys().collect()),
             &mounted_children,
@@ -273,26 +222,11 @@ pub(super) fn mission_row_state<'a>(
     &'static mtheme::Glyph,
     Option<&'a CalendarView>,
 ) {
-    let activity = ui.row_activity(item);
-    let question = if ui.selected.as_deref() == Some(item.id.as_str()) {
-        let questions = ui.questions();
-        let carried_by_task = |state: ActorState| {
-            ui.is_mission_expanded(&item.id)
-                && questions.by_task.values().any(|request| {
-                    request.session_id == item.coordinator_session_id
-                        && request.form == (state == ActorState::Form)
-                })
-        };
-        let live_coord_permission = ui
-            .cached_coordinator_state(item)
-            .filter(|state| matches!(state, ActorState::Permission | ActorState::Form))
-            .is_some_and(|state| !carried_by_task(state));
-        questions.mission.is_some()
-            || !ui.observation.questions_complete() && ui.closed_row_question(&item.id).is_some()
-            || live_coord_permission
-    } else {
-        activity.is_some_and(|a| a.has_permission)
-    };
+    let coordinator = ui.cached_coordinator_state(item);
+    let waiting =
+        coordinator.filter(|state| matches!(state, ActorState::Permission | ActorState::Form));
+    let question = waiting.is_some()
+        || ui.selected.as_deref() == Some(item.id.as_str()) && ui.questions().mission.is_some();
     let launch_mark = if question {
         MissionMark::Permission
     } else {
@@ -318,12 +252,8 @@ pub(super) fn mission_row_state<'a>(
                 RunState::Prepared => MissionMark::Prepared,
                 RunState::Stopped => MissionMark::Idle,
                 RunState::Running => {
-                    if activity.is_some_and(|a| a.has_working) {
+                    if coordinator == Some(ActorState::Running) {
                         MissionMark::Working
-                    } else if activity.and_then(|a| a.coordinator_state)
-                        == Some(ActorState::IdleWithoutReport)
-                    {
-                        MissionMark::Interrupted
                     } else {
                         MissionMark::Idle
                     }

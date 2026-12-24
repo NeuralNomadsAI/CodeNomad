@@ -16,8 +16,8 @@ retains the plan and promotion records so a rerun can verify the published asset
 digests and recover the Windows signing result without republishing. Updater artifacts
 use `scripts/rune/updater-artifacts.mjs`.
 
-`build-rune-web` in `.github/workflows/reusable-rune-release.yml` packages the web bundle and server
-plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
+`build-rune-web` in `.github/workflows/reusable-rune-release.yml` packages the web bundle
+for all desktop jobs. The desktop matrix publishes the Windows x64 setup
 executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
 Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
 `ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks
@@ -65,7 +65,9 @@ a candidate and no such listed baseline, discovery looks up the installed
 version by exact tag. That release can omit the manifest, but a missing or
 invalid publication timestamp yields `InvalidManifest`. The candidate must
 have been published later than the installed release. If no installed release
-is found, the candidate must be strictly newer by SemVer.
+is found, the candidate must be strictly newer by SemVer, and must not predate
+the commit time in the installed `-dev-` version: a preview moved back to draft
+is not listed, and SemVer alone would offer the older stable release.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 Its monitor tries the same free sources first, and its API retries are
@@ -79,7 +81,7 @@ target entry before an install can be offered. Staging verifies the artifact's
 minisign signature and any SHA-256 declared in the manifest
 (`crates/codenomad-desktop-updater/src/lib.rs`, `stage.rs`). On eligible desktop
 installations, Rune stages a verified update before gracefully closing its
-windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
+windows and desktop server (`packages/rune-app/src/platform/updater.rs`).
 Windows uses the registered per-user install; macOS requires a writable `.app`
 and parent, Linux a writable AppImage directory and valid target. A release
 page is available for unsupported desktop installs. Windows package distribution

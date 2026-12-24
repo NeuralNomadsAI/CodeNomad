@@ -8,11 +8,14 @@ use uuid::Uuid;
 
 use super::Pin;
 
-const SESSIONS: usize = 128;
+pub(super) const SESSIONS: usize = 128;
 const PINS: usize = 8;
 
 #[derive(Default)]
-pub struct Pins(Mutex<State>);
+pub struct Pins {
+    state: Mutex<State>,
+    pub(super) windows: super::windows::Windows,
+}
 
 #[derive(Default)]
 struct State {
@@ -64,7 +67,20 @@ fn order(raw: &str) -> Option<(String, u64)> {
 
 impl Pins {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn window_seen(&self) -> bool {
+        self.windows.seen()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attach_window_for_test(&self) {
+        self.windows.join(None, None);
+    }
+
+    pub fn close_channel(&self) {
+        self.windows.close();
     }
 
     /// Selection starts at arrival, before session/native reads can finish out of order.
@@ -155,7 +171,14 @@ impl Pins {
         Some(id)
     }
 
-    pub(super) fn restart<'a>(&'a self, session: &str, token: &str, run: &'a str, version: u64) -> Option<Restart<'a>> {
+    pub(super) fn restart<'a>(
+        &'a self,
+        session: &str,
+        token: &str,
+        run: &'a str,
+        version: u64,
+        restart_id: &str,
+    ) -> Option<Restart<'a>> {
         let mut state = self.lock();
         if state.run(run) != (version, Run::Open) {
             return None;
@@ -165,6 +188,8 @@ impl Pins {
             .iter_mut()
             .find(|entry| entry.session == session && entry.current.as_deref() == Some(token))?;
         entry.current = None;
+        // A remote window's restart leaves this server running: it also answers the reconnection.
+        entry.restart_id = Some(restart_id.into());
         entry.issued.retain(|(_, pin)| pin.target.run_id != run);
         let version = state.next();
         state.runs.insert(run.into(), (version, Run::Restarting));
@@ -214,6 +239,7 @@ mod tests {
     use serde_json::json;
 
     const RUN: &str = "run";
+    const ID: &str = "restart";
     const SOURCE: &str = "11111111-1111-1111-1111-111111111111";
 
     fn pin(run: &str) -> Pin {
@@ -259,7 +285,7 @@ mod tests {
         let session = "ses_relaunch";
         let old = Pins::default();
         let old_receipt = publish(&old, session, RUN);
-        old.restart(session, old_receipt.as_str().unwrap(), RUN, 0).unwrap().finish(true);
+        old.restart(session, old_receipt.as_str().unwrap(), RUN, 0, ID).unwrap().finish(true);
 
         let successor = Pins::default();
         let ticket = successor.begin_reconnect(session, None, "relaunch-id").unwrap();
@@ -279,15 +305,15 @@ mod tests {
         let other = publish(&pins, "other", RUN);
         let other_run = publish(&pins, "mine", "different-run");
         let newer = publish(&pins, "mine", RUN);
-        assert!(pins.restart("mine", mine.as_str().unwrap(), RUN, 0).is_none());
-        let restart = pins.restart("mine", newer.as_str().unwrap(), RUN, 0).unwrap();
+        assert!(pins.restart("mine", mine.as_str().unwrap(), RUN, 0, ID).is_none());
+        let restart = pins.restart("mine", newer.as_str().unwrap(), RUN, 0, ID).unwrap();
         assert!(pins.access(RUN, true).is_none(), "an in-flight restart cannot be recovered or replayed");
-        assert!(pins.restart("other", other.as_str().unwrap(), RUN, 0).is_none());
+        assert!(pins.restart("other", other.as_str().unwrap(), RUN, 0, ID).is_none());
         restart.finish(false);
         assert!(pins.get("mine", &mine).is_none());
         assert!(pins.get("other", &other).is_some());
 
-        drop(pins.restart("other", other.as_str().unwrap(), RUN, pins.access(RUN, false).unwrap()).unwrap());
+        drop(pins.restart("other", other.as_str().unwrap(), RUN, pins.access(RUN, false).unwrap(), ID).unwrap());
         assert!(pins.get("other", &other).is_none());
         assert!(pins.get("mine", &other_run).is_some());
         assert!(pins.access(RUN, false).is_none());
@@ -296,7 +322,7 @@ mod tests {
         let recovered = pins.publish("mine", ticket, access, pin(RUN)).unwrap();
         assert!(pins.access(RUN, false).is_some());
 
-        pins.restart("mine", &recovered, RUN, access).unwrap().finish(true);
+        pins.restart("mine", &recovered, RUN, access, ID).unwrap().finish(true);
         assert!(pins.access(RUN, true).is_none(), "a confirmed restart cannot recover the old run");
     }
 

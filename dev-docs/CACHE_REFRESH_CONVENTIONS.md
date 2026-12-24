@@ -26,7 +26,7 @@ and [document settlement](../packages/rune-app/src/settings/preferences/document
 | Area | Behavior | Implementation |
 | --- | --- | --- |
 | Secondary client reads | Two shared slots on WebAssembly, eight on native. Visible requests advance ahead of queued background work, yielding after four consecutive overtakes. One independent preview slot; waiting and loaded reads observe cancellation. | `packages/rune-app/src/platform/reads.rs` |
-| Recent transcript | The warm cache retains up to 12 sessions and 120 rows each, with 4 MiB/session and 24 MiB overall on native, 2 MiB/session and 8 MiB overall on web. A current history fence qualifies reuse. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; a fresh point read verifies the saved identity. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
+| Recent transcript | On native desktop, the warm cache retains settled sessions up to 120 rows and 4 MiB per session within a byte budget sized to ~1.5% of physical memory (clamped to 32–512 MiB) with no fixed session-count cap. Mobile keeps 12 sessions, 4 MiB/session and 24 MiB overall; WebAssembly keeps 12 sessions, 2 MiB/session and 8 MiB overall. A current history fence qualifies reuse of live entries. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; scoped disk entries and evicted disk stubs paint on click while a fresh point read verifies the saved identity and placement. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
 | Timeline | One outline scan lane, separate from transcript and previews. [First draw and reader state](SESSION_HISTORY_NAVIGATION.md#markers-appear-before-the-outline-request) govern when checkpoint revalidation can start. The excerpt cache revalidates on demand. | `packages/rune-app/src/timeline/`; [navigation](SESSION_HISTORY_NAVIGATION.md) |
 | Files and Git | Physical checkout snapshots and scoped invalidations; one in-flight request plus coalesced demand per read lane. Hiding or changing scope cancels obsolete reads. Local readers can stay demanded even with the panel hidden. | `packages/rune-app/src/files/`, `packages/rune-app/src/git/`; [Files panel](FILES_PANEL.md) |
 | Worktree display and authority | Display freshness is ten seconds; lazy revalidation can serve the last good snapshot while scanning. Initial display reads and blocking invalidations await a current scan. [Placement, Git and Files](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery) try native registrations when discovery is cold. Validated reads wait for current discovery data; explicit fresh callers join a fresh scan. Event reads run separately. | `packages/server-rs/src/worktrees/inventory/cache.rs`, `packages/server-rs/src/worktrees/ownership/` |
@@ -35,6 +35,8 @@ and [document settlement](../packages/rune-app/src/settings/preferences/document
 | Session model selection | Native model events trigger an authoritative session read. Refresh requests during a read or action coalesce into one follow-up. Only a reply from the current model generation can update the selection. | `crates/codenomad-client/src/recovery/transport/`, `packages/rune-app/src/agent/poll.rs`, `packages/rune-app/src/agent/session.rs` |
 | Provider Usage | Reads on visible demand. A change in connection authority, selected directory, provider or model clears quota data and cancels the pending read. A failed read clears the displayed quota. | `packages/rune-app/src/shell/status_usage.rs` |
 | Integration binding | The Integrations owner scopes detail reads to the current session and connection. Catalogue event hints coalesce over 300 ms with one trailing refresh; session epochs qualify binding and host-offer responses. | `packages/rune-app/src/settings/integrations/state.rs` |
+| Agent tool links | The server holds one `client-mcp` WebSocket per linked folder and per name: `missions` on the open projects and their folders at work, `codenomad` ([direct, session search and memory](AGENT_MEMORY.md#native-tool)) on the same ones while Missions run, else only on folders at work in the last 30 minutes, a send or an opened conversation included. A linked folder stays loaded in OpenCode. | `packages/server-rs/src/tool_link.rs` |
+| Browser attachments | The server holds one open `experimental.browser/attach` request per conversation, at most 16, [kept between turns](BROWSER_AUTOMATION.md). | `packages/server-rs/src/native_browser/` |
 | Missions | The directory and selected detail use separate read lanes. Detail transfers keep a bounded logical read budget; activity and further pages follow their own demand. See [Missions](MISSIONS.md). | `packages/rune-app/src/missions/directory/`, `packages/rune-app/src/missions/detail/` |
 
 The goal accepts a scoped native change snapshot in place, cancelling an older
@@ -181,7 +183,8 @@ Compare the opposite orders before tracing client rendering ([streaming text](ST
   ([ownership and close](../packages/server-rs/src/events/bridge/tests/owner_and_move.rs)).
   A resync before pruning falls back to open workspaces ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
 
-Ownership uses registered-only checkout evidence, fenced by worktree
+Ownership answers from the filesystem before the registered-only scan
+([placement](WORKTREE_SESSION_PLACEMENT.md)), fenced by worktree
 invalidations and source/recipient lifetime ([OpenCode compatibility](OPENCODE_COMPATIBILITY.md)
 covers fallbacks, retries and backoff). `server.connected` carries an opaque
 daemon token that survives verified same-source reconnects and rotates on
@@ -224,12 +227,25 @@ In the [warm preview fixture](../packages/rune-app/src/launcher/session_switch_u
 leave a conversation mid-history and return. Compare three moments:
 
 1. **Before placement:** the [cache lookup](../packages/rune-app/src/chat/session_cache/store.rs)
-   checks server, project, workspace, history fence and filter. A readable
-   hit skips the [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
-   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs).
-   The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
+   checks server, project, workspace, history fence and filter, serving scoped
+   disk stubs after restart or pressure eviction when no live hydrated entry
+   exists. A readable hydrated hit skips the
+   [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs);
+   an unhydrated disk stub or an uncached selection also runs the fast tail and
+   promotes arrived prefetch rows into the pending preview while placement is in
+   flight. The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
    bookmark and usage. Keep the preview inert: static file chips, suspended
    observers, timeline and image reads, and no departing permissions.
+   A lost connection (CodeNomad or OpenCode) does not remove a visited
+   conversation: while `content_current()` holds, so no undo, pruning, move or
+   stopped workspace was received, it returns with its position as a preview
+   without authority. Leaving it offline still records where it was read, only
+   from a screen showing that scope, placement and filter, scrolled to its place.
+   Another server, a new login or a lost pairing clears the cache. Binding keeps
+   the rows the click showed: a placement proof outdated by a reconnection is read
+   again under the same copy, and a bound scope with no copy keeps what is on
+   screen, unless its content changed or another placement is proven.
 2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)
    is still provisional. Actions requiring live history wait for
    [synchronization](../packages/rune-app/src/chat/events/sync.rs), which can reuse unchanged rows.

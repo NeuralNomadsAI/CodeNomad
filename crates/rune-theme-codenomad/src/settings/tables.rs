@@ -1,4 +1,4 @@
-use super::{blend, icons, setting_label_style, table_width};
+use super::setting_label_style;
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
@@ -87,103 +87,6 @@ pub fn shortcut_row<S: 'static>(
         group = group.help(help);
     }
     group
-}
-
-pub fn setting_table_frame(label: &str, header: El, rows: impl IntoIterator<Item = El>) -> El {
-    let t = tokens(layout::dark());
-    aria_table(col(), TableRole::Table, Some(label), None, None)
-        .full_width()
-        .min_w(0.0)
-        .border(1.0, t.color("border-base"))
-        .child(header)
-        .children(rows)
-}
-
-pub fn setting_table_header(item: &str, state: &str, compact: bool) -> El {
-    let t = tokens(layout::dark());
-    let header_bg = blend(t.color("surface-inset"), t.color("surface-secondary"), 0.25);
-    aria_row(row(), None, None, None)
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Md)
-        .px(14.0)
-        .py(10.0)
-        .fill(header_bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(
-            aria_column_header(col(), item, None, None)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(
-                    text(item.to_uppercase())
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-muted"))
-                        .a11y_hidden(),
-                ),
-        )
-        .child(
-            aria_column_header(col(), state, None, None)
-                .w(table_width(compact))
-                .child(
-                    text(state.to_uppercase())
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-muted"))
-                        .a11y_hidden(),
-                ),
-        )
-}
-
-pub fn setting_table_row_with_icon(
-    icon_key: &str,
-    label: &str,
-    control: El,
-    compact: bool,
-    first: bool,
-) -> El {
-    let t = tokens(layout::dark());
-    let mut r = aria_row(row(), None, None, None)
-        .full_width()
-        .min_w(0.0)
-        .min_h(42.0)
-        .center_y()
-        .separate(Space::Md)
-        .px(12.0)
-        .py(5.0);
-    if !first {
-        r = r.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
-    }
-    r.child(
-        aria_row_header(row(), label, None)
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .center_y()
-            .separate(Space::Sm)
-            .child(
-                rune::icon(icons::content_icon(icon_key), 16.0)
-                    .color(t.color("text-secondary"))
-                    .a11y_hidden(),
-            )
-            .child({
-                let size = t.number("font-size-sm").px();
-                let mono = rune::TextStyle::new(size, t.number("font-weight-regular").px())
-                    .lh(size * t.number("line-height-normal").px())
-                    .mono();
-                text(label)
-                    .font(mono)
-                    .color(t.color("text-primary"))
-                    .shrink()
-                    .wrap()
-                    .a11y_hidden()
-            }),
-    )
-    .child(
-        aria_cell(el(), false, None, None)
-            .w(table_width(compact))
-            .child(control),
-    )
 }
 
 pub fn checkbox_table_frame(label: &str, header: El, rows: impl IntoIterator<Item = El>) -> El {

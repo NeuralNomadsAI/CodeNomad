@@ -1,23 +1,24 @@
 //! Directory proof resolution and event ownership checks for session media and transcripts.
 use super::super::git_discovery::{shares_common_directory, shares_common_directory_strict};
 use super::super::{DirectoryAuthority, DirectoryProof, ProofMode, catalogue_proof};
+use super::read_fast::{FastMedia, try_fast_media_directory};
 use crate::worktrees::{inventory, linked::native_error};
 use crate::{App, Workspace, fs_util::paths};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-type Permit = Arc<tokio::sync::OwnedSemaphorePermit>;
+pub(super) type Permit = Arc<tokio::sync::OwnedSemaphorePermit>;
 
-struct MediaRequest<'a> {
-    app: &'a App,
-    workspace: &'a Workspace,
-    endpoint: &'a Arc<crate::opencode_wire::Endpoint>,
-    path: &'a Path,
-    external: bool,
+pub(super) struct MediaRequest<'a> {
+    pub(super) app: &'a App,
+    pub(super) workspace: &'a Workspace,
+    pub(super) endpoint: &'a Arc<crate::opencode_wire::Endpoint>,
+    pub(super) path: &'a Path,
+    pub(super) external: bool,
 }
 
 impl MediaRequest<'_> {
-    fn is_current(&self) -> bool {
+    pub(super) fn is_current(&self) -> bool {
         self.app.native.current(self.endpoint) && self.app.workspace(&self.workspace.id.to_string()).is_ok()
     }
 }
@@ -84,7 +85,7 @@ pub(crate) async fn catalogue_owns_event_if_root_live(
     .flatten()
 }
 
-async fn canonical_root_proof(root: &Path, external: bool, slot: Option<Permit>) -> Option<DirectoryProof> {
+pub(super) async fn canonical_root_proof(root: &Path, external: bool, slot: Option<Permit>) -> Option<DirectoryProof> {
     let root_path = root.to_path_buf();
     let root_id = tokio::task::spawn_blocking(move || {
         let _slot = slot;
@@ -149,7 +150,7 @@ async fn resolve_strict_media_directory(
     // TS `session-media` forces `location -> refresh -> list` under the 30 s media budget.
     let timeout = std::time::Duration::from_secs(30);
     for _ in 0..4 {
-        let revision = inventory::revision(req.app);
+        let revision = inventory::workspace_revision(req.app, req.workspace.id);
         let catalogue = inventory::catalogue_at(req.app, req.workspace, true, Some(req.endpoint), timeout).await?;
         if !req.is_current() {
             return Err(native_error());
@@ -160,7 +161,7 @@ async fn resolve_strict_media_directory(
         if !req.is_current() {
             return Err(native_error());
         }
-        if inventory::revision(req.app) != revision {
+        if inventory::workspace_revision(req.app, req.workspace.id) != revision {
             continue;
         }
         return Ok(proof);
@@ -168,7 +169,7 @@ async fn resolve_strict_media_directory(
     Err(native_error())
 }
 
-fn bind_authority(authority: DirectoryAuthority, proof: Option<DirectoryProof>) -> Option<DirectoryProof> {
+pub(super) fn bind_authority(authority: DirectoryAuthority, proof: Option<DirectoryProof>) -> Option<DirectoryProof> {
     proof.map(|mut p| {
         p.authority = Some(authority);
         p
@@ -290,6 +291,66 @@ pub(crate) async fn media_directory_with_slot(
     strict_media: bool,
     slot: Option<Permit>,
 ) -> Result<Option<DirectoryProof>, crate::Error> {
+    resolve_media_directory(app, workspace, endpoint, path, anchor, strict_media, slot, !strict_media).await
+}
+
+/// A conversation read answers from disk. The inventory proof it used to await runs after it,
+/// with the same native calls, unless a snapshot is still fresh. One per workspace at a time,
+/// and none for a retry delay after a failure.
+pub(crate) fn refresh_after_read(
+    app: &crate::Shared,
+    workspace: &Workspace,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
+    directory: &str,
+) {
+    if inventory::is_http_inventory_warm(app, workspace.id) {
+        return;
+    }
+    let Some(claim) = inventory::ReadProof::claim(app, workspace.id) else {
+        return;
+    };
+    let (app, workspace) = (app.clone(), workspace.clone());
+    let (endpoint, directory) = (endpoint.clone(), directory.to_owned());
+    tokio::spawn(crate::diagnostics::suppress(async move {
+        let (scope, root) = (app.scope.clone(), workspace.path.clone());
+        let resolved =
+            tokio::task::spawn_blocking(move || super::resolve_media_path(&scope, Some(&root), &directory)).await;
+        let proved = match resolved {
+            Ok(Some((path, anchor))) => {
+                Box::pin(awaited_media_directory(&app, &workspace, &endpoint, &path, &anchor)).await.is_ok()
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        if proved {
+            claim.succeeded();
+        }
+    }));
+}
+
+/// The non-strict proof that awaits the inventory: destructive operations and the refresh after
+/// a read, never the reads' last-known lookup.
+pub(crate) async fn awaited_media_directory(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
+    path: &Path,
+    anchor: &Path,
+) -> Result<Option<DirectoryProof>, crate::Error> {
+    resolve_media_directory(app, workspace, endpoint, path, anchor, false, None, false).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_media_directory(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
+    path: &Path,
+    anchor: &Path,
+    strict_media: bool,
+    slot: Option<Permit>,
+    read: bool,
+) -> Result<Option<DirectoryProof>, crate::Error> {
     let req = MediaRequest { app, workspace, endpoint, path, external: !path.starts_with(&workspace.path) };
     if !req.is_current() {
         return Err(native_error());
@@ -299,6 +360,14 @@ pub(crate) async fn media_directory_with_slot(
     }
     if path == workspace.path {
         return Ok(canonical_root_proof(&workspace.path, req.external, slot).await);
+    }
+    if read {
+        if let FastMedia::Resolved(proof) = try_fast_media_directory(&req, anchor, slot.clone()).await? {
+            return Ok(proof);
+        }
+        if !req.is_current() {
+            return Err(native_error());
+        }
     }
     if !req.external
         && let RootOnlyOutcome::Resolved(proof) = try_root_only_media_proof(&req, strict_media, slot.clone()).await?

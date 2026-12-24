@@ -7,6 +7,7 @@ use rune_theme_codenomad::form_controls;
 pub(super) fn render_boolean(mut body: El, ctx: &FieldContext<'_>) -> El {
     const CHOICES: [(&str, &str); 2] = [("rune.yes", "true"), ("rune.no", "false")];
     let d = ctx.draft;
+    let host = ctx.host;
     let req_note = ctx.required.then(|| t("toolCall.question.status.required"));
     let group_desc = join_notes(&[ctx.field_desc, ctx.error_text]);
     let option_note = join_notes(&[
@@ -30,12 +31,7 @@ pub(super) fn render_boolean(mut body: El, ctx: &FieldContext<'_>) -> El {
                 false,
                 (index + 1, CHOICES.len()),
                 crate::screen::action(ctx.scope, move |s: &mut State| {
-                    if let Some(d) = s
-                        .agent
-                        .as_mut()
-                        .filter(|a| !a.forms_mutating())
-                        .and_then(|a| a.drafts.get_mut(&id))
-                    {
+                    if let Some(d) = host.editable_draft_mut(s, &id) {
                         d.choose(value)
                     }
                 }),
@@ -59,6 +55,7 @@ pub(super) fn render_boolean(mut body: El, ctx: &FieldContext<'_>) -> El {
 
 pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
     let d = ctx.draft;
+    let host = ctx.host;
     let valid = agent_forms::normalized_options(ctx.field);
     let allow_custom = ctx.field["custom"] == true;
     let custom_active = allow_custom && !d.custom.text.is_empty();
@@ -92,6 +89,7 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
                 let value = option.value.to_string();
                 let id = ctx.identity.clone();
                 let (shown_desc, reveal_button) = bounded_option_description(
+                    host,
                     ctx.scope,
                     ctx.identity,
                     ctx.key,
@@ -115,9 +113,7 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
                     true,
                     (index + 1, total),
                     crate::screen::action(ctx.scope, move |s: &mut State| {
-                        if let Some(a) = s.agent.as_mut() {
-                            a.choose_form_option(&id.0, &id.1, &value);
-                        }
+                        host.choose(s, &id, &value);
                     }),
                 )
             })
@@ -180,7 +176,7 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             ctx.locked,
             ctx.required && valid.is_empty(),
             custom_invalid,
-            crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id)),
+            crate::screen::edit(ctx.scope, host.custom_editor(id)),
         ));
     }
     let clear_empty = allow_custom
@@ -203,15 +199,13 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             &clear_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
-                    a.note_question_interaction(&id.0);
-                    if let Some(d) = a.drafts.get_mut(&id) {
-                        d.clear_choice();
-                        if clear_empty {
-                            d.clear_server_rejected();
-                        }
-                        tx.focus(focus_key.clone(), tx.focus_visible());
+                if let Some(d) = host.editable_draft_mut(s, &id) {
+                    d.clear_choice();
+                    if clear_empty {
+                        d.clear_server_rejected();
                     }
+                    host.note_interaction(s, &id.0);
+                    tx.focus(focus_key.clone(), tx.focus_visible());
                 }
             }),
         ));
@@ -231,6 +225,7 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
 
 pub(super) fn render_free_input(mut body: El, ctx: &FieldContext<'_>) -> El {
     let d = ctx.draft;
+    let host = ctx.host;
     let id = ctx.identity.clone();
     let editor_desc = join_notes(&[ctx.field_desc, ctx.error_text]);
     let field_editor = if matches!(ctx.field["type"].as_str(), Some("number" | "integer")) {
@@ -244,7 +239,7 @@ pub(super) fn render_free_input(mut body: El, ctx: &FieldContext<'_>) -> El {
             ctx.locked,
             ctx.required,
             ctx.is_invalid,
-            crate::screen::edit(ctx.scope, crate::screen::Editor::Form(id)),
+            crate::screen::edit(ctx.scope, host.text_editor(id)),
         )
     } else {
         form_controls::form_textarea(
@@ -255,7 +250,7 @@ pub(super) fn render_free_input(mut body: El, ctx: &FieldContext<'_>) -> El {
             ctx.locked,
             ctx.required,
             ctx.is_invalid,
-            crate::screen::edit(ctx.scope, crate::screen::Editor::Form(id)),
+            crate::screen::edit(ctx.scope, host.text_editor(id)),
         )
     };
     body = body.child(field_editor);
@@ -270,12 +265,7 @@ pub(super) fn render_free_input(mut body: El, ctx: &FieldContext<'_>) -> El {
             &clear_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&id))
-                {
+                if let Some(d) = host.editable_draft_mut(s, &id) {
                     d.clear_free_string();
                     tx.focus(editor_key.clone(), tx.focus_visible());
                 }

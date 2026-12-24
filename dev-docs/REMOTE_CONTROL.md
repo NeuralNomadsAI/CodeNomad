@@ -23,9 +23,9 @@ Backend shutdown waits up to 15 seconds for Remote Control teardown. A timeout, 
 
 - `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) starts the tunnel in the background. After acquiring `remote-control.owner`, it saves the launch-resume choice and connects. If another backend owns the lease or the tunnel fails to connect, the local server keeps running. `CODENOMAD_REMOTE_CONTROL=disabled` rejects the switch at startup (`packages/server-rs/src/host/cli.rs`, `packages/server-rs/src/main.rs`, `packages/server-rs/src/remote_control/mod.rs`).
 - The switch permits startup without a configured password. With local authentication enabled and no password, protected loopback routes require a session obtained by exchanging a token requested with `--generate-token` (`packages/server-rs/src/auth/mod.rs`).
-- On successful CLI startup with `--remote-control`, a terminal on stdout gets a five-minute, single-use pairing link and its QR code; redirected stdout gets a command hint. When standalone `serve` starts in a terminal with at least one eligible direct HTTPS address, no `--remote-control` and Remote Control not disabled by administrator policy, it prints the `pair` command hint (reusing `terminal_hint`, including `--config`) without emitting a credential; embedded desktop (`CODENOMAD_NATIVE_PARENT=1`), fixture and positional bench launches print nothing extra. Run `codenomad-rs pair [--address <address>] [--config <path>]` in a terminal as the server user with the same configuration (`CLI_CONFIG`) to request a fresh link. Without `--address`, `pair` issues a tunnel link when the tunnel is connected or a direct HTTPS link for the recommended eligible origin (same order as `directOrigins`, listing the remaining origins with `--address`). `--address` selects an eligible direct HTTPS origin by canonical origin, `host:port`, or unique host and forces a direct link even while a tunnel runs. `pair` requires terminal stdout before requesting a link (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/host/cli.rs`).
+- On successful CLI startup with `--remote-control`, a terminal on stdout gets a five-minute, single-use pairing link and its QR code; redirected stdout gets a command hint. When standalone `serve` starts in a terminal with at least one eligible direct HTTPS address, no `--remote-control` and Remote Control not disabled by administrator policy, it prints the `pair` command hint (reusing `terminal_hint`, including `--config`) without emitting a credential; desktop (`--desktop-daemon` or `CODENOMAD_NATIVE_PARENT=1`), fixture and positional bench launches print nothing extra. Run `codenomad-rs pair [--address <address>] [--config <path>]` in a terminal as the server user with the same configuration (`CLI_CONFIG`) to request a fresh link. Without `--address`, `pair` issues a tunnel link when the tunnel is connected or a direct HTTPS link for the recommended eligible origin (same order as `directOrigins`, listing the remaining origins with `--address`). `--address` selects an eligible direct HTTPS origin by canonical origin, `host:port`, or unique host and forces a direct link even while a tunnel runs. `pair` requires terminal stdout before requesting a link (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/host/cli.rs`).
 - `pair --invite --name <label> [--days N]` issues a named, single-use tunnel invitation from a terminal (default seven days; range 1–30). The registry holds up to 32 invitations with unique names. `pair --invites` lists creation, expiry and use. `pair --revoke-invite <name>` removes the invitation; `--with-devices` also revokes the paired device and its preview capabilities. Invitation commands require a connected tunnel with the launch lease; writes recheck ownership before reporting success (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/auth/devices/invitations.rs`).
-- Every non-fixture `serve` launch, including Rune's embedded backend, mounts `POST /api/remote-control/local-pair` on the loopback HTTP listener outside the UI session gate (`packages/server-rs/src/main.rs`, `packages/rune-app/src/platform/host/config.rs`). The route requires a loopback peer and the exact registered `Host` and rejects `Cookie`, `X-CodeNomad-Server-Request`, `Origin`, `Referer` and `Sec-Fetch-Site` before checking the request proof. The server checks the request HMAC and the CLI checks the reply HMAC in constant time, using the same secret and nonce and binding each proof to its message body. Each registration is a private file in the configuration directory holding the port and a per-run secret (Unix mode `0600`; private directory ACL on Windows). The connected tunnel's lease owner publishes `remote-control-cli.json` and removes it before releasing the lease. A backend with eligible direct HTTPS origins publishes `remote-control-direct.json` at startup and holds `remote-control-direct.lock` until shutdown; other backends sharing the configuration skip it, and the system releases the lock after a crash. The registration used decides the link: tunnel, or direct HTTPS; `address` is always direct. The CLI tries the tunnel registration first, the direct one first with `--address`, and moves to the other when a backend does not answer with a valid proof (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/remote_control/mod.rs`, `packages/server-rs/src/remote_control/lease.rs`).
+- Every non-fixture `serve` launch, including the desktop server, mounts `POST /api/remote-control/local-pair` on the loopback HTTP listener outside the UI session gate (`packages/server-rs/src/main.rs`, `packages/rune-app/src/platform/host/config.rs`). The route requires a loopback peer and the exact registered `Host` and rejects `Cookie`, `X-CodeNomad-Server-Request`, `Origin`, `Referer` and `Sec-Fetch-Site` before checking the request proof. The server checks the request HMAC and the CLI checks the reply HMAC in constant time, using the same secret and nonce and binding each proof to its message body. Each registration is a private file in the configuration directory holding the port and a per-run secret (Unix mode `0600`; private directory ACL on Windows). The connected tunnel's lease owner publishes `remote-control-cli.json` and removes it before releasing the lease. A backend with eligible direct HTTPS origins publishes `remote-control-direct.json` at startup and holds `remote-control-direct.lock` until shutdown; other backends sharing the configuration skip it, and the system releases the lock after a crash. The registration used decides the link: tunnel, or direct HTTPS; `address` is always direct. The CLI tries the tunnel registration first, the direct one first with `--address`, and moves to the other when a backend does not answer with a valid proof (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/remote_control/mod.rs`, `packages/server-rs/src/remote_control/lease.rs`).
 - Fixture launches with `CNRS_FIXTURE_URL` ignore `CLI_REMOTE_CONTROL`, reject an explicit `--remote-control` or `pair`, and omit the local pairing route (`packages/server-rs/src/bench.rs`, `packages/server-rs/src/host/cli.rs`, `packages/server-rs/src/main.rs`).
 
 ## Device approval
@@ -127,13 +127,10 @@ A replacement forward normally attests the same remote installation through an i
 
 Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
 and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
-The [local relay](../packages/server-rs/src/previews/backend/relay_admin.rs)
-admits `GET /api/opencode/logs` for a local caller. The destination's
-[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) requires an
-authenticated server request from a device paired as a CodeNomad server.
-In the [browser fixture](../packages/server-rs/src/auth/remote_admin.rs),
-a paired browser receives 404 even with the server request header.
-The relay also refuses to forward that request for a remote caller.
+A paired browser opens the same window for its own server. `GET /api/opencode/logs`
+is in the [remote catalog](../packages/server-rs/src/auth_types/catalog.rs), so the
+[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits paired browsers
+and paired servers, and the relay forwards it for local and remote callers.
 
 ### Remote UI operation lifetime
 
@@ -169,8 +166,9 @@ different settings on these two addresses, check
 
 | Launch | How the HTTP port is chosen |
 |---|---|
-| Standalone `codenomad-rs serve` with defaults | The OS assigns a private port. Supplying only `--http-port=4100` still leaves `--http` off. |
-| Standalone `serve --http=true` | Prefer 9899. Add `--http-port=4100` to require 4100. An explicit `0` requests an OS-assigned port. |
+| Standalone `codenomad-rs serve` with defaults | The OS assigns a private port. |
+| Standalone `serve --http=true` | Prefer 9899. |
+| Standalone `serve --http-port=4100` | HTTP turns on and requires 4100, unless `--http=false` is set. An explicit `0` requests an OS-assigned port. |
 | [Desktop launch](../packages/rune-app/src/platform/host/tests/desktop_launch.rs) | The app enables both listeners. Its [launcher](../packages/rune-app/src/platform/host/config.rs) strips inherited `CLI_HOST`, `CLI_HTTP`, `CLI_HTTPS`, `CLI_HTTP_PORT` and `CLI_HTTPS_PORT`. HTTP normally prefers 9899. |
 
 Compare the two cases in `desktop_launch_prefers_the_saved_https_port_without_losing_fallback`
@@ -187,10 +185,13 @@ For a different result, check the launch inputs in order:
    [`PATCH /api/storage/config/server`](../packages/server-rs/src/settings/routes.rs).
    Changes to both fields are [host-only](../packages/server-rs/src/settings/normalize.rs).
    The port field accepts 1024–65535 or a blank value to reset it (`null`).
-2. The desktop launcher sets `CODENOMAD_NATIVE_PARENT=1`. Reading the saved
-   choices requires that native parent, `--host-from-config`, HTTPS enabled
+2. The desktop starts its server with `--desktop-daemon`. Reading the saved
+   choices requires that flag or `CODENOMAD_NATIVE_PARENT=1`, plus
+   `--host-from-config`, HTTPS enabled
    and no host override. `CODENOMAD_LOCKED_HOST` takes precedence over
    `--host` and `CLI_HOST`. An invalid saved port leaves the default at 9898.
+   The server reads them only at startup, and closing the windows leaves it
+   running: apply a change with **File → Quit Completely**, then reopen.
 3. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
    [Startup](../packages/server-rs/src/main.rs) binds a fixed nonzero HTTPS
    port first. Otherwise it binds HTTP first.
@@ -230,7 +231,7 @@ Both remote HTTPS channels admit authenticated paired callers to SideCar registr
 
 ### Live voice upgrades
 
-The voice gateway accepts `GET /api/speech/conversation/live` with a raw query of exactly `engine=gemini-live` or `engine=openai-realtime` and rejects `Sec-WebSocket-Protocol` (`packages/server-rs/src/speech/live/contract.rs`, `packages/server-rs/src/speech/live/mod.rs`). It requires an exact secure-context `Origin` and rejects preview capability hosts (`*.preview.localhost`) in either `Host` or `Origin`, even over HTTPS. The local listener accepts a loopback `Origin`. For password-authenticated local voice, the gateway retains the session principal and ends the stream when logout, session expiry or successful password replacement cancels it (`packages/server-rs/src/auth/mod.rs`).
+The voice gateway accepts `GET /api/speech/conversation/live` with a raw query of exactly `engine=gemini-live`, `engine=openai-realtime` or `engine=dictation` ([live dictation](DESKTOP_SPEECH.md#live-dictation)) and rejects `Sec-WebSocket-Protocol` (`packages/server-rs/src/speech/live/contract.rs`, `packages/server-rs/src/speech/live/mod.rs`). It requires an exact secure-context `Origin` and rejects preview capability hosts (`*.preview.localhost`) in either `Host` or `Origin`, even over HTTPS. The local listener accepts a loopback `Origin`. For password-authenticated local voice, the gateway retains the session principal and ends the stream when logout, session expiry or successful password replacement cancels it (`packages/server-rs/src/auth/mod.rs`).
 
 Both remote channels require their exact HTTPS Origin and a paired device. An upgrade carrying `X-CodeNomad-Server-Request: 1` requires a paired server device (`packages/server-rs/src/auth/remote.rs`). The gateway ties that stream to the device principal across the HTTP-to-WebSocket handoff. Paired-browser voice also tracks the accepting socket on the tunnel and listener-owned HTTPS origins; proxy aliases use the device principal for that lifetime. Device revocation or expiry cancels the device principal, and backend shutdown ends all voice streams.
 

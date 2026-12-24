@@ -1,4 +1,4 @@
-//! Thin workspace-fenced RPC client for the headless `codenomad.missions` v3 plugin.
+//! Workspace-fenced access to a project's Missions: opens the project of a window, then asks the engine.
 use crate::{App, Error, Workspace, error, fs_util, opencode, worktrees::fence};
 use axum::http::{Method, StatusCode as Status};
 use serde_json::{Value, json};
@@ -9,13 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PLUGIN_CACHE_TTL: Duration = Duration::from_secs(15);
+const PROJECT_CACHE_TTL: Duration = Duration::from_secs(15);
 const MAX_CACHE_ENDPOINTS: usize = 16;
 const MAX_CACHE_DIRS: usize = 256;
-pub(crate) const RPC_READ_MAX: usize = 4 * 1024 * 1024;
-pub(crate) const RPC_MUTATION_MAX: usize = 4 * 1024 * 1024;
-const RPC_READ_TIMEOUT: Duration = Duration::from_secs(15);
-const RPC_MUTATION_TIMEOUT: Duration = Duration::from_secs(45);
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct CachedProject {
     workspace_path: PathBuf,
@@ -51,7 +48,7 @@ impl ProjectCache {
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         let bucket = buckets.iter_mut().find(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint)))?;
         let entry = bucket.entries.get(dir)?;
-        if entry.at.elapsed() >= PLUGIN_CACHE_TTL || entry.workspace_path != workspace_path || entry.initial != initial
+        if entry.at.elapsed() >= PROJECT_CACHE_TTL || entry.workspace_path != workspace_path || entry.initial != initial
         {
             bucket.entries.remove(dir);
             bucket.order.retain(|d| d != dir);
@@ -109,16 +106,6 @@ impl ProjectCache {
         );
     }
 
-    fn forget(&self, endpoint: &Arc<opencode::Endpoint>, dir: &str) {
-        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        buckets.retain(|b| b.endpoint.strong_count() > 0);
-        if let Some(bucket) =
-            buckets.iter_mut().find(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint)))
-        {
-            bucket.entries.remove(dir);
-            bucket.order.retain(|d| d != dir);
-        }
-    }
 }
 
 static CACHE: OnceLock<ProjectCache> = OnceLock::new();
@@ -164,7 +151,7 @@ impl OpenedWorkspace {
     }
 }
 
-async fn native_json(
+pub(super) async fn native_json(
     app: &App,
     endpoint: &opencode::Endpoint,
     method: Method,
@@ -193,23 +180,6 @@ async fn native_json(
     Ok((status, value))
 }
 
-async fn check_plugin_active(app: &App, endpoint: &opencode::Endpoint, dir: &str) -> Result<(), Error> {
-    let (status, plugins) =
-        native_json(app, endpoint, Method::GET, "/api/plugin", dir, None, RPC_READ_TIMEOUT, 512 * 1024).await?;
-    if !status.is_success() {
-        return Err(error(Status::SERVICE_UNAVAILABLE, "Missions plugin unavailable"));
-    }
-    let Some(plugin) = plugins["data"].as_array().and_then(|a| a.iter().find(|r| r["id"] == "codenomad.missions"))
-    else {
-        return Err(error(Status::SERVICE_UNAVAILABLE, "Missions plugin unavailable"));
-    };
-    match plugin["state"]["status"].as_str() {
-        Some("active") => Ok(()),
-        Some("failed") => Err(error(Status::BAD_GATEWAY, "Missions plugin failed")),
-        _ => Err(error(Status::SERVICE_UNAVAILABLE, "Missions plugin unavailable")),
-    }
-}
-
 pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<OpenedWorkspace, Error> {
     if !app.mission_reads {
         return Err(error(Status::SERVICE_UNAVAILABLE, "Missions unavailable on this host"));
@@ -230,7 +200,7 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
         return Ok(OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display });
     }
     let (status, resolved) =
-        native_json(app, &endpoint, Method::GET, "/api/location", &dir, None, RPC_READ_TIMEOUT, 128 * 1024).await?;
+        native_json(app, &endpoint, Method::GET, "/api/location", &dir, None, READ_TIMEOUT, 128 * 1024).await?;
     if !status.is_success() {
         return Err(error(Status::FORBIDDEN, "Workspace location unavailable"));
     }
@@ -256,7 +226,7 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     let Some(canonical) = resolved["project"]["canonical"].as_str().map(str::to_owned) else {
         return Err(error(Status::FORBIDDEN, "Workspace canonical path unavailable"));
     };
-    check_plugin_active(app, &endpoint, &dir).await?;
+    super::engine::record(app)?;
     let opened = OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display };
     opened.verify_fence(app, workspace_id)?;
     cache().remember(
@@ -270,7 +240,7 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     Ok(opened)
 }
 
-fn map_rpc_error(status: Status, body: &Value) -> Error {
+pub(super) fn map_rpc_error(status: Status, body: &Value) -> Error {
     let err_obj = body.get("error").unwrap_or(body);
     let message = err_obj["message"].as_str().or_else(|| body["message"].as_str()).unwrap_or("Mission RPC error");
     let code = err_obj["data"]["code"].as_str().unwrap_or_default();
@@ -325,38 +295,12 @@ pub(super) async fn call_opened_rpc(
     if mutation {
         opened.verify_fence(app, workspace_id)?;
     }
-    let timeout = if mutation { RPC_MUTATION_TIMEOUT } else { RPC_READ_TIMEOUT };
-    let max = if mutation { RPC_MUTATION_MAX } else { RPC_READ_MAX };
-    let (status, body) = match native_json(
-        app,
-        &opened.endpoint,
-        Method::POST,
-        &format!("/api/rpc/codenomad.missions/{method}"),
-        &opened.dir,
-        Some(json!({ "input": input })),
-        timeout,
-        max,
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(err) => {
-            cache().forget(&opened.endpoint, &opened.dir);
-            return Err(err);
-        }
-    };
-    opened.verify_fence(app, workspace_id)?;
-    if !status.is_success() || body.get("error").is_some() {
-        if should_evict_cache(status) {
-            cache().forget(&opened.endpoint, &opened.dir);
-        }
-        return Err(map_rpc_error(status, &body));
+    #[cfg(test)]
+    if let Some(script) = app.mission_script.get() {
+        let (status, body) = script(method, input);
+        return body.get("output").cloned().ok_or_else(|| map_rpc_error(status, &body));
     }
-    body.get("output").cloned().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))
-}
-
-fn should_evict_cache(status: Status) -> bool {
-    !status.is_success() && matches!(status, Status::NOT_FOUND | Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE)
+    super::engine::rpc::call(app, super::engine::record(app)?, opened, &[], method, input).await
 }
 
 #[cfg(test)]
@@ -384,13 +328,4 @@ mod tests {
         assert_eq!(c.get(&ep, "/repo/demo", &path, "id_v1"), None);
     }
 
-    #[test]
-    fn should_evict_cache_on_plugin_error_http_statuses() {
-        assert!(should_evict_cache(Status::NOT_FOUND));
-        assert!(should_evict_cache(Status::BAD_GATEWAY));
-        assert!(should_evict_cache(Status::SERVICE_UNAVAILABLE));
-        assert!(!should_evict_cache(Status::OK));
-        assert!(!should_evict_cache(Status::BAD_REQUEST));
-        assert!(!should_evict_cache(Status::CONFLICT));
-    }
 }

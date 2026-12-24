@@ -6,7 +6,7 @@ const OUTLINES='codenomad.rune.alpha.outlines.v1'
 const STATE='codenomad.rune.alpha.client-state.v1'
 const outlineRequest=request=>request.method()==='POST'&&request.url().endsWith('/session-history/outline')
 
-export async function outlineRestore({page,m,boot,connect,draft,holdNext}){
+export async function outlineRestore({page,m,boot,draft,holdNext}){
   const rail=page.getByRole('navigation',{name:m['messageTimeline.ariaLabel']})
   const tool=rail.getByRole('button',{name:'read',exact:true})
   const deltaMarker=rail.getByRole('button',{name:'outline-delta',exact:true})
@@ -38,7 +38,6 @@ export async function outlineRestore({page,m,boot,connect,draft,holdNext}){
   const reload=async()=>{
     await page.reload({waitUntil:'domcontentloaded',timeout:60000})
     await boot()
-    await connect()
   }
   const firstScan=async()=>{
     const [request]=await Promise.all([page.waitForRequest(outlineRequest),reload()])

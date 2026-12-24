@@ -70,8 +70,9 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
     let mut changed = false;
     if let Some(reader) = &mut s.reader
         && reader.provisional_expired()
+        && let Some(prior) = reader.expire_preview()
     {
-        (s.messages, s.can_older) = reader.expire_preview();
+        (s.messages, s.can_older) = prior;
         s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()
@@ -80,17 +81,50 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         s.revision += 1;
         changed = true;
     }
+    if visible
+        && s.messages.is_empty()
+        && let Some(backend) = s.transcript_display.messages.backend()
+        && let Some(reader) = &mut s.reader
+    {
+        reader.read_last_messages(backend, &s.wake);
+    }
     let upgrading_unhydrated = s
         .reader
         .as_ref()
         .is_some_and(chat::reader::Reader::has_unhydrated_preview);
+    // A reader who scrolled up in a disk copy keeps it until the full window replaces it:
+    // the short tail could drop the row under their eyes.
+    let scrolled_up = upgrading_unhydrated
+        && matches!(
+            s.transcript_display.reading().live_bookmark(
+                s.tool_diff_preferences.history_bounds.get(),
+                s.history_detached
+            ),
+            chat::reading::Bookmark::Message { id, .. } if s.messages.iter().any(|row| row.id == id)
+        );
+    if let Some(reader) = &mut s.reader {
+        reader.forget_finished_live(&s.messages);
+    }
+    // Last messages already on screen are read again only to complete a reply.
+    let completing = !s.messages.is_empty()
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::has_fast_tail_preview);
+    // Rows which arrived live, or were sent, while the last messages were being read.
+    let preceding = !s.messages.is_empty()
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::reading_last_messages);
     if visible
-        && (s.messages.is_empty() || upgrading_unhydrated)
+        && (s.messages.is_empty()
+            || completing
+            || preceding
+            || upgrading_unhydrated && !scrolled_up)
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
         && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
             let taken = reader.as_mut().and_then(|reader| {
-                reader.take_fast_tail(&backend, |rows| {
+                reader.take_fast_tail(&backend, &s.wake, |rows| {
                     rows.iter()
                         .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
                 })
@@ -101,15 +135,56 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
     {
         // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
         // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
-        if upgrading_unhydrated && !s.messages.is_empty() {
-            let previous_rows = std::mem::take(&mut s.messages);
-            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
-            if !unchanged {
-                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+        if completing {
+            // What arrived live since stays: only a reply still unfinished is replaced, never by
+            // less than it shows, nor while the live reader writes to it.
+            for row in rows {
+                let live = s
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| reader.holds_live(&row.id));
+                if let Some(shown) = s.messages.iter_mut().find(|shown| shown.id == row.id)
+                    && !shown.completed
+                    && (row.completed || !live)
+                    && row.body.len() >= shown.body.len()
+                    && row.parts.len() >= shown.parts.len()
+                {
+                    *shown = row;
+                }
             }
+        } else if preceding {
+            let mut live = std::mem::take(&mut s.messages);
+            for row in &mut rows {
+                if let Some(index) = live.iter().position(|shown| shown.id == row.id) {
+                    // Never over a longer or finished row just read.
+                    let shown = live.remove(index);
+                    if (shown.completed || !row.completed)
+                        && shown.body.len() >= row.body.len()
+                        && shown.parts.len() >= row.parts.len()
+                    {
+                        *row = shown;
+                    }
+                }
+            }
+            rows.append(&mut live);
+            s.can_older = has_older;
+            s.messages = rows;
+        } else {
+            if upgrading_unhydrated && !s.messages.is_empty() {
+                let previous_rows = std::mem::take(&mut s.messages);
+                let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+                if !unchanged {
+                    chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+                }
+            }
+            s.can_older = has_older;
+            s.messages = rows;
         }
-        s.can_older = has_older;
-        s.messages = rows;
+        // Read already cut at a staged undo, so its row is not among them to prove their order.
+        // Rows which arrived live, appended above, are not cut.
+        if !completing && !preceding {
+            s.transcript_display.messages.admit_preview(&s.messages);
+        }
         s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);

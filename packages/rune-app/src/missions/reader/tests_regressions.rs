@@ -2,7 +2,7 @@ mod interrupted_reads;
 mod lookups;
 
 use super::{
-    tests::{header_with, header_with_reports, query_params, slice_reply, task_and_report},
+    tests::{header_with, header_with_reports, query_params, task_and_report, text_reply},
     *,
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, bounded,
-    missions::{ContentSelector, Status, Summary, content_digest},
+    missions::{ContentSelector, Status, Summary},
 };
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -156,13 +156,11 @@ fn summary_row(id: &str, title: &str) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some(title.into()),
         objective: "Fixture".into(),
         status: Status::Active,
         run_state: None,
         coordinator_session_id: "ses_fixture".into(),
-        actor_count: 1,
         updated_at: 0.0,
         revision: 1,
         finish_sequence: None,
@@ -210,9 +208,9 @@ fn running_task_keeps_progress_as_current_without_counting_a_completion() {
         &[],
         0,
     );
-    let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![report], None);
+    let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![report]);
     let task = snap.tasks.find_by_key("live").unwrap();
-    assert!(current_task_report(&snap, task).is_some());
+    assert!(current_task_report(task).is_some());
     let (completed, blockers) = super::reports::overview_progress(&snap);
     assert!(completed.is_empty() && blockers.is_empty());
 }
@@ -220,26 +218,13 @@ fn running_task_keeps_progress_as_current_without_counting_a_completion() {
 #[test]
 fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
     crate::platform::block_on(async {
-        let digest = content_digest("Old attempt body");
         let report_requests = Arc::new(AtomicUsize::new(0));
         let req_c = report_requests.clone();
-        let d_c = digest.clone();
         let mock = MockHttp::spawn_query(move |params| {
-            let kind = params.get("kind").map(String::as_str).unwrap_or_default();
             let field = params.get("field").map(String::as_str).unwrap_or_default();
-            if kind == "report" && field == "summary" {
+            if params.contains_key("result") && field == "summary" {
                 req_c.fetch_add(1, Ordering::SeqCst);
-                slice_reply(
-                    2,
-                    "report",
-                    "summary",
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &d_c,
-                    "Old attempt body",
-                    0,
-                    60_000,
-                    false,
-                )
+                text_reply(2, "Old attempt body")
             } else {
                 (404, json!({}))
             }
@@ -263,8 +248,8 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
             &[],
             0,
         );
-        let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![rep], None);
-        assert!(current_task_report(&snap, snap.tasks.find_by_key("task-old").unwrap()).is_none());
+        let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![rep]);
+        assert!(current_task_report(snap.tasks.find_by_key("task-old").unwrap()).is_none());
         assert_eq!(
             task_history_reports(&snap, snap.tasks.find_by_key("task-old").unwrap()).len(),
             1
@@ -331,323 +316,6 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
 }
 
 #[test]
-fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad_continuation() {
-    crate::platform::block_on(async {
-        let digest_a = content_digest("Stable digest");
-        let digest_b = content_digest("Newer rev text");
-        let mode = Arc::new(AtomicUsize::new(0));
-        let calls = Arc::new(AtomicUsize::new(0));
-        let mode_c = mode.clone();
-        let calls_c = calls.clone();
-        let da = digest_a.clone();
-        let db = digest_b.clone();
-        let mock = MockHttp::spawn_query(move |params| {
-            calls_c.fetch_add(1, Ordering::SeqCst);
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            match mode_c.load(Ordering::SeqCst) {
-                0 => {
-                    // Server already advanced to digest_b at rev 6 while header expected digest_a at rev 5.
-                    slice_reply(
-                        6,
-                        "mission",
-                        "objective",
-                        json!({}),
-                        &db,
-                        "Newer rev text",
-                        0,
-                        6000,
-                        false,
-                    )
-                }
-                1 => {
-                    // Same digest_a served at older rev 4 when header says rev 7 with digest_a.
-                    slice_reply(
-                        4,
-                        "mission",
-                        "notes",
-                        json!({}),
-                        &da,
-                        "Stable digest",
-                        0,
-                        6000,
-                        false,
-                    )
-                }
-                _ => {
-                    // Multi-slice where the second slice is individually valid at the HTTP client
-                    // layer (offset=6000, text=6000 units, characters=12000, next=None) so it
-                    // reaches BodyCache::accept_slice, which must reject the total mismatch vs
-                    // slice 1's characters=10000.
-                    if offset == 0 {
-                        let chunk = "X".repeat(6000);
-                        (
-                            200,
-                            json!({
-                                "available": true,
-                                "version": 1,
-                                "projectID": "project",
-                                "missionID": "msn_1",
-                                "revision": 8,
-                                "content": {
-                                    "kind": "mission",
-                                    "field": "summary",
-                                    "digest": da,
-                                    "offset": 0,
-                                    "characters": 10000,
-                                    "json": false,
-                                    "text": chunk,
-                                    "next": 6000
-                                }
-                            }),
-                        )
-                    } else {
-                        let chunk = "Y".repeat(6000);
-                        (
-                            200,
-                            json!({
-                                "available": true,
-                                "version": 1,
-                                "projectID": "project",
-                                "missionID": "msn_1",
-                                "revision": 8,
-                                "content": {
-                                    "kind": "mission",
-                                    "field": "summary",
-                                    "digest": da,
-                                    "offset": offset,
-                                    "characters": 12000,
-                                    "json": false,
-                                    "text": chunk
-                                }
-                            }),
-                        )
-                    }
-                }
-            }
-        })
-        .await;
-
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let reads = Reads::default();
-        let mut reader = Reader::default();
-        reader.open_overview("msn_1".into());
-
-        // Case (a): newer revision with different digest is promoted and settles without loop.
-        let snap_a = header_with(
-            "msn_1",
-            5,
-            json!({ "objective": { "characters": 14, "digest": digest_a } }),
-            vec![],
-        );
-        let obj_sel = ContentSelector::mission("objective");
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_a), &reads, &wake);
-            let v = reader.body_view("project", "msn_1", &obj_sel);
-            v.body
-                .is_some_and(|b| b.text == "Newer rev text")
-                .then_some(())
-        })
-        .await;
-        let calls_after_a = calls.load(Ordering::SeqCst);
-        reader.poll(&backend, Some("project"), Some(&snap_a), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_a);
-
-        // Case (b): same digest at lower revision stays fresh without re-fetching.
-        mode.store(1, Ordering::SeqCst);
-        let snap_b = header_with(
-            "msn_1",
-            7,
-            json!({ "notes": { "characters": 13, "digest": digest_a } }),
-            vec![],
-        );
-        let notes_sel = ContentSelector::mission("notes");
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &notes_sel)
-                .body
-                .is_some_and(|b| b.text == "Stable digest")
-                .then_some(())
-        })
-        .await;
-        let calls_after_b = calls.load(Ordering::SeqCst);
-        reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_b);
-
-        // Case (c): continuation with inconsistent `characters` fails closed and parks.
-        mode.store(2, Ordering::SeqCst);
-        let snap_c = header_with(
-            "msn_1",
-            8,
-            json!({ "summary": { "characters": 10000, "digest": digest_a } }),
-            vec![],
-        );
-        let sum_sel = ContentSelector::mission("summary");
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_c), &reads, &wake);
-            (reader.body_view("project", "msn_1", &sum_sel).status == BodyStatus::Error)
-                .then_some(())
-        })
-        .await;
-        let calls_after_c = calls.load(Ordering::SeqCst);
-        reader.poll(&backend, Some("project"), Some(&snap_c), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_c);
-    });
-}
-
-#[test]
-fn async_copy_delivers_bound_digest_cancels_on_change_and_refuses_oversized() {
-    crate::platform::block_on(async {
-        let full = "Hello ".repeat(2200); // 13_200 units (> 9_000 page, 3 chunks of 5_000)
-        let digest_a = content_digest(&full);
-        let digest_b = content_digest("Changed digest body");
-        let total = full.encode_utf16().count();
-        let switch_digest = Arc::new(AtomicBool::new(false));
-        let sw_c = switch_digest.clone();
-        let da = digest_a.clone();
-        let db = digest_b.clone();
-        let full_c = full.clone();
-        let mock = MockHttp::spawn_query(move |params| {
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            let field = params
-                .get("field")
-                .map(String::as_str)
-                .unwrap_or("objective");
-            if sw_c.load(Ordering::SeqCst) {
-                slice_reply(
-                    4,
-                    "mission",
-                    field,
-                    json!({}),
-                    &db,
-                    "Changed digest body",
-                    0,
-                    5000,
-                    false,
-                )
-            } else {
-                slice_reply(
-                    3,
-                    "mission",
-                    field,
-                    json!({}),
-                    &da,
-                    &full_c,
-                    offset,
-                    5000,
-                    false,
-                )
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let reads = Reads::default();
-        let mut reader = Reader::default();
-        reader.open_overview("msn_1".into());
-        let snap = header_with(
-            "msn_1",
-            3,
-            json!({ "objective": { "characters": total, "digest": digest_a } }),
-            vec![],
-        );
-        let sel = ContentSelector::mission("objective");
-        let key = ("project".into(), "msn_1".into(), sel.clone());
-
-        // Oversized bodies beyond MAX_WHOLE_BODY_UNITS must be refused without truncating.
-        assert!(
-            reader
-                .request_copy(
-                    key.clone(),
-                    Some(digest_a.clone()),
-                    MAX_WHOLE_BODY_UNITS + 1
-                )
-                .is_none()
-        );
-        assert!(reader.take_ready_copy().is_none());
-
-        // Wait until first page (10_000 units loaded out of 13_200), then request whole copy.
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &sel)
-                .body
-                .is_some_and(|b| b.utf16_len >= 9_000)
-                .then_some(())
-        })
-        .await;
-        assert!(
-            reader
-                .request_copy(key.clone(), Some(digest_a.clone()), total as u64)
-                .is_none(),
-            "whole body is not loaded yet"
-        );
-        let delivered = wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-            reader.take_ready_copy()
-        })
-        .await;
-        assert_eq!(delivered, full);
-
-        // Queue a copy on a second multi-slice body (`notes`) while only slice 1 is loaded,
-        // then advance the snapshot digest before slice 2 finishes: copy must cancel, not deliver.
-        let notes_sel = ContentSelector::mission("notes");
-        let notes_key = ("project".into(), "msn_1".into(), notes_sel.clone());
-        let snap_notes = header_with(
-            "msn_1",
-            3,
-            json!({ "notes": { "characters": total, "digest": digest_a } }),
-            vec![],
-        );
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_notes), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &notes_sel)
-                .body
-                .is_some_and(|b| b.utf16_len >= 9_000)
-                .then_some(())
-        })
-        .await;
-        assert!(
-            reader
-                .request_copy(notes_key, Some(digest_a), total as u64)
-                .is_none(),
-            "notes body is only partially loaded"
-        );
-        switch_digest.store(true, Ordering::SeqCst);
-        let snap_changed = header_with(
-            "msn_1",
-            4,
-            json!({ "notes": { "characters": 19, "digest": digest_b } }),
-            vec![],
-        );
-        reader.poll(
-            &backend,
-            Some("project"),
-            Some(&snap_changed),
-            &reads,
-            &wake,
-        );
-        assert!(reader.take_ready_copy().is_none());
-    });
-}
-
-#[test]
 fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
     crate::platform::block_on(async {
         let http = Http::new().await;
@@ -663,11 +331,11 @@ fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
         panel.detail.snapshot = Some(header_with("msn_1", 2, json!({}), vec![]));
         panel.selected = Some("msn_1".into());
         panel.reader.open_overview("msn_1".into());
-        // Schedule a refresh while visible (draining all 3 initial Summaries/Cleanups/Calendars
+        // Schedule a refresh while visible (draining both initial Summaries/Calendars
         // requests so no cancelled client socket sits in the mock TcpListener backlog), then hide
         // the right panel while the reader stays open.
         panel.show(true);
-        for _ in 0..3 {
+        for _ in 0..2 {
             let req = wait(http.accept()).await;
             let _ = req.try_reply(503, json!({})).await;
         }
@@ -681,205 +349,92 @@ fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
         assert!(panel.has_reader());
         http.quiet().await;
         panel.poll();
-        let mut bodies = Vec::new();
-        for _ in 0..2 {
-            let req = wait(http.accept()).await;
-            assert!(
-                req.header.contains("/missions/panel"),
-                "returning from suspended tab must revalidate detail/activity, got: {}",
-                req.header
-            );
-            bodies.push(req.body.clone());
-            let _ = req.try_reply(503, json!({})).await;
-        }
+        let req = wait(http.accept()).await;
         assert!(
-            bodies.contains(&json!({"source": "mission", "missionID": "msn_1", "header": true})),
-            "revalidation must request the open mission header, got: {bodies:?}"
+            req.header
+                .starts_with("GET /api/workspaces/project/missions/v3/msn_1/map "),
+            "returning from suspended tab must revalidate the open Mission, got: {}",
+            req.header
         );
-        assert!(
-            bodies.contains(&json!({"source": "activity", "missionID": "msn_1", "actorOffset": 0})),
-            "revalidation must also refresh observed actors for the open reader, got: {bodies:?}"
-        );
+        let _ = req.try_reply(503, json!({})).await;
     });
 }
 
 #[test]
-fn overview_progress_fallback_and_offpage_task_lookup() {
-    crate::platform::block_on(async {
-        const OFFPAGE_TASKS: &str = r#"{"taskPage":{"order":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","offset":0,"end":0,"total":60,"reports":2,"counts":{"completed":60}},"tasks":[{"id":"tsk_far","key":"task-far","title":"Offpage Task","role":"specialist","status":"completed","blockedBy":[],"order":55,"createdAt":1,"updatedAt":1,"dependents":0,"reportCount":1,"outstandingExecution":false,"bodies":{"brief":{"characters":12,"digest":"mPPnWrHj4vEFmX9TRzV2jvYMian4OZjG3wx189MckAU"}},"report":{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2}}],"reports":[{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2,"bodies":{"summary":{"characters":24,"digest":"mwKfd7N-_i81PRfQA3tUMgTlcMxZN6otlkuGGAlVLFo"},"evidence":{"characters":20,"digest":"miBWWG3jJlR9rjbI4TGbcmpBlZ8cwEvRfQCGUzUiU-Y"},"next":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc"}}}]}"#;
-        const OFFPAGE_DIGEST: &str = "Ef_gOvbQNxC9Ft1k1PBB0ll16tmt2zrK-4Zg5L9e0QY";
-        let lookup_hits = Arc::new(AtomicUsize::new(0));
-        let lookup_c = lookup_hits.clone();
-        let mock = MockHttp::spawn(move |header, body| {
-            let params = query_params(&header);
-            if header.contains("/missions/panel") && body["source"] == "tasks" {
-                assert_eq!(body["task"]["keys"], json!(["task-far"]));
-                lookup_c.fetch_add(1, Ordering::SeqCst);
-                (
-                    200,
-                    json!({
-                        "available": true,
-                        "version": 1,
-                        "source": "tasks",
-                        "projectID": "project",
-                        "missionID": "msn_1",
-                        "revision": 5,
-                        "discardedEvents": 0,
-                        "controlUnavailable": false,
-                        "notificationUnavailable": false,
-                        "cleanupUnavailable": false,
-                        "page": {
-                            "digest": OFFPAGE_DIGEST,
-                            "total": 1,
-                            "pieces": [{
-                                "index": 0,
-                                "offset": 0,
-                                "characters": OFFPAGE_TASKS.encode_utf16().count(),
-                                "text": OFFPAGE_TASKS
-                            }]
-                        }
-                    }),
+fn overview_falls_back_to_recorded_results_and_disables_links_to_absent_steps() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut panel = Panel::new(
+        backend,
+        Some("project".into()),
+        Reads::default(),
+        noop_wake(),
+    );
+    let (done_task, done_rep) = task_and_report(
+        "tsk_done",
+        "task-done",
+        "Completed Work",
+        "completed",
+        "completed",
+        &["task-gone"],
+        0,
+    );
+    let (blocked_task, blocked_rep) = task_and_report(
+        "tsk_blk",
+        "task-blk",
+        "Blocked Work",
+        "needs-input",
+        "blocked",
+        &[],
+        1,
+    );
+    // No summary and no briefing -> Overview falls back to recorded results & obstacles.
+    panel.detail.observe("msn_1", 5);
+    panel.detail.snapshot = Some(header_with_reports(
+        "msn_1",
+        5,
+        json!({}),
+        vec![done_task, blocked_task],
+        vec![done_rep, blocked_rep],
+    ));
+    panel.selected = Some("msn_1".into());
+    panel.reader.open_overview("msn_1".into());
+
+    let mut rt = Runtime::new(
+        panel,
+        |p, _| {
+            crate::strings::with_locale("en", || {
+                super::view::view(
+                    p,
+                    |p: &mut Panel| Some(p),
+                    |p: &mut Panel, _| {
+                        let _ = p.close_reader();
+                    },
                 )
-            } else if params.get("kind").map(String::as_str) == Some("report") {
-                let field = params.get("field").map(String::as_str).unwrap_or_default();
-                let (text, is_json) = match field {
-                    "summary" => ("Offpage resolved summary", false),
-                    "evidence" => ("[\"verified offpage\"]", true),
-                    "next" => ("[]", true),
-                    _ => ("{}", true),
-                };
-                let digest = content_digest(text);
-                slice_reply(
-                    5,
-                    "report",
-                    field,
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &digest,
-                    text,
-                    0,
-                    60_000,
-                    is_json,
-                )
-            } else {
-                (404, json!({}))
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
+            })
+        },
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
 
-        let (wake_tx, wake_rx) = bounded(64);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-far"],
-            0,
-        );
-        let (blocked_task, blocked_rep) = task_and_report(
-            "tsk_blk",
-            "task-blk",
-            "Blocked Work",
-            "needs-input",
-            "blocked",
-            &[],
-            1,
-        );
-        // No summary and no briefing -> Overview falls back to recorded results & obstacles.
-        // total_override = 60 (> loaded 2) so off-page task link `task-far` is active.
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task, blocked_task],
-            vec![done_rep, blocked_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        panel.reader.open_overview("msn_1".into());
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let overview_tree = rt.accessibility_json().to_string();
+    assert!(overview_tree.contains("Completed Work"));
+    assert!(overview_tree.contains("Blocked Work"));
 
-        let mut rt = Runtime::new(
-            panel,
-            |p, _| {
-                crate::strings::with_locale("en", || {
-                    super::view::view(
-                        p,
-                        |p: &mut Panel| Some(p),
-                        |p: &mut Panel, _| {
-                            let _ = p.close_reader();
-                        },
-                    )
-                })
-            },
-            (960.0, 720.0),
-            Env::new(false, 1.0),
-        );
-
-        for _ in 0..4 {
-            rt.frame(1.0 / 60.0);
-        }
-        let overview_tree = rt.accessibility_json().to_string();
-        assert!(overview_tree.contains("Completed Work"));
-        assert!(overview_tree.contains("Blocked Work"));
-
-        // Open Completed Work, then follow its off-page dependency link `task-far`.
-        let (x, y) = rt
-            .find("mission-reader-progress-recorded-task-done")
-            .expect("recorded progress task link");
+    for key in [
+        "mission-reader-progress-recorded-task-done",
+        "mission-reader-dep-task-gone",
+    ] {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not shown"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        let (x, y) = rt
-            .find("mission-reader-dep-task-far")
-            .expect("off-page dependency link");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        for _ in 0..4 {
-            rt.frame(1.0 / 60.0);
-        }
-
-        let offpage_summary = ContentSelector::report("rep_tsk_far", "summary");
-        wait_until(&wake_rx, || {
-            rt.update(|p, _| {
-                p.poll();
-            });
-            for _ in 0..4 {
-                rt.frame(1.0 / 60.0);
-            }
-            assert_eq!(
-                rt.state.reader.lookup_failed(),
-                None,
-                "off-page lookup failed unexpectedly"
-            );
-            assert_eq!(
-                rt.state.reader.lookup_missing(),
-                None,
-                "off-page lookup reported missing unexpectedly"
-            );
-            assert_ne!(
-                rt.state
-                    .reader
-                    .body_view("project", "msn_1", &offpage_summary)
-                    .status,
-                BodyStatus::Error,
-                "off-page summary fetch parked in Error"
-            );
-            let tree = rt.accessibility_json().to_string();
-            (tree.contains("Offpage Task") && tree.contains("Offpage resolved summary"))
-                .then_some(())
-        })
-        .await;
-        assert_eq!(lookup_hits.load(Ordering::SeqCst), 1);
-        assert!(rt.state.reader.is_task_open("msn_1", "tsk_far"));
-    });
+        assert!(rt.state.reader.is_task_open("msn_1", "tsk_done"));
+    }
 }
 
 #[test]

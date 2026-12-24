@@ -24,26 +24,28 @@ fn admitted(method: &str, path: &str) -> bool {
 }
 
 #[test]
-fn remote_catalog_admits_opencode_service_and_update_but_not_logs() {
+fn remote_catalog_admits_opencode_service_update_and_logs() {
     assert!(admitted("GET", "/api/opencode/update"));
     assert!(admitted("POST", "/api/opencode/update"));
     assert!(admitted("POST", "/api/opencode/service"));
     assert!(!admitted("GET", "/api/opencode/service"));
-    assert!(!admitted("GET", "/api/opencode/logs"));
+    assert!(admitted("GET", "/api/opencode/logs"));
     assert!(!admitted("POST", "/api/opencode/logs"));
 }
 
 #[test]
-fn remote_catalog_admits_mission_admission_get_and_head_only() {
+fn remote_catalog_admits_mission_content_reads_and_v3_writes() {
     let m = "/api/workspaces/ws-1/missions";
     assert!(admitted("GET", "/api/missions/playbooks") && admitted("GET", "/api/missions/v3/playbooks"));
-    assert!(admitted("HEAD", &format!("{m}/msn_abc123/admission")));
-    for p in ["/msn_abc123/admission", "/legacy-1/admission", "/msn_abc123/content", "/v3", "/v3/msn_abc123"] {
+    assert!(admitted("HEAD", &format!("{m}/msn_abc123/content")));
+    for p in
+        ["/msn_abc123/content", "/v3", "/v3/summaries", "/v3/msn_abc123", "/v3/msn_abc123/map", "/v3/msn_abc123/text"]
+    {
         assert!(admitted("GET", &format!("{m}{p}")));
     }
     assert!(["", "/msn_abc123", "/msn_abc123/tasks"].iter().all(|p| !admitted("GET", &format!("{m}{p}"))));
-    assert!(!admitted("POST", &format!("{m}/msn_abc123/admission")));
-    assert!(!admitted("GET", &format!("{m}/msn_abc123/admission/extra")));
+    assert!(!admitted("POST", &format!("{m}/msn_abc123/content")));
+    assert!(!admitted("GET", &format!("{m}/msn_abc123/content/extra")));
     assert!(admitted("POST", &format!("{m}/v3")) && admitted("PATCH", &format!("{m}/v3/msn_abc123")));
     assert!(admitted("DELETE", &format!("{m}/v3/msn_abc123")));
     assert!(admitted("POST", &format!("{m}/v3/msn_abc123/control")));
@@ -109,13 +111,14 @@ fn remote_catalog_admits_raw_file_content_routes() {
     assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/export"));
     assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/export"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/import"));
+    assert!(admitted("POST", "/api/workspaces/ws-1/sessions/import"));
+    assert!(!admitted("GET", "/api/workspaces/ws-1/sessions/import"));
     assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
     assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
     assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
     assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs/job_1/cancel"));
+    assert!(admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs/cancel"));
 }
 
 #[tokio::test]

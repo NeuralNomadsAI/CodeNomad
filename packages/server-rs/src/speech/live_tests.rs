@@ -1,6 +1,8 @@
 //! Parity tests for `/api/speech/conversation/live` WebSocket gateway:
 //! Gemini Live + OpenAI Realtime handshakes, tool calls, truncation, cancel race,
 //! busy/unconfigured close codes, secret redaction, origin/protocol guards, revocation, and remote admission.
+mod dictation;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -230,7 +232,7 @@ fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) ->
         },
     };
 
-    let LiveVoiceClientMessage::Start { context } = read_client_message(sample_start().as_object().unwrap()).unwrap()
+    let LiveVoiceClientMessage::Start { scope, .. } = read_client_message(sample_start().as_object().unwrap()).unwrap()
     else {
         unreachable!()
     };
@@ -240,7 +242,7 @@ fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) ->
         model: "fixture-model".into(),
         voice: None,
     };
-    let mut protocol = VoiceProviderProtocol::new(&settings, &context);
+    let mut protocol = VoiceProviderProtocol::new(&settings, &scope);
     let mut actions = Vec::new();
     protocol.opened(&mut actions);
     protocol.receive(json!({"setupComplete": {}}).as_object().unwrap(), &mut actions);
@@ -288,6 +290,262 @@ fn audit_prefs_gemini_unmarked_turns_after_timed_activity_keep_late_fragments_on
     assert_ne!(ids[1], ids[4], "successive unmarked turns must be distinct");
     assert_ne!(ids[0], ids[1]);
     assert_ne!(ids[0], ids[4]);
+}
+
+#[tokio::test]
+async fn a_direct_call_runs_its_tools_on_the_server() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = upstream_listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let setup: Value = next_json(&mut ws).await;
+        let tools = setup["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
+        let names: Vec<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names, ["list_direct_threads", "read_direct_thread", "reply_direct_thread", "answer_question_form"]);
+        ws.send(WsMessage::Text(json!({ "setupComplete": {} }).to_string().into())).await.unwrap();
+        let call =
+            json!({ "toolCall": { "functionCalls": [{ "id": "c1", "name": "list_direct_threads", "args": {} }] } });
+        ws.send(WsMessage::Text(call.to_string().into())).await.unwrap();
+        let response: Value = next_json(&mut ws).await;
+        // A session tool is not offered here: the provider broke the contract and the call ends.
+        let call = json!({ "toolCall": { "functionCalls": [{ "id": "c2", "name": "get_last_reply", "args": {} }] } });
+        ws.send(WsMessage::Text(call.to_string().into())).await.unwrap();
+        response
+    });
+    let h = LiveHarness::new(
+        "live-direct",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut client).await["type"], "ready");
+    // The client never sees the tool call.
+    let end = tokio::time::timeout(Duration::from_secs(5), client.next()).await.unwrap().unwrap().unwrap();
+    assert!(matches!(end, WsMessage::Close(Some(frame)) if frame.reason == "provider-error"));
+    let response = upstream.await.unwrap();
+    let answer = &response["toolResponse"]["functionResponses"][0];
+    assert_eq!(answer["id"], "c1");
+    assert_eq!(
+        serde_json::from_str::<Value>(answer["response"]["output"].as_str().unwrap()).unwrap(),
+        json!({ "threads": [], "total": 0 })
+    );
+    server.abort();
+}
+
+#[test]
+fn screen_context_never_makes_the_model_speak_nor_cuts_gemini_off() {
+    use super::{
+        config::{VoiceConversationProvider, VoiceConversationProviderSettings},
+        live::{
+            contract::{LiveVoiceClientMessage, LiveVoiceScope},
+            protocol::{ProtocolAction, VoiceProviderProtocol},
+        },
+    };
+
+    let ready = |provider, events: &[Value]| {
+        let settings = VoiceConversationProviderSettings {
+            provider,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            voice: None,
+        };
+        let mut protocol = VoiceProviderProtocol::new(&settings, &LiveVoiceScope::Direct(Some(None)));
+        let mut actions = Vec::new();
+        protocol.opened(&mut actions);
+        for event in events {
+            protocol.receive(event.as_object().unwrap(), &mut actions);
+        }
+        protocol
+    };
+    let sent = |actions: &mut Vec<ProtocolAction>| -> Vec<Value> {
+        let upstream = |action: ProtocolAction| match action {
+            ProtocolAction::SendUpstream(value) => Some(value),
+            _ => None,
+        };
+        actions.drain(..).filter_map(upstream).collect()
+    };
+    let mut actions = Vec::new();
+
+    let mut gemini = ready(VoiceConversationProvider::GeminiLive, &[json!({ "setupComplete": {} })]);
+    let appended = |text: &str| json!({ "clientContent": { "turns": [{ "role": "user", "parts": [{ "text": text }] }], "turnComplete": false } });
+    gemini.context("one".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "before the first audio");
+    gemini.client(LiveVoiceClientMessage::Audio { pcm: "AAA=".into() }, &mut actions);
+    assert_eq!(sent(&mut actions)[1..], [appended("one")]);
+    let speaking = json!({ "voiceActivity": { "type": "ACTIVITY_START" } });
+    gemini.receive(speaking.as_object().unwrap(), &mut actions);
+    gemini.context("two".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "during a turn");
+    let quiet = json!({ "voiceActivity": { "type": "ACTIVITY_END" } });
+    gemini.receive(quiet.as_object().unwrap(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "before the answer");
+    let done = json!({ "serverContent": { "turnComplete": true } });
+    gemini.receive(done.as_object().unwrap(), &mut actions);
+    assert_eq!(sent(&mut actions), [appended("two")]);
+    gemini.context("two".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "already told");
+
+    let events =
+        [json!({ "type": "session.created", "session": {} }), json!({ "type": "session.updated", "session": {} })];
+    let mut openai = ready(VoiceConversationProvider::OpenAiRealtime, &events);
+    openai.context("one".into(), &mut actions);
+    let told = sent(&mut actions);
+    assert_eq!(told.len(), 1, "no response is asked for");
+    assert_eq!(told[0]["type"], "conversation.item.create");
+    assert_eq!(told[0]["item"]["role"], "system");
+}
+
+#[tokio::test]
+async fn a_direct_call_tells_the_model_what_is_on_screen() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-screen",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    let say = |event: Value| WsMessage::Text(event.to_string().into());
+    client.send(say(json!({ "type": "start", "scope": "direct", "conversation": null }))).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+    ws.send(say(json!({ "setupComplete": {} }))).await.unwrap();
+    assert_eq!(next_json(&mut client).await["type"], "ready");
+    client.send(say(json!({ "type": "audio", "pcm": "AAA=" }))).await.unwrap();
+    next_json(&mut ws).await;
+    let told = next_json(&mut ws).await;
+    let text = told["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("[CodeNomad] No conversation is open"), "{text}");
+    server.abort();
+}
+
+/// Publishes an agent message as the automation bridge does.
+fn agent_says(app: &App, session: &str, text: &str) -> String {
+    let input = crate::direct::store::PublishInput {
+        thread_id: None,
+        target: crate::direct::model::ThreadTarget {
+            session_id: session.into(),
+            directory: "/repo".into(),
+            mission_id: None,
+        },
+        title: None,
+        label: Some(session.into()),
+        kind: crate::direct::model::MessageKind::Info,
+        text: text.into(),
+        choices: Vec::new(),
+        source_ref: None,
+        client_message_id: None,
+        form: None,
+    };
+    let thread = app.direct.publish_agent_message(input, 1).unwrap().thread.id;
+    app.direct.arrived(&thread);
+    thread
+}
+
+#[tokio::test]
+async fn a_direct_call_announces_agent_messages_only_in_a_silence() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-news",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let before = agent_says(&h.app, "orion", "Waiting before the call");
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+    let say = |event: Value| WsMessage::Text(event.to_string().into());
+    ws.send(say(json!({ "setupComplete": {} }))).await.unwrap();
+
+    // The call opens with what was already waiting.
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("[CodeNomad]") && text.contains(&before) && !text.contains("before the call"));
+    ws.send(say(json!({ "serverContent": { "turnComplete": true } }))).await.unwrap();
+
+    // Nothing is announced while the user speaks, nor what they read in the meantime.
+    ws.send(say(json!({ "voiceActivity": { "type": "ACTIVITY_START" } }))).await.unwrap();
+    while next_json(&mut client).await["type"] != "speech-start" {}
+    let read = agent_says(&h.app, "guy", "Already read");
+    let new = agent_says(&h.app, "michel", "Still new");
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
+    for thread in [&before, &read] {
+        let last = h.app.direct.get_thread(thread).unwrap().messages.last().unwrap().id.clone();
+        h.app.direct.mark_read(thread, Some(&last)).unwrap();
+    }
+    ws.send(say(json!({ "voiceActivity": { "type": "ACTIVITY_END" } }))).await.unwrap();
+    ws.send(say(json!({ "serverContent": { "turnComplete": true } }))).await.unwrap();
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains(&new) && !text.contains(&read));
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_direct_call_never_repeats_the_news_it_just_gave() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-told",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+
+    // A message arrives while the user asks what waits, and the assistant looks it up.
+    for event in [json!({ "setupComplete": {} }), json!({ "voiceActivity": { "type": "ACTIVITY_START" } })] {
+        ws.send(WsMessage::Text(event.to_string().into())).await.unwrap();
+    }
+    while next_json(&mut client).await["type"] != "activity" {}
+    let told = agent_says(&h.app, "orion", "Waiting");
+    for event in [
+        json!({ "voiceActivity": { "type": "ACTIVITY_END" } }),
+        json!({ "toolCall": { "functionCalls": [{ "id": "call-1", "name": "list_direct_threads", "args": {} }] } }),
+    ] {
+        ws.send(WsMessage::Text(event.to_string().into())).await.unwrap();
+    }
+    assert!(next_json(&mut ws).await["toolResponse"].to_string().contains(&told));
+    ws.send(WsMessage::Text(json!({ "serverContent": { "turnComplete": true } }).to_string().into())).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
+
+    // A later message is still announced, alone.
+    let new = agent_says(&h.app, "guy", "Arrived since");
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains(&new) && !text.contains(&told));
+    server.abort();
 }
 
 #[tokio::test]
@@ -380,7 +638,6 @@ async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
-        absolute_ms: Some(10_000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -515,7 +772,6 @@ async fn live_voice_openai_handshake_tool_truncate_and_cancel_race() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
-        absolute_ms: Some(10_000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -569,7 +825,6 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
         upstream_url: None,
         establish_ms: Some(500),
         idle_ms: Some(500),
-        absolute_ms: Some(2000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel.clone()).await;
@@ -616,7 +871,7 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
     .unwrap();
     assert_eq!(next_close(&mut unconf).await, (4000, "unconfigured".into()));
 
-    // First connection holds identity; second concurrent connection gets (4000, "busy").
+    // The same user's next call ends the first with (4000, "busy").
     let (mut first, _) = connect_async(ws_request(
         &format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live"),
         Some(&format!("http://{addr}")),
@@ -631,11 +886,11 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
     ))
     .await
     .unwrap();
-    assert_eq!(next_close(&mut second).await, (4000, "busy".into()));
+    assert_eq!(next_close(&mut first).await, (4000, "busy".into()));
 
     // Revoking principal closes active session with (4000, "revoked").
     cancel.cancel();
-    assert_eq!(next_close(&mut first).await, (4000, "revoked".into()));
+    assert_eq!(next_close(&mut second).await, (4000, "revoked".into()));
     server.abort();
 
     // Remote Control HTTPS admission accepts paired browser device upgrade on `/api/speech/conversation/live`.

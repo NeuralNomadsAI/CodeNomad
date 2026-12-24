@@ -599,7 +599,9 @@ impl Select {
         popover = if let Some(fixed_w) = self.menu_width {
             popover.w(fixed_w)
         } else {
-            let min_menu_w = self.width.max(160.0);
+            // A filled trigger can be laid out wider than `width`: never list narrower than it.
+            let trigger_w = rune::memo::layout_with(trigger_key, |rect| rect[2]).unwrap_or(0.0);
+            let min_menu_w = self.width.max(160.0).max(trigger_w);
             popover.min_w(min_menu_w).max_w(min_menu_w.max(384.0))
         };
         if let Some(close) = compose_state_tx(self.state_lens, self.close, SelectEvent::Close) {

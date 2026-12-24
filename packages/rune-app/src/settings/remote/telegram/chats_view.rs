@@ -1,6 +1,8 @@
 //! Pairing challenge (QR + Telegram deep link + `/pair` fallback) and paired Telegram chats
-//! management inside Settings -> Remote Access -> Telegram.
-use super::{Action, Confirm, Preferences, Remote, TelegramBridge, valid_bot_username};
+//! management inside Settings -> Chat -> Telegram.
+use super::{
+    Action, Confirm, Preferences, Remote, TelegramBridge, bridge::on_backend, valid_bot_username,
+};
 use crate::strings::t;
 use codenomad_client::telegram::{PairedChat, TelegramStatus};
 use rune::{El, col};
@@ -53,8 +55,7 @@ impl TelegramBridge {
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let card = col()
             .full_width()
             .separate(Space::Sm)
@@ -74,24 +75,15 @@ impl TelegramBridge {
         ready: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let pair_shared = shared.clone();
-        let cancel_shared = shared.clone();
-
         let mut pair_actions = layout::action_row().child(
             chrome::primary_action(
                 t("remoteControl.telegram.pairing.create"),
                 !ready || !status.enabled,
-                move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = pair_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
-                        state
-                            .telegram
-                            .start(&prefs, &backend, wake, Action::CreatePairing);
-                    }
-                },
+                on_backend(shared, access, |state, prefs, backend, wake| {
+                    state
+                        .telegram
+                        .start(prefs, backend, wake, Action::CreatePairing)
+                }),
             )
             .key("remote-telegram-pair-create"),
         );
@@ -101,18 +93,11 @@ impl TelegramBridge {
                 chrome::secondary_action(
                     t("remoteControl.telegram.pairing.cancel"),
                     !ready,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = cancel_shared.borrow();
-                        if let Some(backend) = state.local_backend(&prefs).cloned()
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state
-                                .telegram
-                                .start(&prefs, &backend, wake, Action::CancelPairing);
-                        }
-                    },
+                    on_backend(shared, access, |state, prefs, backend, wake| {
+                        state
+                            .telegram
+                            .start(prefs, backend, wake, Action::CancelPairing)
+                    }),
                 )
                 .key("remote-telegram-pair-cancel"),
             );
@@ -289,9 +274,7 @@ impl TelegramBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.telegram.token_form_open = false;
-                            state.telegram.wipe_token_field();
-                            state.telegram.confirm = Some(Confirm::UnpairChat(chat_id));
+                            state.telegram.ask(Confirm::Unpair(chat_id));
                         }
                     },
                 )
@@ -310,8 +293,7 @@ impl TelegramBridge {
                     false,
                     unpair_btn,
                 ));
-                if self.confirm == Some(Confirm::UnpairChat(chat_id)) {
-                    let unpair_shared = shared.clone();
+                if self.confirm == Some(Confirm::Unpair(chat_id)) {
                     block = block.child(
                         InlineConfirm::new(
                             format!("remote-telegram-unpair-confirm-{chat_id}"),
@@ -334,21 +316,10 @@ impl TelegramBridge {
                         .cancel_key(format!("remote-telegram-unpair-cancel-{chat_id}"))
                         .confirm_danger(
                             t("remoteControl.telegram.chats.unpair"),
-                            move |s: &mut S| {
-                                let Some(state) = access(s) else { return };
-                                let prefs = unpair_shared.borrow();
-                                if let Some(backend) = state.local_backend(&prefs).cloned()
-                                    && let Some(wake) =
-                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                {
-                                    state.telegram.start(
-                                        &prefs,
-                                        &backend,
-                                        wake,
-                                        Action::UnpairChat(chat_id),
-                                    );
-                                }
-                            },
+                            on_backend(shared, access, move |state, prefs, backend, wake| {
+                                let action = Action::Unpair(chat_id);
+                                state.telegram.start(prefs, backend, wake, action);
+                            }),
                         )
                         .confirm_key(format!("remote-telegram-unpair-apply-{chat_id}"))
                         .confirm_disabled(!ready)

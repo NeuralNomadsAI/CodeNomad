@@ -242,34 +242,27 @@ test('Mission control is admitted only to the recorded lifecycle fixture target'
     assert(!p.allows('POST',path,{...intent,expectedRevision:0}))
   }
 })
-test('only the Missions fixture reads the two windows of Gamma task marks',async()=>{
-  const route='/api/workspaces/one/missions/panel-page'
+test('only the Missions fixture reads its three Mission maps',async()=>{
+  const map=id=>`/api/workspaces/one/missions/v3/${id}/map`
   const fixture=missionsFixture({project})
   for(const missions of [false,true]){
     const p=workspacePolicy({origin,project,missions}),input=creation('own')
-    const read=(window,missionID='gamma')=>p.allows('POST',route,{source:'task-marks',missionID,window})
-    assert(!read({offset:0}))
+    assert(!p.allows('GET',map('gamma')))
     p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
-    let order
-    for(const offset of [0,50]){
-      const window=offset?{offset,order:order??'a'.repeat(43)}:{offset}
-      assert.equal(read(window),missions)
-      if(!missions)continue
-      const request=()=>({postDataJSON:()=>({source:'task-marks',missionID:'gamma',window})})
-      assert(await fixture.route({request,fulfill:async({json})=>{
-        assert.equal(json.missionID,'gamma')
-        assert.equal(json.window.offset,offset)
-        assert.equal(json.page.total,offset?2:50)
-        order=json.window.order
-      }},route))
-    }
-    assert(!read({offset:0},'other'))
-    assert(!read({offset:100}))
-    assert(!read({offset:50}))
-    assert(!read({offset:0,extra:true}))
+    assert.equal(p.allows('GET','/api/workspaces/one/missions/v3/summaries'),missions)
+    for(const id of ['alpha','beta','gamma'])assert.equal(p.allows('GET',map(id)),missions)
+    for(const read of ['active','ses_actor/form','ses_actor/permission'])
+      assert.equal(p.allows('GET',`/workspaces/one/instance/api/session/${read}`),missions)
+    assert(!p.allows('GET',map('other')))
+    assert(!p.allows('POST',map('gamma'),{}))
+    assert(!p.allows('GET',map('gamma').replace('/one/','/outside/')))
   }
+  const request=()=>({method:()=>'GET',postDataJSON:()=>null})
+  assert(await fixture.route({request,fulfill:async({json})=>{
+    assert.equal(json.mission.id,'gamma')
+    assert.equal(json.mission.plan.length,52)
+  }},map('gamma')))
 })
-
 test('only the mobile conversation reads the linked session tail with the fixture page bounds',()=>{
   const route='/workspaces/one/instance/api/session/ses_linked_next/message'
   for(const [smoke,mobilePreferences,expected] of [[true,true,true],[true,false,false],[false,true,false]]){

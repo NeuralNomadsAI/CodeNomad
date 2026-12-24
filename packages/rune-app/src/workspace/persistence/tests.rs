@@ -290,6 +290,23 @@ fn superseded_save_leaves_the_new_draft_eligible_and_a_frozen_exit_unconfirmed()
 
 #[cfg(not(mobile))]
 #[test]
+fn a_profile_reset_timeout_keeps_exit_writes_blocked() {
+    let mut state = Persistence::new();
+    let documents = Documents::default();
+    let mut outlines = Default::default();
+    let (wake, _) = completion_signal();
+    let (sender, reset) = bounded(1);
+    state.begin_startup_mutation(1, 0, &documents, &mut outlines);
+    state.resetting_profile = Some(reset);
+    let timeout = Some(Duration::ZERO);
+    assert!(!state.poll_profile_policy(2, &documents, &mut outlines, wake, timeout));
+    assert!(sender.is_closed());
+    assert!(!state.flush_file_drafts(&documents));
+    assert!(!state.flush(&crate::workspace::Ui::new().snapshot()));
+}
+
+#[cfg(not(mobile))]
+#[test]
 fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
     use crate::platform::{block_on, storage::windows};
 
@@ -324,11 +341,9 @@ fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
     let mut outlines = Default::default();
     fs::write(marker, br#"{"restoreEnabled":true}"#).unwrap();
     state.profile_policy = Some(windows::policy(&profile).unwrap());
-    assert!(state.poll_profile_policy(8, 0, &documents, &mut outlines, wake.clone()));
-    if state.mutating {
-        done.recv_timeout(Duration::from_secs(3)).unwrap();
-        state.poll_profile_policy(8, 0, &documents, &mut outlines, wake);
-    }
+    assert!(state.start_profile_policy(8, 0, &documents, &mut outlines, wake.clone()));
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(state.poll_profile_policy(8, &documents, &mut outlines, wake, None));
     assert!(!state.flush(&blank));
     assert!(documents.file_draft_updates_blocked());
     done.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -798,15 +813,13 @@ fn unbacked_native_window_surfaces_save_warning_and_refuses_silent_flush() {
         base: "http://127.0.0.1:43210/".into(),
         workspace: String::new(),
         session: String::new(),
-        client_id: "attached-window".into(),
+        client_id: "external-window".into(),
         session_directory: None,
         fresh_mode: false,
     };
     {
         let launcher = state.screen.launcher_mut().unwrap();
         launcher.connection = Some(backend);
-        #[cfg(not(mobile))]
-        launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
     }
     state.workspace = Some(crate::workspace::Ui::new());
     crate::workspace::connected(&mut state);

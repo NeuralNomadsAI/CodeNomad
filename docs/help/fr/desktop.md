@@ -12,7 +12,7 @@ Pour un projet local, le menu **Fichier** et la **Palette de commandes** ouvrent
 
 Les onglets de projet, conversations sélectionnées et dispositions appartiennent à une fenêtre. Les sessions/messages OpenCode appartiennent au service natif OpenCode partagé : une autre fenêtre peut voir la même conversation. Fermer un onglet de projet ferme ce projet dans CodeNomad, pas ses sessions OpenCode ; rouvrez-le pour les retrouver. Une autre fenêtre qui affiche la même connexion de projet ferme aussi son onglet et affiche une notification ; les onglets ouverts séparément sur le même dossier ne sont pas concernés. À la fermeture, à la relance ou au rechargement d’une fenêtre, CodeNomad libère les connexions de projet du serveur une fois l’état de la fenêtre enregistré. La restauration au lancement reconnecte les onglets enregistrés ; voir [Projets](projects.md). Le travail OpenCode et les Missions planifiées peuvent continuer après la fermeture de la fenêtre.
 
-L’automatisation reste dans la fenêtre inspectée par l’agent, même si vous changez de fenêtre. L’agent peut lister les fenêtres locales disponibles avec `codenomad.inspect({targets:true})` et en inspecter une autre par son identifiant.
+L’automatisation reste dans la fenêtre inspectée par l’agent, même si vous changez de fenêtre. L’agent peut lister les fenêtres disponibles, y compris celles des autres ordinateurs connectés à ce serveur, avec `codenomad.inspect({targets:true})` et en inspecter une autre par son identifiant.
 
 Un agent peut ouvrir les **Paramètres** depuis la fenêtre principale, sélectionner la fenêtre `settings`, modifier les réglages et la fermer. Les mêmes confirmations s’appliquent en cas de modifications non enregistrées.
 Dans la fenêtre de l’application, la souris et le clavier ne ciblent que la page principale. Pour l’aperçu web d’une conversation, utilisez les outils d’aperçu.
@@ -43,10 +43,10 @@ Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et
 ## Paramètres et restauration au lancement {#preferences-startup}
 
 1. Ouvrez **Paramètres** depuis la fenêtre de bureau à configurer. La fenêtre native utilise l’emplacement du projet actif, y compris pour un projet distant enregistré.
-2. Dans **Général**, activez ou désactivez **Restaurer l’état précédent**.
-3. Utilisez **Effacer l’état de démarrage enregistré** pour effacer les données de restauration de cette fenêtre, réinitialiser la liste des fenêtres du profil et effacer les positions enregistrées de ses autres fenêtres. L’action s’applique immédiatement, sans confirmation.
+2. Dans **Général**, activez ou désactivez **Restaurer l’état précédent**. Si le bouton est grisé pendant que la fenêtre applique un changement, attendez qu’il soit de nouveau disponible avant de quitter.
+3. Avant de choisir **Effacer l’état de démarrage enregistré**, sauvegardez ailleurs les brouillons importants de toutes les fenêtres ouvertes dans ce profil. L’action réinitialise la liste des fenêtres et efface les données de démarrage et les positions enregistrées, sans demander de confirmation.
 
-La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Effacer l’état de démarrage retire ces éléments enregistrés pour cette fenêtre et conserve la configuration de CodeNomad et les conversations OpenCode. Enregistrez d’abord ailleurs tout brouillon important.
+La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Chaque fenêtre ouverte applique l’effacement séparément. La configuration de CodeNomad et les conversations OpenCode sont conservées.
 
 Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation.
 

@@ -197,6 +197,8 @@ fn publish_generation(
     if let Some(prior) = live.insert(id.to_owned(), g.clone()) {
         prior.signal.cancel();
     }
+    drop(live);
+    app.previews.notify_sweep();
     Ok(g)
 }
 

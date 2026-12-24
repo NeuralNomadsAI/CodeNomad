@@ -25,10 +25,6 @@ OAuth gerektiren sunucular **Giriş gerekli** durumunu gösterir. OpenCode sunuc
 
 ## Eklentileri Genel veya Proje kapsamında etkinleştirin {#plugins}
 
-CodeNomad tarafından yönetilen eklentiler, normal eklenti listesinin ve bu listedeki etkinleştirme, güncelleme ve kaldırma denetimlerinin dışında tutulur.
-
-**CodeNomad eklentileri ilgilenmenizi gerektiriyor** için ayrıntıları **i** ile açın. Devre dışı bir eklenti **Yeniden etkinleştir** sunar; kullanmadan önce gösterilen yapılandırma kapsamını kontrol edin.
-
 1. [Eklentiyi ekleyin](#plugin-sources) veya OpenCode yapılandırmasında bildirin; daha sonra **Durum → Eklentiler** öğesini açın.
 2. Kaynağı, çalışma zamanı hatasını ve yapılandırma hedefi ayrıntılarını incelemek için adının üzerine gelin veya odaklanın.
 3. **Genel** veya **Proje** öğesini bilinçli olarak değiştirin. Yazmayı bekleyin ve durum belirsizse **Plugin denetimlerini yenile** öğesini kullanın.
@@ -51,7 +47,7 @@ Bir eklentiyi kaldırmak için adının yanındaki menüyü açıp **Genel kapsa
 
 Eklentinin kodu OpenCode içinde sizin izinlerinizle çalışır. Bir **Proje** girdisi, o klasör OpenCode'da her açıldığında çalışır ve OpenCode masaüstü uygulaması bölümleri olan paketler bunları yalnızca **Genel** kapsamdan yükler; böyle bir paket başka yerde bildirildiğinde araç ipucu bunu belirtir. Yerel yollar, yapılandırma değişkenleri ve eklenti kimlikleri burada reddedilir: yerel eklentileri yapılandırma dosyasında bildirin. Bu Location için geçerli bir yapılandırmada zaten bildirilmiş bir paket, sürümü, aralığı veya biçimi ne olursa olsun reddedilir.
 
-Kurulu paketin sürümü eklenti adının yanında görünür. Git eklentilerinde ayrıntılar commit'i içerir; sürüm kullanılamıyorsa adın yanında yedi karakterlik commit görünür. Ayrıntıları, **Güncelleme mevcut** bilgisini ve başarısız bir kurulumda hatayı OpenCode günlüğündeki referansıyla görmek için adın üzerine gelin veya odaklanın.
+Kurulu paketin sürümü eklenti adının yanında görünür. Git eklentilerinde orada sürüm yerine yedi karakterlik commit görünür ve ayrıntılar commit'i içerir. Ayrıntıları, **Güncelleme mevcut** bilgisini ve başarısız bir kurulumda hatayı OpenCode günlüğündeki referansıyla görmek için adın üzerine gelin veya odaklanın.
 
 ## Becerileri ekleyin {#skills}
 
@@ -80,9 +76,9 @@ Vurgu renkli durum satırından **Blender içine kur**, **Blender güncelle** ve
 
 Satırın **…** menüsü bağlantı durumuyla başlar, örneğin **Blender: 1 açık belge** veya **Blender kapalı**. Ardından **Belgeler**, **Uygulamaya kur…**, **Uygulamayı güncelle…** veya **Uygulamaya yeniden kur…** ([aşağıya bakın](#application-installation)), paketin güncelleme denetimi, **Genel kapsamından kaldır** veya **Proje kapsamından kaldır** ve **Plugin denetimlerini yenile** sunar. Bağlantıyı kesmek onay olmadan tek tıklamadır ve yalnızca bu konuşmayı etkiler: uygulama açık kalır, bölümü kurulu kalır ve diğer konuşmalar bağlantılarını korur.
 
-Katalogdan kurulum, uygulama bölümünün kurulumu/güncellenmesi ve kaldırma onay gerektirir. Önce **İptal** odaklanır; onay eylemi 600 ms sonra kullanılabilir olur. Etkinleştirme, eklenti güncellemeleri, bağlama ve bağlantıyı kesme doğrudan çalışır.
+Katalogdan kurulum, uygulama bölümünün kurulumu/güncellenmesi ve kaldırma onay gerektirir; onay eylemi 600 ms sonra kullanılabilir olur. Kurulum ve güncellemede önce **İptal** odaklanır. Etkinleştirme, eklenti güncellemeleri, bağlama ve bağlantıyı kesme doğrudan çalışır.
 
-Kaldırma uyarısı eklentiyi ve tam kapsamı adlandırır. **İptal** odaklanır; **Genel/Proje kapsamından kaldır** 600 ms sonra kullanılabilir ve açık bir işlem gerektirir. Kullanan konuşmalarda kullanılabilirliği ve bağlantıları kesebilir; Genel kapsam diğer projeleri de etkileyebilir. Yalnızca onaylanan bildirim ve yukarıda açıklanan etkinleştirme kuralları kaldırılır; önbellek, uygulama dosyaları ve kayıtlı bağlantı ipuçları korunur. Yapılandırma değişirse yeniden seçim ve onay gerekir.
+Kaldırma uyarısı eklentiyi ve tam kapsamı adlandırır. **Kapat** odaklanır; **Genel/Proje kapsamından kaldır** 600 ms sonra kullanılabilir ve açık bir işlem gerektirir. Kullanan konuşmalarda kullanılabilirliği ve bağlantıları kesebilir; Genel kapsam diğer projeleri de etkileyebilir. Yalnızca onaylanan bildirim ve yukarıda açıklanan etkinleştirme kuralları kaldırılır; önbellek, uygulama dosyaları ve kayıtlı bağlantı ipuçları korunur. Yapılandırma değişirse yeniden seçim ve onay gerekir.
 
 ## Uygulama entegrasyonunu kurun veya güncelleyin {#application-installation}
 

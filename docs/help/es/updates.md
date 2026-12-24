@@ -31,14 +31,20 @@ La instalación integrada verifica la firma del paquete y su SHA-256 si se inclu
 
 La instalación de escritorio guarda el estado de las ventanas, cierra las del perfil y detiene `codenomad-rs` local antes de sustituir y reiniciar la aplicación. El servicio compartido de OpenCode sigue activo mientras las funciones de CodeNomad esperan al reinicio.
 
+## Actualizar desde CodeNomad 2.0.x {#from-2-0}
+
+CodeNomad 2.1 no necesita ningún plugin en OpenCode. Elimina una sola vez el que instalaban las versiones anteriores y traslada tus Misiones al servidor CodeNomad.
+
+Detén todos los CodeNomad 2.0.x que sigan en marcha, servidores incluidos: hasta entonces, las Misiones no se trasladan y el plugin permanece. Si vuelves a 2.0.x, esa versión muestra las Misiones tal como estaban al actualizar, en pausa: reanuda las que quieras. Lo que hicieron en 2.1 no se traslada de vuelta. Consulta [Misiones](missions.md#lifetime).
+
 ## Actualizar un servidor independiente {#standalone-update}
 
 1. Identifica cómo ejecutas `codenomad-rs` (binario de versión o compilación desde el código fuente) y guarda el trabajo que dependa de ese backend.
 2. Detén el proceso `codenomad-rs` en ejecución con su control habitual de proceso o servicio.
-3. Sustituye el binario `codenomad-rs` y los dos directorios contiguos, `public/` y `plugins/`, por los del mismo archivo del servidor. Para compilar, consulta [Compilar desde el código fuente](support.md#build-from-source).
+3. Sustituye el binario `codenomad-rs` y el directorio contiguo `public/` por los del mismo archivo del servidor. Para compilar, consulta [Compilar desde el código fuente](support.md#build-from-source).
 4. Reinicia `codenomad-rs` con la misma ruta `--config` y las mismas opciones de autenticación y TLS; consulta [Servidor independiente](server.md).
 
-En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el binario, la interfaz web y los plugins incluidos. El canal se toma primero del argumento, luego de `CODENOMAD_UPDATE_FEED` y, si no, de la versión instalada. **Canal de actualizaciones** en los ajustes controla las versiones ofrecidas en la aplicación. Consulta [Servidor autónomo](server.md).
+En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el binario y la interfaz web. El canal se toma primero del argumento, luego de `CODENOMAD_UPDATE_FEED` y, si no, de la versión instalada. **Canal de actualizaciones** en los ajustes controla las versiones ofrecidas en la aplicación. Consulta [Servidor autónomo](server.md).
 
 ## Mantener separado el mantenimiento de OpenCode {#opencode-separate}
 

@@ -379,6 +379,14 @@ pub fn canonical_for(scope: &Path, anchor: &Path, path: impl AsRef<Path>) -> Opt
     admits_canonical(scope, anchor, &real).then_some(real)
 }
 
+/// Whether `raw` names the opened folder `root` itself, under any spelling.
+pub async fn names_folder(scope: &Path, root: &Path, raw: &str) -> bool {
+    let (scope, root, raw) = (scope.to_owned(), root.to_owned(), raw.to_owned());
+    tokio::task::spawn_blocking(move || canonical_for(&scope, &root, &raw).as_deref() == Some(root.as_path()))
+        .await
+        .unwrap_or(false)
+}
+
 /// The physical path of a lexically admitted `path`; `None` without any
 /// filesystem access when `path` is not admitted under `root`.
 pub fn canonical(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {

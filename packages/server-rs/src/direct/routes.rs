@@ -1,25 +1,25 @@
-//! Authenticated user HTTP routes (`/api/direct/*`) and loopback plugin bridge modes
+//! Authenticated user HTTP routes (`/api/direct/*`) and the tool's bridge modes
 //! (`direct-probe`, `direct-publish`, `direct-read`).
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode as Status, header},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    delivery,
+    delivery, forms,
     model::{
         Choice, DirectThread, MAX_CLIENT_MESSAGE_ID_CHARS, MAX_LABEL_CHARS, MAX_TEXT_CHARS, MAX_TITLE_CHARS,
-        MessageKind, SourceRef, now_ms, sanitize_line, sanitize_text, valid_message_id, valid_mission_id,
-        valid_thread_id, valid_token, validate_choices, validate_source_ref,
+        MessageKind, ReplyFile, SourceRef, describe_file, now_ms, sanitize_line, sanitize_text, valid_message_id,
+        valid_mission_id, valid_thread_id, valid_token, validate_choices, validate_source_ref,
     },
-    store::{PublishInput, ReplyInput, StoreError},
+    store::{PublishInput, PublishOutcome, ReplyInput, StoreError},
 };
 use crate::{
     Error, Shared,
@@ -34,8 +34,14 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/direct/threads", get(list_threads).fallback(unavailable))
         .route("/api/direct/threads/{id}", get(get_thread).fallback(unavailable))
-        .route("/api/direct/threads/{id}/replies", post(post_reply).fallback(unavailable))
+        .route(
+            "/api/direct/threads/{id}/replies",
+            // Attached files travel in the body, under the composer's prompt bound.
+            post(post_reply).layer(DefaultBodyLimit::max(crate::opencode::prompt::BODY_LIMIT)).fallback(unavailable),
+        )
         .route("/api/direct/threads/{id}/read", post(post_read).fallback(unavailable))
+        .route("/api/direct/threads/{id}/forms/{form}/reply", post(post_form_reply).fallback(unavailable))
+        .route("/api/direct/threads/{id}/forms/{form}", delete(delete_form).fallback(unavailable))
         .layer(middleware::from_fn(apply_no_store))
 }
 
@@ -45,7 +51,7 @@ async fn apply_no_store(req: Request, next: Next) -> Response {
     response
 }
 
-fn map_store_error(err: StoreError) -> Error {
+pub(super) fn map_store_error(err: StoreError) -> Error {
     match err {
         StoreError::NotFound(msg) => crate::error(Status::NOT_FOUND, msg),
         StoreError::Forbidden(msg) => crate::error(Status::FORBIDDEN, msg),
@@ -58,7 +64,7 @@ fn map_store_error(err: StoreError) -> Error {
     }
 }
 
-fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
+pub(super) fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
     app.emit(json!({
         "type": "direct.threadUpdated",
         "threadId": thread.id,
@@ -66,6 +72,23 @@ fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
         "unreadCount": thread.unread_count,
         "needsReply": thread.needs_reply,
     }));
+}
+
+/// Tells every client, device and messenger about a new agent message.
+///
+/// Messengers skip question forms: a chat reply there is a message, not an answer to the form.
+pub(super) fn announce_agent_message(app: &Shared, outcome: &PublishOutcome) {
+    let (thread, message) = (&outcome.thread, &outcome.message);
+    emit_thread_updated(app, thread);
+    app.direct.arrived(&thread.id);
+    crate::push::notify_direct_message(app, &thread.id, &thread.target.session_id, &message.id);
+    notify_messengers(app, &thread.id, &message.id);
+}
+
+pub(super) fn notify_messengers(app: &Shared, thread_id: &str, message_id: &str) {
+    app.telegram.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
+    app.discord.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
+    app.slack.notify_direct_message(thread_id.to_owned(), message_id.to_owned());
 }
 
 async fn list_threads(
@@ -96,11 +119,20 @@ struct ReplyBody {
     client_message_id: String,
     text: String,
     #[serde(default)]
+    files: Vec<ReplyFile>,
+    #[serde(default)]
     in_reply_to: Option<String>,
     #[serde(default)]
     choice_id: Option<String>,
     #[serde(default)]
     source_ref: Option<SourceRef>,
+}
+
+#[derive(Deserialize)]
+struct ReplyQuery {
+    /// The answer will be read aloud.
+    #[serde(default)]
+    spoken: bool,
 }
 
 pub struct SubmitReplyOutcome {
@@ -118,12 +150,27 @@ pub async fn submit_user_reply(
     principal: &Principal,
     input: ReplyInput,
 ) -> Result<SubmitReplyOutcome, Error> {
+    submit_reply(app, principal, input, Vec::new(), false).await
+}
+
+async fn submit_reply(
+    app: &Shared,
+    principal: &Principal,
+    input: ReplyInput,
+    files: Vec<ReplyFile>,
+    spoken: bool,
+) -> Result<SubmitReplyOutcome, Error> {
+    let attached = files
+        .iter()
+        .map(describe_file)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?;
     let lock = app.direct.reply_lock(&input.thread_id, &input.client_message_id);
     let guard = lock.lock_owned().await;
     principal.live()?;
 
     let ts = now_ms();
-    let prepared = app.direct.prepare_user_reply(input, ts).map_err(map_store_error)?;
+    let prepared = app.direct.prepare_user_reply(input, attached, ts).map_err(map_store_error)?;
 
     if prepared.already_delivered {
         principal.live()?;
@@ -145,7 +192,9 @@ pub async fn submit_user_reply(
             &task_principal,
             &task_thread,
             &task_msg,
+            files,
             task_choice_label.as_deref(),
+            spoken,
             needs_reconcile,
         )
         .await;
@@ -156,9 +205,7 @@ pub async fn submit_user_reply(
             if message.delivery.as_ref().is_some_and(|d| d.status == super::model::DeliveryStatus::Delivered)
                 && !super::bridge_common::is_external_bridge_device(message.device_id.as_deref())
             {
-                task_app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
-                task_app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
-                task_app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
+                notify_messengers(&task_app, &thread.id, &message.id);
             }
         }
         (finished, reconciled)
@@ -176,6 +223,7 @@ async fn post_reply(
     Extension(principal): Extension<Principal>,
     admission: Option<Extension<DeviceAdmission>>,
     Path(id): Path<String>,
+    Query(query): Query<ReplyQuery>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {
@@ -183,17 +231,14 @@ async fn post_reply(
     if !valid_thread_id(&id) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
     }
-    if bytes.len() > MAX_BODY_BYTES {
-        return Err(fastify::error(
-            Status::PAYLOAD_TOO_LARGE,
-            "FST_ERR_CTP_BODY_TOO_LARGE",
-            "Request body is too large",
-        ));
-    }
     let raw = match fastify::body(&headers, &bytes)? {
         Some(fastify::Body::Json(value)) => value,
         _ => return Err(crate::error(Status::BAD_REQUEST, "JSON request body is required")),
     };
+    // Up to 32 MiB, not to be held through the delivery.
+    drop(bytes);
+    // The composer's limits on the number and size of attached files.
+    crate::opencode::prompt::budget(&raw)?;
     let parsed: ReplyBody =
         serde_json::from_value(raw).map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid reply payload"))?;
 
@@ -201,7 +246,11 @@ async fn post_reply(
     if !valid_token(&client_message_id, MAX_CLIENT_MESSAGE_ID_CHARS) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid clientMessageId"));
     }
-    let text = sanitize_text(&parsed.text, MAX_TEXT_CHARS).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?;
+    let text = if parsed.text.trim().is_empty() && !parsed.files.is_empty() {
+        String::new()
+    } else {
+        sanitize_text(&parsed.text, MAX_TEXT_CHARS).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?
+    };
     let in_reply_to = match parsed.in_reply_to {
         Some(mid) => {
             let trimmed = mid.trim().to_owned();
@@ -219,10 +268,12 @@ async fn post_reply(
     };
     let device_id = admission.map(|Extension(a)| a.id.to_string());
 
-    let outcome = submit_user_reply(
+    let outcome = submit_reply(
         &app,
         &principal,
         ReplyInput { thread_id: id, text, in_reply_to, choice_id, source_ref, client_message_id, device_id },
+        parsed.files,
+        query.spoken,
     )
     .await?;
     Ok(Json(json!({
@@ -230,6 +281,35 @@ async fn post_reply(
         "message": outcome.message,
         "deduplicated": outcome.deduplicated,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormReplyBody {
+    answer: serde_json::Map<String, Value>,
+}
+
+async fn post_form_reply(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path((id, form)): Path<(String, String)>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>, Error> {
+    let invalid = || crate::error(Status::BAD_REQUEST, "Invalid question reply");
+    let Some(fastify::Body::Json(raw)) = fastify::body(&headers, &bytes)? else { return Err(invalid()) };
+    let body: FormReplyBody = serde_json::from_value(raw).map_err(|_| invalid())?;
+    let thread = forms::respond(&app, &principal, &id, &form, Some(Value::Object(body.answer))).await?;
+    Ok(Json(json!({ "thread": thread })))
+}
+
+async fn delete_form(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path((id, form)): Path<(String, String)>,
+) -> Result<Json<Value>, Error> {
+    let thread = forms::respond(&app, &principal, &id, &form, None).await?;
+    Ok(Json(json!({ "thread": thread })))
 }
 
 #[derive(Deserialize, Default)]
@@ -405,21 +485,13 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                         choices,
                         source_ref,
                         client_message_id,
+                        form: None,
                     },
                     now_ms(),
                 )
                 .map_err(map_store_error)?;
             if !outcome.deduplicated {
-                emit_thread_updated(app, &outcome.thread);
-                crate::push::notify_direct_message(
-                    app,
-                    &outcome.thread.id,
-                    &outcome.thread.target.session_id,
-                    &outcome.message.id,
-                );
-                app.telegram.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
-                app.discord.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
-                app.slack.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
+                announce_agent_message(app, &outcome);
             }
             Ok(Json(json!({
                 "result": {

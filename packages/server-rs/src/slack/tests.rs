@@ -204,6 +204,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) sl: Arc<FakeSlackState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     pub(super) data_dir: std::path::PathBuf,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -307,6 +308,8 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -546,7 +549,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, sl, oc, data_dir, servers: vec![oc_server, ws_server, sl_server] }
+    TestHarness { app, sl, oc, forms, data_dir, servers: vec![oc_server, ws_server, sl_server] }
 }
 
 pub(super) async fn call_slack_route(
@@ -579,20 +582,19 @@ pub(super) async fn call_slack_route(
 }
 
 #[tokio::test]
-async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_serves_paired_servers() {
     let h = setup("sl-config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_slack_path("/api/slack/status"));
     assert!(crate::auth_types::is_slack_path("/api/%73lack/config;v=1"));
     assert!(!crate::auth_types::is_slack_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/slack/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/slack/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/slack/status"));
 
-    // 2. Relayed server header is refused with no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_slack_route(&h.app, Method::GET, "/api/slack/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Initial config with only botToken (missing appToken) is rejected BEFORE calling auth.test.

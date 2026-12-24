@@ -2,6 +2,7 @@
 //! Centralizes one Bot API adapter per server, one-time pairing codes, per-chat revocable
 //! principals, and bidirectional thread <-> chat/topic mirroring.
 pub mod api;
+mod forms;
 pub mod model;
 mod routes;
 mod routing;
@@ -11,6 +12,8 @@ mod worker;
 
 #[cfg(test)]
 mod bridge_tests;
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

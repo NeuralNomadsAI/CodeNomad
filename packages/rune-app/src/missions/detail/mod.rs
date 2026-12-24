@@ -7,11 +7,9 @@ use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
-    history::Result,
-    missions::{
-        DetailRead, DirectoryChanged, MapHeader, Report, RevisionChanged, Task, TaskWindow,
-    },
-    runtime::{Instant, timeout},
+    history::{Result, valid_id},
+    missions::{MapHeader, MissionMap, Report},
+    runtime::timeout,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -105,69 +103,83 @@ pub(super) struct Detail {
     id: String,
     observed: Option<u64>,
     pub snapshot: Option<Snapshot>,
-    active: Option<(Demand, CancelToken, Receiver<Result<Answer>>)>,
-    staged: Option<(Demand, Result<Answer>)>,
-    pending: Option<Demand>,
-    retry: Option<Demand>,
-    looked_up: HashSet<(String, String)>,
-    lookup_failed: Option<(String, String)>,
+    active: Option<(CancelToken, Receiver<Result<MissionMap>>)>,
+    pending: bool,
     auth_expired: Option<Backend>,
     pub failed: bool,
     pub map_reads: u64,
-}
-
-#[derive(Clone)]
-enum Demand {
-    Refresh,
-    More,
-    Attention,
-    Lookup {
-        task_id: Option<String>,
-        task_key: Option<String>,
-    },
 }
 
 pub(super) struct Snapshot {
     pub header: MapHeader,
     pub tasks: Rc<TaskRows>,
     pub reports: HashMap<String, Report>,
-    pub end: u64,
-    pub attention_end: u64,
+    /// The latest change of the Mission or of a step.
+    pub through: f64,
+    /// The coordinator's conversation and those of the steps.
+    actors: Rc<HashSet<String>>,
 }
 
-enum Answer {
-    New(MapHeader, Vec<Task>, HashMap<String, Report>, u64),
-    Same(MapHeader),
-    More(TaskWindow, u64),
-    Attention(TaskWindow, u64),
-    Lookup(TaskWindow, u64, String, String),
-}
-
-impl Answer {
-    fn revision(&self) -> u64 {
-        match self {
-            Self::New(header, _, _, _) => header.root.revision,
-            Self::Same(header) => header.root.revision,
-            Self::More(_, revision)
-            | Self::Attention(_, revision)
-            | Self::Lookup(_, revision, _, _) => *revision,
+impl Snapshot {
+    pub fn new(map: MissionMap) -> Self {
+        let actors = std::iter::once(map.header.root.coordinator_session_id())
+            .chain(map.tasks.iter().filter_map(|task| task.actor_session_id()))
+            .filter(|id| valid_id(id))
+            .map(str::to_owned)
+            .collect();
+        Self {
+            header: map.header,
+            tasks: Rc::new(TaskRows::new(map.tasks)),
+            reports: map
+                .reports
+                .into_iter()
+                .map(|report| (report.id.clone(), report))
+                .collect(),
+            through: map.through,
+            actors: Rc::new(actors),
         }
+    }
+
+    pub fn task_reports(&self, task_key: &str) -> Vec<&Report> {
+        let mut list: Vec<&Report> = self
+            .reports
+            .values()
+            .filter(|report| report.task_key == task_key)
+            .collect();
+        list.sort_unstable_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        list
     }
 }
 
 impl Detail {
-    /// Fetching additional tasks does not invalidate the Mission's control revision.
     pub fn header_authoritative(&self) -> bool {
-        self.pending.is_none()
-            && self
-                .active
-                .as_ref()
-                .is_none_or(|(d, _, _)| matches!(d, Demand::More))
-            && (!self.failed || matches!(self.retry, Some(Demand::More)))
+        !self.busy()
+            && !self.failed
             && self
                 .snapshot
                 .as_ref()
                 .is_some_and(|s| Some(s.header.root.revision) >= self.observed)
+    }
+
+    /// The Mission's conversations, unless a newer revision is known or its read failed.
+    pub fn live_actors(&self) -> Option<&Rc<HashSet<String>>> {
+        self.snapshot
+            .as_ref()
+            .filter(|s| !self.failed && Some(s.header.root.revision) >= self.observed)
+            .map(|s| &s.actors)
+    }
+
+    pub fn current_actors(&self) -> Rc<HashSet<String>> {
+        self.live_actors().cloned().unwrap_or_default()
+    }
+
+    pub fn includes_actor(&self, session_id: &str) -> bool {
+        self.live_actors()
+            .is_some_and(|actors| actors.contains(session_id))
     }
 
     pub fn clear(&mut self) {
@@ -178,8 +190,7 @@ impl Detail {
         let Some(snapshot) = &self.snapshot else {
             return 0;
         };
-        let rows = snapshot.tasks.displayed();
-        let tasks = rows.iter().fold(0usize, |total, task| {
+        let tasks = snapshot.tasks.iter().fold(0usize, |total, task| {
             total
                 .saturating_add(task.id.len())
                 .saturating_add(task.key.len())
@@ -205,27 +216,29 @@ impl Detail {
         }
         self.cancel();
         self.snapshot = None;
-        self.looked_up.clear();
         if !self.id.is_empty() {
-            self.pending = Some(Demand::Refresh);
+            self.pending = true;
         }
         before
     }
+
     pub fn mark_cancel(&self) {
-        if let Some((_, cancel, _)) = &self.active {
+        if let Some((cancel, _)) = &self.active {
             cancel.mark_aborted();
         }
     }
+
     pub fn cancel(&mut self) {
         self.active = None;
-        self.staged = None;
-        self.pending = None;
+        self.pending = false;
     }
+
     pub fn busy(&self) -> bool {
-        self.active.is_some() || self.pending.is_some()
+        self.active.is_some() || self.pending
     }
+
     pub fn refresh(&mut self) {
-        self.pending = Some(Demand::Refresh);
+        self.pending = true;
     }
 
     pub fn observe(&mut self, id: &str, revision: u64) {
@@ -236,130 +249,17 @@ impl Detail {
         self.observed = self.observed.max(Some(revision));
     }
 
-    pub fn revision_floor(&mut self, id: &str, summary: Option<u64>) -> Option<u64> {
-        if self.id != id {
-            return summary;
-        }
-        if self.staged.is_none() {
-            self.staged = self.active.as_ref().and_then(|(demand, _, inbox)| {
-                inbox.try_recv().ok().map(|answer| (demand.clone(), answer))
-            });
-        }
-        let answer = self.staged.as_ref().and_then(|(_, answer)| match answer {
-            Ok(answer) => Some(answer.revision()),
-            Err(error) => error
-                .downcast_ref::<RevisionChanged>()
-                .map(|changed| changed.0),
-        });
-        self.observed.max(summary).max(answer)
-    }
     pub fn retry(&mut self) {
-        self.pending = self.retry.clone();
+        self.pending |= self.failed;
     }
-    pub fn lookup_task(&mut self, task_id: Option<&str>, task_key: Option<&str>) {
-        if self.busy() || (self.failed && !self.header_authoritative()) {
-            return;
-        }
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        if snapshot.tasks.len() >= snapshot.header.tasks.page.total {
-            return;
-        }
-        let key_pair = (
-            task_id.unwrap_or_default().to_owned(),
-            task_key.unwrap_or_default().to_owned(),
-        );
-        if self.looked_up.contains(&key_pair) {
-            return;
-        }
-        self.lookup_failed = None;
-        self.pending = Some(Demand::Lookup {
-            task_id: task_id.filter(|s| !s.is_empty()).map(str::to_owned),
-            task_key: task_key.filter(|s| !s.is_empty()).map(str::to_owned),
-        });
-    }
-    pub fn lookup_settled(&self, task_id: &str, task_key: &str) -> bool {
-        self.looked_up
-            .contains(&(task_id.to_owned(), task_key.to_owned()))
-    }
-    pub fn take_lookup_failed(&mut self, task_id: &str, task_key: &str) -> bool {
-        if self
-            .lookup_failed
-            .as_ref()
-            .is_some_and(|(id, key)| id == task_id && key == task_key)
-        {
-            self.lookup_failed = None;
-            true
-        } else {
-            false
-        }
-    }
-    pub fn clear_lookup_cache(&mut self) {
-        self.looked_up.clear();
-        self.lookup_failed = None;
-    }
-    pub fn cancel_lookup(&mut self) {
-        if matches!(self.active.as_ref(), Some((Demand::Lookup { .. }, _, _))) {
-            self.active = None;
-        }
-        if matches!(self.staged.as_ref(), Some((Demand::Lookup { .. }, _))) {
-            self.staged = None;
-        }
-        if matches!(self.pending.as_ref(), Some(Demand::Lookup { .. })) {
-            self.pending = None;
-        }
-    }
+
     pub fn take_auth_expired(&mut self) -> Option<Backend> {
         self.auth_expired.take()
     }
+
     /// Mission `id` is the one shown and its read is still in flight.
     pub(in crate::missions) fn loading(&self, id: &str) -> bool {
         self.id == id && self.busy()
-    }
-    #[cfg(test)]
-    pub fn fixture_snapshot_and_lookup(
-        &mut self,
-        header: MapHeader,
-        task_id: String,
-        task_key: String,
-    ) {
-        self.id.clone_from(&header.root.id);
-        self.snapshot = Some(Snapshot {
-            header,
-            tasks: Rc::new(TaskRows::new(Vec::new())),
-            reports: HashMap::new(),
-            end: 0,
-            attention_end: 0,
-        });
-        self.pending = Some(Demand::Lookup {
-            task_id: Some(task_id),
-            task_key: Some(task_key),
-        });
-    }
-    pub fn continue_tasks(&mut self) -> bool {
-        if self.busy()
-            || self.failed
-            || self
-                .snapshot
-                .as_ref()
-                .is_none_or(|s| s.end >= s.header.tasks.page.total)
-        {
-            return false;
-        }
-        self.pending = Some(Demand::More);
-        true
-    }
-
-    pub fn attention(&mut self) {
-        if !self.busy()
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.attention_remaining().0 > 0)
-        {
-            self.pending = Some(Demand::Attention);
-        }
     }
 
     pub fn poll(
@@ -382,203 +282,60 @@ impl Detail {
             self.observed = revision;
             self.refresh();
         }
-        self.revision_floor(id, revision);
-        if let Some((demand, result)) = self.staged.take() {
+        if let Some(result) = self
+            .active
+            .as_ref()
+            .and_then(|(_, inbox)| inbox.try_recv().ok())
+        {
             self.active = None;
-            let is_lookup = matches!(demand, Demand::Lookup { .. });
-            if !is_lookup {
-                self.retry = None;
-            }
-            let failed = match result {
-                Ok(answer) if Some(answer.revision()) < self.observed => {
-                    if !is_lookup {
-                        self.retry = Some(Demand::Refresh);
-                    }
-                    !is_lookup
-                }
-                Ok(answer) => {
-                    self.observed = self.observed.max(Some(answer.revision()));
-                    match answer {
-                        Answer::New(header, tasks, reports, end) => {
-                            self.map_reads = self.map_reads.saturating_add(1);
-                            self.looked_up.clear();
-                            let previous = self.snapshot.as_ref().filter(|old| {
-                                old.header.root.id == header.root.id
-                                    && old.header.root.project_id() == header.root.project_id()
-                                    && old.header.root.project_canonical()
-                                        == header.root.project_canonical()
-                            });
-                            let tasks = TaskRows::refreshed(
-                                tasks,
-                                previous.map(|old| old.tasks.as_ref()),
-                                header.tasks.page.total,
-                            );
-                            self.snapshot = Some(Snapshot {
-                                header,
-                                tasks: Rc::new(tasks),
-                                reports,
-                                end,
-                                attention_end: 0,
-                            });
-                            false
-                        }
-                        Answer::Same(header) => {
-                            self.map_reads = self.map_reads.saturating_add(1);
-                            if let Some(old) = &mut self.snapshot {
-                                old.header = header;
-                            }
-                            false
-                        }
-                        Answer::More(window, _) => self
-                            .snapshot
-                            .as_mut()
-                            .is_none_or(|snapshot| !snapshot.extend(window)),
-                        Answer::Attention(window, _) => {
-                            self.snapshot.as_mut().is_none_or(|snapshot| {
-                                let Some(end) =
-                                    window.task_page.attention.and_then(|page| page.end)
-                                else {
-                                    return true;
-                                };
-                                if !Rc::make_mut(&mut snapshot.tasks).extend(window.tasks, 0, 0) {
-                                    return true;
-                                }
-                                snapshot.merge_reports(window.reports);
-                                snapshot.attention_end = end;
-                                false
-                            })
-                        }
-                        Answer::Lookup(window, _, req_id, req_key) => {
-                            self.looked_up.insert((req_id, req_key));
-                            if let Some(snapshot) = self.snapshot.as_mut()
-                                && Rc::make_mut(&mut snapshot.tasks).extend(window.tasks, 0, 0)
-                            {
-                                snapshot.merge_reports(window.reports);
-                                if snapshot.tasks.len() == snapshot.header.tasks.page.total {
-                                    snapshot.end = snapshot.tasks.len();
-                                    if matches!(self.retry, Some(Demand::More)) {
-                                        self.retry = None;
-                                        self.failed = false;
-                                    }
-                                }
-                            }
-                            false
-                        }
-                    }
+            self.failed = match result {
+                Ok(map) if Some(map.header.root.revision) < self.observed => true,
+                Ok(map) => {
+                    self.observed = self.observed.max(Some(map.header.root.revision));
+                    self.map_reads = self.map_reads.saturating_add(1);
+                    self.snapshot = Some(Snapshot::new(map));
+                    false
                 }
                 Err(error) => {
                     if codenomad_client::missions::is_auth_expired(&error) {
                         self.auth_expired = Some(backend.clone());
                     }
-                    if let Some(changed) = error.downcast_ref::<RevisionChanged>() {
-                        self.observed = self.observed.max(Some(changed.0));
-                    }
-                    let changed = error.is::<DirectoryChanged>() || error.is::<RevisionChanged>();
-                    if changed && matches!(demand, Demand::More | Demand::Lookup { .. }) {
-                        self.refresh();
-                        false
-                    } else if let Demand::Lookup { task_id, task_key } = demand {
-                        self.lookup_failed =
-                            Some((task_id.unwrap_or_default(), task_key.unwrap_or_default()));
-                        false
-                    } else {
-                        self.retry = Some(if changed { Demand::Refresh } else { demand });
-                        true
-                    }
+                    true
                 }
             };
-            if !is_lookup {
-                self.failed = failed;
-                if self.failed && self.retry.is_none() {
-                    self.retry = Some(Demand::Refresh);
-                }
-            }
             changed = true;
         }
-        if self.active.is_some() {
+        if self.active.is_some() || !std::mem::take(&mut self.pending) {
             return changed;
         }
-        let Some(demand) = self.pending.take() else {
-            return changed;
-        };
         let (out, inbox) = bounded(1);
         let backend = backend.clone();
         let project = project.to_owned();
         let id = self.id.clone();
         let reads = reads.clone();
         let wake = wake.clone();
-        let previous = self.snapshot.as_ref().map(|s| {
-            let source = &s.header.tasks;
-            (
-                source.version.clone(),
-                source.page.order.clone(),
-                source.pins.clone(),
-                source.report_pins.clone(),
-                source
-                    .page
-                    .attention
-                    .as_ref()
-                    .map(|page| page.sequence.clone()),
-            )
-        });
-        let more = self.snapshot.as_ref().and_then(|s| {
-            let read = match &demand {
-                Demand::More => backend.mission_task_window(&project, &s.header, s.end),
-                Demand::Attention => {
-                    backend.mission_task_attention(&project, &s.header, s.attention_end)
-                }
-                Demand::Lookup { task_id, task_key } => backend.mission_task_lookup(
-                    &project,
-                    &s.header,
-                    task_id.as_deref(),
-                    task_key.as_deref(),
-                ),
-                Demand::Refresh => return None,
-            };
-            Some((read, s.header.root.revision))
-        });
-        let started = Instant::now();
         let floor = self.observed;
         let (cancel, signal) = CancelToken::new();
-        self.active = Some((demand.clone(), cancel, inbox));
+        self.active = Some((cancel, inbox));
         platform::spawn(async move {
-            let operation = async {
-                match (demand, more) {
-                    (Demand::More, Some((read, revision))) => {
-                        let window = read_window(read?, &reads, &signal)
-                            .await
-                            .ok_or("cancelled Mission task read")??;
-                        Ok(Answer::More(window, revision))
-                    }
-                    (Demand::Attention, Some((read, revision))) => {
-                        let window = read_window(read?, &reads, &signal)
-                            .await
-                            .ok_or("cancelled Mission task read")??;
-                        Ok(Answer::Attention(window, revision))
-                    }
-                    (Demand::Lookup { task_id, task_key }, Some((read, revision))) => {
-                        let window = read_window(read?, &reads, &signal)
-                            .await
-                            .ok_or("cancelled Mission task lookup")??;
-                        Ok(Answer::Lookup(
-                            window,
-                            revision,
-                            task_id.unwrap_or_default(),
-                            task_key.unwrap_or_default(),
-                        ))
-                    }
-                    _ => refresh(&backend, &project, &id, previous, floor, &reads, &signal).await,
-                }
+            let read = async || {
+                signal
+                    .with_background(&reads, backend.mission_map(&project, &id))
+                    .await
+                    .ok_or("cancelled Mission read")?
             };
             let task = async {
-                let answer = timeout(BUDGET.saturating_sub(started.elapsed()), operation)
-                    .await
-                    .ok_or("Mission detail read timed out")?;
-                if started.elapsed() >= BUDGET {
-                    Err("Mission detail read timed out".into())
-                } else {
-                    answer
-                }
+                timeout(BUDGET, async {
+                    let map = read().await?;
+                    // An answer older than a revision already known is read once more.
+                    if Some(map.header.root.revision) < floor {
+                        read().await
+                    } else {
+                        Ok(map)
+                    }
+                })
+                .await
+                .ok_or("Mission detail read timed out")?
             };
             if let Some(answer) = signal.run(task).await
                 && !signal.is_cancelled()
@@ -588,202 +345,6 @@ impl Detail {
             }
         });
         true
-    }
-}
-
-impl Snapshot {
-    pub fn attention_remaining(&self) -> (u64, bool) {
-        self.header
-            .tasks
-            .page
-            .attention
-            .as_ref()
-            .map_or((0, true), |a| {
-                let (remaining, exact) =
-                    a.unread_after(self.attention_end, |key| self.tasks.contains(key));
-                (
-                    remaining.min(
-                        self.header
-                            .tasks
-                            .page
-                            .total
-                            .saturating_sub(self.tasks.len()),
-                    ),
-                    exact,
-                )
-            })
-    }
-
-    pub fn report(&self, id: &str) -> Option<&Report> {
-        self.reports.get(id)
-    }
-
-    pub fn task_reports(&self, task_key: &str) -> Vec<&Report> {
-        let mut list: Vec<&Report> = self
-            .reports
-            .values()
-            .filter(|report| report.task_key == task_key)
-            .collect();
-        list.sort_unstable_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        list
-    }
-
-    fn merge_reports(&mut self, reports: Vec<Report>) {
-        for report in reports {
-            if self
-                .reports
-                .get(&report.id)
-                .is_some_and(|existing| existing.task_key != report.task_key)
-            {
-                continue;
-            }
-            self.reports.insert(report.id.clone(), report);
-        }
-    }
-
-    fn extend(&mut self, page: TaskWindow) -> bool {
-        if page.task_page.offset != self.end
-            || !Rc::make_mut(&mut self.tasks).extend(page.tasks, self.end, page.task_page.end)
-        {
-            return false;
-        }
-        self.merge_reports(page.reports);
-        self.end = page.task_page.end;
-        true
-    }
-}
-
-type SourceWitness = (String, String, Vec<String>, Vec<String>, Option<String>);
-
-async fn refresh(
-    backend: &Backend,
-    project: &str,
-    id: &str,
-    previous: Option<SourceWitness>,
-    mut floor: Option<u64>,
-    reads: &Reads,
-    cancel: &CancelSignal,
-) -> Result<Answer> {
-    for attempt in 0..2 {
-        let result = read_map(
-            backend,
-            project,
-            id,
-            previous.as_ref(),
-            &mut floor,
-            reads,
-            cancel,
-        )
-        .await;
-        if let Err(error) = &result {
-            if let Some(changed) = error.downcast_ref::<RevisionChanged>() {
-                floor = floor.max(Some(changed.0));
-            }
-            if attempt == 0 && (error.is::<DirectoryChanged>() || error.is::<RevisionChanged>()) {
-                continue;
-            }
-            if let Some(revision) = floor
-                && (error.is::<DirectoryChanged>() || error.is::<RevisionChanged>())
-            {
-                return Err(RevisionChanged(revision).into());
-            }
-        }
-        return result;
-    }
-    Err(DirectoryChanged.into())
-}
-
-async fn read_map(
-    backend: &Backend,
-    project: &str,
-    id: &str,
-    previous: Option<&SourceWitness>,
-    floor: &mut Option<u64>,
-    reads: &Reads,
-    cancel: &CancelSignal,
-) -> Result<Answer> {
-    let read = backend.mission_header(project, id)?;
-    let header = read_window(read, reads, cancel)
-        .await
-        .ok_or("cancelled Mission header")??;
-    let revision = Some(header.root.revision);
-    if revision < *floor {
-        return Err(DirectoryChanged.into());
-    }
-    *floor = revision;
-    let source = &header.tasks;
-    if previous.is_some_and(|(version, order, pins, report_pins, attention)| {
-        *version == source.version
-            && *order == source.page.order
-            && *pins == source.pins
-            && *report_pins == source.report_pins
-            && attention.as_ref() == source.page.attention.as_ref().map(|page| &page.sequence)
-    }) {
-        return Ok(Answer::Same(header));
-    }
-    let end = source.page.end;
-    let mut tasks = Vec::new();
-    let mut reports: HashMap<String, codenomad_client::missions::Report> = HashMap::new();
-    if source.page.total != 0 {
-        let read = backend.mission_task_window(project, &header, 0)?;
-        let window = read_window(read, reads, cancel)
-            .await
-            .ok_or("cancelled Mission tasks")??;
-        tasks = window.tasks;
-        for report in window.reports {
-            if reports
-                .get(&report.id)
-                .is_some_and(|old| old.task_key != report.task_key)
-            {
-                continue;
-            }
-            reports.insert(report.id.clone(), report);
-        }
-    }
-    if !source.pins.is_empty() || !source.report_pins.is_empty() {
-        let read = backend.mission_task_pins(project, &header)?;
-        let pins = read_window(read, reads, cancel)
-            .await
-            .ok_or("cancelled Mission pins")??;
-        for pin in pins.tasks {
-            if pin.order < end
-                || tasks
-                    .iter()
-                    .any(|task| task.id == pin.id || task.key == pin.key || task.order == pin.order)
-            {
-                return Err("inconsistent Mission pin".into());
-            }
-            tasks.push(pin);
-        }
-        for report in pins.reports {
-            if reports
-                .get(&report.id)
-                .is_some_and(|old| old.task_key != report.task_key)
-            {
-                continue;
-            }
-            reports.insert(report.id.clone(), report);
-        }
-    }
-    Ok(Answer::New(header, tasks, reports, end))
-}
-
-pub(super) async fn read_window<T>(
-    mut read: DetailRead<T>,
-    reads: &Reads,
-    cancel: &CancelSignal,
-) -> Option<Result<T>> {
-    loop {
-        let result = cancel.with_background(reads, read.read_next()).await?;
-        match result {
-            Ok(None) => {}
-            Ok(Some(page)) => return Some(Ok(page)),
-            Err(error) => return Some(Err(error)),
-        }
     }
 }
 

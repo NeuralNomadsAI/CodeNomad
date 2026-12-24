@@ -18,37 +18,22 @@ use self::row_activity::{RowInvalidation, RowObservation};
 pub(super) use self::tree::{VisibleMissionRow, project_mission_tree};
 use super::{
     detail::{CancelToken, Detail},
-    observation::Observation,
     reader::Reader,
     task_seen::Acknowledgement,
 };
 use crate::platform::{self, reads::Reads};
-#[cfg(test)]
-use codenomad_client::missions::{DirectoryPage, DirectoryRows};
 use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     history::Result,
-    missions::{ActorState, Cleanup, DirectoryPage as Page, Summary, Window},
+    missions::{ActorState, DirectoryPage, RequestIdentity, Summary},
 };
 use rune::edit::TextEdit;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    Summaries,
-    Cleanups,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Read {
-    Refresh,
-    More,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PassiveRefresh {
@@ -60,17 +45,18 @@ pub(super) enum PassiveRefresh {
 #[derive(Default)]
 struct Lane {
     active: Option<(u64, CancelToken)>,
-    window: Option<Window>,
+    loaded: bool,
     failed: bool,
+    /// The last read found a server too old to list Missions.
+    outdated: bool,
+    /// Why the server could not answer for the Missions at the last read.
+    held: Option<codenomad_client::missions::Held>,
     owed: bool,
-    seen: HashSet<(String, Option<String>)>,
 }
 
 struct Completion {
-    kind: Kind,
-    read: Read,
     serial: u64,
-    page: Result<Page>,
+    page: Result<DirectoryPage>,
     #[cfg(not(test))]
     solid_seen: Option<super::task_seen::SolidSeen>,
 }
@@ -136,26 +122,23 @@ pub(crate) struct Panel {
     supported: Option<bool>,
     capability: Option<(CancelToken, Receiver<Option<bool>>)>,
     probe_attempted: bool,
-    lanes: [Lane; 2],
+    lane: Lane,
     pub(super) summaries: Vec<Summary>,
-    pub(super) cleanups: Vec<Cleanup>,
     pub(super) filter: TextEdit,
     pub(crate) selected: Option<String>,
     pub(super) selected_task: Option<SelectedTask>,
     pub(super) follow_conversation: bool,
     pending_conversation: Option<PendingConversation>,
-    selected_task_lookup_failed: Option<(String, String)>,
     navigation_epoch: u64,
     pub(super) detail: Detail,
-    pub(super) control_fields: super::control_fields::Fields,
-    pub(super) observation: Observation,
+    /// Requests answered here, possibly since the last reads that list them.
+    pub(super) settled_requests: VecDeque<RequestIdentity>,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) briefs: super::briefs::Briefs,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashMap<String, Option<u64>>,
-    initial_rows: Option<HashSet<String>>,
     pub(super) task_seen: super::TaskSeen,
     task_seen_changes: Vec<Acknowledgement>,
     #[cfg(not(test))]
@@ -177,8 +160,6 @@ pub(crate) struct Panel {
     pub(super) overflow_menu_open: bool,
     pub(super) toolbar_staging: std::cell::RefCell<ToolbarStaging>,
 }
-
-const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
     /// Whether the one-time Mission delete confirmation is shown.
@@ -217,26 +198,22 @@ impl Panel {
             supported: None,
             capability: None,
             probe_attempted: false,
-            lanes: Default::default(),
+            lane: Default::default(),
             summaries: vec![],
-            cleanups: vec![],
             filter: TextEdit::new(""),
             selected: None,
             selected_task: None,
             follow_conversation: false,
             pending_conversation: None,
-            selected_task_lookup_failed: None,
             navigation_epoch: 0,
             detail: Detail::default(),
-            control_fields: Default::default(),
-            observation: Observation::default(),
+            settled_requests: VecDeque::new(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
             one_time: super::one_time::OneTimeController::default(),
             briefs: Default::default(),
             expanded_missions: HashSet::new(),
             seen_completed: HashMap::new(),
-            initial_rows: Some(HashSet::new()),
             task_seen: super::TaskSeen::default(),
             task_seen_changes: Vec::new(),
             #[cfg(not(test))]
@@ -273,20 +250,11 @@ impl Panel {
         (self.navigation_epoch, self.reader.navigation_epoch())
     }
 
-    fn mark_panel_flights(
-        &mut self,
-        include_detail: bool,
-        include_control: bool,
-        include_probe: bool,
-    ) {
+    fn mark_panel_flights(&mut self, include_detail: bool, include_probe: bool) {
         if include_detail {
             self.cached_session_activity.clear();
             self.detail.mark_cancel();
-            self.observation.mark_cancel();
             self.reader.mark_cancel_goal();
-        }
-        if include_control {
-            self.control_fields.mark_cancel();
         }
         for (_, cancel) in self
             .row_activity_flights
@@ -296,10 +264,8 @@ impl Panel {
             cancel.mark_aborted();
         }
         self.calendars.mark_cancel_reads();
-        for lane in &self.lanes {
-            if let Some((_, cancel)) = &lane.active {
-                cancel.mark_aborted();
-            }
+        if let Some((_, cancel)) = &self.lane.active {
+            cancel.mark_aborted();
         }
         if include_probe && let Some((cancel, _)) = &self.capability {
             cancel.mark_aborted();
@@ -310,19 +276,11 @@ impl Panel {
     /// and any open Mission reader so the user returns to their reading state and revalidates it.
     pub(crate) fn rebind(&mut self, backend: Backend) {
         self.backend = backend;
-        self.mark_panel_flights(true, true, true);
+        self.mark_panel_flights(true, true);
         self.cancel_probe();
-        for lane in &mut self.lanes {
-            if let Some((_, cancel)) = lane.active.take() {
-                cancel.cancel();
-            }
-            lane.owed = false;
-        }
-        self.control_fields.cancel();
-        self.observation.cancel();
+        self.cancel_summary_read();
         self.cancel_row_activities();
         self.detail.cancel();
-        self.detail.clear_lookup_cache();
         self.reader.invalidate();
         self.calendars.reset_for_rebind();
         self.one_time.reset_for_rebind();
@@ -349,7 +307,6 @@ impl Panel {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.evictable_inactive_bytes()
             .saturating_add(self.summaries.len().saturating_mul(256))
-            .saturating_add(self.cleanups.len().saturating_mul(128))
             .saturating_add(self.calendars.retained_bytes())
     }
 
@@ -384,13 +341,11 @@ impl Panel {
             self.summaries.push(Summary {
                 id: format!("mission-{index}"),
                 parent_id: None,
-                root_id: None,
                 title: Some(format!("Mission {index}")),
                 objective: "Fixture".into(),
                 status: codenomad_client::missions::Status::Active,
                 run_state: None,
                 coordinator_session_id: "ses_fixture".into(),
-                actor_count: 1,
                 updated_at: 0.0,
                 revision: 0,
                 finish_sequence: None,
@@ -403,25 +358,22 @@ impl Panel {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         let back = self.reader.take_return_focus();
         self.reader.close();
-        self.detail.cancel_lookup();
         self.reader_suspended = false;
         if !self.visible {
             self.refresh_due = None;
             self.passive_refresh = PassiveRefresh::None;
             self.detail.cancel();
-            self.observation.cancel();
         }
         back
     }
 
     pub(crate) fn suspend(&mut self) {
         self.reader_suspended = self.reader.is_open();
-        self.mark_panel_flights(true, true, true);
+        self.mark_panel_flights(true, true);
         self.show(false);
         self.refresh_due = None;
         self.passive_refresh = PassiveRefresh::None;
         self.detail.cancel();
-        self.observation.cancel();
         self.reader.suspend();
         self.calendars.cancel();
         self.one_time.cancel_reads();
@@ -455,40 +407,10 @@ impl Panel {
         self.probe_attempted = true;
         self.visible = true;
         self.project = Some(project.to_owned());
-        let total = rows.len() as u64;
         self.summaries = rows;
-        let lane = &mut self.lanes[Kind::Summaries as usize];
-        if let Some((_, cancel)) = lane.active.take() {
-            cancel.cancel();
-        }
-        lane.owed = false;
-        lane.failed = false;
-        lane.window = Some(Window {
-            order: "order-1".into(),
-            offset: 0,
-            end: total,
-            total,
-        });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fixture_ready_with_lookup(
-        &mut self,
-        header: codenomad_client::missions::MapHeader,
-        task_id: &str,
-        task_key: &str,
-    ) {
-        self.supported = Some(true);
-        self.probe_attempted = true;
-        self.visible = true;
-        self.project = Some(header.root.project_id().to_owned());
-        self.selected = Some(header.root.id.clone());
-        self.detail
-            .fixture_snapshot_and_lookup(header, task_id.to_owned(), task_key.to_owned());
-    }
-
-    pub(crate) fn take_reader_copy(&mut self) -> Option<String> {
-        self.reader.take_ready_copy()
+        self.cancel_summary_read();
+        self.lane.failed = false;
+        self.lane.loaded = true;
     }
 
     pub(crate) fn take_reader_focus_close(&mut self) -> bool {
@@ -518,23 +440,16 @@ impl Panel {
             self.pending_conversation = None;
             self.overflow_menu_open = false;
             let keep_reader = self.reader.is_open();
-            self.mark_panel_flights(!keep_reader, true, false);
+            self.mark_panel_flights(!keep_reader, false);
             if !keep_reader {
                 self.refresh_due = None;
                 self.passive_refresh = PassiveRefresh::None;
                 self.detail.cancel();
-                self.observation.cancel();
             }
-            self.control_fields.cancel();
             self.cancel_row_activities();
             self.calendars.cancel();
             self.one_time.cancel_reads();
-            for lane in &mut self.lanes {
-                if let Some((_, cancel)) = lane.active.take() {
-                    cancel.cancel();
-                }
-                lane.owed = false;
-            }
+            self.cancel_summary_read();
         }
     }
 
@@ -618,7 +533,7 @@ impl Panel {
 }
 
 /// The newest revision known for Mission `id` with its title: its row, or the loaded detail when
-/// at least as new (a row beyond the first page keeps its revision until the directory reloads).
+/// at least as new (a row keeps its revision until the list is read again).
 pub(super) fn delete_target(
     summaries: &[Summary],
     detail: &Detail,

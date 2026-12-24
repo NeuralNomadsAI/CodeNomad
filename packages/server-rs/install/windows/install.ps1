@@ -1,5 +1,5 @@
 # install.ps1 -Root <folder> -Release <release> -OpenCode <opencode.exe> -Tools <folder> -PublicKey <release.pub>
-#   [-Port 47911] [-DaemonPort 47913] [-Plugins 1|<list>] [-HttpsBind IP:PORT -HttpsName NAME] [-TestMarkers <folder>]
+#   [-Port 47911] [-DaemonPort 47913] [-HttpsBind IP:PORT -HttpsName NAME]
 # Idempotent first install of the per-user background service: a scheduled task
 # of the current user (at logon, no elevation) starts bin\cnrs-supervisor.exe, a
 # Windows-subsystem executable without console. -Tools holds cnrs-release.exe and
@@ -8,8 +8,8 @@
 # accepted (see common.ps1 Install-Release). Everything lives under -Root.
 param(
   [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Release, [Parameter(Mandatory)][string]$OpenCode,
-  [string]$Tools = '', [string]$PublicKey = '', [int]$Port = 0, [int]$DaemonPort = 0, [string]$Plugins = '',
-  [string]$HttpsBind = '', [string]$HttpsName = '', [string]$TestMarkers = ''
+  [string]$Tools = '', [string]$PublicKey = '', [int]$Port = 0, [int]$DaemonPort = 0, 
+  [string]$HttpsBind = '', [string]$HttpsName = ''
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 if ($HttpsBind -and !$HttpsName) { throw '-HttpsBind needs -HttpsName' }
@@ -20,6 +20,8 @@ foreach ($dir in $L.Run, $L.Bin, $L.OpenCode) { New-Item -ItemType Directory -Fo
 Protect-Folder $L.Config; Protect-Folder $L.State
 if (!(Get-Trust $L | Where-Object { Test-Path $_ }) -and (!$PublicKey -or !$Tools)) { throw 'first install needs -PublicKey and -Tools' }
 if ($Tools) {
+  $candidate = Join-Path $Tools 'cnrs-release.exe'
+  if (!(Test-IdentityTool $candidate)) { throw "tool $candidate lacks identity support: rebuild cnrs-release.exe" }
   foreach ($name in 'cnrs-release.exe', 'cnrs-supervisor.exe') {
     $source = Join-Path $Tools $name; $target = Join-Path $L.Bin $name
     if (!(Test-Path $target) -or (Get-FileHash $source).Hash -ne (Get-FileHash $target).Hash) {
@@ -29,6 +31,7 @@ if ($Tools) {
     }
   }
 }
+Assert-IdentityTool $L
 if ($PublicKey) {
   # First install: pins the key at serial 0. Later: the key must be the pinned one
   # (after a rotation, the announced key); refused when releases are staged
@@ -75,7 +78,6 @@ foreach ($key in 'XDG_STATE_HOME', 'OPENCODE_DB') { $daemon.Remove($key) }
 $db = "$oc\data\opencode\opencode.db"
 $migrate = (Test-Path "$oc\native.db") -and !(Test-Path $db)
 if (!$daemon.Contains('OPENCODE_SERVER_PASSWORD')) { $daemon['OPENCODE_SERVER_PASSWORD'] = & $secret }
-if ($TestMarkers) { $daemon['CNRS_TEST_PLUGIN_MARKERS'] = $TestMarkers; New-Item -ItemType Directory -Force $TestMarkers | Out-Null }
 foreach ($dir in "$oc\AppData\Roaming", "$oc\AppData\Local", "$oc\tmp", (Join-Path $L.State 'projects')) { New-Item -ItemType Directory -Force $dir | Out-Null }
 
 $rust = Read-Env $rustFile
@@ -89,8 +91,10 @@ if (!$rust.Contains('CLI_CONFIG')) {
 $rust.Remove('CNRS_OPENCODE_SERVICE_FILE')
 foreach ($key in 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
     'OPENCODE_DISABLE_MODELS_FETCH', 'OPENCODE_DISABLE_FFF', 'OPENCODE_CONFIG_PROJECT_DISABLE') { $rust[$key] = $daemon[$key] }
-if ($Plugins) { $rust['CNRS_PROVISION_PLUGINS'] = $Plugins } elseif (!$rust.Contains('CNRS_PROVISION_PLUGINS')) { $rust['CNRS_PROVISION_PLUGINS'] = '1' }
-$rust['CNRS_PLUGIN_PROFILE_ROOT'] = $oc
+foreach ($key in 'CNRS_PROVISION_PLUGINS', 'CNRS_PLUGIN_ASSETS', 'CNRS_PLUGIN_PROFILE_ROOT') { $rust.Remove($key) }
+# The files this server writes in the configuration of its own OpenCode.
+$rust['CNRS_WRITE_OPENCODE_FILES'] = '1'
+$rust['CNRS_OPENCODE_PROFILE_ROOT'] = $oc
 if ($HttpsBind) {
   $rust['CNRS_HTTPS_BIND'] = $HttpsBind; $rust['CNRS_HTTPS_NAME'] = $HttpsName
 }

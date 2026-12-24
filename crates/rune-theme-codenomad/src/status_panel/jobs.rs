@@ -1,21 +1,23 @@
-//! Right-panel Status: read-only non-shell session background jobs rows and pagination.
+//! Right-panel Status: non-shell session background jobs rows and pagination.
 //!
 //! Renders bounded, keyboard-focusable, RTL-aware status cards on `--surface-inset`
 //! with semantic status badges, real `rune_kit::Progress` bars only when determinate
 //! progress is reported, optional phase/message details and ETA, shared pagination
-//! controls for large lists, and zero stop/cancel controls.
+//! controls for large lists, and an optional trailing Stop action per row.
 
+use super::{compact_badge, compact_ghost_danger_button};
 use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
     card::subtle_border_color,
-    chip::{Chip, ChipTone},
+    chip::ChipTone,
+    composer::icons::STOP_SQUARE,
     feedback, kit,
     layout::{self, Layout},
     list_row::{RowFocusRing, apply_focus_ring},
     loading, tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 
 const PROGRESS_BAR_HEIGHT: f32 = 6.0;
 
@@ -137,9 +139,8 @@ pub fn jobs_error_row<S: 'static>(
     message: &str,
     retry: Option<(&str, bool, impl Fn(&mut S, &mut Tx) + 'static)>,
 ) -> El {
-    let error_el = feedback::inline_error(message).key("status-jobs-error");
     let Some((retry_label, disabled, on_retry)) = retry else {
-        return error_el;
+        return feedback::inline_error(message).key("status-jobs-error");
     };
     let retry_btn = Button::<S>::secondary(retry_label)
         .control_size(if layout::touch_controls() {
@@ -151,20 +152,7 @@ pub fn jobs_error_row<S: 'static>(
         .key("status-jobs-retry")
         .on_press_tx(on_retry)
         .build();
-    layout::action_row()
-        .key("status-jobs-error-row")
-        .child(error_el.shrink().min_w(0.0))
-        .child(retry_btn)
-}
-
-fn compact_badge(label: &str, tone: ChipTone, dark: bool) -> El {
-    let t = tokens(dark);
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    Chip::new(label)
-        .tone(tone)
-        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
-        .font(badge_font)
-        .build()
+    feedback::retry_row(message, retry_btn).key("status-jobs-error-row")
 }
 
 fn accessible_row_label(job: &JobRow<'_>) -> String {
@@ -187,20 +175,33 @@ fn accessible_row_label(job: &JobRow<'_>) -> String {
     parts.join(" · ")
 }
 
-/// Renders one read-only background job card with optional determinate progress bar,
-/// detail line, ETA, and hover/focus passive tooltip.
-pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
+/// Trailing Stop action of a running job, with the conversation Stop control's icon.
+pub fn job_stop_button<S: 'static>(
+    id: &str,
+    label: &str,
+    description: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    compact_ghost_danger_button(&STOP_SQUARE, label, disabled, press)
+        .key(format!("status-job-stop-{id}"))
+        .description(description)
+}
+
+/// Renders one background job card with optional determinate progress bar, detail line,
+/// ETA and hover/focus passive tooltip, followed by its `stop` action when it has one.
+pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = &*kit(dark);
     let row_key = format!("status-job-row-{}", job.id);
 
-    let status_badge = compact_badge(job.status_label, job.tone.chip_tone(), dark)
+    let status_badge = compact_badge(job.status_label, job.tone.chip_tone())
         .key(format!("status-job-badge-{}", job.id))
         .a11y_hidden();
 
     let kind_badge = job.kind_label.filter(|s| !s.is_empty()).map(|kind| {
-        compact_badge(kind, ChipTone::Metadata, dark)
+        compact_badge(kind, ChipTone::Metadata)
             .key(format!("status-job-kind-{}", job.id))
             .a11y_hidden()
     });
@@ -304,11 +305,14 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
         job.tooltip_detail
     };
 
+    let base = col().key(&row_key);
+    let base = if stop.is_some() {
+        base.grow(1.0).shrink()
+    } else {
+        base.full_width()
+    };
     let card = apply_focus_ring(
-        col()
-            .key(&row_key)
-            .full_width()
-            .min_w(0.0)
+        base.min_w(0.0)
             .min_h(min_h)
             .px(t.space(Space::Sm).px())
             .py(t.space(Space::Xs).px())
@@ -317,7 +321,8 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
             .border(1.0, subtle_border_color(dark))
             .border_layout()
             .focusable(true)
-            .role("listitem")
+            // Pressing it shows the details; beside Stop, its list item is the row that holds both.
+            .role(if stop.is_some() { "button" } else { "listitem" })
             .label(a11y_label)
             .description(a11y_description)
             .child(top_row)
@@ -327,12 +332,24 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
         RowFocusRing::Default,
     );
 
-    super::overlays::interactive_summary::<S>(
+    let summary = super::overlays::interactive_summary::<S>(
         &row_key,
         card,
         job.tooltip_heading,
         job.tooltip_detail,
-    )
+    );
+    // A sibling of the card, so that stopping never toggles the card's details.
+    match stop {
+        None => summary,
+        Some(stop) => row()
+            .key(format!("status-job-line-{}", job.id))
+            .full_width()
+            .items_center()
+            .gap(t.space(Space::Xs).px())
+            .role("listitem")
+            .child(summary)
+            .child(stop),
+    }
 }
 
 #[cfg(test)]
@@ -359,10 +376,11 @@ mod tests {
     }
 
     #[test]
-    fn job_rows_are_read_only_expose_real_progress_only_and_support_touch_and_rtl() {
+    fn job_rows_expose_real_progress_stop_apart_from_details_and_support_touch_and_rtl() {
         #[derive(Default)]
         struct State {
             page: usize,
+            stopped: usize,
             hints: Hints,
         }
         let render = |s: &State, cx: &mut rune::Cx<State>| {
@@ -377,34 +395,46 @@ mod tests {
                                 "משימות רקע",
                                 false,
                                 [
-                                    job_row::<State>(JobRow {
-                                        id: "job_det",
-                                        title: "Audit module",
-                                        kind_label: Some("Subagent"),
-                                        status_label: "Running",
-                                        tone: JobRowTone::Running,
-                                        progress_ratio: Some(0.25),
-                                        progress_text: Some("25%"),
-                                        progress_label: Some("Progress for Audit module"),
-                                        detail: Some("scanning · 3 files"),
-                                        eta: Some("~5s left"),
-                                        tooltip_heading: "Audit module",
-                                        tooltip_detail: "scanning · 3 files",
-                                    }),
-                                    job_row::<State>(JobRow {
-                                        id: "job_bare",
-                                        title: "Code Mode",
-                                        kind_label: None,
-                                        status_label: "Running",
-                                        tone: JobRowTone::Running,
-                                        progress_ratio: None,
-                                        progress_text: None,
-                                        progress_label: None,
-                                        detail: None,
-                                        eta: None,
-                                        tooltip_heading: "Code Mode",
-                                        tooltip_detail: "Running",
-                                    }),
+                                    job_row::<State>(
+                                        JobRow {
+                                            id: "job_det",
+                                            title: "Audit module",
+                                            kind_label: Some("Subagent"),
+                                            status_label: "Running",
+                                            tone: JobRowTone::Running,
+                                            progress_ratio: Some(0.25),
+                                            progress_text: Some("25%"),
+                                            progress_label: Some("Progress for Audit module"),
+                                            detail: Some("scanning · 3 files"),
+                                            eta: Some("~5s left"),
+                                            tooltip_heading: "Audit module",
+                                            tooltip_detail: "scanning · 3 files",
+                                        },
+                                        None,
+                                    ),
+                                    job_row::<State>(
+                                        JobRow {
+                                            id: "job_bare",
+                                            title: "Code Mode",
+                                            kind_label: None,
+                                            status_label: "Running",
+                                            tone: JobRowTone::Running,
+                                            progress_ratio: None,
+                                            progress_text: None,
+                                            progress_label: None,
+                                            detail: None,
+                                            eta: None,
+                                            tooltip_heading: "Code Mode",
+                                            tooltip_detail: "Running",
+                                        },
+                                        Some(job_stop_button::<State>(
+                                            "job_bare",
+                                            "Stop",
+                                            "Code Mode",
+                                            false,
+                                            |s: &mut State, _| s.stopped += 1,
+                                        )),
+                                    ),
                                 ],
                             ))
                             .child(jobs_pagination(
@@ -433,13 +463,6 @@ mod tests {
 
         let tree = rt.accessibility_json();
         let list_node = find_key(&tree, "status-jobs-list").expect("jobs list node");
-        let mut buttons = Vec::new();
-        collect_roles(list_node, "button", &mut buttons);
-        assert!(
-            buttons.is_empty(),
-            "read-only jobs list must expose zero stop/cancel buttons: {buttons:?}"
-        );
-
         let mut bars = Vec::new();
         collect_roles(list_node, "progress-indicator", &mut bars);
         assert_eq!(
@@ -453,7 +476,16 @@ mod tests {
         let mut items = Vec::new();
         collect_roles(list_node, "list-item", &mut items);
         assert_eq!(items.len(), 2);
-        let bare_name = items[1]["name"].as_str().unwrap_or_default();
+        // Only the row given an action holds buttons: its card, for the details, then Stop.
+        let mut buttons = Vec::new();
+        collect_roles(items[0], "button", &mut buttons);
+        assert!(buttons.is_empty(), "{buttons:?}");
+        collect_roles(items[1], "button", &mut buttons);
+        assert_eq!(buttons.len(), 2, "{buttons:?}");
+        assert_eq!(buttons[1]["name"], "Stop");
+        let bare_name = buttons[0]["name"]
+            .as_str()
+            .expect("the stoppable job keeps its name");
         assert!(
             !bare_name.contains("0%"),
             "missing progress must never fabricate 0%: {bare_name}"
@@ -464,6 +496,23 @@ mod tests {
             .into_iter()
             .find(|el| el.key.as_deref() == Some("status-jobs-page-next"))
             .expect("next page button");
+
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-job-stop-job_bare"))
+            .expect("stop button")
+            .target;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.01);
+        assert_eq!(rt.state.stopped, 1);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| el.key.as_deref() != Some("status-job-row-job_bare-content")),
+            "stopping must not open the row's details"
+        );
 
         // Activating Next page updates the page state.
         let [x, y, w, h] = next_el.target;

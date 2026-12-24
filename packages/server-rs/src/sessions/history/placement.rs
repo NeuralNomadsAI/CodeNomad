@@ -1,4 +1,4 @@
-//! Session placement capture, directory identity verification, and plugin readiness checks.
+//! Session placement capture and directory identity verification.
 use crate::{App, Error, Shared, error, shared::panic_guard::Lock};
 use axum::http::StatusCode as Status;
 use serde_json::Value;
@@ -122,6 +122,10 @@ fn history_stamp_for_row(row: &Value) -> String {
 }
 
 impl Placement {
+    pub(super) fn source(&self) -> &Value {
+        &self.source
+    }
+
     pub(super) fn history_stamp(&self) -> String {
         history_stamp_for_row(&self.source)
     }
@@ -165,13 +169,9 @@ impl Placement {
         if fenced {
             displays.push(display(&workspace.path));
         }
-        let endpoint = {
-            let timeout = if media { Duration::from_secs(30) } else { Duration::from_secs(15) };
-            let deadline = tokio::time::Instant::now() + timeout;
-            let endpoint = app.native.acquire(deadline).await.map_err(|_| crate::opencode::upstream_error())?;
-            let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(app, &endpoint)).await;
-            endpoint
-        };
+        let timeout = if media { Duration::from_secs(30) } else { Duration::from_secs(15) };
+        let deadline = tokio::time::Instant::now() + timeout;
+        let endpoint = app.native.acquire(deadline).await.map_err(|_| crate::opencode::upstream_error())?;
         let capture = async {
             let current_fast = |displays: &[Arc<AtomicBool>]| {
                 app.native.current(&endpoint) && app.workspace(id).is_ok() && displays.iter().all(|d| d.load(Relaxed))
@@ -293,6 +293,9 @@ impl Placement {
                 proof
             };
             let checkout = proof.ok_or_else(forbidden)?;
+            if !strict_media {
+                crate::worktrees::ownership::refresh_after_read(app, &workspace, &endpoint, directory);
+            }
             Ok(Self {
                 workspace,
                 endpoint: endpoint.clone(),
@@ -525,88 +528,6 @@ impl Placement {
             }
         }
     }
-
-    pub(super) async fn check_cached_readiness(&self, app: &Shared, id: &str) -> Option<&str> {
-        let directory = self.source["location"]["directory"].as_str()?;
-        if !crate::bundled_plugins::lifecycle::has_ready_lease(app, &self.endpoint)
-            || !self.operation_current_fast(app, id)
-        {
-            return None;
-        }
-        if !crate::bundled_plugins::lifecycle::check_cached_ready(app, &self.endpoint, directory).await {
-            return None;
-        }
-        self.operation_current_fast(app, id).then_some(directory)
-    }
-
-    pub(super) fn invalidate_cached_readiness(&self, app: &Shared) {
-        if let Some(directory) = self.source["location"]["directory"].as_str() {
-            crate::bundled_plugins::lifecycle::invalidate_cached_ready(app, &self.endpoint, directory);
-        }
-    }
-
-    pub(super) async fn prepare_readiness(&self, app: &Shared, id: &str) -> Result<&str, Recheck> {
-        self.prepare_readiness_until(app, id, tokio::time::Instant::now() + Duration::from_secs(5)).await
-    }
-
-    pub(super) async fn prepare_readiness_until(
-        &self,
-        app: &Shared,
-        id: &str,
-        budget: tokio::time::Instant,
-    ) -> Result<&str, Recheck> {
-        let directory = self.source["location"]["directory"].as_str().ok_or(Recheck::Unavailable)?;
-        // Share a single 5 s readiness budget across plugin catalogue activation and presence
-        // challenge, matching TS `desktop-plugin-lifecycle.ts:135-154`. Provisioning already ran
-        // once on connection acquisition (`Placement::capture`); do not re-provision here.
-        let deadline = budget.min(tokio::time::Instant::now() + Duration::from_secs(5));
-        // Check that this exact captured endpoint already owns the active pruning readiness lease
-        // BEFORE polling `/api/plugin` (matching TS `desktop-plugin-lifecycle.ts:147-154`).
-        if !crate::bundled_plugins::lifecycle::has_ready_lease(app, &self.endpoint) {
-            return Err(Recheck::Unavailable);
-        }
-        let still_valid =
-            || self.operation_current_fast(app, id) && self.displays.iter().all(|display| display.load(Relaxed));
-        let url = self.endpoint.url.join("/api/plugin").map_err(|_| Recheck::Unavailable)?;
-        let mode = if crate::bundled_plugins::lifecycle::provisioning_active(&self.endpoint) {
-            crate::sessions::pending::PluginPollMode::Provisioned
-        } else {
-            crate::sessions::pending::PluginPollMode::Builtin
-        };
-        crate::sessions::pending::await_plugin_with_mode(
-            crate::sessions::pending::CODENOMAD_PLUGIN,
-            directory,
-            deadline,
-            mode,
-            || {
-                still_valid().then(|| {
-                    app.native
-                        .client_for(&self.endpoint)
-                        .get(url.clone())
-                        .basic_auth("opencode", Some(&self.endpoint.password))
-                })
-            },
-        )
-        .await
-        .map_err(|_| Recheck::Unavailable)?;
-        match self.live_checked(app, id).await {
-            LiveState::Ok(_) => {}
-            LiveState::Unavailable => return Err(Recheck::Unavailable),
-            LiveState::Conflict => return Err(Recheck::Conflict),
-        }
-        crate::bundled_plugins::lifecycle::ready_at(app, &self.endpoint, directory, deadline, still_valid)
-            .await
-            .map_err(|_| Recheck::Unavailable)?;
-        Ok(directory)
-    }
-
-    pub(super) async fn ready(&self, app: &Shared, id: &str, session: &str) -> Result<&str, Recheck> {
-        let directory = self.prepare_readiness(app, id).await?;
-        match self.current(app, id, session).await {
-            Recheck::Current => Ok(directory),
-            other => Err(other),
-        }
-    }
 }
 
 fn compact_placement_record(mut record: Value) -> Value {
@@ -629,6 +550,9 @@ fn compact_placement_record(mut record: Value) -> Value {
     }
     if let Some(revert) = record.get_mut("revert").map(Value::take) {
         out.insert("revert".into(), revert);
+    }
+    if let Some(time) = record.get_mut("time").map(Value::take) {
+        out.insert("time".into(), time);
     }
     Value::Object(out)
 }
@@ -660,38 +584,6 @@ async fn same_identity_async(path: std::path::PathBuf, expected: Option<DirIdent
     tokio::task::spawn_blocking(move || directory_identity(&path).is_ok_and(|physical| physical == expected))
         .await
         .unwrap_or(false)
-}
-
-pub(in crate::sessions) async fn prepare(
-    app: &Shared,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    directory: &str,
-    deadline: tokio::time::Instant,
-    still_valid: impl Fn() -> bool,
-) -> Option<()> {
-    if !still_valid() || !crate::bundled_plugins::lifecycle::has_ready_lease(app, endpoint) {
-        return None;
-    }
-    let url = endpoint.url.join("/api/plugin").ok()?;
-    let mode = if crate::bundled_plugins::lifecycle::provisioning_active(endpoint) {
-        crate::sessions::pending::PluginPollMode::Provisioned
-    } else {
-        crate::sessions::pending::PluginPollMode::Builtin
-    };
-    crate::sessions::pending::await_plugin_with_mode(
-        crate::sessions::pending::CODENOMAD_PLUGIN,
-        directory,
-        deadline,
-        mode,
-        || {
-            (app.native.current(endpoint) && still_valid()).then(|| {
-                app.native.client_for(endpoint).get(url.clone()).basic_auth("opencode", Some(&endpoint.password))
-            })
-        },
-    )
-    .await
-    .ok()?;
-    crate::bundled_plugins::lifecycle::ready_at(app, endpoint, directory, deadline, still_valid).await.ok()
 }
 
 #[tokio::test]

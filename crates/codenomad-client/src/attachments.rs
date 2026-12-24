@@ -1,6 +1,6 @@
 use crate::{
-    backend::Backend,
-    content::Reference,
+    backend::{Backend, read_json_limited},
+    content::{Picture, PictureSource, Reference, decode_user_file},
     history::{Result, valid_id},
 };
 use futures_lite::StreamExt;
@@ -10,6 +10,41 @@ pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const USER_FILES_REFERENCE: &str = "reference-v1";
 
 impl Backend {
+    /// The files of user message `message`, in order, with the pictures OpenCode stored for it,
+    /// which may re-encode what was sent. Other files keep their place without a source. It fails
+    /// while OpenCode still queues the message.
+    pub async fn message_pictures(&self, message: &str) -> Result<Vec<Picture>> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) || !valid_id(message) {
+            return Err("invalid message identity".into());
+        }
+        let response = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/session/{}/message/{message}",
+                self.base, self.workspace, self.session
+            ))
+            .send()
+            .await?
+            .error_for_status()?;
+        // The route returns the message's files inline.
+        let body = read_json_limited(response, 2 * crate::prompt::MAX_BODY_BYTES).await?;
+        let row = body.get("data").unwrap_or(&body);
+        if row["type"] != "user" || row["id"] != message {
+            return Err("unexpected message".into());
+        }
+        let files = row["files"].as_array().into_iter().flatten().enumerate();
+        files
+            .map(|(index, value)| {
+                let file = decode_user_file(message, index, value)?;
+                Ok(Picture {
+                    name: file.name,
+                    mime: file.mime,
+                    source: file.picture.unwrap_or(PictureSource::Unavailable),
+                })
+            })
+            .collect()
+    }
+
     pub async fn attachment_bytes(&self, reference: &Reference) -> Result<Arc<Vec<u8>>> {
         if !valid_id(&self.workspace)
             || !valid_id(&self.session)

@@ -1,13 +1,12 @@
 //! `POST /api/workspaces/:id/session-pruning/{preview,prune}` and
-//! `POST /api/workspaces/:id/session-history/prune` (batch): narrow brokers to the
-//! bundled `codenomad.session-pruning` plugin, matching `routes/session-pruning.ts`
-//! and `routes/session-history.ts`.
+//! `POST /api/workspaces/:id/session-history/prune` (batch): cleanup of a session this workspace
+//! owns, made by the server in the daemon's database ([`cleanup`]).
 #[path = "pruning_contract.rs"]
 mod contract;
 #[path = "pruning_panel.rs"]
 mod panel;
 
-pub(crate) use panel::{panel_images_lookup, panel_method, panel_session_directory};
+pub(crate) use panel::{location_project, panel_images_conversation, panel_method, panel_session_directory};
 
 use std::{
     path::PathBuf,
@@ -24,10 +23,11 @@ use axum::{
     http::StatusCode as Status,
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::Instant;
 
-use self::contract::{Action, ParsedInput, parse_request, validate_output};
+use self::contract::{Action, Kind, ParsedInput, parse_request};
+use super::history::cleanup;
 use crate::{
     App, Error, Shared, Workspace,
     auth::Principal,
@@ -36,13 +36,7 @@ use crate::{
     worktrees::{fence, ownership},
 };
 
-const READY_CAP: Duration = Duration::from_secs(5);
-const DETACHED_RPC_DRAIN: Duration = Duration::from_secs(60);
 const SESSION_BODY_LIMIT: usize = 2 * 1024 * 1024;
-const PLUGIN_LIST_LIMIT: usize = 1024 * 1024;
-const RPC_ERROR_BODY_LIMIT: usize = 8 * 1024;
-const RPC_ERROR_NODE_LIMIT: usize = 128;
-
 pub async fn preview(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -90,11 +84,7 @@ async fn handle(app: Shared, principal: Principal, id: String, action: Action, r
         initial_displays.push(fence::capture_display(ws_id));
     }
 
-    let deadline = Instant::now()
-        + match action.rpc_method(&parsed.rpc_input) {
-            "previewTrim" | "trimHistory" => Action::Batch.timeout(),
-            _ => action.timeout(),
-        };
+    let deadline = Instant::now() + if parsed.trims() { Action::Batch.timeout() } else { action.timeout() };
     let run = async {
         let Some(workspace) = workspace else {
             return parsed.blocked_response();
@@ -102,7 +92,6 @@ async fn handle(app: Shared, principal: Principal, id: String, action: Action, r
         let Ok(endpoint) = app.native.acquire(deadline).await else {
             return parsed.blocked_response();
         };
-        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let work = execute(&app, &principal, &workspace, &endpoint, &parsed, action, initial_displays, deadline);
         let result = tokio::select! {
             biased;
@@ -200,11 +189,6 @@ async fn execute(
         Err(Some(error)) => return error.into_response(),
         Err(None) => return parsed.blocked_response(),
     };
-    let ready_deadline = deadline.min(Instant::now() + READY_CAP);
-    if prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(&displays)).await.is_err() {
-        return parsed.blocked_response();
-    }
-
     let Ok(latest) =
         revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await
     else {
@@ -229,111 +213,60 @@ async fn execute(
         return parsed.blocked_response();
     }
 
-    let (body, _entered) = if action.mutating() {
-        // Re-check detachment, cancellation, retirement, and deadline inside the spawned task
-        // right before sending the POST so nothing is dispatched after abort; once dispatched,
-        // keep `entered` alive until the full native response finishes (up to `DETACHED_RPC_DRAIN`
-        // after caller detachment), matching `opencode::proxy_write::forward`.
-        let detached = tokio_util::sync::CancellationToken::new();
-        let _observer = detached.clone().drop_guard();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let app_rpc = app.clone();
-        let principal_cancel = principal.0.clone();
-        let ws_rpc = workspace.clone();
-        let endpoint_rpc = endpoint.clone();
-        let displays_rpc = displays.clone();
-        let dir_rpc = target.directory.clone();
-        let input_rpc = parsed.rpc_input.clone();
-        tokio::spawn(async move {
-            if detached.is_cancelled()
-                || principal_cancel.is_cancelled()
-                || !app_rpc.native.current(&endpoint_rpc)
-                || !app_rpc.workspace_current(&ws_rpc)
-                || !displays_rpc.iter().all(|d| d.load(Relaxed))
-                || Instant::now() >= deadline
-            {
-                let _ = tx.send((Err(RpcCallError::Failed), entered));
-                return;
-            }
-            let rpc = call_pruning_rpc(&app_rpc, &endpoint_rpc, &dir_rpc, action, &input_rpc);
-            tokio::pin!(rpc);
-            let res = tokio::select! {
-                biased;
-                res = &mut rpc => res,
-                _ = detached.cancelled() => {
-                    let _ = tokio::time::timeout(DETACHED_RPC_DRAIN, rpc).await;
-                    return;
-                }
+    // A session is cleaned at the project OpenCode gives its folder, and no other.
+    match location_project(app, endpoint, &target.directory, remaining()).await {
+        Ok(project) if latest["projectID"] == project.as_str() => {}
+        Ok(_) => return Json(parsed.refused("not_deletable")).into_response(),
+        Err(()) => return parsed.blocked_response(),
+    }
+
+    let write = match &parsed.kind {
+        Kind::Write(write) => Arc::clone(write),
+        Kind::Preview(message) => {
+            // Read inline, so that `entered` releases at once when the caller leaves.
+            let Some(reply) = cleanup::read(app, endpoint, &latest, message.clone(), deadline).await else {
+                return parsed.blocked_response();
             };
-            let _ = tx.send((res, entered));
-        });
-        match rx.await {
-            Ok((Ok(body), entered)) => (body, entered),
-            Ok((Err(RpcCallError::InvalidInput), _entered)) => {
-                if !is_current(&displays) || principal.0.is_cancelled() {
-                    return parsed.blocked_response();
-                }
-                // Rejected by an older plugin's 16-candidate schema before any write ran; signal
-                // 400 so the client falls back to bounded 16-candidate requests with full fences.
-                return action.invalid_error().into_response();
+            let unchanged =
+                revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await;
+            drop(entered);
+            if unchanged.is_err() || !is_current(&displays) || principal.0.is_cancelled() {
+                return parsed.blocked_response();
             }
-            _ => return parsed.blocked_response(),
-        }
-    } else {
-        // Read-only preview has no mutation to protect on disconnect or timeout; run inline so
-        // `entered` releases immediately instead of blocking worktree deletion for the drain window.
-        let result = tokio::time::timeout_at(
-            deadline,
-            call_pruning_rpc(app, endpoint, &target.directory, action, &parsed.rpc_input),
-        )
-        .await;
-        match result {
-            Ok(Ok(body)) => (body, entered),
-            Ok(Err(RpcCallError::MissingTrimPreview)) if is_current(&displays) => {
-                return Status::NOT_FOUND.into_response();
-            }
-            _ => return parsed.blocked_response(),
+            return Json(reply).into_response();
         }
     };
-
-    if revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await.is_err() {
-        return parsed.blocked_response();
-    }
-    if !is_current(&displays) {
-        return parsed.blocked_response();
-    }
-
-    let node_limit = action.rpc_node_limit();
-    let parsed_output = if body.len() > 32 * 1024 {
-        let parsed_owned = parsed.clone();
-        tokio::task::spawn_blocking(move || {
-            parse_rpc_output(&body, node_limit).and_then(|raw_output| validate_output(&parsed_owned, &raw_output))
-        })
-        .await
-        .ok()
-        .flatten()
-    } else {
-        parse_rpc_output(&body, node_limit).and_then(|raw_output| validate_output(parsed, &raw_output))
+    let owner = cleanup::Owner {
+        session: parsed.session_id.clone(),
+        directory: target.directory.clone(),
+        project: latest["projectID"].as_str().unwrap_or_default().to_owned(),
     };
-
-    if !is_current(&displays) || principal.0.is_cancelled() {
-        return parsed.blocked_response();
-    }
-
-    match parsed_output {
-        Some(output) => Json(output).into_response(),
-        None => parsed.blocked_response(),
+    // Its own task: a write started keeps `entered` until it ends, whether or not the caller stays.
+    let detached = tokio_util::sync::CancellationToken::new();
+    let _observer = detached.clone().drop_guard();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (app_write, endpoint_write) = (app.clone(), endpoint.clone());
+    let (workspace_write, principal_write) = (workspace.clone(), principal.0.clone());
+    tokio::spawn(async move {
+        let _entered = entered;
+        // Nothing starts after the caller left or was told it failed, or once its place changed,
+        // however long it waited for another write.
+        let (app_wanted, endpoint_wanted) = (app_write.clone(), endpoint_write.clone());
+        let wanted = move || {
+            !detached.is_cancelled()
+                && !principal_write.is_cancelled()
+                && app_wanted.native.current(&endpoint_wanted)
+                && app_wanted.workspace_current(&workspace_write)
+                && displays.iter().all(|d| d.load(Relaxed))
+                && Instant::now() < deadline
+        };
+        let _ = tx.send(cleanup::write(&app_write, &endpoint_write, owner, write, wanted).await);
+    });
+    match rx.await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(_) => parsed.blocked_response(),
     }
 }
-
-fn parse_rpc_output(body: &[u8], node_limit: usize) -> Option<Value> {
-    if !super::media_stream::json_node_count_within(body, node_limit) {
-        return None;
-    }
-    let mut envelope = serde_json::from_slice::<Value>(body).ok()?;
-    envelope.as_object_mut()?.remove("output")
-}
-
 fn is_json_content_type(headers: &reqwest::header::HeaderMap) -> bool {
     headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| {
         let essence = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
@@ -370,65 +303,6 @@ async fn enter_checkout(
     displays.push(fence::capture_display(&identity));
 
     Ok(entered)
-}
-
-async fn prepare_pruning(
-    app: &Shared,
-    endpoint: &Arc<Endpoint>,
-    directory: &str,
-    deadline: Instant,
-    still_valid: impl Fn() -> bool,
-) -> Result<(), ()> {
-    if !still_valid()
-        || !crate::bundled_plugins::readiness::readiness_directory(directory)
-        || !crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint)
-    {
-        return Err(());
-    }
-    let url = endpoint.url.join("/api/plugin").map_err(|_| ())?;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || !app.native.current(endpoint) || !still_valid() {
-            return Err(());
-        }
-        let response = app
-            .native
-            .client
-            .get(url.clone())
-            .basic_auth("opencode", Some(&endpoint.password))
-            .query(&[("location[directory]", directory)])
-            .timeout(left)
-            .send()
-            .await
-            .map_err(|_| ())?;
-        if response.status() != Status::OK || !is_json_content_type(response.headers()) {
-            return Err(());
-        }
-        let catalogue = opencode::read_json(response, PLUGIN_LIST_LIMIT).await?;
-        let loc = catalogue.get("location").and_then(Value::as_object).ok_or(())?;
-        if loc.get("directory").and_then(Value::as_str) != Some(directory) || loc.contains_key("workspaceID") {
-            return Err(());
-        }
-        let rows = catalogue["data"].as_array().ok_or(())?;
-        let status = rows
-            .iter()
-            .find(|p| p["id"] == super::pending::CODENOMAD_PLUGIN)
-            .and_then(|p| p["state"]["status"].as_str());
-        match status {
-            Some("active") => break,
-            Some("failed" | "disabled" | "inactive" | "unloaded") => return Err(()),
-            _ => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(());
-                }
-                tokio::time::sleep(Duration::from_millis(50).min(remaining)).await;
-            }
-        }
-    }
-    crate::bundled_plugins::lifecycle::ready_strict_at(app, endpoint, directory, deadline, still_valid)
-        .await
-        .map_err(|_| ())
 }
 
 /// Validates `session.location` with exact per-route TS order:
@@ -487,7 +361,7 @@ async fn prove_ownership(
     let Some((path, anchor, anchor_id)) = resolved else {
         return Ok(None);
     };
-    let proof = ownership::media_directory(app, workspace, endpoint, &path, &anchor, false).await.map_err(|_| ())?;
+    let proof = ownership::awaited_media_directory(app, workspace, endpoint, &path, &anchor).await.map_err(|_| ())?;
     Ok(proof.map(|checkout| OwnedTarget { directory: directory.to_owned(), path, anchor, anchor_id, checkout }))
 }
 
@@ -561,62 +435,6 @@ fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
         && record["title"] != "Mission schedule carrier"
 }
 
-enum RpcCallError {
-    InvalidInput,
-    MissingTrimPreview,
-    Failed,
-}
-
-async fn call_pruning_rpc(
-    app: &App,
-    endpoint: &Endpoint,
-    directory: &str,
-    action: Action,
-    input: &Value,
-) -> Result<Vec<u8>, RpcCallError> {
-    let url = endpoint
-        .url
-        .join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method(input)))
-        .map_err(|_| RpcCallError::Failed)?;
-    let response = app
-        .native
-        .client
-        .post(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)])
-        .json(&json!({ "input": input }))
-        .send()
-        .await
-        .map_err(|_| RpcCallError::Failed)?;
-    let status = response.status();
-    let json_ct = is_json_content_type(response.headers());
-    if status == Status::OK && json_ct {
-        return opencode::read_bytes(response, action.rpc_body_limit()).await.map_err(|_| RpcCallError::Failed);
-    }
-    let trim_preview = action.rpc_method(input) == "previewTrim";
-    let legacy_batch = status == Status::BAD_REQUEST
-        && action == Action::Batch
-        && input
-            .get("candidates")
-            .and_then(Value::as_array)
-            .is_some_and(|c| c.len() > contract::LEGACY_BATCH_CANDIDATES);
-    if json_ct && (legacy_batch || (trim_preview && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND))) {
-        let body = opencode::read_bytes(response, RPC_ERROR_BODY_LIMIT).await.map_err(|_| RpcCallError::Failed)?;
-        if super::media_stream::json_node_count_within(&body, RPC_ERROR_NODE_LIMIT)
-            && let Ok(v) = serde_json::from_slice::<Value>(&body)
-            && v["_tag"] == "RpcError"
-        {
-            if trim_preview && v["type"] == "rpc.method_not_found" {
-                return Err(RpcCallError::MissingTrimPreview);
-            }
-            if legacy_batch && v["type"] == "rpc.invalid_input" {
-                return Err(RpcCallError::InvalidInput);
-            }
-        }
-    }
-    Err(RpcCallError::Failed)
-}
-
 #[cfg(test)]
 #[path = "pruning_tests.rs"]
-mod tests;
+pub(crate) mod tests;

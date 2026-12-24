@@ -23,6 +23,8 @@ Native Fragen, Forms und Berechtigungsanfragen werden im Unterbrechungsdock dire
 2. Wenn ein Auswahlfeld eigene Antworten erlaubt, erscheint ein zusätzliches Feld für Ihre eigene Antwort. Bei einer nativen Frage mit Einfachauswahl wächst es über mehrere Zeilen und behält Zeilenumbrüche sowie Kommas wie eingegeben bei. Bei einem Mehrfachauswahlfeld trennen Sie eigene Werte durch Kommas. Beantworten Sie jede Pflichtfrage.
 3. Wählen Sie **Absenden**; verwenden Sie **Abbrechen** bei einer Frage oder einem Form nur, wenn Sie diesen nativen Abbruch beabsichtigen.
 
+Native Fragen der Agenten erscheinen auch unter **Direkt** im Thread ihrer Unterhaltung: Füllen Sie dort dieselben Felder aus und wählen Sie **Absenden**. Eine Antwort oder ein Abbruch an einer Stelle schließt die Frage an beiden. Eine Frage, die bei gestopptem CodeNomad-Server gestellt wurde, erscheint nur im Dock.
+
 Außerhalb von Textfeldern einer aufgeklappten nativen Frage wählt `1`–`9` eine Option: Bei einer einzelnen Frage mit Einfachauswahl sendet die Ziffer sofort, bei Mehrfachauswahl schaltet sie eine Option um, und die nächste Ziffer fokussiert das eigene Antwortfeld. `Umschalt+Eingabe` wählt oder schaltet ohne Absenden um, und `Eingabe` geht weiter oder sendet, sobald jede Frage beantwortet ist. Im eigenen Antwortfeld einer Frage mit Einfachauswahl fügen `Eingabe` und `Umschalt+Eingabe` eine neue Zeile ein, und `Strg+Eingabe` / `Cmd+Eingabe` sendet aus jedem Feld. Nach dem Eintreffen, Ersetzen oder erneuten Öffnen einer Frage wird das Absenden per Tastatur 800 ms lang ignoriert, sofern Sie nicht vorher bewusst im Dock interagieren. Zeigersteuerung, Berechtigungen und andere Forms bleiben unverändert.
 
 Native Fragetexte stellen einfaches, schreibgeschütztes Markdown (Hervorhebungen, Listen, Zitate, Inline-Code und einfache Codeblöcke) bis 10.000 Zeichen dar; der Text bleibt zum Kopieren als Klartext auswählbar, ohne interaktive Links, Kontrollkästchen oder externe Medien. Texte mit Links, Bildern, Tabellen, rohem HTML, Diagrammen oder größerem Umfang erscheinen vollständig als Klartext; andere Forms bleiben Klartext.
@@ -56,7 +58,7 @@ Geschützte Anfragen für geplante unbeaufsichtigte Automatisierungen und Artefa
 - **Unbeaufsichtigte Automatisierungen** zeigen den Hinweis **Geplante unbeaufsichtigte Ausführung**, den Namen unter **Automatisierung**, den **Auslöser** (`at`, `every` oder `cron` samt Zeitzone, sofern gesetzt) sowie entweder den genauen **Shell-Befehl** oder den genauen **Code** zusammen mit allen angegebenen **Werkzeugen**. Lange Befehle oder langer Code werden in Seiten aufgeteilt (**Vorherige Seite** / **Nächste Seite**) mit eigener Aktion **Befehl kopieren** / **Code kopieren**, getrennt von jedem **Angefordertes Diff**. Drücken Sie `Tab`, um den Fokus auf den Befehl, den Code, eine lange Werkzeugliste oder das Diff zu setzen, und scrollen Sie die angezeigte Seite mit den Pfeiltasten oder `Page Up`/`Page Down`.
 - **Artefakt-Veröffentlichungen** zeigen **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), **Titel**, **Anbieter** und **Ziel**.
 
-Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben** bleiben bei geschützten Automatisierungs- und Veröffentlichungsanfragen auch nach dem Laden aller Details (und immer, wenn Details nicht verfügbar sind) deaktiviert. **Ablehnen** mit optionalem Feedback bleibt verfügbar.
+Sobald die Details geladen sind, werden **Einmalig erlauben** und **Immer erlauben** verfügbar. Wenn Befehl, Code oder Diff mehrere Seiten umfassen, gehen Sie zuerst bis zur letzten Seite oder kopieren Sie den vollständigen Text. Wenn Details nicht verfügbar sind, können Sie nur **Ablehnen**, mit optionalem Feedback.
 
 ## Berechtigungsbelege lesen {#permission-receipts}
 
@@ -64,7 +66,7 @@ Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben*
 2. Öffnen Sie für Entscheidungen ohne Quellnachricht **Berechtigungsentscheidungen der Sitzung**.
 3. Wählen Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Verwenden Sie nach einem Lesefehler **Erneut versuchen**.
 
-Belege erfassen bekannte Anfragen und Ressourcen, die bestätigte Entscheidung sowie verfügbare Gründe und Herkunft. **Entscheidung in CodeNomad** und **Automatische Entscheidung** kennzeichnen Antworten aus diesen Quellen. **Native Entscheidung** erfasst eine in OpenCode beobachtete Antwort auf eine Berechtigungsanfrage.
+Belege erfassen bekannte Anfragen und Ressourcen, die bestätigte Entscheidung sowie verfügbare Gründe und Herkunft. **Entscheidung in CodeNomad** kennzeichnet dort gegebene Antworten; **Automatische Entscheidung** steht auf älteren Belegen. **Native Entscheidung** erfasst eine in OpenCode beobachtete Antwort auf eine Berechtigungsanfrage.
 
 Belege sind schreibgeschützte CodeNomad-Anmerkungen, keine nativen Nachrichten oder Berechtigungsregel-Editoren. Sie sind von nativer Vollverlaufssuche, Nachrichtenkopie und Export ausgeschlossen. Sie können während CodeNomads Offline-Zeit verpasste Entscheidungen nicht rekonstruieren; ein erfolgreiches Werkzeugergebnis ersetzt keinen fehlenden Beleg. Eine Sitzungslöschung entfernt deren Belege.
 
@@ -98,6 +100,6 @@ Ist der Modus nicht bestätigt, wählen Sie **Berechtigungen neu laden**. Zum Fe
 1. Prüfen Sie die Verbindungsanzeige und verbinden Sie sich erneut mit demselben Backend/Projekt.
 2. Lassen Sie die Wiederherstellung offene native Anfragen abgleichen; bekannte Anfragen und Entwürfe bleiben bei unvollständiger Abdeckung erhalten.
 
-Vorübergehende Wiederherstellungsfehler werden im Hintergrund ohne Benachrichtigung erneut versucht. Wenn das mitgelieferte OpenCode-Plugin wartende Anfragen nicht auflisten kann, erscheint pro Backend ein Hinweis im Browser-Tab, bis die Wiederherstellung gelingt.
+Vorübergehende Wiederherstellungsfehler werden im Hintergrund ohne Benachrichtigung erneut versucht.
 
-Eine unvollständige Antwort ist keine maßgebliche leere Warteschlange, und ein Hinweis auf ein fehlendes Plugin erlaubt keine Wiederholung eines Prompts, einer Antwort oder Freigabe. Konfigurationsneuladen kann native Forms/Berechtigungen abbrechen; verwenden Sie es nicht als routinemäßige Anfrageaktualisierung. Siehe [Fehlerbehebung](troubleshooting.md) und [OpenCode-Einrichtung](opencode.md).
+Eine unvollständige Antwort ist keine maßgebliche leere Warteschlange. Konfigurationsneuladen kann native Forms/Berechtigungen abbrechen; verwenden Sie es nicht als routinemäßige Anfrageaktualisierung. Siehe [Fehlerbehebung](troubleshooting.md) und [OpenCode-Einrichtung](opencode.md).

@@ -286,13 +286,17 @@ impl StartupState {
     }
 }
 
+/// Returns whether this window had a local command, including one that timed out.
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) fn wait_for_flight(s: &mut crate::State, timeout: std::time::Duration) {
+pub(crate) fn settle_local_change(s: &mut crate::State, timeout: std::time::Duration) -> bool {
+    if !s.settings.shared.borrow().startup.busy() {
+        return false;
+    }
     // Promote any already-accepted pending command into flight before bounded shutdown wait.
     StartupState::poll_main(s);
     let flight = s.settings.shared.borrow_mut().startup.flight.take();
     let Some((command, rx)) = flight else {
-        return;
+        return true;
     };
     let waited = platform::block_on(async move { tokio::time::timeout(timeout, rx.recv()).await });
     match waited {
@@ -307,6 +311,7 @@ pub(crate) fn wait_for_flight(s: &mut crate::State, timeout: std::time::Duration
             // treat the unconfirmed mutation as saved or release active workspace records.
         }
     }
+    true
 }
 
 pub(super) fn view<S: 'static>(

@@ -2,7 +2,8 @@ use crate::catalog::{Member, Session};
 use codenomad_client::{git::Worktree, http::ChildSession, server_path_comparison_key};
 use std::collections::{HashMap, HashSet};
 
-/// Exact host/service locations establish ownership; native project IDs only discover candidates.
+/// Locations inside this project's checkouts establish ownership (the server lists no other
+/// repository's folder); native project IDs only discover candidates.
 /// Returns `(root_sessions, owned_children)` so foreign-clone and unserved-directory children
 /// never leak into this workspace (matching Solid `selectWorkspaceSessionFamilies` +
 /// `isWorkspaceServedDirectory` + `getListedSessionMap`).
@@ -21,7 +22,7 @@ pub(super) fn project(
     let mut roots = HashSet::new();
     let mut resolved = HashMap::new();
     for (&id, member) in &by_id {
-        if selected == Some(id) || owned_index.matches_exact(&member.directory) {
+        if selected == Some(id) || owned_index.is_served(&member.directory) {
             if let Some(root) = root(id, &by_id, &mut resolved) {
                 roots.insert(root);
             }
@@ -377,6 +378,28 @@ mod tests {
         };
         assert_eq!(ids(members.clone(), &[]), ["local"]);
         assert_eq!(ids(members, &[linked]), ["local", "family"]);
+    }
+
+    #[test]
+    fn roots_in_a_subfolder_of_a_checkout_are_listed() {
+        let checkout = Worktree {
+            head: None,
+            slug: "root".into(),
+            label: None,
+            directory: "D:/main".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let members = vec![
+            member("inside", "D:/main/packages/app", None),
+            member("outside", "D:/clone/app", None),
+        ];
+        let ids: Vec<_> = rows(members, "D:/main", &[checkout], None)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, ["inside"]);
     }
 
     #[test]

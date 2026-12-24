@@ -97,6 +97,7 @@ pub enum ManagedRenewal {
     Renewed(crate::backend::Backend),
     Denied,
     Transient,
+    Unavailable,
 }
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug)]
@@ -201,13 +202,6 @@ pub(crate) fn desktop_window_title() -> &'static str {
     }
 }
 
-/// The note a phone shows where voice is unavailable.
-pub(crate) const VOICE_UNAVAILABLE: &str = if cfg!(target_os = "android") {
-    "settings.voice.android.unavailable"
-} else {
-    "settings.voice.unavailable"
-};
-
 pub fn attachment_export_available() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -236,6 +230,10 @@ pub fn write_picked_file(
     });
     input
 }
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) fn settle_server_starts() {
+    boot::settle_server_starts();
+}
 /// Called after Rune releases the event loop; process waits remain outside active UI work.
 pub fn finish() {
     #[cfg(not(target_arch = "wasm32"))]
@@ -243,6 +241,10 @@ pub fn finish() {
         speech::shutdown();
         boot::finish();
     }
+}
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
+    boot::request_daemon_shutdown_on_exit(session_cookie);
 }
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
@@ -468,7 +470,15 @@ pub fn pick_folder(
                         on_open(s, tx);
                     }
                     Ok(None) => {}
-                    Err(_) => l.error = Some("rune.open_error"),
+                    // No system dialog (a Linux desktop without a portal): the built-in browser.
+                    Err(_) => {
+                        let browse = s.shell.directory_browser.open_fn();
+                        if !browse(s, None, tx)
+                            && let Some(l) = s.screen.launcher_mut()
+                        {
+                            l.error = Some("rune.open_error");
+                        }
+                    }
                 }
             },
         );

@@ -1,4 +1,5 @@
 //! Panel extensions (inspected, stored and served sandboxed) and panel scripts.
+pub(crate) mod opencode_files;
 mod script_dev_folder;
 mod script_notes;
 pub(crate) mod script_plugin_data;

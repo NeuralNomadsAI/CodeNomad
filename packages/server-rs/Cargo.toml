@@ -15,6 +15,7 @@ brotli-decompressor = "6"
 bytes = "1"
 cap-std = "3"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
+codenomad-missions = { path = "../../crates/codenomad-missions" }
 codenomad-tls-pin = { path = "../../crates/codenomad-tls-pin" }
 dunce = "1"
 futures-util = "0.3"
@@ -64,6 +65,8 @@ opentunnel = "0.7.0"
 qrcode = { version = "0.14", default-features = false }
 # Live voice WebSocket gateway (`/api/speech/conversation/live`, already in lock via opentunnel).
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+# Native read-only SQLite outline reader (sessions/history/native).
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
@@ -81,7 +84,7 @@ debug = false
 strip = "symbols"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

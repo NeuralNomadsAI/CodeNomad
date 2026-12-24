@@ -31,14 +31,20 @@ Die In-App-Installation prüft die Paketsignatur und, falls enthalten, SHA-256. 
 
 Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster des Profils und stoppt den lokalen `codenomad-rs` vor dem Ersetzen und Neustarten der App. Der gemeinsame OpenCode-Dienst läuft weiter, während CodeNomad-Funktionen auf den Neustart warten.
 
+## Von CodeNomad 2.0.x aktualisieren {#from-2-0}
+
+CodeNomad 2.1 braucht kein Plugin in OpenCode. Es entfernt einmalig das Plugin, das frühere Versionen installiert haben, und verschiebt Ihre Missionen auf den CodeNomad-Server.
+
+Beenden Sie jedes noch laufende CodeNomad 2.0.x, auch Server: Bis dahin werden die Missionen nicht verschoben und das Plugin bleibt. Wenn Sie zu 2.0.x zurückkehren, zeigt es die Missionen so, wie sie beim Update waren, und pausiert: Setzen Sie die gewünschten fort. Was sie in 2.1 getan haben, wird nicht zurückübertragen. Siehe [Missionen](missions.md#lifetime).
+
 ## Eigenständigen Server aktualisieren {#standalone-update}
 
 1. Ermitteln Sie, wie Sie `codenomad-rs` betreiben (Release-Programmdatei oder Quellcode-Build), und sichern Sie Arbeit, die von diesem Backend abhängt.
 2. Stoppen Sie den laufenden `codenomad-rs`-Prozess über seine normale Prozess- oder Dienststeuerung.
-3. Ersetzen Sie die Programmdatei `codenomad-rs` und beide Nachbarverzeichnisse `public/` und `plugins/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
+3. Ersetzen Sie die Programmdatei `codenomad-rs` und das Nachbarverzeichnis `public/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
 4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
-Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei, Weboberfläche und mitgelieferte Plugins. Vorrang hat das Feed-Argument, dann `CODENOMAD_UPDATE_FEED`, dann die Vorgabe anhand der installierten Version. **Update-Kanal** in den Einstellungen steuert die in der App angebotenen Versionen. Siehe [Eigenständiger Server](server.md).
+Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei und Weboberfläche. Vorrang hat das Feed-Argument, dann `CODENOMAD_UPDATE_FEED`, dann die Vorgabe anhand der installierten Version. **Update-Kanal** in den Einstellungen steuert die in der App angebotenen Versionen. Siehe [Eigenständiger Server](server.md).
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 

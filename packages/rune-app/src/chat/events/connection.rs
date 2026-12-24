@@ -304,6 +304,7 @@ fn reset_history(s: &mut State, unbind_pictures: bool) {
     }
     if let Some(reader) = &mut s.reader {
         reader.revoke_prefetch();
+        reader.forget_window();
     }
     chat::reader::invalidate(s);
     s.composer.picker.set_attachments_supported(false);
@@ -344,12 +345,34 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     }
 }
 
-pub(super) fn handle_content_failed(s: &mut State) {
+pub(super) fn handle_content_failed(s: &mut State, unreadable: bool) {
     let mut show_outline = false;
+    // The reader asked for the end while an older page was up, and no end can be read: that page
+    // goes, and the conversation continues from what arrives.
+    if unreadable
+        && s.history_detached
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::resuming_latest)
+    {
+        // Position, bookmark and layout start again from the end, as `latest` does.
+        chat::reader::release_position(s);
+        s.messages.clear();
+        s.history_detached = false;
+        s.can_older = false;
+        s.transcript_display.note_session_candidates_changed();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        if let Some(reader) = &mut s.reader {
+            reader.anchor_in_place(chat::reading::Bookmark::Latest);
+        }
+        crate::timeline::structure_changed(s);
+    }
     if let Some(reader) = &mut s.reader {
-        reader.failed();
+        reader.failed(unreadable);
         if reader.has_confirmed_fallback() {
-            (s.messages, s.can_older) = reader.expire_preview();
+            (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();
             s.transcript_display
                 .reading_mut()
@@ -360,6 +383,11 @@ pub(super) fn handle_content_failed(s: &mut State) {
     }
     if show_outline {
         crate::timeline::first_window_visible(s);
+    }
+    if let Some(reader) = &mut s.reader
+        && let Some(backend) = s.transcript_display.messages.backend()
+    {
+        reader.read_unfinished_reply(&s.messages, backend, &s.wake);
     }
     chat::reader::fail_pending_page(s);
     s.paging = false;
@@ -420,7 +448,16 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     if let Some(files) = &mut s.files {
         files.online(false);
     }
-    s.phase = Phase::Failed;
+    // A session being renewed comes back by itself: nothing to retry.
+    s.phase = if is_auth
+        && s.screen
+            .launcher()
+            .is_some_and(crate::launcher::Launcher::renewing_managed_session)
+    {
+        Phase::Reconnecting
+    } else {
+        Phase::Failed
+    };
     if let Some(a) = s.agent.as_mut() {
         a.mark_offline();
         a.attention.disconnected();

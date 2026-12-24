@@ -1,14 +1,18 @@
 # Installing the Rust backend as a user service
 
-A release is a `codenomad-rs-<version>/` folder: the binary (its `--version` is the release version), `plugins/codenomad/plugin.mjs` (plus optional `plugins/missions/provider.mjs`), `VERSION`, `MANIFEST`, `SHA256SUMS` and `SHA256SUMS.minisig` (minisign; the version is bound in the trusted comment). Before any install or update, `cnrs-release admit` checks the signature against the pinned key and every hash, refuses unlisted files, and checks the `releases/<v>.tmp` copy again before renaming it. Releases sit side by side; `current` and `previous` name the active release and the rollback target. Identity, TLS and paired devices live outside releases.
+A release is a `codenomad-rs-<version>/` folder: the binary (its `--version` is the release version), `VERSION`, `MANIFEST`, `SHA256SUMS` and `SHA256SUMS.minisig` (minisign; the version is bound in the trusted comment). Before any install or update, `cnrs-release admit` checks the signature against the pinned key and every hash, refuses unlisted files, and checks the `releases/<v>.tmp` copy again before renaming it. Releases sit side by side; `current` and `previous` name the active release and the rollback target. Identity, TLS and paired devices live outside releases.
 
-The binary provisions the bundled plugins itself on every daemon connection (`CNRS_PROVISION_PLUGINS=1`: `codenomad` and `missions`, with memory and desktop automation gated in the `codenomad` lease; or an explicit list) and answers per-location preparation (`<lease>.prepare/<nonce>.json` → `.ack` + `.scope`) before session history. The daemon listens on a fixed loopback port (`DAEMON_PORT`, also its `service set port`). The backend finds it like the TypeScript server, through the pinned CLI (`opencode service status`, `get password`) run with the daemon's profile, which `codenomad-rs.env` repeats (home, data, config and cache folders); when none answers, it starts one with `opencode service start` on the same profile and port. After a daemon restart, the backend reconnects and provisions again without restarting.
+The service environment sets `CNRS_WRITE_OPENCODE_FILES` and `CNRS_OPENCODE_PROFILE_ROOT`, so the backend writes the [files it keeps in OpenCode](../../../dev-docs/OPENCODE_COMPATIBILITY.md#files-codenomad-writes-in-opencode) under that profile. The daemon listens on a fixed loopback port (`DAEMON_PORT`, also its `service set port`). The backend finds it like the TypeScript server, through the pinned CLI (`opencode service status`, `get password`) run with the daemon's profile, which `codenomad-rs.env` repeats (home, data, config and cache folders); when none answers, it starts one with `opencode service start` on the same profile and port. After a daemon restart, the backend reconnects without restarting.
 
-Key: `cnrs-release keygen <dir>` writes `release.pub` and an unencrypted `release.key`, kept outside the repository. Signing: `cnrs-release sign <release> <release.key>` (run by `package.*`). Plugin payloads: `node install/build-plugins.mjs <dir>` copies them from the built plugins (`bun run --cwd packages/opencode-plugins build`).
+Key: `cnrs-release keygen <dir>` writes `release.pub` and an unencrypted `release.key`, kept outside the repository. Signing: `cnrs-release sign <release> <release.key>` (run by `package.*`).
 
-The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the install environment or `host.data` when absent. Relative paths start in the state directory. Health checks use the pinned native OpenCode CLI's embedded Bun (`BUN_BE_BUN=1`, `Bun.YAML`) to read `server.serverId` from that profile, defaulting to `host.data` for files without `CLI_CONFIG`. For a service using a custom inherited profile, record it in `codenomad-rs.env` before running the checks.
+The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the install environment or `host.data` when absent. Relative paths start in the state directory. Health checks use the installed `cnrs-release identity` command to read `server.serverId` from that profile, defaulting to `host.data` for files without `CLI_CONFIG`. For a service using a custom inherited profile, record it in `codenomad-rs.env` before running the checks.
 
 Rerun the installer after editing the service environment. It reapplies unconfirmed settings and records launch fingerprints only after a successful health check.
+
+## A service installed by 2.0.7
+
+Its environment holds `CNRS_PROVISION_PLUGINS` instead: the backend then counts as installed, confines its OpenCode files with `CNRS_PLUGIN_PROFILE_ROOT`, and writes at start the `host.data/plugin-provision.json` that the 2.0.7 `health.sh` and `health.ps1` read, so that `update` with those scripts succeeds. Rerunning `install` from the current release replaces that environment.
 
 ## Release serial and key rotation
 
@@ -24,7 +28,7 @@ Every release carries `MANIFEST` (listed in `SHA256SUMS`, hence signed): `serial
 Release N+1 for an install (version from the binary's `--version`, built with `CNRS_BUILD_VERSION=<v>`); `--rotate <dir>` announces that folder's key (created if needed), which signs the following releases:
 
 ```powershell
-node install\next-release.mjs --trust <root>\config\release-trust --binary <codenomad-rs.exe> --plugins <plugins> --out <dir> --tool <cnrs-release.exe> --key <release.key> [--rotate <key dir>]
+node install\next-release.mjs --trust <root>\config\release-trust --binary <codenomad-rs.exe> --out <dir> --tool <cnrs-release.exe> --key <release.key> [--rotate <key dir>]
 pwsh -NoProfile -File install\windows\update.ps1 -Root <root> -Release <printed release>
 ```
 
@@ -37,12 +41,11 @@ From `packages/server-rs`, with `$W` a private work folder outside the repositor
 ```bash
 CNRS_BUILD_VERSION=0.2.0 CARGO_TARGET_DIR=$W/target cargo build --release --locked
 CARGO_TARGET_DIR=$W/target-tools cargo build --release --locked --manifest-path install/tools/Cargo.toml
-node install/build-plugins.mjs $W/plugins
 $W/target-tools/release/cnrs-release keygen $W/keys/main
-bash install/linux/package.sh 0.2.0 $W/target/release/codenomad-rs $W/plugins $W/releases $W/target-tools/release/cnrs-release $W/keys/main/release.key 2   # serial [next.pub]
+bash install/linux/package.sh 0.2.0 $W/target/release/codenomad-rs $W/releases $W/target-tools/release/cnrs-release $W/keys/main/release.key 2   # serial [next.pub]
 bash install/linux/install-opencode.sh <opencode-cli-linux-x64-<version>.tgz> <archive sha256>
 bash install/linux/install.sh $W/releases/codenomad-rs-0.2.0 --public-key $W/keys/main/release.pub --verifier $W/target-tools/release/cnrs-release --port 47940 --daemon-port 47941 --https-bind $IP:47943 --https-name $IP
-bash install/linux/health.sh                            # version, serverVersion, serverId, plugins, connections
+bash install/linux/health.sh                            # version, serverVersion, serverId
 bash install/linux/update.sh <release>                  # 0 updated, 2 rolled back automatically, 1 release refused
 bash install/linux/rollback.sh
 bash install/linux/check-private.sh ~/.local/share/codenomad-rs ~/.config/codenomad-rs ~/.local/state/codenomad-rs
@@ -68,9 +71,8 @@ $env:CARGO_TARGET_DIR = "$W\target-tools"
 cargo build --release --locked --manifest-path install\tools\Cargo.toml
 $env:CARGO_TARGET_DIR = "$W\target"; $env:CNRS_BUILD_VERSION = '0.2.0'
 cargo build --release --locked
-node install\build-plugins.mjs "$W\plugins"
 & "$Tools\cnrs-release.exe" keygen "$W\keys\main"
-pwsh -NoProfile -File install\windows\package.ps1 -Version 0.2.0 -Binary "$W\target\release\codenomad-rs.exe" -Plugins "$W\plugins" -Out "$W\releases" -Tool "$Tools\cnrs-release.exe" -Key "$W\keys\main\release.key" -Serial 2   # [-NextKey next.pub]
+pwsh -NoProfile -File install\windows\package.ps1 -Version 0.2.0 -Binary "$W\target\release\codenomad-rs.exe" -Out "$W\releases" -Tool "$Tools\cnrs-release.exe" -Key "$W\keys\main\release.key" -Serial 2   # [-NextKey next.pub]
 pwsh -NoProfile -File install\windows\install.ps1 -Root $Root -Release "$W\releases\codenomad-rs-0.2.0" -OpenCode $OpenCode -Tools $Tools -PublicKey "$W\keys\main\release.pub" -Port 47911 -DaemonPort 47913 -HttpsBind "${Ip}:47912" -HttpsName $Ip
 pwsh -NoProfile -File install\windows\health.ps1 -Root $Root
 pwsh -NoProfile -File install\windows\check-acl.ps1 -Root $Root
@@ -85,6 +87,6 @@ Rerunning `install.ps1` with a different daemon port, environment or OpenCode ve
 
 `CNRS_HOME`, `CNRS_CONFIG`, `CNRS_STATE`, `CNRS_RUST_UNIT` and `CNRS_DAEMON_UNIT` install a second copy beside the default one (separate roots and units).
 
-Tool tests (signing, serials, rotation, resumption): `cargo test --release --locked --manifest-path install/tools/Cargo.toml`.
+Tool tests (signing, serials, rotation, resumption, identity): `cargo test --release --locked --manifest-path install/tools/Cargo.toml`.
 
-From `packages/server-rs`, with the pinned Bun on `PATH`, run the simulated service checks with `pwsh -NoProfile -File install/tests/regression_install.ps1` and `bash install/tests/regression_install.sh`. Run `bun test ./install/tests/regression_install.test.mjs` separately for release numbering.
+From `packages/server-rs`, pass the built `cnrs-release` binary (or set `CNRS_RELEASE` / put it on `PATH`) to run the simulated service checks: `pwsh -NoProfile -File install/tests/regression_install.ps1 <cnrs-release.exe>` and `bash install/tests/regression_install.sh <cnrs-release>`. Run `bun test ./install/tests/regression_install.test.mjs` separately (with the pinned Bun on `PATH`) for release numbering.

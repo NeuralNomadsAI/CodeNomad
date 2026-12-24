@@ -1,14 +1,42 @@
 # Desktop dictation and voice
 
-`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
+`packages/rune-app/src/platform/speech/` owns Rune's microphone capture, WAV encoding, TTS playback, live audio and local Hex subprocess integration. `packages/rune-app/src/settings/speech/` owns Settings → Voice and the Voice group of Settings → Providers. The target backend handles API transcription, synthesis and live provider sessions in `packages/server-rs/src/speech/`.
+
+## Voice providers
+
+Providers → **Voice** registers them and the Voice page chooses among them. They are the CodeNomad server's configuration, so the group needs no project and no OpenCode. `packages/server-rs/src/settings/sound_providers.rs` owns the registry.
+
+- `server.soundProviders.<id>` holds `name`, `baseUrl`, `apiKey`, `sttModel`, `ttsModel`, `liveModel`, `ttsVoice` and `liveVoice`. `openai` and `gemini` are fixed services without a name or URL. Any other id is a service compatible with the OpenAI speech API and needs both. A blank OpenAI model means its default; for a compatible service it means the ability is absent. A blank voice means the service's default: capabilities report `ttsVoice` and `liveVoice` only when saved, and emptying the field saves `null`.
+- `server.speech.sttProvider` and `ttsProvider` name the provider of each direction; Removing the chosen provider leaves `none`. An id without a provider is unconfigured, is left out of capabilities and gets no key.
+- While `soundProviders` is absent, reads convert the `speech` and `voiceConversation` fields (`converted`): the same key and URL give one provider, and OpenAI's own base URL is `openai`. Until the first save of a provider or a selection, a patch of older fields is stored in that form (`speech_pairing`). That first save writes the converted document and deletes every older provider field in the same write. A patch with older provider fields is then refused as a whole, as is one mixing both forms.
+- The group lists OpenAI and Gemini while they have a key, and every compatible service, each naming under its name what it has a model for; its picker offers the others, a compatible service last. Connecting OpenAI or Gemini asks for the key alone and saves it with the suggested conversation model when none is set (`SUGGESTED_OPENAI_LIVE_MODEL`, `SUGGESTED_GEMINI_LIVE_MODEL`); the pencil of a service without one offers it as an unsaved change, and the server assumes no conversation model.
+- A key goes only to the base URL it was saved with: setting or changing the URL without the key drops it. `OPENAI_API_KEY` goes only to the host's `OPENAI_BASE_URL` (OpenAI's when unset).
+- `apiKey` fields never leave the server: `sanitize_server` replaces each with `hasApiKey` in reads, patch replies and `storage.configChanged`, and capabilities list each provider with `key: saved|environment|missing`.
+- A selector keeps showing a chosen provider that cannot serve, and nothing else is chosen for it.
 
 ## Authority and persistence
 
-- `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Api`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the shared CodeNomad application data base (independent of profile, server config and window restoration).
-- API is the default when `choice.json` is absent and can be selected explicitly. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
-- `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation.
-- When the cached desktop route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. A read before the first probe finishes yields `PreferenceUnavailable`. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
-- Desktop Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read resolves to API (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
+- `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Unchosen`, `Api`, `System`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the CodeNomad application data base: the shared one on computers, the app's own on a phone (independent of profile, server config and window restoration).
+- An absent `choice.json` is `Unchosen`: dictation uses the server's transcription service, and the [system's speech input](#system-dictation) when the server has none. An installed Hex with no choice reads as `Api`. `api`, `hex` and `system` are explicit choices, each used as chosen. `system` counts only with `"systemDictation": true`: an unmarked one, as the SAPI engine of the desktop apps sharing this file wrote, reads as an unknown engine and asks for a new choice. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
+- `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation. Choosing another server provider writes `api` once the server has saved it.
+- When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
+- Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
+
+## Who listens and who reads aloud
+
+[`platform/speech/choice.rs`](../packages/rune-app/src/platform/speech/choice.rs) holds one rule for each.
+
+`listener` serves the composer and [Direct threads](DIRECT_CHANNEL.md#thread-voice):
+
+| Route | Engine |
+| --- | --- |
+| `HexReady` | Hex |
+| `Api` | the server's transcription, when it has one |
+| `System` | the [system's speech input](#system-dictation), when the device offers one |
+| `Unchosen` | the server's transcription, else the system's speech input; neither while the server's capabilities are loading or unreadable |
+| `HexNotReady`, `PreferenceUnavailable` | none |
+
+`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Choosing **System** under **Playback** makes this device use its own voices whatever the server offers: the choice is the marker file `device-speech/read-with-system`, and the server's `ttsProvider` stays as it is for other clients. While no provider can read aloud, Settings → Voice shows **System**. Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
 
 ## Where a late dictation result goes
 
@@ -62,6 +90,18 @@ The queued audio reaches transcription once, and `preserved during finalization`
 appears in recovery. Cancelling before `Finished` leaves the transcription
 endpoint untouched.
 
+## Tap, hold, send and cancel
+
+[`composer/speech/gesture.rs`](../packages/rune-app/src/composer/speech/gesture.rs) owns the gesture of the engines that record in the app (Hex, API, Android recognizer), for the microphone button (pointer, touch, Space and Enter) and the `prompt-dictate` shortcut:
+
+- A press released under 300 ms leaves dictation running; a longer press stops it on release. The button's second press stops on release, the shortcut's on press.
+- A release can be lost (a browser keeps it while Cmd is down): a held shortcut never blocks another press.
+- A mouse or pen click that leaves dictation running focuses the composer, so Send and Escape reach it. A touch tap leaves focus alone (no on-screen keyboard), and a keyboard tap stays on the button, where Space or Enter stops.
+- The shortcut's release reaches the router through `on_key_up` on the shell root ([`shell/render.rs`](../packages/rune-app/src/shell/render.rs)), mounted only while the shortcut is held: Rune's typing fast path is off while a key-up handler is mounted. The press turns **Dictation mode** on, opens Voice settings when setup is missing, and focuses the composer.
+- Send while listening or transcribing records the request on the dictation. [`poll.rs`](../packages/rune-app/src/composer/speech/poll.rs) sends only after it has inserted the words; recovery, an error, an empty transcript or a cancelled dictation send nothing.
+- Escape cancels before any other Escape action of the composer.
+- A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call or a [Direct thread's voice](DIRECT_CHANNEL.md#thread-voice) starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
+
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
@@ -70,14 +110,63 @@ endpoint untouched.
   - Native API dictation requests 8 kHz mono S16LE PCM (`API_PCM_RATE = 8_000`), bounded to `API_MAX_PCM_BYTES` so the encoded WAV fits inside `POST /api/speech/transcribe`'s 1 MiB JSON+base64 envelope (~49 seconds at 8 kHz).
 - Platform capture backends:
   - **Windows**: `record_pcm16_mono` falls back to 16 kHz if opening the input at 8 kHz fails; Rune writes the actual sample rate into the WAV (`crates/codenomad-host-process/src/audio.rs`, `packages/rune-app/src/platform/speech/capture.rs`).
-  - **macOS**: native CoreAudio `AudioQueue` capture in `capture/macos.rs` with permission checks in `capture/macos/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
+  - **macOS and iOS**: native capture in `capture/apple.rs` over the AudioToolbox queues of `core_audio.rs`, with permission checks in `core_audio/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Linux**: native capture in `capture/unix.rs` and `capture/unix/native.rs` (`--rune-microphone-worker` subprocess, falling back to `parec`, `pw-record`, or `arecord`), bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
-  - **Android (`target_os = "android"`)**: excluded from native microphone capture, playback and live audio (`platform_microphone_available()` returns `false`, `start_capture` returns `Err(CaptureError::Unavailable)`).
+  - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, and playback of WAV replies through `AudioTrack`.
+
+## System voices
+
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen.
+
+## System dictation
+
+`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers it only where it names one, as **Windows dictation** on Windows and **System** elsewhere.
+
+### Windows voice typing
+
+- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click, of Enter or Space, or of the dictation shortcut. It focuses the composer, then sends Win+H once, unless another engine was chosen meanwhile: at least 100 ms after the first try, when the field has the focus and no modifier is held. A [Direct thread's microphone](DIRECT_CHANNEL.md#thread-voice) follows the same rule (`try_shortcut`). From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
+- [`open_voice_typing`](../crates/codenomad-host-process/src/voice_typing.rs) sends the four key events in one `SendInput` call. While Shift, Ctrl, Alt or a Windows key is held, or another application is in front, it sends nothing; the request is dropped after two seconds.
+- Voice typing is Microsoft's [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): the voice leaves the device.
+
+### Android recognizer
+
+- [`VoiceRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/VoiceRecognizer.kt) creates only `createOnDeviceSpeechRecognizer` (API 31+). Never add a fallback to `createSpeechRecognizer`: it may send audio to a third party. The manifest's `<queries>` entry for `android.speech.RecognitionService` makes the service visible.
+- The recognizer owns the microphone. It ends at each pause, so it listens again until the recording is stopped, and stops after `MAX_RECORDING_SECONDS`.
+- [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft. Partial results feed the [preview](#words-heard-while-recording), joined to the segments already finished.
+- The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
+- [`platform/speech/recorded.rs`](../packages/rune-app/src/platform/speech/recorded.rs) transcribes audio the app recorded itself: [`RecordedRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/RecordedRecognizer.kt) pipes it to the same on-device recognizer (API 33+), so the app keeps the microphone. The words count only if the recognizer took the audio out of the pipe, bar its last second, which rejects an engine that ignores `EXTRA_AUDIO_SOURCE`.
+
+## Live dictation
+
+When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Voice), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
+
+The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
+
+| Client sends | Server sends |
+| --- | --- |
+| `{"type":"start","sampleRate":8000\|16000\|24000,"language"?,"prompt"?}` | `{"type":"ready"}` once the provider session is configured |
+| `{"type":"audio","pcm":"<base64 PCM16 mono>"}`, from the start on | `{"type":"partial","text":...}`: the whole text so far |
+| `{"type":"audio-end"}` to finish | `{"type":"final","text":...}`, then close `stopped` |
+| `{"type":"stop"}` or closing the socket, to cancel | close; nothing is committed |
+
+A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The app keeps its recording and posts it to `/api/speech/transcribe` when the events end before `final` or the client library refuses audio.
+
+The provider takes 24 kHz only, so the server resamples from the declared rate. It drops words fed faster than real time, so the server sends 100 ms chunks no faster than they were spoken: audio held while the provider connected delays the text by as much. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
+
+`POST /api/speech/transcribe` sends every finished recording to the file endpoint with `gpt-transcribe`.
+
+## Words heard while recording
+
+[`composer/speech/partial.rs`](../packages/rune-app/src/composer/speech/partial.rs) keeps the latest `CaptureEvent::Partial` of the current dictation and shows it on one line above the editor, its start giving way to the latest words. It stays while the recording is transcribed and leaves with the dictation: completion, cancellation or a scope change. It never enters the draft or recovery, and it has no live region, so a screen reader does not talk into the microphone. API dictation has no preview: audio leaves the device only once the recording stops.
+
+- **Android recognizer**: its partial results, as above.
+- **Hex**: [`hex/preview.rs`](../packages/rune-app/src/platform/speech/hex/preview.rs) transcribes the last ten seconds of the recording ([`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs)) through `POST /transcriptions`, one request at a time, each after at least one more second of audio. The fixed window bounds the cost of a long recording. A preview may start Hex, and its failure leaves the process running and ends the previews of that recording. The final transcription sends the whole recording.
+- Hex 3.4.0 admits one recording at a time (`429 queue-full` otherwise) and finishes an inference whose caller hung up. `HexService::ask` therefore keeps each request's turn until Hex answers, even once its caller stops waiting. Never send a request to Hex outside it or abort one to make room: the next one is refused, which stops the process. A stop during a preview waits for that window's inference, so a preview answered in more than one second (startup aside) is the last of its recording: the line keeps its words.
 
 ## Remote-server windows
 
-- A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
+- A desktop window connected to a remote server, and a phone, use their own `device-speech/choice.json`: the engine belongs to the device, never to the server. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
 ## Speak message works but Classic stays silent
@@ -140,12 +229,16 @@ before the client applies a late result.
 
 ## Live voice conversation
 
-`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic, Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
+`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic (shown as **Dictation and playback**), Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
 
 - The gateway fixes the upstream WebSocket destination per provider (`packages/server-rs/src/speech/live/protocol.rs`). It sends the Gemini key as `x-goog-api-key` to `generativelanguage.googleapis.com` and the OpenAI key as `Authorization: Bearer …` to `wss://api.openai.com/v1/realtime`.
 - The gateway translates event envelopes while leaving PCM samples unchanged: [Gemini Live](https://ai.google.dev/api/live) (`BidiGenerateContent`) uses 16 kHz PCM input and 24 kHz PCM output; [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/) (`/v1/realtime`) uses 24 kHz in both directions.
-- `packages/rune-app/src/platform/speech/live_audio.rs` handles desktop and Web live audio capture/playback (excluded on Android). Muting ends the current Gemini input stream to flush buffered audio; unmuting resumes PCM frames. Interruption stops queued playback and reports played duration for OpenAI truncation.
-- Four tools form the full provider interface: `get_session_status`, `get_last_reply`, `get_recent_errors`, and `send_to_agent`. `get_last_reply` takes up to 2,000 characters from the newest completed assistant row in Rune's unfiltered message list. It joins nonblank text parts or falls back to the row body. This can return text hidden by transcript filters or an empty string for a tool-only row with an empty body (`packages/rune-app/src/composer/live_voice.rs`, `packages/rune-app/src/chat/transcript.rs`). `get_recent_errors` returns up to three recent errors of 500 characters each. `send_to_agent` submits a user message through the active session's normal delivery and permission rules without attachments.
+- `packages/rune-app/src/platform/speech/live_audio.rs` handles desktop, Android and Web live audio capture/playback. Windows (`winmm`), macOS and iOS (AudioToolbox) and Android share the workers of `live_audio/native.rs`; Linux pipes the system's recorder and player. Muting ends the current Gemini input stream to flush buffered audio; unmuting resumes PCM frames. Interruption stops queued playback and reports played duration for OpenAI truncation.
+- The browser cancels echo itself. On computers and iOS, [`live_audio/echo.rs`](../packages/rune-app/src/platform/speech/live_audio/echo.rs) runs WebRTC's canceller (`sonora`) on every microphone chunk: the speaker side records what it hands to the device and when, the microphone side replays it in step. Linux requests short player and recorder latencies because the canceller only follows a few hundred milliseconds of delay. It takes a few seconds of the assistant's voice to notice a headset; until then, a user who speaks over the assistant is muffled. While muted, the microphone still tunes the canceller but only silence leaves the app.
+- On iOS, `ios/VoiceSession.m` holds the app's audio session while a microphone or speaker is open; a phone call that takes it over ends the stream. The `audio` background mode of `scripts/rune/bundle-ios.sh` keeps the call going when the screen locks.
+- On Android, `platform/speech/android.rs` drives the Kotlin [`VoiceAudio`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/VoiceAudio.kt) through JNI for calls, dictation and spoken replies. A call uses communication mode with the phone's own echo canceller, headset or loudspeaker, and audio focus. A transient focus loss, or Android silencing the recorder (Android 10+), pauses a call's microphone and speaker until it is over; a permanent loss ends it, and the gateway's inactivity limit ends one that never resumes. Any focus loss ends dictation or a spoken reply. Rune stops `AppSpec::poll` when the activity pauses ([rune#11900](https://github.com/anomalyco/rune/issues/11900)), so the call keeps the screen on and freezes in the background.
+- A call outlives its connections. When the network, the provider's time limit (Gemini's `goAway`, OpenAI's `session_expired`) or a silent cut ends one, [`live_voice/resume.rs`](../packages/rune-app/src/composer/live_voice/resume.rs) keeps the microphone open and connects again, sending `start` with a `history` of the transcript that the gateway adds to the instructions. The gateway pings every five seconds so native apps notice a dead link, and a user's or device's new call ends their previous one with `busy`, which never reconnects.
+- Four tools form the full provider interface of a session call ([Direct calls](DIRECT_CHANNEL.md#voice-call) have their own, run by the server): `get_session_status`, `get_last_reply`, `get_recent_errors`, and `send_to_agent`. `get_last_reply` takes up to 2,000 characters from the newest completed assistant row in Rune's unfiltered message list. It joins nonblank text parts or falls back to the row body. This can return text hidden by transcript filters or an empty string for a tool-only row with an empty body (`packages/rune-app/src/composer/live_voice.rs`, `packages/rune-app/src/chat/transcript.rs`). `get_recent_errors` returns up to three recent errors of 500 characters each. `send_to_agent` submits a user message through the active session's normal delivery and permission rules without attachments.
 - Each backend admits four live conversations in total, with one slot per local username (the default username when authentication is skipped) or remote paired device ID (`packages/server-rs/src/speech/live/mod.rs`). Limits are 10 seconds for setup, 2 minutes of inactivity, and 8 minutes total. Client messages are capped at 32 KiB and provider messages at 256 KiB; closing either side closes its peer.
 
 ### Why a failed command can be missing from recent errors
@@ -230,4 +323,4 @@ Record the OS release/distribution and architecture, engine, input language, and
 
 Unit test sources:
 - `packages/rune-app/src/platform/speech/mod.rs`, `packages/rune-app/src/platform/speech/hex/mod.rs` and `packages/rune-app/src/settings/speech/device.rs` cover routing, artifact identity and preference writes.
-- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes).
+- `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes; live dictation in `live_tests/dictation.rs`).

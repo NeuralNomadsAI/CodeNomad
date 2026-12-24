@@ -7,7 +7,7 @@
 3. **Durumu ve güncellemeleri denetle** öğesini kullanın. OpenCode eksikse **OpenCode'u kur ve başlat** öğesini seçin; önce ana bilgisayarı ve kurulum kapsamını inceleyin.
 4. Kurulum **Bağlan ve devam et** sunuyorsa, bildirilen sorunu çözdükten sonra bunu kullanın.
 
-**Kullanıcı için kur ve PATH'i yapılandır** bu kullanıcının terminal kurulumunu değiştirir; daha sonra yeni bir terminal açın. Tarayıcıda, yürütülebilir dosyanın sunucunun ana bilgisayarındaki yolunu girin; orada **OpenCode loglarını görüntüle** yalnızca ana bilgisayarın yerel bağlantısında kullanılabilir.
+**Kullanıcı için kur ve PATH'i yapılandır** bu kullanıcının terminal kurulumunu değiştirir; daha sonra yeni bir terminal açın. Tarayıcıda, yürütülebilir dosyanın sunucunun ana bilgisayarındaki yolunu girin.
 
 PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğuna bağlıdır. npm ile kurulmuş OpenCode 1.x için **OpenCode {version} sürümünü OpenCode 2 ile değiştir** onay ister, o npm paketini kaldırır ve OpenCode 2'yi aynı npm klasörüne kurar; OpenCode veri klasörü korunur ve OpenCode 2, 1.x konuşmalarını kendisi içe aktarır. Başka bir yolla (winget, Homebrew, elle) kurulmuş eski veya kullanılamayan bir OpenCode asla değiştirilmez: **CodeNomad için OpenCode 2 kur**, OpenCode 2'yi onun yanına, kullanıcı npm klasörüne kurar ve CodeNomad bundan sonra bu kopyayı kullanır. Bu eski komutun kendisi kullanıcı npm klasöründeyse (örneğin `~/.local/bin` içindeki bir bağlantı) ya da bu klasör yazılabilir değilse, kurulum eylemi sunmak yerine nedenini açıklar: komutu taşıyın veya yeniden adlandırın ya da klasör izinlerini düzeltin, ardından **Durumu ve güncellemeleri denetle** seçeneğini seçin. Bir terminaldeki `opencode` komutu yine eski sürümü başlatabilir. Açıkça seçilmiş özel bir yürütülebilir dosya asla değiştirilmez.
 
@@ -17,27 +17,27 @@ PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğ
 
 | Sınıflandırma | Mevcut gereksinim | Anlamı |
 | --- | --- | --- |
-| Asgari | OpenCode **2.4.2** | Bu CodeNomad sürümü için gereklidir. Önceki sürümlerle kaydedilen konuşmalar güncellemeden sonra da okunabilir. |
+| Asgari | OpenCode **2.6.7** | Bu CodeNomad sürümü için gereklidir. Önceki sürümlerle kaydedilen konuşmalar güncellemeden sonra da okunabilir. |
 | Önerilen | **Sürüm ayrıntıları** bölümüne bakın. | Bağlı CodeNomad sunucusu için önerilen sürüm. |
 | Doğrulanmamış | Tam olarak doğrulanmamış daha yeni veya özel bir sürüm | Yalnızca denenmemiş olduğu için reddedilmez; bağlı hizmetin gerçek API sözleşmeleri kontrol edilir. |
 
 ## Ana bilgisayar, WSL ve paylaşılan hizmet kapsamı {#execution-host}
 
-Windows'ta paylaşılan hizmet bir Windows yürütülebilir dosyası gerektirir ve **OpenCode İkili Dosyası** kartı WSL yollarını reddeder. Bir WSL yürütülebilir dosyasının yolu `server.opencodeBinary` içinde önceden ayarlanmışsa **Başlangıçta başlat** bu dosyayı kendi dağıtımında çalıştırabilir.
+Windows'ta paylaşılan hizmet bir Windows yürütülebilir dosyası gerektirir ve **OpenCode İkili Dosyası** kartı WSL yollarını reddeder. [Bağımsız bir sunucuda](server.md), bir WSL yürütülebilir dosyasının yolu `server.opencodeBinary` içinde önceden ayarlanmışsa **Başlangıçta başlat** bu dosyayı kendi dağıtımında çalıştırabilir.
 
 Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucudaki çalışma alanı kaydını arka planda silmeye çalışır. **Önceki durumu geri yükle**, istemcide kaydedilen durumdan sekmeleri yeniden açar; tarayıcı sayfasından ayrılırken eski kayıtlar bırakılabilir. CodeNomad arka ucu kapansa bile paylaşılan OpenCode hizmeti çalışmaya devam eder. Oturumları bulmak için projeyi yeniden açın. Bkz. [Projeler](projects.md).
 
 ## Başlangıçta başlat {#login-start}
 
-**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. Desteklenen başka bir yürütülebilir dosya seçtiğinizde başlangıç kaydı güncellenir. Yeni seçim desteklenmiyorsa mevcut kayıt önceki yürütülebilir dosyayı çalıştırmaya devam eder.
+**Ayarlar → OpenCode** altındaki **Başlangıçta başlat**, CodeNomad penceresi kapalı olsa bile oturum açtığınızda işletim sisteminin CodeNomad sunucusunu (ve OpenCode’u) arka planda başlatmasını sağlar. Varsayılan olarak kapalıdır, bir sonraki oturum açılışında devreye girer ve CodeNomad sunucusunun çalıştığı bilgisayardaki hesabınız için geçerlidir. CodeNomad güncellendiğinde kayıt otomatik olarak yenilenir. [Bağımsız bir sunucuda](server.md) yalnızca OpenCode başlatılır ve Windows onu çökmeden sonra yeniden başlatmaz.
 
-| Sistem | OpenCode'u ne başlatır | Çökmeden sonra |
+| Sistem | CodeNomad’ı ne başlatır | Çökme sonrası |
 | --- | --- | --- |
-| Windows | Hesabınız için gizli bir zamanlanmış görev; parola veya yönetici hakkı gerekmez. Bir WSL yürütülebilir dosyası kendi dağıtımında başlar. | Yeniden başlatılmaz. |
-| macOS | Bir LaunchAgent. | macOS yeniden başlatır. |
-| Linux | Oturum açılışında başlayan bir systemd kullanıcı hizmeti; linger etkinleştirilmez. | systemd yeniden başlatır. |
+| Windows | Parola veya yönetici hakları gerektirmeyen, hesabınıza özel gizli bir zamanlanmış görev. | Artan bekleme süresiyle yeniden başlatılır. |
+| macOS | Bir LaunchAgent. | macOS tarafından yeniden başlatılır. |
+| Linux | Lingering etkinleştirilmeden oturum açılışında başlayan bir systemd kullanıcı servisi. | systemd tarafından yeniden başlatılır. |
 
-Kapatmak yalnızca o görevi, LaunchAgent'ı veya hizmeti kaldırır; çalışan bir OpenCode çalışmaya devam eder. CodeNomad sunucusu WSL içinde veya oturum açılışında başlatma olmayan başka bir sistemde çalıştığında **Bu sistemde kullanılamaz.** görünür.
+Kapatmak yalnızca bu görevi, LaunchAgent’ı veya servisi kaldırır; çalışan CodeNomad sunucusu ve OpenCode çalışmaya devam eder. CodeNomad sunucusu WSL içinde veya oturum başlangıcı desteklemeyen bir sistemde çalışıyorsa **Bu sistemde kullanılamaz.** görünür.
 
 ## Güncelleme, yeniden başlatma veya yeniden yükleme {#maintenance}
 
@@ -46,7 +46,7 @@ Kapatmak yalnızca o görevi, LaunchAgent'ı veya hizmeti kaldırır; çalışan
 3. Çalışan hizmet durumunu gözden geçirin. **Paylaşılan hizmeti yeniden başlat** öğesini yalnızca seçilen kurulumu bağlı her istemci için etkinleştirmek istediğinizde kullanın.
 4. Hiçbir şey yüklemeden işlemi yeniden başlatmak için **Sorun giderme** öğesini genişletin ve hemen yeniden başlatmak üzere **OpenCode hizmetini yeniden başlat** öğesini seçin.
 
-Uzak sistemin OpenCode çalışma zamanını, güncellemelerini, paylaşılan hizmetini ve **Başlangıçta başlat** ayarını yönetmek için kayıtlı bir uzak **Sunucu** seçin. Yürütülebilir dosyayı seçmek için o sunucunun ana bilgisayarında CodeNomad’i açın ve **OpenCode İkili Dosyası** kartını kullanın. Günlük düzeyi ve günlükler de o bilgisayarda yönetilir.
+Uzak sistemin OpenCode çalışma zamanını, güncellemelerini, paylaşılan hizmetini ve **Başlangıçta başlat** ayarını yönetmek için kayıtlı bir uzak **Sunucu** seçin. Yürütülebilir dosyayı seçmek için o sunucunun ana bilgisayarında CodeNomad’i açın ve **OpenCode İkili Dosyası** kartını kullanın. Günlük düzeyi de o bilgisayarda ayarlanır; günlükleri buradan açılır.
 
 CodeNomad, paylaşılan OpenCode hizmetini başlatırken kayıtlı günlük düzeyini iletir. OpenCode'un kendi kaydettiği günlük düzeyi önceliklidir.
 

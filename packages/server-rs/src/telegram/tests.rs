@@ -204,6 +204,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) tg: Arc<FakeTelegramState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -276,6 +277,8 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -291,6 +294,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     let tg_edit = tg.clone();
     let tg_settings = tg.clone();
     let tg_topic = tg.clone();
+    let edited = forms.clone();
     let tg_router = Router::new()
         .route(
             "/{bot_segment}/setMySettings",
@@ -482,6 +486,13 @@ pub(super) async fn setup(name: &str) -> TestHarness {
             }),
         )
         .route(
+            "/{bot_segment}/editMessageText",
+            post(move |Json(body): Json<Value>| {
+                edited.edits.lock().unwrap().push(body);
+                async { Json(json!({ "ok": true, "result": true })) }
+            }),
+        )
+        .route(
             "/{bot_segment}/editMessageReplyMarkup",
             post(move |Path(_seg): Path<String>, Json(body): Json<Value>| {
                 let tg = tg_edit.clone();
@@ -551,7 +562,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, tg, oc, servers: vec![oc_server, tg_server] }
+    TestHarness { app, tg, oc, forms, servers: vec![oc_server, tg_server] }
 }
 
 pub(super) async fn call_tg_route(
@@ -584,20 +595,19 @@ pub(super) async fn call_tg_route(
 }
 
 #[tokio::test]
-async fn config_verifies_token_masks_secret_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_token_masks_secret_never_leaks_and_serves_paired_servers() {
     let h = setup("tg-config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_telegram_path("/api/telegram/status"));
     assert!(crate::auth_types::is_telegram_path("/api/%74elegram/config;v=1"));
     assert!(!crate::auth_types::is_telegram_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/telegram/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/telegram/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/telegram/status"));
 
-    // 2. Relayed server header is refused with no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_tg_route(&h.app, Method::GET, "/api/telegram/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Invalid token rejected by getMe is never persisted and never echoed in error body.

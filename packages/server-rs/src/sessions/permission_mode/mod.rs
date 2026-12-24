@@ -1,7 +1,9 @@
 //! Native ordered rules; only the exact block owned in the CodeNomad profile is mutable.
+mod missions;
 mod observed;
 pub(super) mod routes;
 mod rules;
+pub(crate) use missions::allow_mission_tools;
 pub(crate) use observed::{RefreshQueue, observe_fork};
 
 use crate::{

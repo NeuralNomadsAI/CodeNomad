@@ -39,6 +39,17 @@ pub(super) async fn automation_request(
     query: &[(&str, &str)],
     deadline: Instant,
 ) -> Result<(Status, Option<Value>), ()> {
+    send(request(app, endpoint, method, path, directory, query)?, deadline).await
+}
+
+pub(super) fn request(
+    app: &App,
+    endpoint: &Endpoint,
+    method: Method,
+    path: &str,
+    directory: &str,
+    query: &[(&str, &str)],
+) -> Result<reqwest::RequestBuilder, ()> {
     let mut url = endpoint.url.join(path).map_err(|_| ())?;
     {
         let mut pairs = url.query_pairs_mut();
@@ -48,12 +59,15 @@ pub(super) async fn automation_request(
         }
     }
     let encoded_dir = percent_encoding::utf8_percent_encode(directory, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let req = app
+    Ok(app
         .native
         .client
         .request(method, url)
         .basic_auth("opencode", Some(&endpoint.password))
-        .header("x-opencode-directory", encoded_dir);
+        .header("x-opencode-directory", encoded_dir))
+}
+
+pub(super) async fn send(req: reqwest::RequestBuilder, deadline: Instant) -> Result<(Status, Option<Value>), ()> {
     let response = timeout_at(deadline, req.send()).await.map_err(|_| ())?.map_err(|_| ())?;
     let status = response.status();
     let bytes =

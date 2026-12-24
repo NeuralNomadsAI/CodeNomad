@@ -154,7 +154,7 @@ async fn private_topics_isolate_agents_preserve_root_and_reject_cross_topic_repl
     assert_eq!(bind_b["pairedChats"].as_array().unwrap().len(), 1);
     assert_eq!(bind_b["bindings"].as_array().unwrap().len(), 3);
 
-    // 5. POST /api/telegram/test targets strictly topic A (never leaks to root), rejects unbound/remote.
+    // 5. POST /api/telegram/test targets strictly topic A (never leaks to root), rejects unbound.
     let (st, cc, test_ok) = call_tg_route(
         &h.app,
         Method::POST,
@@ -169,10 +169,6 @@ async fn private_topics_isolate_agents_preserve_root_and_reject_cross_topic_repl
     assert_eq!(test_ok["ok"], true);
     assert_eq!(test_ok["chatId"], 9001);
     assert_eq!(test_ok["messageThreadId"], mtid_a);
-
-    let (st, _, _) =
-        call_tg_route(&h.app, Method::POST, "/api/telegram/test", principal.clone(), true, Some(json!({}))).await;
-    assert_eq!(st, Status::NOT_FOUND);
 
     // Unbound threadId must fail closed (404, never fall back to root); mismatched chatId fails with 400.
     let (st, _, _) = call_tg_route(

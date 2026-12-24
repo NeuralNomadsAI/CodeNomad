@@ -360,6 +360,28 @@ pub async fn answer_callback_query(
     Ok(())
 }
 
+pub async fn edit_message(
+    token: &str,
+    chat_id: i64,
+    message_id: i64,
+    text: &str,
+    inline_keyboard: Vec<Vec<InlineButton>>,
+    test_base: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<(), ApiError> {
+    let client = shared_client()?;
+    let url = method_url(&resolve_base(test_base), token, "editMessageText");
+    let body = json!({
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "link_preview_options": { "is_disabled": true },
+        "reply_markup": { "inline_keyboard": inline_keyboard },
+    });
+    let _: Value = send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token, cancel).await?;
+    Ok(())
+}
+
 pub async fn clear_inline_keyboard(
     token: &str,
     chat_id: i64,

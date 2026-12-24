@@ -43,16 +43,14 @@ fn a_v1_help_is_recognised_without_a_version_number() {
 
 #[test]
 fn only_releases_below_the_minimum_are_refused() {
-    for below in ["2.4.1", "2.3.2", "1.9.99", "2.2.10", "2.4.1+build.7", "0.0.0-beta-12"] {
+    for below in ["2.6.6", "2.4.3", "1.9.99", "2.2.10", "2.6.6+build.7", "0.0.0-beta-12"] {
         assert!(below_minimum(below), "{below}");
     }
-    for admitted in ["2.4.2", "2.4.10", "3.0.0", "2.5.0+local", "dev", "2.4.1-rc.1", "2.4"] {
+    for admitted in ["2.6.7", "2.6.10", "3.0.0", "2.7.0+local", "dev", "2.6.6-rc.1", "2.6"] {
         assert!(!below_minimum(admitted), "{admitted}");
     }
-    let refusal = Refusal::Unsupported { actual: "2.4.1".into(), reason: "native_contract" };
-    let text = refusal.to_string();
-    assert!(text.starts_with("opencode_update_required: OpenCode 2.4.1; requires the background"), "{text}");
-    assert!(text.ends_with("Mission Automations and the browser permission check of 2.4.2"), "{text}");
+    let refusal = Refusal::Unsupported { actual: "2.6.6".into(), reason: "native_contract" };
+    assert_eq!(refusal.to_string(), "opencode_update_required: OpenCode 2.6.6; requires OpenCode 2.6.7 or later");
 }
 
 fn contract_document() -> Value {
@@ -81,11 +79,23 @@ fn contract_document() -> Value {
 #[test]
 fn the_declared_contract_is_negotiated_like_the_reference() {
     let modern = contract_document();
-    assert_eq!(contract(&modern), Ok(Capabilities { reload: false, automation_run: false }));
+    assert_eq!(contract(&modern), Ok(Capabilities::default()));
     let mut reloadable = modern.clone();
     reloadable["paths"]["/api/location/reload"] = json!({"post": {}});
     reloadable["paths"]["/api/experimental/automation/{automationID}/run"] = json!({"post": {}});
-    assert_eq!(contract(&reloadable), Ok(Capabilities { reload: true, automation_run: true }));
+    reloadable["paths"]["/api/experimental/job/{id}/cancel"] = json!({"post": {}});
+    reloadable["paths"]["/api/experimental/automation/{automationID}"] = json!({"patch": {}});
+    reloadable["paths"]["/api/experimental/session/import"] = json!({"post": {}});
+    assert_eq!(
+        contract(&reloadable),
+        Ok(Capabilities {
+            reload: true,
+            automation_run: true,
+            job_cancel: true,
+            automation_update: true,
+            session_import: true,
+        })
+    );
     let mut retired = modern.clone();
     retired["components"]["schemas"]["Session.Inbox.User"]["properties"]["timeCreated"] = json!({});
     assert_eq!(contract(&retired), Err("canonical_api"));
@@ -159,7 +169,9 @@ async fn fake_daemon(password: &'static str, pid: u64) -> (String, Arc<std::sync
             let (status, body) = if !head.contains(&auth) {
                 ("401 Unauthorized", String::new())
             } else if head.starts_with("get /api/info ") {
-                ("200 OK", json!({"version": "2.4.2", "pid": pid, "urls": []}).to_string())
+                ("200 OK", json!({"version": "2.6.7", "pid": pid, "urls": []}).to_string())
+            } else if head.starts_with("get /openapi.json ") {
+                ("200 OK", contract_document().to_string())
             } else {
                 ("404 Not Found", String::new())
             };
@@ -226,7 +238,7 @@ async fn discovery_authenticates_a_running_daemon_and_starts_a_missing_one() {
 
     fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
     let found = lifecycle.discover(soon()).await.unwrap().unwrap();
-    assert_eq!((found.url.as_str(), found.version.as_str(), found.pid), (&*format!("{url}/"), "2.4.2", 4242));
+    assert_eq!((found.url.as_str(), found.version.as_str(), found.pid), (&*format!("{url}/"), "2.6.7", 4242));
 
     // Stopped, no registration and no configured port: absence, then one start.
     fs::write(dir.join("status.txt"), "stopped\n").unwrap();
@@ -433,7 +445,9 @@ async fn gated_fake_daemon(
                     counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     reached.notify_waiters();
                     release.notified().await;
-                    ("200 OK", json!({"version": "2.4.2", "pid": pid, "urls": []}).to_string())
+                    ("200 OK", json!({"version": "2.6.7", "pid": pid, "urls": []}).to_string())
+                } else if head.starts_with("get /openapi.json ") {
+                    ("200 OK", contract_document().to_string())
                 } else {
                     ("404 Not Found", String::new())
                 };
@@ -594,7 +608,9 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
                         } else if head.starts_with("get /api/info ") {
                             info_hits.fetch_add(1, Ordering::SeqCst);
                             info_seen.notify_waiters();
-                            ("200 OK", json!({"version": "2.4.2", "pid": 303, "urls": []}).to_string())
+                            ("200 OK", json!({"version": "2.6.7", "pid": 303, "urls": []}).to_string())
+                        } else if head.starts_with("get /openapi.json ") {
+                            ("200 OK", contract_document().to_string())
                         } else {
                             ("404 Not Found", String::new())
                         };
@@ -741,11 +757,13 @@ async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status()
                             ("401 Unauthorized", String::new())
                         } else if head.starts_with("get /api/info ") {
                             match mode.load(Ordering::SeqCst) {
-                                0 => ("200 OK", json!({"version": "2.4.2", "pid": 401, "urls": []}).to_string()),
-                                1 => ("200 OK", json!({"version": "2.4.2", "pid": 402, "urls": []}).to_string()),
+                                0 => ("200 OK", json!({"version": "2.6.7", "pid": 401, "urls": []}).to_string()),
+                                1 => ("200 OK", json!({"version": "2.6.7", "pid": 402, "urls": []}).to_string()),
                                 2 => ("404 Not Found", String::new()),
                                 _ => ("500 Internal Server Error", String::new()),
                             }
+                        } else if head.starts_with("get /openapi.json ") {
+                            ("200 OK", contract_document().to_string())
                         } else {
                             ("404 Not Found", String::new())
                         };
@@ -823,4 +841,12 @@ async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status()
 
     server.abort();
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn detached_daemon_starts_opencode_directly_without_native_parent_delegation() {
+    assert!(!should_delegate_start(true, false, false), "non-parented daemon starts OpenCode directly");
+    assert!(!should_delegate_start(false, true, false), "status/password commands never delegate");
+    assert!(!should_delegate_start(true, true, true), "isolated bench fixtures never delegate");
+    assert!(should_delegate_start(true, true, false), "legacy native_parent still delegates start");
 }

@@ -133,6 +133,7 @@ impl Http {
                 message_meta: Mutex::new(MessageMetaTable::default()),
                 session_errors: Mutex::default(),
                 window_filter,
+                history_unreadable: Mutex::default(),
                 paired_device: AtomicBool::new(false),
                 tls_pin_mismatch: AtomicBool::new(false),
                 #[cfg(not(target_arch = "wasm32"))]

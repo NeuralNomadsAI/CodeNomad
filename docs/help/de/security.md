@@ -18,7 +18,7 @@ Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern 
 ## Dauerhaftes Passwort erstmalig einrichten {#bootstrap}
 
 1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
+2. Öffnen Sie auf dem Backend-Rechner `<Local Connection URL>/auth/token#<token>` in einem Browser. Verwenden Sie die ausgegebene **Local Connection URL** und ersetzen Sie `<token>` durch den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Das Token ist 60 Sekunden gültig. Teilen Sie diese Ausgabe nicht.
 3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
 4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.
 5. Lassen Sie beim nächsten Start `--generate-token` weg und nutzen Sie das Kennwort über Loopback-HTTP. Für Fernzugriff über HTTPS richten Sie [TLS und Kopplung](remote-access.md) ein.
@@ -29,18 +29,18 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 ## Browsersitzungen und Widerruf {#sessions}
 
-Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, kann sie eine abgelaufene verwaltete Sitzung direkt erneuern. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde.
+Die Desktop-App öffnet und erneuert ihre Sitzung auf ihrem eigenen lokalen Server ohne Nachfrage, auch wenn ein Serverpasswort gesetzt ist. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde. Wenn dieser Server unerwartet beendet wird, startet das Fenster ihn neu und setzt die Unterhaltung fort.
 
 Die lokale Anmeldung erstellt eine undurchsichtige Backend-Sitzung im Speicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen) mit `HttpOnly`, `SameSite=Lax` und `Path=/`. Das separate Cookie für gekoppelte Geräte hat zusätzlich `Secure`. Das lokale Cookie gilt über Browser-Neustarts hinweg sieben Tage; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle erneut, statt fehlgeschlagene Änderungen erneut zu senden.
 
-Eine bewusste Abmeldung widerruft die aktuelle lokale Sitzung. Bei einer verwalteten Desktop-Sitzung entzieht sie der App auch das Recht, sie automatisch zu erneuern. Eine erfolgreiche Passwortänderung auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers, auch die eigene; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung ab. Setzen Sie vor dem Start des Backends `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` auf positive ganze Sekunden, um dies anzupassen. Gekoppelte Geräte werden separat widerrufen.
+Eine bewusste Abmeldung widerruft die aktuelle lokale Sitzung. Eine erfolgreiche Passwortänderung auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers, auch die eigene: In Browsern müssen Sie sich erneut anmelden, das Desktop-Fenster öffnet seine Sitzung von selbst wieder. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung ab. Setzen Sie vor dem Start des Backends `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` auf positive ganze Sekunden, um dies anzupassen. Gekoppelte Geräte werden separat widerrufen.
 
 Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https), und Schreibzugriffe müssen den passenden HTTPS-`Origin` verwenden. Nutzen Sie für Passwortänderungen, Verwaltung der Fernsteuerung und Desktop-Fensterproxys Host-Loopback. SideCar-Seiten und WebSockets verwenden standardmäßig ebenfalls Loopback. **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** erlaubt auf dem Host beides für über direktes HTTPS gekoppelte Browser. Aktivieren Sie die Option nur für Benutzer, die Ihre SideCar-Dienste nutzen dürfen. Der Tunnel blockiert SideCar-Seiten und WebSockets. [Verbinden Sie Reverse-Proxys mit dem HTTPS-Listener](remote-access.md#upgrading), damit die Kopplungs- und Ursprungsprüfungen gelten. Ein Proxy mit Zugriff auf den Loopback-HTTP-Listener hat Host-Rechte und braucht eigene Zugriffskontrollen. Siehe [Remote-Server speichern](remote-access.md#saved-servers) für Verwaltung und sichere Eingabe von Zugangsdaten.
 
 Bei Kompromittierungsverdacht:
 
 1. Begrenzen Sie die Netzwerkfreigabe und setzen Sie auf dem Host ein neues Passwort oder ändern Sie Ihr Laufzeitgeheimnis und starten neu.
-2. Starten Sie das Backend neu, um vorhandene Direkt-Sitzungen ungültig zu machen.
+2. Starten Sie das Backend neu, um vorhandene lokale Sitzungen ungültig zu machen. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 3. Verwenden Sie unter **Fernsteuerung → Gekoppelte Geräte** separat **Widerrufen** für unbekannte Geräte. Stoppen Sie Fernsteuerung, wenn Sie deren gesamten Zugriffsweg sofort abschneiden müssen.
 4. Prüfen Sie betroffene Dateien, Anbieterkonten und OpenCode-Aktivitäten. Suchen Sie nach Änderungen durch Arbeit, für die der Zugriff vor der Sperre zugelassen war.
 
@@ -71,7 +71,7 @@ OpenCode verwaltet Anbieterverbindungen und seinen globalen Unterhaltungsspeiche
 | Material | Umgang |
 | --- | --- |
 | Passwörter, Ersteinrichtungstokens, Kopplungslinks, Cookies | Niemals in Issues, Screenshots, Shell-Mitschnitte oder geteilte Logs einfügen. |
-| `auth.json`, private TLS-Schlüssel, Tunnelidentität, Konfigurationsgeheimnisse | Mit OS-Rechten und verschlüsselten Sicherungen schützen; keine vollständigen Verzeichnisse für Support hochladen. |
+| `auth.json`, `runtime.json`, private TLS-Schlüssel, Tunnelidentität, Konfigurationsgeheimnisse | Mit OS-Rechten und verschlüsselten Sicherungen schützen; keine vollständigen Verzeichnisse für Support hochladen. |
 | Unterhaltungstext, Anhänge, Arbeitsbereichspfade und Remote-Adressen | Vor Teilen prüfen/schwärzen; sie können Personen, Projekte oder Infrastruktur identifizieren. |
 | Anbieterschlüssel und Sprachzugangsdaten | Nur in den vorgesehenen Einstellungen/beim Zugangsdatenverwalter eingeben; prüfen, welcher Anbieter Daten erhält. Siehe [Sprache](voice.md). |
 | Debug-/Trace-Logs und Netzwerkmitschnitte | Nur Nötiges sammeln, lokal prüfen und vor Meldung schwärzen. Nicht voraussetzen, dass jede nachgelagerte Werkzeugausgabe frei von Geheimnissen ist. |

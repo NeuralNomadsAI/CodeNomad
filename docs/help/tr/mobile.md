@@ -8,7 +8,7 @@ Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Pr
 2. Eşleştirmek için ana makinenin bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın veya yanındaki düğmeyle QR kodunu tarayın. QR düğmesi yeniden eşleştirirken de çalışır.
 3. Güncellemek için **Ayarlar → Bilgi → Güncellemeler** bölümünü açın (veya uygulama içi güncelleme bildirimini kullanın) ve daha yeni bir imzalı sürüm olduğunda **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android sorduğunda CodeNomad'in uygulama yüklemesine izin verin; Android 12 ve sonrasında sonraki güncellemeler genellikle onay olmadan yüklenir. HyperOS'lu Xiaomi gibi bazı telefonlarda bunun yerine Android yükleyicisi açılır ve her güncellemeyi onaylamanızı ister. Güncelleme yüklendiğinde uygulama kapanır; yeniden açın.
 
-İstemlere dosya eklemek ve indirmeleri veya tanılama raporlarını kaydetmek için Android'in yerel sistem dosya seçicisi (Storage Access Framework) kullanılır. Yerleşik web önizlemeleri Android WebView içinde açılır. Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve bildirim geçmişi kullanılabilir durumda kalır.
+İstemlere dosya eklemek ve indirmeleri veya tanılama raporlarını kaydetmek için Android'in yerel sistem dosya seçicisi (Storage Access Framework) kullanılır. Yerleşik web önizlemeleri Android WebView içinde açılır. Android uygulamasında dikte, sesli okuma, canlı sesli sohbet ve [sesli aramalar](voice.md) çalışır. Sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve bildirim geçmişi kullanılabilir durumda kalır.
 
 ## iPhone ve iPad uygulaması {#ios-app}
 
@@ -16,7 +16,7 @@ Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Pr
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
 3. Eşleştirmek için ana makinenin eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırıp **Bağlan** düğmesine dokunun veya yanındaki düğmeyle QR kodunu tarayın. QR düğmesi yeniden eşleştirirken de çalışır.
 
-Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
+Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Dikte, sesli okuma, canlı sesli sohbet ve [sesli aramalar](voice.md) uygulamada çalışır. Web önizlemeleri için desteklenen bir tarayıcı kullanın.
 
 ## Bir telefon veya tabletten bağlanın {#connect}
 
@@ -57,9 +57,9 @@ Gezinmeyi ve araçları açmak için **Sol panel** ve **Sağ panel** kontrolleri
 | Eşleştirme ve güncellemeler | **Sunucu adresi veya bağlantısı** yanında yerleşik QR tarayıcı; **Ayarlar → Bilgi → Güncellemeler → Yükle ve yeniden başlat** üzerinden imzalı APK güncellemeleri. | Sistem kamerası/bağlantı ile eşleştirme; arayüz güncellemeleri bağlı ana bilgisayardan sunulur. |
 | Tarayıcı önizlemesi | Gömülü Android WebView önizlemesi (masaüstü tarayıcı otomasyonu veya viewport ön ayarları yoktur). | Tarayıcı iframe geri dönüşü (yalnızca boyutlar; yerel konuk tarayıcı yetenekleri yoktur). |
 | SideCar içeriği ve WebSockets | Yalnızca ana bilgisayarın geri döngüsünde. | Ana bilgisayarın geri döngüsünde veya [ana bilgisayarda izin verildiyse](browser-sidecars.md#register-sidecar) doğrudan HTTPS üzerinden. |
-| Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano ve bildirimler tarayıcı ve işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
+| Ses ve sistem bildirimleri | Ses özellikleri çalışır; dikte bir ses sağlayıcısını veya cihaz üzerinde konuşma tanıma bulunan Android 12 ya da üzerinde **Sistem** seçeneğini kullanır. Sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano ve bildirimler tarayıcı ve işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
 | Yerel masaüstü pencereleri ve çevrimdışı çalışma | Yerel arka uç, masaüstü pencereleri veya çevrimdışı çalışma alanı yoktur; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. | Ana ekran kısayolu aynı siteyi tarayıcıda açar. Çalışma alanları ve ajanların çalışması için ana makineyle bağlantı gerekir. |
 
-Sunucuyu erişilebilir tutun ve bir işlemi yinelemeden önce sonucunu kontrol edin. Tarayıcı kapanınca bağımsız sunucu çalışır. Ana makinedeki masaüstü uygulaması ve sunucusu kapandığında Uzaktan Denetim bir sonraki açılışa kadar çevrimdışı kalır.
+Sunucuyu erişilebilir tutun ve bir işlemi yinelemeden önce sonucunu kontrol edin. Masaüstü penceresini veya tarayıcıyı kapatmak CodeNomad sunucusunu arka planda çalışır durumda bırakır; masaüstü sunucusunu durduran ve bir sonraki açılışa kadar Uzaktan Denetimi çevrimdışı yapan seçenekler **Dosya → Tamamen çık** ve **Ayarlar → Bilgi → Sunucuyu durdur** seçenekleridir.
 
 Her tarayıcı sekmesi yeniden yüklenince projeleri, konuşmaları, taslakları ve kaydırma konumlarını geri yükler. Yeni tarayıcı sekmesi boş bir proje sekmesi açar. Geri yüklemeyi kapatmak için **Ayarlar → Genel → Önceki durumu geri yükle** yolunu kullanın.

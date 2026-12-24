@@ -17,14 +17,14 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 ## Doğrudan erişimi etkinleştir {#enable-direct-access}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
-2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
+2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından **Dosya → Tamamen çık** seçeneğini seçip CodeNomad'i yeniden açın.
 3. **Erişilebilir adresler** bölümündeki bir LAN veya Tailscale adresini kullanın ya da [DNS takma adı yapılandırın](#upgrading). Doğrudan adreste oluşturulmuş bir sertifikayı CodeNomad, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcılar ve yapılandırılmış takma adlar [güvenilen TLS](#tls) kullanır.
 4. **Uzaktan Kontrol** → **Doğrudan HTTPS eşleştirme** altında **HTTPS adresi** alanında bu adresi ve ardından **HTTPS eşleştirme bağlantısı oluştur** düğmesini seçin. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya tek kullanımlık bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir.
 5. Aynı eşleştirilmiş tarayıcıdan yeniden bağlanmak için HTTPS adresini açın. **Erişilebilir adresler** altında **QR göster** taranabilir adresi gösterir; eşleştirme kodu içermez.
 
-Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Ağ arabirimlerinde dinlemeyi durdurmak için ayarı kapatıp yeniden başlatın veya sunucuyu geri döngüde dinleyecek şekilde başlatın. Ters proxy de kullanıyorsanız, proxy üzerinden erişimi durdurmak için yönlendirme kuralını kaldırın.
+Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Ağ arabirimlerinde dinlemeyi durdurmak için ayarı kapatın, **Dosya → Tamamen çık** seçeneğini seçip CodeNomad'i yeniden açın veya sunucuyu geri döngüde dinleyecek şekilde başlatın. O zamana kadar sunucu dinlemeyi sürdürür. Ters proxy de kullanıyorsanız, proxy üzerinden erişimi durdurmak için yönlendirme kuralını kaldırın.
 
-Başka bir HTTPS bağlantı noktası kullanmak için **Dinleme modu** altındaki **Bağlantı noktası** alanına girin (1024 ile 65535 arası; 9898 için boş bırakın), **Kaydet** seçeneğini seçin ve CodeNomad'ı yeniden başlatın. Bağlantı noktası başlangıçta kullanımdaysa CodeNomad boş bir bağlantı noktası kullanır ve bunu **Erişilebilir adresler** bölümünde gösterir. Bağlantı noktası değiştikten sonra doğrudan HTTPS ile eşleştirilmiş cihazların yeniden eşleştirilmesi gerekir.
+Başka bir HTTPS bağlantı noktası kullanmak için **Dinleme modu** altındaki **Bağlantı noktası** alanına girin (1024 ile 65535 arası; 9898 için boş bırakın), **Kaydet** seçeneğini, ardından **Dosya → Tamamen çık** seçeneğini seçin ve CodeNomad'ı yeniden açın. Bağlantı noktası başlangıçta kullanımdaysa CodeNomad boş bir bağlantı noktası kullanır ve bunu **Erişilebilir adresler** bölümünde gösterir. Bağlantı noktası değiştikten sonra doğrudan HTTPS ile eşleştirilmiş cihazların yeniden eşleştirilmesi gerekir.
 
 ### Yerel ağda başsız sunucu {#headless-local-network}
 
@@ -67,7 +67,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeNomad’ı yeniden başlatarak dinleme adresini sabitleyebilir. `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** seçeneğinden önceliklidir. Doğrudan HTTPS için intranet adresi, yerel erişim için `127.0.0.1` kullanın. `CODENOMAD_REMOTE_CONTROL=disabled` tüneli kapatır; doğrudan HTTPS dahil yeni eşleştirmeleri ve mevcut cihaz kimlik bilgilerini engeller. Bkz. [yönetici ilkesi](remote-control.md#administrator-policy).
+Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeNomad’ı yeniden başlatarak dinleme adresini sabitleyebilir. `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** seçeneğinden önceliklidir. Doğrudan HTTPS için intranet adresi, yerel erişim için `127.0.0.1` kullanın. `CODENOMAD_REMOTE_CONTROL=disabled` tüneli kapatır; doğrudan HTTPS dahil yeni eşleştirmeleri ve mevcut cihaz kimlik bilgilerini engeller. Bkz. [yönetici ilkesi](remote-control.md#administrator-policy). Masaüstünde **Dosya → Tamamen çık** ile yeniden başlatın: pencereleri kapatmak sunucuyu çalışır durumda bırakır.
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
@@ -83,7 +83,7 @@ Proxy’de `code.example.test` için istemcilerin güvendiği bir sertifika kull
 
 Arayüz ayrı barındırılıyorsa, sunucuyu güncellemeden önce arayüzü dağıtın ve açık sekme ve pencereleri yeniden yükleyin. Arayüzü sunucu sunuyorsa, bunları güncellemeden sonra yeniden yükleyin.
 
-Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/opencode-plugin/`), uzak pencere vekilleri (`/api/remote-proxy/`), parola değişiklikleri ve belirteçle ilk kurulum için ana makinenin geri döngü adresini kullanın. SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları da varsayılan olarak geri döngüyü kullanır. Bunlara yapılandırılmış takma adlar dahil [doğrudan HTTPS ile eşleştirilmiş tarayıcılarda](remote-control.md#direct-https) izin vermek için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın. Tünel her ikisini de engeller.
+Uzaktan Kontrol yönetimi (`/api/remote-control/`), uzak pencere vekilleri (`/api/remote-proxy/`), parola değişiklikleri ve belirteçle ilk kurulum için ana makinenin geri döngü adresini kullanın. SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları da varsayılan olarak geri döngüyü kullanır. Bunlara yapılandırılmış takma adlar dahil [doğrudan HTTPS ile eşleştirilmiş tarayıcılarda](remote-control.md#direct-https) izin vermek için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın. Tünel her ikisini de engeller.
 
 `/api/sidecars` kayıt API'leri yerel istemciler ve eşleştirilmiş cihazlar tarafından kullanılabilir. Web önizlemeleri (`/previews/`) için geçerli bir yetenek belirteci ve ana bilgisayarda **Web önizlemeleri** ayarının açık olması gerekir. Sunucu yönetimi için bkz. [Uzak sunucuyu kaydedin](#saved-servers).
 
@@ -93,7 +93,7 @@ Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/op
 
 1. Alternatif konu adları (SAN), tarayıcının açtığı adresi kapsayan bir sertifika kullanın: duyurulan IP veya [yapılandırılmış bir HTTPS takma adının](#upgrading) ana makine adı. Özel yerel ağ IP’si için [oluşturulan yerel CA’yı](#generated-certificates) ya da tarayıcının güvendiği başka bir CA’yı kullanın.
 2. `--tls-key <path>` ve `--tls-cert <path>` seçeneklerinin ikisini de PEM dosyası olarak verin. Sertifika zinciri gerekirse `--tls-ca <path>` ekleyin. Ters vekil tarayıcının TLS bağlantısını sonlandırıyorsa tarayıcının gördüğü sertifikayı vekile yükleyin ve vekilin HTTPS bağlantısı için sunucu sertifikasını ayrıca yapılandırın.
-3. CodeNomad’ı yeniden başlatın, eşleştirme için ilgili **HTTPS adresi** değerini seçin ve bağlantıyı bu adresin sertifikasına güvenen bir tarayıcıda açın.
+3. CodeNomad’ı yeniden başlatın, eşleştirme için ilgili **HTTPS adresi** değerini seçin ve bağlantıyı bu adresin sertifikasına güvenen bir tarayıcıda açın. Masaüstünde **Dosya → Tamamen çık** ile yeniden başlatın: pencereleri kapatmak sunucuyu çalışır durumda bırakır.
 
 Özel sertifika dosyaları başlangıçta okunur ve CodeNomad bunları asla yeniden yazmaz. Yenileme ve yenilenen dosyaları yüklemek için yeniden başlatma sizin sorumluluğunuzdadır. `--tlsSANs` oluşturulan sertifikaları yapılandırır; sağlanan sertifikaya ad ekleyemez. Özel anahtarları koruyun ve yalnızca ana bilgisayar kimliğini doğruladığınız sertifikalara güvenin.
 
@@ -136,7 +136,7 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 Sekme çubuğunda sunucu simgesi uzak projeyi, uygulama penceresi simgesi ise SideCar’ı gösterir.
 
-Eşleştirilmiş cihazlarda **Gözat** varsayılan olarak ana bilgisayarın son sekmelerini gösterir. Mobil uygulamadan açılan sekmeler için telefon simgesini, tarayıcıdan açılanlar için dünya simgesini seçin.
+Eşleştirilmiş bir telefonda veya tarayıcıda **Son sekmeler** önce oradan açılan sekmeleri gösterir. Ana bilgisayarın veya başka bir cihazın sekmelerini görmek için **Gözat** bölümünde onu seçin.
 
 **Gözat** bölümünde seçili cihazın adı ve simgesi temanın vurgu renginde görünür. Listeleri kaydırırken sunucu adresi ve arama alanları ilgili listenin üstünde sabit kalır. **SideCars** en altta, ayırıcı çizginin altında kalır.
 
@@ -144,7 +144,7 @@ Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucular�
 
 Sunucuya göz atarken eşleştirilmiş telefonlar görünür kalır. Sunucunun adını ve adresini görmek için **Son sekmeler** başlığındaki sunucu simgesini seçin. Yalnızca sunucuyla eşleştirilen telefonlar sunucunun **Son sekmeler** bölümünde görünür.
 
-Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
+Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır. O açılamazsa yerine uygulamanın kendi klasör seçicisi açılır.
 
 **Son sekmeler**, klasörleri ve SideCar’ları açıldıkları cihaza göre gruplar. Bu bilgisayardan açılan uzak klasör bu bilgisayarın geçmişinde kalır. Eşleştirilmiş telefonu seçerek son sekmelerini ve son eşitlemede açık olan sekmelerini görün. Burada açılan sekmeler telefonda da açık kalır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 

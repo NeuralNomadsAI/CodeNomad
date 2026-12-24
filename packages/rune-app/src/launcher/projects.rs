@@ -336,16 +336,19 @@ fn restore_on(s: &mut State, saved: crate::workspace::Workspace, server: Option<
 }
 
 /// Opens the active tab's folder again when the server no longer lists its workspace: a restarted
-/// server gives each folder a new ID.
+/// server gives each folder a new ID. `keep_view` leaves the conversation on screen meanwhile, so
+/// that it resumes as after a reconnection.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn reopen_missing(s: &mut State) {
+pub(crate) fn reopen_missing(s: &mut State, keep_view: bool) {
     crate::workspace::capture(s);
     let Some(saved) = crate::workspace::active_workspace(s).map(|(_, saved)| saved.clone()) else {
         return;
     };
-    // Binding from the launcher rebuilds the panels that still hold the old ID.
     s.incoming = None;
-    s.show_launcher();
+    // Binding from the launcher rebuilds the panels that still hold the old ID.
+    if !keep_view {
+        s.show_launcher();
+    }
     let server = s.screen.launcher().and_then(|l| {
         let attested = || {
             l.connection

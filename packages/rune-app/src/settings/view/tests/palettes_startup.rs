@@ -248,7 +248,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
         .visit("https://example.test/last");
     rt.state.preview.mark_history_dirty_if_nonempty();
     rt.update(|s, tx| {
-        crate::preview::close_all(s);
+        crate::lifecycle::close_previews(s);
         crate::workspace::finish(s, tx);
     });
     let histories = crate::preview::persistence::decode(&std::fs::read(&history_path).unwrap());

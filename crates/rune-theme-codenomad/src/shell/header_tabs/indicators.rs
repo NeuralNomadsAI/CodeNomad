@@ -410,6 +410,9 @@ pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) ->
         .build();
     row()
         .key("connection-status")
+        // The label gives way, never the dot.
+        .shrink()
+        .min_w(t.space(Space::Sm).px())
         .center_y()
         .gap(t.space(Space::Xs).px() + t.space(Space::Xxs).px())
         .role("img")
@@ -420,6 +423,9 @@ pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) ->
             text(label)
                 .font(t.text(TextRole::Small))
                 .color(t.color("text-muted"))
+                .truncate()
+                .shrink()
+                .min_w(0.0)
                 .a11y_hidden()
         }))
 }

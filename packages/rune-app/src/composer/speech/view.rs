@@ -7,7 +7,7 @@ use rune_theme_codenomad::{
 };
 
 use super::{
-    Mode, dictation::handle_hold, dictation_opens_settings, discard_recovered_transcript_for,
+    Mode, dictation_opens_settings, discard_recovered_transcript_for, gesture::handle_hold,
     guard::DictationScope, insert_recovered_transcript_for, select_mode, unavailable_reason,
 };
 use crate::{State, screen, strings::t};
@@ -19,14 +19,26 @@ fn hold_action(
     let scope = scope.clone();
     let recording_button = recording.is_some();
     let bound = std::cell::RefCell::new(recording);
-    theme_composer::VoiceButtonAction::Hold(Rc::new(move |s, event, _| {
-        if s.current_scope(&scope) {
-            crate::strings::with_locale(crate::settings::app_locale(s), || {
-                handle_hold(s, event, &bound, recording_button)
-            })
-        } else {
-            false
+    theme_composer::VoiceButtonAction::Hold(Rc::new(move |s, event, tx| {
+        if !s.current_scope(&scope) {
+            return false;
         }
+        let handled = crate::strings::with_locale(crate::settings::app_locale(s), || {
+            handle_hold(s, event, &bound, recording_button)
+        });
+        // A click that leaves dictation running gives the editor the keyboard, for Send and
+        // Escape. Touch would raise the on-screen keyboard; a keyboard tap stays on the button.
+        if handled
+            && matches!(
+                event,
+                theme_composer::VoiceHoldEvent::PointerUp { cancelled: false }
+            )
+            && s.composer.voice.is_recording()
+            && !s.shell.touch()
+        {
+            tx.focus("composer", false);
+        }
+        handled
     }))
 }
 

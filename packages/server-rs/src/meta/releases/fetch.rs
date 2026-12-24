@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
 use super::{OfferResult, compare_versions, is_alpha};
-use crate::release_sources as free;
+use crate::release_sources::{self as free, preview_commit_time};
 
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;
@@ -497,7 +497,14 @@ async fn finish_offers(
         if baseline.is_none() {
             baseline = v_tag.get_or_init(|| probe("v")).await.clone()?;
         }
-        let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
+        let published = timestamp(release);
+        let newer = baseline.map_or_else(
+            || {
+                compare_versions(newest, installed).is_gt()
+                    && preview_commit_time(installed).is_none_or(|built| published >= built.as_millisecond())
+            },
+            |ts| published > ts,
+        );
         Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
     };
     if let Some(rune) = walk.compatible {

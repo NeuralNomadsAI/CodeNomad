@@ -64,24 +64,26 @@ pub(in crate::automation) async fn dispatch(pins: &Pins, session: &str, body: &V
     let Some(access) = pins.access(run, false) else {
         return stale_inspection();
     };
-    if !target.still_available().await {
+    if !target.still_available(pins).await {
         return unavailable(true, None);
     }
-    match target.context(session).await {
+    match target.context(pins, session).await {
         Ok(current) if pin.document.as_deref() == current["document"].as_str() => {}
         Ok(_) => return Failure::Document(STALE_DOCUMENT.into()).response(true),
         Err(error) => return error.response(true),
     }
-    let Some(restart) = pins.restart(session, token, run, access) else {
+    let Some(restart) = pins.restart(session, token, run, access, &expected.restart_id) else {
         return stale_inspection();
     };
-    match native_parent::request(RESTART, body["command"].clone(), NATIVE).await {
+    match pins.windows.request(RESTART, body["command"].clone(), NATIVE).await {
         Ok(done) => {
             restart.finish(true);
             result(done)
         }
         Err(error)
-            if error == format!("Native request timed out: {RESTART}") || error == "Native parent is shutting down" =>
+            if error == format!("Native request timed out: {RESTART}")
+                || error == "Native parent is shutting down"
+                || error == channel::DETACHED_ERROR =>
         {
             // Admission can close the reply channel. Drop retires old pins; only the successor can confirm.
             coded(Status::BAD_GATEWAY, "restart-outcome-unknown", "Native restart outcome is unknown")
@@ -100,16 +102,20 @@ pub(in crate::automation) struct Reconnect {
 }
 
 impl Reconnect {
-    pub(in crate::automation) async fn read(body: &Value) -> Result<Self, Response> {
+    pub(in crate::automation) async fn read(pins: &Pins, body: &Value) -> Result<Self, Response> {
         let Some(expected) = Receipt::read(&body["command"]) else {
             return Err(refuse(Status::BAD_REQUEST, "Invalid developer reconnect target"));
         };
-        let not_found = || refuse(Status::NOT_FOUND, "No matching CodeNomad relaunch");
-        let native = native_parent::request("developer.reconnect", body["command"].clone(), PROBE)
-            .await
-            .map_err(|_| not_found())?;
+        // The receipt names the previous run; only its relaunched window recognizes it.
+        let answers = pins.windows.request_all("developer.reconnect", &body["command"], PROBE).await;
+        let Some((native, target)) = answers.into_iter().find_map(|native| {
+            let native = native.ok()?;
+            let target = expected.successor(&native["status"])?;
+            Some((native, target))
+        }) else {
+            return Err(refuse(Status::NOT_FOUND, "No matching CodeNomad relaunch"));
+        };
         let status = &native["status"];
-        let target = expected.successor(status).ok_or_else(not_found)?;
         let ready = status["state"] == "ready"
             && (expected.target.window.window_instance.is_none() || target.window.window_instance.is_some());
         let reconnect = Self { target, restart_id: expected.restart_id, logs: native["logs"].clone() };
@@ -145,13 +151,13 @@ impl Reconnect {
         if !pins.is_selected(session, ticket) {
             return self.reply("superseded", None);
         }
-        let Ok(mut done) = target.execute(session, None, json!({ "action": "inspect" }), PROBE).await else {
+        let Ok(mut done) = target.execute(pins, session, None, json!({ "action": "inspect" }), PROBE).await else {
             return self.pending();
         };
         let Ok(document) = inspection_document(target, &mut done, None) else {
             return self.pending();
         };
-        if !target.still_available().await {
+        if !target.still_available(pins).await {
             return self.pending();
         }
         let Some(pin) = pins.publish(session, ticket, access, Pin { target: target.clone(), document }) else {

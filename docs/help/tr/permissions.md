@@ -23,6 +23,8 @@ OpenCode soruları, Formları ve izin istekleri, konuşma dökümündeki bekleye
 2. Bir seçim alanı özel yanıtlara izin verdiğinde kendi yanıtınız için ek bir alan gösterilir. Tek seçimli yerel bir soruda bu alan birden çok satıra genişler ve satır sonlarıyla virgülleri yazıldığı gibi korur. Çoklu seçim alanında özel değerleri virgülle ayırın. Gerekli tüm soruları yanıtlayın.
 3. **Gönder** öğesini seçin; **İptal** öğesini yalnızca yerel iptali istediğinizde bir soru veya Form için kullanın.
 
+Ajanların yerel soruları, konuşmalarının ileti dizisinde **Doğrudan** bölümünde de görünür: aynı alanları orada doldurup **Gönder** öğesini seçin. Bir yerde yanıtlamak veya iptal etmek soruyu her iki yerde de kapatır. CodeNomad sunucusu durdurulmuşken sorulan bir soru yalnızca konuşmadaki istek alanında görünür.
+
 Genişletilmiş yerel bir soruda metin alanları dışındayken `1`–`9` bir seçenek seçer: tek sorulu tek seçimde rakam hemen gönderir, çoklu seçimde seçeneği açıp kapatır ve sonraki numara özel yanıt alanına odaklanır. `Shift+Enter` göndermeden seçer veya değiştirir; `Enter` ilerler ya da her sorunun yanıtı olduğunda gönderir. Tek seçimli bir sorunun özel yanıt alanında `Enter` ve `Shift+Enter` yeni satır ekler, `Ctrl+Enter` / `Cmd+Enter` ise herhangi bir alandan gönderir. Bir soru geldikten, değiştikten veya yeniden açıldıktan sonraki 800 ms boyunca klavyeyle gönderme yoksayılır; panel içinde daha önce bilinçli bir etkileşim yapılırsa bu koruma erken kalkar. İşaretçi kontrolleri, izinler ve diğer Formlar değişmeden kalır.
 
 Yerel soru metinleri 10.000 karaktere kadar salt okunur basit Markdown (vurgu, listeler, alıntılar, satır içi kod ve düz kod blokları) olarak gösterilir; etkileşimli bağlantılar, onay kutuları veya harici medya olmadan düz metin olarak seçilip kopyalanabilir. Bağlantı, görsel, tablo, ham HTML, diyagram içeren veya daha uzun metinler eksiksiz düz metin olarak gösterilir; diğer Formlar düz metin olarak kalır.
@@ -56,7 +58,7 @@ Gözetimsiz zamanlanmış otomasyonlara ve yapı yayınlamalarına yönelik koru
 - **Gözetimsiz otomasyonlar**, **Gözetimsiz zamanlanmış çalıştırma** göstergesini, **Otomasyon** adını, **Tetikleyici** zamanlamasını (`at`, `every` veya `cron`, tanımlıysa saat dilimiyle birlikte) ve tam **Shell komutu** ya da tam **Kod** ile bildirilen tüm **Araçlar** listesini gösterir. Uzun komutlar veya kodlar sayfalara bölünür (**Önceki sayfa** / **Sonraki sayfa**) ve herhangi bir **İstenen diff** bölümünden ayrı olarak kendi **Komutu kopyala** / **Kodu kopyala** eylemine sahiptir. Komuta, koda, uzun araç listesine veya diff alanına odaklanmak için `Tab` tuşuna basın; görüntülenen sayfayı ok tuşlarıyla veya `Page Up`/`Page Down` ile kaydırın.
 - **Yapı yayınlamaları**, **Görünürlük** (**Yerel**, **Özel** veya **Herkese açık**), **Başlık**, **Sağlayıcı** ve **Hedef** bilgilerini gösterir.
 
-Bu görünüm salt okunurdur. Korumalı otomasyon ve yayınlama isteklerinde tüm ayrıntılar yüklendikten sonra bile (ve ayrıntılar kullanılamadığında) **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** devre dışı kalır. İsteğe bağlı geri bildirimle **Reddet** kullanılabilir durumda kalır.
+Ayrıntılar yüklendiğinde **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** kullanılabilir olur. Komut, kod veya diff birden fazla sayfaysa önce son sayfaya gidin ya da metnin tamamını kopyalayın. Ayrıntılar kullanılamadığında yalnızca isteğe bağlı geri bildirimle **Reddet** kullanılabilir.
 
 ## İzin makbuzlarını okuma {#permission-receipts}
 
@@ -64,7 +66,7 @@ Bu görünüm salt okunurdur. Korumalı otomasyon ve yayınlama isteklerinde tü
 2. Kaynak mesajı olmayan kararlar için **Oturum izin kararları** öğesini açın.
 3. Bir sayfa hiç makbuz eklemese bile düğme göründüğü sürece **Daha fazla karar yükle** seçeneğini kullanmaya devam edin. Okuma hatasından sonra **Yeniden dene** seçeneğini kullanın.
 
-Makbuzlar bilinen istekleri ve kaynakları, doğrulanmış kararı ve varsa gerekçeyi ve kararın kaynağını kaydeder. **CodeNomad'da verilen karar** ve **Otomatik karar** bu kaynaklara atfedilen yanıtları belirtir. **Yerel karar** OpenCode’da gözlemlenen bir izin yanıtını kaydeder.
+Makbuzlar bilinen istekleri ve kaynakları, doğrulanmış kararı ve varsa gerekçeyi ve kararın kaynağını kaydeder. **CodeNomad'da verilen karar** orada verilen yanıtları belirtir; **Otomatik karar** eski kayıtlarda görünür. **Yerel karar** OpenCode’da gözlemlenen bir izin yanıtını kaydeder.
 
 Karar kayıtları OpenCode mesajı veya izin kuralı düzenleyicisi değil, salt okunur CodeNomad açıklamalarıdır. OpenCode tam geçmiş araması, mesaj kopyalama ve dışa aktarmaya dahil edilmezler. CodeNomad çevrimdışıyken kaçırılan kararları yeniden kuramazlar; başarılı araç sonucu eksik kaydın yerine geçmez. Oturumun silinmesi karar kayıtlarını da kaldırır.
 
@@ -98,6 +100,6 @@ Projenin kayıtlı **Her Zaman İzin Ver** onaylarını salt okunur olarak incel
 1. Bağlantı göstergesini kontrol edin ve aynı arka uca/projeye yeniden bağlanın.
 2. Kurtarmanın bekleyen yerel istekleri uzlaştırmasına izin verin; Kapsamın eksik olması durumunda bilinen talepler ve taslaklar korunur.
 
-Geçici kurtarma hataları bildirim oluşturmadan arka planda yeniden denenir. Dahili OpenCode eklentisi bekleyen istekleri listeleyemezse, kurtarma başarılı olana kadar tarayıcı sekmesinde arka uç başına yalnızca bir bildirim gösterilir.
+Geçici kurtarma hataları bildirim oluşturmadan arka planda yeniden denenir.
 
-Eksik bir yanıt, yetkili bir boş kuyruk değildir ve eksik eklenti bildirimi bir istemin, yanıtın veya onayın tekrarlanmasına izin vermez. Yapılandırmanın yeniden yüklenmesi yerel Formları/izinleri iptal edebilir; bunu rutin bir istek yenileme düğmesi olarak kullanmayın. Bkz. [Sorun Giderme](troubleshooting.md) ve [OpenCode kurulumu](opencode.md).
+Eksik bir yanıt, yetkili bir boş kuyruk değildir. Yapılandırmanın yeniden yüklenmesi yerel Formları/izinleri iptal edebilir; bunu rutin bir istek yenileme düğmesi olarak kullanmayın. Bkz. [Sorun Giderme](troubleshooting.md) ve [OpenCode kurulumu](opencode.md).

@@ -240,6 +240,15 @@ impl Picker {
         }
     }
 
+    pub(super) fn reading_mentions(&self) -> bool {
+        self.mentions.catalog_read.is_some()
+    }
+
+    /// The agents of the `@` list and their directory, when it holds a read made since the last change.
+    pub(super) fn listed_agents(&self) -> Option<(&str, Vec<Named>)> {
+        self.mentions.listed_agents()
+    }
+
     pub fn loading(&self) -> bool {
         if self.slash() {
             self.commands.loading()

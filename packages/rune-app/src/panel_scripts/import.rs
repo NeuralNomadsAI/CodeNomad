@@ -128,25 +128,10 @@ pub(super) fn settle(host: &mut Host) -> bool {
 
 async fn read(file: FileHandle) -> Result<Arc<[u8]>, &'static str> {
     use crate::{composer::device::Error, platform::device_picker};
-    let map_error = |error| match error {
-        Error::TooLarge | Error::Limit => error_key(ZipError::TooLarge),
-        Error::Unreadable => READ_FAILED,
-    };
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsCast;
-        let file = file
-            .js_file()
-            .and_then(|value| value.dyn_into::<web_sys::File>().ok())
-            .ok_or(READ_FAILED)?;
-        device_picker::read(&device_picker::Source::File(file), ZIP_BYTES, ZIP_BYTES)
-            .await
-            .map_err(map_error)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        device_picker::read(&device_picker::Source::Document(file), ZIP_BYTES, ZIP_BYTES)
-            .await
-            .map_err(map_error)
-    }
+    device_picker::read_picked(file, ZIP_BYTES)
+        .await
+        .map_err(|error| match error {
+            Error::TooLarge | Error::Limit => error_key(ZipError::TooLarge),
+            Error::Unreadable => READ_FAILED,
+        })
 }

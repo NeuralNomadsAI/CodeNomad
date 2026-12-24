@@ -39,7 +39,6 @@ pub struct LaunchConfig {
     pub(super) persistent_root: Option<PathBuf>,
     pub(super) state_directory: Option<PathBuf>,
     pub(super) desktop_lock: Option<PathBuf>,
-    pub(super) attach_lock: Option<PathBuf>,
 }
 impl LaunchConfig {
     pub fn explicit(
@@ -87,7 +86,6 @@ impl LaunchConfig {
             persistent_root: None,
             state_directory: None,
             desktop_lock: None,
-            attach_lock: None,
         })
     }
     /// Standard autonomous desktop launch for the sibling `codenomad-rs` binary.
@@ -154,7 +152,7 @@ impl LaunchConfig {
             profile.to_owned(),
             environment,
         )?;
-        let (state_root, state_dir, lock_path, attach_lock_path) = desktop_state_directory(
+        let (state_root, state_dir, lock_path) = desktop_state_directory(
             inherited,
             home,
             profile,
@@ -164,7 +162,6 @@ impl LaunchConfig {
         ensure_state_parent(&state_root, &state_dir)?;
         config.state_directory = Some(state_dir);
         config.desktop_lock = Some(lock_path);
-        config.attach_lock = Some(attach_lock_path);
         Ok(config)
     }
     /// Allocate one fresh test profile. Its root must not already exist.
@@ -181,10 +178,6 @@ impl LaunchConfig {
         self.state_directory
             .clone()
             .or_else(|| self.persistent_root.as_ref().map(|root| root.join("rune")))
-    }
-    #[cfg(not(mobile))]
-    pub(crate) fn attach_lock(&self) -> Option<&Path> {
-        self.attach_lock.as_deref()
     }
     pub(super) fn trial_profile(root: &Path, profile: &str) -> io::Result<String> {
         let profile = profile_name(profile)?;
@@ -499,7 +492,7 @@ pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> 
 pub(crate) fn profile_state_directory() -> Option<PathBuf> {
     let profile = crate::platform::data_profiles::active().ok()?;
     let inherited = std::env::vars_os().collect();
-    let (root, directory, _, _) = desktop_state_directory(
+    let (root, directory, _) = desktop_state_directory(
         &inherited,
         &profile.home,
         &profile.key,
@@ -611,7 +604,7 @@ fn standalone_state_directory_for(
         }
         // Opening a foreign generation would clear the original owner's drafts.
         let saved = crate::platform::frame_file::read_plain_file(&marker)?;
-        let (_, desktop, _, _) =
+        let (_, desktop, _) =
             desktop_state_directory(inherited, home, profile, config_identity, default_identity);
         let generation = crate::platform::storage::windows::registry_generation(&desktop).ok()?;
         if saved == generation.as_bytes() {
@@ -654,7 +647,7 @@ fn desktop_state_directory(
     profile: &str,
     config_identity: &str,
     default_identity: &str,
-) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+) -> (PathBuf, PathBuf, PathBuf) {
     let root = desktop_state_root(env, home);
     let scope =
         codenomad_desktop_webview::profile_scope(profile, config_identity, default_identity);
@@ -665,9 +658,8 @@ fn desktop_state_directory(
     };
     let base = root.join("CodeNomad").join("rune");
     let lock_path = base.join(format!("{leaf}.host.lock"));
-    let attach_lock_path = base.join(format!("{leaf}.attach.lock"));
     let state_dir = base.join(leaf);
-    (root, state_dir, lock_path, attach_lock_path)
+    (root, state_dir, lock_path)
 }
 
 #[cfg(all(not(test), not(mobile)))]
@@ -675,7 +667,7 @@ pub(crate) fn tauri_client_state_sources(directory: &Path) -> Vec<PathBuf> {
     let Ok(profile) = crate::platform::data_profiles::active() else {
         return Vec::new();
     };
-    let (_, desktop, _, _) = desktop_state_directory(
+    let (_, desktop, _) = desktop_state_directory(
         &std::env::vars_os().collect(),
         &profile.home,
         &profile.key,

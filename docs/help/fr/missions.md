@@ -6,7 +6,7 @@ L’onglet **Missions** apparaît si l’espace de travail actuel le prend en ch
 
 ## Afficher ou masquer Missions {#activation}
 
-Dans **Personnaliser le panneau droit**, cochez **Missions** pour afficher l’onglet, ou décochez et confirmez pour le masquer. Ce geste écrit aussi `codenomad.missions` ou `-codenomad.missions` dans la configuration globale du serveur OpenCode connecté. Une règle du projet peut primer. Désactiver ne supprime ni ne met rien en pause, mais des exécutions planifiées peuvent être manquées. Si l’écriture échoue, l’onglet conserve la visibilité choisie. **Réinitialiser** n’agit que sur la disposition. **Statut → Plugins** omet l’avertissement pour cette règle globale exacte ; les autres désactivations proposent **Réactiver**.
+Dans **Personnaliser le panneau droit**, cochez **Missions** pour afficher l’onglet, ou décochez et confirmez pour le masquer. Ce geste désactive aussi les Missions sur le serveur CodeNomad connecté : les agents n’ont plus les outils de Mission, et aucun tour ni aucune exécution planifiée ne démarre tant que la case n’est pas recochée. Les exécutions manquées entre-temps ont alors lieu une seule fois. Rien n’est supprimé ni mis en pause. Si le changement échoue, l’onglet conserve la visibilité choisie. **Réinitialiser** n’agit que sur la disposition.
 
 ## Créer une Mission {#create}
 
@@ -14,19 +14,13 @@ Les clients appairés utilisent le même formulaire et les mêmes commandes.
 
 Choisissez **Créer une mission** pour ouvrir le formulaire. Il remplace l’arborescence jusqu’à ce que vous choisissiez **Créer** ou **Annuler**. Une création confirmée sélectionne la mission ; si elle est refusée, le formulaire reste modifiable.
 
-Demandez à un agent dans toute conversation du projet, y compris un sous-agent ou un passage programmé, de préparer une Mission séparée, ponctuelle ou programmée. Sa conversation reste inchangée ; une nouvelle coordination est créée par défaut. Gardez le backend CodeNomad propriétaire disponible. Demander explicitement **Démarrer automatiquement** autorise le premier démarrage de cette nouvelle Mission ; la récupération lit le résultat d’origine. Les agents peuvent aussi lister, enregistrer, mettre en pause, reprendre et supprimer les Missions programmées du projet, y compris celles créées dans l’éditeur. Une action non confirmée conserve sa demande d’origine pour consulter son état en lecture seule.
+Vous pouvez aussi demander à un agent, dans toute conversation du projet, de créer une mission. Contrairement à une mission créée dans le formulaire, elle démarre aussitôt, sauf si elle est programmée : demandez à l’agent de ne pas la démarrer si vous voulez la vérifier d’abord. Une nouvelle conversation la coordonne, ou la conversation en cours si vous le demandez.
+
+Les agents peuvent aussi lister, lire, modifier, démarrer, mettre en pause, reprendre, arrêter et supprimer les missions du projet, y compris celles que vous avez créées dans le formulaire. Ils disposent de ces outils tant qu’un serveur CodeNomad est en marche.
 
 ### Configuration {#saved-briefs}
 
-Les agents peuvent consulter toutes les Missions du projet, y compris les vôtres, depuis toute conversation possédée. Les vues en lecture seule couvrent tâches, résultats, nettoyage, passages programmés et choix des sources ; consulter ne lance ni ne relance le travail.
-
-Les agents peuvent aussi diagnostiquer la programmation, préparer ses réglages en préservant un OFF explicite et reprendre une modification partielle confirmée avec sa demande d’origine.
-
-Pour les Missions ponctuelles, les agents peuvent démarrer, reprendre, mettre en pause douce, interrompre immédiatement, arrêter, modifier, supprimer, reprendre la coordination après échec ou demander un rapport manquant. Cela inclut vos Missions, avec les mêmes contrôles d’admission et de révision que le panneau. La suppression suit votre préférence de suppression des sessions gérées, sauf choix explicite. Un contrôle ou nettoyage non confirmé conserve son identité ; les agents lisent son état enregistré avant de poursuivre explicitement une action partielle confirmée.
-
-**Configuration** charge éventuellement un objectif, des notes, un scénario et des choix d’agents et de modèles enregistrés. Son nom fournit le titre modifiable. Vérifiez les champs remplis avant de créer.
-
-Les agents peuvent lire, enregistrer, remplacer ou renommer, supprimer et réparer les configurations, y compris enregistrer les instructions d’une Mission existante. Ils peuvent aussi modifier les profils par défaut, globalement ou par scénario, rétablir l’héritage, réinitialiser les préférences invalides et modifier la préférence de suppression des conversations de tâches. La bibliothèque et ces préférences s’appliquent à tous les projets du profil CodeNomad. La profondeur des sous-agents du projet accepte 1 à 10 ou **Hériter**, avec réparation d’un bloc de configuration vide. Chaque modification vérifie la valeur lue et préserve les changements humains intervenus depuis.
+**Choisir une configuration** charge éventuellement un objectif, des notes, un scénario et des choix d’agents et de modèles enregistrés. Son nom fournit le titre modifiable. Vérifiez les champs remplis avant de créer.
 
 **Enregistrer la configuration**, en bas à côté de **Annuler** et **Créer**, nomme et enregistre une configuration réutilisable. Elle inclut **Démarrer automatiquement** ; la programmation se choisit à part. L’engrenage des missions ouvre **Paramètres** ; choisissez ensuite **Missions** pour accéder à la bibliothèque des configurations. Retirer une configuration conserve les missions et conversations existantes.
 
@@ -60,8 +54,6 @@ Définissez les valeurs par défaut pour **Toutes les missions** ou pour un scé
 
 **Comparer deux modèles** exige des modèles différents pour A et B ; changer seulement Réflexion ne suffit pas. Le juge aveugle utilise le modèle du coordinateur sauf choix différent. Employer A ou B comme juge peut biaiser la comparaison.
 
-[Planifier une mission](missions.md#native-scheduling) exige de choisir explicitement un agent et un modèle pour le coordinateur et chaque rôle du scénario.
-
 ### Démarrer automatiquement {#automatic-start}
 
 **Démarrer automatiquement** se trouve hors de Programmation et reste décoché par défaut. Laissez-le décoché pour créer une Mission en pause, puis utilisez ▶ **Démarrer** dans l’en-tête. Cochez-le pour demander le démarrage après confirmation de la création, avec les contrôles habituels et la préparation automatique de la programmation.
@@ -70,7 +62,7 @@ Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilise
 
 ### Autonomie du coordinateur {#coordinator-goal}
 
-Les nouvelles missions avec une nouvelle conversation continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission. Les missions existantes et les conversations réutilisées utilisent `/goal` d’OpenCode.
+Les missions continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission. Une mission à laquelle il ne reste que des sous-missions programmées reste active, sans nouveau tour.
 
 ## Programmation {#daily-schedules}
 
@@ -84,15 +76,13 @@ Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heure
 
 **Ajouter un critère** ajoute une ligne d’horaire. Utilisez le sélecteur de type d’une ligne pour choisir entre **Horaire** et les critères d’événement ; changer de type réinitialise ses champs. Réordonnez les lignes avec ↑ et ↓, et supprimez-les avec la corbeille. Gardez au moins un critère.
 
-La planification fonctionne tant que le service OpenCode et son hôte d’exécution sont disponibles.
-
-Le démarrage ou la reprise prépare automatiquement la programmation dans la configuration OpenCode du projet.
+La planification fonctionne tant que le serveur CodeNomad tourne et qu’OpenCode est disponible.
 
 ### Événements et combinaisons {#scheduling-conditions}
 
 Pour **Activité du dépôt**, appuyez sur le bouton du fournisseur pour parcourir GitHub, GitLab et Gitea, puis sur celui de l’événement pour parcourir les ouvertures ou fusions de demandes et les nouveaux tickets. Saisissez le nom d’hôte de la forge dans **Git**, puis `owner/repository` dans **Dépôt**. **Auteur (facultatif)** accepte des noms comme `dependabot[bot]`.
 
-Les vérifications utilisent `gh`, `glab` ou `tea` sur l’hôte d’exécution OpenCode, même si CodeNomad est fermé. Les dépôts publics sont accessibles anonymement ; pour une forge auto-hébergée, connectez le CLI à cet hôte. Des critères GitHub distincts couvrent les nouvelles demandes de tirage, les tickets, les notifications et les alertes Dependabot. Pour les notifications et les alertes, connectez `gh` avec [l’accès aux notifications](https://docs.github.com/en/rest/activity/notifications) ou [la lecture des alertes](https://docs.github.com/en/rest/dependabot/alerts). Les notifications gardent leur état de lecture ; les alertes corrigées ou ignorées sont incluses. Laissez **Dépôt GitHub (facultatif)** vide pour suivre les notifications de tout le compte.
+Les vérifications utilisent `gh`, `glab` ou `tea` sur l’ordinateur où tourne le serveur CodeNomad, même si toutes les fenêtres sont fermées. Les dépôts publics sont accessibles anonymement ; pour une forge auto-hébergée, connectez le CLI à cet hôte. Des critères GitHub distincts couvrent les nouvelles demandes de tirage, les tickets, les notifications et les alertes Dependabot. Pour les notifications et les alertes, connectez `gh` avec [l’accès aux notifications](https://docs.github.com/en/rest/activity/notifications) ou [la lecture des alertes](https://docs.github.com/en/rest/dependabot/alerts). Les notifications gardent leur état de lecture ; les alertes corrigées ou ignorées sont incluses. Laissez **Dépôt GitHub (facultatif)** vide pour suivre les notifications de tout le compte.
 
 Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dans **Dépôt**, puis le nom de la branche dans **Branche**. Pour **Nouveaux commits sur une branche distante**, choisissez le fournisseur avec son bouton, puis renseignez **Git**, **Dépôt** (`owner/repository`) et **Branche**. Pour **Modification de fichiers explicites**, saisissez un seul chemin relatif au projet dans **Chemins relatifs des fichiers (un par ligne)**. Le champ est sur une seule ligne et supprime les sauts de ligne collés. Ajoutez un critère distinct par fichier.
 
@@ -103,13 +93,11 @@ Les événements en tête peuvent lancer un passage à chaque nouvelle occurrenc
 
 ### Compteurs et historique {#scheduling-limits}
 
-Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**. Une mission programmée réutilise la même conversation à chaque lancement. Choisissez **Session existante** pour sélectionner une conversation racine éligible dans la copie de travail ouverte ; la mission utilise la Location de cette conversation. Chaque lancement applique le profil du coordinateur et conserve la transcription et les permissions. Les commandes de la mission affectent aussi le travail déjà en cours dans cette conversation.
+Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**. Une mission programmée réutilise la même conversation à chaque lancement. Choisissez **Session existante** pour sélectionner une conversation racine éligible dans la copie de travail ouverte ; la mission utilise la Location de cette conversation. Chaque lancement applique le profil du coordinateur et conserve la transcription et les permissions. Les commandes de la mission affectent aussi le travail déjà en cours dans cette conversation. Plusieurs missions peuvent utiliser la même conversation : elles y travaillent l’une après l’autre. Si l’heure d’un lancement arrive alors que le précédent travaille encore ou est en pause, il attend sa fin.
 
 Vous pouvez demander à un agent de préparer la programmation dans sa conversation racine actuelle. Les passages attendent que la conversation soit au repos.
 
-Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Vérifiez la fin et la limite de lancements avant de modifier.
-
-Pour une mission immédiate, choisissez **Ajouter une conversation** dans **Conversations suivies**, puis une conversation. Avant de choisir **Démarrer**, vous pouvez modifier la sélection ou la retirer avec ×.
+Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Une mission enregistrée qui avait une date de fin, une limite de lancements ou un budget de tokens revient en pause, et ses notes indiquent les limites qui ne s’appliquent plus.
 
 La vérification d’une branche distante lit directement le dépôt saisi, sans récupération locale. Plusieurs commits entre deux vérifications donnent lieu à un seul passage.
 
@@ -118,6 +106,8 @@ La vérification d’une branche distante lit directement le dépôt saisi, sans
 Le chevron déplie ou replie les tâches d’une mission. Cliquez sur une ligne pour sélectionner la mission ou la tâche ; les actions de la sélection restent dans l’en-tête. Une mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre les missions à mesure qu’elles se chargent, de la plus récente à la plus ancienne.
 
 L’icône en forme d’œil affiche ou masque **Résumé** dans le lecteur central et suit votre sélection tant qu’elle reste activée. Sélectionnez la mission et choisissez **Ouvrir la conversation** pour son coordinateur, ou sélectionnez une tâche et choisissez **Ouvrir la conversation de la tâche** si l’action est disponible. Le mode conversation suit aussi la sélection. Chaque mode désactive l’autre. Cliquez à nouveau sur le bouton actif pour arrêter le suivi. **Plus d'actions** (⋯) propose les commandes d’interruption, d’enregistrement de configuration et de modification applicables.
+
+En haut du lecteur, **Vue nodale** montre la mission sous forme de graphe : un nœud par tâche, avec une flèche de chaque tâche vers celles qui en dépendent. Les tâches reliées à aucune autre viennent en dernier. Les nœuds apparaissent et changent d’état pendant que la mission avance. Cliquez sur un nœud pour lire sa tâche, ou sur celui d’une sous-mission pour voir son propre graphe. Depuis une tâche, **Vue nodale** vous ramène au graphe. Cette vue ne modifie rien dans la mission.
 
 La sélection, les sections développées et le lecteur appartiennent à chaque onglet de projet et sont restaurés avec lui. Des onglets ouverts sur le même projet peuvent lire des rapports différents ou garder un rapport dans l’un et la conversation, un fichier ou un aperçu web dans l’autre. Ouvrir ou fermer un lecteur change uniquement cet onglet ; le travail des Missions et les confirmations de lecture des résultats terminés restent partagés dans la fenêtre.
 
@@ -138,13 +128,13 @@ Le drapeau indique l’état de la Mission ; son chevron porte l’attention de 
 | Icône d’accent seule | Mission préparée ou tâche qui n’a pas commencé. |
 | Neutre | Fin consultée ou programmation arrêtée ; lisez le texte d’état. |
 
-Sélectionnez une Mission ou tâche verte, cliquez ou balayez les icônes vertes des tâches, ou choisissez **Marquer comme lu** dans le menu du chevron. Pour **Passage réussi à consulter**, sélectionnez explicitement la ligne récurrente dans la fenêtre active ou utilisez **Marquer comme lu**. L’icône revient à l’attente si la programmation reste active, sinon au neutre. Les nouveaux résultats reçus sur une ligne déjà sélectionnée restent à consulter.
+Sélectionnez une Mission ou tâche verte, cliquez ou balayez les icônes vertes des tâches, ou choisissez **Marquer comme lu** dans le menu du chevron. Pour un passage programmé réussi, sélectionnez sa ligne dans la fenêtre active ou utilisez **Marquer comme lu**. L’icône revient à l’attente si la programmation reste active, sinon au neutre. Les nouveaux résultats reçus sur une ligne déjà sélectionnée restent à consulter.
 
 Retirer une tâche conserve son historique.
 
 ### Questions et décisions {#questions}
 
-Le coordinateur est invité à résoudre ce qu’il peut et à solliciter seulement les décisions, consentements ou identifiants qui restent nécessaires. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée** et, si elle existe, une **Note du coordinateur**. Les [Scénarios](playbooks.md) détaillent ces modalités.
+Le coordinateur est invité à trancher lui-même les questions et à indiquer ses choix importants à la fin. Il ne vous interroge que si votre objectif ou vos **Notes** le demandent. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée**. Les [Scénarios](playbooks.md) détaillent ces modalités.
 
 ### Avancement et résumé {#briefings}
 
@@ -160,9 +150,9 @@ Lorsque CodeNomad fonctionne, les agents peuvent rechercher les conversations en
 
 ## Fermeture et redémarrages {#lifetime}
 
-Fermer un projet ou CodeNomad n’arrête pas le travail natif OpenCode. Les programmes natifs activés peuvent fonctionner avec CodeNomad fermé tant que le service et l’hôte d’exécution sont disponibles. Un programme natif sain reprend son calendrier après redémarrage du service ; pauses, arrêts et résultats incertains conservent leurs blocages.
+Fermer un projet ou toutes les fenêtres n’arrête pas les Missions : le serveur CodeNomad continue leurs tours et leur calendrier. Quand le serveur lui-même s’arrête, un agent déjà au travail finit son tour, puis les Missions reprennent au retour du serveur ; les exécutions planifiées manquées entre-temps ont lieu une seule fois. Ce que vous avez mis en pause ou arrêté le reste.
 
-Certaines actions de coordination et de récupération nécessitent le serveur CodeNomad.
+Si vous revenez à une version de CodeNomad antérieure aux missions dans le serveur, elles reviennent telles qu’elles étaient au moment de la mise à jour, normalement en pause : vérifiez-les, puis reprenez celles qui doivent continuer.
 
 Une Mission ponctuelle en cours continue d’attribuer ses tâches et de transmettre leurs rapports même si aucune fenêtre CodeNomad n’a le projet ouvert. Les variables d’environnement et les réglages de permissions modifiés dans CodeNomad s’appliquent de nouveau à ces conversations dès que le projet est ouvert.
 
@@ -176,7 +166,7 @@ Entre les passages, ■ **Arrêter définitivement la programmation** demande co
 
 Conservez la requête d’origine d’une action non confirmée : tant que la vue d’un programme natif ou l’éditeur est ouvert, CodeNomad la relit automatiquement jusqu’à ce qu’elle soit tranchée et ne relance de lui-même qu’une préparation partielle exactement enregistrée. Utilisez **Vérifier l’état** pour les commandes de Mission ponctuelle, et **Actualiser la carte de mission** pour une création ponctuelle ordinaire lorsqu’ils sont proposés ; ne créez pas de remplacement pour contourner l’incertitude.
 
-Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**. Les tâches admissibles proposent la récupération d’un rapport manquant.
+Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**.
 
 ## Modifier, supprimer et nettoyer les conversations {#cleanup}
 
@@ -186,4 +176,4 @@ Choisissez **Plus d'actions → Modifier la mission sélectionnée**. Le formula
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 
-Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. **Nettoyage des conversations** affiche le nettoyage restant et les commandes de nouvelle tentative. Retirer une configuration enregistrée conserve la mission.
+Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. Retirer une configuration enregistrée conserve la mission.

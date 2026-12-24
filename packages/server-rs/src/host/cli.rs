@@ -26,7 +26,7 @@ enum Kind {
 }
 use Kind::*;
 
-const OPTIONS: [(&str, Kind, &str); 28] = [
+const OPTIONS: [(&str, Kind, &str); 30] = [
     ("host", Value, "CLI_HOST"),
     ("host-from-config", Flag, ""),
     ("https", Value, "CLI_HTTPS"),
@@ -54,6 +54,8 @@ const OPTIONS: [(&str, Kind, &str); 28] = [
     ("generate-token", Flag, "CODENOMAD_GENERATE_TOKEN"),
     ("remote-control", Flag, "CLI_REMOTE_CONTROL"),
     ("dangerously-skip-auth", Flag, "CODENOMAD_SKIP_AUTH"),
+    ("desktop-daemon", Flag, ""),
+    ("start-opencode-on-boot", Flag, ""),
     ("upgrade", Optional, ""),
 ];
 
@@ -61,6 +63,8 @@ pub enum Command {
     Serve(Box<Launch>),
     ServeFromConfig(Box<Launch>),
     Pair(Location, Operation),
+    /// `--remove-login-entry <folder>`: the desktop app deleted that configuration folder.
+    RemoveLoginEntry(PathBuf),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
@@ -109,6 +113,10 @@ fn parse_with_env(
             "-v" | "--version" => return Ok(Command::Print(crate::config::VERSION.into())),
             "-h" | "--help" => return Ok(Command::Print(help())),
             word if !pair && (!word.starts_with('-') || word == "-") => continue,
+            "--remove-login-entry" if !pair => {
+                let folder = rest.next().ok_or_else(|| format!("option '{arg} <value>' argument missing"))?;
+                return Ok(Command::RemoveLoginEntry(folder.into()));
+            }
             _ => {}
         }
         let unknown = || format!("unknown option '{arg}'");
@@ -191,7 +199,9 @@ fn parse_with_env(
             "1" | "true" | "yes" | "y" | "on"
         )
     };
-    let (https, http) = (enabled("https", "true"), enabled("http", "false"));
+    // Choosing the HTTP port is a request for HTTP; an explicit `--http=false` still wins.
+    let http = if explicit("http") { enabled("http", "false") } else { explicit("http-port") };
+    let https = enabled("https", "true");
     if !https && !http {
         return Err("At least one listener must be enabled (--https or --http)".into());
     }
@@ -212,9 +222,11 @@ fn parse_with_env(
     let raw_log_level = given.get("log-level").cloned().flatten().or_else(|| log_level_env.map(str::to_owned));
     let log_level = log_file::Level::parse(raw_log_level.as_deref());
 
+    let desktop_daemon = flag("desktop-daemon")?;
+    let desktop_managed = native_parent || desktop_daemon;
     let host_override = value("host");
     let from_config =
-        native_parent && https && given.contains_key("host-from-config") && !host_locked && host_override.is_none();
+        desktop_managed && https && given.contains_key("host-from-config") && !host_locked && host_override.is_none();
     let host = if let Some(locked) = locked_host {
         locked
     } else if let Some(host) = host_override {
@@ -226,7 +238,7 @@ fn parse_with_env(
         host.parse().map_err(|_| format!("--host {host}: the Rust server listens on IP addresses only"))?;
     let loopback = IpAddr::from([127, 0, 0, 1]);
     // `httpBindHost`: loopback unless HTTP is the only, non-desktop listener.
-    let http_ip = if http && !https && !native_parent { ip } else { loopback };
+    let http_ip = if http && !https && !desktop_managed { ip } else { loopback };
     if http_ip != loopback {
         return Err(format!("--host {host}: the Rust server serves HTTP on 127.0.0.1 only"));
     }
@@ -254,7 +266,7 @@ fn parse_with_env(
         file: Some(yaml.parent().unwrap_or(&base).join("auth.json")),
         cookie: auth_types::cookie_name(value("auth-cookie-name").as_deref()),
         token: flag("generate-token")?,
-        managed_local: native_parent,
+        managed_local: desktop_managed,
         skip,
         idle: timeout("CODENOMAD_SESSION_IDLE_SECONDS", 86400)?,
         absolute: timeout("CODENOMAD_SESSION_ABSOLUTE_SECONDS", 7 * 86400)?,
@@ -284,6 +296,8 @@ fn parse_with_env(
         ui,
         serve: true,
         remote_control,
+        desktop_daemon,
+        start_opencode_on_boot: flag("start-opencode-on-boot")?,
     });
     Ok(if from_config { Command::ServeFromConfig(launch) } else { Command::Serve(launch) })
 }
@@ -356,6 +370,8 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         },
         serve: false,
         remote_control: false,
+        desktop_daemon: false,
+        start_opencode_on_boot: false,
     })
 }
 

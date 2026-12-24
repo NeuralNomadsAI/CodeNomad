@@ -37,12 +37,12 @@ pub fn reader_section_heading(label: &str) -> El {
 }
 
 /// Mission Reader top toolbar with heading, optional status pill, optional subtitle,
-/// optional header action (e.g. Open conversation for a task), and close button.
+/// header actions (e.g. Open conversation for a task), and close button.
 pub fn reader_header(
     title: &str,
     status: Option<(&str, StatusTone)>,
     subtitle: Option<&str>,
-    header_action: Option<El>,
+    header_actions: impl IntoIterator<Item = El>,
     close_button: El,
 ) -> El {
     let t = tokens(dark());
@@ -82,7 +82,7 @@ pub fn reader_header(
                 .truncate(),
         );
     }
-    let mut bar = row()
+    let bar = row()
         .full_width()
         .min_w(0.0)
         .center_y()
@@ -92,10 +92,7 @@ pub fn reader_header(
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .child(left);
-    if let Some(act) = header_action {
-        bar = bar.child(act);
-    }
-    bar.child(close_button)
+    bar.children(header_actions).child(close_button)
 }
 
 /// Compact header action button in Mission Reader (`Open conversation`).

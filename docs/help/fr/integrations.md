@@ -25,10 +25,6 @@ Les serveurs nécessitant OAuth affichent **Connexion requise**. Lorsqu’OpenCo
 
 ## Activer les plugins à la portée Global ou Projet {#plugins}
 
-Les plugins gérés par CodeNomad restent hors de la liste ordinaire et de ses contrôles d’activation, de mise à jour et de retrait.
-
-Pour **Les plugins CodeNomad nécessitent votre attention**, ouvrez **i**. Un plugin désactivé propose **Réactiver** ; vérifiez la portée de configuration affichée avant de l’utiliser.
-
 1. [Ajoutez le plugin](#plugin-sources) ou déclarez-le dans la configuration d’OpenCode ; puis ouvrez **Statut → Plugins**.
 2. Survolez ou focalisez son nom pour inspecter source, échec d’exécution et détails de cible de configuration.
 3. Basculez délibérément **Global** ou **Projet**. Attendez l’écriture et utilisez **Actualiser les contrôles des plugins** si l’état est incertain.
@@ -51,7 +47,7 @@ Pour retirer un plugin, ouvrez le menu à côté de son nom et choisissez **Reti
 
 Le code du plugin s’exécute avec vos droits dans OpenCode. Une entrée **Projet** s’exécute chaque fois que ce dossier est ouvert dans OpenCode, et les paquets qui ont des parties pour l’application de bureau d’OpenCode ne les chargent que depuis **Global** ; l’infobulle le signale quand un tel paquet est déclaré ailleurs. Les chemins locaux, les variables de configuration et les ID de plugin sont refusés ici : déclarez les plugins locaux dans le fichier de configuration. Un paquet déjà déclaré dans une configuration qui s’applique à cette Location est refusé, quelle que soit sa version, sa plage ou sa forme.
 
-La version du paquet installé apparaît à côté du nom du plugin. Pour les plugins Git, les détails indiquent le commit ; si la version est indisponible, le commit sur sept caractères apparaît à côté du nom. Survolez ou ciblez le nom pour voir les détails, **Mise à jour disponible** et, pour une installation en échec, l’erreur avec sa référence dans le journal d’OpenCode.
+La version du paquet installé apparaît à côté du nom du plugin. Pour les plugins Git, le commit sur sept caractères apparaît à cet endroit, et les détails indiquent le commit. Survolez ou ciblez le nom pour voir les détails, **Mise à jour disponible** et, pour une installation en échec, l’erreur avec sa référence dans le journal d’OpenCode.
 
 ## Joindre des compétences {#skills}
 
@@ -80,9 +76,9 @@ La ligne d’état en couleur d’accent propose **Installer dans Blender**, **M
 
 Le menu **…** de la ligne commence par l’état de la connexion, par exemple **Blender : 1 document ouvert** ou **Blender fermé**. Il propose ensuite **Documentation**, **Installer dans l'application…**, **Mettre à jour l'application…** ou **Réinstaller dans l'application…** ([voir plus bas](#application-installation)), la vérification des mises à jour du package, **Retirer de Global** ou **Retirer de Projet**, et **Actualiser les contrôles des plugins**. Détacher se fait en un clic, sans confirmation, et ne concerne que cette conversation : l’application reste ouverte, sa partie reste installée et les autres conversations gardent leur rattachement.
 
-L’installation depuis le catalogue, l’installation ou la mise à jour de la partie dans l’application et le retrait demandent une confirmation. **Annuler** reçoit d’abord le focus ; l’action de confirmation devient disponible après 600 ms. L’activation, les mises à jour de plugins, le rattachement et le détachement s’exécutent directement.
+L’installation depuis le catalogue, l’installation ou la mise à jour de la partie dans l’application et le retrait demandent une confirmation ; l’action de confirmation devient disponible après 600 ms. Pour l’installation et la mise à jour, **Annuler** reçoit d’abord le focus. L’activation, les mises à jour de plugins, le rattachement et le détachement s’exécutent directement.
 
-Retirer un plugin ouvre un avertissement nommant le plugin et sa portée exacte. **Annuler** reçoit le focus ; **Retirer de Global/Projet** devient disponible après 600 ms et exige une action explicite. Le retrait peut interrompre la disponibilité et les connexions des conversations utilisant le plugin ; Global peut aussi affecter d’autres projets. Seules la déclaration confirmée et les règles d’activation décrites plus haut sont retirées : cache, fichiers d’application et indications d’attachement sont conservés. Une configuration modifiée exige une nouvelle sélection et confirmation.
+Retirer un plugin ouvre un avertissement nommant le plugin et sa portée exacte. **Fermer** reçoit le focus ; **Retirer de Global/Projet** devient disponible après 600 ms et exige une action explicite. Le retrait peut interrompre la disponibilité et les connexions des conversations utilisant le plugin ; Global peut aussi affecter d’autres projets. Seules la déclaration confirmée et les règles d’activation décrites plus haut sont retirées : cache, fichiers d’application et indications d’attachement sont conservés. Une configuration modifiée exige une nouvelle sélection et confirmation.
 
 ## Installer ou mettre à jour l’intégration de l’application {#application-installation}
 

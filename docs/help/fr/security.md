@@ -18,7 +18,7 @@ Préférez un secret d’environnement/de service protégé plutôt qu’un mot 
 ## Initialiser un mot de passe permanent {#bootstrap}
 
 1. Démarrez localement sans remplacement de mot de passe d’exécution. Pour initialiser en boucle locale avant de configurer un certificat, utilisez `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. Sur la machine du backend, ouvrez `/auth/token` à la **Local Connection URL** affichée et soumettez la valeur après `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
+2. Sur la machine du backend, ouvrez `<Local Connection URL>/auth/token#<token>` dans un navigateur. Utilisez la **Local Connection URL** affichée et remplacez `<token>` par la valeur affichée après `CODENOMAD_BOOTSTRAP_TOKEN:`. Le jeton est valable 60 secondes. Ne partagez pas cette sortie.
 3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur (sur cet ordinateur uniquement)**.
 4. Choisissez **Définir le mot de passe**, remplissez **Nouveau mot de passe** et **Confirmer le mot de passe** avec au moins huit caractères, puis choisissez **Enregistrer le mot de passe**.
 5. Au prochain lancement, omettez `--generate-token` et utilisez le mot de passe sur le bouclage HTTP. Pour HTTPS distant, configurez le [certificat et l’appairage](remote-access.md).
@@ -29,18 +29,18 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 ## Sessions navigateur et révocation {#sessions}
 
-Si l’application de bureau a lancé le serveur local sans mot de passe, elle peut renouveler sur place une session gérée arrivée à expiration. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer.
+L’application de bureau ouvre et renouvelle sa session sur son propre serveur local sans rien demander, même si un mot de passe serveur est défini. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer. Si ce serveur s'arrête de façon inattendue, la fenêtre le redémarre et reprend la conversation.
 
 La connexion locale crée une session serveur opaque en mémoire et un cookie `codenomad_session` (ou le nom configuré) avec `HttpOnly`, `SameSite=Lax` et `Path=/`. Le cookie distinct de l’appareil appairé porte aussi `Secure`. Le cookie local reste valable sept jours, même si le navigateur redémarre ; redémarrer le serveur invalide les sessions en mémoire. Réauthentifiez-vous sur place lorsqu’on vous le demande, plutôt que de renvoyer les opérations qui ont échoué.
 
-Une déconnexion volontaire révoque la session locale courante. Pour une session gérée par l’application de bureau, elle révoque aussi son droit à la renouveler automatiquement. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris la sienne ; reconnectez-vous. Une session expire après 24 heures sans requête authentifiée ou sept jours après sa création. Pour ajuster ces délais, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le serveur. Les appareils appairés sont révoqués séparément.
+Une déconnexion volontaire révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris la session courante : les navigateurs doivent se reconnecter et la fenêtre de bureau rouvre sa session d’elle-même. Une session expire après 24 heures sans requête authentifiée ou sept jours après sa création. Pour ajuster ces délais, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le serveur. Les appareils appairés sont révoqués séparément.
 
 HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les écritures du navigateur doivent utiliser l’`Origin` HTTPS correspondant. Utilisez le bouclage de l’hôte pour les changements de mot de passe, la gestion du contrôle à distance et les proxys de fenêtres de bureau. Les pages SideCar et WebSockets utilisent aussi ce bouclage par défaut. Sur l’hôte, **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** autorise les navigateurs appairés en HTTPS direct à accéder aux deux ; activez-le seulement si ces utilisateurs peuvent se servir de vos SideCars. Le tunnel bloque les pages SideCar et WebSockets. [Connectez les proxys inverses au serveur HTTPS](remote-access.md#upgrading) pour conserver les contrôles d’appairage et d’origine. Un proxy qui atteint le serveur HTTP de bouclage bénéficie des privilèges de l’hôte et nécessite ses propres contrôles d’accès. Pour gérer des serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
 
 En cas de compromission suspectée :
 
 1. Restreignez l’exposition réseau et définissez un nouveau mot de passe sur l’hôte, ou changez votre secret d’exécution et redémarrez.
-2. Redémarrez le backend pour invalider ses sessions locales existantes.
+2. Redémarrez le backend pour invalider ses sessions locales existantes. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 3. Sous **Contrôle à distance → Appareils appairés**, utilisez séparément **Révoquer** pour les appareils inconnus. Arrêtez le Contrôle à distance pour couper immédiatement tout ce chemin d’accès au besoin.
 4. Vérifiez les fichiers, comptes fournisseurs et activités OpenCode concernés. Recherchez les changements dus aux opérations admises avant la coupure de l’accès.
 
@@ -71,7 +71,7 @@ OpenCode possède les connexions fournisseurs et son stockage global de conversa
 | Élément | Traitement |
 | --- | --- |
 | Mots de passe, jetons d’initialisation, liens d’appairage, cookies | Ne jamais coller dans les tickets, captures, transcriptions shell ou journaux partagés. |
-| `auth.json`, clés privées TLS, identité de tunnel, secrets de configuration | Protéger par les permissions système et des sauvegardes chiffrées ; ne pas envoyer de répertoires complets à l’assistance. |
+| `auth.json`, `runtime.json`, clés privées TLS, identité de tunnel, secrets de configuration | Protéger par les permissions système et des sauvegardes chiffrées ; ne pas envoyer de répertoires complets à l’assistance. |
 | Texte des conversations, pièces jointes, chemins et adresses distantes | Relire/masquer avant partage ; ils peuvent identifier personnes, projets ou infrastructure. |
 | Clés fournisseurs et identifiants vocaux | Saisir uniquement dans les paramètres/le propriétaire prévus ; vérifier quel fournisseur reçoit les données. Voir [Voix](voice.md). |
 | Journaux debug/trace et captures réseau | Collecter seulement le nécessaire, inspecter localement et masquer avant signalement. Ne pas supposer que toute sortie d’outil en aval est exempte de secrets. |

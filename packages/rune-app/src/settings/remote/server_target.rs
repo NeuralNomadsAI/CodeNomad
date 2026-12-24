@@ -1,4 +1,5 @@
-//! Server target picker and server-scoped lifecycle wrappers for Settings -> Remote Access.
+//! Server target picker, shared by Settings -> Remote Access and Settings -> Chat, and
+//! server-scoped lifecycle wrappers.
 use super::Remote;
 use crate::{
     backend::Backend,
@@ -19,14 +20,9 @@ use std::{cell::RefCell, rc::Rc};
 impl Remote {
     pub fn dismiss_picker(&mut self) -> bool {
         let closed_telegram = self.telegram.dismiss_picker();
-        self.server.dismiss_picker() || closed_telegram
-    }
-
-    pub(super) fn local_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
-        self.server
-            .is_local()
-            .then(|| self.active_backend(prefs))
-            .flatten()
+        let closed_discord = self.discord.dismiss_picker();
+        let closed_slack = self.slack.dismiss_picker();
+        self.server.dismiss_picker() || closed_telegram || closed_discord || closed_slack
     }
 
     pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
@@ -38,6 +34,19 @@ impl Remote {
         } else {
             self.server.backend().filter(filter)
         }
+    }
+
+    /// The backend whose bridge cards stay on screen: also while it is only being rechecked,
+    /// until a read fails. Nothing is asked of it before `active_backend` returns it again.
+    pub(super) fn shown_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        self.active_backend(prefs).or_else(|| {
+            let backend = if self.server.is_local() {
+                prefs.backend.as_ref()
+            } else {
+                self.server.backend()
+            };
+            backend.filter(|_| prefs.can_retry() && !prefs.config_unreadable())
+        })
     }
 
     #[cfg(any(test, target_arch = "wasm32", mobile))]
@@ -99,6 +108,8 @@ impl ServerPicker for Remote {
             || self.starting.is_some()
             || !self.detached_mutations.is_empty()
             || self.telegram.has_write_in_flight()
+            || self.discord.has_write_in_flight()
+            || self.slack.has_write_in_flight()
         {
             self.server.dismiss_picker();
             return;

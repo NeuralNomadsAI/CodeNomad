@@ -3,6 +3,7 @@ use super::{
     Backend, LocationUnavailable, Project, Result, Session, Sessions, inventory, read_json,
     require_success,
 };
+use std::sync::Arc;
 
 const MAX_WORKTREE_INVENTORY: usize = 4096;
 const WORKTREE_INVENTORY_BYTES: usize = 8 * 1024 * 1024;
@@ -10,6 +11,56 @@ const WORKTREE_INVENTORY_BYTES: usize = 8 * 1024 * 1024;
 /// Match Solid `projectSessionFamilies` ("activity"): updated desc, then id desc.
 pub(super) fn sort_root_sessions(sessions: &mut [(u64, Session)]) {
     sessions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
+}
+
+/// What one stream of conversation pages lists.
+#[derive(Clone)]
+pub(super) enum Source {
+    Directory(String),
+    /// Those of a folder of a Git project that OpenCode files under no project.
+    Unfiled(String),
+    /// The native project's, from one read whatever their folder. Rows outside
+    /// its checkouts, or outside the `selected` one, are left out.
+    Project {
+        id: String,
+        checkouts: Arc<[String]>,
+        selected: Option<String>,
+    },
+}
+
+impl Source {
+    /// Holds a page to what this stream may list.
+    fn check(&self, members: &mut Vec<inventory::Member>) -> Result<()> {
+        match self {
+            Source::Directory(directory) | Source::Unfiled(directory) => {
+                if members
+                    .iter()
+                    .any(|member| !crate::server_path::same(&member.directory, directory))
+                {
+                    return Err("foreign session location".into());
+                }
+            }
+            // The server also admits a link to a checkout, so a folder spelled outside
+            // the project is left out rather than failing the whole read.
+            Source::Project {
+                checkouts,
+                selected,
+                ..
+            } => members.retain(|member| {
+                // Worktrees can live inside another checkout: the deepest one holds the folder.
+                checkouts
+                    .iter()
+                    .filter(|root| crate::server_path::within(&member.directory, root))
+                    .max_by_key(|root| root.len())
+                    .is_some_and(|root| {
+                        selected
+                            .as_deref()
+                            .is_none_or(|selected| crate::server_path::same(root, selected))
+                    })
+            }),
+        }
+        Ok(())
+    }
 }
 
 impl Backend {
@@ -60,8 +111,9 @@ impl Backend {
         roots_only: bool,
     ) -> Result<Sessions> {
         let archive_read = self.client.begin_session_archive_read();
+        let source = Source::Directory(directory.into());
         let page = self
-            .read_session_page(project, directory, None, cursor, roots_only, None)
+            .read_session_page(project, &source, None, cursor, roots_only, None)
             .await?;
         let mut sessions = vec![];
         for member in &page.members {
@@ -83,7 +135,7 @@ impl Backend {
     pub(super) async fn read_session_page(
         &self,
         project: &Project,
-        directory: &str,
+        source: &Source,
         search: Option<&str>,
         cursor: Option<&str>,
         roots_only: bool,
@@ -96,15 +148,24 @@ impl Backend {
         let request = match cursor {
             Some(cursor) => {
                 let request = request.query(&[("cursor", cursor), ("limit", "200")]);
-                if crate::server_path::same(directory, &project.path) {
-                    request
-                } else {
+                match source {
                     // The proxy authorizes the location before forwarding the cursor.
-                    request.query(&[("directory", directory)])
+                    Source::Directory(directory) | Source::Unfiled(directory)
+                        if !crate::server_path::same(directory, &project.path) =>
+                    {
+                        request.query(&[("directory", directory)])
+                    }
+                    _ => request,
                 }
             }
             None => {
-                let request = request.query(&[("directory", directory)]);
+                let request = match source {
+                    Source::Directory(directory) => request.query(&[("directory", directory)]),
+                    Source::Unfiled(directory) => {
+                        request.query(&[("project", "global"), ("directory", directory)])
+                    }
+                    Source::Project { id, .. } => request.query(&[("project", id)]),
+                };
                 let request = match search {
                     Some(search) => {
                         request.query(&[("limit", "200"), ("order", "desc"), ("search", search)])
@@ -120,19 +181,15 @@ impl Backend {
                 }
             }
         };
+        let mark = self.client.sse_hub().begin_undo_read();
         let response = request.send().await?;
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(LocationUnavailable.into());
         }
         let data = read_json(response).await?;
-        let page = inventory::decode_page(&data)?;
-        if page
-            .members
-            .iter()
-            .any(|member| !crate::server_path::same(&member.directory, directory))
-        {
-            return Err("foreign session location".into());
-        }
+        let mut page = inventory::decode_page(&data)?;
+        source.check(&mut page.members)?;
+        inventory::record_page_undo(&self.client, &project.id, &data, mark);
         Ok(page)
     }
 
@@ -145,6 +202,15 @@ impl Backend {
         project: &Project,
         fresh: bool,
     ) -> Result<Vec<String>> {
+        Ok(self.checkouts(project, fresh).await?.0)
+    }
+
+    /// The folders of the project's checkouts, and whether Git lists them.
+    pub(super) async fn checkouts(
+        &self,
+        project: &Project,
+        fresh: bool,
+    ) -> Result<(Vec<String>, bool)> {
         let url = if fresh {
             format!(
                 "{}api/workspaces/{}/worktrees?fresh=true",
@@ -185,6 +251,8 @@ impl Backend {
                 directories.push(directory.into());
             }
         }
-        Ok(directories)
+        let git = data["isGitRepo"].as_bool() == Some(true)
+            && data["gitAvailable"].as_bool() != Some(false);
+        Ok((directories, git))
     }
 }

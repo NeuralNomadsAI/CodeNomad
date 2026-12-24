@@ -7,22 +7,15 @@ const MAX_PAGE: usize = 1024;
 const COUNTS: [&str; 5] = ["scanned", "candidates", "judged", "skipped", "prefilterBypassed"];
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
-struct Connection {
-    endpoint: Weak<Endpoint>,
-    generation: uuid::Uuid,
-    unsupported: bool,
-}
-
-fn connection(endpoint: &Arc<Endpoint>, unsupported: bool) -> (uuid::Uuid, bool) {
-    static LAST: Lock<Option<Connection>> = Lock::new(None);
+/// Names the daemon connection a continuation was made on.
+fn generation(endpoint: &Arc<Endpoint>) -> uuid::Uuid {
+    static LAST: Lock<Option<(Weak<Endpoint>, uuid::Uuid)>> = Lock::new(None);
     let mut last = LAST.lock().unwrap();
     let endpoint = Arc::downgrade(endpoint);
-    if last.as_ref().is_none_or(|last| !last.endpoint.ptr_eq(&endpoint)) {
-        *last = Some(Connection { endpoint, generation: uuid::Uuid::new_v4(), unsupported: false });
+    if last.as_ref().is_none_or(|(known, _)| !known.ptr_eq(&endpoint)) {
+        *last = Some((endpoint, uuid::Uuid::new_v4()));
     }
-    let last = last.as_mut().unwrap();
-    last.unsupported |= unsupported;
-    (last.generation, last.unsupported)
+    last.as_ref().unwrap().1
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -58,10 +51,7 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         return Ok(blocked());
     }
     let root = root.ok_or_else(location_denied)?;
-    let (generation, unsupported) = connection(&scope.endpoint, false);
-    if unsupported {
-        return Ok(status("unsupported"));
-    }
+    let generation = generation(&scope.endpoint);
     let Some(directories) = scope.directories().await else { return Ok(blocked()) };
     let selected = &directories[..directories.len().min(MAX_LOCATIONS)];
     let binding =
@@ -134,24 +124,13 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
             return Ok(blocked());
         }
         let owned = owned.ok_or_else(location_denied)?;
-        match scope.verify_native_location(&owned.directory).await {
-            Ok(()) => {}
+        let location = match scope.verify_native_location(&owned.directory).await {
+            Ok(location) => location,
             Err(Some(err)) => return Err(err),
             Err(None) => return Ok(blocked()),
-        }
-        let output = match scope.call(&owned, "historyRanked", &request, None, &selected_fences).await {
-            Some(Call::Result(output)) => output,
-            Some(Call::Unsupported) => {
-                if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.owned_current(&root).await {
-                    return Ok(blocked());
-                }
-                if token.is_some() {
-                    return Ok(status("restart_required"));
-                }
-                connection(&scope.endpoint, true);
-                return Ok(status("unsupported"));
-            }
-            None => return Ok(blocked()),
+        };
+        let Some(output) = scope.call(&owned, "historyRanked", &request, None, &selected_fences, location).await else {
+            return Ok(blocked());
         };
         fences.push(owned);
         if output["status"] != "ranked" {
@@ -265,9 +244,6 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
     Ok(Json(output).into_response())
 }
 
-fn status(value: &str) -> Response {
-    Json(json!({"status":value})).into_response()
-}
 fn valid_page(page: &str) -> bool {
     !page.is_empty() && page.encode_utf16().count() <= MAX_PAGE
 }

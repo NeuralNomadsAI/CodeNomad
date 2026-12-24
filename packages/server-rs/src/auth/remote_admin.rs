@@ -15,6 +15,9 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     {
         return false;
     }
+    if (path == crate::service::SHUTDOWN_PATH || path == "/api/server/restart") && *method == Method::POST {
+        return false;
+    }
     // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
     if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
         return false;
@@ -26,7 +29,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
             | "/api/auth/token"
             | "/api/auth/password"
             | "/api/auth/logout"
-            | "/api/opencode/logs"
             | "/api/server/update"
             | "/api/server/restart"
     ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
@@ -36,16 +38,13 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     const LOCAL_ONLY_PREFIXES: &[&str] = &[
         "/auth/",
         "/api/backends/",
+        "/api/host/",
         "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
-        "/api/opencode-plugin/",
         "/sidecars/",
         "/previews/",
         "/api/push/",
-        "/api/telegram/",
-        "/api/discord/",
-        "/api/slack/",
     ];
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }
@@ -74,7 +73,6 @@ mod tests {
     fn server_admin_routes_stay_host_only_for_browsers_and_exclude_tunnel_controls() {
         let valid_device = "/api/remote-control/devices/00000000-0000-0000-0000-000000000001";
         for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
             (Method::GET, "/api/remote-control/devices"),
             (Method::DELETE, valid_device),
             (Method::PATCH, valid_device),
@@ -82,7 +80,6 @@ mod tests {
             (Method::PUT, "/api/remote-control/previews"),
             (Method::GET, "/api/server/update"),
             (Method::POST, "/api/server/update"),
-            (Method::POST, "/api/server/restart"),
         ] {
             assert!(is_server_admin_route(&method, path), "{method} {path} should be server-admin");
             assert!(is_host_only_path(path, &method), "{method} {path} must remain host-only for browsers");
@@ -95,9 +92,22 @@ mod tests {
             (Method::DELETE, "/api/remote-control/devices/not-a-uuid"),
             (Method::GET, "/api/servers"),
             (Method::GET, "/api/server/restart"),
+            (Method::POST, "/api/server/restart"),
+            (Method::GET, "/api/native-developer/channel"),
+            (Method::DELETE, "/api/native-developer/channel"),
         ] {
             assert!(!is_server_admin_route(&method, path), "{method} {path} must not be server-admin");
         }
+        for method in [Method::GET, Method::DELETE] {
+            assert!(!is_host_only_path("/api/native-developer/channel", &method));
+            assert!(remote::in_catalog(&method, "/api/native-developer/channel"));
+        }
+        // Any signed-in device or server can stop or restart this one.
+        assert!(!is_host_only_path("/api/host/shutdown", &Method::POST));
+        assert!(remote::in_catalog(&Method::POST, "/api/host/shutdown"));
+        assert!(!is_host_only_path("/api/server/restart", &Method::POST));
+        assert!(remote::in_catalog(&Method::POST, "/api/server/restart"));
+        assert!(is_host_only_path("/api/server/restart", &Method::GET));
     }
 
     #[tokio::test]
@@ -130,7 +140,11 @@ mod tests {
             dir.clone(),
             false,
             settings,
-            serde_json::Value::Null,
+            json!({
+                "apiContract": 1,
+                "capabilities": ["workspaces", "server-self-update", "server-restart"],
+                "serverSelfUpdate": { "supported": true }
+            }),
             native,
             PathBuf::new(),
             Some(devices),
@@ -154,9 +168,13 @@ mod tests {
                 socket: CancellationToken::new(),
                 principal: Arc::new(std::sync::Mutex::new(None)),
             };
-            auth::routes()
+            crate::meta::routes()
+                .merge(auth::routes())
                 .merge(auth::remote_routes())
-                .merge(crate::host::upgrade::routes(CancellationToken::new()))
+                .merge(crate::host::upgrade::routes(
+                    CancellationToken::new(),
+                    crate::host::relaunch::ShutdownIntent::new(),
+                ))
                 .layer(from_fn_with_state((app.clone(), None), remote::admit))
                 .layer(Extension(channel))
                 .with_state(app)
@@ -257,12 +275,39 @@ mod tests {
             .unwrap();
         assert_eq!(brw_status["manageable"], false);
 
+        let brw_meta: serde_json::Value = client
+            .get(format!("{brw_base}/api/meta"))
+            .header(header::HOST, "10.0.0.9:9898")
+            .header(header::COOKIE, &brw_cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(brw_meta.get("serverSelfUpdate").is_none(), "browser must not see serverSelfUpdate");
+        let brw_caps = brw_meta["capabilities"].as_array().unwrap();
+        assert!(brw_caps.iter().any(|c| c == "server-restart"), "browser must see server-restart capability");
+        assert!(!brw_caps.iter().any(|c| c == "server-self-update"), "browser must not see server-self-update");
+
+        // Paired browser reaches POST /api/server/restart (admitted past remote gate; handler returns
+        // 409 not_standalone because the test binary is not running under `serve`).
+        let brw_restart = client
+            .post(format!("{brw_base}/api/server/restart"))
+            .header(header::HOST, "10.0.0.9:9898")
+            .header(header::ORIGIN, origin)
+            .header(header::COOKIE, &brw_cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(brw_restart.status(), Status::CONFLICT, "browser must reach POST /api/server/restart");
+        let brw_restart_body: serde_json::Value = brw_restart.json().await.unwrap();
+        assert_eq!(brw_restart_body["code"], "not_standalone");
+
         for (method, path) in [
             (Method::GET, "/api/remote-control/devices"),
             (Method::GET, "/api/server/update"),
             (Method::POST, "/api/server/update"),
-            (Method::POST, "/api/server/restart"),
-            (Method::GET, "/api/opencode/logs"),
         ] {
             let denied = client
                 .request(method.clone(), format!("{brw_base}{path}"))

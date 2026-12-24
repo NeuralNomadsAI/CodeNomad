@@ -121,6 +121,11 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                 part.text.as_str(),
             ),
             Part::Reasoning(_) | Part::PriorUsage(_) => continue,
+            Part::TooLarge => {
+                let key = format!("too-large-{}", row.id);
+                push(Assistant, 0, false, key, 0, None, "", Some(i));
+                continue;
+            }
             Part::Tool(call) => {
                 current = None;
                 let ord = call.tool_ordinal.unwrap_or(tool);

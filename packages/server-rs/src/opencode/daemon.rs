@@ -329,8 +329,7 @@ impl Lifecycle {
         let timeout = remaining(deadline, &label)?;
         let spec = launch::spec(&self.binary, args)?;
         let result = if let Some(environment) = start_env
-            && native_parent::available()
-            && !crate::bench::isolated_opencode()
+            && should_delegate_start(true, native_parent::available(), crate::bench::isolated_opencode())
         {
             self.delegate(&spec, environment, timeout).await
         } else {
@@ -544,6 +543,10 @@ fn registration(state: &str, config: &str, password: &str) -> Result<Option<(Str
         (Some(url), Some(pid), true) => Ok(Some((url.into(), Some(pid)))),
         _ => Err("Invalid native service registration or credential mismatch".into()),
     }
+}
+
+fn should_delegate_start(has_start_env: bool, native_parent: bool, isolated: bool) -> bool {
+    has_start_env && native_parent && !isolated
 }
 
 #[cfg(test)]

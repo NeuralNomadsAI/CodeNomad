@@ -1,14 +1,11 @@
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::{Wake, bounded};
+use codenomad_client::Wake;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -75,14 +72,8 @@ pub(super) fn start(
         .or_else(|_| AudioContext::new())
         .map_err(|_| CaptureError::Unavailable)?;
 
-    let (event_tx, event_rx) = bounded(128);
-    let (output_tx, output_rx) = bounded::<LiveOutputCommand>(128);
-    let muted = Arc::new(AtomicBool::new(false));
+    let (mut handle, event_tx, output_rx) = LiveAudioHandle::new();
     let closed = Rc::new(RefCell::new(false));
-    let input_level = Arc::new(AtomicU32::new(0));
-    let output_level = Arc::new(AtomicU32::new(0));
-    let played_bytes = Arc::new(AtomicU64::new(0));
-    let flush_generation = Arc::new(AtomicU64::new(0));
 
     struct ScheduledSource {
         id: u64,
@@ -163,8 +154,8 @@ pub(super) fn start(
 
     let mic_state = state.clone();
     let mic_closed = closed.clone();
-    let mic_muted = muted.clone();
-    let mic_level = input_level.clone();
+    let mic_muted = handle.muted.clone();
+    let mic_level = handle.input_level.clone();
     let mic_tx = event_tx.clone();
     let mic_wake = wake.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -263,9 +254,9 @@ pub(super) fn start(
     let out_closed = closed.clone();
     let out_tx = event_tx.clone();
     let out_wake = wake.clone();
-    let out_played = played_bytes.clone();
-    let out_level = output_level.clone();
-    let out_gen = flush_generation.clone();
+    let out_played = handle.played_bytes.clone();
+    let out_level = handle.output_level.clone();
+    let out_gen = handle.flush_generation.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Ok(cmd) = output_rx.recv().await {
             if *out_closed.borrow() {
@@ -372,29 +363,21 @@ pub(super) fn start(
     });
 
     let flush_state = state.clone();
-    let flush_played = played_bytes.clone();
+    let flush_played = handle.played_bytes.clone();
     let flush_tx = event_tx;
     let flush_wake = wake;
-    let close_played = played_bytes.clone();
-    Ok(LiveAudioHandle {
-        events: event_rx,
-        muted,
-        input_level,
-        output_level,
-        played_bytes,
-        flush_generation,
-        output_tx,
-        flush_hook: Some(Box::new(move || {
-            if let Ok(mut st) = flush_state.try_borrow_mut() {
-                if st.flush_sources(&flush_played) {
-                    let _ = flush_tx.try_send(LiveAudioEvent::PlaybackChanged(false));
-                    flush_wake();
-                }
+    let close_played = handle.played_bytes.clone();
+    handle.flush_hook = Some(Box::new(move || {
+        if let Ok(mut st) = flush_state.try_borrow_mut() {
+            if st.flush_sources(&flush_played) {
+                let _ = flush_tx.try_send(LiveAudioEvent::PlaybackChanged(false));
+                flush_wake();
             }
-        })),
-        close_fn: Some(Box::new(move || {
-            *closed.borrow_mut() = true;
-            state.borrow_mut().cleanup(&close_played);
-        })),
-    })
+        }
+    }));
+    handle.close_fn = Some(Box::new(move || {
+        *closed.borrow_mut() = true;
+        state.borrow_mut().cleanup(&close_played);
+    }));
+    Ok(handle)
 }

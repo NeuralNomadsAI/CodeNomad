@@ -102,6 +102,18 @@ pub fn same(left: &str, right: &str) -> bool {
     })
 }
 
+/// Whether `path` is `root` or lies inside it, as both are spelled.
+pub fn within(path: &str, root: &str) -> bool {
+    let (Some(path_style), Some(root_style)) = (style(path), style(root)) else {
+        return false;
+    };
+    let (path, root) = (key(path, path_style), key(root, root_style));
+    path_style == root_style
+        && path.strip_prefix(root.as_ref()).is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with('/') && !rest.split('/').any(|part| part == "..")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +123,15 @@ mod tests {
         assert_eq!(basename(r"D:\work\project\"), "project");
         assert_eq!(basename(r"\\host\share\project\"), "project");
         assert_eq!(basename("/"), "/");
+    }
+    #[test]
+    fn a_folder_holds_itself_and_what_lies_below_it_only() {
+        assert!(within(r"D:\Repo\pkg", "d:/repo/"));
+        assert!(within("/repo", "/repo"));
+        assert!(!within("/repository", "/repo"));
+        assert!(!within("/repo/../other", "/repo"));
+        assert!(!within("/Repo/pkg", "/repo"));
+        assert!(!within(r"D:\repo", "/repo"));
     }
     #[test]
     fn windows_drive_and_unc_match_on_every_client_target() {

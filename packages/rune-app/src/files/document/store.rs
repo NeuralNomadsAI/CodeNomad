@@ -202,7 +202,6 @@ impl Store {
             let mut pending: Vec<(SavedKey, Shared)> = store
                 .live
                 .iter()
-                .filter(|(key, _)| !store.saved.iter().any(|row| &row.key == *key))
                 .filter_map(|(key, pointer)| pointer.upgrade().map(|shared| (key.clone(), shared)))
                 .collect();
             pending.sort_by(|a, b| a.0.cmp(&b.0));

@@ -40,13 +40,13 @@ Bunlar talimattır. Bir ajanın gerçekte ne yapabileceğini, ajanının ve proj
 
 ### Size sorulan sorular {#questions}
 
-Size yalnızca koordinatör soru sorar.
+Koordinatör soruları kendisi çözer ve önemli seçimlerini sonunda belirtir. Size yalnızca hedefiniz veya **Notlar** bunu isterse sorar. İşler size asla sormaz.
 
 Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yalnızca bu sizin yanıtınız sayılır. Sohbete yazılan bir yanıt sıradan bir mesajdır.
 
 ### Raporlar ve son rapor {#briefings}
 
-Koordinatör her işin sonucunu bir rapor olarak, rehberi istediğinde rolün yapılandırılmış çıktısıyla birlikte kaydeder ve bir son raporla bitirir: nelerin teslim edildiği, nelerin kaldığı ve hangi konularda kararınızın gerektiği. İlerlemek için yanıtınız gerektiğinde koordinatör sorar ve bekler. Tek seferlik bir görev tamamlandı olarak ya da başka yol kalmadığında başarısız olarak biter; zamanlanmış bir görevin her başlatılışı tamamlandı veya başarısız olarak biter. Çalışmayı durdurmak için [Görev denetimleri](missions.md#controls-recovery) bölümünü kullanın.
+Koordinatör her işin sonucunu bir rapor olarak, rehberi istediğinde rolün yapılandırılmış çıktısıyla birlikte kaydeder ve bir son raporla bitirir: nelerin teslim edildiği, onaylamanız gereken önemli seçimler ve nelerin kaldığı veya eksik olduğu. Yalnızca sizin sağlayabileceğiniz bir şey varsa koordinatör geri kalanını tamamlar ve son rapor neyin eksik olduğunu belirtir. Tek seferlik bir görev tamamlandı olarak ya da başka yol kalmadığında başarısız olarak biter; zamanlanmış bir görevin her başlatılışı tamamlandı veya başarısız olarak biter. Çalışmayı durdurmak için [Görev denetimleri](missions.md#controls-recovery) bölümünü kullanın.
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 
@@ -115,9 +115,9 @@ Yalnızca [her görevin denetimleri](#common-checks). Adımların sırası, yeni
 
 Tanıyı, çalışma kopyanızda düzeltmeyi ve regresyon testini (hedefiniz veya **Notlar** açıkça commit istemedikçe commit edilmemiş), iki incelemeyi, çözümü, doğrulamayı ve bir son raporu alırsınız. Tuzaklar:
 
-- Yeniden üretilebilir bir belirti verin: hatayı gösteren komut, girdi veya adımlar. Bu olmadan görev tanıda durur ve size sorar.
+- Yeniden üretilebilir bir belirti verin: hatayı gösteren komut, girdi veya adımlar. Bu olmadan görev tanıda durur ve neyin eksik olduğunu bildirir.
 - İnceleyiciler ve doğrulayıcı sıfırdan başlar, bu yüzden modelleri değişikliği baştan okur: **Ajanlar ve modeller** bölümünde onlar için yetenekli modeller seçin.
-- İlgisiz bir nedenle zaten başarısız olan bir denetim yeşil doğrulamayı engeller; koordinatör nasıl devam edileceğini size sorar.
+- İlgisiz bir nedenle zaten başarısız olan bir denetim yeşil doğrulamayı engeller; son rapor bunu belirtir.
 - Testi, lint'i veya derlemesi olmayan bir proje bu denetimleri yapılandırılmamış olarak bildirir; bu da kanıtı zayıflatır.
 
 ## Keşif {#wayfinder}
@@ -137,16 +137,15 @@ Varış noktası net ama yol net değilken kullanılan bir planlama rehberi. Koo
 | Haritacı | Varış noktasını adlandırmak ve mevcut sınırı önce genişlemesine haritalamak. |
 | Araştırma keşifçisi | Bir kararı engelleyen dış bir olguyu çözmek. |
 | Prototip keşifçisi | Bir tartışmayı somutlaştıran ucuz, kaba ve geri alınabilir bir ürün yapmak. |
-| Karar rehberi | Sizin için bir ürün kararı hazırlamak. |
+| Karar rehberi | Koordinatör için bir ürün kararı hazırlamak. |
 | Karar sorumlusu | Koordinatörün sonuçlandıracağı net bir kararı hazırlamak. |
 
 ### Koordinatör ve sorular {#wayfinder-coordinator}
 
-Sorumlular size asla sormaz; özetleri ve hazır soruları koordinatöre döndürür. Koordinatör her kararı üç yoldan biriyle sonuçlandırır:
+Sorumlular size asla sormaz; özetlerini koordinatöre döndürür. Koordinatör her kararı iki yoldan biriyle ele alır:
 
-- Kanıt yeterli ve seçimin geri alınması ucuzsa **kendisi karar verir**.
-- Henüz gerekmeyen bir kararı **erteler**: işi geri çeker ve soruyu notlarda sis olarak tutar.
-- **Size sorar**; bekleyen kararları görevin kırmızı satırından açılan tek bir formda toplar ve her soru sonuçlandırdığı kararın adını belirtir.
+- Kanıta dayanarak **kendisi karar verir** ve geri alınması en kolay seçimi yeğler.
+- Henüz gerekmeyen veya izninizi gerektiren bir kararı **erteler**: işi geri çeker, soruyu notlarda sis olarak tutar ve son raporda belirtir.
 
 Yanıtınızı asla kendisi yazmaz ve kendi kararını sizinki gibi sunmaz. Her sonucu ilgili karar işine kaydeder ve kararı kendisinin mi sizin mi verdiğini belirtir: sonucunu ve **Özet** bölümünü okumak için karar işini seçin.
 
@@ -159,7 +158,6 @@ Yalnızca [her görevin denetimleri](#common-checks). Kararların nasıl sonuçl
 Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı kararlar, araştırma bulguları, prototipler, notlarda kalan sis ve bir son rapor. Tuzaklar:
 
 - Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya bir alt görev kullanın.
-- Sohbette değil, kırmızı satırdan açılan istek panelinde yanıtlayın: yalnızca istek panelinde verilen yanıt sizinki sayılır.
 - Karar işinin **Özet** bölümünü okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
 - Belirsiz ifade edilmiş bir varış noktası haritanın çoğunu siste bırakır.
 
@@ -170,7 +168,7 @@ NomadWorks Collective yönteminden uyarlanarak işi küçük bir yazılım ekibi
 ### Adımlar ve roller {#delivery-steps}
 
 1. **Sınıflandırma**: her isteği karmaşıklığa (küçük, standart, karmaşık) ve izleğe (uygulama, inceleme, şartname) göre.
-2. **Şartname**: *Şartname değişikliği isteği* (Spec Change Request: sorun, önerilen şartname değişikliği, uygulama yönü, kabul ölçütleri), küçük olanlar dahil her davranış veya şartname değişikliği, standart ve karmaşık uygulama ve şartname çalışması için zorunludur. Davranışı değiştirmeyen küçük uygulamalar ve incelemeler bunu atlayabilir. Teslimden önce onaylanır; davranış değişikliğini zaten tam olarak belirten bir hedef onaylanmış istek sayılır.
+2. **Şartname**: *Şartname değişikliği isteği* (Spec Change Request: sorun, önerilen şartname değişikliği, uygulama yönü, kabul ölçütleri), küçük olanlar dahil her davranış veya şartname değişikliği, standart ve karmaşık uygulama ve şartname çalışması için zorunludur. Davranışı değiştirmeyen küçük uygulamalar ve incelemeler bunu atlayabilir. Koordinatör bunu teslimden önce hedefinize göre onaylar; davranış değişikliğini zaten tam olarak belirten bir hedef onaylanmış istek sayılır.
 3. **Ön senkronizasyon**: herhangi bir uygulamadan önce karmaşıklığın gerektirdiği uzmanlarca salt okunur hazırlık incelemeleri.
 4. **Ayrıştırma**: karmaşık işi teknik mimarla dilimlere (temel, çekirdek, mantık, arayüz, cilalama, QA, belgeler) bölmek.
 5. **Teslim**: çalışma kopyasını aynı anda yalnızca bir uygulama işi düzenler; inceleme ve şartname işleri düzenlemeleri çakışmıyorsa paralel çalışabilir.
@@ -190,7 +188,7 @@ NomadWorks Collective yönteminden uyarlanarak işi küçük bir yazılım ekibi
 
 Koordinatör Ürün Yöneticisi olarak çalışır: işi sınıflandırır, yönlendirir, sıralar ve kapatır; asla kendisi uygulamaz. Bir iş ancak ilgili her denetim geçtiğinde, kabul ölçütleri kanıtla karşılandığında ve belgelere etkisi çözüldüğünde tamamlanır. Aynı kapsamın yeniden çalışılması tamamlanmamış işin yerini alır; bir uzmanın bağlamını sürdürmek onun bitmiş konuşmasını yeniden kullanır.
 
-Onaylanmış şartname değişikliği isteği teslimin temel kaynağıdır. Hedefiniz davranış değişikliğini zaten tam olarak belirtiyorsa (neyin, kimin için değiştiği ve nasıl doğrulanacağı), koordinatör bunu onaylanmış istek olarak ele alır ve bu varsayımı kaydeder. Aksi halde her isteği onaylamanızı ister ve bekleyen onayları tek bir soruda toplar. Bir engel size ihtiyaç duyduğunda neyin eksik olduğunu tam olarak belirtir.
+Onaylanmış şartname değişikliği isteği teslimin temel kaynağıdır. Hedefiniz davranış değişikliğini zaten tam olarak belirtiyorsa (neyin, kimin için değiştiği ve nasıl doğrulanacağı), koordinatör bunu onaylanmış istek olarak ele alır ve bu varsayımı kaydeder. Aksi halde her isteği hedefinize göre kendisi onaylar ve ürün seçimlerini kaydeder; bunları son raporda kontrol edersiniz. Bir engel size ihtiyaç duyduğunda neyin eksik olduğunu tam olarak belirtir.
 
 ### CodeNomad'in denetledikleri {#delivery-checks}
 
@@ -200,7 +198,7 @@ Yalnızca [her görevin denetimleri](#common-checks). Sınıflandırma, şartnam
 
 Şartname değişikliği isteklerini, hazırlık incelemelerini, çalışma kopyanızdaki uygulamayı (hedefiniz veya **Notlar** açıkça commit istemedikçe commit edilmemiş), testleri, QA ve teknik lider doğrulamasını, güncellenmiş belgeleri ve bir son raporu alırsınız. Tuzaklar:
 
-- Davranışı açık bırakan bir hedef, herhangi bir koddan önce bir onay sorusuna yol açar: teslimin doğrudan başlamasını istiyorsanız neyin, kimin için değiştiğini ve nasıl doğrulanacağını yazın.
+- Davranışı açık bırakan bir hedef, seçimi koordinatöre bırakır: belirli bir sonuç istiyorsanız neyin, kimin için değiştiğini ve nasıl doğrulanacağını yazın.
 - Çok sayıda uzman çok sayıda konuşma demektir: **Ajanlar ve modeller** bölümünde rol başına model seçin.
 - Küçük bir davranış değişikliği bile şartname değişikliği isteği gerektirir.
 - Aynı anda tek uygulama işi çalışma kopyasını tutarlı tutar ama teslimi sıralı hale getirir.

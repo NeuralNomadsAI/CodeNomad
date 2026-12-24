@@ -7,7 +7,7 @@
 3. Verwenden Sie **Status und Updates prüfen**. Fehlt OpenCode, wählen Sie **OpenCode installieren und starten**; prüfen Sie vorher Host und Installationsumfang.
 4. Falls die Einrichtung **Verbinden und fortfahren** anbietet, verwenden Sie dies nach Behebung des gemeldeten Problems.
 
-**Für den Benutzer installieren und PATH konfigurieren** ändert die Terminaleinrichtung dieses Benutzers; öffnen Sie danach ein neues Terminal. Geben Sie im Browser den Pfad zur Programmdatei auf dem Server-Host ein; **OpenCode-Protokolle anzeigen** ist dort nur über die lokale Verbindung des Hosts verfügbar.
+**Für den Benutzer installieren und PATH konfigurieren** ändert die Terminaleinrichtung dieses Benutzers; öffnen Sie danach ein neues Terminal. Geben Sie im Browser den Pfad zur Programmdatei auf dem Server-Host ein.
 
 Steht ein älteres OpenCode im PATH an erster Stelle, hängt die angebotene Aktion davon ab, wie es installiert wurde. Bei einem mit npm installierten OpenCode 1.x fragt **OpenCode {version} durch OpenCode 2 ersetzen** nach Bestätigung, entfernt dieses npm-Paket und installiert OpenCode 2 im selben npm-Ordner; der OpenCode-Datenordner bleibt erhalten, und OpenCode 2 importiert 1.x-Unterhaltungen selbst. Ein älteres oder unbrauchbares, auf anderem Weg installiertes OpenCode (winget, Homebrew, manuell) wird nie verändert: **OpenCode 2 für CodeNomad installieren** installiert OpenCode 2 daneben im Benutzer-npm-Ordner, und CodeNomad verwendet dann diese Kopie. Liegt dieser ältere Befehl selbst im Benutzer-npm-Ordner (zum Beispiel ein Link in `~/.local/bin`) oder ist dieser Ordner nicht beschreibbar, nennt die Einrichtung den Grund, statt die Aktion anzubieten: Verschieben Sie den Befehl oder benennen Sie ihn um, oder korrigieren Sie die Ordnerrechte, und wählen Sie dann **Status und Updates prüfen**. Der Befehl `opencode` eines Terminals kann weiterhin die ältere Version starten. Eine ausdrücklich ausgewählte benutzerdefinierte Programmdatei wird nie ersetzt.
 
@@ -17,27 +17,27 @@ Die Karte **OpenCode-Version** zeigt **Laufender Dienst** separat an, wenn seine
 
 | Einstufung | Aktuelle Anforderung | Bedeutung |
 | --- | --- | --- |
-| Minimum | OpenCode **2.4.2** | Für diese CodeNomad-Version erforderlich. Mit früheren Versionen gespeicherte Unterhaltungen bleiben nach dem Update lesbar. |
+| Minimum | OpenCode **2.6.7** | Für diese CodeNomad-Version erforderlich. Mit früheren Versionen gespeicherte Unterhaltungen bleiben nach dem Update lesbar. |
 | Empfohlen | Siehe **Versionsdetails**. | Empfehlung für den verbundenen CodeNomad-Server. |
 | Ungeprüft | Neuere oder angepasste, nicht vollständig validierte Version | Nicht allein wegen fehlender Tests abgelehnt; geprüft werden die tatsächlichen API-Verträge des verbundenen Dienstes. |
 
 ## Host, WSL und gemeinsamer Dienst {#execution-host}
 
-Unter Windows benötigt der gemeinsame Dienst eine Windows-Programmdatei, und die Karte **OpenCode-Binärdatei** lehnt WSL-Pfade ab. **Beim Systemstart starten** kann eine WSL-Programmdatei in ihrer Distribution ausführen, wenn ihr Pfad bereits in `server.opencodeBinary` hinterlegt ist.
+Unter Windows benötigt der gemeinsame Dienst eine Windows-Programmdatei, und die Karte **OpenCode-Binärdatei** lehnt WSL-Pfade ab. Auf einem [eigenständigen Server](server.md) kann **Beim Systemstart starten** eine WSL-Programmdatei in ihrer Distribution ausführen, wenn ihr Pfad bereits in `server.opencodeBinary` hinterlegt ist.
 
 Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versucht im Hintergrund, seinen Arbeitsbereichseintrag auf dem Server zu löschen. **Vorherigen Zustand wiederherstellen** öffnet Tabs anhand des gespeicherten Clientzustands; beim Verlassen der Browserseite können alte Arbeitsbereichseinträge freigegeben werden. Der gemeinsame OpenCode-Dienst läuft auch weiter, wenn das CodeNomad-Backend beendet wird. Öffnen Sie das Projekt erneut, um seine Sitzungen wiederzufinden. Siehe [Projekte](projects.md).
 
 ## Beim Systemstart starten {#login-start}
 
-Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Die Auswahl einer anderen unterstützten Programmdatei aktualisiert den Starteintrag. Wird die neue Auswahl nicht unterstützt, startet der vorhandene Eintrag weiterhin die vorherige Programmdatei.
+Unter **Einstellungen → OpenCode** weist **Beim Systemstart starten** das Betriebssystem an, den CodeNomad-Server (und OpenCode) bei der Anmeldung im Hintergrund zu starten, auch wenn das CodeNomad-Fenster geschlossen ist. Die Option ist standardmäßig aus, greift ab der nächsten Anmeldung und gilt für Ihr Konto auf dem Rechner des CodeNomad-Servers. Ein Update von CodeNomad aktualisiert die Registrierung automatisch. Auf einem [eigenständigen Server](server.md) startet nur OpenCode, und Windows startet es nach einem Absturz nicht neu.
 
-| System | Was OpenCode startet | Nach einem Absturz |
+| System | Was CodeNomad startet | Nach einem Absturz |
 | --- | --- | --- |
-| Windows | Eine verborgene geplante Aufgabe für Ihr Konto, ohne Kennwort oder Administratorrechte. Eine WSL-Programmdatei startet in ihrer Distribution. | Kein Neustart. |
+| Windows | Eine verborgene geplante Aufgabe für Ihr Konto, ohne Passwort oder Administratorrechte. | Neustart mit Wartezeit. |
 | macOS | Ein LaunchAgent. | Neustart durch macOS. |
-| Linux | Ein systemd-Benutzerdienst, der bei der Anmeldung startet, ohne Lingering zu aktivieren. | Neustart durch systemd. |
+| Linux | Ein systemd-Benutzerdienst bei der Anmeldung, ohne Lingering zu aktivieren. | Neustart durch systemd. |
 
-Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein laufendes OpenCode läuft weiter. **Auf diesem System nicht verfügbar** erscheint, wenn der CodeNomad-Server in WSL oder auf einem anderen System ohne Anmeldestart läuft.
+Das Deaktivieren entfernt nur diese Aufgabe, den LaunchAgent oder den Dienst; ein laufender CodeNomad-Server und OpenCode laufen weiter. **Auf diesem System nicht verfügbar.** erscheint, wenn der CodeNomad-Server in WSL oder auf einem System ohne Anmeldestart läuft.
 
 ## Aktualisieren, neu starten oder neu laden {#maintenance}
 
@@ -46,7 +46,7 @@ Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein lauf
 3. Prüfen Sie den Status des laufenden Dienstes. Verwenden Sie **Gemeinsamen Dienst neu starten** nur, wenn Sie die ausgewählte Installation für jeden verbundenen Client aktivieren möchten.
 4. Für einen Prozessneustart ohne Installation klappen Sie **Fehlerbehebung** auf und wählen **OpenCode-Dienst neu starten**, um sofort neu zu starten.
 
-Wählen Sie unter **Server** einen gespeicherten Remote-Server, um dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten** zu verwalten. Um die Programmdatei auszuwählen, öffnen Sie CodeNomad auf diesem Host und verwenden Sie dort die Karte **OpenCode-Binärdatei**. Protokollstufe und Protokolle sind ebenfalls nur dort verfügbar.
+Wählen Sie unter **Server** einen gespeicherten Remote-Server, um dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten** zu verwalten. Um die Programmdatei auszuwählen, öffnen Sie CodeNomad auf diesem Host und verwenden Sie dort die Karte **OpenCode-Binärdatei**. Auch die Protokollstufe stellen Sie dort ein; die Protokolle lassen sich von hier aus öffnen.
 
 CodeNomad übergibt die gespeicherte Protokollstufe beim Start des gemeinsamen OpenCode-Dienstes. Eine von OpenCode selbst gespeicherte Protokollstufe hat Vorrang.
 

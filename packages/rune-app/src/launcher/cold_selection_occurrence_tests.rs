@@ -10,6 +10,16 @@ use rune::{Env, Runtime, edit::TextEdit};
 use serde_json::json;
 
 fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
+    fixture_backend("c01-occurrence", |_| None)
+}
+
+/// An attested server with an open event stream. `answer` replies to any other path; a path it
+/// leaves to `None` stays unanswered.
+pub(super) fn fixture_backend(
+    server_id: &'static str,
+    answer: impl Fn(&str) -> Option<(u16, serde_json::Value)> + Send + Sync + 'static,
+) -> (Backend, codenomad_client::Receiver<()>) {
+    let answer = std::sync::Arc::new(answer);
     crate::platform::block_on(async {
         use crate::files::test_http::Http;
         let http = Http::new().await;
@@ -19,7 +29,7 @@ fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
             while let Some(socket) =
                 codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
             {
-                let hold = hold.clone();
+                let (hold, answer) = (hold.clone(), answer.clone());
                 crate::platform::spawn(async move {
                     let Some(mut req) = Http::read_until_closed(socket, &hold).await else {
                         return;
@@ -37,7 +47,7 @@ fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
                                 200,
                                 json!({
                                     "apiContract": 1,
-                                    "serverId": "c01-occurrence",
+                                    "serverId": server_id,
                                     "capabilities": ["history-prefetch"],
                                 }),
                             )
@@ -53,6 +63,8 @@ fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
                             std::future::pending::<()>(),
                         )
                         .await;
+                    } else if let Some((status, body)) = answer(path) {
+                        let _ = req.try_reply(status, body).await;
                     } else {
                         codenomad_client::runtime::until_closed(
                             &hold,
@@ -68,7 +80,7 @@ fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
     })
 }
 
-fn session_backend(base: &Backend, id: &str) -> Backend {
+pub(super) fn session_backend(base: &Backend, id: &str) -> Backend {
     Backend {
         workspace: "owned".into(),
         session: id.into(),
@@ -114,7 +126,7 @@ fn sample_rows(prefix: &str, count: usize) -> Vec<crate::history::Row> {
         .collect()
 }
 
-fn workspace_runtime(backend: &Backend, listed: &[&str]) -> Runtime<State> {
+pub(super) fn workspace_runtime(backend: &Backend, listed: &[&str]) -> Runtime<State> {
     let project = Project {
         id: "owned".into(),
         path: "/private".into(),
@@ -152,6 +164,8 @@ fn selection_decision_rejects_stale_occurrence_even_for_same_session_id() {
         close_mission_reader: false,
         mission_navigation: None,
         rebinding_failed: false,
+        target: String::new(),
+        answer: None,
     };
     assert_eq!(pending.decide(2, 7, 3), SelectionAdmit::Current);
     assert_eq!(pending.decide(2, 7, 4), SelectionAdmit::StaleConnection);

@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # install.sh <release folder> --public-key <release.pub> --verifier <cnrs-release>
-#   [--port N] [--daemon-port N] [--plugins 1|<list>] [--https-bind IP:PORT --https-name NAME] [--test-markers DIR]
+#   [--port N] [--daemon-port N] [--https-bind IP:PORT --https-name NAME]
 # Idempotent first install of the user services. A later release goes through
 # update.sh; running install.sh again only rewrites identical units and keeps
-# secrets, identity, devices and the current release. The public key and the
-# verifier are pinned on the first install; every release must verify against
-# the pinned key and carry a serial above the highest one accepted.
+# secrets, identity, devices and the current release. The public key is pinned
+# on the first install; passing --verifier replaces the installed verifier
+# atomically. Every release must verify against the pinned key and carry a
+# serial above the highest one accepted.
 source "$(dirname "$0")/common.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || die "usage: install.sh <release> --public-key <pub> --verifier <cnrs-release> [options]"
 release=$1; shift
-port='' daemon_port='' plugins='' bind='' name='' markers='' key='' verifier=''
+port='' daemon_port='' bind='' name='' key='' verifier=''
 while [ $# -gt 0 ]; do
   case $1 in
     --port) port=$2; shift 2 ;;
     --daemon-port) daemon_port=$2; shift 2 ;;
-    --plugins) plugins=$2; shift 2 ;;
     --public-key) key=$2; shift 2 ;;
-    --verifier) verifier=$2; shift 2 ;;
+    --verifier)
+      case $2 in
+        ''|/*) verifier=$2 ;;
+        *) verifier=$PWD/$2 ;;
+      esac
+      shift 2 ;;
     --https-bind) bind=$2; shift 2 ;;
     --https-name) name=$2; shift 2 ;;
-    --test-markers) markers=$2; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -29,9 +33,22 @@ command -v curl >/dev/null && command -v jq >/dev/null || die "curl and jq are r
 mkdir -p "$CNRS_CONFIG" "$CNRS_STATE" "$CNRS_HOME/bin"
 chmod 700 "$CNRS_CONFIG" "$CNRS_STATE"
 if [ ! -f "$TRUST" ] && [ ! -f "$TRUST_COPY" ]; then
-  [ -n "$key" ] && [ -x "$verifier" ] || die "first install needs --public-key and --verifier"
-  install -m 0700 "$verifier" "$VERIFIER"
+  [ -n "$key" ] && [ -f "$verifier" ] && [ -x "$verifier" ] || die "first install needs --public-key and --verifier"
 fi
+if [ -n "$verifier" ]; then
+  [ -f "$verifier" ] && [ -x "$verifier" ] || die "verifier is not executable: $verifier"
+  tmp=$(mktemp "$CNRS_HOME/bin/.cnrs-release.XXXXXX")
+  if ! (cp "$verifier" "$tmp" && chmod 0700 "$tmp"); then
+    rm -f "$tmp"; die "failed to install verifier"
+  fi
+  if ! has_identity_tool "$tmp"; then
+    rm -f "$tmp"; die "verifier $verifier lacks identity support: rebuild cnrs-release"
+  fi
+  if ! mv -f "$tmp" "$VERIFIER"; then
+    rm -f "$tmp"; die "failed to install verifier"
+  fi
+fi
+require_identity_tool
 if [ -n "$key" ]; then
   # First install: pins the key at serial 0. Later: the key must be the pinned one
   # (after a rotation, the announced key); refused when releases are staged
@@ -76,7 +93,6 @@ for kv in "HOME=$oc" "TMPDIR=$oc/tmp" "XDG_DATA_HOME=$oc/data" "XDG_CONFIG_HOME=
 done
 sed -i '/^XDG_STATE_HOME=/d;/^OPENCODE_DB=/d' "$daemon_env"
 grep -q '^OPENCODE_SERVER_PASSWORD=' "$daemon_env" || set_key "$daemon_env" OPENCODE_SERVER_PASSWORD "$(secret)"
-[ -z "$markers" ] || { set_key "$daemon_env" CNRS_TEST_PLUGIN_MARKERS "$markers"; mkdir -p "$markers"; }
 mkdir -p "$oc/tmp"
 db=$oc/data/opencode/opencode.db
 if [ -f "$oc/native.db" ] && [ ! -f "$db" ]; then
@@ -101,9 +117,10 @@ fi
 # The backend finds (or starts) the daemon through its CLI, which reads the daemon's profile.
 sed -i '/^CNRS_OPENCODE_SERVICE_FILE=/d' "$rust_env"
 for key in $profile; do set_key "$rust_env" "$key" "$(sed -n "s/^$key=//p" "$daemon_env")"; done
-[ -n "$plugins" ] || plugins=$(sed -n "s/^CNRS_PROVISION_PLUGINS=//p" "$rust_env" 2>/dev/null || true)
-set_key "$rust_env" CNRS_PROVISION_PLUGINS "${plugins:-1}"
-set_key "$rust_env" CNRS_PLUGIN_PROFILE_ROOT "$oc"
+sed -i '/^CNRS_PROVISION_PLUGINS=/d;/^CNRS_PLUGIN_ASSETS=/d;/^CNRS_PLUGIN_PROFILE_ROOT=/d' "$rust_env"
+# The files this server writes in the configuration of its own OpenCode.
+set_key "$rust_env" CNRS_WRITE_OPENCODE_FILES 1
+set_key "$rust_env" CNRS_OPENCODE_PROFILE_ROOT "$oc"
 if [ -n "$bind" ]; then
   [ -n "$name" ] || die "--https-bind needs --https-name"
   set_key "$rust_env" CNRS_HTTPS_BIND "$bind"

@@ -11,7 +11,7 @@ use codenomad_client::{
     },
     push,
 };
-use rune::{Tx, edit::TextEdit};
+use rune::Tx;
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = super::window::sync(s, tx);
@@ -23,6 +23,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.shell.direct.pending_push_route = None;
         } else if let Some(token) = crate::platform::push_web::take_route_token() {
             s.shell.direct.pending_push_route = Some(token);
+            s.shell.direct.push_tapped = Some(codenomad_client::runtime::Instant::now());
         }
     }
 
@@ -35,8 +36,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     if !same {
         s.shell.direct.reset_for_backend(current.clone());
+        s.direct_call.dismiss();
         changed = true;
     }
+
+    changed |= super::talk::poll(s, tx);
+    changed |= super::call::poll(s);
+    changed |= super::files::poll(s);
+    changed |= super::images::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {
@@ -119,7 +126,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .delivery
                     .as_ref()
                     .is_none_or(|d| d.status != DeliveryStatus::Failed);
-                if let Some(ref sent_text) = flight.draft_text {
+                if flight.draft_text.is_some() {
                     let matched_draft = s
                         .shell
                         .direct
@@ -128,13 +135,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .is_some_and(|pending| {
                             pending.client_message_id == flight.client_message_id
                         });
-                    if matched_draft {
-                        s.shell.direct.pending_retry_client_id.remove(&tid);
-                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
-                            && draft.text.trim() == sent_text.as_str()
-                        {
-                            *draft = TextEdit::new("");
+                    if matched_draft
+                        && let Some(pending) = s.shell.direct.pending_retry_client_id.remove(&tid)
+                    {
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
+                            super::clear_sent(draft, &pending);
                         }
+                        s.shell
+                            .direct
+                            .files
+                            .clear_sent(&tid, &pending.client_message_id);
                     }
                 }
                 if delivered {
@@ -171,6 +181,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(Err(err)) if flight.generation == generation => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 if err == Error::Unauthorized
                     && let Some(backend) = current.as_ref()
                 {
@@ -184,6 +197,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .direct
                         .pending_choice_client_id
                         .retain(|_, cid| cid != &flight.client_message_id);
+                    // The server holds another payload under this ID.
+                    s.shell.direct.files.forget_sent(&flight.client_message_id);
                     if active_backend(s).is_some() {
                         if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
                             s.shell.direct.thread_dirty = Some(tid.clone());
@@ -201,12 +216,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.send_in_flight.insert(tid, flight);
             }
             Err(TryRecvError::Closed) => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));
                 s.shell.direct.reconcile_pending_with_cached_thread(&tid);
                 changed = true;
             }
         }
     }
+
+    changed |= super::forms::poll(s, current.as_ref());
 
     // 5. Drain completed mark_read mutation (fenced so an older response never clobbers newer messages).
     if let Some(flight) = s.shell.direct.read_in_flight.take() {
@@ -313,6 +333,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Err(TryRecvError::Closed) => {}
         }
+    }
+
+    if push_ready {
+        changed |= super::push_conversation::follow(s, tx);
     }
 
     // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.
@@ -470,7 +494,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn latest_unanswered_agent_message(thread: &DirectThread) -> Option<&DirectMessage> {
     let idx = thread.messages.iter().rposition(|m| {
-        m.sender == Sender::Agent && matches!(m.kind, MessageKind::Question | MessageKind::Decision)
+        m.sender == Sender::Agent
+            && m.form.is_none()
+            && matches!(m.kind, MessageKind::Question | MessageKind::Decision)
     })?;
     let answered = thread.messages[idx + 1..].iter().any(|m| {
         m.sender == Sender::User

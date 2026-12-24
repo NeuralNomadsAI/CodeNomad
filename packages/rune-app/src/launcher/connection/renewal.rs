@@ -10,6 +10,7 @@ pub(in crate::launcher) enum RenewOutcome {
     },
     Denied,
     Transient,
+    Unavailable,
 }
 
 pub(in crate::launcher) struct ManagedRenewal {
@@ -39,7 +40,8 @@ pub(in crate::launcher) fn start_managed_renewal(l: &mut Launcher, expired: &Bac
     if !current.client.same_connection(&expired.client) {
         return false;
     }
-    let Some(host) = &l.host else {
+    // The host outlives the choice of a saved server, whose refusal must not start this one.
+    let Some(host) = l.host.as_ref().filter(|_| l.local_connection()) else {
         return false;
     };
     let Some(rx) = host.renew_managed_session() else {
@@ -62,6 +64,9 @@ pub(in crate::launcher) fn start_managed_renewal(l: &mut Launcher, expired: &Bac
             let backend = match rx.recv().await {
                 Ok(crate::platform::ManagedRenewal::Renewed(backend)) => backend,
                 Ok(crate::platform::ManagedRenewal::Transient) => return RenewOutcome::Transient,
+                Ok(crate::platform::ManagedRenewal::Unavailable) => {
+                    return RenewOutcome::Unavailable;
+                }
                 Ok(crate::platform::ManagedRenewal::Denied) | Err(_) => {
                     return RenewOutcome::Denied;
                 }
@@ -189,6 +194,60 @@ pub(in crate::launcher) fn poll_managed_renewal(
             s.phase = crate::Phase::Failed;
             s.show_launcher();
         }
+        // The text stays on screen with Retry, which the next server or the user takes up.
+        RenewOutcome::Unavailable => {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.managed_renewal_failed_for = Some(expired);
+                l.authentication_required = false;
+                l.server_unavailable = true;
+            }
+            s.phase = crate::Phase::Failed;
+        }
     }
     true
+}
+
+/// Attaches the window again when its local server died or another one runs. A window on a
+/// remote server takes no notice.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::launcher) fn poll_local_server(s: &mut State) -> bool {
+    let changed = s.screen.launcher().is_some_and(|l| {
+        l.local_connection()
+            && l.host
+                .as_ref()
+                .is_some_and(crate::platform::LocalHost::take_server_change)
+    });
+    changed && reattach(s)
+}
+
+/// Retry after the local server stayed away. False when that is not why the window waits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn retry_local_server(s: &mut State) -> bool {
+    let Some(l) = s
+        .screen
+        .launcher()
+        .filter(|l| l.server_unavailable && l.local_connection())
+    else {
+        return false;
+    };
+    if let Some(host) = &l.host {
+        host.forget_server_starts();
+    }
+    reattach(s)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reattach(s: &mut State) -> bool {
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if !l.local_connection() || l.managed_renewal.is_some() {
+        return false;
+    }
+    let Some(current) = l.connection.clone() else {
+        return false;
+    };
+    l.managed_renewal_failed_for = None;
+    l.managed_renewal_attempts = 0;
+    crate::settings::authentication_required(s, &current)
 }

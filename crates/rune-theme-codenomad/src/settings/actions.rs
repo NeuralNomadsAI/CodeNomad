@@ -2,17 +2,6 @@ use super::icons;
 use crate::button::{Button, ButtonVariant, ControlSize};
 use rune::El;
 
-pub fn text_link_button<S: 'static>(
-    label: &str,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    Button::link(label)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
-}
-
 #[derive(Clone, Copy)]
 pub enum ActionIcon {
     Link,

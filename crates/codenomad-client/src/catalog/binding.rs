@@ -191,8 +191,9 @@ impl Backend {
         let placement = row["listWorktreeSlug"]
             .as_str()
             .filter(|slug| valid_id(slug));
+        // A placement is the server's proof; "root" covers a subfolder of the project.
         if !crate::server_path::same(&project.path, directory)
-            && !placement.is_some_and(|slug| slug != "root")
+            && placement.is_none()
             && !self
                 .session_directories(project)
                 .await?
@@ -225,6 +226,7 @@ impl Backend {
         if !valid_id(id) || id.starts_with("ses_cn_schedule_") {
             return Err("invalid session".into());
         }
+        let mark = self.client.sse_hub().begin_undo_read();
         let response = self
             .client
             .get(format!(
@@ -288,7 +290,7 @@ impl Backend {
                     .iter()
                     .any(|d| crate::server_path::same(d, directory))
             } else {
-                placement.is_some_and(|slug| slug != "root")
+                placement.is_some()
             };
             if !owned {
                 return Err("foreign session location".into());
@@ -309,6 +311,9 @@ impl Backend {
             .as_str()
             .filter(|id| valid_id(id))
             .map(str::to_owned);
+        self.client
+            .sse_hub()
+            .note_read_undo(&project.id, id, revert_boundary.as_deref(), mark);
         Ok((
             backend,
             info,

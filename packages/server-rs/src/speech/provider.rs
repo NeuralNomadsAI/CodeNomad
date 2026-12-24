@@ -1,6 +1,7 @@
 //! OpenAI-compatible HTTP provider for STT (`POST /audio/transcriptions`) and
 //! streaming TTS (`POST /audio/speech`), with manual multipart encoding and zero credential logging.
 use std::{
+    borrow::Cow,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -16,7 +17,10 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::config::{DEFAULT_BASE_URL, NormalizedSpeechSettings, js_trim};
+use super::{
+    config::{DEFAULT_BASE_URL, DEFAULT_STT_MODEL, NormalizedSpeechSettings, js_trim},
+    live_transcription::uses_live_transcription,
+};
 
 const MAX_TRANSCRIPTION_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
@@ -176,10 +180,7 @@ fn sanitize_header_filename(raw: &str) -> String {
 
 fn uses_gpt_transcribe(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
-    lower == "gpt-transcribe"
-        || lower.starts_with("gpt-transcribe-")
-        || lower == "gpt-live-transcribe"
-        || lower.starts_with("gpt-live-transcribe-")
+    lower == "gpt-transcribe" || lower.starts_with("gpt-transcribe-")
 }
 
 fn build_multipart_body(
@@ -316,6 +317,14 @@ pub(super) async fn transcribe(
         return Err(ProviderError::Cancelled);
     }
     let api_key = settings.api_key.as_deref().ok_or(ProviderError::NotConfigured)?;
+    // The live model is for live dictation only. The file endpoint refuses it, and its live session
+    // drops words fed faster than real time (56 s sent at once came back cut by more than half), so
+    // a finished recording goes here with the default model.
+    let mut settings = Cow::Borrowed(settings);
+    if uses_live_transcription(&settings.stt_model) {
+        settings.to_mut().stt_model = DEFAULT_STT_MODEL.into();
+    }
+    let settings = settings.as_ref();
     let url = endpoint_url(settings.base_url.as_deref(), "audio/transcriptions")?;
     let started_at = Instant::now();
     let extension = extension_for_mime(&input.mime_type);

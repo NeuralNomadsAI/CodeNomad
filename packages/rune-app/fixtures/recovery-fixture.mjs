@@ -8,6 +8,7 @@ import {mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {FixtureStore} from './fixture-store.mjs'
+import {fixtureDatabase} from './fixture-database.mjs'
 import {waitForRustOrigin} from './fixture-origin.mjs'
 import {suspendedFormResponse,textStream} from './fixture-response.mjs'
 import {privateEnvironment} from './private-profile.mjs'
@@ -22,6 +23,7 @@ const project=path.join(profile,'projects','synthetic')
 await mkdir(project,{recursive:true})
 const session='ses_recovery_synthetic'
 const store=new FixtureStore(600)
+const database=fixtureDatabase(profile)
 if(suspend)store.rows[410].content.push({type:'tool',id:'reveal',name:'read',state:{
   status:'completed',input:{filePath:'reveal.txt'},output:'Output retained after eviction',
 }})
@@ -31,7 +33,7 @@ let blockOlder=false,staleOlder=false,holdWindow=false,hiddenPermission=false,re
 const permission={id:'permission-suspended',sessionID:session,action:'read',resources:['synthetic.txt'],message:'Permission sent while hidden'}
 const form={id:'form-suspended',sessionID:session,title:'Question received while hidden',fields:[{key:'hidden-answer',type:'string'}]}
 if(suspend)Object.assign(stats,{heldReadStarted:0,heldReadCancelled:0,aroundReads:0,gapPermissionReads:0})
-const record=()=>({id:session,projectID:'global',location:{directory:project},time:{created:1,busy,idle}})
+const record=()=>({id:session,projectID:'global',location:{directory:project},time:{created:1,updated:1,busy,idle}})
 const emit=(type,data)=>{
   const event={id:randomUUID(),type,created:Date.now(),location:{directory:project},data:{sessionID:session,...data}}
   for(const stream of nativeStreams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
@@ -42,6 +44,7 @@ const native=fixtureEndpoint(async(req,res)=>{
   assert.equal(req.headers.authorization,`Basic ${Buffer.from('opencode:fixture-native').toString('base64')}`)
   let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
   const json=value=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(value))}
+  database.sync(record(),store.rows)
   if(url.pathname==='/api/event'){
     stats.nativeConnections++
     res.writeHead(200,{'content-type':'text/event-stream'})
@@ -61,38 +64,8 @@ const native=fixtureEndpoint(async(req,res)=>{
     if(response)return json(response)
   }
   if(suspend&&url.pathname==='/api/model')return json({data:[]})
-  if(url.pathname==='/api/plugin')return json({location:{directory:project},data:[{id:'codenomad',state:{status:'active'}}]})
-  if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)){
-    const {input}=JSON.parse(raw);assert.equal(input.sessionID,session)
-    stats.pages++;if(input.target.kind==='latest')stats.latestReads++
-    if(suspend&&input.target.kind==='around'){stats.aroundReads++;stats.resumedAnchor=input.target.messageID}
-    if(input.target.kind==='before'&&blockOlder){blockOlder=false;stats.blockedPages++;return json({output:{status:'blocked',reason:'anchor_missing'}})}
-    const snapshot=store.window(input.target)
-    if(url.pathname.endsWith('windowUserFilesV1')&&snapshot.status==='window')snapshot.userFiles='reference-v1'
-    if(input.target.kind==='before'&&staleOlder){
-      staleOlder=false;stats.stalePages++
-      store.rows[250].content[0].text='edited during stale page\nété 🦀\nthird line'
-      cutTransport();await new Promise(r=>setTimeout(r,250))
-    }
-    return json({output:snapshot})
-  }
-  if(url.pathname==='/api/rpc/codenomad.session-pruning/outlineLayout'){
-    const {input}=JSON.parse(raw);assert.equal(input.sessionID,session)
-    const entries=store.rows.map((row,seq)=>({
-      id:row.id,seq,type:row.type,
-      tools:row.content?.filter(part=>part.type==='tool').length??0,
-      reasoning:row.content?.filter(part=>part.type==='reasoning').length??0,
-      ...(row.type==='assistant'?{
-        text:row.content.filter(part=>part.type==='text').length,
-        layout:row.content.map(part=>part.type==='tool'?'X':part.type==='reasoning'?'R':'T').join(''),
-        ...(row.content.some(part=>part.type==='tool')?{toolName:row.content.find(part=>part.type==='tool').name}:{}),
-      }:{}),
-    }))
-    const through=Math.max(0,store.rows.length-1)
-    return json({output:{status:'outline',entries,total:store.rows.length,cursor:null,
-      checkpoints:store.rows.length?[{after:-1,through,digest:'a'.repeat(64),changed:true}]:[]}})
-  }
-  if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})
+  if(url.pathname==='/api/plugin')return json({location:{directory:project},data:[]})
+  if(url.pathname==='/api/experimental/space/write')return json(database.write(raw))
   if(url.pathname===`/api/session/${session}/environment`)return json({data:{}})
   if(url.pathname.startsWith(`/api/experimental/session/${session}/instructions/entries/`)&&/^\/api\/experimental\/session\/[^/]+\/instructions\/entries\/[a-z0-9._-]+$/i.test(url.pathname)&&['PUT','DELETE'].includes(req.method)){
     if(req.method==='PUT'){let body;try{body=JSON.parse(raw)}catch{res.statusCode=400;return json({error:'Invalid JSON body'})};if(!body||typeof body.value!=='string'||!body.value.length){res.statusCode=400;return json({error:'Invalid instruction value'})}}
@@ -113,7 +86,7 @@ const native=fixtureEndpoint(async(req,res)=>{
 })
 await new Promise(r=>native.listen(0,'127.0.0.1',r))
 const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:'fixture-backend',CNRS_FIXTURE_URL:`http://127.0.0.1:${native.address().port}/`,
-  CNRS_FIXTURE_PASSWORD:'fixture-native',CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'}
+  CNRS_FIXTURE_PASSWORD:'fixture-native',OPENCODE_DB:database.file,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'}
 const server=spawnRustFixtureChild(serverBinary,
   [path.dirname(project),path.join(profile,'identity.json'),'0','synthetic-only'],{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
 let log='',child,proxy
@@ -185,8 +158,30 @@ try{
       req.resume()
       return
     }
+    // History windows are counted, and faulted, on their way to the server.
+    let body,stale=false
+    if(req.url.includes('/session-history/window')){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk)
+      body=Buffer.concat(chunks)
+      const {target}=JSON.parse(body)
+      stats.pages++;if(target.kind==='latest')stats.latestReads++
+      if(suspend&&target.kind==='around'){stats.aroundReads++;stats.resumedAnchor=target.messageID}
+      if(target.kind==='before'&&blockOlder){
+        blockOlder=false;stats.blockedPages++
+        res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({status:'blocked',reason:'anchor_missing'}));return
+      }
+      if(target.kind==='before'&&staleOlder){staleOlder=false;stale=true}
+    }
     const target=new URL(req.url,origin)
-    const up=request(target,{method:req.method,headers:{...req.headers,host:target.host}},response=>{
+    const up=request(target,{method:req.method,headers:{...req.headers,host:target.host}},async response=>{
+      if(stale){
+        // The page was read before this edit and arrives after the cut.
+        const chunks=[];for await(const chunk of response)chunks.push(chunk)
+        stats.stalePages++
+        store.rows[250].content[0].text='edited during stale page\né€ 🚀\nthird line'
+        cutTransport();await new Promise(r=>setTimeout(r,250))
+        res.writeHead(response.statusCode,response.headers);res.end(Buffer.concat(chunks));return
+      }
       res.writeHead(response.statusCode,response.headers);response.pipe(res)
     })
     if(req.url.startsWith('/api/events?')){
@@ -194,7 +189,8 @@ try{
       res.on('close',()=>{proxyStreams.delete(item);up.destroy()})
     }
     up.on('error',()=>{if(!res.headersSent)res.writeHead(503);res.end()})
-    req.pipe(up)
+    if(body)up.end(body)
+    else req.pipe(up)
   })
   await new Promise(r=>proxy.listen(0,'127.0.0.1',r))
   const base=`http://127.0.0.1:${proxy.address().port}`

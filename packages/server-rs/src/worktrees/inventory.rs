@@ -11,22 +11,28 @@ mod verify;
 
 use super::linked::{conflict, native_error};
 use crate::{App, Error, Workspace};
-pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
+pub use cache::{
+    EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking, invalidate_project,
+};
 pub(crate) use cache::{
     HttpSnapshot, ReadMode, emit_git_changed, emit_git_init_changed, emit_worktrees_changed, http_read,
     http_read_with_local, is_http_inventory_warm, warm_http_snapshot,
 };
 pub(super) use cache::{
-    authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
+    LastKnownLookup, ReadProof, authority_revision, event_revision, git_unusable, history_catalogue, http_list,
+    last_known_catalogue, media_http_read, receipt_catalogue, revision, trigger_background_sse_refresh,
+    workspace_revision,
 };
+pub(super) use config::config_keeps_worktree;
 use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};
 use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;
-pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
+pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read, physical_checkout};
 pub(crate) use layout::{Physical, RootCheckout, probe_root_checkout};
 use layout::{precheck_root, probe_root_checkout_with_pre};
 use root::start_prefetched_location;
 pub(crate) use root::{ScopeRoot, root_supported_with, scope_root};
+pub(super) use scan::default_owner;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{
@@ -36,6 +42,7 @@ use std::sync::{
 use std::time::Duration;
 use timing::{Phase, ScanPhases};
 pub use tree::{Catalogue, Tree, scope};
+pub(super) use verify::checkout_slug;
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const SCAN_TIMEOUT: Duration = REFRESH_TIMEOUT;

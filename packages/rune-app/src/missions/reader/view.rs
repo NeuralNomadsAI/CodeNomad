@@ -7,6 +7,7 @@ use super::{
         view::{mission_status_and_tone, template_label},
     },
     ReaderTarget,
+    graph_view::{graph_body, mode_switch},
     overview_view::overview_body,
     playbook_view::render_playbook,
     task_view::task_body,
@@ -76,7 +77,13 @@ pub(crate) fn view_with_open<S: 'static>(
             .as_ref()
             .filter(|s| s.header.root.id == mid)
     });
-    let (heading, status, info_help, subtitle) = header_meta(panel, target, snapshot);
+    let (mut heading, status, info_help, subtitle) = header_meta(panel, target, snapshot);
+    let graph = snapshot.filter(|_| panel.reader.is_graph_open());
+    if graph.is_some()
+        && let Some(name) = &info_help
+    {
+        heading.clone_from(name);
+    }
     let header_action = match (target, snapshot, open_conversation) {
         (
             ReaderTarget::Task {
@@ -88,7 +95,7 @@ pub(crate) fn view_with_open<S: 'static>(
             .tasks
             .find_by_id_or_key(task_id, task_key)
             .and_then(|task| {
-                let actors = panel.observation.current_actors();
+                let actors = panel.detail.current_actors();
                 task_conversation_with_actors(
                     snap.header.root.coordinator_session_id(),
                     &actors,
@@ -118,9 +125,30 @@ pub(crate) fn view_with_open<S: 'static>(
         &heading,
         status.as_ref().map(|(label, tone)| (label.as_str(), *tone)),
         subtitle.as_deref(),
-        header_action,
+        header_action
+            .into_iter()
+            .chain(mode_switch(panel, target, &scoped)),
         close_btn,
     );
+
+    let mut page = col()
+        .full_width()
+        .full_height()
+        .reading_surface()
+        .key("mission-reader")
+        .role("region")
+        .label(heading)
+        .child(header);
+    if let Some(snapshot) = graph {
+        if panel.detail.failed && !panel.detail.busy() {
+            page = page.child(
+                mtheme::reader_column(col().children(detail_failure(&scoped)))
+                    .key("mission-reader-detail-failed"),
+            );
+        }
+        let mission = &snapshot.header.root.id;
+        return page.child(graph_body(panel, snapshot, mission, &scoped));
+    }
 
     let mut content = col().full_width().separate(Space::Lg);
     if let Some(tip) = info_help.as_deref() {
@@ -153,29 +181,7 @@ pub(crate) fn view_with_open<S: 'static>(
                     content = task_body(
                         content, panel, snapshot, project_id, mission_id, task, &scoped,
                     );
-                } else if panel.reader.lookup_failed().is_some() {
-                    let retry_owner = scoped.clone();
-                    content = content
-                        .child(feedback::error_note(t("missionsPanel.pages.failed")))
-                        .child(
-                            layout::action_row().child(
-                                Button::ghost(t("missionsPanel.reader.retry"))
-                                    .on_press_tx(move |s: &mut S, tx| {
-                                        if let Some(p) = retry_owner.get(s) {
-                                            p.reader.clear_lookup_error();
-                                            p.wake();
-                                            tx.instant();
-                                        }
-                                    })
-                                    .key("mission-reader-detail-retry")
-                                    .build(),
-                            ),
-                        );
-                } else if panel.detail.busy()
-                    || (!panel.detail.failed
-                        && snapshot.tasks.len() < snapshot.header.tasks.page.total
-                        && !panel.detail.lookup_settled(task_id, task_key))
-                {
+                } else if panel.detail.busy() {
                     content = content.child(feedback::status_note(t("missions.control.loading")));
                 } else if panel.detail.failed {
                     retry_detail = true;
@@ -186,61 +192,41 @@ pub(crate) fn view_with_open<S: 'static>(
             }
             ReaderTarget::Playbook { .. } => {}
         }
-        let target_missing_lookup_failed = matches!(
-            target,
-            ReaderTarget::Task { task_id, task_key, .. }
-            if snapshot.tasks.find_by_id_or_key(task_id, task_key).is_none()
-        ) && panel.reader.lookup_failed().is_some();
-        if panel.reader.pending_lookup().is_some() {
-            if panel.detail.failed && !panel.detail.busy() {
-                retry_detail = true;
-            } else {
-                content = content.child(feedback::status_note(t("missions.control.loading")));
-            }
-        } else if panel.reader.lookup_failed().is_some() && !target_missing_lookup_failed {
-            content = content.child(feedback::error_note(t("missionsPanel.pages.failed")));
-        } else if panel.reader.lookup_missing().is_some() {
-            content = content.child(feedback::status_note(t("missions.control.reader.missing")));
-        }
     } else if panel.detail.failed {
         retry_detail = true;
     } else {
         content = content.child(feedback::status_note(t("missions.control.loading")));
     }
     if retry_detail {
-        let retry_owner = scoped.clone();
-        content = content
-            .child(feedback::error_note(t("missionsPanel.pages.failed")))
-            .child(
-                layout::action_row().child(
-                    Button::ghost(t("missionsPanel.reader.retry"))
-                        .on_press_tx(move |s: &mut S, tx| {
-                            if let Some(p) = retry_owner.get(s) {
-                                p.detail.retry();
-                                p.wake();
-                                tx.instant();
-                            }
-                        })
-                        .key("mission-reader-detail-retry")
-                        .build(),
-                ),
-            );
+        content = content.children(detail_failure(&scoped));
     }
 
-    col()
-        .full_width()
-        .full_height()
-        .reading_surface()
-        .key("mission-reader")
-        .role("region")
-        .label(heading)
-        .child(header)
-        .child(
-            primitives::scroll()
-                .remaining()
-                .child(mtheme::reader_column(content))
-                .hover_scrollbar(),
-        )
+    page.child(
+        primitives::scroll()
+            .remaining()
+            .child(mtheme::reader_column(content))
+            .hover_scrollbar(),
+    )
+}
+
+/// Says that tasks could not be read, with a retry.
+fn detail_failure<S: 'static>(scoped: &Scoped<S>) -> [El; 2] {
+    let owner = scoped.clone();
+    [
+        feedback::error_note(t("missionsPanel.pages.failed")),
+        layout::action_row().child(
+            Button::ghost(t("missionsPanel.reader.retry"))
+                .on_press_tx(move |s: &mut S, tx| {
+                    if let Some(p) = owner.get(s) {
+                        p.detail.retry();
+                        p.wake();
+                        tx.instant();
+                    }
+                })
+                .key("mission-reader-detail-retry")
+                .build(),
+        ),
+    ]
 }
 
 fn header_meta(
@@ -289,10 +275,8 @@ fn header_meta(
                 } else {
                     task.title.clone()
                 };
-                let coordinator = snap.header.root.coordinator_session_id();
-                let actors = panel.observation.actor_states();
                 let asked = panel.questions().by_task.contains_key(&task.id);
-                let meta = classify_row_state(task, coordinator, Some(&actors), asked).meta();
+                let meta = classify_row_state(task, asked).meta();
                 let role = role_label(task.role());
                 let info = if role.is_empty() {
                     format!("{} · {}", task.key, meta.label)

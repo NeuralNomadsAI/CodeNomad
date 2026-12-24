@@ -18,7 +18,7 @@ Prefer a protected environment/service secret over embedding a password in comma
 ## Bootstrap a persistent password {#bootstrap}
 
 1. Start locally without a runtime password override. To bootstrap on loopback without a certificate setup first, use `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. On the backend machine, open `/auth/token` at the printed **Local Connection URL**, and submit the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
+2. On the backend machine, open `<Local Connection URL>/auth/token#<token>` in a browser. Use the printed **Local Connection URL** and replace `<token>` with the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. The token is valid for 60 seconds. Do not share that output.
 3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password (this machine only)**.
 4. Choose **Set password**, fill **New password** and **Confirm password** with at least eight characters, then choose **Save password**.
 5. On the next launch, omit `--generate-token` and use the saved password on the loopback HTTP listener. For remote HTTPS, configure [trusted TLS and device pairing](remote-access.md).
@@ -29,18 +29,18 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 ## Browser sessions and revocation {#sessions}
 
-When the desktop app launched the local server without a password, it can renew an expired managed session in place. Drafts stay open. Check the outcome of an action before retrying it.
+The desktop app opens and renews its session on its own local server without asking, even when a server password is set. Drafts stay open. Check the outcome of an action before retrying it. If that server stops unexpectedly, the window starts it again and takes the conversation back up.
 
 Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name) with `HttpOnly`, `SameSite=Lax` and `Path=/`. The separate paired-device cookie also has `Secure`. The local cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
-Deliberately signing out revokes the current local session. For a managed desktop session, it also revokes the app's right to renew it automatically. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
+Deliberately signing out revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller: browsers must sign in again, and the desktop window reopens its session by itself. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
 Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Use host loopback for password changes, Remote Control management and desktop-window proxy tools. SideCar pages and WebSockets also use loopback by default. **Open SideCars over HTTPS** in **Settings → SideCars** on the host grants paired direct HTTPS browsers access to both; enable it only if those users may use your SideCar services. The tunnel blocks SideCar pages and WebSockets. [Connect reverse proxies to the HTTPS listener](remote-access.md#upgrading) to keep the pairing and origin checks. A proxy that reaches the loopback HTTP listener has host privileges and needs its own access controls. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
 For suspected compromise:
 
 1. Restrict network exposure and set a new password on the host, or change your runtime secret and restart.
-2. Restart the backend to invalidate its existing local sessions.
+2. Restart the backend to invalidate its existing local sessions. On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 3. Under **Remote Control → Paired devices**, **Revoke** unknown devices separately. Stop Remote Control if you need to cut off its entire access path immediately.
 4. Review affected files, provider accounts and native OpenCode activity. Check for changes from work admitted before access was cut off.
 
@@ -71,7 +71,7 @@ OpenCode owns provider connections and its global conversation storage. CodeNoma
 | Material | Handling |
 | --- | --- |
 | Passwords, bootstrap tokens, pairing links, cookies | Never paste into issues, screenshots, shell transcripts or shared logs. |
-| `auth.json`, TLS private keys, tunnel identity, configuration secrets | Protect with OS permissions and encrypted backups; do not upload complete directories for support. |
+| `auth.json`, `runtime.json`, TLS private keys, tunnel identity, configuration secrets | Protect with OS permissions and encrypted backups; do not upload complete directories for support. |
 | Conversation text, attachments, workspace paths and remote addresses | Review/redact before sharing; they can identify people, projects or infrastructure. |
 | Provider keys and speech credentials | Enter only in the intended settings/credential owner; check which provider receives data. See [Voice](voice.md). |
 | Debug/trace logs and network captures | Collect only what is needed, inspect locally and redact before reporting. Do not assume every downstream tool's output is secret-free. |

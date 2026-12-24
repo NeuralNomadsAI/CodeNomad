@@ -1,9 +1,13 @@
 //! Domain types, bounds, validation, and OpenCode prompt framing for Direct threads (`Fil direct`).
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+
+use crate::opencode::prompt::{BASE64_MARKER, data_uri};
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -19,6 +23,8 @@ pub const MAX_CHOICE_ID_CHARS: usize = 64;
 pub const MAX_CHOICE_LABEL_CHARS: usize = 120;
 pub const MAX_CLIENT_MESSAGE_ID_CHARS: usize = 128;
 pub const MAX_SOURCE_FIELD_CHARS: usize = 128;
+/// File names and types are kept in the store, which other threads share.
+pub const MAX_FILE_FIELD_CHARS: usize = 255;
 pub const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +99,58 @@ pub struct DeliveryState {
     pub attempts: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FormStatus {
+    Pending,
+    Answered,
+    Cancelled,
+}
+
+/// A native OpenCode question form shown as a card. OpenCode owns its state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormCard {
+    pub id: String,
+    pub session_id: String,
+    pub title: String,
+    pub fields: Vec<serde_json::Value>,
+    pub status: FormStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<serde_json::Value>,
+}
+
+/// A file attached to a reply, as OpenCode's prompt takes it: `uri` is `data:<mime>;base64,<bytes>`.
+/// It lives for one request only; a retry sends it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyFile {
+    pub name: String,
+    pub uri: String,
+}
+
+/// What a message keeps of an attached file. `sha256` digests the bytes as sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+pub fn describe_file(file: &ReplyFile) -> Result<MessageFile, &'static str> {
+    let invalid = "attachment must be a base64 data URI";
+    let (metadata, payload) = data_uri(&file.uri).ok_or(invalid)?;
+    let mime = &metadata[..BASE64_MARKER.find(metadata).ok_or(invalid)?.start()];
+    let bytes = STANDARD.decode(payload).map_err(|_| "attachment data is invalid")?;
+    Ok(MessageFile {
+        name: sanitize_line(&file.name, MAX_FILE_FIELD_CHARS)?,
+        mime: sanitize_line(mime, MAX_FILE_FIELD_CHARS)?,
+        size: bytes.len() as u64,
+        sha256: crate::sessions::user_files::digest(&bytes),
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -101,6 +159,8 @@ pub struct DirectMessage {
     pub sender: Sender,
     pub kind: MessageKind,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<MessageFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +176,28 @@ pub struct DirectMessage {
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<FormCard>,
+}
+
+impl DirectMessage {
+    /// Whether an unseen message still deserves the user's attention.
+    pub fn counts_as_unread(&self) -> bool {
+        self.sender == Sender::Agent && self.form.as_ref().is_none_or(|form| form.status == FormStatus::Pending)
+    }
+
+    pub fn has_pending_form(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.status == FormStatus::Pending)
+    }
+
+    /// The text, or the file names of a reply made of files alone.
+    pub fn readable_text(&self) -> Cow<'_, str> {
+        if self.text.is_empty() {
+            self.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ").into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,7 +365,12 @@ pub fn validate_choices(raw: Vec<Choice>) -> Result<Vec<Choice>, &'static str> {
 
 /// Frames a human direct-thread reply for delivery into the target OpenCode session.
 /// Explicitly distinguishes direct messages from permission approvals, forms, and Wayfinder gates.
-pub fn format_session_prompt(thread: &DirectThread, reply: &DirectMessage, choice_label: Option<&str>) -> String {
+pub fn format_session_prompt(
+    thread: &DirectThread,
+    reply: &DirectMessage,
+    choice_label: Option<&str>,
+    spoken: bool,
+) -> String {
     let mut header = format!("[CodeNomad Direct Reply · thread={} · message={}]", thread.id, reply.id);
     if let Some(target_msg) = reply.in_reply_to.as_deref() {
         header.push_str(&format!("\n[In reply to: {target_msg}]"));
@@ -301,8 +388,14 @@ pub fn format_session_prompt(thread: &DirectThread, reply: &DirectMessage, choic
         }
     }
     header.push_str(
-        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]\n\n",
+        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]",
     );
+    if spoken {
+        header.push_str(
+            "\n[Note: The user hears your answer read aloud. Answer in this Direct thread in a few plain spoken sentences, without code, lists or IDs.]",
+        );
+    }
+    header.push_str("\n\n");
     header.push_str(&reply.text);
     header
 }

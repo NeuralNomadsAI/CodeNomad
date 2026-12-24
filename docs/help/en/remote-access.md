@@ -17,14 +17,14 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 ## Enable direct access {#enable-direct-access}
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
-2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
+2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then choose **File → Quit Completely** and reopen CodeNomad.
 3. Use a LAN or Tailscale address from **Reachable addresses**, or [configure a DNS alias](#upgrading). For a generated certificate on a direct address, CodeNomad verifies it using the pairing link or QR code. Browsers and configured aliases use [trusted TLS](#tls).
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
-The disclosure opens automatically while the server listens beyond localhost. To stop listening on network interfaces, turn the switch off and restart, or relaunch the CLI with loopback binding. If you also use a reverse proxy, remove its route to stop access through it.
+The disclosure opens automatically while the server listens beyond localhost. To stop listening on network interfaces, turn the switch off, choose **File → Quit Completely** and reopen CodeNomad, or relaunch the CLI with loopback binding. Until then, the server keeps listening. If you also use a reverse proxy, remove its route to stop access through it.
 
-To use another HTTPS port, enter it in **Port** under **Listening mode** (1024 to 65535; leave empty for 9898), choose **Save**, then restart CodeNomad. If the port is busy at launch, CodeNomad uses a free one and shows it in **Reachable addresses**. Devices paired over direct HTTPS must be paired again after a port change.
+To use another HTTPS port, enter it in **Port** under **Listening mode** (1024 to 65535; leave empty for 9898), choose **Save**, then **File → Quit Completely**, and reopen CodeNomad. If the port is busy at launch, CodeNomad uses a free one and shows it in **Reachable addresses**. Devices paired over direct HTTPS must be paired again after a port change.
 
 ### Headless server on a local network {#headless-local-network}
 
@@ -67,7 +67,7 @@ Do not assume port 9898 or 9899: omitted ports can fall back when busy. An expli
 
 ## Administrator policy {#administrator-policy}
 
-An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It takes precedence over `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address for direct HTTPS pairing on that network, or `127.0.0.1` for local access. `CODENOMAD_REMOTE_CONTROL=disabled` turns off the tunnel and disables both new pairings and existing device credentials, including those for direct HTTPS. See [Remote Control policy](remote-control.md#administrator-policy).
+An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It takes precedence over `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address for direct HTTPS pairing on that network, or `127.0.0.1` for local access. `CODENOMAD_REMOTE_CONTROL=disabled` turns off the tunnel and disables both new pairings and existing device credentials, including those for direct HTTPS. See [Remote Control policy](remote-control.md#administrator-policy). On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 
 ## Accepted HTTPS addresses {#upgrading}
 
@@ -83,7 +83,7 @@ Give the proxy a certificate trusted by clients for `code.example.test`. Configu
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
-Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
+Use host loopback for Remote Control management (`/api/remote-control/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
 
 The `/api/sidecars` registration APIs are available to local clients and paired devices. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. For server management, see [Save a remote server](#saved-servers).
 
@@ -93,7 +93,7 @@ The `/api/sidecars` registration APIs are available to local clients and paired 
 
 1. Use a certificate whose Subject Alternative Names (SANs) cover the address the browser opens: the advertised IP or the hostname of a [configured HTTPS alias](#upgrading). For a private LAN IP, use the [generated local CA](#generated-certificates) or another CA that your browser trusts.
 2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain. If a reverse proxy terminates browser TLS, put the browser-facing certificate on the proxy and configure the backend certificate for the proxy’s HTTPS connection separately.
-3. Restart CodeNomad, choose the matching **HTTPS address** for pairing, then open the link in a browser that trusts the certificate for that address.
+3. Restart CodeNomad, choose the matching **HTTPS address** for pairing, then open the link in a browser that trusts the certificate for that address. On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 
 Custom certificate files are read at startup and are never rewritten by CodeNomad. You own renewal and the restart needed to load renewed files. `--tlsSANs` configures generated certificates; it cannot add names to a supplied certificate. Protect private keys and trust only certificates whose host identity you have verified.
 
@@ -136,7 +136,7 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 In the tab bar, a server icon marks a remote project and an app window marks a SideCar.
 
-On a paired device, **Browse** shows the host computer’s recent tabs by default. Select the phone icon for the mobile app or the globe for a browser to see tabs opened from that client.
+On a paired phone or browser, **Recent tabs** starts with the tabs opened from it. To see the host computer’s tabs or another device’s, select it in **Browse**.
 
 In **Browse**, the selected device’s name and icon use the theme’s accent color. The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom, below the divider.
 
@@ -144,7 +144,7 @@ In an empty tab, **Browse** keeps **This computer** and your saved servers visib
 
 Paired phones stay visible while you browse a server. Select the server icon in the Recent tabs header to see its name and address. Phones paired only with a saved server appear in its **Recent tabs**.
 
-The remote folder picker opens next to the server row. Click outside it or press `Esc` to close it. On Windows, macOS and Linux, the desktop app uses the system folder picker for local folders.
+The remote folder picker opens next to the server row. Click outside it or press `Esc` to close it. On Windows, macOS and Linux, the desktop app uses the system folder picker for local folders. If the system picker fails to open, the app's own folder picker opens instead.
 
 **Recent tabs** groups folders and SideCars by the device that opened them. A remote folder opened from this computer stays in this computer’s history. Select a paired phone to see its recent and last synced open tabs. Opening one here leaves it open on the phone. [Restore remote tabs](projects.md#restore-remote-tabs).
 

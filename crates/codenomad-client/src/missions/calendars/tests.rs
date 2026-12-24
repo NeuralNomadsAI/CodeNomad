@@ -30,13 +30,11 @@ fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summ
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some("Daily review".into()),
         objective: "Review open changes".into(),
         status,
         run_state,
         coordinator_session_id: "ses_coord_1".into(),
-        actor_count: 1,
         updated_at: 1000.0,
         revision: 1,
         finish_sequence: None,

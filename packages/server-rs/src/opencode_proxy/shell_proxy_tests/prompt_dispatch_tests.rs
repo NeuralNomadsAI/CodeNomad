@@ -572,9 +572,11 @@ async fn memory_disabled_short_circuit_retries_failed_cleanup_and_resumes_after_
     assert_eq!(deletes, 0);
     assert_eq!(reads, 3);
 
-    // 3. Re-enabling memoryEnabled in config.yaml invalidates the cleaned set, so disabling again cleans once.
+    // 3. Once re-enabled, the titles are written once while they do not change, and disabling removes them again.
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
     let _ = send().await;
+    let _ = send().await;
+    assert_eq!(h.native.memory_puts.load(Relaxed), 1, "an unchanged memory entry makes no request");
 
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: false\n").unwrap();
     let (reads, deletes) = send().await;

@@ -193,7 +193,7 @@ impl Pictures {
         }
     }
 
-    #[cfg(test)]
+    /// [`Self::poll_with`] for a view that no transcript rows own.
     pub(crate) fn poll(
         &mut self,
         reads: &crate::platform::reads::Reads,

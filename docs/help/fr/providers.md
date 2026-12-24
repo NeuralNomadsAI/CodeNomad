@@ -4,7 +4,7 @@ L’authentification des fournisseurs appartient au service OpenCode connecté, 
 
 ## Connecter un fournisseur de modèles ou de recherche {#connect}
 
-1. Ouvrez un espace de travail, puis **Paramètres → Fournisseurs**. **Modèles** est déplié au départ ; dépliez **Recherche web** pour les fournisseurs de recherche. **Images** regroupe les réglages d'images.
+1. Ouvrez un espace de travail, puis **Paramètres → Fournisseurs**. **Modèles** est déplié au départ ; dépliez **Recherche web** pour les fournisseurs de recherche. **Images** regroupe les réglages d'images. **Voix** les [fournisseurs vocaux](#voice).
 2. Dans ce groupe, choisissez **Sélectionner un fournisseur**, puis **Connecter**. Pour un fournisseur de modèles déjà présent dans la liste, utilisez **Ajouter un compte** (+) dans sa ligne, y compris pour sa première connexion.
 3. Pour un fournisseur de modèles, effectuez la **Méthode d'authentification** native proposée : clé API, OAuth ou commande. Pour OAuth, utilisez **Ouvrir la page d'autorisation** et ne soumettez un code d’autorisation que si demandé. Les fournisseurs de recherche se connectent avec une clé API.
 4. Vérifiez la ligne du fournisseur configuré après la fin.
@@ -34,9 +34,11 @@ Avec plusieurs identifiants enregistrés sur une intégration prise en charge, *
 | GitHub Copilot | OAuth avec quota de requêtes premium lisible ; les identifiants de points d’accès d’entreprise ne sont pas des candidats lisibles. |
 | Offres de codage | À clé : `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console, Claude et Google peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
+Avant un prompt ou une commande personnalisée et après un refus de quota, CodeNomad ne quitte qu'un compte saturé. À la fin de chaque étape d'un tour, il change aussi dès qu'une fenêtre du compte courant est utilisée à 95 %, vers un compte sous les 95 %. S'il n'y en a aucun, il épuise le compte courant, puis prend le suivant qui a encore du quota. Un compte que vous choisissez vous-même à 95 % ou plus est conservé jusqu'à saturation. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console, Claude et Google peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé. Tant que trois conversations ou plus travaillent sur ce fournisseur, la marge est de 90 % au lieu de 95 %.
 
-La sélection automatique s’applique avant l’envoi et lors des nouvelles tentatives après épuisement de quota pour les identifiants enregistrés admissibles ci-dessus. Lorsqu’aucun compte admissible n’a de quota disponible, CodeNomad lit l’heure de réinitialisation de la fenêtre saturée dans le lecteur d’utilisation du fournisseur (natif ou plugin) ou dans la réponse d’erreur : si la réinitialisation a lieu dans moins de 26 heures, il cale la nouvelle tentative native d’OpenCode sur cette heure (le tour reste en attente tant que vous ne l’interrompez pas) ; sinon il arrête les tentatives répétées. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
+Quand un tour s’arrête sur un refus de quota et que la réinitialisation est annoncée dans moins de 26 heures, CodeNomad relance la conversation une fois à cette heure-là. Pour un fournisseur qui prend en charge **Sélection automatique du compte**, l’option doit être activée ; tout autre fournisseur, natif ou de plugin, ne demande aucun réglage. L’heure vient du lecteur d’utilisation du fournisseur ou de son erreur. D’ici là, un avis dans la conversation indique cette heure, et **Annuler** abandonne la relance. CodeNomad ne relance jamais une conversation de sous-agent ou de Mission, un tour que vous avez arrêté, une conversation où quelque chose s’est passé depuis, ni une dont le modèle a changé. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
+
+Avec **Sélection automatique du compte**, CodeNomad change aussi de compte pendant la pause qu'OpenCode marque avant une nouvelle tentative. La pause garde sa durée : pour utiliser le nouveau compte tout de suite, arrêtez le tour et renvoyez. Quand un tour échoue sur un refus de quota, CodeNomad change de compte et relance la conversation une fois, sans message visible.
 
 Quand le quota est épuisé, l’en-tête de la session affiche **Quota épuisé** et un compte à rebours. Au-dessus de la zone de saisie, un avis indique l’heure locale de la prochaine tentative automatique et le fournisseur s’il est connu. Cet avis disparaît à la fin de l’attente et ne figure pas dans l’historique.
 
@@ -109,6 +111,10 @@ Gardez les jetons/cookies hors de l’historique shell, des captures et des rapp
 Les changements s’enregistrent automatiquement. **Par défaut / hérité** utilise la configuration héritée ou le choix natif enregistré ; un remplacement Projet l’emporte sur Global. **Désactivé** coupe la recherche à la portée sélectionnée ; **Fournisseur automatique** demande la sélection automatique native. **Déconnecter** retire une clé de recherche enregistrée ; une connexion fournie par une variable d’environnement est indiquée en lecture seule et n’a pas de **Déconnecter**.
 
 Les identifiants de recherche restent globaux au service même si le choix du fournisseur est propre au Projet. Enregistrer une clé ne la sélectionne pas comme recherche par défaut. Pour la configuration native, voir la [documentation OpenCode](https://opencode.ai/v2/docs/) et la [configuration d’OpenCode](opencode.md).
+
+## Fournisseurs vocaux {#voice}
+
+Dans **Paramètres → Fournisseurs**, dépliez **Voix**. On y trouve **OpenAI**, **Gemini** et les services compatibles avec l’API vocale d’OpenAI que vous ajoutez, chacun avec l’état de sa clé, ce qu’il sait faire et ses actions. L’ajout et la modification ouvrent une boîte de dialogue ; effacer une clé ou retirer un service demande confirmation. Ce sont des réglages du serveur CodeNomad, disponibles sans projet ouvert, entre lesquels [Voix](voice.md#configure) choisit.
 
 ## Génération et stockage d'images {#images}
 

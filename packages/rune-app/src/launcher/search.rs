@@ -13,6 +13,9 @@ use codenomad_client::{
 };
 use std::{collections::HashSet, time::Duration};
 
+/// Reads a search chains by itself before it asks for "More".
+pub(crate) const AUTO_READS: u8 = 32;
+
 type SearchFlight = (
     Sender<()>,
     Receiver<Result<FilterPage>>,
@@ -31,6 +34,12 @@ pub(crate) struct Search {
     refresh: bool,
     next: Option<FilterCursor>,
     advance: bool,
+    /// Reads since the search started or "More" was asked.
+    reads: u8,
+    /// What the running search has returned: the rows to keep once it is complete.
+    returned: HashSet<String>,
+    /// Set while rows found under another worktree or archive filter are still kept.
+    carried: bool,
     title_pass: bool,
     title_pass_complete: bool,
 }
@@ -192,6 +201,20 @@ impl Search {
         self.children.clear();
     }
 
+    /// Marks the kept rows when the search restarts under another filter.
+    fn note_filter(&mut self, new: Option<&Scope>) {
+        self.carried |= self.scope.as_ref().zip(new).is_some_and(|(old, new)| {
+            old.directory != new.directory || old.archived != new.archived
+        });
+    }
+
+    /// Drops the rows the running search has not returned.
+    fn keep_returned(&mut self) {
+        self.rows.retain(|row| self.returned.contains(&row.id));
+        self.children.retain(|id| self.returned.contains(id));
+        self.carried = false;
+    }
+
     fn has_more(&self) -> bool {
         self.next.is_some() || (self.title_pass && self.title_pass_complete)
     }
@@ -205,6 +228,7 @@ impl Search {
     pub fn advance(&mut self) {
         if self.result.is_none() && self.has_more() {
             self.advance = true;
+            self.reads = 0;
         }
     }
 
@@ -381,6 +405,16 @@ pub(crate) fn finish_pending_fixture_page(
     rows: Vec<codenomad_client::catalog::Member>,
     next: Option<FilterCursor>,
 ) {
+    finish_pending_fixture(s, Ok(FilterPage { rows, next }));
+}
+
+#[cfg(test)]
+pub(crate) fn fail_pending_fixture_page(s: &mut State) {
+    finish_pending_fixture(s, Err("search failed".into()));
+}
+
+#[cfg(test)]
+fn finish_pending_fixture(s: &mut State, page: Result<FilterPage>) {
     {
         let l = s.screen.launcher_mut().unwrap();
         let append = l.search_results.result.as_ref().is_some_and(|r| r.3);
@@ -394,7 +428,7 @@ pub(crate) fn finish_pending_fixture_page(
             .begin_session_archive_read();
         let (cancel, _cancelled) = bounded(1);
         let (out, input) = bounded(1);
-        out.try_send(Ok(FilterPage { rows, next })).unwrap();
+        out.try_send(page).unwrap();
         l.search_results.result = Some((cancel, input, archive_read, append));
     }
     assert!(poll(s));
@@ -430,6 +464,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         if !keep_rows {
             l.search_results = Search::default();
         }
+        l.search_results.note_filter(scope.as_ref());
         if let (Some(scope), Some(project)) = (scope, l.project.clone()) {
             let backend = scope.backend.clone();
             let query = scope.query.clone();
@@ -442,6 +477,11 @@ pub(super) fn poll(s: &mut State) -> bool {
             if !append {
                 l.search_results.next = None;
                 l.search_results.title_pass_complete = false;
+                l.search_results.reads = 0;
+            }
+            // Also the full scan "More" starts after a title search: it is a new pass.
+            if continuation.is_none() {
+                l.search_results.returned.clear();
             }
             let (cancel, cancelled) = bounded(1);
             let (out, input) = bounded(1);
@@ -495,10 +535,6 @@ pub(super) fn poll(s: &mut State) -> bool {
             scope
                 .backend
                 .publish_session_search(&scope.project_id, &rows, &archive_read);
-            if !append {
-                l.search_results.rows.clear();
-                l.search_results.children.clear();
-            }
             let mut ids: HashSet<_> = l
                 .search_results
                 .rows
@@ -506,6 +542,7 @@ pub(super) fn poll(s: &mut State) -> bool {
                 .map(|row| row.id.clone())
                 .collect();
             for row in rows {
+                l.search_results.returned.insert(row.session.id.clone());
                 if row.parent.is_some() {
                     l.search_results.children.insert(row.session.id.clone());
                 }
@@ -521,13 +558,24 @@ pub(super) fn poll(s: &mut State) -> bool {
                 }
             }
             l.search_results.ready = true;
+            l.search_results.reads = l.search_results.reads.saturating_add(1);
             if next.is_none() {
                 l.search_results.title_pass_complete = l.search_results.title_pass;
+                // Only a complete search can tell that an earlier row is gone.
+                l.search_results.keep_returned();
             }
+            l.search_results.advance = next.is_some() && l.search_results.reads < AUTO_READS;
             l.search_results.next = next;
+            if l.search_results.advance {
+                (l.wake)();
+            }
         }
         Err(_) => {
             l.search_results.failed = true;
+            // Nothing will say which rows of the previous filter still match this one.
+            if l.search_results.carried {
+                l.search_results.keep_returned();
+            }
             #[cfg(target_arch = "wasm32")]
             if !crate::platform::pairing::required(s) {
                 crate::platform::pairing::observe(s);

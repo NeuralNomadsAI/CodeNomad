@@ -2,13 +2,11 @@
 
 ## Admission
 
-The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. It requires a loopback HTTP(S) origin and normalizes `0.0.0.0` to `127.0.0.1`. Credentialed discovery bypasses proxies and refuses redirects. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start. An authenticated registration must match the reported PID; a refused connection can establish a stale registration, whereas authentication or transport uncertainty blocks a start.
+The backend authenticates the running service before admitting its API. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. It requires a loopback HTTP(S) origin and normalizes `0.0.0.0` to `127.0.0.1`. Credentialed discovery bypasses proxies and refuses redirects. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start. An authenticated registration must match the reported PID; a refused connection can establish a stale registration, whereas authentication or transport uncertainty blocks a start.
 
 On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api/status`, then to `/api/health`. A valid reply supplies the endpoint's version and PID. `packages/server-rs/src/opencode/mod.rs` compares URL, password, version and PID: when discovery finds a replacement, it retires the captured connection and qualifies the new endpoint even at the same URL. OpenCode owns its service files and database.
 
-`packages/server-rs/src/opencode/admission.rs` rejects numeric release versions below **2.4.2** with or without build metadata (for example `2.4.1+build`) and numbered `0.0.0-beta-*` builds before schema recognition (`426`, `opencode_update_required`). The exact minimum uses the known contract. Remaining labels go through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the plugin pins and required behaviours.
-
-Saving a programmed Mission routes calendar creation and edits through the workspace-fenced `codenomad.missions` RPC (`packages/server-rs/src/missions/v2_compat/calendars.rs`, `packages/server-rs/src/missions/v3_rpc.rs`) to the bundled Missions plugin (`packages/opencode-plugins/src/missions-v3/schedule-sync.ts`), which lists and registers session-bound native Automations on the Mission's coordinator session via `ctx.experimental.automation`. See [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
+`packages/server-rs/src/opencode/admission.rs` rejects numeric release versions below **2.6.7** with or without build metadata (for example `2.6.6+build`) and numbered `0.0.0-beta-*` builds before schema recognition (`426`, `opencode_update_required`). The exact minimum uses the known contract. Remaining labels go through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the required behaviours.
 
 ## Opening a workspace
 
@@ -125,7 +123,7 @@ selection's status.
 
 The prefix lock is acquired by exclusive creation. A competing installer receives `installation_busy`; inspect the active installer before removing a crash residue. Installation rechecks the plan under the lock and keeps a newer verified version on ordinary install or repair. On Windows, when changing versions from a published npm layout whose executable reports an exact release of 2.0.15 or newer, the installer skips the executable writability preflight and stages and swaps the package itself. Rollback is explicit (`packages/server-rs/src/opencode/install/mod.rs`).
 
-`install/plan.rs` verifies launcher identity before treating an existing command as managed. For a foreign command that runs, the fallback comparison recognizes exact numeric releases and numbered `0.0.0-beta-*` builds below the minimum. The numeric release check excludes build metadata (`packages/server-rs/src/opencode/install/package.rs`), so a foreign `2.4.1+build` on PATH keeps precedence over the managed fallback even though daemon admission rejects that version. An occupied command name or unwritable user prefix blocks installation. Probe results follow file identity; a timeout remains unknown for 60 seconds and an explicit Check bypasses the cache. `install/mod.rs` confines probes to an owned process group.
+`install/plan.rs` verifies launcher identity before treating an existing command as managed. For a foreign command that runs, the fallback comparison recognizes exact numeric releases and numbered `0.0.0-beta-*` builds below the minimum. The numeric release check excludes build metadata (`packages/server-rs/src/opencode/install/package.rs`), so a foreign `2.6.6+build` on PATH keeps precedence over the managed fallback even though daemon admission rejects that version. An occupied command name or unwritable user prefix blocks installation. Probe results follow file identity; a timeout remains unknown for 60 seconds and an explicit Check bypasses the cache. `install/mod.rs` confines probes to an owned process group.
 
 #### The OpenCode update button appeared but the version stayed the same
 
@@ -178,7 +176,7 @@ takes the Web bundle path and `--remote-opencode` or `--local-opencode`.
 Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
 close Settings while the [simulated install](../packages/rune-app/fixtures/providers-web/server.mjs)
 is pending. The recheck runs while Settings is closed. Reopening the section
-adds one GET and shows the installed version. Only the local case reads logs.
+adds one GET and shows the installed version. Both cases read the logs.
 
 ### Older OpenCode installations
 
@@ -194,7 +192,7 @@ Troubleshooting's **Restart OpenCode service** runs immediately on click and can
 
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
-The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
+The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A standalone server can launch a selected WSL executable at login through the separate [Windows login-start adapter](#start-opencode-at-login).
 
 #### Reload OpenCode configuration is missing
 
@@ -202,10 +200,9 @@ Start with the command's location. [Config Files → **Reload**](../packages/run
 rereads one file and [asks before replacing a draft](../packages/rune-app/src/settings/config_files/tests.rs).
 The shared service action lives under **OpenCode → Troubleshooting**.
 
-The section opens on local HTTP, direct HTTPS and the tunnel. On the two HTTPS
-channels `GET /api/meta` reports `localRequest: false`, which hides only the
-host's log viewer; the [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
-admits the update, service and login-start routes.
+The section, including the log viewer, opens on local HTTP, direct HTTPS and
+the tunnel. The [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
+admits the update, service, login-start and logs routes.
 
 1. **The button is missing.** Check the selected
    server's `GET /api/opencode/update`. The [view](../packages/rune-app/src/settings/opencode/view.rs)
@@ -220,10 +217,9 @@ admits the update, service and login-start routes.
    For a 502, follow [service discovery](#two-reloads-and-a-restart).
 
 Use the [browser fixture](#the-opencode-update-button-appeared-but-the-version-stayed-the-same)
-to compare section access and log visibility. In the
+to compare section access. In the
 [native inline test](../packages/rune-app/src/settings/web_tests/remote_and_sidecars.rs),
-`localRequest: false` still permits the status read while the log viewer
-stays hidden. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
+`localRequest: false` permits the status read and the log viewer. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
 exercises the button against a simulated service.
 
 #### Two reloads and a restart
@@ -265,8 +261,8 @@ after PID 112 takes over. The CLI's start log stays empty.
 
 Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
 or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
-contain private data. The local host can read its own log or
-[request a paired server's log](REMOTE_CONTROL.md#opencode-log-access).
+contain private data. The host and its [paired devices](REMOTE_CONTROL.md#opencode-log-access)
+can read it.
 The response uses `Cache-Control: no-store`.
 
 The [server](../packages/server-rs/src/opencode/logs.rs) runs `debug paths log`
@@ -287,13 +283,26 @@ either stage.
 
 ## Start OpenCode at login
 
-Settings → OpenCode → **Launch at startup** owns one OS artifact per account. `GET /api/opencode/login-start` reports `on`, `off` or `unavailable`; `POST` takes `{ enabled }` and requires authentication to be enabled and the caller's principal to be live. The remote catalog admits that POST for paired server devices (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). `packages/server-rs/src/opencode/login_start.rs` serializes reads and writes, resolves the selected command to `serve --service` and refreshes an enabled artifact after executable selection or a successful update. Updating the artifact leaves a running daemon in place.
+Settings → OpenCode → **Launch at startup** owns one OS artifact per account and configuration folder. `GET /api/opencode/login-start` reports `on`, `off` or `unavailable`; `POST` takes `{ enabled }` and requires authentication to be enabled and the caller's principal to be live. The remote catalog admits that POST for paired server devices (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). `packages/server-rs/src/opencode/login_start.rs` serializes reads and writes. Updating the artifact leaves a running daemon in place.
 
-- **Windows** (`login_start_windows.rs`): the current user's least-privilege `CodeNomad-OpenCode-Login` task runs a hidden launcher from `%LOCALAPPDATA%\CodeNomadOpenCodeLogin`. The Rust server build compiles and embeds the GUI launcher (`packages/server-rs/build.rs`). A native selection, including a wrapper, must resolve to an absolute, existing `.exe`; an unresolved `.cmd` or `.ps1` returns HTTP 422 `login-start-unsupported-binary` (`packages/server-rs/src/opencode/login_start.rs`). The task records the command and arguments, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
-- **macOS** (`login_start_posix.rs`): `~/Library/LaunchAgents/org.codenomad.opencode-login.plist` specifies `RunAtLoad` and `KeepAlive` for crashes. Changes take effect at login.
-- **Linux** (`login_start_posix.rs`): `~/.config/systemd/user/codenomad-opencode-login.service` is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
+The server that receives the request decides what starts at login:
 
-The POSIX artifact carries only the backend's `PATH` as an environment override. Profile environment overrides stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
+- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode from a host executable; a selected WSL executable is refused. At startup, the server refreshes an existing entry only when it targets this same binary, a target file that no longer exists, or (on Linux) one of CodeNomad's per-user AppImage copies (`CodeNomad/server/versions/<key>/codenomad-rs` or `CodeNomad/bin/codenomad-rs`) when the server is an AppImage, such a copy, or installed under `/usr` or `/opt`. It skips the refresh on Linux when another process holds the staging lock; an entry pointing to another existing installation or an unreadable target is left untouched, while an explicit change in Settings still takes over from any copy. The default configuration folder's server also replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage (an executable inside a canonical non-root `APPDIR` or under `/tmp/.mount_` / `/tmp/appimage_extracted_`) stages its complete server payload (`codenomad-rs`, `public/` and `plugins/`) atomically into a versioned private directory under `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/server/versions/` (resolving symlinks on the data root and its `CodeNomad`, `server` and `versions` container folders to canonical paths). Operations that touch staged versions run to completion under one cross-process lock across staging, unit update and cleanup (falling back to the in-process mutex without deleting old versions if the filesystem does not support file locking, skipping contended background refreshes/migrations, and keeping lock/cleanup best-effort when disabling or switching to a package install), verify the full staged tree on reuse, and remove only real unused version/temp directories and any unused `CodeNomad/bin/codenomad-rs` file when neither any configuration folder's server unit nor a running server uses them.
+- **Standalone server**: the entry starts the selected OpenCode command with `serve --service` and is refreshed after executable selection or a successful update.
+
+| System | Desktop server entry | OpenCode entry |
+| --- | --- | --- |
+| Windows (`login_start_windows.rs`) | `CodeNomad-Server-Login` task, launcher in `%LOCALAPPDATA%\CodeNomadServerLogin` | `CodeNomad-OpenCode-Login` task, launcher in `%LOCALAPPDATA%\CodeNomadOpenCodeLogin` |
+| macOS (`login_start_posix.rs`) | `org.codenomad.server-login.plist` in `~/Library/LaunchAgents` | `org.codenomad.opencode-login.plist` in the same folder |
+| Linux (`login_start_posix.rs`) | `codenomad-server-login.service` in `~/.config/systemd/user` | `codenomad-opencode-login.service` in the same folder |
+
+A desktop server belongs to its configuration folder, and so does its entry (`login_start_folder.rs`): Settings show and change the entry of the server they talk to, so profiles on the same configuration see the same state. The default folder uses these names. Another folder (`CLI_CONFIG`) appends the first 16 hex digits of the SHA-256 of its canonical path, case-folded on Windows: task `CodeNomad-Server-Login-<hash>` with launcher `server-login-launcher-<hash>.exe`, agent `org.codenomad.server-login.<hash>`, unit `codenomad-server-login-<hash>.service`. The entry hands the started server `CLI_CONFIG` when it is needed, and the writer's `CODENOMAD_UPDATE_CHANNEL` and `CODENOMAD_PROFILE_CONFIG_IDENTITY`, which select its Desktop Voice choices (launcher `--env`, `Environment=`, `EnvironmentVariables`); never add a secret to them. They stay out of the OpenCode daemon's environment, WSL included. Deleting a profile runs `codenomad-rs --remove-login-entry <folder>` for its server data folder; the Windows uninstaller removes the server tasks that start a program in its install folder, with their launchers; another installation's entry, or a task that cannot be read, is left alone. A setup or uninstaller that has to terminate a server first ends the server login launcher that is its parent.
+
+- **Windows**: the current user's least-privilege task runs a hidden launcher, compiled and embedded by the server build (`packages/server-rs/build.rs`). The launcher supervises the desktop server: it restarts it after a failure with a growing delay, stops after five quick crashes and ends when the server exits cleanly. A native OpenCode selection, including a wrapper, must resolve to an absolute, existing `.exe`; an unresolved `.cmd` or `.ps1` returns HTTP 422 `login-start-unsupported-binary`. The OpenCode task records the command and arguments, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
+- **macOS**: the agent specifies `RunAtLoad` and `KeepAlive` for crashes. Changes take effect at login.
+- **Linux**: the unit is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
+
+Besides that context, the POSIX artifact carries only the backend's `PATH`. Profile environment overrides (`server.environmentVariables`) stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
 
 ### Checking Launch at startup after a disconnect
 
@@ -325,7 +334,6 @@ Check which request failed before retrying:
 - Server admission/lifecycle and installation: `packages/server-rs/src/opencode/daemon_tests.rs`, `service_tests.rs`, `install/tests.rs`, and the tests in the login-start and logs modules.
 - [Native runtime fixtures](NATIVE_FIXTURES.md#opencode-runtime) cover installation, legacy replacement, live upgrade, explicit reload and relay lifecycle. Explicit reload in an isolated fixture uses its attested OpenCode connection. [Native login-start fixtures](NATIVE_FIXTURES.md#login-start) cover Windows, WSL and systemd.
 - Rune controls: `packages/rune-app/src/settings/preferences/tests/opencode.rs` and `packages/rune-app/src/settings/opencode/remote_tests.rs`.
-- Stored OpenCode history: `scripts/test-opencode-history-migration.mjs` copies a synthetic database and WAL into isolated fixture storage, verifies native migration and preserves the shared daemon. Follow the fixture's declared CLI arguments.
 
 ## Agent conventions
 

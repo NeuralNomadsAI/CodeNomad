@@ -15,7 +15,8 @@ pub use dialogs::{
 pub(crate) use editor::shell_send_colors;
 pub use editor::{
     PopupMenuLook, composer_field_with_status, composer_input, editor_menu, field, hinted_field,
-    hinted_literal_field, hinted_textarea, input, literal_field, popup_menu_look, textarea,
+    hinted_literal_field, hinted_textarea, input, literal_field, popup_menu_look, prompt_textarea,
+    textarea,
 };
 pub use rune_kit::{ComboboxOption, ComboboxState};
 pub(crate) use scroll::{
@@ -173,13 +174,6 @@ pub(crate) fn danger_button_tx<S: 'static>(
 pub fn clear_focus(tx: &mut rune::Tx) {
     tx.blur();
 }
-/// Disabled kit button visuals that remain keyboard-focusable (`aria-disabled`).
-pub fn focusable_disabled_button(label: &str) -> El {
-    crate::button::Button::<()>::secondary(label)
-        .disabled(true)
-        .focusable_when_disabled(true)
-        .build()
-}
 
 pub(crate) fn enter_action<S: 'static>(
     action: Rc<impl Fn(&mut S, &mut rune::Tx) + 'static + ?Sized>,
@@ -193,6 +187,22 @@ pub(crate) fn enter_action<S: 'static>(
         }
         true
     }
+}
+
+/// In a right-to-left interface, reads each line of `content`, the text of `el`, in its own
+/// direction while `el` stays aligned with the interface: `.env` and `Yes (recommended)` keep
+/// their punctuation in place.
+pub fn own_direction(mut el: El, content: &str) -> El {
+    if crate::catalogue::direction(crate::catalogue::render_locale(|| "en")) != "rtl" {
+        return el;
+    }
+    let mut start = 0;
+    for line in content.split('\n') {
+        let end = start + line.trim_end_matches('\r').len();
+        el = el.isolate(start..end, rune::Direction::Auto);
+        start += line.len() + 1;
+    }
+    el
 }
 
 pub trait Layout {

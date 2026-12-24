@@ -87,10 +87,10 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Démarrer le contrôle à distance | Connecte ce backend et mémorise le choix pour les prochains lancements. |
 | Fermer le navigateur distant | N’arrête pas le backend hôte et ne révoque pas l’appareil. |
 | Arrêter le contrôle à distance | Déconnecte l’accès par le tunnel et efface la reprise automatique au lancement ; conserve les appareils enregistrés. |
-| Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
+| Arrêt du backend, ou **Fichier → Quitter complètement** sur ordinateur | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
 | Relance après activation du contrôle à distance | Reconnexion en arrière-plan. Pour un serveur sans interface, utilisez les [commandes d’appairage dans un terminal](#headless-server). |
 
-Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Pour garder le contrôle à distance disponible après la fermeture de l’application, lancez un [serveur autonome](server.md) et laissez-le en fonctionnement.
+Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Fermer les fenêtres de bureau laisse le contrôle à distance disponible. Pour l’utiliser sans l’application de bureau, lancez un [serveur autonome](server.md) géré séparément.
 
 ## Surfaces disponibles et indisponibles {#remote-surface}
 
@@ -102,12 +102,13 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Connexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Uniquement via la boucle locale de l’hôte. Les appareils s’authentifient par appairage. |
 | État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
-| Administration d’un serveur appairé | Depuis CodeNomad Desktop, sélectionnez un serveur appairé dans **Paramètres → Info**, **Paramètres → OpenCode**, **Paramètres → Accès distant** ou **Paramètres → Fichiers de configuration** pour consulter les journaux OpenCode, gérer les appareils appairés (liens d’appairage, renommage, révocation et aperçus, sans arrêter le tunnel), modifier les fichiers de configuration OpenCode ou lancer **Mettre à jour le serveur** et **Redémarrer le serveur** sur un serveur autonome. Un navigateur appairé peut ouvrir **Paramètres → OpenCode** pour son propre serveur, sans les journaux ; les autres contrôles restent bloqués. |
+| Administration d’un serveur appairé | Depuis CodeNomad Desktop, sélectionnez un serveur appairé dans **Paramètres → Info**, **Paramètres → OpenCode**, **Paramètres → Accès distant** ou **Paramètres → Fichiers de configuration** pour consulter les journaux OpenCode, gérer les appareils appairés (liens d’appairage, renommage, révocation et aperçus, sans arrêter le tunnel), modifier les fichiers de configuration OpenCode ou lancer **Mettre à jour le serveur** sur un serveur autonome. Un navigateur appairé peut ouvrir **Paramètres → OpenCode** pour son propre serveur ; les autres contrôles restent bloqués. |
+| Redémarrage du serveur | Depuis un téléphone, un navigateur ou un autre PC connecté au serveur, **Paramètres → Info → Redémarrer le serveur** le redémarre et déconnecte brièvement tous les appareils. |
+| Arrêt du serveur | Depuis un téléphone, un navigateur ou un autre PC connecté au serveur, **Paramètres → Info → Arrêter le serveur** l’arrête après confirmation et déconnecte tous les appareils. Relancez CodeNomad sur l’ordinateur du serveur. |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
-| Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
-| Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
+| Contenu des aperçus web | Disponible aux appareils appairés tant que **Aperçus web** est activé. Voir [Ouvrir un navigateur de session](browser-sidecars.md#session-browser). |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
 
 ## Relais et confidentialité {#relay-privacy}
@@ -120,7 +121,7 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur.
+Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 
 ## Pont Telegram {#telegram-bridge}
 
@@ -128,12 +129,36 @@ Le pont Telegram natif relie les fils du Fil direct dans les deux sens entre Cod
 
 Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul consommateur `getUpdates` actif par jeton de bot, et garder ce bot séparé évite tout conflit de routage.
 
-1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Telegram**.
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Telegram**.
 2. Choisissez **Ouvrir BotFather** pour créer un bot dédié avec `/newbot` (ou réutilisez un bot dédié existant), collez le jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer (protégé par Windows DPAPI sous Windows, par le Trousseau de session sous macOS ou par des permissions fichier `0600` réservées au propriétaire sous Linux) et efface immédiatement le champ.
 3. Choisissez **Créer un code d'appairage**, puis scannez le code QR, choisissez **Ouvrir dans Telegram**, ou envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel. Chaque code expire après **dix minutes**, autorise **dix tentatives** et ne réussit qu’**une seule fois**.
 4. Dans **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un sujet Telegram dédié** activé pour isoler chaque agent dans son propre sujet privé nommé, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la réception et **Ouvrir le sujet** pour ouvrir directement ce sujet dans Telegram ; le pont affiche **Prêt** une fois relié et actif.
 5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Chat par défaut**, gérer les conversations jumelées, **Remplacer le jeton** ou supprimer le bot.
 
-L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué pour les clients distants jumelés). Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
+Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
 
-Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+Répondez à la question d’un agent depuis Telegram avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+
+## Pont Discord {#discord-bridge}
+
+Le pont natif Discord reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés ou salons privés Discord appairés via Discord Gateway v10, sans aucun point de terminaison webhook public.
+
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Discord**.
+2. Choisissez **Ouvrir le portail développeur Discord** pour créer un bot Discord dédié, collez son jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Discord avant de l’enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement le champ.
+3. Choisissez **Créer un code d'appairage**, copiez la commande `!pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé ou dans un salon privé avec le bot. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
+4. Sous **Fils directs reliés**, choisissez un **Fil direct**, puis **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
+5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Salon par défaut**, gérer les salons appairés, **Remplacer le jeton** ou choisir **Supprimer le bot**.
+
+Répondez à la question d’un agent depuis Discord avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Discord. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+
+## Pont Slack {#slack-bridge}
+
+Le pont natif Slack reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés Slack appairés via Socket Mode, sans aucun webhook public ni port exposé.
+
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Slack**.
+2. Choisissez **Ouvrir Slack Apps** pour créer une application Slack avec Socket Mode activé, collez son **Jeton du bot (xoxb-)** et son **Jeton d'application (xapp-)**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie les deux jetons auprès de Slack avant de les enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement les deux champs.
+3. Choisissez **Créer un code d'appairage**, copiez la commande `pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé à l’application Slack. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
+4. Sous **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un fil Slack dédié** activé pour isoler chaque agent dans son propre fil Slack, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
+5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Message privé par défaut**, gérer les messages privés Slack appairés, **Remplacer les jetons** ou choisir **Supprimer l'app**.
+
+Répondez à la question d’un agent depuis Slack avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Slack. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer l'app** pour révoquer l’accès immédiatement.

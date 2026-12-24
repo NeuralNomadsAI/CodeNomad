@@ -4,7 +4,7 @@ Provider authentication belongs to the connected OpenCode service, not to the br
 
 ## Connect a model or search provider {#connect}
 
-1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings.
+1. Open a workspace, then **Settings → Providers**. **Models** starts expanded; expand **Web search** for search providers. **Images** holds the image settings and **Voice** the [voice providers](#voice).
 2. In that group, choose **Select provider**, then **Connect**. For a model provider already listed below, use **Add account** (+) in its row, including for its first connection.
 3. For a model provider, complete the native **Authentication method** offered: API key, OAuth or command. For OAuth, use **Open authorization page** and submit an authorization code only when requested. Search providers connect with an API key.
 4. Check the configured-provider row after completion.
@@ -34,9 +34,11 @@ With multiple saved credentials on a supported integration, **Auto-select accoun
 | GitHub Copilot | OAuth with readable premium-request quota; enterprise-endpoint credentials are not readable candidates. |
 | Coding plans | Key-based `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console, Claude and Google may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
+Before a prompt or custom command and after a quota refusal, CodeNomad switches only away from a full account. At the end of each step of a turn, it also switches once a window of the current account is 95% used, to an account under 95%. When none is, it uses up the current account, then takes the next one with quota left. An account you choose yourself at 95% or more is kept until it is full. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console, Claude and Google may use an unknown-quota candidate unless a recent native quota failure marks it exhausted. While three or more conversations are at work on that provider, the margin is 90% instead of 95%.
 
-Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad reads the reset time of the full window from the provider's Usage reading (for built-in and plugin providers alike) or the error response: if the reset is within 26 hours, it schedules OpenCode's native retry for that time (keeping the turn intact until you stop or resume); otherwise it stops looping retries. After a failure, check the session's state before resending a prompt, command or other action.
+When a turn stops on a quota refusal and the reset is announced within 26 hours, CodeNomad restarts the conversation once at that time. A provider that supports **Auto-select account** needs it turned on; any other provider, built-in or plugin, needs no setting. The time comes from the provider's Usage reading or its error. Until then, a notice in the conversation shows that time, and **Cancel** calls the restart off. CodeNomad never restarts a subagent or Mission conversation, a turn you stopped, a conversation where something happened since, or one whose model changed. After a failure, check the session's state before resending a prompt, command or other action.
+
+With **Auto-select account** on, CodeNomad also changes account during OpenCode's pause before a new attempt. The pause keeps its length: to use the new account at once, stop the turn and send again. When a turn fails on a quota refusal, it changes account and restarts the conversation once, without a visible message.
 
 When a quota runs out, the session header shows **Quota exhausted** and a countdown. A temporary notice above the composer shows the next automatic retry in local time and the provider when known. It disappears when the wait ends and stays out of the conversation history.
 
@@ -109,6 +111,10 @@ Keep tokens/cookies out of shell history, screenshots and reports.
 Changes save automatically. **Default / inherited** uses inherited configuration or the saved native choice; a Project override wins over Global. **Disabled** turns search off at the selected scope; **Automatic provider** requests native automatic provider selection. **Disconnect** removes a saved search key; a connection supplied by an environment variable is labelled read-only and has no **Disconnect**.
 
 Search credentials remain service-global even when the provider choice is Project-scoped. Saving a key does not select it as the search default. For native configuration details, see [OpenCode documentation](https://opencode.ai/v2/docs/) and [OpenCode setup](opencode.md).
+
+## Voice providers {#voice}
+
+In **Settings → Providers**, expand **Voice**. It lists **OpenAI**, **Gemini** and the services compatible with the OpenAI speech API that you add, each with its key state, what it can do and its actions. Adding and editing open a dialog; clearing a key or removing a service asks first. They are CodeNomad server settings, available without an open project, and [Voice](voice.md#configure) chooses among them.
 
 ## Image generation and storage {#images}
 

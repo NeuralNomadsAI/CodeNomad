@@ -1,5 +1,5 @@
 use super::super::{
-    Preferences, notification_settings,
+    Preferences, notification_settings, opencode,
     providers::{self, Target},
     responsive::Section,
 };
@@ -13,7 +13,6 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
-    settings as chrome,
 };
 
 fn may_enter_websearch_key(s: &State) -> bool {
@@ -81,7 +80,6 @@ pub(super) fn body(
     prefs: &Preferences,
     system_more: bool,
     cx: &rune::Cx<State>,
-    width: f32,
     touch: bool,
     layers: &mut Vec<El>,
 ) -> El {
@@ -171,13 +169,22 @@ pub(super) fn body(
         Section::Providers => {
             let available =
                 prefs.can_retry() && prefs.provider_target.as_ref().is_some_and(Target::online);
-            providers::content(
-                &panel.catalog,
-                available,
-                layers,
-                |s: &mut State| &mut s.settings.web.catalog,
-                may_enter_websearch_key(s).then_some(may_enter_websearch_key),
-            )
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(providers::content(
+                    &panel.catalog,
+                    available,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.catalog,
+                    may_enter_websearch_key(s).then_some(may_enter_websearch_key),
+                ))
+                .child(panel.speech.sound_view(
+                    &s.settings.shared,
+                    panel.shown && panel.section == Section::Providers,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.speech,
+                ))
         }
         Section::Servers => panel.servers.view(
             &s.settings.shared,
@@ -189,29 +196,14 @@ pub(super) fn body(
             layers,
             |s: &mut State| &mut s.settings.web.servers,
         ),
-        Section::Conversation => col()
-            .full_width()
-            .separate(Space::Sm)
-            .children(prefs.transcript_error().map(|error| {
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        |s: &mut State| {
-                            s.settings.shared.borrow_mut().retry_transcript();
-                        },
-                    ))
-            }))
-            .child(super::super::conversation::content(
-                prefs,
-                panel.transcript_picker,
-                cx.window_layout_with("transcript-presets", |rect| chrome::preset_columns(rect[2]))
-                    .unwrap_or_else(|| chrome::preset_columns(width)),
-                layers,
-                |s: &mut State, row| s.settings.web.transcript_picker = row,
-                |s: &mut State, row, mode| s.settings.shared.borrow_mut().set_transcript(row, mode),
-            )),
+        Section::Conversation => panel.remote.bridges_view(
+            &s.settings.shared,
+            // The inline panel offers no server picker: these are its own server's bridges.
+            opencode::ServersSupport::Unsupported,
+            layers,
+            host_sections::bridges_access,
+            |s: &mut State| &mut s.settings.web.remote,
+        ),
         Section::Shortcuts => super::super::shortcuts::editor::view(
             &s.settings.shared,
             &panel.shortcut_filter,
@@ -251,12 +243,15 @@ pub(super) fn body(
                 (paired && panel.shown && panel.section == Section::Missions)
                     .then_some(&mut panel.missions)
             },
+            |s: &mut State| s.settings.web.missions.model_search(),
+            Some(|s: &mut State, _| crate::settings::open_providers(s)),
         ),
         Section::Voice => panel.speech.view(
             &s.settings.shared,
             panel.shown && panel.section == Section::Voice,
             layers,
             |s: &mut State| &mut s.settings.web.speech,
+            |s: &mut State, _| crate::settings::open_providers(s),
         ),
         Section::Notifications => col()
             .full_width()
@@ -278,7 +273,7 @@ pub(super) fn body(
                 ))
             }))
             .children(panel.push.view(notification_permission())),
-        Section::OpenCode => host_sections::opencode_view(s, prefs, local, layers),
+        Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
         Section::Remote if panel.can_open_section(prefs, Section::Remote) => {
             host_sections::remote_view(s, prefs, remote_ready, layers)
         }

@@ -8,13 +8,18 @@ use rune::{Waker, edit::TextEdit};
 use std::time::Duration;
 
 pub(super) mod approval;
+mod bridge;
+mod bridge_common;
 mod device_actions;
 mod direct;
+mod discord;
 mod pairing_view;
 mod poll;
 mod qr;
+mod replies;
 mod requests;
 mod server_target;
+mod slack;
 mod telegram;
 #[cfg(test)]
 mod tests;
@@ -24,6 +29,25 @@ const CONNECTING_POLL_DELAY: Duration = Duration::from_secs(3);
 
 fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
     CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
+}
+
+/// Dropping the sender cancels the wait.
+type Recheck = (Sender<()>, Receiver<()>);
+
+fn recheck_timer(delay: Duration, wake: &Waker) -> Recheck {
+    let (cancel, cancelled) = bounded(1);
+    let (out, ready) = bounded(1);
+    let wake = wake.clone();
+    platform::spawn(async move {
+        if platform::reads::cancellable(&cancelled, platform::sleep(delay))
+            .await
+            .is_some()
+            && out.send(()).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, ready)
 }
 
 #[derive(Clone, Debug)]
@@ -66,7 +90,8 @@ pub(super) struct Remote {
     start_pairing: Option<remote::StartResponse>,
     detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
     pending_refresh: bool,
-    recheck: Option<(Sender<()>, Receiver<()>)>,
+    recheck: Option<Recheck>,
+    bridge_recheck: Option<Recheck>,
     consecutive_poll_errors: u32,
     error: Option<ErrorText>,
     mutation_error: Option<(MutationOutcome, ErrorText)>,
@@ -84,6 +109,8 @@ pub(super) struct Remote {
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
     telegram: telegram::TelegramBridge,
+    discord: discord::DiscordBridge,
+    slack: slack::SlackBridge,
     server: super::opencode::remote::State,
 }
 
@@ -196,6 +223,8 @@ impl Remote {
             || matches!(self.flight, Some((_, None, _)))
             || self.direct.has_unresolved_write()
             || self.telegram.has_unresolved_write()
+            || self.discord.has_unresolved_write()
+            || self.slack.has_unresolved_write()
     }
 
     pub fn close(&mut self) {
@@ -211,13 +240,19 @@ impl Remote {
             || !self.detached_mutations.is_empty();
         self.direct.close();
         self.telegram.close();
+        self.discord.close();
+        self.slack.close();
         let direct = std::mem::take(&mut self.direct);
         let telegram = std::mem::take(&mut self.telegram);
+        let discord = std::mem::take(&mut self.discord);
+        let slack = std::mem::take(&mut self.slack);
         let mut server = std::mem::take(&mut self.server);
         server.dismiss_picker();
         *self = Self {
             direct,
             telegram,
+            discord,
+            slack,
             server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),
@@ -374,22 +409,10 @@ impl Remote {
         if self.recheck.is_some() || self.flight.is_some() {
             return;
         }
-        let (cancel, cancelled) = bounded(1);
-        let (out, ready) = bounded(1);
-        self.recheck = Some((cancel, ready));
         let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
         if !connecting {
             delay = delay.max(Duration::from_secs(15));
         }
-        let wake = wake.clone();
-        platform::spawn(async move {
-            if platform::reads::cancellable(&cancelled, platform::sleep(delay))
-                .await
-                .is_some()
-                && out.send(()).await.is_ok()
-            {
-                wake();
-            }
-        });
+        self.recheck = Some(recheck_timer(delay, wake));
     }
 }

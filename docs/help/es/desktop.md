@@ -12,7 +12,7 @@ En un proyecto local, el menú **Archivo** y la **Paleta de comandos** permiten 
 
 Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Al cerrar o recargar una ventana, o salir de la aplicación, CodeNomad libera las conexiones de proyecto del servidor una vez guardado el estado de la ventana. La restauración al iniciar vuelve a conectar las pestañas guardadas; consulta [Proyectos](projects.md). El trabajo de OpenCode y las Misiones programadas pueden continuar después de cerrar la ventana.
 
-La automatización de escritorio permanece en la ventana inspeccionada por el agente, aunque cambies de ventana. Con `codenomad.inspect({targets:true})`, el agente puede enumerar las ventanas locales disponibles e inspeccionar otra por su identificador.
+La automatización de escritorio permanece en la ventana inspeccionada por el agente, aunque cambies de ventana. Con `codenomad.inspect({targets:true})`, el agente puede enumerar las ventanas disponibles, incluidas las de otros ordenadores conectados a este servidor, e inspeccionar otra por su identificador.
 
 El agente puede abrir **Ajustes** desde la ventana principal, seleccionar la ventana `settings`, modificar las preferencias y cerrarla. Los cambios sin guardar requieren las mismas confirmaciones que al usar la interfaz manualmente.
 La entrada nativa con puntero y teclado en la ventana de la aplicación se limita a su página principal. Usa las herramientas de vista previa web para la vista previa de una conversación.
@@ -43,10 +43,10 @@ Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes 
 ## Configuración y restauración al iniciar {#preferences-startup}
 
 1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
-2. En **General**, activa o desactiva **Restaurar el estado anterior**.
-3. Usa **Borrar el estado de inicio guardado** para borrar los datos de restauración de esta ventana, restablecer la lista de ventanas guardada del perfil y borrar las posiciones guardadas de sus otras ventanas. Se aplica al instante, sin confirmación.
+2. En **General**, activa o desactiva **Restaurar el estado anterior**. Si el interruptor se deshabilita mientras la ventana aplica un cambio, espera a que vuelva a estar disponible antes de salir.
+3. Antes de elegir **Borrar el estado de inicio guardado**, guarda en otro lugar los borradores importantes sin enviar de todas las ventanas abiertas de este perfil. La acción restablece la lista de ventanas y borra los datos de inicio y las posiciones guardadas sin pedir confirmación.
 
-La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Borrar el estado de inicio elimina esos datos guardados de esta ventana y conserva la configuración de CodeNomad y las conversaciones de OpenCode. Guarda antes en otro lugar los borradores importantes sin enviar.
+La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Cada ventana abierta aplica el borrado por separado. Se conservan la configuración de CodeNomad y las conversaciones de OpenCode.
 
 Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación.
 

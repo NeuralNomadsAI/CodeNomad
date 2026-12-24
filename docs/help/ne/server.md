@@ -6,9 +6,9 @@
 
 ## host तयार गर्नुहोस् {#prerequisites}
 
-1. पूरा सर्भर आर्काइभ खोल्नुहोस्, वा [स्रोतबाट सर्भर बनाउनुहोस्](support.md#build-from-source) र `public/` (WebAssembly इन्टरफेस) तथा `plugins/` (सँगै आउने OpenCode प्लगइनहरू) लाई `codenomad-rs` सँगै राख्नुहोस्। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
+1. पूरा सर्भर आर्काइभ खोल्नुहोस्, वा [स्रोतबाट सर्भर बनाउनुहोस्](support.md#build-from-source) र `public/` (WebAssembly इन्टरफेस) लाई `codenomad-rs` सँगै राख्नुहोस्। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
 2. Git लाई **backend प्रक्रियाको PATH** मा राख्नुहोस्। WSL भित्रको Git मात्र Windows backend का लागि पुग्दैन।
-3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.4.2** (**2.6.7** सिफारिस)। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
+3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.6.7**। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
 4. server सुरु गर्ने फोल्डर रोज्नुहोस्, वा `--workspace-root` स्पष्ट दिनुहोस्।
 
 Git बिना स्पष्ट खोलिएको physical folder मा मात्र कुराकानी उपलब्ध हुन्छन्; Git र worktree कार्य असफल हुन्छन्। Git स्थापना र PATH परिवर्तनपछि backend restart गर्नुहोस्। workspace root ले opening/browsing सीमित गर्छ, agent execution होइन: [सुरक्षा](security.md) हेर्नुहोस्।
@@ -55,9 +55,9 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `-v, --version` | — | सर्भर संस्करण छापेर बाहिरिने। |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` IPv4 loopback मा normalize हुन्छ। IP ठेगाना हुनैपर्छ; IPv6 zone identifier अस्वीकार हुन्छन्। HTTP सधैँ `127.0.0.1` मा मात्र bind हुन्छ। |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। HTTPS वा HTTP मध्ये कम्तीमा एउटा सक्रिय हुनुपर्छ। |
-| `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
+| `--http <enabled>` | `CLI_HTTP` | `false`, वा `--http-port` सँग `true`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic। |
-| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP स्पष्ट रूपमा सक्रिय गर्दा पोर्ट तोक्छ; `9899` प्राथमिक हो र `0` ले स्वतः तोक्छ। अमान्य मान भए `--http=false` हुँदा पनि सर्भर सुरु हुँदैन। |
+| `--http-port <number>` | `CLI_HTTP_PORT` | loopback HTTP पोर्ट तोक्छ र `--http=false` नभएसम्म HTTP सक्रिय गर्छ; `9899` प्राथमिक हो र `0` ले स्वतः तोक्छ। अमान्य मान भए `--http=false` हुँदा पनि सर्भर सुरु हुँदैन। |
 | `--tls-key <path>` | `CLI_TLS_KEY` | unset; PEM private key, `--tls-cert` चाहिन्छ। |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | unset; PEM certificate, `--tls-key` चाहिन्छ। |
 | `--tls-ca <path>` | `CLI_TLS_CA` | unset; supplied certificate को ऐच्छिक PEM CA chain। |
@@ -81,7 +81,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |
 
-`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। पोर्टेबल सर्भर आर्काइभका लागि `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्। अपडेटले बाइनरी र त्यही डाइरेक्टरीका `public/` तथा `plugins/` बदल्छ। सर्भर चलिरहेको बेला `--check` चलाउन सकिन्छ। अपडेट लागू गर्नुअघि सर्भर रोक्नुहोस् र त्यसपछि फेरि सुरु गर्नुहोस्। दुवै मोडलाई बिल्ड गर्दा समावेश गरिएको अपडेटको सार्वजनिक कुञ्जी (`TAURI_UPDATER_PUBKEY`) चाहिन्छ; कुञ्जी नभएको स्रोत बिल्ड वा हस्ताक्षर नगरिएको Preview बिल्ड जाँच गर्नुअघि नै बन्द हुन्छ। स्थिर संस्करणका लागि म्यानिफेस्टको छुट्टै हस्ताक्षर `latest-rune.json.sig` अनिवार्य छ; पूर्वरिलिजमा हस्ताक्षर उपलब्ध भए जाँचिन्छ। सबै च्यानलमा स्थापना गर्नुअघि आर्काइभको हस्ताक्षर जाँचिन्छ।
+`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। पोर्टेबल सर्भर आर्काइभका लागि `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्। अपडेटले बाइनरी र त्यही डाइरेक्टरीको `public/` बदल्छ। सर्भर चलिरहेको बेला `--check` चलाउन सकिन्छ। अपडेट लागू गर्नुअघि सर्भर रोक्नुहोस् र त्यसपछि फेरि सुरु गर्नुहोस्। दुवै मोडलाई बिल्ड गर्दा समावेश गरिएको अपडेटको सार्वजनिक कुञ्जी (`TAURI_UPDATER_PUBKEY`) चाहिन्छ; कुञ्जी नभएको स्रोत बिल्ड वा हस्ताक्षर नगरिएको Preview बिल्ड जाँच गर्नुअघि नै बन्द हुन्छ। स्थिर संस्करणका लागि म्यानिफेस्टको छुट्टै हस्ताक्षर `latest-rune.json.sig` अनिवार्य छ; पूर्वरिलिजमा हस्ताक्षर उपलब्ध भए जाँचिन्छ। सबै च्यानलमा स्थापना गर्नुअघि आर्काइभको हस्ताक्षर जाँचिन्छ।
 
 ### थप deployment environment {#deployment-environment}
 
@@ -122,6 +122,6 @@ reconnect जवाफ हराएको send, delete, answer वा अन्�
 
 CodeNomad डेटा अलग राख्न `--config` का लागि छुट्टै डाइरेक्टरी प्रयोग गर्नुहोस्। एउटै डाइरेक्टरीमा फरक नामका YAML फाइलले `state.yaml`, `instances/`, `auth.json` र `remote-control-devices.json` साझा गर्छन्। OpenCode भण्डारण साझा नै रहन्छ। **सेटिङहरू → जानकारी → अपडेटहरू → अपडेट फिड** ले एपमा देखाइने अपडेटहरू निर्धारण गर्छ। स्ट्यान्डअलोन `upgrade` आदेशले पहिले फिड आर्गुमेन्ट, त्यसपछि मान्य `CODENOMAD_UPDATE_FEED` र अन्त्यमा स्थापित संस्करणको लेबल प्रयोग गर्छ।
 
-पोर्टेबल सर्भर म्यानुअल रूपमा अपडेट गर्न चलिरहेको प्रक्रिया रोक्नुहोस्। `codenomad-rs` बाइनरी र यसका `public/` तथा `plugins/` डाइरेक्टरी एउटै रिलिजका फाइलले सँगै बदल्नुहोस्, वा एउटै स्रोत संशोधनबाट तीनवटै फेरि बनाउनुहोस्। चाहेको कन्फिगरेसन र फ्ल्यागसहित सर्भर फेरि सुरु गर्नुहोस्। साझा OpenCode सेवा हालकै संस्करणमा चलिरहन्छ। [हस्ताक्षरित प्रयोगकर्ता-सेवा स्थापना](../../../packages/server-rs/install/README.md) का लागि सेवा अपडेट प्रक्रिया प्रयोग गर्नुहोस्; त्यसले रिलिजहरू छुट्टाछुट्टै राख्छ। सक्रिय रिलिज र रोलब्याक लक्ष्य जस्ताको तस्तै राख्नुहोस्: ती डाइरेक्टरीमा यथास्थान अपडेट वा म्यानुअल प्रतिस्थापन नगर्नुहोस्।
+पोर्टेबल सर्भर म्यानुअल रूपमा अपडेट गर्न चलिरहेको प्रक्रिया रोक्नुहोस्। `codenomad-rs` बाइनरी र यसको `public/` डाइरेक्टरी एउटै रिलिजका फाइलले सँगै बदल्नुहोस्, वा एउटै स्रोत संशोधनबाट दुवै फेरि बनाउनुहोस्। चाहेको कन्फिगरेसन र फ्ल्यागसहित सर्भर फेरि सुरु गर्नुहोस्। साझा OpenCode सेवा हालकै संस्करणमा चलिरहन्छ। [हस्ताक्षरित प्रयोगकर्ता-सेवा स्थापना](../../../packages/server-rs/install/README.md) का लागि सेवा अपडेट प्रक्रिया प्रयोग गर्नुहोस्; त्यसले रिलिजहरू छुट्टाछुट्टै राख्छ। सक्रिय रिलिज र रोलब्याक लक्ष्य जस्ताको तस्तै राख्नुहोस्: ती डाइरेक्टरीमा यथास्थान अपडेट वा म्यानुअल प्रतिस्थापन नगर्नुहोस्।
 
 डेस्कटप र Android मर्मतका लागि [अपडेट](updates.md), स्रोत-build आदेशका लागि [स्रोतबाट build गर्नुहोस्](support.md#build-from-source), र प्रदायक योजना प्रयोगका लागि [प्रदायक](providers.md) हेर्नुहोस्।

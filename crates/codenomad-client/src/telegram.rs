@@ -1,4 +1,4 @@
-//! Typed client contract for the host-only native Telegram bridge (`/api/telegram/*`),
+//! Typed client contract for the native Telegram bridge (`/api/telegram/*`),
 //! shared across desktop, mobile, and WebAssembly (`wasm32`) clients.
 use crate::backend::Backend;
 use reqwest::{Response, StatusCode};

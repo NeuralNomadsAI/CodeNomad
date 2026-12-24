@@ -7,7 +7,7 @@
 3. Use **Check status and updates**. If OpenCode is missing, choose **Install and start OpenCode**; review the host and installation scope first.
 4. If setup offers **Connect and continue**, use it after resolving the reported problem.
 
-**Install for the user and configure PATH** changes that user's terminal setup; open a new terminal afterward. In a browser, enter an executable path on the server host; there, **View OpenCode logs** is only available through the host's local connection.
+**Install for the user and configure PATH** changes that user's terminal setup; open a new terminal afterward. In a browser, enter an executable path on the server host.
 
 When an older OpenCode comes first on PATH, the offered action depends on how it was installed. For OpenCode 1.x installed with npm, **Replace OpenCode {version} with OpenCode 2** asks for confirmation, removes that npm package and installs OpenCode 2 in the same npm folder; the OpenCode data folder is kept, and OpenCode 2 imports 1.x conversations itself. An older or unusable OpenCode installed another way (winget, Homebrew, manual) is never modified: **Install OpenCode 2 for CodeNomad** installs OpenCode 2 in the user npm folder beside it, and CodeNomad then uses that copy. If that older command itself sits in the user npm folder (for example a link in `~/.local/bin`), or that folder cannot be written, setup explains why instead of offering the action: move or rename the command, or fix the folder's permissions, then choose **Check status and updates**. A terminal's `opencode` command may still start the older version. An explicitly selected custom executable is never replaced.
 
@@ -17,27 +17,27 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 
 | Classification | Current requirement | Meaning |
 | --- | --- | --- |
-| Minimum | OpenCode **2.4.2** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
+| Minimum | OpenCode **2.6.7** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
 | Recommended | See **Version details**. | Recommendation for the connected CodeNomad server. |
 | Unverified | A newer or custom version not fully validated | Not rejected merely for being untested; the connected service's actual API contracts are checked. |
 
 ## Host, WSL and shared-service scope {#execution-host}
 
-On Windows, the shared service needs a Windows executable, and the **OpenCode Binary** card rejects WSL paths. **Launch at startup** can run a WSL executable in its distribution if its path is already set in `server.opencodeBinary`.
+On Windows, the shared service needs a Windows executable, and the **OpenCode Binary** card rejects WSL paths. On a [standalone server](server.md), **Launch at startup** can run a WSL executable in its distribution if its path is already set in `server.opencodeBinary`.
 
 Closing a project tab detaches it immediately and CodeNomad tries to delete its backend workspace record in the background. **Restore previous state** reopens tabs from saved client state; leaving the browser page can release the old workspace records. The shared OpenCode service keeps running even if the CodeNomad backend shuts down. Reopen the project to find its sessions. See [Projects](projects.md).
 
 ## Launch at startup {#login-start}
 
-In **Settings → OpenCode**, **Launch at startup** has your operating system start the OpenCode service in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Selecting another supported executable updates the registration. If the new selection is unsupported, the existing registration keeps launching the previous executable.
+In **Settings → OpenCode**, **Launch at startup** has your operating system start the CodeNomad server (and OpenCode) in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Updating CodeNomad refreshes the registration automatically. On a [standalone server](server.md), it starts only OpenCode, which Windows does not restart after a crash.
 
-| System | What starts OpenCode | After a crash |
+| System | What starts CodeNomad | After a crash |
 | --- | --- | --- |
-| Windows | A hidden scheduled task for your account, without password or administrator rights. A WSL executable starts in its distribution. | Not restarted. |
+| Windows | A hidden scheduled task for your account, without password or administrator rights. | Restarted with backoff. |
 | macOS | A LaunchAgent. | Restarted by macOS. |
 | Linux | A systemd user service started at login, without enabling lingering. | Restarted by systemd. |
 
-Turning it off removes only that task, LaunchAgent or service; a running OpenCode keeps running. **Unavailable on this system** appears when the CodeNomad server runs inside WSL or on another system without login start.
+Turning it off removes only that task, LaunchAgent or service; a running CodeNomad server and OpenCode keep running. **Unavailable on this system** appears when the CodeNomad server runs inside WSL or on another system without login start.
 
 ## Update, restart or reload {#maintenance}
 
@@ -46,7 +46,7 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 3. Review the running-service status. Use **Restart shared service** only when you intend to activate the selected installation for every connected client.
 4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service** to restart immediately.
 
-Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Log level and logs are also host-local.
+Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Set the log level there too; its logs open from here.
 
 CodeNomad passes the saved log level when it starts the shared OpenCode service. A log level saved by OpenCode itself takes precedence.
 

@@ -27,7 +27,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::tab_strip_menu::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
-        shell::direct::layers(s, &mut layer);
+        shell::direct::layers(s, cx.is_reduced_motion(), &mut layer);
         layer.extend(shell::command_palette::overlay(s));
         layer.extend(chat::message_actions::error_overlay(s));
         #[cfg(any(
@@ -48,6 +48,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::new_instance_launcher::append_overlay(s, &mut layer);
         shell::directory_browser::append_overlay(s, cx, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
+        layer.extend(shell::status_services::automation_edit_overlay(s));
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
         layer.extend(s.direct_authentication.dialog(s));
         // Phones add it above Settings and sign-in recovery, outside the safe area.
@@ -74,6 +75,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.transcript_display.reading_mut().end_wheel_gesture();
         tx.live_only();
     });
+    // Only while the dictation shortcut is held: a key-up handler costs typing its fast path.
+    let shell = if composer::speech::shortcut_held(s) {
+        shell.chain_on_key_up(composer::speech::shortcut_released)
+    } else {
+        shell
+    };
     // Elsewhere the shell fills the window.
     #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);

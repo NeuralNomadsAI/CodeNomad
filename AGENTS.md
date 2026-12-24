@@ -14,29 +14,29 @@ Before changing code in an area listed under [Area conventions](#area-convention
 - Keep modules narrowly scoped with only the public API callers need (KISS); share helpers through dedicated modules instead of copy/paste (DRY); split files when concerns diverge (state, actions, API, events); isolate platform integrations (HTTP/SSE, IPC, native APIs) in thin adapters surfacing typed events/actions.
 - Follow `dev-docs/CACHE_REFRESH_CONVENTIONS.md` for display snapshots, coalesced trailing refreshes, stale-response fencing and authoritative mutation reads. Check existing feature semantics before adding another cache or refresh policy.
 - CodeNomad integrates with an independently installed and updated OpenCode service: compatibility depends only on the API/capability contracts actually consumed; the versions pinned to build or test CodeNomad only make its own build reproducible. Never turn tested versions into a daemon allowlist or block a runtime/feature only because its version is untested; a version-specific restriction needs a demonstrated failing test or an identified breaking change in a consumed contract, cited with why the restriction is necessary. Review upstream changes and affected callers rigorously (private API use needs contract scrutiny) instead of exhaustively retesting unchanged contracts. Missing capabilities must fail safely without destructive or mass-loading fallbacks.
-- Never stop a process tree with `taskkill /T` or a walk over parent process IDs alone: an orphan keeps its dead parent's ID, which Windows reuses. Use a Job Object or process group created with the process (`crates/codenomad-host-process`), or in Node fixtures `stopWindowsProcessTree`/`processTreeRows` (`packages/opencode-plugins/src/process-tree.ts`), which admit a child only when it started no earlier than its parent.
+- Never stop a process tree with `taskkill /T` or a walk over parent process IDs alone: an orphan keeps its dead parent's ID, which Windows reuses. Use a Job Object or process group created with the process (`crates/codenomad-host-process`), or in Node fixtures `stopFixtureChild`/`processTreeRows` (`scripts/native-fixture-guards.mjs`), which admit a child only when it started no earlier than its parent.
 - Never modify OpenCode for Missions autonomy: use and qualify existing native service/plugin mechanisms, and never infer an upstream-extension requirement from the absence of a named scheduling API.
 - New qualification drivers, probes and standalone test harnesses follow the project's recorded methods: read [dev-docs/TEST_CONVENTIONS.md](dev-docs/TEST_CONVENTIONS.md) before adding one, and document it in the same method documents.
 
 ## Area conventions
-Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (server) or `packages/opencode-plugins/src/` (bundled OpenCode plugins) unless stated.
+Paths are under `packages/rune-app/src/` (Rune) or `packages/server-rs/src/` (server) unless stated.
 
 - **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): `dev-docs/RUNE.md`.
-- **Missions** (server `missions/`; plugins `missions/`, `opencode/missions/`, `opencode/missions-plugin.ts`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
+- **Missions** (server `missions/`; `crates/codenomad-missions/playbooks/`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; Rust engine (`crates/codenomad-missions/`) `dev-docs/MISSIONS_ENGINE.md`; calendar rules `dev-docs/MISSIONS_RECURRING.md`.
 - **Questions, permissions and pending-request recovery** (server `opencode/controls.rs`, `sessions/`; Rune `agent/`, `shell/status_permissions.rs` and `shell/status_permissions/`; theme `crates/rune-theme-codenomad/src/interruption.rs`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
 - **Long text**: display bounds `dev-docs/TEXT_DISPLAY_BOUNDS.md`.
 - **Timeline, transcript scrolling and history search** (Rune `timeline/`, `chat/reader/`, `chat/reading/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
 - **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar.rs`, `platform/titlebar/`): `dev-docs/UI_SHELL.md`.
 - **Session state and recovery** (saved activity reconciliation, blank-session cleanup): `dev-docs/SESSION_RECOVERY.md`.
-- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory.rs`, `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
-- **Direct channel** (server `direct/`; client `crates/codenomad-client/src/direct.rs`; plugins `opencode/direct/`; Rune `shell/direct.rs`, `shell/direct/`; theme `crates/rune-theme-codenomad/src/shell/direct.rs`): `dev-docs/DIRECT_CHANNEL.md`.
+- **Agent memory** (server `memory/`; Rune `settings/memory.rs`, `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
+- **Direct channel** (server `direct/`; client `crates/codenomad-client/src/direct.rs`; Rune `shell/direct.rs`, `shell/direct/`; theme `crates/rune-theme-codenomad/src/shell/direct.rs`): `dev-docs/DIRECT_CHANNEL.md`.
 - **Native Telegram bridge** (server `telegram/`; client `crates/codenomad-client/src/telegram.rs`): `dev-docs/TELEGRAM_BRIDGE.md`.
 - **Web Push** (server `push/`; client `crates/codenomad-client/src/push.rs`; PWA `scripts/rune/web-push-sw.mjs`; Rune `platform/push_web.rs`, `settings/web/push.rs`): `dev-docs/WEB_PUSH.md`.
 - **Settings and Preferences** (settings rows/actions, Preferences window and project context, Providers/Web search, Stats, notifications, bug report): `dev-docs/SETTINGS.md`; provider accounts and usage `dev-docs/PROVIDER_ACCOUNTS.md`; hotkeys `dev-docs/HOTKEYS.md`; palettes `dev-docs/PALETTE_SOURCES.md`; plugin controls `dev-docs/PLUGIN_CONTROLS.md`; right-panel customization and panel extensions `dev-docs/PANEL_EXTENSIONS.md`.
 - **Projects and tabs** (closing tabs, temporary workspaces, new-instance launcher, Git-unavailable mode): `dev-docs/PROJECTS.md`.
 - **Files panel and Git** (Workspace/Changes/Commits, file watches, Git init, whitespace filter; Rune `files/`, `git/`): `dev-docs/FILES_PANEL.md`.
 - **Worktrees and event ownership** (server `worktrees/`, `events/`): `dev-docs/WORKTREE_SESSION_PLACEMENT.md`.
-- **OpenCode runtime, setup, upgrades and OpenCode settings**: `dev-docs/OPENCODE_RUNTIME_SETUP.md`; bundled plugin builds, provisioning, presence readiness, the event relay and the Design agent and skills: `dev-docs/OPENCODE_COMPATIBILITY.md`; connection budget: `dev-docs/CACHE_REFRESH_CONVENTIONS.md`; session environment: `dev-docs/SESSION_ENVIRONMENT.md`; pruning: `dev-docs/SESSION_PRUNING_RPC.md`.
+- **OpenCode runtime, setup, upgrades and OpenCode settings**: `dev-docs/OPENCODE_RUNTIME_SETUP.md`; the minimum version, the files CodeNomad writes in OpenCode and runtime qualification: `dev-docs/OPENCODE_COMPATIBILITY.md`; the Design agent and skills: `dev-docs/PANEL_EXTENSIONS.md`; connection budget: `dev-docs/CACHE_REFRESH_CONVENTIONS.md`; session environment: `dev-docs/SESSION_ENVIRONMENT.md`; pruning: `dev-docs/SESSION_PRUNING_RPC.md`.
 - **OpenCode integrations** (server `integrations/`): `dev-docs/OPENCODE_INTEGRATIONS.md`; native fixtures (`scripts/fixtures/fake-npm-registry.mjs`) `dev-docs/NATIVE_FIXTURES.md`.
 - **Remote Control and Remote Access settings**: `dev-docs/REMOTE_CONTROL.md`; **SideCars**: `dev-docs/architecture.md`.
 - **Browser previews and automation**: `dev-docs/BROWSER_AUTOMATION.md`, `dev-docs/BROWSER_DEVICE_EMULATION.md`.
@@ -58,6 +58,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Tooling Preferences
 - Modify existing files with the `edit` tool; use `write` only to create new files.
+- Check a change with the tools that do not compile (`dev-docs/QUALITY.md#check-a-change-without-compiling`). The person who merges judges whether a change could fail to compile. If so, group the ready pull requests and compile them once, on one machine, before merging. Subagents do not compile, and nobody runs the Rust tests locally to validate a pull request: CI does it on `dev`. Any other build needs a reason: reproduce a bug, measure a cost or try the application.
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.

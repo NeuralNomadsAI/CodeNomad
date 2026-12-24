@@ -1,10 +1,13 @@
 use codenomad_client::{
     live_voice::{LiveVoiceContext, LiveVoiceEngine},
-    settings::speech::{SpeechPlaybackSupport, speech_playback_support},
+    settings::speech::SpeechCapabilities,
+    speech::save_live_voice_consent,
 };
 
+use super::{LiveVoice, Owner};
 use crate::{
     State,
+    backend::Backend,
     platform::{self, speech::live_audio::live_audio_available},
     strings::t,
 };
@@ -32,31 +35,94 @@ pub(super) fn engine_origin(s: &State) -> Option<String> {
 }
 
 pub(super) fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
-    let conv_engine = engine.as_conversation();
-    let origin = backend_origin(s).unwrap_or_default();
-    if s.composer
-        .live_voice
+    s.composer.picker.backend().is_some_and(|backend| {
+        let caps = super::super::speech::loaded_capabilities(s);
+        consent_given(
+            Owner::Session,
+            &s.composer.live_voice,
+            backend,
+            caps,
+            engine,
+        )
+    })
+}
+
+fn stores_consent_on_host(backend: &Backend, caps: Option<&SpeechCapabilities>) -> bool {
+    !cfg!(target_arch = "wasm32")
+        && !backend.client.relayed()
+        && caps.is_some_and(|caps| caps.desktop_voice_conversation_engine)
+}
+
+/// Where this app remembers the user's agreement: each owner shares different things, and a
+/// Direct call more on a server whose call reaches ordinary conversations.
+fn consent_origin(owner: Owner, backend: &Backend, caps: Option<&SpeechCapabilities>) -> String {
+    let origin = backend.base.trim().trim_end_matches('/');
+    match owner {
+        Owner::Session => origin.to_owned(),
+        Owner::Direct if caps.is_some_and(|caps| caps.direct_call_conversations) => {
+            format!("{origin}#direct-conversations")
+        }
+        Owner::Direct => format!("{origin}#direct"),
+    }
+}
+
+pub(crate) fn consent_given(
+    owner: Owner,
+    live: &LiveVoice,
+    backend: &Backend,
+    caps: Option<&SpeechCapabilities>,
+    engine: LiveVoiceEngine,
+) -> bool {
+    let engine = engine.as_conversation();
+    let origin = consent_origin(owner, backend, caps);
+    if live
         .consent_acknowledged_origins
-        .contains(&(origin.clone(), conv_engine))
+        .contains(&(origin.clone(), engine))
     {
         return true;
     }
-    if let Some(caps) = super::super::speech::loaded_capabilities(s)
-        && !cfg!(target_arch = "wasm32")
-        && caps.desktop_voice_conversation_engine
-        && !relayed(s)
-    {
-        return caps.has_desktop_live_voice_consent(conv_engine);
+    if stores_consent_on_host(backend, caps) {
+        return caps.is_some_and(|caps| {
+            caps.has_desktop_live_voice_consent(engine, owner == Owner::Direct)
+        });
     }
-    !origin.is_empty() && crate::settings::has_local_live_voice_consent(&origin, conv_engine)
+    !origin.is_empty() && crate::settings::has_local_live_voice_consent(&origin, engine)
+}
+
+pub(crate) fn record_consent(
+    owner: Owner,
+    live: &mut LiveVoice,
+    backend: &Backend,
+    caps: Option<&SpeechCapabilities>,
+    engine: LiveVoiceEngine,
+) {
+    let engine = engine.as_conversation();
+    let origin = consent_origin(owner, backend, caps);
+    if stores_consent_on_host(backend, caps) {
+        let backend = backend.clone();
+        let conversations = caps.is_some_and(|caps| caps.direct_call_conversations);
+        platform::spawn(async move {
+            let direct = owner == Owner::Direct;
+            let _ = save_live_voice_consent(&backend, engine, direct, conversations).await;
+        });
+    } else {
+        crate::settings::remember_local_live_voice_consent(&origin, engine);
+    }
+    live.consent_acknowledged_origins.insert((origin, engine));
 }
 
 fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {
-    if s.composer.live_voice.engine_read_failed || super::super::speech::capabilities_failed(s) {
+    let voice = s.composer.voice.tts_available(s);
+    if s.composer.live_voice.engine_read_failed
+        || !voice && super::super::speech::capabilities_failed(s)
+    {
         return Some(("voice.command.capabilitiesError", true));
     }
     if !s.composer.live_voice.engine_loaded {
         return Some(("voice.command.loading", true));
+    }
+    if voice {
+        return None;
     }
     let Some(caps) = super::super::speech::loaded_capabilities(s) else {
         return Some(("voice.command.loading", true));
@@ -68,12 +134,8 @@ fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {
     {
         return Some(("voice.command.setupPlayback", true));
     }
-    let mode = crate::settings::speech_playback_mode(s);
-    let format = crate::settings::speech_tts_format(s);
-    if speech_playback_support(mode, format, caps) != SpeechPlaybackSupport::Available {
-        return Some(("voice.command.unsupportedFormat", true));
-    }
-    None
+    // A configured server that cannot give the chosen mode or format.
+    Some(("voice.command.unsupportedFormat", true))
 }
 
 pub(super) fn live_unavailable_key(
@@ -115,9 +177,6 @@ pub(super) fn live_unavailable_key(
 }
 
 pub(crate) fn conversation_unavailable_reason(s: &State) -> Option<(&'static str, bool)> {
-    if cfg!(mobile) {
-        return Some((crate::platform::VOICE_UNAVAILABLE, false));
-    }
     match LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
         Some(engine) => live_unavailable_key(s, engine),
         None => classic_unavailable_key(s),

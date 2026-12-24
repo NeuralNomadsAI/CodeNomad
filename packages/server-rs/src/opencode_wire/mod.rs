@@ -270,6 +270,17 @@ impl GlobalConfigError {
 
 /// The first directory in the native configuration catalogue is the daemon's global discovery root.
 pub(crate) async fn global_config_directory(client: &Client, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {
+    config_entries(client, endpoint)
+        .await?
+        .iter()
+        .find(|entry| entry["type"] == "directory")
+        .and_then(|entry| entry["path"].as_str())
+        .map(str::to_owned)
+        .ok_or(GlobalConfigError::Response("no directory"))
+}
+
+/// The configuration OpenCode reads, lowest rank first: its documents and folders.
+pub(crate) async fn config_entries(client: &Client, endpoint: &Endpoint) -> Result<Vec<Value>, GlobalConfigError> {
     let url = endpoint.url.join("/api/config").map_err(|_| GlobalConfigError::Connection)?;
     let response = client
         .get(url)
@@ -282,13 +293,10 @@ pub(crate) async fn global_config_directory(client: &Client, endpoint: &Endpoint
         return Err(GlobalConfigError::Authentication);
     }
     let response = response.error_for_status().map_err(|_| GlobalConfigError::Response("refused"))?;
-    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| GlobalConfigError::Response("unreadable"))?;
-    config
-        .as_array()
-        .and_then(|entries| entries.iter().find(|entry| entry["type"] == "directory"))
-        .and_then(|entry| entry["path"].as_str())
-        .map(str::to_owned)
-        .ok_or(GlobalConfigError::Response("no directory"))
+    match read_json(response, 2 * 1024 * 1024).await {
+        Ok(Value::Array(entries)) => Ok(entries),
+        _ => Err(GlobalConfigError::Response("unreadable")),
+    }
 }
 
 pub(crate) async fn verify_ordinary_session_before(
@@ -348,12 +356,13 @@ pub(crate) fn extract_session_record(raw: &[u8], id: &str, strict_id: bool) -> R
     if !obj_raw.starts_with('{') {
         return Err(());
     }
-    let (mut id_raw, mut project_raw, mut location_raw, mut revert_raw) = (None, None, None, None);
+    let (mut id_raw, mut project_raw, mut location_raw, mut revert_raw, mut time_raw) = (None, None, None, None, None);
     for_each_json_object_field(obj_raw, |k, v| match k {
         "id" => id_raw = Some(v),
         "projectID" => project_raw = Some(v),
         "location" => location_raw = Some(v),
         "revert" => revert_raw = Some(v),
+        "time" => time_raw = Some(v),
         _ => {}
     })
     .ok_or(())?;
@@ -414,6 +423,34 @@ pub(crate) fn extract_session_record(raw: &[u8], id: &str, strict_id: bool) -> R
             return Err(());
         }
         out.insert("revert".into(), serde_json::from_str(rev).map_err(|_| ())?);
+    }
+    if let Some(t) = time_raw {
+        let t = t.trim();
+        if t.starts_with('{') && t.len() <= 2048 {
+            let (mut created_raw, mut updated_raw) = (None, None);
+            if for_each_json_object_field(t, |k, v| match k {
+                "created" => created_raw = Some(v),
+                "updated" => updated_raw = Some(v),
+                _ => {}
+            })
+            .is_some()
+            {
+                let mut time_map = serde_json::Map::new();
+                if let Some(v) = created_raw
+                    && let Ok(n) = serde_json::from_str::<i64>(v.trim())
+                {
+                    time_map.insert("created".into(), Value::Number(n.into()));
+                }
+                if let Some(v) = updated_raw
+                    && let Ok(n) = serde_json::from_str::<i64>(v.trim())
+                {
+                    time_map.insert("updated".into(), Value::Number(n.into()));
+                }
+                if !time_map.is_empty() {
+                    out.insert("time".into(), Value::Object(time_map));
+                }
+            }
+        }
     }
     Ok(Value::Object(out))
 }

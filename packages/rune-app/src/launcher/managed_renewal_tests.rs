@@ -13,6 +13,8 @@ use tokio::{
     net::TcpListener,
 };
 
+mod local_server;
+
 fn launcher_with_wake() -> (Launcher, Arc<tokio::sync::Notify>) {
     let (wake, notify) = wake_signal();
     let mut l = Launcher::fixture();

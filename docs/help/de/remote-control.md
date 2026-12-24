@@ -87,10 +87,10 @@ Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt
 | Fernsteuerung starten | Verbindet dieses Backend und merkt die Auswahl für künftige Starts. |
 | Remote-Browser schließen | Stoppt weder Host-Backend noch widerruft es das Gerät. |
 | Fernsteuerung beenden | Trennt den Tunnelzugriff und löscht automatisches Fortsetzen beim Start; behält Gerätedatensätze. |
-| Backend-Ende / letztes Desktop-Fenster schließt und App endet | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
+| Backend-Ende oder **Datei → Vollständig beenden** auf dem Desktop | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
 | Start nach aktivierter Fernsteuerung | Verbindet sich im Hintergrund erneut. Verwenden Sie auf einem Server ohne Oberfläche die [Kopplungsbefehle im Terminal](#headless-server). |
 
-Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Damit die Fernsteuerung nach dem Beenden der Desktop-App erreichbar bleibt, starten Sie einen [eigenständigen Server](server.md) und lassen Sie ihn laufen.
+Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Beim Schließen der Desktop-Fenster bleibt die Fernsteuerung verfügbar. Ohne Desktop-App nutzen Sie dafür einen separat verwalteten [eigenständigen Server](server.md).
 
 ## Verfügbare und nicht verfügbare Oberflächen {#remote-surface}
 
@@ -102,12 +102,13 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
 | Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
 | Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
-| Verwaltung gekoppelter Server | Wähle in CodeNomad Desktop unter **Einstellungen → Info**, **Einstellungen → OpenCode**, **Einstellungen → Remote-Zugriff** oder **Einstellungen → Konfigurationsdateien** einen gekoppelten Server aus, um OpenCode-Protokolle einzusehen, gekoppelte Geräte zu verwalten (Kopplungslinks, Umbenennen, Widerrufen und Vorschauen, ohne den Tunnel zu stoppen), OpenCode-Konfigurationsdateien zu bearbeiten oder **Server aktualisieren** und **Server neu starten** auf einem eigenständigen Server auszuführen. Ein gekoppelter Browser kann **Einstellungen → OpenCode** für seinen eigenen Server öffnen, ohne die Protokolle; die übrigen Steuerungen bleiben gesperrt. |
+| Verwaltung gekoppelter Server | Wähle in CodeNomad Desktop unter **Einstellungen → Info**, **Einstellungen → OpenCode**, **Einstellungen → Remote-Zugriff** oder **Einstellungen → Konfigurationsdateien** einen gekoppelten Server aus, um OpenCode-Protokolle einzusehen, gekoppelte Geräte zu verwalten (Kopplungslinks, Umbenennen, Widerrufen und Vorschauen, ohne den Tunnel zu stoppen), OpenCode-Konfigurationsdateien zu bearbeiten oder **Server aktualisieren** auf einem eigenständigen Server auszuführen. Ein gekoppelter Browser kann **Einstellungen → OpenCode** für seinen eigenen Server öffnen; die übrigen Steuerungen bleiben gesperrt. |
+| Server neu starten | Von einem Smartphone, einem Browser oder einem anderen PC aus, der am Server angemeldet ist, startet **Einstellungen → Info → Server neu starten** ihn neu und trennt kurz alle Geräte. |
+| Server stoppen | Von einem Smartphone, einem Browser oder einem anderen PC aus, der am Server angemeldet ist, stoppt **Einstellungen → Info → Server stoppen** ihn nach einer Bestätigung und trennt alle Geräte. Starte CodeNomad auf dem Computer des Servers erneut. |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
 | SideCar-Seiten und WebSockets (`/sidecars/`) | Der Tunnel blockiert beides. Ein über direktes HTTPS gekoppelter Browser kann beides nutzen, wenn auf dem Host [**SideCars über HTTPS öffnen**](browser-sidecars.md#register-sidecar) unter **Einstellungen → SideCars** aktiviert ist. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
-| Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
-| Automatisierungsbrücke | Verwenden Sie für `/api/opencode-plugin/` den Loopback-Listener des Hosts. |
+| Inhalt der Web-Vorschau | Für gekoppelte Geräte verfügbar, solange **Web-Vorschauen** aktiviert ist. Siehe [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser). |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
 
 ## Relay und Datenschutz {#relay-privacy}
@@ -120,7 +121,7 @@ TLS endet im CodeNomad-Backend. Das Relay leitet Chiffretext weiter und kann Anw
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends.
+Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 
 ## Telegram-Brücke {#telegram-bridge}
 
@@ -128,12 +129,36 @@ Die native Telegram-Brücke spiegelt Direct-Threads bidirektional zwischen CodeN
 
 Verwenden Sie **einen eigenen Telegram-Bot pro CodeNomad-Host**, getrennt von jedem anderen Telegram-Bot oder Relay: Telegram erlaubt nur einen aktiven `getUpdates`-Consumer pro Bot-Token, und ein eigener Bot vermeidet Routing-Konflikte.
 
-1. Öffnen Sie auf dem lokalen Host **Einstellungen → Fernzugriff → Telegram**.
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Telegram**.
 2. Wählen Sie **BotFather öffnen**, um mit `/newbot` einen eigenen Bot zu erstellen (oder nutzen Sie einen bestehenden dedizierten Bot), fügen Sie das Token in **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Telegram, bevor es gespeichert wird (geschützt durch Windows DPAPI unter Windows, den Anmelde-Schlüsselbund unter macOS oder reine Eigentümerrechte `0600` unter Linux), und leert das Eingabefeld sofort.
 3. Wählen Sie **Kopplungscode erstellen**, scannen Sie dann den QR-Code, wählen Sie **In Telegram öffnen** oder senden Sie den erzeugten Befehl `/pair <CODE>` von einem persönlichen Telegram-Konto an Ihren Bot. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread**, lassen Sie **Eigenes Telegram-Thema erstellen** aktiviert, um jeden Agenten in einem eigenen benannten privaten Thema zu isolieren, und wählen Sie **Thread verknüpfen**. Prüfen Sie den Empfang mit **Test senden** und öffnen Sie das Thema direkt über **Thema öffnen**; sobald die Brücke verbunden und verknüpft ist, zeigt sie **Bereit** an.
 5. Optional: Öffnen Sie **Erweitert**, um die Brücke zu pausieren oder zu aktivieren, **Neue Direct-Threads automatisch spiegeln** einzuschalten, einen **Standard-Chat** zu wählen, gekoppelte Chats zu verwalten, **Token ersetzen** zu nutzen oder den Bot zu entfernen.
 
-Die Verwaltung der Telegram-Brücke ist **nur auf dem lokalen Host** verfügbar (`/api/telegram/*` ist für gekoppelte Remote-Clients gesperrt). Jeder gekoppelte Chat akzeptiert Antworten nur von dem Telegram-Konto, das den Kopplungscode eingelöst hat. Antworten in einem eigenen Thema, direkte Antworten und Inline-Auswahlschaltflächen werden an die zuständige Sitzung zurückgeleitet; themenübergreifende Antworten und mehrdeutige Nachrichten scheitern sicher, bis Sie direkt auf eine Nachricht antworten.
+Jeder gekoppelte Chat akzeptiert Antworten nur von dem Telegram-Konto, das den Kopplungscode eingelöst hat. Antworten in einem eigenen Thema, direkte Antworten und Inline-Auswahlschaltflächen werden an die zuständige Sitzung zurückgeleitet; themenübergreifende Antworten und mehrdeutige Nachrichten scheitern sicher, bis Sie direkt auf eine Nachricht antworten.
 
-Berechtigungen, native Formulare und menschliche Wayfinder-Gates bleiben in CodeNomad und können nicht aus Telegram freigegeben werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+Beantworten Sie die Frage eines Agenten in Telegram über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und menschliche Wayfinder-Gates bleiben in CodeNomad und können nicht aus Telegram freigegeben werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+
+## Discord-Brücke {#discord-bridge}
+
+Die native Discord-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNomad und gekoppelten Discord-Direktnachrichten oder privaten Kanälen über Discord Gateway v10 ohne öffentlichen Webhook-Endpunkt.
+
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Discord**.
+2. Wählen Sie **Discord Developer Portal öffnen**, um einen dedizierten Discord-Bot zu erstellen, fügen Sie das Token unter **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Discord vor dem Speichern (Windows DPAPI, macOS-Schlüsselbund oder `0600`-Dateirechte unter Linux) und leert das Feld sofort.
+3. Wählen Sie **Kopplungscode erstellen**, kopieren Sie den erzeugten Befehl `!pair <CODE>` über **Befehl kopieren** und senden Sie ihn per Direktnachricht oder in einem privaten Kanal mit dem Bot. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
+4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread** und klicken Sie auf **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.
+5. Optional: Öffnen Sie **Erweitert**, um die Brücke zu pausieren oder zu aktivieren, **Neue Direct-Threads automatisch spiegeln** einzuschalten, einen **Standardkanal** zu wählen, gekoppelte Kanäle zu verwalten, **Token ersetzen** zu nutzen oder **Bot entfernen** zu wählen.
+
+Beantworten Sie die Frage eines Agenten in Discord über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und Wayfinder-Gates bleiben in CodeNomad und können nicht über Discord bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.
+
+## Slack-Brücke {#slack-bridge}
+
+Die native Slack-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNomad und gekoppelten Slack-Direktnachrichten über Socket Mode ohne öffentlichen Webhook oder offenen Port.
+
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Slack**.
+2. Wählen Sie **Slack Apps öffnen**, um eine Slack-App mit aktiviertem Socket Mode zu erstellen, fügen Sie **Bot-Token (xoxb-)** und **App-Token (xapp-)** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft beide Tokens bei Slack vor dem Speichern (Windows DPAPI, macOS-Schlüsselbund oder `0600`-Dateirechte unter Linux) und leert beide Felder sofort.
+3. Wählen Sie **Kopplungscode erstellen**, kopieren Sie den erzeugten Befehl `pair <CODE>` über **Befehl kopieren** und senden Sie ihn per Direktnachricht an die Slack-App. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
+4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread**, lassen Sie **Eigenen Slack-Thread erstellen** aktiviert, um jeden Agenten in einem eigenen Slack-Thread zu trennen, und wählen Sie **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.
+5. Optional: Öffnen Sie **Erweitert**, um die Brücke zu pausieren oder zu aktivieren, **Neue Direct-Threads automatisch spiegeln** einzuschalten, eine **Standard-DM** zu wählen, gekoppelte Slack-Direktnachrichten zu verwalten, **Tokens ersetzen** zu nutzen oder **App entfernen** zu wählen.
+
+Beantworten Sie die Frage eines Agenten in Slack über ihre Schaltflächen oder mit einer Nachricht; enthält sie einen Link oder bedingte Felder, werden Sie gebeten, CodeNomad zu öffnen. Berechtigungen und Wayfinder-Gates bleiben in CodeNomad und können nicht über Slack bestätigt werden. Öffnen Sie **Erweitert** und wählen Sie **Entkoppeln** oder **App entfernen**, um den Zugriff sofort zu widerrufen.

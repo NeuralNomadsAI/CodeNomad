@@ -36,11 +36,6 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
                 .into_iter()
                 .fold(rune::col().full_width(), |col, child| col.child(child))
         });
-        let prefs = s.settings.shared.borrow();
-        let model_prefs = (
-            prefs.saved(codenomad_client::settings::Owner::Config),
-            prefs.saved(codenomad_client::settings::Owner::State),
-        );
         missions::panel_body_with_model_prefs(
             panel,
             mission_edit,
@@ -48,7 +43,10 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
             Some(std::rc::Rc::new(open_mission_question)),
             touch,
             on_mission_reader_open,
-            model_prefs,
+            missions::ModelAccess {
+                preferences: s.settings.shared.clone(),
+                open_providers: open_mission_providers,
+            },
         )
     })
 }
@@ -118,6 +116,10 @@ pub(crate) fn mission_reader(s: &State) -> El {
             restore_mission_reader_focus(s, back, tx);
         },
     )
+}
+
+fn open_mission_providers(s: &mut State, _: &mut rune::Tx) {
+    crate::settings::open_providers(s);
 }
 
 fn mission_reader_owner(s: &mut State) -> Option<&mut missions::Panel> {
@@ -240,12 +242,7 @@ fn control(s: &mut State, source: &missions::Source, gesture: missions::Gesture)
     }
 }
 
-fn recover(
-    s: &mut State,
-    source: &missions::Source,
-    target: &codenomad_client::missions::RecoveryTarget,
-    revision: u64,
-) {
+fn recover(s: &mut State, source: &missions::Source, revision: u64) {
     if !crate::workspace::hooks::right_panel_visible(s)
         || right_panel_tab(s) != RightPanelTab::Missions
     {
@@ -271,7 +268,6 @@ fn recover(
             &ui.mission_lifecycle,
             &mut ui.mission_recovery,
             source,
-            target,
             revision,
         );
     }

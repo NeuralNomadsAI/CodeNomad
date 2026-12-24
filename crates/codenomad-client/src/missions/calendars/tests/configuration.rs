@@ -20,7 +20,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
     cfg.coordinator_session_id = Some("ses_coord".into());
     cfg.validate().unwrap();
 
-    // Missing explicit role profile for calendar criteria fails closed.
+    // Roles left on the native defaults are accepted.
     cfg.profiles
         .as_mut()
         .unwrap()
@@ -28,7 +28,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
         .as_mut()
         .unwrap()
         .clear();
-    assert!(cfg.validate().is_err());
+    cfg.validate().unwrap();
 
     // Compare template requires distinct models for model-a and model-b.
     let mut compare = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
@@ -63,8 +63,8 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
     assert!(one_time_compare.validate().is_err());
 
     // Saving an existing calendar without touching profiles (`profiles: None`, `paused: None`)
-    // succeeds for both metadata-only and schedule-only updates, while creation (`paused: Some`)
-    // and saves that supply partial profiles still require explicit role profiles.
+    // succeeds for both metadata-only and schedule-only updates. A creation (`paused: Some`)
+    // without profiles and a save with partial ones use the native defaults.
     let mut update_cfg = sample_configuration(vec![cron("0 10 * * *", "UTC")]);
     update_cfg.profiles = None;
     let update_schedule_only = CalendarSaveRequest {
@@ -83,7 +83,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
         directory: None,
         paused: Some(false),
     };
-    assert!(create_without_profiles.validate().is_err());
+    create_without_profiles.validate().unwrap();
 
     let mut partial_profiles_save = update_metadata_only;
     partial_profiles_save.configuration.profiles = Some(Profiles {
@@ -97,7 +97,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
         }),
         roles: None,
     });
-    assert!(partial_profiles_save.validate().is_err());
+    partial_profiles_save.validate().unwrap();
 
     // When a save patch omits `template` (playbook unchanged), client validation must not assume
     // `Custom` and reject non-Custom playbook roles such as Debug's roles.

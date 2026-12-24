@@ -104,13 +104,44 @@ attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats
 After lazy invalidation, the display inventory can serve the last good
 snapshot while revalidating. Create, remove, place and Git initialization
 require validation: even a cached display read waits for a new scan.
-When ordinary prompts or transcript reads need checkout inventory to prove
-ownership, they try a scoped registered snapshot first and fall back to
-validated discovery if the registrations alone cannot prove the target.
+Conversation reads (session GET, message list, `session-history/*`) never wait
+for Git when the filesystem can answer. They use the last known catalogue, expired
+or invalidated included, after checking the checkout on disk; a folder it does
+not list is owned when filesystem discovery finds the opened repository's common
+Git directory. Unless a snapshot is fresh, the inventory proof then runs after the
+response with the same native calls as an awaited one (`refresh_after_read`:
+registrations first, discovery only when they cannot prove the folder), one at a
+time per workspace and none for 10 s after a failure. An ambiguous layout, a
+configuration that may move a worktree (`core.worktree`, `core.bare`, includes), a
+Git environment override or a foreign owner waits for a scan.
+Deleting, renaming and archiving a conversation change its row alone and prove its
+folder the same way, at admission and again under the mutation fence, without the
+opened folder's `exact_root_supported`. A session `PATCH` naming any field besides
+`title` and `archived` keeps the write proof, as do other writes, cleanup, pruning
+and strict media (`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
+Session and location reads also admit a folder inside a checkout, under that
+checkout's placement; a folder holding its own repository is refused.
+The project-filtered session list admits the same subfolders of a Git checkout, and
+a permissions change of such a session takes the ownership proof of a message
+sent to it (`packages/server-rs/src/worktrees/subfolder.rs`). Its export, import
+presence, context usage, background jobs and favorite accept it too
+(`conversation_proof`). A folder without Git
+lists its own directory only. Rune lists a root session found inside a checkout.
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed
-generation. Event routing stays registered-only on its own flight.
+generation. Event routing does not wait for Git when the filesystem can answer.
+Every conversation event takes this path, `session.inbox.*` included: a
+conversation's lane is ordered, so one Git wait holds the reply behind it. It
+checks the last known catalogue on disk, then owns a checkout of the opened
+repository or refuses an unrelated folder from the filesystem alone, while its
+registered-only catalogue refreshes on its own flight. While the inventory finds no
+usable Git, the filesystem only refuses. When the opened repository's config may
+move its worktree (`core.worktree`, `include`), events and reads leave the verdict
+to Git. `worktree.updated` invalidates the inventory and permission-receipt scan of
+its `data.projectID`, or all of them when it carries none; authority checks repeat
+only for workspaces of that project or of an unknown one, and a non-Git answer
+expires with it.
 Physical checkout/Git identity and workspace generation fence late results
 (`packages/server-rs/src/worktrees/ownership/mod.rs`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
@@ -199,7 +230,8 @@ workspace before and after the private directory proof. An inventory
 revision change forces a retry; four invalidated attempts fail the read
 (`packages/server-rs/src/worktrees/ownership/media_path.rs`).
 
-Addressed session mutations require `exact_root_supported` before admission.
+Addressed session mutations require `exact_root_supported` before admission, except
+those of the conversation's row alone.
 For Git workspaces the proof checks the native Location and project against
 the opened physical checkout. It verifies the common Git directory and
 live identities of the opened and main checkouts independently of sibling
@@ -257,7 +289,7 @@ last good list while the server checks a request.
 
 | Request | What to compare |
 |---|---|
-| [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | `placement_verified` accepts the exact opened Location and canonical path directly. For a linked checkout, `lookup_owned_tree` looks up the physical directory. A [family move](#family-transactions) starts with a fresh inventory. |
+| [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | A read (`placement_for`) accepts any spelling of the opened folder and resolves a linked checkout without waiting for Git. `placement_verified`, used by writes and cleanup, accepts the exact opened Location directly and looks a linked checkout up in current inventory. A [family move](#family-transactions) starts with a fresh inventory. |
 | [Git](../packages/server-rs/src/git/mod.rs) | `repo_target` resolves a slug, including `root`, to a direct folder. On a cached hit, check which identity the root proof already covers and which `target_tree_live` verifies separately. |
 | [Files](../packages/server-rs/src/files/resolve.rs) | `select` can use the opened folder directly. For a linked target, `pick_tree` requires the slug and directory to identify the same tree when both are supplied. |
 
@@ -413,7 +445,8 @@ compare its exact session read, directory-scoped inventory and workspace proof.
 ## Agent conventions
 
 - Keep native strategy discovery out of event routing. Establish checkout
-  authority from current filesystem and native registration evidence.
+  authority from current filesystem evidence, and never await Git for an event the
+  filesystem can answer.
 - Concurrent root-only and common-directory Git probes share a queued command
   for the same path and probe kind. Slot acquisition closes the probe to new
   callers before Git starts; last-waiter cancellation removes an abandoned

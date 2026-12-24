@@ -292,7 +292,7 @@ fn linked_disconnect_during_historical_page_preserves_error_and_retry_direction(
         assert!(request_page(&mut state, HistoryEdge::Oldest));
         let _ = cmd_rx.try_recv().unwrap();
         if send_failed {
-            out.try_send(Event::Failed).unwrap();
+            out.try_send(Event::Failed(false)).unwrap();
         }
         drop(out);
         assert!(poll_chat(&mut state, 8));
@@ -318,7 +318,7 @@ fn linked_disconnect_during_historical_page_preserves_error_and_retry_direction(
     state.incoming = Some(incoming);
     assert!(request_page(&mut state, HistoryEdge::After));
     let _ = cmd_rx.try_recv().unwrap();
-    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    lane.events.try_send((0, 0, Event::Failed(false))).unwrap();
     assert!(poll_chat(&mut state, 8));
     assert!(!state.paging);
     assert!(state.history_error);

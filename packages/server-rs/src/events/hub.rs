@@ -53,8 +53,13 @@ pub struct Hub {
     /// Latest `instance.eventStatus` per workspace, replayed to new subscribers and
     /// closing a resync, as the TS bus does.
     statuses: Lock<HashMap<String, (u64, Arc<Frame>)>>,
+    /// Latest set of turns waiting for a quota reset, replayed likewise.
+    waits: Lock<Option<Arc<Frame>>>,
     retained: AtomicUsize,
     pub shutdown: CancellationToken,
+    pub subscriber_change: Notify,
+    /// Cleanups this server committed, for the daemon's event pipeline.
+    pub committed: crate::sessions::pruned::Committed,
 }
 
 impl Hub {
@@ -70,9 +75,14 @@ impl Hub {
             for (_, frame) in self.statuses.lock().unwrap().values() {
                 q.push(Item::new(frame.clone()), &self.retained);
             }
+            if let Some(frame) = self.waits.lock().unwrap().as_ref() {
+                q.push(Item::new(frame.clone()), &self.retained);
+            }
         }
         subs.push(sub.clone());
         self.trim_shared(&subs);
+        drop(subs);
+        self.subscriber_change.notify_waiters();
         sub
     }
 
@@ -81,6 +91,12 @@ impl Hub {
         let mut q = sub.queue.lock().unwrap();
         self.retained.fetch_sub(std::mem::take(&mut q.bytes), Relaxed);
         q.items.clear();
+        drop(q);
+        self.subscriber_change.notify_waiters();
+    }
+
+    pub fn has_subscribers(&self) -> bool {
+        !self.subs.lock().unwrap().is_empty()
     }
 
     pub fn publish(&self, value: Value) {
@@ -125,11 +141,15 @@ impl Hub {
 
     fn publish_frame(&self, value: Value, text: Option<String>) {
         let status = value["type"] == "instance.eventStatus";
+        let waits = value["type"] == "storage.stateChanged" && value["owner"] == "quotaWaits";
         let subs = self.subs.lock().unwrap();
-        if !status && subs.is_empty() {
+        if !status && !waits && subs.is_empty() {
             return;
         }
         let frame = Arc::new(Frame::new_with_text(&value, text));
+        if waits {
+            *self.waits.lock().unwrap() = Some(frame.clone());
+        }
         let preprojected =
             value["type"] == "instance.event" && crate::sessions::user_files::is_projected_inbox(&value["event"]);
         let projected = if subs.iter().any(|sub| sub.reference_files) {

@@ -74,6 +74,15 @@ fn regression_boot_b7_option_terminator_preserves_preferred_ports() {
 }
 
 #[test]
+fn choosing_an_http_port_enables_http_unless_it_is_turned_off() {
+    let http = |args: &[&str]| launch(args).map(|l| (l.http.ip.to_string(), l.http.port, l.http.fallback));
+    let loopback = |port, fallback| Ok(("127.0.0.1".to_owned(), port, fallback));
+    assert_eq!(http(&["--host", "0.0.0.0", "--https", "true", "--http-port=9899"]), loopback(9899, false));
+    assert_eq!(http(&["--http-port=4100", "--http=false"]), loopback(0, true));
+    assert_eq!(http(&[]), loopback(0, true));
+}
+
+#[test]
 fn regression_boot_b7_option_terminator_preserves_bundled_ui() {
     let root = crate::shared::test_dir("boot-ui");
     let source = |extra: &[&str]| match boot_launch(&root, false, extra).ui {
@@ -108,11 +117,20 @@ fn pair_requires_inline_syntax_for_values_starting_with_a_double_dash() {
     ));
 }
 
+/// The desktop's call when a configuration folder is deleted: it must never start a server.
+#[test]
+fn removing_a_login_entry_is_a_command_of_its_own() {
+    let args = ["--remove-login-entry", "/scopes/work é"].map(str::to_owned);
+    assert!(matches!(parse(&args), Ok(Command::RemoveLoginEntry(folder)) if folder == PathBuf::from(&args[1])));
+    assert!(parse(&args[..1]).is_err());
+}
+
 fn launch(args: &[&str]) -> Result<Launch, String> {
     match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
         cmd @ (Command::Serve(_) | Command::ServeFromConfig(_)) => Ok(prepared(cmd)),
         Command::Pair(..) => Err("pair".into()),
         Command::Upgrade(_) => Err("upgrade".into()),
+        Command::RemoveLoginEntry(_) => Err("remove-login-entry".into()),
         Command::Print(_) => Err("printed".into()),
     }
 }
@@ -322,4 +340,38 @@ fn log_destination_and_level_follow_flag_env_and_default_precedence() {
 
     let (base, dest, _) = parse_log(&["--config", "cfg", "--log-destination", ""], Some("env/out.log"), None);
     assert_eq!(dest, log_file::Destination::Default(base.join("logs").join("server.log")));
+}
+
+#[test]
+fn desktop_daemon_enables_host_from_config_and_eager_opencode_without_native_parent() {
+    let root = crate::shared::test_dir("desktop-daemon-cli");
+    let config = root.join("config.yaml");
+    std::fs::write(&config, "server:\n  listeningMode: all\n  httpsPort: 10443\n").unwrap();
+    let args = [
+        "serve",
+        "--desktop-daemon",
+        "--host-from-config",
+        "--start-opencode-on-boot",
+        "--http",
+        "true",
+        "--config",
+        config.to_str().unwrap(),
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    let cmd = parse_with_policy(&args, false, None).unwrap();
+    assert!(
+        matches!(cmd, Command::ServeFromConfig(_)),
+        "--desktop-daemon must honor --host-from-config without native_parent"
+    );
+    let launch = prepared(cmd);
+    assert!(launch.desktop_daemon);
+    assert!(launch.start_opencode_on_boot);
+    assert!(launch.auth.managed_local);
+    let https = launch.https.unwrap().bind;
+    assert_eq!(https.ip.to_string(), "0.0.0.0");
+    assert_eq!(https.port, 10443);
+    assert_eq!(launch.http.ip.to_string(), "127.0.0.1");
+    std::fs::remove_dir_all(&root).unwrap();
 }

@@ -186,7 +186,6 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     prefs.memory.show(false);
     panel.memory_editor.close();
     panel.memory_help.clear();
-    panel.transcript_picker = None;
 }
 
 fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool {
@@ -234,7 +233,13 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.section == Section::SideCars && panel.sidecars.dismiss_picker() {
         return true;
     }
-    if panel.section == Section::Remote && panel.remote.dismiss_picker() {
+    if matches!(panel.section, Section::Remote | Section::Conversation)
+        && panel.remote.dismiss_picker()
+    {
+        return true;
+    }
+    // A dialog closes before the key entry it hides.
+    if panel.section == Section::Providers && panel.speech.sound.dismiss_modal() {
         return true;
     }
     if let Some(tx) = tx

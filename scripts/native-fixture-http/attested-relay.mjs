@@ -108,7 +108,7 @@ export async function createAttestedTcpRelay(port,pid,optionsOrVerifyOwner,verif
 
 export async function createAttestedRelay(targetOrigin,pid,options){
   const opts=typeof options==='function'?{onRequest:options}:(options??{})
-  const {onRequest,beforeEventChunk,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false,socketAttestation}=opts
+  const {onRequest,beforeEventChunk,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false,socketAttestation,acceptUpgrade}=opts
   const base=new URL(targetOrigin)
   assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.port,'Expected a loopback HTTP target for attested relay')
   const ownedAttestation=socketAttestation?undefined:startFixtureSocketAttestation()
@@ -234,6 +234,37 @@ export async function createAttestedRelay(targetOrigin,pid,options){
     if(req.readableEnded)upstream.end()
     else req.pipe(upstream)
   })
+  const tunnels=new Set()
+  // WebSocket paths the caller accepts, behind the same client and target attestation as requests.
+  if(acceptUpgrade)server.on('upgrade',async(req,client,head)=>{
+    let upstream
+    const teardown=()=>{client.destroy();upstream?.destroy()}
+    client.on('error',teardown)
+    client.once('close',()=>{tunnels.delete(teardown);teardown()})
+    tunnels.add(teardown)
+    try{
+      const url=new URL(req.url,base.origin)
+      if(req.method!=='GET'||url.origin!==base.origin||!acceptUpgrade(url)
+        ||expectAuthorization&&req.headers.authorization!==expectAuthorization||requireClientAttestation&&!await clientGate.verify(client)){teardown();return}
+      upstream=await new Promise((resolve,reject)=>agent.createConnection({host:base.hostname,port:base.port},
+        (error,socket)=>error?reject(error):resolve(socket)))
+      upstream.on('error',teardown)
+      upstream.once('close',teardown)
+      if(client.destroyed||closePromise){teardown();return}
+      const headers={...req.headers,host:base.host}
+      if(injectAuthorization)headers.authorization=injectAuthorization
+      const lines=Object.entries(headers).map(([name,value])=>`${name}: ${value}\r\n`).join('')
+      upstream.write(`GET ${url.pathname}${url.search} HTTP/1.1\r\n${lines}\r\n`)
+      // A refused upgrade must not leave a raw connection to every other path.
+      upstream.once('data',first=>{
+        client.write(first)
+        if(!first.toString('latin1').startsWith('HTTP/1.1 101 ')){client.end();upstream.destroy();return}
+        if(head?.length)upstream.write(head)
+        upstream.pipe(client)
+        client.pipe(upstream)
+      })
+    }catch{teardown()}
+  })
   try{
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   }catch(error){
@@ -250,6 +281,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       if(closePromise)return closePromise
       clientGate.close()
       agent.destroy()
+      for(const teardown of [...tunnels])teardown()
       server.closeAllConnections()
       const serverClosed=new Promise((resolve,reject)=>server.close(err=>{
         if(err&&err.code!=='ERR_SERVER_NOT_RUNNING')reject(err)

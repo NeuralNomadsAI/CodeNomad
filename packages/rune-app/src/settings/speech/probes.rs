@@ -6,7 +6,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
-    settings::speech::{SpeechPlaybackMode, SpeechTtsFormat, normalize_speech_settings},
+    settings::speech::{SpeechPlaybackMode, normalize_speech_settings},
 };
 use rune::Waker;
 
@@ -123,11 +123,7 @@ impl Speech {
         }
     }
 
-    pub(in crate::settings) fn toggle_test_playback(
-        &mut self,
-        prefs: &Preferences,
-        format: SpeechTtsFormat,
-    ) {
+    pub(in crate::settings) fn toggle_test_playback(&mut self, prefs: &Preferences) {
         use codenomad_client::settings::speech::{SpeechPlaybackSupport, speech_playback_support};
 
         if !matches!(self.test_playback, TestPlaybackPhase::Idle) {
@@ -145,20 +141,23 @@ impl Speech {
         }
         self.stop_test_input();
         self.test_playback_error = None;
-        let selected = self
-            .drafts
-            .playback_mode
-            .unwrap_or_else(|| normalize_speech_settings(prefs.saved(Owner::Server)).playback_mode);
+        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
         let mode = if self.loaded_capabilities().is_some_and(|caps| {
-            speech_playback_support(selected, format, caps) == SpeechPlaybackSupport::Available
+            speech_playback_support(saved.playback_mode, saved.tts_format, caps)
+                == SpeechPlaybackSupport::Available
         }) {
-            selected
+            saved.playback_mode
         } else {
             SpeechPlaybackMode::Buffered
         };
         let sample_text = crate::strings::t("settings.speech.testPlayback.sample").to_owned();
-        let (cancel, replies) =
-            platform::speech::playback::synthesize(backend, sample_text, format, mode, wake);
+        let (cancel, replies) = if self.reads_with_system() {
+            let language = Some(crate::strings::locale());
+            platform::speech::playback::synthesize_device(sample_text, language, wake)
+        } else {
+            let format = saved.tts_format;
+            platform::speech::playback::synthesize(backend, sample_text, format, mode, wake)
+        };
         self.test_playback = TestPlaybackPhase::Generating { cancel, replies };
     }
 
@@ -178,6 +177,9 @@ impl Speech {
                                 finish_recording = Some(res);
                                 break;
                             }
+                            // The input test records audio: nothing recognizes it here.
+                            platform::speech::CaptureEvent::Heard(_)
+                            | platform::speech::CaptureEvent::Partial(_) => {}
                         }
                     }
                     Err(codenomad_client::TryRecvError::Empty) => break,

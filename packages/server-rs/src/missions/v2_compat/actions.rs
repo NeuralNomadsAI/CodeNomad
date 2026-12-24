@@ -1,5 +1,5 @@
-//! One-time Mission mutations, creation receipts, lifecycle control, recovery, admission, and body slices.
-//! Active consumers: `crates/codenomad-client/src/missions/{one_time,lifecycle,recovery,briefing,content}.rs`
+//! One-time Mission mutations, creation receipts, lifecycle control, recovery, and body slices.
+//! Active consumers: `crates/codenomad-client/src/missions/{one_time,lifecycle,recovery,content}.rs`
 //! and `packages/rune-app/src/missions/`.
 use super::super::v2_compat_calendars::calendar_view_id;
 use super::super::v2_compat_content::build_content_response;
@@ -267,7 +267,8 @@ pub(super) async fn dispatch_control(
     };
     if !applied
         || doc["id"] != id
-        || before["sessionID"].is_string() && doc["sessionID"] != before["sessionID"]
+        // One stopped before its conversation was created has none.
+        || before["sessionID"].is_string() && doc["sessionID"].is_string() && doc["sessionID"] != before["sessionID"]
         || !doc["revision"].as_u64().is_some_and(|r| r > revision && r <= JS_MAX)
     {
         return Err(error(Status::BAD_GATEWAY, "Mission control unconfirmed"));
@@ -316,7 +317,9 @@ pub(super) async fn control(
             action
         };
         let out = dispatch_control(&app, &wid, &opened, &before_doc, rpc_action, graceful).await?;
-        (out, before_doc["sessionID"].is_null().then(|| coordinator_session_id(&before_doc)))
+        // The caller knows the coordinator it saw, which can appear or go with this change.
+        let changed = before_doc["sessionID"].is_null() || out["mission"]["sessionID"].is_null();
+        (out, changed.then(|| coordinator_session_id(&before_doc)))
     };
     let response = build_control_response(
         &out["mission"],
@@ -357,18 +360,6 @@ pub(super) async fn recover(
     let out = dispatch_control(&app, &wid, &opened, &doc, "start", false).await?;
     let mission = project_created_mission(&out["mission"], &opened.project, &opened.canonical, &opened.dir);
     Ok(Json(json!({ "admitted": true, "mission": mission, "affectedIDs": out["affectedIDs"] })))
-}
-
-pub(super) async fn admission(
-    State(app): State<Shared>,
-    Path((wid, mission_id)): Path<(String, String)>,
-) -> Result<Json<Value>, Error> {
-    let (opened, doc) = read_target(&app, &wid, &mission_id).await?;
-    if doc["status"] != "running" || !doc["sessionID"].as_str().is_some_and(|s| valid_id(s, 240)) {
-        return Err(conflict("mission-not-running"));
-    }
-    let mission = project_created_mission(&doc, &opened.project, &opened.canonical, &opened.dir);
-    Ok(Json(json!({ "available": true, "admitted": true, "mission": mission })))
 }
 
 pub(super) async fn content(

@@ -1,5 +1,5 @@
-//! Single-active TTS read-aloud playback for completed assistant messages,
-//! plus Classic Conversation Mode auto-reading queue with global pause/stop controls.
+//! Single-active read-aloud playback for completed assistant messages, with the server's voice or
+//! the device's, plus Classic Conversation Mode auto-reading queue with global pause/stop controls.
 use std::{
     collections::{HashSet, VecDeque},
     rc::{Rc, Weak},
@@ -14,7 +14,7 @@ use crate::{
     State,
     platform::{
         self,
-        speech::{PlaybackHandle, PlaybackOutcome, playback},
+        speech::{PlaybackHandle, PlaybackOutcome, choice::Voice, playback},
     },
 };
 
@@ -279,24 +279,31 @@ fn start_synthesis(
     text: String,
     return_focus: Option<ReturnFocus>,
 ) -> bool {
-    if text.trim().is_empty()
-        || s.composer.voice.is_recording()
-        || !s.composer.voice.tts_available(s)
-    {
+    if text.trim().is_empty() || s.composer.voice.is_recording() {
         return false;
     }
-    let Some(backend) = s.composer.picker.backend().cloned() else {
+    let Some(voice) = s.composer.voice.reading_voice(s) else {
         return false;
     };
+    let server = voice == Voice::Server;
+    let backend = s.composer.picker.backend().cloned().filter(|_| server);
+    if server && backend.is_none() {
+        return false;
+    }
 
     s.transcript_display.messages.speech.stop_active();
-    let (cancel, replies) = playback::synthesize(
-        backend,
-        text,
-        crate::settings::speech_tts_format(s),
-        crate::settings::speech_playback_mode(s),
-        s.wake.clone(),
-    );
+    let (cancel, replies) = match backend {
+        Some(backend) => playback::synthesize(
+            backend,
+            text,
+            crate::settings::speech_tts_format(s),
+            crate::settings::speech_playback_mode(s),
+            s.wake.clone(),
+        ),
+        None => {
+            playback::synthesize_device(text, crate::settings::selected_locale(s), s.wake.clone())
+        }
+    };
     let scope = Rc::downgrade(&s.input_scope);
     s.transcript_display.messages.speech.synthesizing = Some(PendingSynthesis {
         message_id,
@@ -427,7 +434,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
             seed_existing_completed(s);
         } else if s.active_is_child(s.agent.as_ref()) {
             seed_existing_completed(s);
-        } else if s.composer.voice.is_recording() || s.composer.live_voice.is_running() {
+        } else if s.composer.voice.is_recording() || s.on_voice_call() {
             changed |= s.transcript_display.messages.speech.stop_active();
         } else {
             changed |= s

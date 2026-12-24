@@ -1,7 +1,7 @@
 //! View builder for Settings -> Remote Access.
 use super::{Action, Mutation, Remote, approval, can_stop, device_actions, pairing_view};
 use crate::{
-    settings::{Preferences, ServerOwner},
+    settings::{Preferences, ServerOwner, opencode::remote::ServersSupport},
     strings::t,
 };
 use codenomad_client::settings::remote::TunnelState;
@@ -87,10 +87,10 @@ impl Remote {
                         wake();
                     }
                 }
+                let prefs = refresh_shared.borrow();
                 let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
-                let prefs = refresh_shared.borrow();
                 let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
@@ -98,9 +98,6 @@ impl Remote {
                     return;
                 };
                 state.start(&prefs, &backend, wake, Action::Refresh { explicit: true });
-                if is_local {
-                    state.telegram.explicit_refresh(&prefs, &backend, wake);
-                }
             },
         )
         .key("remote-control-refresh");
@@ -439,10 +436,65 @@ impl Remote {
             .children(
                 (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
             )
+    }
+
+    /// Settings -> Chat: the Telegram, Discord and Slack cards of the selected server, or the
+    /// state that stands in for them. Every connected client manages them.
+    pub(in crate::settings) fn bridges_view<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Self>,
+        edit: fn(&mut S) -> &mut Self,
+    ) -> El {
+        let prefs = shared.borrow();
+        // Both settings shells already show the sign-in banner above the page.
+        if prefs.can_reopen_home_auth() {
+            return col();
+        }
+        let page = col()
+            .full_width()
+            .separate(Space::Md)
             .children(
-                (is_local && available)
-                    .then(|| self.telegram.view(shared, available, layers, access, edit))
-                    .flatten(),
-            )
+                self.server
+                    .selector_view(&prefs, servers_support, shared, layers, edit),
+            );
+        if !self.server.is_local() && !self.server.ready() {
+            return page.child(self.server.status_card_view(&prefs, edit));
+        }
+        if self.shown_backend(&prefs).is_none() {
+            let shared = shared.clone();
+            return page.child(
+                layout::action_row()
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "rune.connect_error",
+                    )))
+                    .child(layout::button(
+                        t("sessionList.loadError.retry"),
+                        !prefs.can_retry(),
+                        move |_: &mut S| shared.borrow_mut().retry_general(),
+                    )),
+            );
+        }
+        // A server being rechecked keeps its cards, with their actions disabled.
+        let verified = self.active_backend(&prefs).is_some();
+        let cards = [
+            self.telegram.view(shared, verified, layers, access, edit),
+            self.discord.view(shared, verified, layers, access, edit),
+            self.slack.view(shared, verified, layers, access, edit),
+        ];
+        if cards.iter().any(Option::is_some) {
+            page.children(cards.into_iter().flatten().map(chrome::card))
+        } else if self.telegram.hidden_unavailable
+            && self.discord.hidden_unavailable
+            && self.slack.hidden_unavailable
+        {
+            page.child(rune_theme_codenomad::feedback::empty_box(t(
+                "settings.chat.bridgesUnavailable",
+            )))
+        } else {
+            page.child(rune_theme_codenomad::loading::status(t("rune.loading")))
+        }
     }
 }

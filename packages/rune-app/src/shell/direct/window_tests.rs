@@ -449,7 +449,7 @@ fn authors_hebrew_rtl_gestures_and_mobile_sheet_actions() {
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[test]
-fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
+fn native_desktop_window_inbox_top_scrolling_delivery_badges_and_agent_header() {
     use rune::WindowHandle;
     use std::sync::Arc;
 
@@ -466,24 +466,24 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     let mut pending_msg = user_msg("dth_orion", "u_pend", "Sending");
     pending_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Pending;
 
-    let mut orion = make_thread(
-        "dth_orion",
-        "Point rapide",
-        1,
-        vec![
-            agent_msg(
-                "dth_orion",
-                "a_orion",
-                MessageKind::Update,
-                "Prêt",
-                vec![],
-                None,
+    let mut orion_messages = Vec::new();
+    for idx in 0..16 {
+        orion_messages.push(agent_msg(
+            "dth_orion",
+            &format!("a_orion_{idx}"),
+            MessageKind::Update,
+            &format!(
+                "Message de suivi {idx} avec suffisamment de contenu pour déborder de la fenêtre."
             ),
-            user_msg("dth_orion", "u_ok", "OK"),
-            pending_msg,
-            failed_msg,
-        ],
-    );
+            vec![],
+            None,
+        ));
+    }
+    orion_messages.push(user_msg("dth_orion", "u_ok", "OK"));
+    orion_messages.push(pending_msg);
+    orion_messages.push(failed_msg);
+
+    let mut orion = make_thread("dth_orion", "Point rapide", 1, orion_messages);
     orion.label = Some("Orion".into());
 
     let mut marc = make_thread(
@@ -517,7 +517,7 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     assert!(!blocks_shell_shortcuts(&main.state));
     assert!(main.find(theme::PANEL_KEY).is_none());
 
-    // Mount the shared native window at desktop default width (720x620) -> 2-column split.
+    // Mount the shared native window at desktop default size -> single-column Inbox at top.
     let state = std::mem::replace(&mut main.state, crate::init());
     let mut win = Runtime::new(
         state,
@@ -526,15 +526,22 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
         Env::new(false, 1.0),
     );
     settle(&mut win);
-    assert!(win.find(theme::SPLIT_SIDEBAR_KEY).is_some());
-    assert!(win.find(theme::SPLIT_DETAIL_KEY).is_some());
+    assert!(win.find("direct-inbox-body").is_some());
     assert!(win.find(theme::CLOSE_KEY).is_none());
 
-    // 1-click from Marc to Orion in the sidebar without returning to inbox.
+    // Thread rows must sit near the top right below the filter bar (never pushed to the bottom).
+    let (_, marc_y) = win.find("direct-thread-row-dth_marc").unwrap();
+    let (_, orion_y) = win.find("direct-thread-row-dth_orion").unwrap();
+    assert!(
+        marc_y < orion_y && marc_y < 160.0 && orion_y < 240.0,
+        "inbox rows must sit at the top of the scroll viewport (marc_y={marc_y}, orion_y={orion_y})"
+    );
+
+    // Open Marc: deduplicated agent name in header, Back button returns to Inbox.
     win.click("direct-thread-row-dth_marc");
     settle(&mut win);
     assert_eq!(win.state.shell.direct.view, View::Thread("dth_marc".into()));
-    assert!(win.find(theme::BACK_KEY).is_none());
+    assert!(win.find(theme::BACK_KEY).is_some());
     assert!(win.find("direct-thread-header").is_some());
     assert!(win.find("direct-thread-body-dth_marc").is_some());
     let marc_headers: Vec<String> = win
@@ -545,6 +552,11 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
         .collect();
     assert_eq!(marc_headers, vec!["Marc"]);
 
+    win.click(theme::BACK_KEY);
+    settle(&mut win);
+    assert_eq!(win.state.shell.direct.view, View::Inbox);
+
+    // Open Orion: agent label shown alongside title, Failed-only delivery badge, and scrollable body.
     win.click("direct-thread-row-dth_orion");
     settle(&mut win);
     assert_eq!(
@@ -552,7 +564,6 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
         View::Thread("dth_orion".into())
     );
     assert!(win.find("direct-thread-body-dth_orion").is_some());
-    assert!(win.find("direct-thread-body-dth_marc").is_none());
     let orion_headers: Vec<String> = win
         .elements()
         .iter()
@@ -567,88 +578,92 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     assert!(win.find("direct-delivery-u_fail").is_some());
     assert!(win.find("direct-retry-u_fail").is_some());
 
-    // Resizing narrow (< 600px) collapses to single-column with Back and Escape -> Inbox.
-    let narrow_state = std::mem::replace(&mut win.state, crate::init());
-    let mut narrow = Runtime::new(
-        narrow_state,
-        |s, cx| crate::strings::with_locale("fr", || window::content(s, cx)),
-        (420.0, 620.0),
-        Env::new(false, 1.0),
+    // Overflowing thread opens stuck to the bottom (above the reply footer) and scrolls on wheel.
+    let (_, footer_y) = win.find("direct-reply-footer").unwrap();
+    let (_, fail_y_before) = win.find("direct-msg-u_fail").unwrap();
+    assert!(
+        fail_y_before < footer_y,
+        "latest message must be visible above reply footer on stick_bottom (fail_y={fail_y_before}, footer_y={footer_y})"
     );
-    settle(&mut narrow);
-    assert!(narrow.find(theme::SPLIT_SIDEBAR_KEY).is_none());
-    assert!(narrow.find(theme::BACK_KEY).is_some());
-    assert!(narrow.find("direct-thread-body-dth_orion").is_some());
-    press_key(&mut narrow, Key::Escape, false);
-    assert!(is_open(&narrow.state));
-    assert_eq!(narrow.state.shell.direct.view, View::Inbox);
-    assert!(narrow.find("direct-inbox-body").is_some());
+    win.wheel(220.0, 260.0, 480.0);
+    settle(&mut win);
+    let (_, fail_y_after) = win.find("direct-msg-u_fail").unwrap();
+    assert!(
+        fail_y_after > fail_y_before + 40.0,
+        "mouse wheel up must scroll thread messages down (before={fail_y_before}, after={fail_y_after})"
+    );
+
+    // Escape steps back to Inbox without closing the OS window.
+    press_key(&mut win, Key::Escape, false);
+    assert!(is_open(&win.state));
+    assert_eq!(win.state.shell.direct.view, View::Inbox);
+    assert!(win.find("direct-inbox-body").is_some());
 
     // OS close under `.keep_running()` hides the live handle (`!is_closed()`) and preserves it
     // so reopening reuses the warm host instead of colliding on `WINDOW_KEY`.
-    let original_mount = narrow.state.shell.direct.native.mount;
-    narrow.update(|s, tx| {
+    let original_mount = win.state.shell.direct.native.mount;
+    win.update(|s, tx| {
         assert_eq!(
             window::close_request(s, tx),
             rune_theme_codenomad::shell::CloseResponse::Close
         );
         window::closed(s, tx);
     });
-    assert!(!is_open(&narrow.state));
+    assert!(!is_open(&win.state));
     assert!(
-        narrow.state.shell.direct.native.handle.is_some(),
+        win.state.shell.direct.native.handle.is_some(),
         "live keep_running handle must stay attached after OS hide/close"
     );
-    narrow.update(|s, tx| open_inbox(s, tx));
-    assert!(is_open(&narrow.state));
+    win.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&win.state));
     assert_eq!(
-        narrow.state.shell.direct.native.mount, original_mount,
+        win.state.shell.direct.native.mount, original_mount,
         "reopen must reuse the warm handle instead of spawning a duplicate window"
     );
 
     // A non-fatal recreate failure (`!is_closed() && failure().is_some()`) closes Direct in
     // `window::sync` while preserving the handle so a subsequent reopen retries on the same host.
-    let live_handle = narrow.state.shell.direct.native.handle.clone().unwrap();
+    let live_handle = win.state.shell.direct.native.handle.clone().unwrap();
     live_handle.set_failure(Some("recreate failed".into()));
     let mut synced = false;
-    narrow.update(|s, tx| {
+    win.update(|s, tx| {
         synced = window::sync(s, tx);
     });
     assert!(synced);
-    assert!(!is_open(&narrow.state));
-    assert!(narrow.state.shell.direct.native.handle.is_some());
-    narrow.update(|s, tx| open_inbox(s, tx));
-    assert!(is_open(&narrow.state));
-    assert_eq!(narrow.state.shell.direct.native.mount, original_mount);
+    assert!(!is_open(&win.state));
+    assert!(win.state.shell.direct.native.handle.is_some());
+    win.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&win.state));
+    assert_eq!(win.state.shell.direct.native.mount, original_mount);
     let mut retry_synced = true;
-    narrow.update(|s, tx| {
+    win.update(|s, tx| {
         retry_synced = window::sync(s, tx);
     });
     assert!(
         !retry_synced,
         "stale failure must be cleared on retry before WakeEvent::Open runs"
     );
-    assert!(is_open(&narrow.state));
+    assert!(is_open(&win.state));
 
     // A fresh failure after retry is still caught by `window::sync`.
     live_handle.set_failure(Some("second recreate failed".into()));
     let mut second_synced = false;
-    narrow.update(|s, tx| {
+    win.update(|s, tx| {
         second_synced = window::sync(s, tx);
     });
     assert!(second_synced);
-    assert!(!is_open(&narrow.state));
-    assert!(narrow.state.shell.direct.native.handle.is_some());
-    narrow.update(|s, tx| open_inbox(s, tx));
-    assert!(is_open(&narrow.state));
+    assert!(!is_open(&win.state));
+    assert!(win.state.shell.direct.native.handle.is_some());
+    win.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&win.state));
 
     // Permanently closed handle clears `native.handle` in `window::sync`.
     live_handle.mark_closed(None);
     let mut closed_synced = false;
-    narrow.update(|s, tx| {
+    win.update(|s, tx| {
         closed_synced = window::sync(s, tx);
     });
     assert!(closed_synced);
-    assert!(!is_open(&narrow.state));
-    assert!(narrow.state.shell.direct.native.handle.is_none());
+    assert!(!is_open(&win.state));
+    assert!(win.state.shell.direct.native.handle.is_none());
 }

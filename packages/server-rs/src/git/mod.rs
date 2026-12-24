@@ -9,6 +9,7 @@ mod p95_tests;
 mod preview;
 mod repository_source;
 mod scoped_commit;
+pub(crate) mod signals;
 mod stage_scope;
 mod status_read;
 mod unstage;
@@ -36,6 +37,8 @@ pub fn routes() -> axum::Router<Shared> {
 }
 
 use crate::git_exec::config_guard;
+#[cfg(test)]
+pub use crate::git_exec::filter_disables;
 pub(crate) use crate::git_exec::hooks;
 #[cfg(test)]
 pub(crate) use crate::git_exec::test_git_serial;
@@ -44,7 +47,7 @@ use crate::git_exec::{
 };
 #[cfg(test)]
 pub(crate) use crate::git_exec::{GitTiming, is_missing_git, with_timing};
-pub use crate::git_exec::{Output, bad, command, empty_hooks, filter_disables, run, run_with_stdin, sha};
+pub use crate::git_exec::{Output, bad, command, empty_hooks, run, run_with_stdin, sha};
 
 use crate::{Error, Shared, Workspace, error, fs_util, worktrees};
 use axum::{

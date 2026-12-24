@@ -8,7 +8,7 @@ Le client OpenCode natif en Rust pour les développeurs : un espace de travail p
 
 ## Confier le travail de longue haleine aux Missions {#missions}
 
-Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
+Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. Une mission créée dans le formulaire est en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après sa création. Une mission créée par un agent démarre aussitôt, sauf si elle est programmée. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
 
 ## Continuer à travailler depuis votre téléphone {#phone-access}
 
@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | Projets, conversations, fichiers et historique | Dossiers du backend et sessions natives | Dossiers et sessions du serveur connecté | Surfaces autorisées de l’espace de travail de l’hôte (Android utilise le sélecteur de fichiers système pour les pièces jointes et les fichiers enregistrés) |
 | Paramètres et fenêtres | Fenêtre native de paramètres et plusieurs fenêtres de bureau | Paramètres intégrés | Paramètres intégrés sur mobile et web ; fenêtre native sur ordinateur |
 | Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
-| Automatisation native du bureau/navigateur | Fenêtres et aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
+| Automatisation native du bureau/navigateur | Fenêtres et aperçus ouverts, y compris sur les autres ordinateurs connectés au serveur | Ne remplace pas l’automatisation native du bureau | Fenêtres de l’app de bureau sur un ordinateur appairé ; les téléphones et navigateurs ne sont pas automatisables |
 | Authentification | Initialisation locale ou session par mot de passe | Mot de passe sur la boucle locale de l’hôte ; [appairage HTTPS direct](remote-control.md#direct-https) depuis un autre appareil | [Appairage par lien ou QR](mobile.md#connect) via le Contrôle à distance ou HTTPS direct |
 | Installation et mises à jour | Application native avec mises à jour signées | Application web servie par `codenomad-rs` | APK Android `arm64` avec mises à jour intégrées, app iPhone/iPad installée manuellement ou navigateur mobile |
 

@@ -90,7 +90,7 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 2. **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install).
 3. **Design** panelini açın ve **Design konuşmasını aç** öğesini seçin.
 
-Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.
+Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. CodeNomad kapalıyken de OpenCode TUI ve Desktop'ta kalırlar; kaldırmak için uzantıyı devre dışı bırakın. CodeNomad düzenlediğiniz dosyayı olduğu gibi bırakır ve artık güncellemez. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.
 
 ### Design sohbeti {#design-conversation}
 
@@ -108,6 +108,6 @@ Design sohbetinde **Şununla başla** (uygulama simgesi veya logo gibi bir tarif
 
 ### Design ajanını CodeNomad olmadan kullanın {#design-without-codenomad}
 
-Design ajanı ve becerileri sıradan OpenCode dosyalarıdır. Onları CodeNomad olmadan OpenCode TUI'de veya başka bir istemcide kullanmak için [Design içerik klasörünün](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) içeriğini bir projenin `.opencode/` klasörüne veya genel OpenCode yapılandırma klasörünüze (`~/.config/opencode/`) kopyalayın; `NOTICE.md` ve lisansı da yanlarında tutun. Ardından **design** ajanını seçin; becerilerini adlarıyla yükler ve diğer ajanlar onları yalnızca siz adlarını verdiğinizde kullanır.
+Design ajanı ve becerileri sıradan OpenCode dosyalarıdır. Uzantı etkinken genel OpenCode yapılandırma klasörünüzde zaten bulunurlar; CodeNomad kapalıyken de TUI ve diğer istemciler onları kullanabilir. CodeNomad olmayan bir bilgisayarda [Design içerik klasörünün](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) içeriğini bir projenin `.opencode/` klasörüne veya genel OpenCode yapılandırma klasörünüze (`~/.config/opencode/`) kopyalayın; `NOTICE.md` ve lisansı da yanlarında tutun. Ardından **design** ajanını seçin; becerilerini adlarıyla yükler ve diğer ajanlar onları yalnızca siz adlarını verdiğinizde kullanır.
 
 Design ajanı ve becerileri [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) ve [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) kaynaklı materyalleri uyarlar; `NOTICE.md` uyarlanan her dosyayı listeler. Design uzantısı MCP Assets uzantısının kodunu (MIT) yeniden kullanır.

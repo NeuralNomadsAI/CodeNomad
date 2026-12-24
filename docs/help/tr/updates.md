@@ -31,14 +31,20 @@ Uygulama içi kurulum, paket imzasını ve varsa SHA-256 özetini doğrular. Kar
 
 Masaüstü kurulumu pencere durumunu kaydeder, profil pencerelerini kapatır ve uygulamayı değiştirip yeniden başlatmadan önce yerel `codenomad-rs` sunucusunu durdurur. CodeNomad’ın sunucuya bağlı özellikleri uygulamanın dönüşünü beklerken ortak OpenCode hizmeti çalışmayı sürdürür.
 
+## CodeNomad 2.0.x sürümünden güncelleme {#from-2-0}
+
+CodeNomad 2.1, OpenCode'da eklenti gerektirmez. Önceki sürümlerin kurduğu eklentiyi kaldırır ve Görevlerinizi CodeNomad sunucusuna taşır; bu bir kez yapılır.
+
+Sunucular dahil, hâlâ çalışan tüm CodeNomad 2.0.x uygulamalarını durdurun: o zamana kadar Görevler taşınmaz ve eklenti kalır. 2.0.x sürümüne dönerseniz Görevler güncelleme anındaki hâliyle ve duraklatılmış olarak görünür: istediklerinizi sürdürün. 2.1'de yaptıkları geri aktarılmaz. Bkz. [Görevler](missions.md#lifetime).
+
 ## Bağımsız bir sunucuyu güncelleme {#standalone-update}
 
 1. `codenomad-rs`'yi nasıl çalıştırdığınızı (sürüm ikili dosyası veya kaynak derlemesi) belirleyin ve bu arka uca bağlı tüm çalışmaları kaydedin.
 2. Çalışan `codenomad-rs` işlemini normal işlem veya hizmet denetimiyle durdurun.
-3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` ile `plugins/` dizinlerini aynı sunucu arşivinden değiştirin. Kaynak derleme için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
+3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` dizinini aynı sunucu arşivinden değiştirin. Kaynak derleme için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
 4. `codenomad-rs`'yi aynı `--config` yolu, kimlik doğrulama ve TLS bayraklarıyla yeniden başlatın; bkz. [Bağımsız sunucu](server.md).
 
-Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` yürütülebilir dosyayı, web arayüzünü ve birlikte gelen eklentileri değiştirir. Önce akış bağımsız değişkenini, sonra `CODENOMAD_UPDATE_FEED` değerini, son olarak kurulu sürüme göre varsayılanı kullanır. Ayarlardaki **Güncelleme akışı** uygulamanın sunduğu sürümleri belirler. Bkz. [Bağımsız sunucu](server.md).
+Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` yürütülebilir dosyayı ve web arayüzünü değiştirir. Önce akış bağımsız değişkenini, sonra `CODENOMAD_UPDATE_FEED` değerini, son olarak kurulu sürüme göre varsayılanı kullanır. Ayarlardaki **Güncelleme akışı** uygulamanın sunduğu sürümleri belirler. Bkz. [Bağımsız sunucu](server.md).
 
 ## OpenCode bakımını ayrı tutun {#opencode-separate}
 

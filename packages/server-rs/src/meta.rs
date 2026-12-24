@@ -45,6 +45,13 @@ async fn read(
     {
         caps.push(json!("temporary-workspaces"));
     }
+    // Listed until a connected OpenCode proves it has no import.
+    if app.native.endpoint().is_some()
+        && !app.native.capabilities().session_import
+        && let Some(caps) = meta.get_mut("capabilities").and_then(Value::as_array_mut)
+    {
+        caps.retain(|c| c != "session-import");
+    }
     if let Some(Extension(channel)) = &channel {
         meta["localRequest"] = json!(false);
         meta["sidecarsAllowed"] =
@@ -106,9 +113,12 @@ pub fn document(
         "settings-atomic-patches",
         "conversation-permissions",
         "session-goals",
+        "session-import",
         "speech",
+        "direct-attachments",
+        "server-shutdown",
     ];
-    if config::serve() || bench::missions_run() {
+    if config::answers_missions() || bench::missions_run() {
         capabilities.push("missions");
     }
     let self_update = crate::host::upgrade::capability();
@@ -180,6 +190,7 @@ mod tests {
         "missions",
         "conversation-permissions",
         "session-goals",
+        "session-import",
         "history-search",
         "history-prefetch",
         "background-shells",
@@ -190,6 +201,7 @@ mod tests {
         "provider-usage",
         "service-usage",
         "speech",
+        "direct-attachments",
         "previews",
         "sidecars",
         "remote-control",
@@ -201,6 +213,7 @@ mod tests {
         "settings-atomic-patches",
         "server-self-update",
         "server-restart",
+        "server-shutdown",
     ];
 
     fn write_stub_cli(dir: &Path) -> String {
@@ -354,12 +367,14 @@ mod tests {
             .merge(crate::opencode_settings::routes())
             .merge(crate::plugin_controls::routes())
             .merge(crate::integrations::routes())
-            .merge(crate::sessions::routes(shutdown))
+            .merge(crate::sessions::routes(shutdown.clone()))
+            .merge(crate::service::shutdown_routes(shutdown, crate::host::relaunch::ShutdownIntent::new()))
             .merge(crate::events::routes())
             .merge(crate::previews::routes())
             .merge(crate::native_browser::routes())
             .merge(crate::sidecars::routes())
             .merge(crate::speech::routes())
+            .merge(crate::direct::routes())
             .merge(crate::usage::routes())
             .merge(crate::provider_usage::routes())
             .merge(crate::opencode::routes())
@@ -394,6 +409,7 @@ mod tests {
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("history-prefetch", reqwest::Method::POST, "/api/workspaces/missing/session-history/window"),
             ("session-goals", reqwest::Method::GET, "/api/workspaces/missing/sessions/ses_1/goal"),
+            ("session-import", reqwest::Method::POST, "/api/workspaces/missing/sessions/import"),
             ("background-shells", reqwest::Method::GET, "/api/workspaces/missing/background-shells?directory=/x"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
             ("previews", reqwest::Method::POST, "/api/previews"),
@@ -416,6 +432,8 @@ mod tests {
                 "/api/workspaces/missing/sessions/ses_1/permission-mode",
             ),
             ("speech", reqwest::Method::GET, "/api/speech/capabilities"),
+            ("direct-attachments", reqwest::Method::GET, "/api/direct/threads"),
+            ("server-shutdown", reqwest::Method::POST, crate::service::SHUTDOWN_PATH),
         ];
         let probed: HashSet<&str> = probes.iter().map(|(cap, _, _)| *cap).collect();
         for cap in &unique {

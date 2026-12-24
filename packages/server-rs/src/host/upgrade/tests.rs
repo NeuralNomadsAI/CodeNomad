@@ -84,15 +84,15 @@ fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn regression_install_failed_publication_restores_absent_public() {
+fn regression_install_failed_publication_restores_the_binary() {
     let dir = crate::shared::test_dir("install-rollback");
     let bin = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
     let exe = dir.join(bin);
     fs::write(&exe, b"old").unwrap();
     let prior = exe.with_added_extension("old");
     fs::write(&prior, b"prior").unwrap();
-    // A disconnected plugins directory occupies the destination but cannot receive a directory rename.
-    let link = dir.join("plugins");
+    // A disconnected public directory occupies the destination but cannot receive a directory rename.
+    let link = dir.join("public");
     let missing = dir.join("offline");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&missing, &link).unwrap();
@@ -108,17 +108,14 @@ fn regression_install_failed_publication_restores_absent_public() {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
-    let archive =
-        make_zip(&[(bin, b"new"), ("public/index.html", b"new-ui"), ("plugins/codenomad/plugin.mjs", b"new-plugin")]);
+    let archive = make_zip(&[(bin, b"new"), ("public/index.html", b"new-ui")]);
     let result = install_staged(&exe, &archive, true);
     let binary = fs::read(&exe).unwrap();
-    let residual_ui = dir.join("public").try_exists().unwrap();
     let retained = fs::read(&prior).ok();
     let link_preserved = fs::read_link(&link).is_ok();
     fs::remove_dir_all(dir).unwrap();
     assert!(result.is_err() && link_preserved, "{result:?}, original link retained: {link_preserved}");
     assert_eq!(binary, b"old");
-    assert!(!residual_ui, "{result:?}: old binary restored alongside new UI");
     assert_eq!(retained.as_deref(), Some(b"prior".as_slice()));
 }
 
@@ -210,6 +207,9 @@ fn select_candidate_accepts_unified_v_tag_and_refuses_downgrade() {
     assert_eq!(picked.tag_name, "v1.3.0");
     assert!(select_candidate(&releases, "1.3.0", Feed::Stable).unwrap().is_none());
     assert!(select_candidate(&releases, "1.4.0", Feed::Stable).unwrap().is_none());
+    // A withdrawn preview is not listed: the older stable is not an update, a later one is.
+    assert!(select_candidate(&releases, "1.3.0-dev-20261203-100001-aaaa1111", Feed::Preview).unwrap().is_none());
+    assert!(select_candidate(&releases, "1.3.0-dev-20261203-095959-aaaa1111", Feed::Preview).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -218,32 +218,22 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     let root = crate::shared::test_dir("upgrade-e2e");
     let install_dir = root.join("install");
     fs::create_dir_all(install_dir.join("public")).unwrap();
-    fs::create_dir_all(install_dir.join("plugins/codenomad")).unwrap();
     let bin_name = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
     let exe_path = install_dir.join(bin_name);
     fs::write(&exe_path, b"old-binary").unwrap();
     #[cfg(unix)]
     fs::write(exe_path.with_added_extension("old"), b"unrelated").unwrap();
     fs::write(install_dir.join("public/index.html"), b"old-ui").unwrap();
-    fs::write(install_dir.join("plugins/codenomad/plugin.mjs"), b"old-plugin").unwrap();
 
     let (asset_name, archive_bytes) = if cfg!(windows) {
         (
             "CodeNomad-Server-windows-x64-1.3.0.zip",
-            make_zip(&[
-                ("codenomad-rs.exe", b"new-binary-v1.3.0"),
-                ("public/index.html", b"new-ui-v1.3.0"),
-                ("plugins/codenomad/plugin.mjs", b"new-plugin-v1.3.0"),
-            ]),
+            make_zip(&[("codenomad-rs.exe", b"new-binary-v1.3.0"), ("public/index.html", b"new-ui-v1.3.0")]),
         )
     } else {
         (
             "CodeNomad-Server-linux-x64-1.3.0.tar.gz",
-            make_tar_gz(&[
-                ("codenomad-rs", b"new-binary-v1.3.0"),
-                ("public/index.html", b"new-ui-v1.3.0"),
-                ("plugins/codenomad/plugin.mjs", b"new-plugin-v1.3.0"),
-            ]),
+            make_tar_gz(&[("codenomad-rs", b"new-binary-v1.3.0"), ("public/index.html", b"new-ui-v1.3.0")]),
         )
     };
     let target = if cfg!(windows) { "windows-x86_64-server" } else { "linux-x86_64-server" };
@@ -327,7 +317,7 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     assert_eq!(checked, Outcome::Available { current: "1.2.1".into(), next: "1.3.0".into(), tag: "v1.3.0".into() });
     assert_eq!(fs::read(&exe_path).unwrap(), b"old-binary");
 
-    // Real upgrade swaps binary, public/, and plugins/ atomically.
+    // Real upgrade swaps binary and public/ atomically.
     check_ctx.check_only = false;
     let upgraded = run(&check_ctx).await.unwrap();
     assert_eq!(upgraded, Outcome::Upgraded { from: "1.2.1".into(), to: "1.3.0".into(), tag: "v1.3.0".into() });
@@ -335,7 +325,6 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     #[cfg(unix)]
     assert_eq!(fs::read(exe_path.with_added_extension("old")).unwrap(), b"unrelated");
     assert_eq!(fs::read(install_dir.join("public/index.html")).unwrap(), b"new-ui-v1.3.0");
-    assert_eq!(fs::read(install_dir.join("plugins/codenomad/plugin.mjs")).unwrap(), b"new-plugin-v1.3.0");
 
     server.abort();
     let _ = fs::remove_dir_all(&root);

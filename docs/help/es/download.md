@@ -22,7 +22,7 @@ Las versiones de escritorio incluyen la aplicación nativa, el backend `codenoma
 
 ## Servidor Rust independiente {#standalone-server}
 
-Para instalar CodeNomad sin interfaz gráfica, descarga el archivo correspondiente a tu plataforma. Cada archivo incluye `codenomad-rs`, su interfaz web y los plugins.
+Para instalar CodeNomad sin interfaz gráfica, descarga el archivo correspondiente a tu plataforma. Cada archivo incluye `codenomad-rs`, y su interfaz web.
 
 | Plataforma | Descarga |
 | --- | --- |

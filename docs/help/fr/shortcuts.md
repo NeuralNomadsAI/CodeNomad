@@ -9,7 +9,7 @@
    - **Fichiers** : lors d’une recherche non vide, chemins correspondants du checkout sélectionné dans **Espace de travail** pour le projet actif (jusqu’à 100 en fin de liste, même lorsque le panneau **Fichiers** est masqué ou sans session active, hors répertoires et chemins `.git`, ouverts dans le lecteur **Espace de travail** sans créer de session).
 3. Exécutez **Ouvrir l’aide** pour ouvrir ce guide dans la langue actuelle de l’interface, dans un contexte de navigateur externe. Le menu natif **Aide → Aide de CodeNomad** ouvre le même guide. **Soutenir CodeNomad** (menu natif **Aide → Soutenir CodeNomad**) ouvre de la même façon la page [Soutenir CodeNomad](sponsor.md).
 
-L’aide laisse la vue et le brouillon intacts. Une commande découvrable n’a pas nécessairement un raccourci personnalisable : le gestionnaire couvre 68 actions configurables principales sur l’ensemble des clients plus 7 actions de bureau locales (parcours de dossier, dossier du projet, terminal et éditeurs), soit 75 au total, et non chaque action de la palette ou du menu. Il inclut des commandes de palette comme **Compacter la session**, **Supprimer les outils et raisonnements de la session**, **Annuler le dernier message**, **Rétablir le dernier message**, **Ouvrir l’aide**, **Soutenir CodeNomad** et **À propos de CodeNomad**, qui commencent sans raccourci (**Aucun raccourci**).
+L’aide laisse la vue et le brouillon intacts. Une commande découvrable n’a pas nécessairement un raccourci personnalisable : le gestionnaire couvre 69 actions configurables principales sur l’ensemble des clients plus 7 actions de bureau locales (parcours de dossier, dossier du projet, terminal et éditeurs), soit 76 au total, et non chaque action de la palette ou du menu. Il inclut des commandes de palette comme **Compacter la session**, **Supprimer les outils et raisonnements de la session**, **Annuler le dernier message**, **Rétablir le dernier message**, **Ouvrir l’aide**, **Soutenir CodeNomad** et **À propos de CodeNomad**, qui commencent sans raccourci (**Aucun raccourci**).
 
 ## Enregistrer, désactiver et réinitialiser {#customize}
 
@@ -43,6 +43,7 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Focaliser / Effacer la saisie | `Mod+P` / `Mod+K` |
 | Ouvrir le sélecteur de modèle / d’agent | `Mod+Shift+M` / `Mod+Shift+A` |
 | Sélectionner une variante de modèle | `Mod+Shift+T` |
+| Dicter (toucher pour démarrer ou arrêter, maintenir pour parler) | `Mod+Shift+D` |
 | Déplacer les outils bloquants en arrière-plan (saisie) | `Mod+B` |
 | Envoyer la saisie | `Enter` |
 | Envoyer avec le comportement de suivi alternatif | `Alt+Enter` (Windows, Linux) ou `Mod+Shift+Enter` |

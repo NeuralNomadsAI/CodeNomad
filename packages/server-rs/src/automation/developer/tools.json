@@ -1,0 +1,125 @@
+{
+  "inspect": {
+    "name": "inspect",
+    "description": "Inspect the connected CodeNomad desktop build: an indented accessibility outline with element refs, runtime diagnostics and the visible conversation. Large parts are collapsed and say so; pass ref to expand one element's subtree, or query to keep only elements whose text or role matches, with their ancestors.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "Expand only this element's subtree (a ref from the latest inspection)"
+        },
+        "query": {
+          "type": "string",
+          "description": "Keep only elements whose name, value or description contains this text, or whose role is exactly this text"
+        },
+        "targets": {
+          "type": "boolean",
+          "description": "List eligible windows and their target identifiers without switching windows; remote and computer mark one on another computer connected to this server"
+        },
+        "target": {
+          "type": "string",
+          "description": "Inspect this exact window identifier from targets:true"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "act": {
+    "name": "act",
+    "description": "Act on refs from the latest codenomad.inspect like a user: click (real pointer at the element's visible centre, refused when covered), type into a field (replacing its text unless clear is false), select native <select> options by label or value, hover, drag onto another ref, scroll (a ref or the page), press a key or chord (optionally after focusing a ref), or wait for text to appear or disappear. restart relaunches the inspected desktop scope and re-inspects only the original window if restored.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "click",
+            "type",
+            "select",
+            "hover",
+            "drag",
+            "scroll",
+            "press",
+            "wait",
+            "restart"
+          ]
+        },
+        "ref": {
+          "type": "string",
+          "description": "Element ref from the latest inspection (optional for scroll and press)"
+        },
+        "text": {
+          "type": "string",
+          "description": "type: text to enter; wait: text to wait for"
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "type only: replace the field's current text (default true); false appends"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "select only: option labels or values to choose; one for an ordinary select"
+        },
+        "button": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "description": "click only: mouse button (default left)"
+        },
+        "to": {
+          "type": "string",
+          "description": "drag only: ref of the element to drop onto"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ],
+          "description": "scroll only"
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "scroll only: pixels (default 600)"
+        },
+        "key": {
+          "type": "string",
+          "description": "press only: a key or chord such as Enter, Escape, Tab, Shift+Tab, ArrowDown, a, Control+K or Mod+K (Meta on macOS)"
+        },
+        "gone": {
+          "type": "boolean",
+          "description": "wait only: wait until the text disappears instead"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15000,
+          "description": "wait only: milliseconds (default 5000)"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "screenshot": {
+    "name": "screenshot",
+    "description": "Capture the visible page of the connected CodeNomad desktop build.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+}

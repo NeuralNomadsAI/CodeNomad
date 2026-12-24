@@ -48,8 +48,10 @@ Sahip olunan bir çalışma ağacı veya konuşma yerleşimi doğrulanamıyorsa,
 Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri** bölümünü kullanın.
 
 1. **Ayarlar → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
-2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.2**; önerilen/doğrulanan sürüm: **2.6.7**.
+2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.6.7**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
+
+OpenCode alt sınırdan eskiyse proje açıldığında iki sürüm de gösterilir ve **OpenCode Ayarlarını Aç** sunulur.
 
 **Sorun giderme** altındaki **OpenCode hizmetini yeniden başlat** hemen yeniden başlatır. Yeniden başlatma tüm bağlı istemcilerde etkin işi keser ve oturum geçmişini korur. **OpenCode yapılandırmasını yeniden yükle** de hemen çalışır; süreci çalışır tutar, yüklenmiş konumları yeniden oluşturur ve bekleyen sorularla izinleri iptal eder. Her iki işlemi de çalışmanın kesileceği bir zamana planlayın.
 
@@ -71,13 +73,13 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 1. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun ([Uzaktan Kontrol](remote-control.md#start-and-pair) veya [doğrudan HTTPS](remote-control.md#direct-https)). Süre dolmadan QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
 2. İstemci **Bu cihazı yeniden eşleştirin** gösteriyorsa, ana bilgisayardan eşleştirin ve ardından istemcide **Bağlantıyı kontrol et** öğesini seçin.
 
-İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Son masaüstü penceresinin kapatılması, arka ucunu ve dolayısıyla Uzaktan Kontrolü durdurur; Etkinleştirilmiş bir hizmet, bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
+İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Masaüstü pencerelerini kapatmak sunucuyu ve Uzaktan Kontrolü çalışır durumda bırakır; **Dosya → Tamamen çık** ikisini de durdurur, etkinleştirilmiş bir hizmet bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
 
 ## Sağlayıcı, eklenti ve uzantı durumu {#providers-and-addons}
 
 - Eklenen eklenti başarısız oldu veya **Onaylanmadı** gösteriyor — OpenCode ana makinesinden paket adını, sürümü ve kayıt defteri erişimini denetleyin. Eklenti araç ipucundaki hata referansını OpenCode günlüğünde arayın. **Onaylanmadı** devre dışı bir eklenti için de görünür.
 - Yüklü uzantı eksik — Panel özelleştirmesinde etkinleştirin.
-- **Tam zaman çizelgesi kullanılamıyor** — OpenCode günlüğündeki `codenomad-session-pruning` yükleme hatasını okuyun.
+- **Tam zaman çizelgesi kullanılamıyor** — **Yeniden dene** seçeneğini kullanın.
 
 Bkz. [Sağlayıcılar](providers.md), [Entegrasyonlar](integrations.md) ve [Uzantılar](extensions.md).
 
@@ -87,9 +89,14 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 
 İptal edilmiş veya kısmi temizlikte başka silme başlatmadan önce ilerlemeyi/karar kayıtlarını okuyun. İptal gönderilmiş toplu işlemi geri almaz. Geçmişi OpenCode veritabanını düzenleyerek onarmayın.
 
+- **Geçmiş okunamıyor: CodeNomad, OpenCode ile aynı sistemde çalışmalı.** OpenCode WSL içinde veya başka bir bilgisayarda çalışıyor: CodeNomad'ı aynı sistemde çalıştırın.
+- **Geçmiş okunamıyor: bu OpenCode sürümü için CodeNomad'ı güncelleyin.** Bu OpenCode konuşmaları CodeNomad'ınızın okuyamadığı bir biçimde saklıyor: CodeNomad'ı güncelleyin.
+
+Her iki durumda da yalnızca son mesajlar gösterilir.
+
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
-1. Ana makinede **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.
+1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.
 2. Daha fazla ayrıntı için **Ayarlar → OpenCode** altında **OpenCode Log Seviyesi** seçeneğini açın. CodeNomad sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 

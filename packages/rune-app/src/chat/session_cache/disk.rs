@@ -1,6 +1,6 @@
 #[cfg(test)]
 use super::Cache;
-use super::{Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_SESSIONS, Scope, weight};
+use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::{Message, State, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
@@ -37,8 +37,9 @@ pub(super) struct DiskPayload {
 
 impl DiskPayload {
     pub(super) fn from_entries(entries: &std::collections::VecDeque<Entry>) -> Vec<Self> {
-        entries
+        let mut payloads: Vec<Self> = entries
             .iter()
+            .rev()
             .filter_map(|entry| {
                 if entry
                     .fence
@@ -57,7 +58,10 @@ impl DiskPayload {
                     disk: disk.clone(),
                 })
             })
-            .collect()
+            .take(MAX_DISK_SESSIONS)
+            .collect();
+        payloads.reverse();
+        payloads
     }
 }
 
@@ -89,7 +93,9 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 scope.placement,
                 entry.disk.can_older,
                 messages,
-                entry.disk.avail_tokens
+                entry.disk.avail_tokens,
+                // Read by position: an application without this field ignores it.
+                entry.disk.cut_at
             ]))
         })
         .collect();
@@ -113,7 +119,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
     values
         .iter()
         .rev()
-        .take(MAX_SESSIONS)
+        .take(MAX_DISK_SESSIONS)
         .rev()
         .filter_map(|value| {
             let scope = Scope {
@@ -168,6 +174,10 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     hydrated: false,
                     bookmark: crate::chat::reading::Bookmark::Latest,
                     filter_header: None,
+                    cut_at: value[7]
+                        .as_str()
+                        .filter(|id| super::valid_row_id(id))
+                        .map(str::to_owned),
                 }),
                 warm_bytes: 0,
                 bytes,

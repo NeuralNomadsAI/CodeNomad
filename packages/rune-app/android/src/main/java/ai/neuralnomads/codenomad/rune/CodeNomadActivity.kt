@@ -15,6 +15,7 @@ import android.window.OnBackInvokedDispatcher
  * CodeNomad host activity extending [DistributionActivity] to handle:
  * - on-demand QR pairing scans via Rune's handle-based pick bridge without requesting camera
  *   permission at app startup;
+ * - the microphone permission of [VoiceAudio];
  * - native [android.webkit.WebView] overlays for session Web Previews and SideCars;
  * - distribution-specific update hooks from [DistributionActivity].
  */
@@ -26,6 +27,7 @@ class CodeNomadActivity : DistributionActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VoiceAudio.onCreate(this)
         val contentRoot = findViewById<ViewGroup>(android.R.id.content)
         if (contentRoot != null) {
             val host = WebViewHost(this, contentRoot)
@@ -112,6 +114,10 @@ class CodeNomadActivity : DistributionActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
+        if (requestCode == VoiceAudio.REQUEST_CODE) {
+            VoiceAudio.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (requestCode == REQUEST_CODE_CAMERA_PERMISSION) {
             val requestId = pendingQrRequestId ?: return
             val granted = grantResults.isNotEmpty() &&
@@ -171,6 +177,7 @@ class CodeNomadActivity : DistributionActivity() {
             }
             webViewBackCallback = null
         }
+        VoiceAudio.onDestroy(this)
         webViewHost?.destroyAndDetach()
         webViewHost = null
         pendingQrRequestId = null

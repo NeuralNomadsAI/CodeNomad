@@ -12,7 +12,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::{Wake, bounded};
+use codenomad_client::Wake;
 
 #[cfg(not(test))]
 pub(super) use commands::available;
@@ -20,13 +20,16 @@ use commands::{play_cmd, record_cmd};
 
 use super::super::CaptureError;
 use super::{
-    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
+    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, echo::Echo, pcm16_rms, send_event,
+    zero_pcm_base64,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn stream_input(
     mut input: impl Read,
     chunk_bytes: usize,
     stopped: impl Fn() -> bool,
+    clean: impl Fn(&[u8], bool) -> Vec<u8>,
     muted: &AtomicBool,
     send_silence_when_muted: bool,
     level: &AtomicU32,
@@ -43,17 +46,17 @@ fn stream_input(
         };
         let aligned = n & !1;
         let muted = muted.load(Ordering::Acquire);
+        let pcm = clean(&buf[..aligned], muted);
         if muted {
             level.store(0.0f32.to_bits(), Ordering::Relaxed);
-            if send_silence_when_muted && aligned != 0 {
+            if send_silence_when_muted && !pcm.is_empty() {
                 emit(LiveAudioEvent::InputPcm {
-                    pcm_base64: zero_pcm_base64(aligned),
+                    pcm_base64: zero_pcm_base64(pcm.len()),
                     rms: 0.0,
                 });
             }
-        } else if aligned != 0 {
-            let pcm = &buf[..aligned];
-            let rms = pcm16_rms(pcm);
+        } else if !pcm.is_empty() {
+            let rms = pcm16_rms(&pcm);
             level.store(rms.to_bits(), Ordering::Relaxed);
             emit(LiveAudioEvent::InputPcm {
                 pcm_base64: STANDARD.encode(pcm),
@@ -97,19 +100,15 @@ pub(super) fn start(
     };
     let rec_child = Arc::new(Mutex::new(Some(rec_child)));
     let active_player: Arc<Mutex<Option<std::process::Child>>> = Arc::new(Mutex::new(None));
-    let (event_tx, event_rx) = bounded(128);
-    let (output_tx, output_rx) = bounded::<LiveOutputCommand>(128);
-    let muted = Arc::new(AtomicBool::new(false));
+    let (mut handle, event_tx, output_rx) = LiveAudioHandle::new();
     let stop = Arc::new(AtomicBool::new(false));
-    let input_level = Arc::new(AtomicU32::new(0));
-    let output_level = Arc::new(AtomicU32::new(0));
-    let played_bytes = Arc::new(AtomicU64::new(0));
-    let flush_generation = Arc::new(AtomicU64::new(0));
+    let echo = Echo::new(input_rate, output_rate);
 
+    let in_echo = echo.clone();
     let in_tx = event_tx.clone();
-    let in_muted = muted.clone();
+    let in_muted = handle.muted.clone();
     let in_stop = stop.clone();
-    let in_level = input_level.clone();
+    let in_level = handle.input_level.clone();
     let in_wake = wake.clone();
     let in_child = rec_child.clone();
     let chunk_bytes = (((input_rate as usize) * 2) / 50).max(320) & !1;
@@ -120,6 +119,7 @@ pub(super) fn start(
                 stdout,
                 chunk_bytes,
                 || in_stop.load(Ordering::Acquire) || super::super::is_shutting_down(),
+                |pcm, muted| in_echo.hear(pcm, muted),
                 &in_muted,
                 send_silence_when_muted,
                 &in_level,
@@ -147,8 +147,8 @@ pub(super) fn start(
     let out_stop = stop.clone();
     let out_wake = wake.clone();
     let out_player = active_player.clone();
-    let out_played = played_bytes.clone();
-    let out_gen = flush_generation.clone();
+    let out_played = handle.played_bytes.clone();
+    let out_gen = handle.flush_generation.clone();
     let bytes_per_sec = ((output_rate as f64) * 2.0).max(1.0);
     std::thread::Builder::new()
         .name("rune-live-spk-unix".into())
@@ -182,6 +182,7 @@ pub(super) fn start(
                 let current_gen = out_gen.load(Ordering::Acquire);
                 if current_gen != seen_gen {
                     seen_gen = current_gen;
+                    echo.flush();
                     account_elapsed(
                         burst_start,
                         burst_written,
@@ -248,6 +249,7 @@ pub(super) fn start(
                             }
                         }
                         let len = bytes.len() as u64;
+                        echo.play(&bytes);
                         let wrote = player_stdin
                             .as_mut()
                             .is_some_and(|stdin| stdin.write_all(&bytes).is_ok());
@@ -267,6 +269,7 @@ pub(super) fn start(
                                 out_wake();
                             }
                         } else {
+                            echo.flush();
                             player_stdin = None;
                             kill_shared_player(&out_player);
                             burst_start = None;
@@ -281,6 +284,7 @@ pub(super) fn start(
                         }
                     }
                     LiveOutputCommand::Flush => {
+                        echo.flush();
                         account_elapsed(
                             burst_start,
                             burst_written,
@@ -311,40 +315,32 @@ pub(super) fn start(
     let flush_player = active_player.clone();
     let flush_tx = event_tx;
     let flush_wake = wake;
-    Ok(LiveAudioHandle {
-        events: event_rx,
-        muted,
-        input_level,
-        output_level,
-        played_bytes,
-        flush_generation,
-        output_tx,
-        flush_hook: Some(Box::new(move || {
-            if let Some(mut c) = flush_player
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            let _ = flush_tx.try_send(LiveAudioEvent::PlaybackChanged(false));
-            flush_wake();
-        })),
-        close_fn: Some(Box::new(move || {
-            stop.store(true, Ordering::Release);
-            if let Some(mut c) = active_player
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            if let Some(mut c) = rec_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-        })),
-    })
+    handle.flush_hook = Some(Box::new(move || {
+        if let Some(mut c) = flush_player
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = flush_tx.try_send(LiveAudioEvent::PlaybackChanged(false));
+        flush_wake();
+    }));
+    handle.close_fn = Some(Box::new(move || {
+        stop.store(true, Ordering::Release);
+        if let Some(mut c) = active_player
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(mut c) = rec_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }));
+    Ok(handle)
 }

@@ -15,18 +15,68 @@ pub(crate) use disk::FILE;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::poll;
 
-const MAX_SESSIONS: usize = 12;
+const MAX_DISK_SESSIONS: usize = 12;
+#[cfg(any(
+    test,
+    not(any(target_os = "windows", target_os = "macos", target_os = "linux"))
+))]
+const MAX_SESSIONS: usize = MAX_DISK_SESSIONS;
 const MAX_ROWS: usize = 32;
 const MAX_BYTES_PER_SESSION: usize = 48 * 1024;
 const MAX_WARM_ROWS: usize = 120;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_WARM_BYTES_PER_SESSION: usize = 4 * 1024 * 1024;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        test,
+        not(any(target_os = "windows", target_os = "macos", target_os = "linux"))
+    )
+))]
 const MAX_WARM_BYTES: usize = 24 * 1024 * 1024;
 #[cfg(target_arch = "wasm32")]
 const MAX_WARM_BYTES_PER_SESSION: usize = 2 * 1024 * 1024;
 #[cfg(target_arch = "wasm32")]
 const MAX_WARM_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) const DESKTOP_WARM_MIN_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) const DESKTOP_WARM_MAX_BYTES: usize = 512 * 1024 * 1024;
+
+/// Sizes the native desktop warm conversation cache to ~1.5% of physical memory, clamped to
+/// `[32, 512]` MiB.
+#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn warm_bytes_for_desktop_ram(total_ram_bytes: Option<u64>) -> usize {
+    let Some(ram) = total_ram_bytes.filter(|&bytes| bytes > 0) else {
+        return DESKTOP_WARM_MIN_BYTES;
+    };
+    let scaled = ((ram as u128).saturating_mul(3) / 200).clamp(
+        DESKTOP_WARM_MIN_BYTES as u128,
+        DESKTOP_WARM_MAX_BYTES as u128,
+    );
+    usize::try_from(scaled).unwrap_or(DESKTOP_WARM_MAX_BYTES)
+}
+
+/// Tests keep fixed limits so their outcome does not depend on the host's memory.
+fn platform_warm_limits() -> (Option<usize>, usize) {
+    #[cfg(all(
+        not(test),
+        any(target_os = "windows", target_os = "macos", target_os = "linux")
+    ))]
+    {
+        (
+            None,
+            warm_bytes_for_desktop_ram(codenomad_host_process::total_physical_memory_bytes()),
+        )
+    }
+    #[cfg(any(
+        test,
+        not(any(target_os = "windows", target_os = "macos", target_os = "linux"))
+    ))]
+    {
+        (Some(MAX_SESSIONS), MAX_WARM_BYTES)
+    }
+}
 
 #[derive(Clone)]
 struct Entry {
@@ -39,11 +89,25 @@ struct Entry {
     bytes: usize,
 }
 
-#[derive(Default)]
 pub(crate) struct Cache {
     entries: VecDeque<Entry>,
+    max_sessions: Option<usize>,
+    max_warm_bytes: usize,
     #[cfg(not(target_arch = "wasm32"))]
     disk: disk::Disk,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        let (max_sessions, max_warm_bytes) = platform_warm_limits();
+        Self {
+            entries: VecDeque::new(),
+            max_sessions,
+            max_warm_bytes,
+            #[cfg(not(target_arch = "wasm32"))]
+            disk: disk::Disk::default(),
+        }
+    }
 }
 
 fn weight(row: &Row) -> usize {
@@ -54,12 +118,42 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
+/// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
+/// where it was read.
 pub(crate) fn remember(s: &mut State) {
+    // An older page, a failed one or a copy not yet scrolled to its place says nothing about it.
+    if !save(s)
+        && !s.messages.is_empty()
+        && !s.history_detached
+        && !s.history_error
+        && let Some(reader) = &s.reader
+        && !reader.has_pending_scroll()
+        && let Some((scope, _)) = reader.snapshot_scope.as_deref()
+    {
+        let bookmark = reader.bookmark_at(
+            s.transcript_display.reading(),
+            s.tool_diff_preferences.history_bounds.get(),
+        );
+        let filter_header = shown_filter(s);
+        s.session_snapshots
+            .keep_position(scope, filter_header.as_deref(), bookmark);
+    }
+}
+
+/// The filter of the rows on screen.
+fn shown_filter(s: &State) -> Option<String> {
+    s.reader
+        .as_ref()
+        .and_then(crate::chat::reader::Reader::installed_filter)
+        .unwrap_or_else(|| crate::settings::window_filter_header(s))
+}
+
+fn save(s: &mut State) -> bool {
     if s.history_detached
         || s.history_error
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
     {
-        return;
+        return false;
     }
     let Some((scope, fence)) = s
         .reader
@@ -67,7 +161,7 @@ pub(crate) fn remember(s: &mut State) {
         .filter(|reader| reader.has_visible_window() && !reader.provisional())
         .and_then(|reader| reader.snapshot_scope.as_deref())
     else {
-        return;
+        return false;
     };
     if fence.is_current()
         && let Some((_, workspace, session)) = s.transcript_display.scope()
@@ -91,11 +185,13 @@ pub(crate) fn remember(s: &mut State) {
         );
         let fence = fence.clone();
         let scope = scope.clone();
-        let filter_header = s
-            .reader
-            .as_ref()
-            .and_then(crate::chat::reader::Reader::installed_filter)
-            .unwrap_or_else(|| crate::settings::window_filter_header(s));
+        let filter_header = shown_filter(s);
+        // Kept with the copy: read back from disk, it has no fence to say where it was cut.
+        let history = &s.transcript_display.messages;
+        let cut_at = history
+            .confirmed_revert()
+            .filter(|_| history.visible(&s.messages).len() == s.messages.len())
+            .map(str::to_owned);
         s.session_snapshots.save_filtered(
             scope,
             workspace,
@@ -105,8 +201,11 @@ pub(crate) fn remember(s: &mut State) {
             avail,
             bookmark,
             filter_header,
+            cut_at,
         );
+        return true;
     }
+    false
 }
 
 pub(super) fn invalidate_current(s: &mut State) {

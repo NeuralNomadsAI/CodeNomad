@@ -4,6 +4,8 @@
 mod availability;
 mod guard;
 mod poll;
+mod resume;
+mod runtime;
 mod session;
 mod transcript;
 mod view;
@@ -12,28 +14,54 @@ use std::{collections::HashSet, rc::Rc};
 
 use codenomad_client::{
     Receiver,
-    live_voice::{
-        LiveVoiceClientMessage, LiveVoiceCloseReason, LiveVoiceContext, LiveVoiceEngine,
-        LiveVoiceSocket,
-    },
+    live_voice::{LiveVoiceClientMessage, LiveVoiceCloseReason, LiveVoiceEngine, LiveVoiceSocket},
     settings::speech::VoiceConversationEngine,
 };
 use guard::{InterruptedResponses, OpenContext};
+use resume::Redial;
 use rune_theme_codenomad::floating_window::FloatingWindow;
 
 use crate::platform::speech::live_audio::LiveAudioHandle;
 
-pub(crate) use availability::{conversation_unavailable_reason, is_conversation_running};
+pub(crate) use availability::{
+    consent_given, conversation_unavailable_reason, is_conversation_running, record_consent,
+};
 #[cfg(test)]
 pub(crate) use poll::last_reply_tool_for_test;
 pub(crate) use poll::poll;
-pub(crate) use session::dismiss;
+pub(crate) use session::{ask_consent, connect, dismiss, fail, silence_other_voices};
 #[cfg(test)]
 pub(crate) use session::{
-    confirm_consent_for, dismiss_for, interrupt, start_live_with_test_socket, stop_live_for,
-    toggle_conversation, toggle_mute,
+    confirm_consent_for, connect_test_socket, dismiss_for, interrupt, start_live_with_test_socket,
+    stop_live_for, toggle_conversation, toggle_mute,
 };
-pub(crate) use view::{footer_button, measure, overlay, view};
+pub(crate) use view::{
+    can_interrupt, consent_text, dock, footer_button, interrupt_label, measure, overlay, status,
+    view,
+};
+
+/// Who a live call belongs to. At most one runs at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Session,
+    Direct,
+}
+
+impl Owner {
+    pub(super) fn live(self, s: &crate::State) -> &LiveVoice {
+        match self {
+            Self::Session => &s.composer.live_voice,
+            Self::Direct => &s.direct_call,
+        }
+    }
+
+    pub(super) fn live_mut(self, s: &mut crate::State) -> &mut LiveVoice {
+        match self {
+            Self::Session => &mut s.composer.live_voice,
+            Self::Direct => &mut s.direct_call,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveActivity {
@@ -79,7 +107,7 @@ impl LiveStopReason {
         }
     }
 
-    fn status_key(self) -> &'static str {
+    pub(crate) fn status_key(self) -> &'static str {
         match self {
             Self::Stopped => "voice.live.status.stopped",
             Self::Idle => "voice.live.status.idle",
@@ -144,8 +172,9 @@ struct ActiveRuntime {
     engine: LiveVoiceEngine,
     socket: LiveVoiceSocket,
     audio: LiveAudioHandle,
-    context: LiveVoiceContext,
-    connected: bool,
+    start: LiveVoiceClientMessage,
+    /// How to reconnect; test calls cannot.
+    redial: Option<Redial>,
     ready: bool,
     muted: bool,
     playing: bool,
@@ -236,7 +265,6 @@ impl LiveVoice {
         self.phase != LivePhase::Closed
     }
 
-    #[cfg(test)]
     pub(crate) fn phase(&self) -> LivePhase {
         self.phase
     }

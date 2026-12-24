@@ -18,7 +18,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 ## İlk kurulumla kalıcı parola belirleyin {#bootstrap}
 
 1. Çalışma zamanı parola geçersiz kılması olmadan yerel olarak başlatın. Önce sertifika kurmadan loopback üzerinden ilk kurulum yapmak için `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` komutunu kullanın.
-2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
+2. Arka uç makinesinde bir tarayıcıda `<Local Connection URL>/auth/token#<token>` adresini açın. Yazdırılan **Local Connection URL** adresini kullanın ve `<token>` yerine `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri koyun. Belirteç 60 saniye geçerlidir. Bu çıktıyı paylaşmayın.
 3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** öğesini açın.
 4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.
 5. Sonraki başlatmada `--generate-token` olmadan döngüsel HTTP üzerinden parolayı kullanın. Uzak HTTPS için [TLS ve eşleştirmeyi](remote-access.md) ayarlayın.
@@ -29,18 +29,18 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## Tarayıcı oturumları ve iptali {#sessions}
 
-Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa, süresi dolan yönetilen oturumu bulunduğu yerde yenileyebilir. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin.
+Masaüstü uygulaması, sunucu parolası belirlenmiş olsa bile kendi yerel sunucusundaki oturumunu sormadan açar ve yeniler. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin. Bu sunucu beklenmedik şekilde durursa pencere onu yeniden başlatır ve konuşmaya kaldığı yerden devam eder.
 
 Yerel oturum açma, sunucu belleğinde opak bir oturum ve `HttpOnly`, `SameSite=Lax` ve `Path=/` içeren bir `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Ayrı eşleştirilmiş cihaz çerezi ayrıca `Secure` içerir. Yerel çerez, tarayıcı yeniden başlatılsa da yedi gün geçerlidir; sunucuyu yeniden başlatmak bellekteki oturumları geçersiz kılar. İstendiğinde başarısız değişiklikleri yeniden göndermek yerine aynı yerde yeniden oturum açın.
 
-Bilinçli olarak oturumu kapatmak mevcut yerel oturumu iptal eder. Masaüstü uygulamasının yönettiği bir oturumda, uygulamanın otomatik yenileme hakkı da iptal edilir. Ana makinede parola başarıyla değiştirilirse geçerli oturum dahil kullanıcının tüm yerel oturumları iptal edilir; yeniden oturum açın. Oturumların süresi, kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra dolar. Bu sınırları ayarlamak için sunucuyu başlatmadan önce `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değerlerini pozitif tam sayı saniye olarak belirtin. Eşleştirilmiş cihazların erişimi ayrı olarak iptal edilir.
+Bilinçli olarak oturumu kapatmak mevcut yerel oturumu iptal eder. Ana makinede parola başarıyla değiştirilirse geçerli oturum dahil kullanıcının tüm yerel oturumları iptal edilir: tarayıcılarda yeniden oturum açmanız gerekir, masaüstü penceresi ise oturumunu kendiliğinden yeniden açar. Oturumların süresi, kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra dolar. Bu sınırları ayarlamak için sunucuyu başlatmadan önce `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değerlerini pozitif tam sayı saniye olarak belirtin. Eşleştirilmiş cihazların erişimi ayrı olarak iptal edilir.
 
 Doğrudan HTTPS için [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https), tarayıcıdan yazma işlemleri için de eşleşen HTTPS `Origin` değeri gerekir. Parola değişiklikleri, Uzaktan Kontrol yönetimi ve masaüstü pencere vekilleri için ana makinenin geri döngü adresini kullanın. SideCar sayfaları ve WebSocket bağlantıları da varsayılan olarak geri döngüyü kullanır. Ana makinede **Ayarlar → SideCars** bölümündeki **SideCars'ı HTTPS üzerinden aç**, doğrudan HTTPS ile eşleştirilmiş tarayıcılara ikisi için de erişim verir; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabiliyorsa açın. Tünel SideCar sayfalarını ve WebSocket bağlantılarını engeller. Eşleştirme ve kaynak denetimlerini korumak için [ters vekilleri HTTPS dinleyicisine bağlayın](remote-access.md#upgrading). Geri döngü HTTP dinleyicisine ulaşan bir vekil ana makine yetkilerine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için [Uzak sunucu kaydetme](remote-access.md#saved-servers) bölümüne bakın.
 
 Yetkisiz erişimden şüpheleniyorsanız:
 
 1. Ağ erişimini kısıtlayın ve ana bilgisayarda yeni bir parola belirleyin veya çalışma zamanı sırrınızı değiştirin ve yeniden başlatın.
-2. Mevcut yerel oturumlarını geçersiz kılmak için arka ucu yeniden başlatın.
+2. Mevcut yerel oturumlarını geçersiz kılmak için arka ucu yeniden başlatın. Masaüstünde **Dosya → Tamamen çık** ile yeniden başlatın: pencereleri kapatmak sunucuyu çalışır durumda bırakır.
 3. **Uzaktan Kontrol → Eşleştirilmiş cihazlar** altında tanımadığınız cihazları ayrı ayrı **İptal et** eylemiyle iptal edin. Erişim yolunun tamamını hemen kesmeniz gerekiyorsa Uzaktan Kontrolü durdurun.
 4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişim kesilmeden önce kabul edilmiş işlemlerin yaptığı değişiklikleri kontrol edin.
 
@@ -71,7 +71,7 @@ Sağlayıcı bağlantıları ve genel konuşma deposu OpenCode'a aittir. CodeNom
 | Veri | Nasıl ele alınmalı |
 | --- | --- |
 | Parolalar, ilk kurulum belirteçleri, eşleştirme bağlantıları, çerezler | Sorun bildirimlerine, ekran görüntülerine, kabuk dökümlerine veya paylaşılan günlüklere asla yapıştırmayın. |
-| `auth.json`, TLS özel anahtarlar, tünel kimliği, yapılandırma sırları | İşletim sistemi izinleri ve şifreli yedeklemelerle koruyun; Destek için dizinlerin tamamını yüklemeyin. |
+| `auth.json`, `runtime.json`, TLS özel anahtarlar, tünel kimliği, yapılandırma sırları | İşletim sistemi izinleri ve şifreli yedeklemelerle koruyun; Destek için dizinlerin tamamını yüklemeyin. |
 | Konuşma metni, ekler, çalışma alanı yolları ve uzak adresler | Paylaşmadan önce inceleyip hassas bilgileri gizleyin; kişileri, projeleri veya altyapıyı tanımlayabilirler. |
 | Sağlayıcı anahtarları ve ses hizmeti kimlik bilgileri | Yalnızca amaçlanan ayarlara/kimlik bilgisi sahibine girin; hangi sağlayıcının verileri aldığını kontrol edin. Bkz. [Ses](voice.md). |
 | Hata ayıklama/izleme günlükleri ve ağ yakalamaları | Yalnızca gerekeni toplayın, yerel olarak inceleyin ve bildirmeden önce hassas bilgileri gizleyin. Diğer araçların çıktısının sır içermediğini varsaymayın. |

@@ -2,9 +2,7 @@ use super::{Lifecycle, Panel, Source, directory::StagedAction, lifecycle::Missio
 use crate::{State, strings::t};
 use codenomad_client::{
     Receiver, bounded,
-    missions::{
-        ActorState, LifecycleTarget, MapHeader, RecoveryOutcome, RecoveryTarget, RunState, Status,
-    },
+    missions::{LifecycleTarget, MapHeader, RecoveryOutcome, RunState, Status},
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::missions::{self as theme, CalloutTone};
@@ -16,14 +14,13 @@ mod tests;
 const CAPACITY: usize = 64;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct Key(MissionKey, String, RecoveryTarget);
+struct Key(MissionKey, String);
 
 impl Key {
-    fn new(source: &Source, header: &MapHeader, target: &RecoveryTarget) -> Self {
+    fn new(source: &Source, header: &MapHeader) -> Self {
         Self(
             source.mission_key().clone(),
             header.root.project_id().to_owned(),
-            target.clone(),
         )
     }
 }
@@ -37,7 +34,6 @@ pub(crate) struct Recovery {
 struct Attempt {
     mission: LifecycleTarget,
     revision: u64,
-    was_failed: bool,
     outcome: Option<RecoveryOutcome>,
     flight: Option<Receiver<RecoveryOutcome>>,
     touched: u64,
@@ -50,13 +46,7 @@ impl Attempt {
             || match self.outcome {
                 Some(RecoveryOutcome::Admitted(confirmed)) => revision <= confirmed,
                 Some(RecoveryOutcome::Unconfirmed) => {
-                    // The single failed → active journal event is the reopen.
-                    // Recovery already used that event's revision for the native
-                    // message ID, even if its HTTP reply was lost.
-                    let reopened = self.was_failed
-                        && header.root.status == Status::Active
-                        && self.revision.checked_add(1) == Some(revision);
-                    &self.mission != mission || (self.revision != revision && !reopened)
+                    &self.mission != mission || self.revision != revision
                 }
                 _ => false,
             }
@@ -85,66 +75,25 @@ impl Attempt {
 }
 
 impl Panel {
-    fn recovery_target(&self, header: &MapHeader) -> Option<RecoveryTarget> {
-        let Some(selected) = self
-            .selected_task
+    /// Recovery belongs to the Mission itself: a selected task offers none.
+    fn task_selected(&self, header: &MapHeader) -> bool {
+        self.selected_task
             .as_ref()
-            .filter(|task| task.mission_id == header.root.id)
-        else {
-            return Some(RecoveryTarget::Coordinator);
-        };
-        let snapshot = self.detail.snapshot.as_ref()?;
-        let task = snapshot
-            .tasks
-            .find_by_id_or_key(&selected.task_id, &selected.task_key)?;
-        Some(RecoveryTarget::Report(task.key.clone()))
+            .is_some_and(|task| task.mission_id == header.root.id)
     }
 
-    fn recovery_eligible(&self, header: &MapHeader, target: &RecoveryTarget) -> bool {
-        let resuming =
-            *target == RecoveryTarget::Coordinator && header.root.status == Status::Failed;
-        if (header.root.status != Status::Active && !resuming)
-            || !matches!(header.root.run_state, None | Some(RunState::Running))
-            || header
+    fn recovery_eligible(&self, header: &MapHeader) -> bool {
+        header.root.status == Status::Failed
+            && matches!(header.root.run_state, None | Some(RunState::Running))
+            && header
                 .control
                 .as_ref()
-                .is_some_and(|control| control.pending != 0)
-        {
-            return false;
-        }
-        let states = self.observation.actor_states();
-        match target {
-            RecoveryTarget::Coordinator => {
-                let id = header.root.coordinator_session_id();
-                let activity = states.get(id).copied();
-                (header.lifecycle_target().coordinator_location.is_some()
-                    || self.observation.includes_actor(id))
-                    && if resuming {
-                        matches!(
-                            activity,
-                            None | Some(ActorState::Unknown | ActorState::IdleWithoutReport)
-                        )
-                    } else {
-                        activity == Some(ActorState::IdleWithoutReport)
-                            && !self
-                                .observation
-                                .row_activity(id)
-                                .is_some_and(|row| row.has_working)
-                    }
-            }
-            RecoveryTarget::Report(key) => self
-                .detail
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.tasks.find_by_key(key))
-                .is_some_and(|task| {
-                    task.actor_session_id().is_some_and(|id| {
-                        id != header.root.coordinator_session_id()
-                            && id != "global"
-                            && task.can_recover_report(states.get(id).copied())
-                    })
-                }),
-        }
+                .is_none_or(|control| control.pending == 0)
+            && !self.task_selected(header)
+            && (header.lifecycle_target().coordinator_location.is_some()
+                || self
+                    .detail
+                    .includes_actor(header.root.coordinator_session_id()))
     }
 
     fn recovery_ready(&self, source: &Source, header: &MapHeader, owner: &Lifecycle) -> bool {
@@ -160,7 +109,6 @@ impl Panel {
         owner: &Lifecycle,
         recovery: &mut Recovery,
         source: &Source,
-        target: &RecoveryTarget,
         revision: u64,
     ) {
         let Some((current, header)) = self.control_source(occurrence) else {
@@ -168,13 +116,12 @@ impl Panel {
         };
         if &current != source
             || revision != header.root.revision
-            || self.recovery_target(header).as_ref() != Some(target)
             || !self.recovery_ready(source, header, owner)
-            || !self.recovery_eligible(header, target)
+            || !self.recovery_eligible(header)
         {
             return;
         }
-        let key = Key::new(source, header, target);
+        let key = Key::new(source, header);
         let mission = header.lifecycle_target();
         if recovery
             .attempts
@@ -184,26 +131,19 @@ impl Panel {
             return;
         }
         let (send, receive) = bounded(1);
-        let Some(attempt) = recovery.prepare_slot(
-            key,
-            mission.clone(),
-            revision,
-            header.root.status == Status::Failed,
-        ) else {
+        let Some(attempt) = recovery.prepare_slot(key, mission.clone(), revision) else {
             return;
         };
         if attempt.outcome != Some(RecoveryOutcome::Unconfirmed) {
             attempt.mission = mission.clone();
             attempt.revision = revision;
-            attempt.was_failed = header.root.status == Status::Failed;
             attempt.outcome = None;
         }
         attempt.flight = Some(receive);
         let backend = self.backend.clone();
         let wake = self.wake.clone();
-        let target = target.clone();
         crate::platform::spawn(async move {
-            let outcome = backend.recover_mission(&mission, revision, &target).await;
+            let outcome = backend.recover_mission(&mission, revision).await;
             if send.send(outcome).await.is_ok() {
                 wake();
             }
@@ -239,7 +179,6 @@ impl Recovery {
         key: Key,
         mission: LifecycleTarget,
         revision: u64,
-        was_failed: bool,
     ) -> Option<&mut Attempt> {
         if !self.attempts.contains_key(&key) {
             while self.attempts.len() >= CAPACITY {
@@ -253,7 +192,6 @@ impl Recovery {
         let attempt = self.attempts.entry(key).or_insert(Attempt {
             mission,
             revision,
-            was_failed,
             outcome: None,
             flight: None,
             touched,
@@ -288,7 +226,7 @@ impl Recovery {
     }
 }
 
-pub(super) type Act = fn(&mut State, &Source, &RecoveryTarget, u64);
+pub(super) type Act = fn(&mut State, &Source, u64);
 
 pub(crate) fn controls(
     panel: &Panel,
@@ -302,27 +240,18 @@ pub(crate) fn controls(
     let Some((source, header)) = panel.control_source(occurrence) else {
         return None;
     };
-    let target = panel.recovery_target(header)?;
+    if panel.task_selected(header) {
+        return None;
+    }
     let revision = header.root.revision;
-    let key = Key::new(&source, header, &target);
+    let key = Key::new(&source, header);
     let attempt = recovery.attempts.get(&key);
     let feedback = attempt.and_then(|attempt| attempt.message(revision));
-    if panel.recovery_eligible(header, &target)
-        && !owner.unresolved(&source, header)
-        && !owner.busy(&source)
+    if panel.recovery_eligible(header) && !owner.unresolved(&source, header) && !owner.busy(&source)
     {
-        let coordinator = target == RecoveryTarget::Coordinator;
         staging.recovery = Some(StagedAction {
-            glyph: if coordinator {
-                &theme::PLAY
-            } else {
-                &theme::REFRESH_CW
-            },
-            label: t(if coordinator {
-                "missionsPanel.action.recover"
-            } else {
-                "missions.recovery.report"
-            }),
+            glyph: &theme::PLAY,
+            label: t("missionsPanel.action.recover"),
             help: feedback.map(|(key, _)| t(key)),
             disabled: !panel.recovery_ready(&source, header, owner)
                 || recovery.at_capacity(&key)
@@ -331,7 +260,7 @@ pub(crate) fn controls(
             focusable_when_disabled: true,
             primary_kind: None,
             press: Rc::new(move |s, tx: &mut Tx| {
-                act(s, &source, &target, revision);
+                act(s, &source, revision);
                 tx.instant();
             }),
         });

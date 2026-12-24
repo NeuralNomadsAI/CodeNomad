@@ -25,10 +25,6 @@ Servers that require OAuth show **Sign in required**. When OpenCode exposes an O
 
 ## Activate plugins at Global or Project scope {#plugins}
 
-CodeNomad-managed plugins stay outside the ordinary plugin list and its activation, update and removal controls.
-
-For **CodeNomad plugins need attention**, open **i** for details. A disabled plugin offers **Re-enable**; check the displayed configuration scope before using it.
-
 1. [Add the plugin](#plugin-sources) or declare it in OpenCode's configuration; then open **Status → Plugins**.
 2. Hover or focus its name to inspect source, runtime failure and configuration-target details.
 3. Toggle **Global** or **Project** deliberately. Wait for the write and use **Refresh plugin controls** if the state is unclear.
@@ -51,7 +47,7 @@ To remove a plugin, open the menu beside its name and select **Remove from Globa
 
 The plugin's code runs with your permissions inside OpenCode. A **Project** entry runs whenever that folder is opened in OpenCode, and packages with parts for OpenCode's desktop app load those parts only from **Global**; the tooltip says so when such a package is declared elsewhere. Local paths, configuration variables and plugin IDs are refused here: declare local plugins in the configuration file. A package already declared in a configuration that applies to this Location is refused, whatever its version, range or form.
 
-The installed package version appears beside the plugin's name. For Git plugins, the details include the commit; if the version is unavailable, a seven-character commit appears beside the name. Hover or focus the name to see details, **Update available** and, for a failed install, the error with its reference in the OpenCode log.
+The installed package version appears beside the plugin's name. For Git plugins, a seven-character commit appears there instead, and the details include the commit. Hover or focus the name to see details, **Update available** and, for a failed install, the error with its reference in the OpenCode log.
 
 ## Attach skills {#skills}
 
@@ -80,9 +76,9 @@ Use the accent-coloured state line to **Install in Blender**, **Update Blender**
 
 The row's **…** menu starts with the connection state, for example **Blender: 1 open document** or **Blender closed**. It then offers **Documentation**, **Install in application…**, **Update application…** or **Reinstall in application…** ([see below](#application-installation)), the package update check, **Remove from Global** or **Remove from Project**, and **Refresh plugin controls**. Detaching takes one click without confirmation and affects only this conversation: the application stays open, its part stays installed and other conversations keep theirs.
 
-Catalogue installation, application-part installation/update and removal require confirmation. **Cancel** is focused first; the confirming action becomes available after 600 ms. Activation, plugin updates, attaching and detaching run directly.
+Catalogue installation, application-part installation/update and removal require confirmation; the confirming action becomes available after 600 ms. Installation and update focus **Cancel** first. Activation, plugin updates, attaching and detaching run directly.
 
-Removing any plugin opens a warning naming the plugin and exact scope. **Cancel** is initially focused; **Remove from Global/Project** becomes available after 600 ms and needs an explicit click or keyboard action. Removal can interrupt availability and connections in conversations using the plugin; Global can also affect other projects. CodeNomad removes only the confirmed declaration and the activation rules described above, preserving the package cache, application files and saved attachment hints. Changed configuration requires a fresh selection and confirmation.
+Removing any plugin opens a warning naming the plugin and exact scope. **Close** is initially focused; **Remove from Global/Project** becomes available after 600 ms and needs an explicit click or keyboard action. Removal can interrupt availability and connections in conversations using the plugin; Global can also affect other projects. CodeNomad removes only the confirmed declaration and the activation rules described above, preserving the package cache, application files and saved attachment hints. Changed configuration requires a fresh selection and confirmation.
 
 ## Install or update the application integration {#application-installation}
 

@@ -7,7 +7,7 @@
 3. Utilisez **Vérifier l’état et les mises à jour**. Si OpenCode manque, choisissez **Installer et démarrer OpenCode** ; vérifiez d’abord l’hôte et la portée d’installation.
 4. Si la configuration propose **Connecter et continuer**, utilisez-le après résolution du problème signalé.
 
-**Installer pour l’utilisateur et configurer le PATH** change la configuration du terminal de cet utilisateur ; ouvrez ensuite un nouveau terminal. Dans un navigateur, saisissez un chemin d’exécutable sur le serveur ; **Afficher les journaux OpenCode** n’y est disponible que par la connexion locale de l’hôte.
+**Installer pour l’utilisateur et configurer le PATH** change la configuration du terminal de cet utilisateur ; ouvrez ensuite un nouveau terminal. Dans un navigateur, saisissez un chemin d’exécutable sur le serveur.
 
 Lorsqu’un OpenCode plus ancien apparaît en premier dans le PATH, l’action proposée dépend de son mode d’installation. Pour OpenCode 1.x installé avec npm, **Remplacer OpenCode {version} par OpenCode 2** demande une confirmation, retire ce paquet npm et installe OpenCode 2 dans le même dossier npm ; le dossier de données d’OpenCode est conservé, et OpenCode 2 importe lui-même les conversations 1.x. Un OpenCode plus ancien ou inutilisable installé autrement (winget, Homebrew, manuellement) n’est jamais modifié : **Installer OpenCode 2 pour CodeNomad** installe OpenCode 2 dans le dossier npm de l’utilisateur à côté de lui, et CodeNomad utilise ensuite cette copie. Si cette ancienne commande se trouve elle-même dans le dossier npm de l’utilisateur (par exemple un lien dans `~/.local/bin`), ou si ce dossier n’est pas accessible en écriture, la configuration en indique la raison au lieu de proposer l’action : déplacez ou renommez la commande, ou corrigez les droits du dossier, puis choisissez **Vérifier l’état et les mises à jour**. La commande `opencode` d’un terminal peut encore lancer l’ancienne version. Un exécutable personnalisé explicitement sélectionné n’est jamais remplacé.
 
@@ -17,27 +17,27 @@ La carte **Version d’OpenCode** affiche **Service en cours** séparément quan
 
 | Classification | Exigence actuelle | Signification |
 | --- | --- | --- |
-| Minimum | OpenCode **2.4.2** | Requis pour cette version de CodeNomad. Les conversations enregistrées par les versions antérieures restent lisibles après la mise à jour. |
+| Minimum | OpenCode **2.6.7** | Requis pour cette version de CodeNomad. Les conversations enregistrées par les versions antérieures restent lisibles après la mise à jour. |
 | Recommandée | Voir **Détails des versions**. | Recommandation du serveur CodeNomad connecté. |
 | Non vérifiée | Version plus récente ou personnalisée non entièrement validée | Non rejetée simplement parce que non testée ; les contrats API réels du service connecté sont vérifiés. |
 
 ## Hôte, WSL et portée du service partagé {#execution-host}
 
-Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
+Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. Sur un [serveur autonome](server.md), **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
 
 Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer en arrière-plan son enregistrement d’espace de travail sur le serveur. **Restaurer l’état précédent** rouvre les onglets à partir de l’état enregistré côté client ; quitter la page du navigateur peut libérer les anciens enregistrements. Le service OpenCode partagé reste actif même si le serveur CodeNomad s’arrête. Rouvrez le projet pour retrouver ses sessions. Voir [Projets](projects.md).
 
 ## Lancer au démarrage {#login-start}
 
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l’activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l’ordinateur qui exécute le serveur CodeNomad. Choisir un autre exécutable pris en charge met à jour l’enregistrement de démarrage. Si le nouveau choix n’est pas pris en charge, l’enregistrement existant continue de lancer l’exécutable précédent.
+Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de démarrer le serveur CodeNomad (et OpenCode) en arrière-plan à l’ouverture de session, même lorsque la fenêtre CodeNomad est fermée. L’option est désactivée par défaut, prend effet à la prochaine ouverture de session et s’applique à votre compte sur la machine exécutant le serveur CodeNomad. Une mise à jour de CodeNomad actualise l’enregistrement automatiquement. Sur un [serveur autonome](server.md), seul OpenCode démarre, et Windows ne le relance pas après un plantage.
 
-| Système | Ce qui lance OpenCode | Après un plantage |
+| Système | Ce qui démarre CodeNomad | Après un plantage |
 | --- | --- | --- |
-| Windows | Une tâche planifiée masquée pour votre compte, sans mot de passe ni droits administrateur. Un exécutable WSL démarre dans sa distribution. | Pas de relance. |
+| Windows | Une tâche planifiée masquée pour votre compte, sans mot de passe ni droits administrateur. | Relancé avec temporisation. |
 | macOS | Un LaunchAgent. | Relancé par macOS. |
-| Linux | Un service utilisateur systemd démarré à l'ouverture de session, sans activer linger. | Relancé par systemd. |
+| Linux | Un service utilisateur systemd lancé à la connexion, sans activer lingering. | Relancé par systemd. |
 
-La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; un OpenCode en cours continue de fonctionner. **Indisponible sur ce système** apparaît quand le serveur CodeNomad s'exécute dans WSL ou sur un autre système sans démarrage à l'ouverture de session.
+La désactivation retire uniquement cette tâche, ce LaunchAgent ou ce service ; le serveur CodeNomad et OpenCode en cours d’exécution continuent de tourner. **Indisponible sur ce système.** s’affiche lorsque le serveur CodeNomad tourne dans WSL ou sur un système sans démarrage de session.
 
 ## Mettre à jour, redémarrer ou recharger {#maintenance}
 
@@ -46,7 +46,7 @@ La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; 
 3. Vérifiez l’état du service actif. Utilisez **Redémarrer le service partagé** seulement pour activer volontairement l’installation sélectionnée pour tous les clients connectés.
 4. Pour redémarrer le processus sans rien installer, développez **Dépannage** et choisissez **Redémarrer le service OpenCode** pour redémarrer immédiatement.
 
-Sélectionnez un **Serveur** distant enregistré pour gérer son moteur OpenCode, ses mises à jour, son service partagé et **Lancer au démarrage**. Pour choisir l’exécutable, ouvrez CodeNomad sur cet hôte et utilisez sa carte **Binaire OpenCode**. Le niveau de journalisation et les journaux se gèrent également sur cet hôte.
+Sélectionnez un **Serveur** distant enregistré pour gérer son moteur OpenCode, ses mises à jour, son service partagé et **Lancer au démarrage**. Pour choisir l’exécutable, ouvrez CodeNomad sur cet hôte et utilisez sa carte **Binaire OpenCode**. Le niveau de journalisation se règle aussi sur cet hôte ; ses journaux s’ouvrent d’ici.
 
 CodeNomad transmet le niveau de journalisation enregistré en démarrant le service OpenCode partagé. Le niveau enregistré par OpenCode lui-même est prioritaire.
 

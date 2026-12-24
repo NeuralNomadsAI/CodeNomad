@@ -10,7 +10,7 @@ use crate::shell::{
         },
     },
 };
-use crate::status_panel::{AutomationBadgeTone, goal_collapsed_summary, status_badge_pill};
+use crate::status_panel::{AutomationBadgeTone, compact_badge, goal_collapsed_summary};
 use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el};
@@ -356,7 +356,7 @@ fn missions_status_badge_exposes_live_status_while_automations_badges_stay_non_l
                     .items_start()
                     .gap(4.0)
                     .child(mission_status_badge("Running", StatusTone::Running).key("mission-live"))
-                    .child(status_badge_pill("Active", AutomationBadgeTone::Active))
+                    .child(compact_badge("Active", ChipTone::Neutral))
                     .child(goal_collapsed_summary(
                         "Paused",
                         AutomationBadgeTone::Paused,

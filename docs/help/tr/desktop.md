@@ -12,7 +12,7 @@ Yerel projelerde **Dosya** menüsü ve **Komut Paleti**, etkin çalışma ağac�
 
 Proje sekmeleri, seçilen konuşmalar ve düzen bir pencereye aittir. OpenCode oturumları/mesajları paylaşılan yerel OpenCode hizmetine aittir: aynı konuşmayı başka bir pencere görebilir. Proje sekmesini kapatmak projeyi CodeNomad'de kapatır, OpenCode oturumlarını kapatmaz; onları yeniden bulmak için projeyi tekrar açın. Aynı proje bağlantısını gösteren başka bir pencere de sekmesini kapatır ve bir bildirim gösterir; aynı klasörün ayrı açılmış sekmeleri etkilenmez. Bir pencereyi kapatırken veya yeniden yüklerken ya da uygulamadan çıkarken CodeNomad, pencere durumu kaydedildikten sonra sunucudaki proje bağlantılarını serbest bırakır. Başlangıçta geri yükleme, kayıtlı sekmeleri yeniden bağlar; bkz. [Projeler](projects.md). Pencere kapandıktan sonra da OpenCode çalışması ve planlanmış Görevler devam edebilir.
 
-Pencere değiştirseniz bile masaüstü otomasyonu aracının incelediği pencerede kalır. Aracı, `codenomad.inspect({targets:true})` ile kullanılabilir yerel pencereleri listeleyebilir ve döndürülen kimlikle başka bir pencereyi inceleyebilir.
+Pencere değiştirseniz bile masaüstü otomasyonu aracının incelediği pencerede kalır. Aracı, `codenomad.inspect({targets:true})` ile bu sunucuya bağlı diğer bilgisayarlardakiler dahil kullanılabilir pencereleri listeleyebilir ve döndürülen kimlikle başka bir pencereyi inceleyebilir.
 
 Aracı ana pencereden **Ayarlar** bölümünü açabilir, `settings` penceresini seçebilir, tercihleri değiştirip pencereyi kapatabilir. Kaydedilmemiş değişiklikler için elle kullanımdaki onaylar geçerlidir.
 Uygulama penceresindeki yerel işaretçi ve klavye girdileri ana sayfayla sınırlıdır. Bir konuşmanın web önizlemesi için ayrı önizleme araçlarını kullanın.
@@ -43,10 +43,10 @@ Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_P
 ## Ayarlar ve başlangıçta geri yükleme {#preferences-startup}
 
 1. Yapılandırmak istediğiniz masaüstü penceresinden **Ayarlar** öğesini açın. Yerel pencere kayıtlı bir uzak proje de dahil olmak üzere etkin projenin konumunu kullanır.
-2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın.
-3. Bu pencerenin kayıtlı geri yükleme verilerini temizlemek, profilin kayıtlı pencere listesini sıfırlamak ve diğer pencerelerin kayıtlı konumlarını temizlemek için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın. İşlem onay istemeden hemen uygulanır.
+2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın. Pencere bir değişikliği uygularken anahtar devre dışı kalırsa çıkmadan önce yeniden kullanılabilir olmasını bekleyin.
+3. **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanmadan önce bu profildeki tüm açık pencerelerde bulunan önemli gönderilmemiş taslakları başka bir yere kaydedin. İşlem, onay istemeden pencere listesini sıfırlar ve kayıtlı başlangıç verileriyle pencere konumlarını siler.
 
-Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Başlangıç durumunu temizlemek bu pencerenin kayıtlı öğelerini kaldırır; CodeNomad yapılandırması ve OpenCode konuşmaları korunur. Önemli gönderilmemiş taslakları önce başka bir yere kaydedin.
+Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Her açık pencere temizleme işlemini ayrı ayrı uygular. CodeNomad ayarları ve OpenCode konuşmaları korunur.
 
 Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler.
 

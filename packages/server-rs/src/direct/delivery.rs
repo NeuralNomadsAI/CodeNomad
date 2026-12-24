@@ -1,14 +1,14 @@
 //! Authoritative session target verification, pre-send environment/permission gates,
 //! and exactly-once OpenCode prompt delivery for Direct threads
-//! (distinct from CodeNomad's composer prompt queue).
+//! (distinct from CodeNomad's composer prompt queue). `send_guarded` also carries the turns of the Missions engine and the requests of a Direct call.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status, header};
 use serde_json::{Value, json};
 
-use super::model::{DirectMessage, DirectThread, format_session_prompt};
+use super::model::{DirectMessage, DirectThread, ReplyFile, format_session_prompt};
 use crate::{
-    App, Error,
+    App, Error, Shared,
     auth::Principal,
     opencode::{proof_read::ProofReadBudget, session_environment},
     opencode_wire,
@@ -18,7 +18,8 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(4);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The native message returns its attached files inline; the client's prompt recovery reads it under the same bound.
+const MAX_MESSAGE_BYTES: usize = 2 * crate::opencode::prompt::BODY_LIMIT;
 const MAX_ERROR_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,25 +33,39 @@ fn same_session_target(initial: &Value, current: &Value) -> bool {
 }
 
 struct VerifiedDeliveryTarget {
-    workspace: crate::Workspace,
+    workspace: Option<crate::Workspace>,
     owned: crate::worktrees::ownership::Owned,
     raw_dir: String,
     physical: std::path::PathBuf,
     file_id: String,
-    proof: crate::worktrees::ownership::DirectoryProof,
+    checkout_file_id: String,
+    git_common: Option<(std::path::PathBuf, String)>,
+    proof: Option<crate::worktrees::ownership::DirectoryProof>,
     record: Value,
 }
 
 impl VerifiedDeliveryTarget {
     fn matches(&self, other: &Self, checkout_key: &str) -> bool {
-        self.workspace.id == other.workspace.id
-            && self.workspace.path == other.workspace.path
-            && self.owned.directory == other.owned.directory
-            && crate::worktrees::fence::identity(&self.owned.checkout) == checkout_key
+        let checkout_matches = if self.git_common.is_some() || other.git_common.is_some() {
+            self.owned.checkout == other.owned.checkout
+                && self.checkout_file_id == other.checkout_file_id
+                && crate::worktrees::fence::identity(&self.owned.checkout) == checkout_key
+        } else {
+            let physical_key = crate::worktrees::fence::identity(&self.physical);
+            crate::worktrees::fence::contains(checkout_key, &physical_key)
+                || crate::worktrees::fence::identity(&self.owned.checkout) == checkout_key
+        };
+        let proof_matches = match (&self.workspace, &other.workspace, &self.proof, &other.proof) {
+            (Some(a), Some(b), Some(pa), Some(pb)) if a.id == b.id => pb.same_checkout(pa),
+            _ => true,
+        };
+        self.owned.directory == other.owned.directory
+            && checkout_matches
             && self.raw_dir == other.raw_dir
             && self.physical == other.physical
             && self.file_id == other.file_id
-            && other.proof.same_checkout(&self.proof)
+            && self.git_common == other.git_common
+            && proof_matches
             && same_session_target(&other.record, &self.record)
     }
 }
@@ -60,26 +75,33 @@ async fn verify_delivery_target_at(
     endpoint: &Arc<opencode_wire::Endpoint>,
     session_id: &str,
 ) -> Result<VerifiedDeliveryTarget, String> {
-    let (workspace, owned, record) = verify_owned_session_at(app, endpoint, session_id)
+    let (mut workspace, owned, record) = verify_owned_session_at(app, endpoint, session_id)
         .await
         .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
     let raw_dir = record["location"]["directory"]
         .as_str()
         .ok_or_else(|| "target session location is not owned".to_owned())?
         .to_owned();
-    let supported = crate::worktrees::exact_root_supported(app, &workspace)
-        .await
-        .map_err(|_| "target workspace root is unavailable".to_owned())?;
-    if !supported {
-        return Err("target workspace root is unsupported".to_owned());
-    }
     let scope = app.scope.clone();
-    let anchor = workspace.path.clone();
+    let anchor = workspace.as_ref().map(|w| w.path.clone());
     let raw_for_fs = raw_dir.clone();
-    let (physical, file_id) = tokio::task::spawn_blocking(move || {
-        let physical = crate::fs_util::paths::canonical_for(&scope, &anchor, &raw_for_fs)?;
+    let checkout_for_fs = owned.checkout.clone();
+    let (physical, file_id, checkout_file_id, git_common) = tokio::task::spawn_blocking(move || {
+        let physical = match anchor.as_deref() {
+            Some(anchor) => crate::fs_util::paths::canonical_for(&scope, anchor, &raw_for_fs)
+                .or_else(|| crate::worktrees::ownership::canonical_standalone(&scope, &raw_for_fs)),
+            None => crate::worktrees::ownership::canonical_standalone(&scope, &raw_for_fs),
+        }?;
         let file_id = crate::fs_util::host_identity(&physical).ok()?;
-        Some((physical, file_id))
+        let checkout_canonical = crate::fs_util::paths::canonicalize(&checkout_for_fs).ok()?;
+        if checkout_canonical != checkout_for_fs || !physical.starts_with(&checkout_for_fs) {
+            return None;
+        }
+        let checkout_file_id = crate::fs_util::host_identity(&checkout_for_fs).ok()?;
+        let git_common = crate::worktrees::ownership::capture_standalone_git_common(&physical)
+            .filter(|(root, _, _)| *root == checkout_for_fs)
+            .map(|(_, common, common_id)| (common, common_id));
+        Some((physical, file_id, checkout_file_id, git_common))
     })
     .await
     .map_err(|_| "target session directory verification failed".to_owned())?
@@ -87,11 +109,54 @@ async fn verify_delivery_target_at(
     if physical.to_string_lossy() != owned.directory {
         return Err("target session directory does not match owned path".to_owned());
     }
-    let proof = crate::worktrees::ownership::capture_directory_with_refresh(app, &workspace, &physical, false)
-        .await
-        .map_err(|_| "target session checkout verification failed".to_owned())?
-        .ok_or_else(|| "target session checkout is not owned".to_owned())?;
-    Ok(VerifiedDeliveryTarget { workspace, owned, raw_dir, physical, file_id, proof, record })
+    let mut proof = None;
+    if let Some(ws) = workspace.clone() {
+        if app.workspace_current(&ws) {
+            match crate::worktrees::exact_root_supported(app, &ws).await {
+                Ok(true) => {}
+                Ok(false) if app.workspace_current(&ws) => {
+                    return Err("target workspace root is unsupported".to_owned());
+                }
+                Err(_) if app.workspace_current(&ws) => {
+                    return Err("target workspace root is unavailable".to_owned());
+                }
+                _ => {
+                    workspace = None;
+                }
+            }
+        } else {
+            workspace = None;
+        }
+    }
+    if let Some(ws) = workspace.clone() {
+        if app.workspace_current(&ws) {
+            match crate::worktrees::ownership::capture_directory_with_refresh(app, &ws, &physical, false).await {
+                Ok(Some(captured)) => proof = Some(captured),
+                Ok(None) if app.workspace_current(&ws) => {
+                    return Err("target session checkout is not owned".to_owned());
+                }
+                Err(_) if app.workspace_current(&ws) => {
+                    return Err("target session checkout verification failed".to_owned());
+                }
+                _ => {
+                    workspace = None;
+                }
+            }
+        } else {
+            workspace = None;
+        }
+    }
+    Ok(VerifiedDeliveryTarget {
+        workspace,
+        owned,
+        raw_dir,
+        physical,
+        file_id,
+        checkout_file_id,
+        git_common,
+        proof,
+        record,
+    })
 }
 
 fn ensure_delivery_live(
@@ -107,36 +172,47 @@ fn ensure_delivery_live(
     if !app.native.current(endpoint) {
         return Err("OpenCode endpoint changed before delivery".to_owned());
     }
-    if !app.workspace_current(&target.workspace) {
-        return Err("target workspace closed before delivery".to_owned());
-    }
     if crate::worktrees::fence::is_deleting_root(checkout_key) {
         return Err("Worktree deletion is in progress".to_owned());
     }
-    let Some(current_physical) =
-        crate::fs_util::paths::canonical_for(&app.scope, &target.workspace.path, &target.raw_dir)
-    else {
-        return Err("target session directory no longer exists".to_owned());
-    };
-    let current_id = crate::fs_util::host_identity(&current_physical)
-        .map_err(|_| "target session directory identity changed".to_owned())?;
-    if current_physical != target.physical || current_id != target.file_id {
-        return Err("target session directory changed before delivery".to_owned());
+    if let (Some(ws), Some(proof)) = (&target.workspace, &target.proof)
+        && app.workspace_current(ws)
+    {
+        let Some(current_physical) = crate::fs_util::paths::canonical_for(&app.scope, &ws.path, &target.raw_dir) else {
+            return Err("target session directory no longer exists".to_owned());
+        };
+        let current_id = crate::fs_util::host_identity(&current_physical)
+            .map_err(|_| "target session directory identity changed".to_owned())?;
+        if current_physical != target.physical || current_id != target.file_id {
+            return Err("target session directory changed before delivery".to_owned());
+        }
+        if !proof.current(app) || !proof.live(&target.physical) {
+            return Err("target session checkout changed before delivery".to_owned());
+        }
+        return Ok(());
     }
-    if !target.proof.current(app) || !target.proof.live(&target.physical) {
-        return Err("target session checkout changed before delivery".to_owned());
+    if !crate::worktrees::ownership::standalone_checkout_live(
+        &app.scope,
+        &target.raw_dir,
+        &target.physical,
+        &target.file_id,
+        &target.owned.checkout,
+        &target.checkout_file_id,
+        target.git_common.as_ref(),
+    ) {
+        return Err("target session directory or checkout changed before delivery".to_owned());
     }
     Ok(())
 }
 
-/// Verifies that `session_id` is a live, non-carrier OpenCode session owned by an open
-/// CodeNomad workspace on `endpoint`, returning its owning workspace, canonical directory
+/// Verifies that `session_id` is a live, non-carrier OpenCode session within the server's
+/// authorized scope on `endpoint`, returning its open workspace if one owns it, canonical directory
 /// + checkout root, and session record.
 pub async fn verify_owned_session_at(
     app: &App,
     endpoint: &Arc<opencode_wire::Endpoint>,
     session_id: &str,
-) -> Result<(crate::Workspace, crate::worktrees::ownership::Owned, Value), Error> {
+) -> Result<(Option<crate::Workspace>, crate::worktrees::ownership::Owned, Value), Error> {
     if !opencode_wire::valid_id(session_id) || session_id.len() > 200 {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid session ID"));
     }
@@ -162,19 +238,25 @@ pub async fn verify_owned_session_at(
     let directory = location["directory"]
         .as_str()
         .ok_or_else(|| crate::error(Status::FORBIDDEN, "Session location is not owned"))?;
-    let (workspace, owned) = crate::worktrees::ownership::resolve_session_ownership(app, directory)
+    let (workspace, owned) = crate::worktrees::ownership::resolve_session_target(app, directory)
         .await
         .ok_or_else(|| crate::error(Status::FORBIDDEN, "Session location is not owned"))?;
     Ok((workspace, owned, record))
 }
 
-/// Verifies that `session_id` is a live, non-carrier OpenCode session owned by an open
-/// CodeNomad workspace on the current endpoint and returns its canonical directory.
+/// Verifies that `session_id` is a live, non-carrier OpenCode session within the server's
+/// authorized scope on the current endpoint and returns its canonical directory.
 pub async fn verify_owned_session(app: &App, session_id: &str) -> Result<String, Error> {
-    let endpoint = app
-        .native
-        .endpoint()
-        .ok_or_else(|| crate::error(Status::SERVICE_UNAVAILABLE, "Target session is unavailable"))?;
+    let endpoint = match app.native.endpoint() {
+        Some(endpoint) => endpoint,
+        None => {
+            let deadline = tokio::time::Instant::now() + SESSION_TIMEOUT;
+            app.native
+                .acquire(deadline)
+                .await
+                .map_err(|_| crate::error(Status::SERVICE_UNAVAILABLE, "Target session is unavailable"))?
+        }
+    };
     let (_, owned, _) = verify_owned_session_at(app, &endpoint, session_id).await?;
     Ok(owned.directory)
 }
@@ -256,12 +338,15 @@ async fn put_session_environment(
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
 /// Pins one daemon `Endpoint` across ownership check, fail-closed reconciliation, pre-send
 /// environment/permission gates, and `POST /api/session/{id}/prompt`.
+#[allow(clippy::too_many_arguments)]
 pub async fn deliver_reply(
-    app: &App,
+    app: &Shared,
     principal: &Principal,
     thread: &DirectThread,
     reply: &DirectMessage,
+    files: Vec<ReplyFile>,
     choice_label: Option<&str>,
+    spoken: bool,
     needs_reconcile: bool,
 ) -> Result<DeliveryOutcome, String> {
     let opencode_message_id = reply
@@ -271,15 +356,66 @@ pub async fn deliver_reply(
         .filter(|id| opencode_wire::valid_id(id))
         .ok_or_else(|| "missing or invalid delivery metadata".to_owned())?;
 
-    let endpoint = app.native.endpoint().ok_or_else(|| "OpenCode service is unavailable".to_owned())?;
-    verify_owned_session_at(app, &endpoint, &thread.target.session_id)
+    let endpoint = match app.native.endpoint() {
+        Some(endpoint) => endpoint,
+        None => {
+            let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
+            app.native.acquire(deadline).await.map_err(|_| "OpenCode service is unavailable".to_owned())?
+        }
+    };
+    let (_, _, record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)
         .await
         .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
 
     if needs_reconcile && session_has_message(app, &endpoint, &thread.target.session_id, opencode_message_id).await? {
         return Ok(DeliveryOutcome { reconciled: true });
     }
+    // Before `send_guarded`: the wait must not hold the cleanup and worktree fences.
+    if let Some(dir) = record["location"]["directory"].as_str() {
+        let until = tokio::time::Instant::now() + crate::tool_link::WAIT;
+        crate::tool_link::before_send(app, dir, until).await;
+    }
 
+    let mut payload = json!({
+        "id": opencode_message_id,
+        "text": format_session_prompt(thread, reply, choice_label, spoken),
+        "delivery": "steer",
+    });
+    if !files.is_empty() {
+        // Under the stored names; the contents move into the payload without a copy.
+        payload["files"] = files
+            .into_iter()
+            .zip(&reply.files)
+            .map(|(file, kept)| {
+                let mut native = json!({ "name": kept.name });
+                native["uri"] = file.uri.into();
+                native
+            })
+            .collect();
+    }
+    send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
+        app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
+            eprintln!("direct delivery attempt persistence failed: {err:?}");
+            "failed to persist delivery attempt".to_owned()
+        })
+    })
+    .await?;
+    Ok(DeliveryOutcome { reconciled: false })
+}
+
+/// Sends `payload` (nothing when null) to `/api/session/{id}/{route}` under the pre-send gates: ownership, cleanup and worktree
+/// fences, session environment, permission refresh. `before_send` runs once they all passed, right before the request.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_guarded(
+    app: &App,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    principal: &Principal,
+    session_id: &str,
+    method: Method,
+    route: &str,
+    payload: &Value,
+    before_send: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let env_snapshot = session_environment::start_snapshot(app.settings.location.config.clone())
         .finish()
         .await
@@ -292,16 +428,14 @@ pub async fn deliver_reply(
     if principal.live().is_err() {
         return Err("caller session is no longer authorized".to_owned());
     }
-    if !app.native.current(&endpoint) {
+    if !app.native.current(endpoint) {
         return Err("OpenCode endpoint changed before delivery".to_owned());
     }
-    let _cleanup_guard = app
-        .session_cleanup
-        .enter_mutation(&thread.target.session_id)
-        .ok_or_else(|| "session cleanup is in progress".to_owned())?;
-    let initial = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let _cleanup_guard =
+        app.session_cleanup.enter_mutation(session_id).ok_or_else(|| "session cleanup is in progress".to_owned())?;
+    let initial = verify_delivery_target_at(app, endpoint, session_id).await?;
     let checkout_key = crate::worktrees::fence::identity(&initial.owned.checkout);
-    let session_key = crate::worktrees::fence::session(&thread.target.session_id);
+    let session_key = crate::worktrees::fence::session(session_id);
     if crate::worktrees::fence::is_deleting_root(&checkout_key) {
         return Err("Worktree deletion is in progress".to_owned());
     }
@@ -313,24 +447,31 @@ pub async fn deliver_reply(
     // Re-verify caller, endpoint, workspace, checkout proof, directory identity, and target
     // identity UNDER the fence (closing any TOCTOU window between initial ownership lookup
     // and fence admission) with synchronous checks immediately after the async lookup.
-    let verified = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let verified = verify_delivery_target_at(app, endpoint, session_id).await?;
     if !verified.matches(&initial, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
-    ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key)?;
+    ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key)?;
     let canonical_dir = verified.owned.directory.clone();
 
-    put_session_environment(app, &endpoint, &thread.target.session_id, &env_snapshot.variables).await?;
+    put_session_environment(app, endpoint, session_id, &env_snapshot.variables).await?;
+    // A turn starts: the conversation gets its memory entry first, as before a proxied send.
+    if matches!(route, "prompt" | "synthetic") {
+        crate::session_instructions::sync(app, endpoint, session_id, env_snapshot.memory_enabled, || async {
+            ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key).is_ok()
+        })
+        .await;
+    }
 
     let mut permission_refreshed = false;
     if crate::sessions::permission_mode::needs_refresh(&verified.record) {
         let budget = ProofReadBudget::single(PRE_SEND_TIMEOUT);
         crate::sessions::permission_mode::refresh_before_send_with_budget(
             app,
-            &endpoint,
+            endpoint,
             &verified.record,
             &budget,
-            || ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key).is_ok(),
+            || ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key).is_ok(),
         )
         .await
         .map_err(|(_, axum::Json(body))| {
@@ -342,7 +483,7 @@ pub async fn deliver_reply(
     // Final fail-closed re-verification right before persisting the attempt and posting the prompt,
     // followed synchronously by liveness checks so no revocation, endpoint switch, or deletion root
     // reservation can land during the async lookup.
-    let final_target = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let final_target = verify_delivery_target_at(app, endpoint, session_id).await?;
     if !final_target.matches(&verified, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
@@ -353,34 +494,24 @@ pub async fn deliver_reply(
     {
         return Err("target session permissions changed before delivery".to_owned());
     }
-    ensure_delivery_live(app, &endpoint, principal, &final_target, &checkout_key)?;
+    ensure_delivery_live(app, endpoint, principal, &final_target, &checkout_key)?;
 
-    if let Err(err) = app.direct.record_delivery_attempt(&thread.id, &reply.id) {
-        eprintln!("direct delivery attempt persistence failed: {err:?}");
-        return Err("failed to persist delivery attempt".to_owned());
-    }
+    before_send()?;
 
     let encoded_dir =
         percent_encoding::utf8_percent_encode(&canonical_dir, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let payload = json!({
-        "id": opencode_message_id,
-        "text": format_session_prompt(thread, reply, choice_label),
-        "delivery": "steer",
-    });
-
-    let response = app
+    let mut request = app
         .native
-        .request_at(&endpoint, Method::POST, &format!("/api/session/{}/prompt", thread.target.session_id))
+        .request_at(endpoint, method, &format!("/api/session/{session_id}/{route}"))
         .header("x-opencode-directory", encoded_dir)
-        .header(header::CONTENT_TYPE, "application/json")
-        .json(&payload)
-        .timeout(PROMPT_TIMEOUT)
-        .send()
-        .await
-        .map_err(|_| "failed to deliver reply to target session".to_owned())?;
+        .timeout(PROMPT_TIMEOUT);
+    if !payload.is_null() {
+        request = request.header(header::CONTENT_TYPE, "application/json").json(payload);
+    }
+    let response = request.send().await.map_err(|_| "failed to deliver message to target session".to_owned())?;
 
     if !response.status().is_success() {
-        return Err(format!("target session rejected reply with HTTP {}", response.status().as_u16()));
+        return Err(format!("target session rejected message with HTTP {}", response.status().as_u16()));
     }
-    Ok(DeliveryOutcome { reconciled: false })
+    Ok(())
 }

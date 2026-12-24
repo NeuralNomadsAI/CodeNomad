@@ -2,6 +2,8 @@
 
 El historial almacenado, lo que muestra actualmente la transcripción y el contexto compactado del modelo son cosas distintas. Elige navegar o filtrar antes de eliminar nada.
 
+Para leer el historial y limpiarlo, CodeNomad tiene que ejecutarse en el mismo sistema que OpenCode. Si OpenCode se ejecuta en WSL o en otro equipo, ejecuta CodeNomad allí también.
+
 ## Buscar en todo el historial {#full-history-search}
 
 1. Abre **Buscar en el historial del chat** en la cabecera de la conversación o usa su atajo configurado (por defecto **Ctrl/Cmd+F**).
@@ -37,14 +39,14 @@ La búsqueda despliega el resultado seleccionado. Si está oculto, muestra su ti
 
 | Operación | Dónde | Ámbito y consecuencia |
 | --- | --- | --- |
-| Filtrado de visualización | **Contenido de los mensajes**, o **Configuración → Chat** | Preferencias compartidas de visualización de la transcripción; oculta/contrae contenido sin eliminarlo |
+| Filtrado de visualización | **Contenido de los mensajes** | Preferencias compartidas de visualización de la transcripción; oculta/contrae contenido sin eliminarlo |
 | Compactación | **Compactar sesión** en la paleta | Resumen/compactación de contexto nativo para la sesión seleccionada, no eliminación de salida técnica |
 | Limpieza de una respuesta | **Más acciones → Eliminar herramientas y razonamientos de esta respuesta** en el mensaje | Elimina permanentemente las partes técnicas completadas aptas; conserva el texto final |
 | Limpieza técnica de la sesión | **Eliminar herramientas y razonamientos de la sesión** en la paleta | Eliminar razonamientos, herramientas o mensajes antiguos |
 | Eliminar sesión | **Eliminar sesión** en la fila de la sesión, o eliminación de sesiones seleccionadas | Elimina recursivamente la conversación nativa y sus subsesiones/historial descendientes tras confirmar; no se puede deshacer |
 | Depurar sesiones | Paleta de comandos | Eliminación más amplia de sesiones, no un ajuste de visualización ni de tamaño del contexto |
 
-**Contenido de los mensajes** se aplica a todas las conversaciones. Elige un preajuste (**Nada**, **Mínimo**, **Equilibrado** o **Todo**) en su parte superior o en **Configuración → Chat** y después ajusta filas individuales; el menú de preajustes de **Contenido de los mensajes** muestra entonces **Personalizado**. Elegir otro preajuste conserva esas filas: vuelve a elegir **Personalizado** para recuperarlas. Ocultar herramientas no las desactiva, no cambia permisos ni elimina la salida almacenada. Para mantener la fluidez de representación, los mensajes muy grandes muestran **Mostrar … más** en un hueco omitido, y los textos o salidas de herramientas muy largos se detienen en una línea **… caracteres más ocultos** con **Mostrar todo**, o **Mostrar … más** cuando queda mucho, lo que puede requerir varios pasos. Revelar cualquiera de ellos solo afecta a la visualización y no recupera contenido eliminado. Arrastra sobre sus botones de ojo o de flecha para ajustar varias filas a la vez: el primer botón del que sales cambia, y cada botón que cruzas en la misma columna toma su nuevo estado. La conversación se actualiza al soltar el botón.
+**Contenido de los mensajes** se aplica a todas las conversaciones. Elige un preajuste (**Nada**, **Mínimo**, **Equilibrado** o **Todo**) en su parte superior y después ajusta filas individuales; el menú de preajustes de **Contenido de los mensajes** muestra entonces **Personalizado**. Elegir otro preajuste conserva esas filas: vuelve a elegir **Personalizado** para recuperarlas. Ocultar herramientas no las desactiva, no cambia permisos ni elimina la salida almacenada. Para mantener la fluidez de representación, los mensajes muy grandes muestran **Mostrar … más** en un hueco omitido, y los textos o salidas de herramientas muy largos se detienen en una línea **… caracteres más ocultos** con **Mostrar todo**, o **Mostrar … más** cuando queda mucho, lo que puede requerir varios pasos. Revelar cualquiera de ellos solo afecta a la visualización y no recupera contenido eliminado. Arrastra sobre sus botones de ojo o de flecha para ajustar varias filas a la vez: el primer botón del que sales cambia, y cada botón que cruzas en la misma columna toma su nuevo estado. La conversación se actualiza al soltar el botón.
 
 En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por separado o usa la flecha para abrir los grupos de forma predeterminada. Cada tipo de herramienta conserva su propio ajuste de visibilidad. **Todo** abre los grupos de forma predeterminada; los demás preajustes los dejan colapsados.
 
@@ -93,6 +95,6 @@ La limpieza automática y **Depurar sesiones** solo eliminan sesiones verificada
 
 Al eliminar una sesión se cierra su vista previa web. Las vistas previas de otros servidores permanecen abiertas, incluso si dos sesiones tienen el mismo identificador.
 
-Si una conversación desaparece durante la limpieza, encontrarás el texto sin enviar y sus adjuntos en el cuadro de nueva conversación del proyecto. Usa **Cambiar de borrador** para abrir un borrador guardado sin sobrescribir el actual. También puedes recuperarlos al volver a abrir el proyecto.
+Si una conversación desaparece durante la limpieza, encontrarás el texto sin enviar y sus adjuntos en el cuadro de nueva conversación del proyecto. También puedes recuperarlos al volver a abrir el proyecto.
 
 La eliminación borra conversaciones, no commits de Git, y no revierte efectos sobre el sistema de archivos o sistemas externos. Si la limpieza solo tiene éxito parcial, las sesiones ya eliminadas siguen eliminadas. Revisa la lista restante y los errores antes de reintentar. Consulta [Conversaciones](conversations.md) para bifurcaciones/deshacer y [Proyectos](projects.md) para eliminar carpetas temporales o worktrees.

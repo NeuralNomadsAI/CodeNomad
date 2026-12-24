@@ -546,3 +546,65 @@ fn pending_requests_caps_hanging_leading_batch_so_healthy_trailing_worktrees_are
     let _ = TcpStream::connect(addr);
     let _ = handle.join();
 }
+
+#[test]
+fn a_server_timeout_ends_the_sweep_without_splitting() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let recorded = Arc::new(Mutex::new(0));
+    let recorded_srv = recorded.clone();
+    let handle = std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            let Some(head) = read_http_head(&mut stream) else {
+                continue;
+            };
+            let first_line = head.lines().next().unwrap_or("");
+            let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                ("200 OK", r#"{"data":[]}"#.to_string())
+            } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                // Two batches, so that a split or a second batch would show.
+                let trees: Vec<_> = (0..20)
+                    .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                    .collect();
+                ("200 OK", json!({"worktrees": trees}).to_string())
+            } else {
+                *recorded_srv.lock().unwrap() += 1;
+                (
+                    "503 Service Unavailable",
+                    r#"{"error":"unavailable","code":"timeout"}"#.to_string(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+    backend.workspace = "ws1".into();
+    backend.session = "ses_active".into();
+    backend.session_directory = Some("/repo".into());
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+    assert!(!snap.global_complete);
+    assert!(snap.attempted_global_directories.is_empty());
+    assert_eq!(*recorded.lock().unwrap(), 1);
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = handle.join();
+}

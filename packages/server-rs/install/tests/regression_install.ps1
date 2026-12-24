@@ -1,8 +1,11 @@
-# pwsh -NoProfile -File install/tests/regression_install.ps1 [pinned Bun path]
+# pwsh -NoProfile -File install/tests/regression_install.ps1 [cnrs-release.exe path]
 # Exercise the scripts with private pointers and simulated OS, verifier and HTTP boundaries.
-param([string]$Bun = 'bun')
+param([string]$Tool = '')
 $ErrorActionPreference = 'Stop'
 $global:LASTEXITCODE = 0
+if (!$Tool) { $Tool = $env:CNRS_RELEASE }
+if (!$Tool) { $Tool = 'cnrs-release.exe' }
+$resolvedTool = (Get-Command $Tool -ErrorAction Stop).Source
 $sandbox = Join-Path $PSScriptRoot ([guid]::NewGuid().ToString())
 $work = Join-Path $sandbox 'windows'
 $failures = 0
@@ -13,12 +16,11 @@ function Check($case, $ok, $detail) {
 }
 try {
   New-Item -ItemType Directory $work | Out-Null
-  Copy-Item "$PSScriptRoot/../service-identity.mjs" $sandbox
   Copy-Item "$PSScriptRoot/../windows/*.ps1" $work
+  Copy-Item "$work/health.ps1" "$work/health.real.ps1"
   Add-Content "$work/common.ps1" @'
 
 function Assert-PrivateTree {}
-function Get-ServiceCli { $Bun }
 function Initialize-PrivateRoot {}
 function Protect-Folder($Path) { New-Item -ItemType Directory -Force $Path | Out-Null }
 function Install-Release($Layout, $Dir) { $Dir }
@@ -72,7 +74,7 @@ function Start-ScheduledTask {
   Add-Content "$Root/run/starts" 'start'
   Set-Text "$Root/run/supervisor.pid" '1235'
   Set-Text "$Root/run/daemon-port" (Read-Env "$Root/config/install.conf")['DAEMON_PORT']
-  Set-Text "$Root/run/markers" (Read-Env "$Root/config/opencode.env")['CNRS_TEST_PLUGIN_MARKERS']
+  Set-Text "$Root/run/marker" (Read-Env "$Root/config/opencode.env")['TEST_MARK']
   Set-BackendInputs
 }
 function Get-FakeVersion { if ($case -like 'I8-fail-*') { '2.5.2' } else { '2.5.1' } }
@@ -84,11 +86,12 @@ function Set-FakeDaemon($key, $value) {
 '@
   . "$work/common.ps1"
   $uuid = 'ec7a951b-779c-411a-88df-24e64c907cbf'
-  foreach ($case in 'control-id','control-mismatch','I1','I1-custom','I1-stale','I1-missing','I1-simple','I1-invalid','I1-terminal','I1-terminal-mismatch','control-return','I2','I2-log','control-current','I4','I4-failed','I4-prior','I5-manual','I5','I8') {
+  foreach ($case in 'control-id','control-mismatch','I1','I1-custom','I1-stale','I1-missing','I1-simple','I1-invalid','I1-terminal','I1-terminal-mismatch','control-return','I2','I2-log','control-current','I4','I4-failed','I4-prior','I5-manual','I5','old-tool','I8') {
     $Root = Join-Path $work $case
-    foreach ($dir in 'run/logs','config','state/host.data','releases/A','releases/B','opencode/2.5.1') {
+    foreach ($dir in 'bin','run/logs','config','state/host.data','releases/A','releases/B','opencode/2.5.1') {
       New-Item -ItemType Directory "$Root/$dir" | Out-Null
     }
+    Copy-Item $resolvedTool "$Root/bin/cnrs-release.exe"
     Set-Text "$Root/current.txt" 'A'
     Set-Text "$Root/run/active" 'A'
     Set-Text "$Root/run/rust.pid" '1234'
@@ -104,7 +107,6 @@ function Set-FakeDaemon($key, $value) {
       }
       Set-Text "$Root/state/host.data/config.yaml" "server:`n  serverId: '$storedId'`n"
       Set-Text "$Root/state/host.data/config.yaml.server-id" $uuid
-      Set-Text "$Root/state/host.data/plugin-provision.json" '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","sha256":"fixture","provider":null,"ready":true}],"connections":1}'
       if ($case -ne 'I1') { Set-Text "$Root/state/host.json" "{`"serverId`":`"$uuid`"}" }
       if ($case -in 'I1-custom','I1-stale','I1-missing','I1-terminal','I1-terminal-mismatch') {
         $env:CLI_CONFIG = 'profile.yml'
@@ -117,9 +119,11 @@ function Set-FakeDaemon($key, $value) {
         if ($case -ne 'I1-missing') { Set-Text "$Root/state/profile.yml" "server: {serverId: '$custom'}" }
       }
       try {
+        $PSNativeCommandUseErrorActionPreference = $true
         $result = & "$work/health.ps1" -Root $Root -TimeoutSeconds 1 | ConvertFrom-Json
         Check $case ($result.healthy -eq ($case -notin 'control-mismatch','I1-stale','I1-missing','I1-invalid','I1-terminal-mismatch')) ($result | ConvertTo-Json -Compress)
       } catch { Check $case $false $_.Exception.Message }
+      $PSNativeCommandUseErrorActionPreference = $false
       $env:CLI_CONFIG = $null
       continue
     }
@@ -143,7 +147,8 @@ exit 0
       $base = $Root
       foreach ($existing in $false, $true) {
         $Root = "$base-first-$existing"
-        New-Item -ItemType Directory "$Root/config","$Root/opencode/2.5.1","$Root/run" | Out-Null
+        New-Item -ItemType Directory "$Root/bin","$Root/config","$Root/opencode/2.5.1","$Root/run" | Out-Null
+        Copy-Item $resolvedTool "$Root/bin/cnrs-release.exe"
         Set-Text "$Root/config/release-trust" 'fixture'
         Set-Text "$Root/opencode/2.5.1/opencode.exe" ''
         Set-Text "$Root/run/active" 'A'
@@ -161,9 +166,9 @@ exit 0
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -DaemonPort 47001
       Check 'I1-pinned' ((Read-Env "$Root/config/codenomad-rs.env")['CLI_CONFIG'] -eq 'inherited.yml') 'keep the installed profile'
       Check 'control-port' (@(Get-Content "$Root/run/starts").Count -eq 1 -and !(Test-Path "$Root/run/restarts") -and (Get-Content "$Root/run/daemon-port") -eq '47001') 'same configuration'
-      Add-Content "$Root/config/opencode.env" "CNRS_TEST_PLUGIN_MARKERS=$Root/manual"
+      Add-Content "$Root/config/opencode.env" "TEST_MARK=$Root/manual"
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub
-      Check 'I8-manual' ((Get-Content "$Root/run/markers") -eq "$Root/manual") 'apply edited daemon environment'
+      Check 'I8-manual' ((Get-Content "$Root/run/marker") -eq "$Root/manual") 'apply edited daemon environment'
       $envFile = "$Root/config/codenomad-rs.env"
       Set-Text $envFile ([IO.File]::ReadAllText($envFile).Replace('inherited.yml','manual.yml'))
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub
@@ -222,6 +227,8 @@ exit 0
       $legacy = "$Root/state/opencode/native.db"
       Set-Text $legacy 'fixture'
       Add-Content "$Root/config/opencode.env" "OPENCODE_DB=$legacy"
+      # An environment of 2.0.7: the install has to rewrite it.
+      Add-Content "$Root/config/codenomad-rs.env" 'CNRS_PROVISION_PLUGINS=1'
       $files = @("$Root/opencode/current.txt","$Root/config/install.conf","$Root/config/opencode.env","$Root/config/codenomad-rs.env")
       $original = (Get-FileHash $files).Hash -join ','
       foreach ($key in 'port','hostname','current.txt','install.conf','opencode.env','codenomad-rs.env','daemon.sha256','backend.sha256','start','listen') {
@@ -234,7 +241,7 @@ exit 0
         }
         if ($blocked) { (Get-Item $blocked).IsReadOnly = $true }
         try {
-          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003 -TestMarkers "$Root/markers" -Plugins 'codenomad'
+          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003
           $refused = $key -eq 'listen' -and $LASTEXITCODE -ne 0
         }
         catch {
@@ -256,6 +263,22 @@ exit 0
     if ($case -ne 'I2-log') { Set-Text "$Root/run/logs/supervisor.log" 'fixture' }
     Set-Text "$Root/previous.txt" 'P'
     Set-Text "$Root/releases/A/codenomad-rs.exe" ''
+    if ($case -eq 'old-tool') {
+      Copy-Item "$env:SystemRoot\System32\where.exe" "$Root/bin/cnrs-release.exe"
+      $uErr = try { & "$work/update.ps1" -Root $Root -Release B; '' } catch { $_.Exception.Message }
+      $rErr = try { & "$work/rollback.ps1" -Root $Root; '' } catch { $_.Exception.Message }
+      $PSNativeCommandUseErrorActionPreference = $true
+      $hJson = & "$work/health.real.ps1" -Root $Root -TimeoutSeconds 1 | ConvertFrom-Json
+      $hRc = $LASTEXITCODE
+      $PSNativeCommandUseErrorActionPreference = $false
+      $current = Get-Pointer (Get-Layout $Root) 'current'
+      $prev = Get-Pointer (Get-Layout $Root) 'previous'
+      $active = [IO.File]::ReadAllText("$Root/run/active")
+      $starts = @(Get-Content "$Root/run/restarts" -ErrorAction SilentlyContinue)
+      $ok = $uErr -like '*-Tools*' -and $rErr -like '*-Tools*' -and $hRc -eq 1 -and !$hJson.healthy -and $hJson.reason -like '*-Tools*' -and $current -eq 'A' -and $prev -eq 'P' -and $active -eq 'A' -and !$starts
+      Check $case $ok "update=$uErr rollback=$rErr health=$($hJson.reason) current=$current previous=$prev active=$active starts=$($starts -join ',')"
+      continue
+    }
     if ($case -like 'I4*' -or $case -in 'I5-manual','control-current') { Set-Text "$Root/current.txt" 'B'; Set-Text "$Root/previous.txt" 'A' }
     if ($case -eq 'I4-prior') { Set-Text "$Root/prior.txt" 'P' }
     if ($case -in 'I5-manual','control-current') { Set-Text "$Root/run/active" 'B' }

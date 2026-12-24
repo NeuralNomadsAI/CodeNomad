@@ -8,7 +8,7 @@ Geliştiriciler için yerel Rust OpenCode istemcisi: birçok ajan, proje, uzun k
 
 ## Uzun işleri Görevlere devredin {#missions}
 
-Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
+Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Formda oluşturduğunuz görev varsayılan olarak duraklatılmış olur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bir ajanın oluşturduğu görev, zamanlaması yoksa hemen başlar. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 
@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | Projeler, konuşmalar, dosyalar ve geçmiş | Arka ucun klasörleri ve yerel oturumlar | Bağlı sunucunun klasörleri ve oturumları | Ana bilgisayarın yetkili çalışma alanı yüzeyleri (Android, ekler ve kaydedilen dosyalar için sistem dosya seçicisini kullanır) |
 | Ayarlar ve pencereler | Yerel ayar penceresi ve birden fazla masaüstü penceresi | Gömülü ayarlar | Mobil ve web’de gömülü ayarlar; masaüstü uygulamasında yerel pencere |
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
-| Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
+| Yerel masaüstü/tarayıcı otomasyonu | Sunucuya bağlı diğer bilgisayarlardakiler dahil açık pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Eşleştirilmiş bir bilgisayardaki masaüstü uygulaması pencereleri; telefonlar ve tarayıcılar otomatikleştirilemez |
 | Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Ana bilgisayarın geri döngüsünde parola; başka cihazdan [doğrudan HTTPS eşleştirmesi](remote-control.md#direct-https) | Uzaktan Kontrol veya doğrudan HTTPS ile [bağlantı ya da QR koduyla eşleştirme](mobile.md#connect) |
 | Kurulum ve güncellemeler | İmzalı uygulama içi güncellemeleri olan yerel uygulama | `codenomad-rs` tarafından sunulan web uygulaması | Uygulama içi güncellemeli Android `arm64` APK, elle yüklenen iPhone/iPad uygulaması veya mobil tarayıcı |
 

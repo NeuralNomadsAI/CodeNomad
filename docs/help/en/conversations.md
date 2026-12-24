@@ -39,6 +39,10 @@ Open the conversation, then choose **Export conversation (JSON)** in the **Comma
 
 Choose **Export**, then select a destination or, on the web, choose **Download JSON**. The file contains the messages OpenCode has finished recording, including those outside the visible history. In-progress replies, shell commands and compactions are omitted. Exports over 32 MiB are refused.
 
+## Import a conversation {#import-conversation}
+
+Choose **Import a conversation…** in the **Command Palette**, then an exported JSON file. The conversation opens in the current project with your own settings for new conversations: the permissions, agent and model saved in the file are ignored. A conversation you already have is left unchanged. Files over 32 MiB are refused.
+
 ## Archive and restore {#archive}
 
 Choose **Archive session** in a session row's actions to keep its history while removing its idle branch from normal browsing. The selected conversation and conversations with running work or pending questions remain reachable. Archiving does not stop work, delete messages or change subsessions' own archive flags.
@@ -76,6 +80,8 @@ Use **+** and **−** to zoom, and select the percentage to fit the image to the
 | Skill | Searches the Location's skills by name/description and attaches a removable skill selection |
 
 Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
+
+A thread in **Direct** takes files too, within the same limits: paste or drop them in its reply field, or use **Attach file…**. When a message with files fails, its **Retry** button shows only while the app still holds them. A sent image appears in its message; select it to enlarge it. After a restart or on another device, this needs the thread's project open; otherwise only the file name shows.
 
 Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
 
@@ -139,6 +145,7 @@ A goal belongs to its conversation: subsessions and forks start without one. Ope
 1. Create or manage scheduled or event-driven automations in a conversation with `/automation` (or through the agent's automation tools).
 2. While the conversation has automations, **Status** lists them above **Tokens** (below **Goal** when one is set): each row shows its state (**Active**, **Paused** or **Done**), name, next run or schedule, and run count. Completed automations stay folded under **Done (N)** until expanded.
 3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Run now** (for active timed automations when supported by OpenCode), **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly. While a run is in progress, the row shows **Running** and hides **Run now**.
+4. **Edit automation** changes the name, schedule, prompt and expiry of a timed prompt automation, keeping its history. Write times like `2027-01-31T09:00` or `in 8 hours`, and empty **Expires** to remove the expiry. Shell, code and event-triggered automations are changed through the agent. If the automation changed meanwhile, nothing is saved.
 
 Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
 
@@ -148,17 +155,17 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover, focus, press `Enter` or `Space`, or tap a row to read its full bounded details.
 3. When more than 32 jobs are listed, use **Previous page** and **Next page** to browse every entry. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
 
-This section is read-only and offers no stop or cancel controls. It starts collapsed, loads only after you expand it for the active conversation, collapses again when you switch conversations, refreshes on job update events while expanded, shows **No background jobs.** when none are present and shows **Retry** if a temporary read fails. If an OpenCode service does not expose the jobs route, the section stays hidden.
+A running row has a **Stop** button that stops that job without a confirmation; the row then shows the state OpenCode reports. The button is absent when OpenCode cannot cancel jobs. The section starts collapsed, loads only after you expand it for the active conversation, collapses again when you switch conversations, refreshes on job update events while expanded, shows **No background jobs.** when none are present and shows **Retry** if a temporary read fails. If an OpenCode service does not expose the jobs route, the section stays hidden.
 
 ## Fork, undo and recover a failed run {#fork-errors}
 
-Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+Undo removes the chosen message and everything after it, and puts its text back in the composer, replacing the draft. It stops a running reply first. In a Git repository, files go back too: those the removed replies changed return to their earlier state, and lose what you or another conversation in the same folder changed in them since. Files that Git ignores and new files over 2 MiB stay as they are, as do all files in a folder without Git. Until you send a new message or compact the conversation, **Redo Last Message**, above the conversation, restores the messages and the files, replacing any later change to those files. To go back without touching any file, use **Fork after this message** on the last reply you want to keep. Undo and technical cleanup require server support.
 
-1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact.
+1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact. A long conversation takes a while to copy: the button shows it running and you can keep working. The copy opens when ready if you are still on the original; otherwise it appears in the session list.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
-3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
+3. If execution fails, inspect the response error and any **Send failed** details before sending again.
 
-Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Revert is not merely navigation. Review file effects and the undo boundary before continuing; use a fork when you want an alternative discussion without rewriting the original path.
+Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Use a fork when you want an alternative discussion without rewriting the original path.
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 

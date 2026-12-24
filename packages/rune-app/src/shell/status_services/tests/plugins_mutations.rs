@@ -32,7 +32,6 @@ fn plugins_consent_guard_install_cycle_uncertain_add_and_patch_revision_refresh(
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         let req = http.accept().await;
@@ -336,13 +335,13 @@ fn plugins_package_actions_and_fallback_vs_domain_404() {
 }
 
 #[test]
-fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
+fn detached_native_status_and_multitab_package_fence() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/m".into());
 
-        let managed_snap = |disabled: bool, active: bool| {
+        let snapshot = || {
             json!({
                 "location": { "directory": "/repo/m" },
                 "runtime": [{
@@ -354,27 +353,6 @@ fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
                 }],
                 "configured": { "rules": [], "sources": [] },
                 "controls": [
-                    {
-                        "id": "codenomad.memory",
-                        "managedBy": "codenomad",
-                        "builtin": false,
-                        "effective": if disabled { "disabled" } else { "enabled" },
-                        "global": "default",
-                        "project": if disabled { "disabled" } else { "enabled" },
-                        "controllingRule": { "selector": "codenomad.memory", "enabled": !disabled, "scope": "project", "path": "/repo/m/opencode.jsonc" },
-                        "runtime": if active {
-                            json!({
-                                "key": "mem",
-                                "id": "codenomad.memory",
-                                "managedBy": "codenomad",
-                                "source": { "type": "local", "path": "/opt/mem.js" },
-                                "features": { "server": true },
-                                "state": { "status": "active" }
-                            })
-                        } else {
-                            json!(null)
-                        }
-                    },
                     {
                         "id": "acme-plugin",
                         "builtin": false,
@@ -405,61 +383,9 @@ fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
             tab.status_services.show(true);
             tab.status_services.plugins.expanded = true;
             assert!(poll_at(tab, 1.0));
-            http.accept()
-                .await
-                .reply(200, managed_snap(true, true))
-                .await;
+            http.accept().await.reply(200, snapshot()).await;
             poll_until(tab, 1.0, |s| s.status_services.plugins.snapshot.is_some());
         }
-
-        // Re-enable managed plugin: PATCH returns reloadPending=true with stale active runtime -> stays in attention!
-        tab_a.status_services.plugins.toggle_activation(
-            "codenomad.memory".into(),
-            Scope::Project,
-            true,
-            true,
-            &tab_a.wake,
-        );
-        let req = http.accept().await;
-        assert_eq!(req.body["managedBy"], "codenomad");
-        req.reply(
-            200,
-            json!({
-                "snapshot": managed_snap(false, true),
-                "changed": true,
-                "reloadPending": true
-            }),
-        )
-        .await;
-        poll_until(&mut tab_a, 1.0, |s| !s.status_services.plugins.write_active);
-        assert!(
-            tab_a
-                .status_services
-                .plugins
-                .runtime_unconfirmed
-                .contains("codenomad.memory")
-        );
-        assert_eq!(
-            tab_a
-                .status_services
-                .plugins
-                .snapshot
-                .as_ref()
-                .unwrap()
-                .system_attention_entries(&tab_a.status_services.plugins.runtime_unconfirmed)
-                .len(),
-            1
-        );
-
-        // Subsequent fresh GET confirms runtime -> clears runtime_unconfirmed.
-        tab_a.status_services.plugins.invalidate(None);
-        assert!(poll_at(&mut tab_a, 2.0));
-        http.accept()
-            .await
-            .reply(200, managed_snap(false, true))
-            .await;
-        poll_until(&mut tab_a, 2.0, |s| !s.status_services.plugins.reading());
-        assert!(tab_a.status_services.plugins.runtime_unconfirmed.is_empty());
 
         // Tab A updates @acme/plugin -> Tab B's stale snapshot CANNOT fire Update before reconciling!
         tab_a
@@ -471,10 +397,7 @@ fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
             !s.status_services.plugins.package_busy("@acme/plugin")
                 && s.status_services.plugins.reading()
         });
-        http.accept()
-            .await
-            .reply(200, managed_snap(false, true))
-            .await;
+        http.accept().await.reply(200, snapshot()).await;
         poll_until(&mut tab_a, 2.0, |s| !s.status_services.plugins.reading());
 
         tab_b

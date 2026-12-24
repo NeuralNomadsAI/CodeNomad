@@ -1,6 +1,7 @@
 //! The local password session (`/api/auth/*`, `/login`, `/auth/token`; loopback only) with the
 //! reference's `auth.json`, bootstrap token and named cookie, and the paired-device admission of
 //! the HTTPS listener (`devices`, `remote`, `tls`).
+mod attach;
 #[cfg(test)]
 mod cookie_tests;
 pub mod devices;
@@ -24,11 +25,8 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
-use subtle::ConstantTimeEq;
+use std::{collections::HashMap, time::Duration};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Error, Shared, error};
@@ -78,10 +76,12 @@ pub fn local_routes() -> Router<Shared> {
 }
 
 pub(crate) use crate::auth_types::BrowserHoldCaller;
+#[cfg(test)]
+pub use crate::auth_types::DEFAULT_USERNAME;
 pub use crate::auth_types::{
-    AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, Settings, cookies, found, unauthorized,
-    unauthorized_before_dispatch,
+    AUTHORITY_HEADERS, DEFAULT_COOKIE, Principal, Settings, cookies, found, unauthorized, unauthorized_before_dispatch,
 };
+pub use attach::{login_page, token, token_page};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 struct Session {
     born: Instant,
@@ -120,7 +120,9 @@ pub struct Auth {
     settings: Settings,
     /// `None`: bootstrap only, until a password is set.
     credentials: Lock<CredentialStore>,
-    token: Lock<Option<(String, Instant)>>,
+    token: Lock<Option<(String, std::time::Instant)>>,
+    /// Reusable secret stored in `<data>/runtime.json` for `--desktop-daemon` re-attachment.
+    attach_token: Lock<Option<attach::AttachToken>>,
     /// The single principal of `--dangerously-skip-auth`.
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
@@ -142,6 +144,10 @@ impl Auth {
     }
 
     pub fn for_remote_control(settings: Settings) -> Result<Self, String> {
+        Self::open(settings, true)
+    }
+
+    pub fn for_desktop_daemon(settings: Settings) -> Result<Self, String> {
         Self::open(settings, true)
     }
 
@@ -172,7 +178,7 @@ impl Auth {
             });
         }
         let token = if settings.token && !settings.skip {
-            Some((random_id().ok_or("Secure random source unavailable")?, Instant::now()))
+            Some((random_id().ok_or("Secure random source unavailable")?, std::time::Instant::now()))
         } else {
             None
         };
@@ -180,6 +186,7 @@ impl Auth {
             settings,
             credentials: Lock::new(CredentialStore { version: 0, current: credentials }),
             token: Lock::new(token),
+            attach_token: Lock::new(None),
             open: Principal(CancellationToken::new()),
             sessions: Lock::default(),
             session_added: tokio::sync::Notify::new(),
@@ -221,7 +228,20 @@ impl Auth {
             live
         });
     }
+    fn next_expiry_wait(&self, state: &SessionState, now: Instant) -> Option<Duration> {
+        state
+            .sessions
+            .values()
+            .map(|s| {
+                let deadline = (s.seen + self.settings.idle).min(s.born + self.settings.absolute);
+                deadline.saturating_duration_since(now)
+            })
+            .min()
+    }
     pub async fn sweep(app: Shared, stop: CancellationToken) {
+        Self::sweep_with_hook(app, stop, || {}).await;
+    }
+    pub(super) async fn sweep_with_hook(app: Shared, stop: CancellationToken, mut on_prune: impl FnMut()) {
         if app.auth.settings.skip {
             return;
         }
@@ -229,20 +249,29 @@ impl Auth {
             let notified = app.auth.session_added.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let empty = app.auth.sessions.lock().unwrap().sessions.is_empty();
-            if empty {
-                tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => break,
-                    _ = notified => {}
+            let wait = {
+                let state = app.auth.sessions.lock().unwrap();
+                app.auth.next_expiry_wait(&state, Instant::now())
+            };
+            match wait {
+                None => {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => break,
+                        _ = notified => {}
+                    }
+                    continue;
                 }
-                continue;
+                Some(delay) => {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => break,
+                        _ = notified => {}
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                }
             }
-            tokio::select! {
-                biased;
-                _ = stop.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-            }
+            on_prune();
             let mut state = app.auth.sessions.lock().unwrap();
             app.auth.prune_expired(&mut state);
         }
@@ -599,44 +628,6 @@ pub async fn login(
     Ok(([(header::SET_COOKIE, app.auth.issued_session_cookie(&id))], Json(json!({"ok":true}))))
 }
 
-#[derive(Deserialize)]
-pub struct Token {
-    token: String,
-}
-
-/// `POST /api/auth/token`: the bootstrap token, once and within a minute, opens a session.
-pub async fn token(
-    State(app): State<Shared>,
-    payload: Result<Json<Token>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if !app.auth.settings.token || app.auth.settings.skip {
-        return error(Status::NOT_FOUND, "Not found").into_response();
-    }
-    let token = match payload {
-        Ok(Json(Token { token })) if !token.is_empty() => token,
-        _ => return error(Status::BAD_REQUEST, "Invalid token body").into_response(),
-    };
-    let accepted = {
-        let mut slot = app.auth.token.lock().unwrap();
-        let valid = slot.as_ref().is_some_and(|(expected, issued)| {
-            issued.elapsed() <= TOKEN_TTL && bool::from(expected.as_bytes().ct_eq(token.as_bytes()))
-        });
-        if valid {
-            slot.take();
-        }
-        valid
-    };
-    if !accepted {
-        return error(Status::UNAUTHORIZED, "Invalid token").into_response();
-    }
-    match app.auth.open_bootstrap_session() {
-        Ok(id) => {
-            ([(header::SET_COOKIE, app.auth.issued_session_cookie(&id))], Json(json!({"ok":true}))).into_response()
-        }
-        Err(e) => e.into_response(),
-    }
-}
-
 /// `POST /api/auth/logout`: revokes the local session (including a managed local renewal right),
 /// or clears the paired browser's device cookie and revokes its preview capabilities on HTTPS.
 pub async fn logout(
@@ -737,26 +728,4 @@ pub async fn set_password(
         Json(json!({"ok":true,"username":username,"passwordUserProvided":true})),
     )
         .into_response()
-}
-
-const NO_STORE: [(header::HeaderName, &str); 3] =
-    [(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache"), (header::EXPIRES, "0")];
-
-/// `/login`: the reference page with the configured user name, or `/` once signed in.
-pub async fn login_page(State(app): State<Shared>, Extension(principal): Extension<Option<Principal>>) -> Response {
-    if principal.is_some() {
-        return found("/");
-    }
-    let name =
-        app.auth.identity().0.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let page = include_str!("pages/login.html").replace("{{DEFAULT_USERNAME}}", &name);
-    (NO_STORE, [(header::CONTENT_TYPE, "text/html")], page).into_response()
-}
-
-pub async fn token_page(State(app): State<Shared>) -> Response {
-    if !app.auth.settings.token || app.auth.settings.skip {
-        return error(Status::NOT_FOUND, "Not found").into_response();
-    }
-    let page = include_str!("pages/token.html");
-    (NO_STORE, [(header::CONTENT_TYPE, "text/html")], page).into_response()
 }

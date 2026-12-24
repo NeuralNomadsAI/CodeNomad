@@ -246,6 +246,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) dc: Arc<FakeDiscordState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -431,6 +432,8 @@ pub(super) async fn setup(label: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -439,6 +442,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
 
     // 2. Fake Discord WebSocket Gateway server.
     let dc = Arc::new(FakeDiscordState::default());
+    let edited = forms.clone();
     let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gw_addr = gw_listener.local_addr().unwrap();
     let gw_url = format!("ws://{gw_addr}");
@@ -541,8 +545,9 @@ pub(super) async fn setup(label: &str) -> TestHarness {
             patch(
                 move |Path((channel_id, message_id)): Path<(String, String)>,
                       headers: HeaderMap,
-                      Json(_): Json<Value>| {
+                      Json(body): Json<Value>| {
                     let dc = dc_patch.clone();
+                    edited.edits.lock().unwrap().push(body);
                     async move {
                         match extract_bot_token(&headers) {
                             Some(t) if t == VALID_TOKEN || t == VALID_TOKEN_BOT2 => {}
@@ -628,7 +633,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, dc, oc, servers: vec![oc_server, gw_server, rest_server] }
+    TestHarness { app, dc, oc, forms, servers: vec![oc_server, gw_server, rest_server] }
 }
 
 pub(super) async fn call_dc_route(
@@ -661,22 +666,21 @@ pub(super) async fn call_dc_route(
 }
 
 #[tokio::test]
-async fn config_verifies_token_masks_secret_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_token_masks_secret_never_leaks_and_serves_paired_servers() {
     let h = setup("config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_discord_path("/api/discord/status"));
     assert!(crate::auth_types::is_discord_path("/api/%64iscord/config;v=1"));
     assert!(crate::auth_types::is_bridge_path("/api/discord/pairing"));
     assert!(crate::auth_types::is_bridge_path("/api/telegram/status"));
     assert!(!crate::auth_types::is_discord_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/discord/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/discord/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/discord/status"));
 
-    // 2. Relayed server header is refused with 404 + no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_dc_route(&h.app, Method::GET, "/api/discord/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Invalid token rejected by /users/@me is never persisted and never echoed in error body.
@@ -784,6 +788,7 @@ async fn post_test_respects_thread_binding_isolation_and_never_falls_back() {
                 choices: vec![],
                 source_ref: None,
                 client_message_id: None,
+                form: None,
             },
             model::now_ms(),
         )
@@ -808,6 +813,7 @@ async fn post_test_respects_thread_binding_isolation_and_never_falls_back() {
                 choices: vec![],
                 source_ref: None,
                 client_message_id: None,
+                form: None,
             },
             model::now_ms(),
         )

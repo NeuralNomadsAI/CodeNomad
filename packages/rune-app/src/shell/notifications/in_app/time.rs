@@ -69,7 +69,7 @@ fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
-fn local_civil(epoch_ms: i64) -> Option<(i32, i32, i32, i32, i32)> {
+pub(crate) fn local_civil(epoch_ms: i64) -> Option<(i32, i32, i32, i32, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(epoch_ms as f64));

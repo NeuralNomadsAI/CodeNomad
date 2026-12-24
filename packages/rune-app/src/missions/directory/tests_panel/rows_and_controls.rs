@@ -2,7 +2,6 @@ use super::super::{
     tests::{find_key, page, panel, summary},
     *,
 };
-use crate::missions::observation::RowActivity;
 use codenomad_client::missions::Status;
 
 #[test]
@@ -11,11 +10,7 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     use rune::{Env, Runtime};
 
     let mut state = panel();
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![summary("a", "Alpha")])
-    ));
+    assert!(state.accept(page("project", vec![summary("a", "Alpha")])));
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
         |s, _| {
@@ -38,28 +33,27 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     assert_eq!(row["name"], "Alpha");
     assert_eq!(row["description"], "In progress");
     let tree = tree.to_string();
-    assert!(tree.contains("Search filters loaded missions only"));
     assert!(!tree.contains("No missions yet"));
     assert!(!tree.contains("No matching mission"));
 
     // Refresh stays enabled even while a summaries read is in flight so coalesced refresh
     // can queue a trailing read and refresh detail/activity/calendars immediately.
     let (cancel, _cancelled) = CancelToken::new();
-    rt.state.0.lanes[Kind::Summaries as usize].active = Some((1, cancel));
+    rt.state.0.lane.active = Some((1, cancel));
     rt.frame(0.04);
-    assert!(rt.state.0.busy(Kind::Summaries));
+    assert!(rt.state.0.busy());
     let busy_tree = rt.accessibility_json();
     let refresh_node = find_key(&busy_tree, "missions-refresh").expect("missions-refresh node");
     assert!(
         !refresh_node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "disabled")),
-        "missions-refresh must remain enabled while Kind::Summaries is busy: {refresh_node}"
+        "missions-refresh must remain enabled while the directory is being read: {refresh_node}"
     );
 }
 
 #[test]
-fn mission_row_chevron_toggles_expansion_and_omits_settled_cleanups() {
+fn mission_row_chevron_toggles_expansion() {
     use crate::missions::panel as view;
     use rune::{Env, Runtime};
 
@@ -68,55 +62,7 @@ fn mission_row_chevron_toggles_expansion_and_omits_settled_cleanups() {
     with_tasks.task_count = Some(3);
     let mut leaf = summary("b", "Beta");
     leaf.task_count = Some(0);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![with_tasks, leaf])
-    ));
-    let settled = Cleanup {
-        mission_id: "old".into(),
-        deletion_id: "del-settled".into(),
-        request_id: "req-1".into(),
-        expected_revision: 1,
-        delete_managed_sessions: true,
-        objective: "Settled cleanup".into(),
-        created_at: 1.0,
-        removed: 2,
-        retained: 0,
-        pending: 0,
-        reasons: vec![],
-        document_pending: None,
-    };
-    let pending = Cleanup {
-        mission_id: "cur".into(),
-        deletion_id: "del-pending".into(),
-        request_id: "req-2".into(),
-        expected_revision: 2,
-        delete_managed_sessions: true,
-        objective: "Pending cleanup".into(),
-        created_at: 2.0,
-        removed: 1,
-        retained: 0,
-        pending: 1,
-        reasons: vec![],
-        document_pending: None,
-    };
-    assert!(state.accept(
-        Kind::Cleanups,
-        Read::Refresh,
-        DirectoryPage {
-            project_id: "project".into(),
-            finish_high_water: None,
-            window: Window {
-                order: "cleanups".into(),
-                offset: 0,
-                end: 2,
-                total: 2,
-            },
-            rows: DirectoryRows::Cleanups(vec![settled, pending]),
-        }
-    ));
-
+    assert!(state.accept(page("project", vec![with_tasks, leaf])));
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
         |s, _| {
@@ -132,10 +78,6 @@ fn mission_row_chevron_toggles_expansion_and_omits_settled_cleanups() {
     // Non-leaf row exposes chevron; leaf row does not.
     assert!(rt.find("mission-row-expand-a").is_some());
     assert!(rt.find("mission-row-expand-b").is_none());
-    // Settled cleanups stay out of the panel; pending cleanups stay visible.
-    assert!(rt.find("mission-cleanup-old-del-settled").is_none());
-    assert!(rt.find("mission-cleanup-cur-del-pending").is_some());
-
     // Clicking chevron expands and selects the mission; clicking again collapses it.
     let (x, y) = rt.find("mission-row-expand-a").unwrap();
     rt.pointer_down(x, y);
@@ -152,14 +94,11 @@ fn mission_row_chevron_toggles_expansion_and_omits_settled_cleanups() {
 }
 
 #[test]
-fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_control_fields() {
-    use crate::missions::{
-        Lifecycle, controls, detail::Snapshot, panel as view, task_rows::TaskRows,
-    };
-    use codenomad_client::missions::{ActorState, CalendarView, MapHeader, RunState};
+fn mission_rows_distinguish_programmed_waiting_and_paused() {
+    use crate::missions::panel as view;
+    use codenomad_client::missions::CalendarView;
     use rune::{Env, Runtime};
     use serde_json::json;
-    use std::rc::Rc;
 
     let mut state = panel();
     let mut waiting_cal_mission = summary("m-sched", "Sync Rust");
@@ -168,27 +107,11 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     let mut paused_cal_mission = summary("m-paused", "Security");
     paused_cal_mission.status = Status::Completed;
     paused_cal_mission.task_count = Some(0);
-    let mut interrupted = summary("m-int", "Backlog #10");
-    interrupted.status = Status::Active;
-    interrupted.run_state = Some(RunState::Running);
-    interrupted.task_count = Some(4);
     let running = summary("m-run", "Active work");
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page(
-            "project",
-            "first",
-            0,
-            4,
-            vec![
-                waiting_cal_mission,
-                paused_cal_mission,
-                interrupted,
-                running
-            ]
-        )
-    ));
+    assert!(state.accept(page(
+        "project",
+        vec![waiting_cal_mission, paused_cal_mission, running]
+    )));
     let waiting_cal: CalendarView = serde_json::from_value(json!({
         "id": "cal-sync",
         "title": "Sync Rust",
@@ -228,15 +151,6 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     }))
     .unwrap();
     state.calendars.entries = vec![waiting_cal, paused_cal];
-    state.fixture_row_activity(
-        "m-int",
-        0,
-        RowActivity {
-            has_permission: false,
-            has_working: false,
-            coordinator_state: Some(ActorState::IdleWithoutReport),
-        },
-    );
 
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
@@ -336,50 +250,7 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
         "Paused"
     );
     assert_eq!(
-        find_key(&tree, "mission-row-m-int").unwrap()["description"],
-        "Interrupted"
-    );
-    assert_eq!(
         find_key(&tree, "mission-row-m-run").unwrap()["description"],
         "In progress"
     );
-
-    // Internal control_fields diagnostic labels stay out of the normal lifecycle controls view.
-    let mut panel_with_control = panel();
-    let header: MapHeader = serde_json::from_value(json!({
-        "root": {
-            "version": 1, "id": "m-int", "projectID": "project", "projectCanonical": "/fixture",
-            "excerpt": "Backlog #10", "template": "custom", "status": "active",
-            "coordinatorSessionId": "ses_fixture", "revision": 5, "createdAt": 1, "updatedAt": 1,
-            "historyTruncated": false, "bodies": {}
-        },
-        "collections": {},
-        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""},
-        "control": {"id": "op", "requestID": "req", "action": "pause", "expectedRevision": 4,
-            "pending": 0, "receipts": 1, "unconfirmedReceipts": 0, "partialDescendants": 0}
-    }))
-    .unwrap();
-    panel_with_control.detail.snapshot = Some(Snapshot {
-        header,
-        tasks: Rc::new(TaskRows::new(vec![])),
-        reports: Default::default(),
-        end: 0,
-        attention_end: 0,
-    });
-    let owner = Lifecycle::default();
-    let mut ctrl_rt = Runtime::new(
-        (panel_with_control, owner),
-        |s, _| {
-            crate::strings::with_locale("en", || {
-                controls(&s.0, &s.1, "occ", |_, _, _| {}).unwrap_or_else(rune::el)
-            })
-        },
-        (360.0, 200.0),
-        Env::new(true, 1.0),
-    );
-    ctrl_rt.frame(0.0);
-    let ctrl_tree = ctrl_rt.accessibility_json().to_string();
-    assert!(!ctrl_tree.contains("control.receipts"));
-    assert!(!ctrl_tree.contains("control.pending"));
-    assert!(!ctrl_tree.contains("Read recorded fields"));
 }

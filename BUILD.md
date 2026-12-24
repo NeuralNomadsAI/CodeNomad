@@ -15,7 +15,7 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android    # Android arm64 AP
 rustup target add --toolchain 1.99.1 aarch64-apple-ios aarch64-apple-ios-sim # macOS host
 ```
 
-- **Pinned OpenCode Bun** — Package installation (`bun.lock`), bundled OpenCode plugin builds, web/mobile packaging, generator scripts, and public help validation use the Bun runtime embedded in the OpenCode CLI pinned in [`.opencode-bun`](.opencode-bun) (`BUN_BE_BUN=1`). Prepend the verified shim directory to `PATH` with `export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"` (POSIX/Git Bash) or `$env:PATH = "$(pwsh -NoProfile -File scripts/setup-opencode-bun.ps1);$env:PATH"` (Windows PowerShell). Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js or npm installation.
+- **Pinned OpenCode Bun** — Package installation (`bun.lock`), page automation scripts, web/mobile packaging, generator scripts, and public help validation use the Bun runtime embedded in the OpenCode CLI pinned in [`.opencode-bun`](.opencode-bun) (`BUN_BE_BUN=1`). Prepend the verified shim directory to `PATH` with `export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"` (POSIX/Git Bash) or `$env:PATH = "$(pwsh -NoProfile -File scripts/setup-opencode-bun.ps1);$env:PATH"` (Windows PowerShell). Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js or npm installation.
 - **Git** — Required in `PATH` for source checkouts and backend Git/worktree tests.
 - **`wasm-bindgen-cli`** *(WebAssembly bundle only)* — Must match the exact `wasm-bindgen` version pinned in `Cargo.lock`:
 
@@ -65,21 +65,15 @@ The root [`Cargo.toml`](Cargo.toml) lists the client, shared crates and vendored
 | `packages/server-rs/Cargo.toml` | `release` | `debug = "line-tables-only"` |
 | `packages/server-rs/Cargo.toml` | `dist` | `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `debug = false`, `strip = "symbols"` |
 
-## Generated sources and bundled OpenCode plugins
+## Generated sources
 
-Install locked build dependencies first (required by `bundle-web.mjs` and the plugin builds):
+Install locked build dependencies first (required by `bundle-web.mjs`):
 
 ```bash
 bun install --frozen-lockfile --ignore-scripts
 ```
 
 Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
-
-Desktop packages and standalone user-service installs bundle the unified OpenCode plugin payload (`codenomad/plugin.mjs`, exporting both `desktopPlugin` and `missionsPlugin`) into `packages/opencode-plugins/dist/plugins`:
-
-```bash
-bun run --cwd packages/opencode-plugins build
-```
 
 ## Building targets
 
@@ -115,7 +109,7 @@ rustup run 1.99.1 bun scripts/rune/bundle-web.mjs \
   --out target/rune-web
 ```
 
-`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. Build the [bundled OpenCode plugins](#generated-sources-and-bundled-opencode-plugins) and copy `packages/opencode-plugins/dist/plugins/` to `packages/server-rs/target/debug/plugins/` beside the development server. From the repository root, run that server (`codenomad-rs.exe` on Windows):
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. From the repository root, run the development server (`codenomad-rs.exe` on Windows):
 
 ```bash
 # Local password setup. Omit --generate-token after saving a password.
@@ -129,7 +123,7 @@ See [headless pairing](docs/help/en/remote-control.md#headless-server-headless-s
 
 ### Windows installer (`x64`)
 
-Build `target/rune-web` with the same `CODENOMAD_RUNE_VERSION` as the installer before packaging; `bundle-web.mjs` records it in `ui-version.json`. `scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs the desktop binaries, plugins and web bundle into `payload.zip`, and builds the per-user self-extracting installer:
+Build `target/rune-web` with the same `CODENOMAD_RUNE_VERSION` as the installer before packaging; `bundle-web.mjs` records it in `ui-version.json`. `scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs the desktop binaries and web bundle into `payload.zip`, and builds the per-user self-extracting installer:
 
 ```powershell
 $version = '2.0.0'
@@ -143,7 +137,6 @@ if ($LASTEXITCODE -ne 0) { throw 'codenomad-rune build failed' }
 rustup run 1.99.1 bun scripts/rune/package-windows-installer.mjs `
   --rune-exe target/dist/codenomad-rune.exe `
   --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
-  --plugins-dir packages/opencode-plugins/dist/plugins `
   --public-dir target/rune-web `
   --build-setup `
   --profile dist `
@@ -158,7 +151,6 @@ Release builds sign the installer through SignPath when signing is enabled (see 
 [The release workflow](.github/workflows/reusable-rune-release.yml) builds on `macos-15` for Apple Silicon and `macos-15-intel` for Intel. Both signing jobs run on `macos-15-intel`. The pipeline assembles `CodeNomad.app`, signs it with Developer ID when configured (ad hoc otherwise), optionally notarizes it, and packages `CodeNomad-macos-<arch>-<version>.app.tar.gz` with:
 
 - `Contents/MacOS/codenomad` and `Contents/MacOS/codenomad-rs`
-- `Contents/Resources/plugins/` (bundled OpenCode plugins)
 - `Contents/Resources/public/` (WebAssembly UI bundle)
 
 ### Linux AppImage (`x64` and `arm64`)
@@ -170,7 +162,7 @@ Verify glibc symbol bounds before packaging with `appimagetool` (implemented in 
 bash scripts/rune/check-glibc.sh 2.35 target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 ```
 
-The AppDir places `codenomad.desktop`, `codenomad.png`, and `AppRun` at its root, with `codenomad`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`. The package is `CodeNomad-linux-<arch>-<version>.AppImage`.
+The AppDir places `codenomad.desktop`, `codenomad.png`, and `AppRun` at its root, with `codenomad`, `codenomad-rs`, and `public/` under `usr/bin/`. The package is `CodeNomad-linux-<arch>-<version>.AppImage`.
 
 ### Android APK (`arm64`)
 
@@ -247,7 +239,7 @@ Release asset naming convention and signing conditions:
 - `CodeNomad-linux-arm64-<version>.AppImage`
 - `CodeNomad-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-android-arm64-<version>-debug.apk` (debug-signed when all Android signing secrets are unset on Alpha or `vX.Y.Z-dev-*` Preview builds; both use the alpha packaging channel).
 - `CodeNomad-ios-<version>-unsigned.ipa` (unsigned iPhone build for sideloading)
-- `CodeNomad-Server-windows-x64-<version>.zip` and `CodeNomad-Server-{macos,linux}-{arm64,x64}-<version>.tar.gz` (standalone `codenomad-rs` server archives with bundled plugins and WebAssembly UI)
+- `CodeNomad-Server-windows-x64-<version>.zip` and `CodeNomad-Server-{macos,linux}-{arm64,x64}-<version>.tar.gz` (standalone `codenomad-rs` server archives with the WebAssembly UI, plus an inert `plugins/codenomad/plugin.mjs` that updaters up to 2.0.7 and their install scripts require)
 - `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, standalone server keys `*-server`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))
 
 ## Public help site

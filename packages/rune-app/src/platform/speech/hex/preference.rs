@@ -1,4 +1,4 @@
-//! Desktop dictation engine preference (`api` | `hex`),
+//! This device's dictation engine preference (`api` | `hex` | `system`),
 //! sharing `device-speech/choice.json` with Tauri/Electron.
 use std::{
     fs::{self, File},
@@ -12,6 +12,7 @@ use serde_json::Value;
 pub enum DictationEngine {
     Api,
     Hex,
+    System,
 }
 
 impl DictationEngine {
@@ -19,6 +20,7 @@ impl DictationEngine {
         match raw {
             "api" => Some(Self::Api),
             "hex" => Some(Self::Hex),
+            "system" => Some(Self::System),
             _ => None,
         }
     }
@@ -38,13 +40,13 @@ pub fn default_preference_path() -> Option<std::path::PathBuf> {
 }
 
 /// Reads `device-speech/choice.json` with the same fail-closed validation as Electron/Tauri.
-/// - Missing file (`NotFound`) defaults to `Ok(DictationEngine::Api)`.
+/// - Missing file (`NotFound`) is `Ok(None)`: no engine was chosen.
 /// - Symlink, unreadable, oversized, malformed, invalid revision, or unknown engine fails closed
 ///   (`Err(())`) so local settings never silently upload dictation audio to a cloud API.
-pub fn read_preference(path: &Path) -> Result<DictationEngine, ()> {
+pub fn read_preference(path: &Path) -> Result<Option<DictationEngine>, ()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(DictationEngine::Api),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(()),
     };
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 256 {
@@ -65,5 +67,10 @@ pub fn read_preference(path: &Path) -> Result<DictationEngine, ()> {
         return Err(());
     }
     let engine = value.get("engine").and_then(Value::as_str).ok_or(())?;
-    DictationEngine::parse(engine).ok_or(())
+    // `system` also named the removed SAPI engine, saved without this mark.
+    let marked = value.get("systemDictation") == Some(&Value::Bool(true));
+    DictationEngine::parse(engine)
+        .filter(|engine| marked || *engine != DictationEngine::System)
+        .map(Some)
+        .ok_or(())
 }

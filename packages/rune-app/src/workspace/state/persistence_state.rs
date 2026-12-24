@@ -206,6 +206,10 @@ impl Ui {
     }
 
     pub(crate) fn is_primary_startup(&self) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        if self.persistence.mutating || self.persistence.loading {
+            return false;
+        }
         self.ready
             && self.persistence.store.as_ref().is_some_and(|store| {
                 #[cfg(not(target_arch = "wasm32"))]

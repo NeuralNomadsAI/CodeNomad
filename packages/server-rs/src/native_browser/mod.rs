@@ -27,6 +27,8 @@ use crate::{Error, Shared, auth_types::BrowserHoldCaller, error, host::native_pa
 pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
 const HOLD: Duration = Duration::from_secs(45);
 const SWEEP: Duration = Duration::from_secs(5);
+/// How long a browser call waits for a view: a conversation that just began to run can call before its lease arrives.
+const LEASE_WAIT: Duration = Duration::from_secs(5);
 const MAX_SESSIONS: usize = 16;
 const UNAVAILABLE: &str = "Browser automation is unavailable in this host";
 
@@ -41,6 +43,7 @@ pub(crate) struct Holds {
     source: watch::Sender<Option<Arc<EventSource>>>,
     connections: Mutex<HashMap<Uuid, Arc<attachment::Controls>>>,
     wake: tokio::sync::Notify,
+    viewed: tokio::sync::Notify,
     #[cfg(test)]
     fixture_host: std::sync::atomic::AtomicBool,
 }
@@ -49,6 +52,12 @@ pub(crate) struct Holds {
 struct Registry {
     views: HashMap<Uuid, Hold>,
     sessions: HashMap<String, watch::Sender<Vec<String>>>,
+    /// Sessions that ran or had a preview: their attachment stays once no view holds it, so that OpenCode does not
+    /// take the browser from a conversation between two turns. The number orders those without a view by when the
+    /// last one left.
+    lasting: HashMap<String, Option<u64>>,
+    /// Since when no view holds anything: after a whole lease of it, no window is there to serve.
+    unheld: Option<Instant>,
     workers: JoinSet<()>,
     closed: bool,
     sequence: u64,
@@ -75,11 +84,29 @@ impl Drop for Hold {
 impl Registry {
     fn sync(&mut self, now: Instant) {
         self.views.retain(|_, hold| hold.expires > now);
+        let since = self.unheld.unwrap_or(now);
+        self.unheld = self.views.is_empty().then_some(since);
+        let gone = self.unheld.is_some_and(|since| now >= since + HOLD);
+        let (lasting, sequence) = (&mut self.lasting, &mut self.sequence);
         self.sessions.retain(|session, tx| {
             let holders = self.views.values().filter(|hold| &hold.session == session).collect::<Vec<_>>();
             if holders.is_empty() {
+                // The attachment keeps the projects it last had; its worker sees nothing change.
+                if !gone
+                    && !tx.is_closed()
+                    && let Some(left) = lasting.get_mut(session)
+                {
+                    left.get_or_insert_with(|| {
+                        *sequence += 1;
+                        *sequence
+                    });
+                    return true;
+                }
                 tx.send_replace(Vec::new());
                 return false;
+            }
+            if let Some(left) = lasting.get_mut(session) {
+                *left = None;
             }
             let mut workspaces = HashMap::new();
             for hold in holders {
@@ -98,7 +125,40 @@ impl Registry {
             });
             true
         });
+        let sessions = &self.sessions;
+        self.lasting.retain(|session, _| sessions.contains_key(session));
+        while self.sessions.len() > MAX_SESSIONS && self.evict() {}
         while self.workers.try_join_next().is_some() {}
+    }
+
+    /// Gives up the attachment that has been without a view the longest.
+    fn evict(&mut self) -> bool {
+        let oldest = self.lasting.iter().filter_map(|(session, left)| Some(((*left)?, session))).min();
+        oldest.map(|(_, session)| session.clone()).is_some_and(|session| self.close(&session))
+    }
+
+    /// Closes an attachment no view holds.
+    fn close(&mut self, session: &str) -> bool {
+        if !matches!(self.lasting.get(session), Some(Some(_))) {
+            return false;
+        }
+        self.lasting.remove(session);
+        if let Some(tx) = self.sessions.remove(session) {
+            tx.send_replace(Vec::new());
+        }
+        true
+    }
+
+    fn close_without_project(&mut self, open: impl Fn(&str) -> bool) {
+        let left: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(_, tx)| !tx.borrow().iter().any(|workspace| open(workspace)))
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in left {
+            self.close(&session);
+        }
     }
 
     fn put(&mut self, id: Uuid, body: Target, now: Instant, rune: bool) -> Result<bool, &'static str> {
@@ -116,6 +176,9 @@ impl Registry {
             if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
                 channel.renew_preview(has_preview);
             }
+            if !body.idle {
+                self.lasting.entry(body.session_id).or_default();
+            }
             return Ok(!previous.replaced);
         }
         let previous = self.views.get(&id);
@@ -124,7 +187,12 @@ impl Registry {
                 && self.sessions.contains_key(&previous.session)
                 && !self.views.iter().any(|(key, hold)| *key != id && hold.session == previous.session)
         });
-        if self.sessions.len() >= MAX_SESSIONS && !self.sessions.contains_key(&body.session_id) && !replaces_session {
+        // An attachment no view holds gives its place first; only then does work displace an idle view.
+        if self.sessions.len() >= MAX_SESSIONS
+            && !self.sessions.contains_key(&body.session_id)
+            && !replaces_session
+            && !self.evict()
+        {
             let victim =
                 self.views
                     .values()
@@ -139,9 +207,13 @@ impl Registry {
                     .map(|hold| hold.session.clone())
                     .ok_or("Too many attached browser sessions")?;
             self.views.retain(|_, hold| hold.session != victim);
+            self.lasting.remove(&victim);
             self.sync(now);
         }
         self.sequence += 1;
+        if !body.idle {
+            self.lasting.entry(body.session_id.clone()).or_default();
+        }
         self.views.insert(
             id,
             Hold {
@@ -179,7 +251,37 @@ impl Holds {
         registry.sync(now);
         drop(registry);
         self.wake.notify_one();
+        self.viewed.notify_waiters();
         Ok(())
+    }
+
+    /// Whether a view holds `session`, waiting `LEASE_WAIT` at most for one.
+    async fn view(&self, session: &str) -> bool {
+        tokio::time::timeout(LEASE_WAIT, async {
+            loop {
+                let viewed = self.viewed.notified();
+                tokio::pin!(viewed);
+                viewed.as_mut().enable();
+                let now = Instant::now();
+                let held = self
+                    .registry
+                    .lock()
+                    .unwrap()
+                    .views
+                    .values()
+                    .any(|hold| hold.session == session && hold.expires > now);
+                if held {
+                    return;
+                }
+                viewed.await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    fn close_unviewed(&self, session: &str) -> bool {
+        self.registry.lock().unwrap().close(session)
     }
 
     pub(super) fn retire_replaced(&self, session: &str, holders: watch::Receiver<Vec<String>>) {
@@ -254,13 +356,18 @@ impl Holds {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                _ = tokio::time::sleep(SWEEP) => app.native_browser.registry.lock().unwrap().sync(Instant::now()),
+                _ = tokio::time::sleep(SWEEP) => {
+                    let mut registry = app.native_browser.registry.lock().unwrap();
+                    registry.sync(Instant::now());
+                    registry.close_without_project(|workspace| app.workspace(workspace).is_ok());
+                }
             }
         }
         let mut workers = {
             let mut registry = app.native_browser.registry.lock().unwrap();
             registry.closed = true;
             registry.views.clear();
+            registry.lasting.clear();
             registry.sync(Instant::now());
             std::mem::take(&mut registry.workers)
         };

@@ -31,14 +31,20 @@ L’installation intégrée vérifie la signature du fichier et son SHA-256 si f
 
 L’installation sur ordinateur enregistre l’état des fenêtres, ferme celles du profil et arrête le serveur local `codenomad-rs` avant de remplacer et relancer l’application. Le service OpenCode partagé reste actif ; les fonctions qui dépendent du serveur CodeNomad reprennent au retour de l’application.
 
+## Passer de CodeNomad 2.0.x à 2.1 {#from-2-0}
+
+CodeNomad 2.1 n’a besoin d’aucun plugin dans OpenCode. Il retire une seule fois celui qu’installaient les versions précédentes et déplace vos Missions vers le serveur CodeNomad.
+
+Arrêtez tous les CodeNomad 2.0.x encore en marche, serveurs compris : tant qu’il en reste un, les Missions ne sont pas déplacées et le plugin reste en place. Si vous revenez à la 2.0.x, elle affiche les Missions dans l’état où elles étaient au moment de la mise à jour, en pause : reprenez celles que vous voulez. Ce qu’elles ont fait en 2.1 n’y est pas reporté. Voir [Missions](missions.md#lifetime).
+
 ## Mettre à jour un serveur autonome {#standalone-update}
 
 1. Identifiez comment vous exécutez `codenomad-rs` (binaire publié ou compilation depuis les sources) et enregistrez le travail dépendant de ce backend.
 2. Arrêtez le processus `codenomad-rs` en cours via sa commande normale de processus ou de service.
-3. Remplacez le binaire `codenomad-rs` et les deux dossiers voisins, `public/` et `plugins/`, avec les fichiers de la même archive du serveur. Pour une compilation locale, voir [Compiler depuis les sources](support.md#build-from-source).
+3. Remplacez le binaire `codenomad-rs` et le dossier voisin `public/` avec les fichiers de la même archive du serveur. Pour une compilation locale, voir [Compiler depuis les sources](support.md#build-from-source).
 4. Redémarrez `codenomad-rs` avec le même chemin `--config` et les mêmes options d’authentification et TLS ; voir [Serveur autonome](server.md).
 
-Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le binaire, l’interface web et les plugins fournis. Il prend le canal indiqué en argument, puis `CODENOMAD_UPDATE_FEED`, puis une valeur par défaut adaptée à la version installée. **Flux de mises à jour** dans les paramètres règle les versions proposées par l’application. Voir [Serveur autonome](server.md).
+Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le binaire et l’interface web. Il prend le canal indiqué en argument, puis `CODENOMAD_UPDATE_FEED`, puis une valeur par défaut adaptée à la version installée. **Flux de mises à jour** dans les paramètres règle les versions proposées par l’application. Voir [Serveur autonome](server.md).
 
 ## Garder la maintenance OpenCode séparée {#opencode-separate}
 

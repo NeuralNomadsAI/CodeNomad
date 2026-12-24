@@ -5,15 +5,6 @@ export function lifecycleFixture(){
   const calls=[]
   return {calls,
     header:()=>({runState:state,...(control?{control}:{})}),
-    rows(part){
-      return part==='pending' ? Array.from({length:control.pending},(_,i)=>`ses-pending-${i+1}`)
-        : [{receiptID:'rcpt-unknown',sessionID:'ses-unknown',acknowledgementState:'unknown'},
-          {receiptID:'rcpt-known',sessionID:'ses-known',acknowledgementState:'known',nativeAcknowledgement:{
-            missionID:'gamma',operationID:control.id,sessionID:'ses-known',action:control.action,disposition:'start-admitted',
-            admission:{id:'inb-recorded',sessionID:'ses-known',type:'synthetic',delivery:'queue',
-              time:{created:1},payload:{text:'Resume the Mission',metadata:{}}},
-          }}]
-    },
     async reply(route,revision,publish){
       const input=route.request().postDataJSON()
       assert.match(input.requestId,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
@@ -158,20 +149,6 @@ export async function checkLifecycle(page,messages,calls){
   await act(resume)
   await button(check).waitFor()
   await enabled(button(check))
-  const fields=missions.getByRole('region',{name:messages['missionsPanel.pages.fields'],exact:true})
-  const receipts=fields.getByRole('button',{name:messages['missionsPanel.pages.controlReceipts']+' (2)',exact:true})
-  await press(receipts)
-  const unknown=fields.getByRole('button',{name:`ses-unknown · ${messages['missions.control.activity.state.unknown']}`,exact:true})
-  await press(unknown)
-  await fields.getByText(/"acknowledgementState":"unknown"/).waitFor()
-  const recorded=fields.getByRole('button',{name:'ses-known',exact:true})
-  await press(recorded)
-  await fields.getByText(/"id":"inb-recorded"/).waitFor()
-  await fields.getByText(/"acknowledgementState":"unknown"/).waitFor({state:'detached'})
-  await press(fields.getByRole('button',{name:messages['missionsPanel.pages.controlPending']+' (51)',exact:true}))
-  await fields.getByText('ses-pending-1',{exact:true}).waitFor()
-  await press(fields.getByRole('button',{name:messages['missionsPanel.pages.more'],exact:true}))
-  await fields.getByText('ses-pending-51',{exact:true}).waitFor()
   await act(stop)
   await dialog.waitFor()
   await act('missions.control.cancel',dialog)

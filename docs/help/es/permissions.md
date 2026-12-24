@@ -23,6 +23,8 @@ Las preguntas nativas, los formularios y las solicitudes de permiso se responden
 2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo adicional para tu propia respuesta. En una pregunta nativa de selección simple se amplía en varias líneas y conserva los saltos de línea y las comas tal como se escriben. En un campo de selección múltiple, separa los valores personalizados con comas. Responde todas las preguntas obligatorias.
 3. Elige **Enviar**; usa **Cancelar** para una pregunta o formulario solo cuando quieras esa cancelación nativa.
 
+Las preguntas nativas de los agentes también aparecen en **Directo**, en el hilo de su conversación: completa allí los mismos campos y elige **Enviar**. Responder o cancelar en un lugar cierra la pregunta en ambos. Una pregunta hecha con el servidor de CodeNomad detenido aparece solo en el panel de solicitudes.
+
 Fuera de los campos de texto en una pregunta nativa expandida, `1`–`9` elige una opción: envía de inmediato en una única pregunta de selección simple, alterna opciones en selección múltiple o enfoca el campo personalizado con el número siguiente. `Mayús+Intro` selecciona o alterna sin enviar, e `Intro` avanza o envía cuando todas las preguntas tienen respuesta. En el campo personalizado de una pregunta de selección simple, `Intro` y `Mayús+Intro` insertan un salto de línea, y `Ctrl+Intro` / `Cmd+Intro` envía desde cualquier campo. El envío por teclado se ignora durante 800 ms tras llegar, reemplazarse o reabrirse una pregunta, salvo que interactúes antes en el panel. Los controles con puntero, los permisos y los demás formularios permanecen sin cambios.
 
 El enunciado de una pregunta nativa muestra Markdown sencillo de solo lectura (énfasis, listas, citas, código en línea y bloques de código simples) hasta 10.000 caracteres, con texto seleccionable para copiar como texto sin formato y sin enlaces interactivos, casillas editables ni contenido externo. Los enunciados con enlaces, imágenes, tablas, HTML sin procesar, diagramas o textos más largos se muestran completos como texto sin formato; los demás formularios permanecen en texto sin formato.
@@ -56,7 +58,7 @@ Las solicitudes protegidas de automatizaciones programadas sin supervisión y pu
 - **Automatizaciones sin supervisión**: muestran el indicador **Ejecución programada sin supervisión**, el nombre de **Automatización**, el **Disparador** (`at`, `every` o `cron`, con su zona horaria si está definida) y el **Comando shell** exacto o el **Código** exacto junto con todas las **Herramientas** declaradas. Los comandos o códigos largos se dividen en páginas (**Página anterior** / **Página siguiente**) con su propia acción **Copiar comando** / **Copiar código**, independiente de cualquier **Diff solicitado**. Pulsa `Tab` para enfocar el comando, el código, una lista larga de herramientas o el diff, y usa las teclas de flecha o `Page Up`/`Page Down` para desplazar la página mostrada.
 - **Publicaciones de artefactos**: muestran **Visibilidad** (**Local**, **Privado** o **Público**), **Título**, **Proveedor** y **Destino**.
 
-Esta consulta es de solo lectura. **Permitir una vez** y **Permitir siempre** permanecen desactivados en las solicitudes protegidas de automatización y publicación incluso después de cargar todos los detalles (y siempre que los detalles no estén disponibles). **Denegar**, con comentarios opcionales, sigue disponible.
+Una vez cargados los detalles, **Permitir una vez** y **Permitir siempre** pasan a estar disponibles. Si el comando, el código o el diff ocupa varias páginas, vaya antes hasta la última o copie el texto completo. Cuando los detalles no están disponibles, solo puede **Denegar**, con comentarios opcionales.
 
 ## Leer los comprobantes de permisos {#permission-receipts}
 
@@ -64,7 +66,7 @@ Esta consulta es de solo lectura. **Permitir una vez** y **Permitir siempre** pe
 2. Para decisiones sin mensaje de origen, abre **Decisiones de permisos de la sesión**.
 3. Sigue eligiendo **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Si falla la lectura, elige **Reintentar**.
 
-Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** y **Decisión automática** identifican las respuestas atribuidas a esos orígenes. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
+Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** identifica las respuestas dadas allí; **Decisión automática** aparece en comprobantes antiguos. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
 
 Los comprobantes son anotaciones de solo lectura de CodeNomad, no mensajes nativos ni editores de reglas de permisos. Se excluyen de la búsqueda nativa en todo el historial, la copia de mensajes y la exportación. No pueden reconstruir decisiones perdidas mientras CodeNomad estaba sin conexión, y un resultado de herramienta correcto no sustituye un comprobante ausente. La eliminación de una sesión borra sus comprobantes.
 
@@ -98,6 +100,6 @@ Abre **Estado → Permisos** y despliega **Reglas de Permitir siempre** para con
 1. Comprueba el indicador de conexión y reconecta al mismo backend/proyecto.
 2. Deja que la recuperación reconcilie las solicitudes nativas pendientes; las solicitudes conocidas y los borradores se conservan si la cobertura es incompleta.
 
-Los fallos temporales de recuperación se reintentan en segundo plano sin crear notificaciones. Si el plugin integrado de OpenCode no puede listar las solicitudes en espera, aparece un único aviso por backend en la pestaña del navegador hasta que la recuperación se complete.
+Los fallos temporales de recuperación se reintentan en segundo plano sin crear notificaciones.
 
-Una respuesta incompleta no es una cola vacía autoritativa, y un aviso de plugin no disponible no autoriza a repetir un mensaje, una respuesta o una aprobación. Recargar la configuración puede cancelar formularios/permisos nativos; no lo uses como botón habitual para actualizar solicitudes. Consulta [Solución de problemas](troubleshooting.md) y [configuración de OpenCode](opencode.md).
+Una respuesta incompleta no es una cola vacía autoritativa. Recargar la configuración puede cancelar formularios/permisos nativos; no lo uses como botón habitual para actualizar solicitudes. Consulta [Solución de problemas](troubleshooting.md) y [configuración de OpenCode](opencode.md).

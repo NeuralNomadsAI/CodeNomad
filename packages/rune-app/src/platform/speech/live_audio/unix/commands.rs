@@ -12,100 +12,62 @@ fn has_binary(name: &str) -> bool {
 
 pub(super) fn record_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
     let rate_str = rate.to_string();
-    #[cfg(target_os = "macos")]
-    if has_binary("rec") {
+    if has_binary("parec") {
         return Some((
-            "rec",
+            "parec",
             vec![
-                "-q".into(),
-                "-t".into(),
-                "raw".into(),
-                "-b".into(),
-                "16".into(),
-                "-e".into(),
-                "signed-integer".into(),
-                "-c".into(),
-                "1".into(),
-                "-r".into(),
+                "--format=s16le".into(),
+                format!("--rate={rate_str}"),
+                "--channels=1".into(),
+                "--latency-msec=40".into(),
+                "--raw".into(),
+            ],
+        ));
+    }
+    if has_binary("pw-record") {
+        return Some((
+            "pw-record",
+            vec![
+                "--latency".into(),
+                "40ms".into(),
+                "--format".into(),
+                "s16".into(),
+                "--rate".into(),
                 rate_str,
+                "--channels".into(),
+                "1".into(),
                 "-".into(),
             ],
         ));
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if has_binary("parec") {
-            return Some((
-                "parec",
-                vec![
-                    "--format=s16le".into(),
-                    format!("--rate={rate_str}"),
-                    "--channels=1".into(),
-                    "--raw".into(),
-                ],
-            ));
-        }
-        if has_binary("pw-record") {
-            return Some((
-                "pw-record",
-                vec![
-                    "--format".into(),
-                    "s16".into(),
-                    "--rate".into(),
-                    rate_str,
-                    "--channels".into(),
-                    "1".into(),
-                    "-".into(),
-                ],
-            ));
-        }
-        if has_binary("arecord") {
-            return Some((
-                "arecord",
-                vec![
-                    "-q".into(),
-                    "-f".into(),
-                    "S16_LE".into(),
-                    "-r".into(),
-                    rate_str,
-                    "-c".into(),
-                    "1".into(),
-                    "-t".into(),
-                    "raw".into(),
-                    "-".into(),
-                ],
-            ));
-        }
+    if has_binary("arecord") {
+        return Some((
+            "arecord",
+            vec![
+                "-q".into(),
+                "-f".into(),
+                "S16_LE".into(),
+                "-r".into(),
+                rate_str,
+                "-c".into(),
+                "1".into(),
+                "-t".into(),
+                "raw".into(),
+                "-".into(),
+            ],
+        ));
     }
     None
 }
 
 pub(super) fn play_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
     let rate_str = rate.to_string();
-    if has_binary("play") {
-        return Some((
-            "play",
-            vec![
-                "-q".into(),
-                "-t".into(),
-                "raw".into(),
-                "-b".into(),
-                "16".into(),
-                "-e".into(),
-                "signed-integer".into(),
-                "-c".into(),
-                "1".into(),
-                "-r".into(),
-                rate_str,
-                "-".into(),
-            ],
-        ));
-    }
     if has_binary("paplay") {
         return Some((
             "paplay",
             vec![
                 "--raw".into(),
+                "--latency-msec=80".into(),
                 "--format=s16le".into(),
                 format!("--rate={rate_str}"),
                 "--channels=1".into(),
@@ -116,6 +78,8 @@ pub(super) fn play_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
         return Some((
             "pw-play",
             vec![
+                "--latency".into(),
+                "80ms".into(),
                 "--format".into(),
                 "s16".into(),
                 "--rate".into(),

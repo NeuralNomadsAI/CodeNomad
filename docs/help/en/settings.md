@@ -8,11 +8,11 @@ The desktop **Settings** window uses the selected project's server for project s
 2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
 3. Check the setting's scope and any **Save** action before leaving.
 
-Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
+Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice providers, voice names, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
 
 | State | What it controls |
 | --- | --- |
-| CodeNomad configuration | Shared UI preferences and **Server setting** controls, including Voice API settings, SideCars, Remote Control and Environment Variables. |
+| CodeNomad configuration | Shared UI preferences and **Server setting** controls, including voice providers and Voice choices, SideCars, Remote Control and Environment Variables. |
 | Voice engines | The [desktop dictation engine](voice.md#desktop-dictation) applies across projects on this device. The [conversation engine](voice.md#conversation) is selected for the desktop profile or the browser profile and connected server. |
 | Window/project-tab layout | CodeNomad view state: open panels, selected tabs, reader state and restorable drafts and layout. |
 | Global/Project OpenCode settings | Native plugin/configuration changes at their displayed scope. Project controls require an active project/Location. |
@@ -39,7 +39,7 @@ If colors become hard to read, set **Contrast → On**. You can also select a bu
 
 ## Keep the computer awake {#keep-computer-awake}
 
-In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep on Windows, macOS, and Linux while a local CodeNomad window is open, even when minimized. With it off, active work still prevents system sleep. The screen can turn off in either case. A background shell still running in the folder of the displayed conversation counts as active work; shells in other tabs or folders do not.
+In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep on Windows, macOS, and Linux for as long as the local desktop server runs, even with all windows closed or after starting at login, until you quit the server completely. With it off, active agent sessions, running Missions, and a background shell in the displayed conversation still prevent system sleep; once work finishes, the system sleeps normally. The screen can turn off in either case.
 
 ## Autonomous permissions for new conversations {#new-conversation-permissions}
 
@@ -79,12 +79,12 @@ Reorder any Status section by dragging its grip or with Up/Down keys. Visibility
 
 Status includes token information, Permissions, provider Usage, background shells, MCP and Plugins. While the conversation has a [goal](conversations.md#goal), a goal line above these sections shows it; that line is not a section and cannot be hidden or moved. Hiding a section does not disable its service or revoke permissions. Narrow layouts close panels that no longer fit instead of squeezing the conversation; a panel opened there floats over it, and opening one floating panel closes the other.
 
-Built-in layout belongs to the window. The [Missions checkbox](missions.md#activation) also changes Global plugin activation and is skipped when dragging across checkboxes. Extension checkboxes activate code across all projects using the configuration. **Reset** does not change extension consent. See [Panel extensions](extensions.md).
+Built-in layout belongs to the window. The [Missions checkbox](missions.md#activation) also turns Missions on or off, and is skipped when dragging across checkboxes. Extension checkboxes activate code across all projects using the configuration. **Reset** does not change extension consent. See [Panel extensions](extensions.md).
 
 ## Transcript detail and composer size {#transcript-composer}
 
-1. Open **Chat** to choose transcript detail defaults. Presets are **Nothing**, **Minimal**, **Balanced** and **Everything**; individual changes produce **Custom**.
-2. Set each row's **Default state** (**Hidden**, **Collapsed** or **Expanded**), or use the conversation's **Message content** popup, which shares these choices. For **Tool groups**, **Disabled** gives each call its own card; **Collapsed** and **Expanded** set how groups open.
+1. Open the conversation's **Message content** popup to choose transcript detail defaults. Presets are **Nothing**, **Minimal**, **Balanced** and **Everything**; individual changes produce **Custom**.
+2. Show or hide each row with its eye button, and expand or collapse it with its chevron button. In **Tool groups**, turn off the eye to show each call on its own, or use the chevron to open groups by default.
 3. In **General**, check **Show the message timeline**, **Put the first/latest message arrows under the timeline**, **Split tool-call diffs** and **Queue sent prompts** (queue prompts sent while a session works instead of steering it) as needed.
 4. Resize the composer using its resize control; long drafts scroll inside the field.
 
@@ -110,7 +110,7 @@ The bell/history unread count, which only counts notifications routed to History
 
 If your system supports notification actions, clicking a notification opens the conversation if it’s still open. Whether the window comes to the front depends on your desktop environment.
 
-In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; opening one resolves the target thread after authentication, and unpairing or revoking the device unsubscribes it automatically.
+In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; after authentication, opening one shows the Direct thread or the conversation it is about, and unpairing or revoking the device unsubscribes it automatically.
 
 ## Advanced options {#advanced}
 
@@ -123,7 +123,7 @@ Config Files requires a connection to a running OpenCode service. If a save repo
 
 | Option | Effect and caution |
 | --- | --- |
-| Auto-cleanup blank sessions | Creating a session cleans up blank sessions in the current project. Tabs on other servers keep their visit history. Leave off to retain blank sessions. |
+| Auto-cleanup blank sessions | On by default: creating a session deletes the blank sessions of the current project. Tabs on other servers keep their visit history. Turn it off to keep blank sessions. |
 | Keep subagent idle markers | Retains unseen idle markers until viewed rather than hiding them after five seconds. |
 | Focus existing window on second launch | Native desktop only; changes second-launch window behavior, not tab creation. |
 | Provider credit balance | Shows supplemental balances in Usage; it does not buy credits or switch accounts. |

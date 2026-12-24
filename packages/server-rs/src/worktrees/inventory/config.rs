@@ -13,7 +13,7 @@ use crate::git_exec::config_watch::{
     stamps_match,
 };
 use crate::{Error, worktrees::linked::native_error};
-use parse::include_if_file_is_topology_safe;
+use parse::{include_if_file_is_topology_safe, repository_file_is_topology_safe};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -36,6 +36,16 @@ const OVERRIDE_ENV_KEYS: &[&str] = &[
 struct ConfigWatch {
     env: ConfigEnvSnapshot,
     files: Vec<(PathBuf, Option<ConfigStamp>)>,
+}
+
+/// Filesystem-only check for the read fast path: neither the repository `config` nor the
+/// checkout's `config.worktree` may move a worktree. Anything else is left to Git.
+pub(in crate::worktrees) fn config_keeps_worktree(common: &Path, admin: &Path) -> bool {
+    std::fs::read(common.join("config")).is_ok_and(|bytes| repository_file_is_topology_safe(&bytes))
+        && match std::fs::read(admin.join("config.worktree")) {
+            Ok(bytes) => include_if_file_is_topology_safe(&bytes),
+            Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+        }
 }
 
 #[derive(Clone)]

@@ -36,9 +36,9 @@ start at the last result you can confirm.
 - Prompt history: [recall a rejected prompt while keeping a new draft](PROMPT_DELIVERY.md#recalling-a-rejected-prompt) and [trace a delayed write to its project](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
 - [Direct channel](DIRECT_CHANNEL.md): canonical session-bound threads, idempotent round-trip delivery, typed client contract and `tools.codenomad.direct`.
-- [Native Telegram bridge](TELEGRAM_BRIDGE.md): host-only Bot API adapter, one-time pairing codes, per-chat revocable principals and bidirectional Direct thread mirroring.
-- [Native Discord bridge](DISCORD_BRIDGE.md): host-only Gateway/REST Bot adapter, one-time pairing codes, per-channel revocable principals and bidirectional Direct thread mirroring.
-- [Native Slack bridge](SLACK_BRIDGE.md): host-only Socket Mode and Web API adapter, dual OS-protected credentials, one-time DM pairing, per-DM revocable principals and Slack-thread Direct mirroring.
+- [Native Telegram bridge](TELEGRAM_BRIDGE.md): Bot API adapter, one-time pairing codes, per-chat revocable principals and bidirectional Direct thread mirroring.
+- [Native Discord bridge](DISCORD_BRIDGE.md): Gateway/REST Bot adapter, one-time pairing codes, per-channel revocable principals and bidirectional Direct thread mirroring.
+- [Native Slack bridge](SLACK_BRIDGE.md): Socket Mode and Web API adapter, dual OS-protected credentials, one-time DM pairing, per-DM revocable principals and Slack-thread Direct mirroring.
 - [Web Push](WEB_PUSH.md): principal-bound VAPID / `aes128gcm` push alerts, opaque route tokens, SSRF-hardened delivery and instant device revocation.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved activity with native state and [restoring drafts and attachments across desktop windows](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.
@@ -89,14 +89,13 @@ start at the last result you can confirm.
 
 ## Missions
 
-- [Missions](MISSIONS.md): one-time Mission maps, native admission, Wayfinder/Debugging/Product delivery playbooks and validation.
-- [Mission launch criteria and documents](MISSIONS_RECURRING.md): launch criteria, the unified document foundation and the Wayfinder human decision mark.
-- [Missions native contracts](MISSIONS_NATIVE_CONTRACTS.md): per-invocation graphs, private service shapes and event source readers.
-- [Autonomy requirement](MISSIONS_AUTONOMY.md): Missions run in the OpenCode service with the CodeNomad UI and backend closed.
+- [Missions](MISSIONS.md): playbooks, server routes and what the panel reads.
+- [Missions engine](MISSIONS_ENGINE.md): the Rust record of plans, passes and attempts, and how a stopped coordinator continues.
+- [Mission schedules](MISSIONS_RECURRING.md): calendar rules and how the application edits them.
 
 ## Desktop automation and validation
 
-- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
+- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [a missing floating preview after restart](BROWSER_AUTOMATION.md#a-floating-preview-is-missing-after-restart), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 - [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.

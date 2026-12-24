@@ -12,7 +12,7 @@ Bei einem lokalen Projekt öffnen das Menü **Datei** und die **Befehlspalette**
 
 Projekt-Tabs, ausgewählte Unterhaltungen und Layout gehören zum Fenster. OpenCode-Sitzungen/-Nachrichten gehören zum gemeinsamen nativen OpenCode-Dienst: Andere Fenster können dieselbe Unterhaltung sehen. Das Schließen eines Projekt-Tabs schließt das Projekt in CodeNomad, nicht seine OpenCode-Sitzungen; öffnen Sie es erneut, um sie wiederzufinden. Ein anderes Fenster, das dieselbe Projektverbindung anzeigt, schließt seinen Tab ebenfalls und zeigt eine Benachrichtigung; separat geöffnete Tabs desselben Ordners sind nicht betroffen. Beim Schließen, Beenden oder Neuladen eines Fensters gibt CodeNomad die Projektverbindungen auf dem Server frei, sobald der Fensterzustand gespeichert ist. Die Startwiederherstellung verbindet gespeicherte Tabs erneut; siehe [Projekte](projects.md). OpenCode-Arbeit und geplante Missionen können nach dem Schließen des Fensters weiterlaufen.
 
-Die Desktop-Automatisierung bleibt im vom Agenten geprüften Fenster, auch wenn Sie das Fenster wechseln. Mit `codenomad.inspect({targets:true})` kann der Agent die verfügbaren lokalen Fenster auflisten und ein anderes anhand seiner Kennung prüfen.
+Die Desktop-Automatisierung bleibt im vom Agenten geprüften Fenster, auch wenn Sie das Fenster wechseln. Mit `codenomad.inspect({targets:true})` kann der Agent die verfügbaren Fenster auflisten, auch die anderer mit diesem Server verbundener Computer, und ein anderes anhand seiner Kennung prüfen.
 
 Ein Agent kann im Hauptfenster die **Einstellungen** öffnen, das Fenster `settings` auswählen, Einstellungen ändern und das Fenster schließen. Bei ungespeicherten Änderungen erscheinen dieselben Rückfragen wie bei manueller Eingabe.
 Native Maus- und Tastatureingaben im App-Fenster sind nur auf dessen Hauptseite möglich. Für die Webvorschau einer Unterhaltung gibt es eigene Werkzeuge.
@@ -43,10 +43,10 @@ Desktop-Profil und Konfiguration wählen Sie vor dem Start mit `CODENOMAD_PROFIL
 ## Einstellungen und Startwiederherstellung {#preferences-startup}
 
 1. Öffnen Sie **Einstellungen** aus dem Desktop-Fenster, das Sie konfigurieren möchten. Das native Fenster verwendet den Standort des aktiven Projekts, auch bei einem gespeicherten entfernten Projekt.
-2. Schalten Sie unter **Allgemein** die Option **Vorherigen Zustand wiederherstellen** ein oder aus.
-3. Verwenden Sie **Gespeicherten Startzustand löschen**, um die Wiederherstellungsdaten dieses Fensters zu löschen, die gespeicherte Fensterliste des Profils zurückzusetzen und die gespeicherten Positionen seiner anderen Fenster zu löschen. Die Aktion wirkt sofort und ohne Bestätigung.
+2. Schalten Sie unter **Allgemein** die Option **Vorherigen Zustand wiederherstellen** ein oder aus. Ist der Schalter während einer Änderung ausgegraut, warten Sie mit dem Beenden, bis er wieder verfügbar ist.
+3. Bevor Sie **Gespeicherten Startzustand löschen** wählen, sichern Sie wichtige ungesendete Entwürfe aus allen offenen Fenstern dieses Profils an anderer Stelle. Die Aktion setzt die gespeicherte Fensterliste zurück und löscht die gespeicherten Startdaten und Fensterpositionen ohne Rückfrage.
 
-Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Das Löschen des Startzustands entfernt diese gespeicherten Elemente für dieses Fenster und erhält die CodeNomad-Konfiguration und OpenCode-Unterhaltungen. Sichern Sie wichtige ungesendete Entwürfe zuerst an anderer Stelle.
+Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Jedes offene Fenster führt den Löschvorgang separat aus. Die CodeNomad-Konfiguration und die OpenCode-Unterhaltungen bleiben erhalten.
 
 Jeder Projekt-Tab stellt seine eigene Auswahl im rechten Panel, seinen Dateien-Modus und seine Missionsleseansicht und -auswahl wieder her, auch bei mehreren Tabs derselben Unterhaltung.
 

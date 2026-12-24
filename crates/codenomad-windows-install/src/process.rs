@@ -4,15 +4,17 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
-    WaitForSingleObject,
+    GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
@@ -24,6 +26,8 @@ use windows::core::{BOOL, PWSTR};
 /// process while a handle to it is open, so what is asked of the id reaches this process only.
 struct Running {
     pid: u32,
+    /// The id its parent had; 0 when unknown.
+    parent: u32,
     /// Opened to read the program; held until the process is done with.
     query: HANDLE,
     /// Opened once the program matched, to wait for the process and end it. None when Windows
@@ -71,8 +75,9 @@ fn matching(predicate: impl Fn(&str) -> bool) -> Vec<Running> {
         while more {
             let pid = entry.th32ProcessID;
             if pid != me
-                && let Some(running) = open(pid, &predicate)
+                && let Some(mut running) = open(pid, &predicate)
             {
+                running.parent = entry.th32ParentProcessID;
                 found.push(running);
             }
             more = Process32NextW(snap, &mut entry).is_ok();
@@ -102,6 +107,7 @@ fn open(pid: u32, predicate: &impl Fn(&str) -> bool) -> Option<Running> {
     let query = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut running = Running {
         pid,
+        parent: 0,
         query,
         control: None,
     };
@@ -145,19 +151,20 @@ pub fn running_under(root: &Path) -> Vec<u32> {
 }
 
 /// Asks every copy running from `root` to close, as its close button would (so it saves its
-/// windows), and ends those still running after `grace`. True once none runs.
+/// windows), requests graceful shutdown for any matching desktop daemon via its verified loopback
+/// `runtime.json`, and ends those still running after `grace`. True once none runs.
 pub fn close_running(root: &Path, grace: Duration) -> bool {
-    close_matching(|| under(root), grace)
+    close_matching(|| under(root), grace, true)
 }
 
 /// Asks every process running the exact executable `exe` to close, leaving sibling processes in
 /// the same folder (such as `opencode-bun`) untouched.
 pub fn close_executable(exe: &Path, grace: Duration) -> bool {
     let target = crate::root::real_plain(exe).to_lowercase();
-    close_matching(|| matching(|program| program == target), grace)
+    close_matching(|| matching(|program| program == target), grace, false)
 }
 
-fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
+fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_daemon: bool) -> bool {
     let running = find();
     if running.is_empty() {
         return true;
@@ -167,11 +174,24 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
         // SAFETY: posts a message to a window; a window that went meanwhile just fails the call.
         _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
+    if graceful_daemon {
+        crate::daemon::request_graceful_shutdown(&pids);
+    }
     let deadline = Instant::now() + grace;
     for process in &running {
         if !process.exited(deadline.saturating_duration_since(Instant::now()))
             && let Some(control) = process.control
         {
+            if graceful_daemon
+                && image(process.query).is_some_and(|program| {
+                    Path::new(&program)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.eq_ignore_ascii_case(crate::daemon::SERVER_EXE))
+                })
+            {
+                end_supervisor(process);
+            }
             // SAFETY: ends the process held open since its program was checked.
             _ = unsafe { TerminateProcess(control, 1) };
             process.exited(Duration::from_secs(2));
@@ -179,6 +199,32 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
     }
     drop(running);
     find().is_empty()
+}
+
+/// Ends the login launcher that is `server`'s parent, if one is, before the server is ended: it
+/// would start the server again.
+fn end_supervisor(server: &Running) {
+    let Some(launcher) = open(server.parent, &crate::daemon::is_server_launcher) else {
+        return;
+    };
+    // Windows reuses the id of a parent that exited: a parent is no younger than its child.
+    if created(launcher.query)
+        .zip(created(server.query))
+        .is_some_and(|(parent, child)| parent <= child)
+        && let Some(control) = launcher.control
+    {
+        // SAFETY: ends the process held open since its program was checked.
+        _ = unsafe { TerminateProcess(control, 1) };
+        launcher.exited(Duration::from_secs(2));
+    }
+}
+
+/// When `process` started, in the units of a `FILETIME`.
+fn created(process: HANDLE) -> Option<u64> {
+    let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: four locals written through a handle the caller holds.
+    unsafe { GetProcessTimes(process, &mut start, &mut exit, &mut kernel, &mut user) }.ok()?;
+    Some(u64::from(start.dwHighDateTime) << 32 | u64::from(start.dwLowDateTime))
 }
 
 /// The visible top-level windows of `pids` that no other window owns.

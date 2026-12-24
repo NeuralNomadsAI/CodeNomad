@@ -48,8 +48,10 @@ Si no puede verificarse un worktree propio o la ubicación de una conversación,
 Para ajustar las variables de entorno, usa **Avanzado → Variables de entorno**.
 
 1. Abre **Configuración → OpenCode**. Comprueba la versión instalada y el estado del servicio en **Versión de OpenCode** y el ejecutable seleccionado en **Binario de OpenCode**.
-2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.4.2**; versión recomendada/verificada: **2.6.7**.
+2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.6.7**.
 3. Si la CLI instalada difiere del servicio en ejecución, decide explícitamente si reiniciar el servicio compartido.
+
+Si OpenCode es anterior al mínimo, al abrir un proyecto se muestran ambas versiones y se ofrece **Abrir Configuración de OpenCode**.
 
 **Reiniciar servicio OpenCode**, en **Solución de problemas**, reinicia de inmediato. Interrumpe el trabajo de todos los clientes conectados y conserva el historial de las sesiones. **Recargar la configuración de OpenCode** también se ejecuta de inmediato; mantiene el proceso, reconstruye las ubicaciones cargadas y cancela las preguntas y permisos pendientes. Planifica una interrupción del trabajo antes de usar cualquiera de estas acciones.
 
@@ -71,13 +73,13 @@ Las contraseñas de ejecución deben proporcionarse en cada inicio del backend; 
 1. En el anfitrión, crea otro enlace para la conexión original ([Control remoto](remote-control.md#start-and-pair) o [HTTPS directo](remote-control.md#direct-https)). Escanea el QR o abre el enlace en el dispositivo previsto antes de que caduque.
 2. Si el cliente muestra **Vincular de nuevo este dispositivo**, empareja desde el anfitrión y selecciona después **Comprobar conexión** en el cliente.
 
-Las credenciales de dispositivo revocadas o caducadas por inactividad requieren emparejar de nuevo. Cerrar la última ventana de escritorio detiene su backend y, por tanto, Control remoto; un servicio activado se reanuda en el siguiente inicio de la aplicación. Consulta [Control remoto](remote-control.md) para las superficies exclusivas del anfitrión no disponibles y la revocación.
+Las credenciales de dispositivo revocadas o caducadas por inactividad requieren emparejar de nuevo. Al cerrar las ventanas de escritorio, el servidor y Control remoto siguen activos; **Archivo → Salir por completo** detiene ambos, y un servicio activado se reanuda en el siguiente inicio de la aplicación. Consulta [Control remoto](remote-control.md) para las superficies exclusivas del anfitrión no disponibles y la revocación.
 
 ## Estado de proveedores, plugins y extensiones {#providers-and-addons}
 
 - Un plugin añadido falló o muestra **Sin confirmar** — Comprueba el nombre del paquete, su versión y el acceso al registro desde el equipo de OpenCode. Busca en el registro de OpenCode la referencia de error de la información emergente del plugin. **Sin confirmar** también aparece para un plugin desactivado.
 - Falta una extensión instalada — Actívala en la personalización del panel.
-- **Cronología completa no disponible** — Consulta el error de carga de `codenomad-session-pruning` en el registro de OpenCode.
+- **Cronología completa no disponible** — Elige **Reintentar**.
 
 Consulta [Proveedores](providers.md), [Integraciones](integrations.md) y [Extensiones](extensions.md).
 
@@ -87,9 +89,14 @@ La búsqueda en todo el historial no se limita a las filas de transcripción car
 
 Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar otra eliminación. Cancelar no deshace un lote ya enviado. No repares el historial editando la base de datos nativa.
 
+- **No se puede leer el historial: CodeNomad debe ejecutarse en el mismo sistema que OpenCode.** OpenCode se ejecuta en WSL o en otro ordenador: ejecuta CodeNomad en ese mismo sistema.
+- **No se puede leer el historial: actualiza CodeNomad para esta versión de OpenCode.** Este OpenCode guarda las conversaciones de una forma que tu CodeNomad no lee: actualiza CodeNomad.
+
+En ambos casos, solo se muestran los últimos mensajes.
+
 ## Registros y diagnósticos seguros {#diagnostics}
 
-1. En el host, abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
+1. Abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
 2. Para más detalle abre **Nivel de logs de OpenCode** en **Configuración → OpenCode**. Para los registros del servidor, consulta la [referencia de la CLI](server.md#cli-reference).
 3. Abre **Configuración → Info → Diagnósticos** y usa **Informar de un error**, **Copiar al portapapeles** o **Descargar .txt**.
 

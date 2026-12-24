@@ -1,164 +1,9 @@
 mod sub_missions;
 
 use super::{
-    tests::{find_key, page, panel, summary},
+    tests::{find_key, page, panel, snapshot, summary},
     *,
 };
-use codenomad_client::missions::Status;
-
-#[test]
-fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_selection_refresh() {
-    use crate::files::test_http::Http;
-    use crate::missions::{panel as view, view::mission_status_and_tone};
-    use codenomad_client::missions::{RunState, content_digest};
-    use rune::{Env, Runtime};
-    use serde_json::json;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
-    let rt_io = tokio::runtime::Runtime::new().unwrap();
-    rt_io.block_on(async {
-        let http = Http::new().await;
-        let mut backend = http.backend.clone();
-        backend.workspace = "fixture".into();
-        let woken = Arc::new(AtomicBool::new(false));
-        let wake_flag = woken.clone();
-        let mut state = Panel::new(
-            backend,
-            Some("project".into()),
-            Reads::default(),
-            Arc::new(move || wake_flag.store(true, Ordering::Relaxed)),
-        );
-        state.visible = true;
-        state.supported = Some(true);
-
-        let mut interrupted = summary("m-int", "Backlog #10");
-        interrupted.status = Status::Active;
-        interrupted.run_state = Some(RunState::Running);
-        // The journal can advance between the summary and the exact activity read.
-        interrupted.revision = 4;
-        interrupted.task_count = Some(4);
-        assert!(state.accept(
-            Kind::Summaries,
-            Read::Refresh,
-            page("project", "first", 0, 1, vec![interrupted]),
-        ));
-
-        let mut tx = rune::Tx::default();
-        // Arm and fire the passive row-activity probe without selecting `m-int`.
-        state.refresh_when_due(0.30, &mut tx);
-        let req = http.accept().await;
-        assert!(
-            req.header
-                .starts_with("POST /api/workspaces/fixture/missions/panel-page "),
-            "unexpected request: {}",
-            req.header
-        );
-        assert_eq!(req.body["source"], "activity");
-        assert_eq!(req.body["missionID"], "m-int");
-
-        let obs = json!({
-            "context": {
-                "id": "m-int",
-                "projectID": "project",
-                "revision": 5,
-                "status": "active",
-                "coordinatorSessionId": "ses_fixture",
-                "actors": [{
-                    "sessionId": "ses_fixture",
-                    "title": "Coordinator",
-                    "location": {"directory": "/fixture"},
-                    "reportOwed": true,
-                    "callOpen": false
-                }],
-                "actorPage": {"order": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "offset": 0, "end": 1, "total": 1},
-                "discardedEvents": 0,
-                "controlUnavailable": false,
-                "notificationUnavailable": false,
-                "cleanupUnavailable": false
-            },
-            "coverage": "observed",
-            "requests": {"state": "observed", "items": []},
-            "activity": {
-                "actors": [{"sessionId": "ses_fixture", "state": "idle-without-report"}],
-                "family": {"state": "observed", "members": []}
-            }
-        })
-        .to_string();
-        let digest = content_digest(&format!("[{obs}]"));
-        woken.store(false, Ordering::Relaxed);
-        req.reply(
-            200,
-            json!({
-                "available": true,
-                "version": 1,
-                "projectID": "project",
-                "source": "activity",
-                "missionID": "m-int",
-                "revision": 5,
-                "phase": "observed",
-                "observedAt": 100,
-                "discardedEvents": 0,
-                "controlUnavailable": false,
-                "notificationUnavailable": false,
-                "cleanupUnavailable": false,
-                "page": {
-                    "digest": digest,
-                    "total": 1,
-                    "pieces": [{"index": 0, "offset": 0, "characters": obs.encode_utf16().count(), "text": obs}]
-                }
-            }),
-        )
-        .await;
-
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !woken.load(Ordering::Relaxed) && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert!(state.poll(), "passive activity completion must wake and settle");
-
-        // Before selection: unselected row already shows Interrupted.
-        let mut rt = Runtime::new(
-            (state, TextEdit::new("")),
-            |s, _| {
-                crate::strings::with_locale("en", || {
-                    view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
-                })
-            },
-            (360.0, 600.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        let before_tree = rt.accessibility_json();
-        assert_eq!(
-            find_key(&before_tree, "mission-row-m-int").unwrap()["description"],
-            "Interrupted"
-        );
-
-        // Selecting the mission and running sync_row_activities must preserve Interrupted
-        // while the selected mission's detail and observation reads are still in flight.
-        rt.state.0.select("m-int");
-        rt.state.0.sync_row_activities();
-        rt.frame(0.05);
-        let after_tree = rt.accessibility_json();
-        assert_eq!(
-            find_key(&after_tree, "mission-row-m-int").unwrap()["description"],
-            "Interrupted"
-        );
-        crate::strings::with_locale("en", || {
-            let (reader_label, reader_tone) = mission_status_and_tone(
-                &rt.state.0,
-                "m-int",
-                Status::Active,
-                Some(RunState::Running),
-            );
-            assert_eq!(reader_label, "Interrupted");
-            assert_eq!(reader_tone, rune_theme_codenomad::missions::StatusTone::Paused);
-        });
-    });
-}
 
 #[test]
 fn row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
@@ -169,11 +14,7 @@ fn row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
     first.task_count = Some(3);
     let mut second = summary("m-2", "Second mission");
     second.task_count = Some(2);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![first, second]),
-    ));
+    assert!(state.accept(page("project", vec![first, second])));
 
     // Selecting a mission row selects it without expanding its disclosure.
     state.select("m-2");
@@ -198,10 +39,7 @@ fn row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
 
 #[test]
 fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
-    use crate::missions::{
-        detail::Snapshot, panel_body, reader_view_with_open, task_rows::TaskRows,
-    };
-    use codenomad_client::missions::{MapHeader, Report, Task, content_digest};
+    use crate::missions::{panel_body, reader_view_with_open};
     use rune::{Env, Runtime};
     use serde_json::json;
     use std::rc::Rc;
@@ -217,18 +55,11 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     state.supported = Some(true);
     let mut m1 = summary("msn-1", "Fiche 25 — Authentification");
     m1.task_count = Some(2);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![m1]),
-    ));
+    assert!(state.accept(page("project", vec![m1])));
     state.select("msn-1");
     state.toggle_mission_expanded("msn-1");
 
-    let brief_digest = content_digest("Write complete specification.");
-    let summary_digest = content_digest("Spec completed cleanly.");
-    let evidence_digest = content_digest("[\"docs/spec.md\"]");
-    let task_with_worker_json = json!({
+    let task_with_worker = json!({
         "id": "tsk-spec",
         "key": "spec",
         "title": "Rédiger la spécification",
@@ -236,13 +67,12 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "status": "completed",
         "blockedBy": [],
         "order": 0,
-        "createdAt": 1,
         "updatedAt": 2,
         "dependents": 1,
         "reportCount": 1,
         "outstandingExecution": false,
         "actorSessionId": "ses_worker_spec",
-        "bodies": { "brief": { "characters": 29, "digest": brief_digest } },
+        "bodies": { "brief": { "characters": 29 } },
         "report": {
             "id": "rep-spec",
             "taskKey": "spec",
@@ -252,8 +82,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
             "createdAt": 2
         }
     });
-    let task_with_worker: Task = serde_json::from_value(task_with_worker_json.clone()).unwrap();
-    let task_without_worker: Task = serde_json::from_value(json!({
+    let task_without_worker = json!({
         "id": "tsk-impl",
         "key": "impl",
         "title": "Implémenter la couche API",
@@ -261,14 +90,12 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "status": "ready",
         "blockedBy": ["spec"],
         "order": 1,
-        "createdAt": 1,
         "updatedAt": 2,
         "dependents": 0,
         "reportCount": 0,
         "outstandingExecution": false
-    }))
-    .unwrap();
-    let report: Report = serde_json::from_value(json!({
+    });
+    let report = json!({
         "id": "rep-spec",
         "taskKey": "spec",
         "sessionId": "ses_worker_spec",
@@ -276,36 +103,24 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "excerpt": "Spec completed cleanly.",
         "createdAt": 2,
         "bodies": {
-            "summary": { "characters": 23, "digest": summary_digest },
-            "evidence": { "characters": 17, "digest": evidence_digest }
+            "summary": { "characters": 23 },
+            "evidence": { "characters": 17 }
         }
-    }))
-    .unwrap();
-    let header: MapHeader = serde_json::from_value(json!({
+    });
+    let header = json!({
         "root": {
-            "version": 1, "id": "msn-1", "projectID": "project", "projectCanonical": "/fixture",
+            "id": "msn-1", "projectID": "project", "projectCanonical": "/fixture",
             "title": "Fiche 25 — Authentification", "excerpt": "Deliver auth",
             "template": "delivery", "status": "active", "coordinatorSessionId": "ses_fixture",
-            "revision": 2, "createdAt": 1, "updatedAt": 2, "historyTruncated": false, "bodies": {}
-        },
-        "collections": {},
-        "tasks": {
-            "page": {"order": "", "offset": 0, "end": 2, "total": 2, "counts": {"completed": 1, "ready": 1}, "reports": 1},
-            "pins": [], "reportPins": [], "version": ""
+            "revision": 2
         }
-    }))
-    .unwrap();
-    let mut reports = HashMap::new();
-    reports.insert(report.id.clone(), report);
-    state.detail.observe("msn-1", 2);
-    state.detail.snapshot = Some(Snapshot {
-        header,
-        tasks: Rc::new(TaskRows::new(vec![task_with_worker, task_without_worker])),
-        reports,
-        end: 2,
-        attention_end: 0,
     });
-    state.observation.fixture_actor("ses_worker_spec");
+    state.detail.observe("msn-1", 2);
+    state.detail.snapshot = Some(snapshot(
+        header.clone(),
+        vec![task_with_worker.clone(), task_without_worker],
+        vec![report],
+    ));
 
     let harness = Harness {
         panel: state,
@@ -473,7 +288,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.update(|h, _| h.panel.show(false));
     rt.frame(0.02);
     assert!(
-        rt.state.panel.observation.includes_actor("ses_worker_spec"),
+        rt.state.panel.detail.includes_actor("ses_worker_spec"),
         "hiding panel while reader is open must keep observed actors alive"
     );
     let (rox, roy) = rt
@@ -565,15 +380,9 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         panel.take_pending_conversation(None),
         Some(("ses_worker_spec".into(), None))
     );
-    let mut reassigned = task_with_worker_json;
+    let mut reassigned = task_with_worker;
     reassigned["actorSessionId"] = json!("ses_reassigned");
-    let task: Task = serde_json::from_value(reassigned).unwrap();
-    let snap = panel.detail.snapshot.as_mut().unwrap();
-    snap.tasks = Rc::new(TaskRows::new(vec![task]));
-    snap.header.tasks.page.total = 1;
-    snap.header.tasks.page.end = 1;
-    snap.end = 1;
-    panel.observation.fixture_actor("ses_reassigned");
+    panel.detail.snapshot = Some(snapshot(header.clone(), vec![reassigned], vec![]));
     assert!(!panel.matches_active_conversation_target("ses_worker_spec"));
     panel.retry_followed_conversation(epoch, 9);
     assert_eq!(
@@ -583,11 +392,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
 
     // The replacement is still opening when the selected task disappears.
     let opening = panel.navigation_epoch();
-    let snap = panel.detail.snapshot.as_mut().unwrap();
-    snap.tasks = Rc::new(TaskRows::new(Vec::new()));
-    snap.header.tasks.page.total = 0;
-    snap.header.tasks.page.end = 0;
-    snap.end = 0;
+    panel.detail.snapshot = Some(snapshot(header, vec![], vec![]));
     assert!(panel.poll());
     assert!(panel.selected_task.is_none());
     assert!(panel.follow_conversation);

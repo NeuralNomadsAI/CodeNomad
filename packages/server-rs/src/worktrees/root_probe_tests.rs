@@ -107,6 +107,7 @@ async fn fake_native(State(f): State<Arc<Fixture>>, request: Request) -> Respons
                 }
             }))
         }
+        (Method::PATCH | Method::DELETE, "/api/session/ses_linked") => Status::NO_CONTENT.into_response(),
         (Method::GET, "/api/session/ses_uncertain") => Status::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, "/api/session/active") => {
             let mut data = serde_json::Map::new();
@@ -328,11 +329,9 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 
     for workspaces in [vec![nested.clone(), root.clone()], vec![root, nested]] {
         h.app.inner.lock().unwrap().workspaces = workspaces;
-        let response = REQUEST
-            .scope(("memory-root", h.trace.clone()), crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None))
-            .await
-            .unwrap();
-        assert_eq!(response.0["result"]["available"], true);
+        let owned =
+            REQUEST.scope(("memory-root", h.trace.clone()), crate::memory::session_target(&h.app, "ses_linked"));
+        assert!(owned.await.is_ok());
     }
     assert_eq!(h.git_runs("memory-root"), 0);
     assert_eq!(h.native_calls("native GET /api/worktree"), 0);
@@ -340,34 +339,35 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 }
 
 #[tokio::test]
-async fn memory_context_rejects_closed_workspace_before_capability_or_storage() {
+async fn memory_allows_a_closed_workspace_and_rejects_a_missing_folder_before_storage() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("memory-context-closed", false, false).await;
     std::fs::write(h._dir.0.join("config.yaml"), "server:\n  memoryEnabled: true\n").unwrap();
     // Keep capability discovery cold, so it would be visible to the native fixture.
     h.app.inner.lock().unwrap().generation = u64::MAX;
-    let saved = crate::memory::bridge(
-        &h.app,
-        "memory-input",
-        "ses_linked",
-        Some(json!({
-            "action": "save", "scope": "global",
-            "content": {"title": "Pending deletion", "type": "fact", "text": "Test memory."}
-        })),
-    )
+    let call = async |input: Value| {
+        crate::memory::tool_call(&h.app, "ses_linked", &input, tokio_util::sync::CancellationToken::new()).await
+    };
+    let saved = call(json!({
+        "action": "save", "scope": "global", "title": "Pending deletion", "type": "fact", "text": "Test memory."
+    }))
     .await
     .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
     // A storage read would recover this admitted delete.
-    let file = format!("global/{}.md", saved.0["result"]["id"].as_str().unwrap());
+    let file = format!("global/{}.md", saved["id"].as_str().unwrap());
     let memory = h._dir.0.join("memory");
     let journal = memory.join(".transaction.json");
     let pending = json!({"version": 1, "id": Uuid::new_v4(), "file": file, "content": null}).to_string();
     std::fs::write(&journal, &pending).unwrap();
     h.app.inner.lock().unwrap().workspaces.clear();
 
-    let (status, Json(body)) = crate::memory::bridge(&h.app, "memory-context", "ses_linked", None).await.unwrap_err();
-    assert_eq!(status, Status::BAD_REQUEST);
-    assert_eq!(body["code"], "invalid");
+    // Closing the workspace must not break an in-scope live session's memory.
+    assert!(crate::memory::session_target(&h.app, "ses_linked").await.is_ok());
+
+    // Removing the session's folder rejects a call before capability discovery or journal recovery.
+    std::fs::remove_dir_all(&h.ws.path).unwrap();
+    assert!(call(json!({ "action": "list", "scope": "global" })).await.is_err());
     assert_eq!(h.native_calls("native GET /openapi.json"), 0);
     assert_eq!(std::fs::read_to_string(journal).unwrap(), pending);
     assert!(memory.join(file).exists());
@@ -656,6 +656,13 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         payload["data"]["listWorktreeSlug"].as_str().is_some_and(|slug| slug.starts_with("worktree-")),
         "expected linked worktree slug, got: {payload}"
     );
+    // The inventory read runs after the response: wait for that flight to publish.
+    for _ in 0..200 {
+        if crate::worktrees::linked::is_http_inventory_warm(&h.app, h.id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert_eq!(
         h.native_calls("native GET /api/location"),
         1,
@@ -701,11 +708,12 @@ async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_change
     std::fs::create_dir_all(&foreign).unwrap();
     let foreign_str = foreign.to_string_lossy().into_owned();
 
-    // 1. Cold call warms the SSE catalogue and owns the linked worktree.
+    // 1. A cold call owns the linked worktree from the filesystem and warms the catalogue behind it.
     let first =
         REQUEST.scope(("cold-event", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str)).await;
     assert_eq!(first, EventOwnership::Owned);
-    assert!(h.rev_parse_runs("cold-event") >= 1, "cold check runs rev-parse to establish Git root");
+    assert_eq!(h.git_runs("cold-event"), 0, "a cold event must not wait for Git");
+    assert!(crate::worktrees::linked::event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_some());
 
     // 2. Subsequent warm checks for both linked worktree and foreign directory must spawn ZERO git processes.
     let warm_linked =
@@ -770,17 +778,14 @@ async fn non_git_workspace_external_event_ownership_skips_git_rev_parse() {
         h.trace.lock().unwrap()
     );
 
-    // Once `git init` turns the workspace into a Git repo, external-event ownership must stop
-    // short-circuiting as non-Git and probe Git.
+    // Once `git init` turns the workspace into a Git repo, an unrelated folder is still
+    // dismissed from the filesystem.
     let status = std::process::Command::new("git").args(["init", "-q"]).current_dir(&h.ws.path).status().unwrap();
     assert!(status.success());
-    let _after_init =
+    let after_init =
         REQUEST.scope(("post-git-init", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &other_str)).await;
-    assert!(
-        h.git_runs("post-git-init") >= 1,
-        "git init on a non-Git workspace must fall through to Git probe: {:?}",
-        h.trace.lock().unwrap()
-    );
+    assert_eq!(after_init, EventOwnership::NotOwned);
+    assert_eq!(h.git_runs("post-git-init"), 0);
 
     // If a non-Git workspace's canonical path changes (deleted/renamed/replaced), external-event
     // ownership must return Unavailable rather than NotOwned so routing resync still runs.
@@ -802,4 +807,6 @@ mod active_sessions_guards;
 mod active_sessions_paged;
 mod active_sessions_paged_bounds;
 mod active_sessions_perf;
+mod event_storm;
 mod registered_fast_path;
+mod slow_git_reads;

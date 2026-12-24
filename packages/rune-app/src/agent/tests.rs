@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod agents_refresh;
 mod badge_pruning;
 mod external_permissions;
 mod global_forms_scan;

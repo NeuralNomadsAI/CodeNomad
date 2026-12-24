@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn router_admits_local_logs_and_refuses_remote_before_discovery() {
+    async fn router_admits_local_and_paired_callers_and_refuses_others_before_discovery() {
         use axum::{Extension, Router, middleware::from_fn_with_state};
         use std::sync::Arc;
         use tokio_util::sync::CancellationToken;
@@ -480,7 +480,7 @@ mod tests {
             crate::files::watch::Watches::new(tx),
         ));
 
-        // 1. Remote router: authenticated paired device is refused BEFORE binary discovery.
+        // 1. Remote router: a paired device reads the host log like a local caller.
         let issued = crate::auth::devices::issue(
             State(app.clone()),
             axum::body::Bytes::from(format!(r#"{{"origin":"{remote_origin}"}}"#)),
@@ -519,6 +519,15 @@ mod tests {
         assert_eq!(paired.status(), Status::OK);
         let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
 
+        let unpaired = client
+            .get(format!("http://{remote_addr}/api/opencode/logs"))
+            .header(header::HOST, "10.0.0.5:9898")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unpaired.status(), Status::UNAUTHORIZED);
+        assert!(!marker.exists(), "an unpaired request must be refused before spawning discovery");
+
         let remote_res = client
             .get(format!("http://{remote_addr}/api/opencode/logs"))
             .header(header::HOST, "10.0.0.5:9898")
@@ -526,10 +535,11 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert!(matches!(remote_res.status(), Status::FORBIDDEN | Status::NOT_FOUND), "status {}", remote_res.status());
-        let remote_body = remote_res.text().await.unwrap();
-        assert!(!remote_body.contains("secret-local-log-line"));
-        assert!(!marker.exists(), "remote request must be refused before spawning discovery");
+        assert_eq!(remote_res.status(), Status::OK);
+        assert_eq!(remote_res.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
+        let remote_body: Value = remote_res.json().await.unwrap();
+        assert_eq!(remote_body["text"], sentinel);
+        std::fs::remove_file(&marker).expect("remote request must invoke discovery");
 
         // 2. Local router: admits GET /api/opencode/logs and returns the host log with Cache-Control: no-store.
         let local_router = Router::new()

@@ -4,7 +4,7 @@ Sağlayıcı kimlik doğrulaması, tarayıcı cihazına veya bir CodeNomad proje
 
 ## Bir modeli veya arama sağlayıcısını bağlayın {#connect}
 
-1. Çalışma alanı açıp **Ayarlar → Provider'lar** yoluna gidin. **Modeller** açık olarak başlar; arama sağlayıcıları için **Web araması** bölümünü genişletin. **Görseller** görsel ayarlarını içerir.
+1. Çalışma alanı açıp **Ayarlar → Provider'lar** yoluna gidin. **Modeller** açık olarak başlar; arama sağlayıcıları için **Web araması** bölümünü genişletin. **Görseller** görsel ayarlarını içerir. **Ses** ise [ses sağlayıcılarını](#voice) içerir.
 2. O grupta **Provider seç** öğesini, ardından **Bağlan** öğesini seçin. Aşağıda zaten listelenen bir model sağlayıcısının ilk bağlantısı için de kendi satırındaki **Hesap ekle** (+) öğesini kullanın.
 3. Model sağlayıcısı için sunulan yerel **Kimlik doğrulama yöntemi** öğesini tamamlayın: API anahtarı, OAuth veya komut. OAuth için **Yetkilendirme sayfasını aç** öğesini kullanın ve yalnızca istendiğinde bir yetkilendirme kodu gönderin. Arama sağlayıcıları API anahtarıyla bağlanır.
 4. Tamamlandıktan sonra yapılandırılmış sağlayıcı satırını kontrol edin.
@@ -34,9 +34,11 @@ Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı 
 | GitHub Copilot | Okunabilir premium istek kotasına sahip OAuth; kurumsal uç nokta kimlik bilgileri okunabilir aday değildir. |
 | Kodlama planları | Anahtar tabanlı `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
+İstemden veya özel komuttan önce ve kota reddinden sonra CodeNomad yalnızca dolmuş bir hesaptan geçiş yapar. Bir turun her adımının sonunda, geçerli hesabın bir penceresi %95 dolduğunda da %95'in altındaki bir hesaba geçer. Böyle bir hesap yoksa geçerli hesabı sonuna kadar kullanır, ardından kotası kalan sıradaki hesabı alır. %95 veya üzerindeyken sizin seçtiğiniz hesap, dolana kadar korunur. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir. Bu sağlayıcıda üç veya daha fazla konuşma çalışırken eşik %95 yerine %90'dır.
 
-Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad, dolan pencerenin sıfırlama zamanını sağlayıcının kullanım bilgisinden (hem yerleşik hem de eklenti sağlayıcılar için) veya hata yanıtından okur: sıfırlama 26 saat içindeyse OpenCode'un yerel yeniden denemesini o zamana planlar (siz durdurana kadar mevcut tur korunur); aksi halde döngüsel yeniden denemeleri durdurur. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
+Bir tur kota reddiyle durduğunda ve 26 saat içinde bir sıfırlama duyurulduğunda CodeNomad konuşmayı o saatte bir kez yeniden başlatır. **Hesabı otomatik seç** seçeneğini destekleyen bir sağlayıcıda bu seçenek açık olmalıdır; yerleşik veya eklentiden gelen diğer sağlayıcılar ayar gerektirmez. Saat, sağlayıcının kullanım bilgisinden veya hatasından alınır. O zamana kadar konuşmadaki bir bildirim bu saati gösterir; **İptal** yeniden başlatmayı iptal eder. CodeNomad alt aracı veya Mission konuşmasını, sizin durdurduğunuz bir turu, o zamandan beri bir şey olmuş ya da modeli değişmiş bir konuşmayı asla yeniden başlatmaz. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
+
+**Hesabı otomatik seç** açıkken CodeNomad, OpenCode'un yeni bir denemeden önceki beklemesi sırasında da hesabı değiştirir. Bekleme süresi aynı kalır: yeni hesabı hemen kullanmak için turu durdurup yeniden gönderin. Bir tur kota reddiyle başarısız olduğunda hesabı değiştirir ve görünür bir mesaj olmadan konuşmayı bir kez yeniden başlatır.
 
 Kota tükendiğinde oturum başlığında **Kota tükendi** ve geri sayım görünür. İleti alanının üstünde bir sonraki otomatik denemenin yerel saati ve biliniyorsa sağlayıcının adı gösterilir. Bekleme bitince bildirim kaybolur ve konuşma geçmişine kaydedilmez.
 
@@ -109,6 +111,10 @@ Belirteçleri/çerezleri kabuk geçmişinden, ekran görüntülerinden ve raporl
 Değişiklikler otomatik olarak kaydedilir. **Varsayılan / devralınan**, devralınan yapılandırmayı veya kaydedilen yerel seçimi kullanır; Proje geçersiz kılma Global'e galip gelir. **Devre dışı** seçilen kapsamda aramayı kapatır; **Otomatik sağlayıcı**, yerel otomatik sağlayıcı seçimi talep ediyor. **Bağlantıyı kes** kayıtlı bir arama anahtarını kaldırır; bir ortam değişkeninden sağlanan bağlantı salt okunur olarak etiketlenir ve **Bağlantıyı kes** eylemi yoktur.
 
 Arama kimlik bilgileri, sağlayıcı seçimi Proje kapsamında olsa bile hizmet geneli olarak kalır. Bir anahtarın kaydedilmesi, onu arama varsayılanı olarak seçmez. Yerel yapılandırma ayrıntıları için, bkz. [OpenCode belgeleri](https://opencode.ai/v2/docs/) ve [OpenCode kurulumu](opencode.md).
+
+## Ses sağlayıcıları {#voice}
+
+**Ayarlar → Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI**, **Gemini** ve eklediğiniz OpenAI konuşma API'siyle uyumlu hizmetler; anahtar durumu, yapabildikleri ve eylemleriyle listelenir. Ekleme ve düzenleme bir iletişim kutusu açar; anahtarı temizlemek veya hizmeti kaldırmak önce onay ister. Bunlar CodeNomad sunucu ayarlarıdır, açık proje olmadan da kullanılabilir ve [Ses](voice.md#configure) aralarından seçim yapar.
 
 ## Görsel oluşturma ve saklama {#images}
 

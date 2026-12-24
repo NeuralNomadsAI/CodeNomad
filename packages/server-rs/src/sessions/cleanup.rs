@@ -184,7 +184,10 @@ async fn verify_owned(app: &Shared, workspace: &Workspace, session: &Value) -> O
         return None;
     }
     let dir = session["location"]["directory"].as_str()?;
-    crate::worktrees::placement_verified(app, workspace, &session["location"]).await.ok()?;
+    // A blank conversation of a plain subfolder takes the same proof as its rename or delete.
+    if !crate::worktrees::plain_subfolder(app, workspace, dir).await {
+        crate::worktrees::placement_verified(app, workspace, &session["location"]).await.ok()?;
+    }
     Some(dir.to_owned())
 }
 

@@ -21,6 +21,11 @@ fn audit_chat_narrow_copy_preserves_native_id_containing_segment_delimiter() {
     assert_eq!(clipboard.text().unwrap().as_str(), "Retry this prompt");
 }
 
+/// The window that ends at `state`'s reply.
+fn window() -> serde_json::Value {
+    json!([{"id":"prompt","type":"user","text":"Original **prompt**"}, answer()])
+}
+
 #[test]
 fn copy_omits_technical_parts_and_prune_reports_missing_route() {
     platform::block_on(async {
@@ -56,6 +61,7 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
             !waiting.focusable,
             "PreviewPrune in flight must disable the prune button"
         );
+        serve_response(&http, window(), &[(&answer(), serde_json::Value::Null)]).await;
         let preview = http.accept().await;
         assert!(
             preview
@@ -137,6 +143,7 @@ fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
                 s.transcript_display.messages.pending()
             })
             .await;
+            serve_response(&http, window(), &[(&answer(), serde_json::Value::Null)]).await;
             let preview = http.accept().await;
             if preview_succeeds {
                 preview
@@ -144,7 +151,9 @@ fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
                         200,
                         json!({
                             "status":"preview","liveMutation":true,"revision":"a".repeat(64),
-                            "parts":[{"index":1,"type":"tool","bytes":32}]
+                            "parts":[{"index":1,"type":"tool","bytes":32},
+                                {"index":2,"type":"tool","bytes":32},
+                                {"index":3,"type":"reasoning","bytes":32}]
                         }),
                     )
                     .await;
@@ -229,22 +238,20 @@ fn part_delete_shows_wait_indicator_on_part_button_only_and_speech_error_opens_d
             supports_stt: true,
             supports_tts: true,
             supports_streaming_tts: true,
-            base_url: None,
             stt_model: "whisper-1".into(),
             tts_model: "tts-1".into(),
             tts_voice: "alloy".into(),
             tts_formats: vec!["mp3".into()],
             streaming_tts_formats: vec!["mp3".into()],
-            supports_separate_providers: false,
-            separate_providers: false,
             stt_configured: true,
             tts_configured: true,
-            stt_base_url: None,
-            tts_base_url: None,
+            sound_providers: Vec::new(),
+            stt_provider: None,
+            tts_provider: None,
             voice_conversation: None,
             desktop_voice_conversation_engine: false,
-            desktop_live_voice_consent_gemini: None,
-            desktop_live_voice_consent_openai: None,
+            desktop_live_voice_consents: Default::default(),
+            direct_call_conversations: false,
         });
         crate::settings::fixture_transcript(
             &mut s,

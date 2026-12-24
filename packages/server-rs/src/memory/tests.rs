@@ -18,6 +18,7 @@ mod perf;
 mod remote_and_detach;
 mod replays;
 mod store_and_locks;
+mod tool;
 
 fn entry(id: &str, title: &str, text: &str) -> Entry {
     Entry {

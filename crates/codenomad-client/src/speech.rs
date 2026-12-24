@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     backend::{Backend, read_json},
-    settings::speech::{SpeechTtsFormat, VoiceConversationEngine},
+    settings::speech::{SpeechTtsFormat, VoiceConversationEngine, live_voice_consent_key},
 };
 
 /// Server body limit for `POST /api/speech/transcribe` (1 MiB JSON envelope).
@@ -291,6 +291,8 @@ pub fn sha256_file_hex_cancellable(
 pub async fn save_live_voice_consent(
     backend: &Backend,
     engine: VoiceConversationEngine,
+    direct: bool,
+    conversations: bool,
 ) -> Result<(), SpeechApiError> {
     if engine == VoiceConversationEngine::Classic {
         return Err(SpeechApiError::InvalidRequest);
@@ -298,7 +300,7 @@ pub async fn save_live_voice_consent(
     let response = backend
         .client
         .put(format!("{}api/speech/conversation/consent", backend.base))
-        .json(&json!({ "engine": engine.as_str(), "version": LIVE_VOICE_NOTICE_VERSION }))
+        .json(&json!({ "engine": live_voice_consent_key(engine, direct, conversations), "version": LIVE_VOICE_NOTICE_VERSION }))
         .send()
         .await
         .map_err(|_| SpeechApiError::Failed)?;

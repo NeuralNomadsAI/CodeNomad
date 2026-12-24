@@ -86,6 +86,8 @@ pub(crate) struct Preferences {
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
     pub(super) direct_updates: Vec<(Backend, DirectUpdates)>,
     pub(super) telegram_dirty: std::cell::Cell<bool>,
+    pub(super) discord_dirty: std::cell::Cell<bool>,
+    pub(super) slack_dirty: std::cell::Cell<bool>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -621,6 +623,11 @@ impl Preferences {
             && !self.config.read_failed()
             && !self.transport_lost
             && self.can_retry()
+    }
+
+    /// The last read failed: the server is unreachable, not merely being rechecked.
+    pub(super) fn config_unreadable(&self) -> bool {
+        self.config.read_failed()
     }
 
     pub(super) fn config_read_failed(&self) -> bool {

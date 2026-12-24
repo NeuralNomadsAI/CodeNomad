@@ -25,10 +25,6 @@ Los servidores que requieren OAuth muestran **Inicio de sesión requerido**. Cua
 
 ## Activar plugins con ámbito Global o Proyecto {#plugins}
 
-Los plugins gestionados por CodeNomad quedan fuera de la lista ordinaria y de sus controles de activación, actualización y eliminación.
-
-En **Los plugins de CodeNomad requieren atención**, abre **i** para ver los detalles. Un plugin desactivado ofrece **Reactivar**; comprueba antes el ámbito de configuración mostrado.
-
 1. [Añade el plugin](#plugin-sources) o decláralo en la configuración de OpenCode; después abre **Estado → Plugins**.
 2. Pasa el puntero o enfoca su nombre para inspeccionar el origen, los fallos de ejecución y los detalles del destino de configuración.
 3. Cambia deliberadamente **Global** o **Proyecto**. Espera la escritura y usa **Actualizar controles de plugins** si el estado no está claro.
@@ -51,7 +47,7 @@ Para quitar un plugin, abre el menú junto a su nombre y elige **Quitar de Globa
 
 El código del plugin se ejecuta con tus permisos dentro de OpenCode. Una entrada de **Proyecto** se ejecuta cada vez que esa carpeta se abre en OpenCode, y los paquetes con partes para la aplicación de escritorio de OpenCode solo las cargan desde **Global**; la información emergente lo indica cuando ese paquete se declara en otro sitio. Aquí se rechazan las rutas locales, las variables de configuración y los ID de plugin: declara los plugins locales en el archivo de configuración. Se rechaza un paquete ya declarado en una configuración que se aplica a esta Location, sea cual sea su versión, rango o forma.
 
-La versión del paquete instalado aparece junto al nombre del plugin. En los plugins Git, los detalles incluyen el commit; si la versión no está disponible, aparece el commit de siete caracteres junto al nombre. Pasa el puntero o el foco por el nombre para ver los detalles, **Actualización disponible** y, si la instalación falló, el error con su referencia en el registro de OpenCode.
+La versión del paquete instalado aparece junto al nombre del plugin. En los plugins Git aparece ahí el commit de siete caracteres, y los detalles incluyen el commit. Pasa el puntero o el foco por el nombre para ver los detalles, **Actualización disponible** y, si la instalación falló, el error con su referencia en el registro de OpenCode.
 
 ## Adjuntar habilidades {#skills}
 
@@ -80,9 +76,9 @@ La línea de estado en color de acento permite **Instalar en Blender**, **Actual
 
 El menú **…** de la fila empieza por el estado de la conexión, por ejemplo **Blender: 1 documento abierto** o **Blender cerrado**. Después ofrece **Documentación**, **Instalar en la aplicación…**, **Actualizar la aplicación…** o **Reinstalar en la aplicación…** ([ver más abajo](#application-installation)), la comprobación de actualizaciones del paquete, **Quitar de Global** o **Quitar de Proyecto** y **Actualizar controles de plugins**. Desvincular requiere un clic sin confirmación y solo afecta a esta conversación: la aplicación sigue abierta, su parte sigue instalada y las demás conversaciones conservan su vínculo.
 
-La instalación desde el catálogo, la instalación o actualización de la parte de la aplicación y la eliminación requieren confirmación. **Cancelar** recibe el foco primero; la acción de confirmación se habilita tras 600 ms. La activación, las actualizaciones de plugins, la vinculación y la desvinculación se ejecutan directamente.
+La instalación desde el catálogo, la instalación o actualización de la parte de la aplicación y la eliminación requieren confirmación; la acción de confirmación se habilita tras 600 ms. En la instalación y la actualización, **Cancelar** recibe el foco primero. La activación, las actualizaciones de plugins, la vinculación y la desvinculación se ejecutan directamente.
 
-Al quitar un plugin se muestra una advertencia con su nombre y ámbito exacto. **Cancelar** recibe el foco; **Quitar de Global/Proyecto** se habilita tras 600 ms y exige una acción explícita. Puede interrumpir la disponibilidad y las conexiones de las conversaciones que lo usan; Global también puede afectar a otros proyectos. Solo se quitan la declaración confirmada y las reglas de activación descritas arriba; se conservan caché, archivos de la aplicación y pistas guardadas de conexión. Si cambia la configuración, selecciona y confirma de nuevo.
+Al quitar un plugin se muestra una advertencia con su nombre y ámbito exacto. **Cerrar** recibe el foco; **Quitar de Global/Proyecto** se habilita tras 600 ms y exige una acción explícita. Puede interrumpir la disponibilidad y las conexiones de las conversaciones que lo usan; Global también puede afectar a otros proyectos. Solo se quitan la declaración confirmada y las reglas de activación descritas arriba; se conservan caché, archivos de la aplicación y pistas guardadas de conexión. Si cambia la configuración, selecciona y confirma de nuevo.
 
 ## Instalar o actualizar la integración de la aplicación {#application-installation}
 

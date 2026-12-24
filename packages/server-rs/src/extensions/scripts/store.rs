@@ -14,7 +14,7 @@ use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 
 use super::super::{CONFLICT, DISABLED, Failure, LIMIT, MISSING, UNAVAILABLE};
-use super::package::{Record, agents_lease_for, runnable};
+use super::package::{Record, agent_files_for, runnable};
 use crate::{App, Shared, auth::Principal, plugin_controls::snapshot::ControlLocation, storage};
 
 pub(super) const STORE: &str = "panel-scripts.json";
@@ -165,7 +165,7 @@ fn lock_store(app: &App) -> Result<File, Failure> {
 pub(in crate::extensions) fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
-    crate::bundled_plugins::lifecycle::refresh_agents(agents_lease_for(records));
+    crate::extensions::opencode_files::CHANGED.notify_one();
     Ok(())
 }
 
@@ -297,8 +297,9 @@ pub(in crate::extensions) fn granted_permission(
     })
 }
 
-pub(crate) fn agents_lease(app: &App) -> String {
-    read_cached(app).map(|rows| agents_lease_for(&rows)).unwrap_or_default()
+/// The store and the agent and skill files of its enabled extensions; `None` when it cannot be read.
+pub(crate) fn agent_files(app: &App) -> Option<(PathBuf, serde_json::Map<String, Value>)> {
+    Some((app.data.join(STORE), agent_files_for(&read_cached(app).ok()?)))
 }
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.

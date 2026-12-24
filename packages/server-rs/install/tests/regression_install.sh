@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# bash install/tests/regression_install.sh [pinned Bun path] (also runs under Git Bash)
+# bash install/tests/regression_install.sh [cnrs-release path] (also runs under Git Bash; or CNRS_RELEASE=...)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+tool=${1:-${CNRS_RELEASE:-cnrs-release}}
+tool=$(command -v "$tool") || { echo "cnrs-release not found: $tool" >&2; exit 2; }
 sandbox=$(mktemp -d "$here/service.XXXXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
 work=$sandbox/linux
 export TMPDIR=$work HOME=$work CNRS_HOME=$work/home CNRS_CONFIG=$work/config CNRS_STATE=$work/state
 export uuid=ec7a951b-779c-411a-88df-24e64c907cbf
-mkdir -p "$CNRS_HOME/releases/A" "$CNRS_HOME/opencode/current/bin" "$CNRS_CONFIG" "$CNRS_STATE/host.data"
-export TEST_BUN=${1:-bun}
-printf '#!/bin/bash\nexec "$TEST_BUN" "$@"\n' > "$CNRS_HOME/opencode/current/bin/opencode"
-chmod +x "$CNRS_HOME/opencode/current/bin/opencode"
-cp "$here/../service-identity.mjs" "$sandbox/"
+mkdir -p "$CNRS_HOME/bin" "$CNRS_HOME/releases/A" "$CNRS_HOME/opencode/current/bin" "$CNRS_CONFIG" "$CNRS_STATE/host.data"
+cp "$tool" "$CNRS_HOME/bin/cnrs-release"
+chmod +x "$CNRS_HOME/bin/cnrs-release"
 cp "$here"/../linux/{common,health,update,rollback,install,check-private}.sh "$work/"
 cat >> "$work/common.sh" <<'STUB'
 
@@ -75,7 +75,6 @@ if ! command -v jq >/dev/null; then
         esac ;;
       -e) test -f "${!#}" ;;
       -c) echo '[]' ;;
-      .connections) echo 1 ;;
       -cn) if [[ $* == *healthy:true* ]]; then echo '{"healthy":true}'; else echo "$*"; fi ;;
       *) return 99 ;;
     esac
@@ -89,7 +88,6 @@ chmod +x "$CNRS_HOME/releases/A/codenomad-rs"
 cp -r "$CNRS_HOME/releases/A" "$CNRS_HOME/current"
 printf 'server:\n  serverId: %s\n' "$uuid" > "$CNRS_STATE/host.data/config.yaml"
 echo "$uuid" > "$CNRS_STATE/host.data/config.yaml.server-id"
-echo '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","ready":true}],"connections":1}' > "$CNRS_STATE/host.data/plugin-provision.json"
 fail=0
 check() {
   if "$@"; then echo "PASS $scenario"; else echo "FAIL $scenario"; fail=1; fi
@@ -128,17 +126,36 @@ for scenario in control-id control-mismatch I1 I1-custom I1-quoted I1-single I1-
   else check test "$rc" = 0; fi
 done
 rm -rf "$CNRS_HOME/current"
+cp "$work/health.sh" "$work/health.real.sh"
 cat > "$work/health.sh" <<'STUB'
 [[ $(cat "$HOME/active") == "$(cat "$CNRS_HOME/current")" ]] || exit 1
 [[ $scenario == I4 || $scenario == control-current || $(cat "$HOME/active") == A ]]
 STUB
-for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I5; do
+for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I5 old-tool; do
   echo A > "$work/active"
   echo A > "$CNRS_HOME/current"
   echo P > "$CNRS_HOME/previous"
   : > "$work/restarts"
   : > "$work/verified"
   rc=0
+  if [[ $scenario == old-tool ]]; then
+    mv "$CNRS_HOME/bin/cnrs-release" "$work/cnrs-release.real"
+    printf '#!/bin/sh\necho "cnrs-release: usage: old" >&2\nexit 1\n' > "$CNRS_HOME/bin/cnrs-release"
+    chmod +x "$CNRS_HOME/bin/cnrs-release"
+    u_rc=0 r_rc=0 h_rc=0
+    u_out=$(bash "$work/update.sh" B 2>&1) || u_rc=$?
+    r_out=$(bash "$work/rollback.sh" 2>&1) || r_rc=$?
+    h_out=$(bash "$work/health.real.sh" 1 2>&1) || h_rc=$?
+    mv -f "$work/cnrs-release.real" "$CNRS_HOME/bin/cnrs-release"
+    current=$(cat "$CNRS_HOME/current")
+    previous=$(cat "$CNRS_HOME/previous" 2>/dev/null || true)
+    active=$(cat "$work/active")
+    msg_ok=0
+    [[ $u_out == *--verifier* && $r_out == *--verifier* && $h_out == *--verifier* ]] && msg_ok=1
+    echo "update=$u_rc rollback=$r_rc health=$h_rc msg_ok=$msg_ok current=$current previous=$previous active=$active starts=$(paste -sd, "$work/restarts")"
+    check test "$u_rc:$r_rc:$h_rc:$msg_ok:$current:$previous:$active:$(cat "$work/restarts")" = 1:1:1:1:A:P:A:
+    continue
+  fi
   if [[ $scenario == I4-prior ]]; then echo P > "$CNRS_HOME/prior"; fi
   if [[ $scenario == I4* || $scenario == I5-manual || $scenario == control-current ]]; then
     echo B > "$CNRS_HOME/current"
@@ -163,6 +180,7 @@ done
 # An already running systemd unit reads the environment file only on restart.
 export XDG_CONFIG_HOME=$work/units
 printf '#!/bin/sh\nexit 0\n' > "$CNRS_HOME/opencode/current/bin/opencode"
+chmod +x "$CNRS_HOME/opencode/current/bin/opencode"
 echo fixture > "$CNRS_CONFIG/release-trust"
 echo OPENCODE_SERVER_PASSWORD=fixture > "$CNRS_CONFIG/opencode.env"
 echo 'CLI_CONFIG=A.yml' >> "$CNRS_CONFIG/codenomad-rs.env"
@@ -185,4 +203,15 @@ scenario=profile-unchanged
 restarts=$(wc -l < "$work/unit-restarts")
 bash "$work/install.sh" B
 check test "$(wc -l < "$work/unit-restarts")" -eq "$restarts"
+scenario=upgrade-verifier
+mkdir -p "$work/decoy" "$work/good" "$work/bad"
+printf '#!/bin/sh\nexit 1\n' > "$work/decoy/cnrs-release"
+cp "$work/decoy/cnrs-release" "$work/bad/cnrs-release"
+cp "$CNRS_HOME/bin/cnrs-release" "$work/good/cnrs-release"
+cp "$work/decoy/cnrs-release" "$CNRS_HOME/bin/cnrs-release"
+chmod +x "$work/decoy/cnrs-release" "$work/bad/cnrs-release" "$work/good/cnrs-release" "$CNRS_HOME/bin/cnrs-release"
+up_rc=0 bad_rc=0
+(cd "$work/good" && PATH="$work/decoy:$PATH" bash "$work/install.sh" B --verifier cnrs-release) || up_rc=$?
+(cd "$work/bad" && PATH="$work/good:$PATH" bash "$work/install.sh" B --verifier cnrs-release) 2>/dev/null || bad_rc=$?
+check test "$up_rc:$bad_rc:$("$CNRS_HOME/bin/cnrs-release" identity --check 2>/dev/null)" = '0:1:identity'
 exit "$fail"

@@ -42,6 +42,8 @@ async function readJson(req) {
 }
 
 export function createFixtureServer(ctx) {
+  const opencodeStatus = () => ({state:'ready',serviceState:'ready',currentVersion:ctx.installed?'2.3.2':'2.3.0',
+    latestVersion:'2.3.2',updateAvailable:!ctx.installed,canUpgrade:!ctx.installed,canReload:true,installationSource:'managed',binaryPath:'/fixture/opencode'})
   return createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost')
     const p = url.pathname
@@ -96,8 +98,12 @@ export function createFixtureServer(ctx) {
           return json({success:true,version:'2.3.2'})
         }
         assert.equal(req.method,'GET')
-        return json({state:'ready',serviceState:'ready',currentVersion:ctx.installed?'2.3.2':'2.3.0',
-          latestVersion:'2.3.2',updateAvailable:!ctx.installed,canUpgrade:!ctx.installed,installationSource:'managed',binaryPath:'/fixture/opencode'})
+        return json(opencodeStatus())
+      }
+      if (p === '/api/opencode/service') {
+        assert.equal(req.method,'POST')
+        ctx.serviceWrites.push(await readJson(req))
+        return json(opencodeStatus())
       }
       if (p === '/api/opencode/login-start') {
         if (req.method === 'POST') {
@@ -108,7 +114,6 @@ export function createFixtureServer(ctx) {
         return json({state:ctx.loginStartState})
       }
       if (p === '/api/opencode/logs') {
-        assert(ctx.local,'The remote pane must not read OpenCode logs')
         ctx.opencodeLogsReads++
         return json({path:'/fixture/opencode.log',text:'fixture opencode log line\n',truncated:false})
       }
@@ -346,6 +351,7 @@ export function createFixtureServer(ctx) {
           connections:ctx.searchConnected?[{type:'credential',id:'search-key',label:'Fixture search account'}]:[]})
         return json({location:{directory},data:data[p.slice(base.length)]})
       }
+      if (/^\/api\/(telegram|discord|slack)\/status$/.test(p)) return res.writeHead(404).end()
       if (ctx.files.has(p)) {
         const filename = p === '/' ? '/index.html' : p
         const bytes = await readFile(path.join(ctx.bundle, filename))

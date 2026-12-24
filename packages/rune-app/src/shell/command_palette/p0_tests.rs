@@ -1,5 +1,6 @@
 use super::*;
 mod session_export;
+mod session_import;
 use crate::{State, backend::Backend, gallery::shell::fixture, init, strings, workspace};
 use codenomad_client::{
     Message,
@@ -841,4 +842,18 @@ fn palette_redo_clears_undo_prefill_unless_edited() {
         !s.command_palette.actions.busy()
     });
     assert_eq!(rt.state.draft.text, "Custom follow-up");
+}
+
+#[test]
+fn an_unreadable_history_refuses_prune() {
+    let blocked = r#"{"status":"blocked","reason":"unavailable","cause":"unsupported_opencode"}"#;
+    let (base, _seen, _handle) = mock_router(move |_| ("200 OK", blocked.into()), 1);
+    let mut s = active_session_state(&base);
+    let backend = s.composer.picker.backend().unwrap().clone();
+    s.transcript_display.messages.seed_backend(backend.clone());
+    assert!(actions::can_prune(&s));
+    let target = serde_json::json!({"type": "latest"});
+    assert!(crate::platform::block_on(backend.page(target)).is_err());
+    assert!(backend.history_unreadable().is_some());
+    assert!(!actions::can_prune(&s));
 }

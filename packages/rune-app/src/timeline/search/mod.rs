@@ -312,8 +312,19 @@ pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {
-    s.blank_cleanup.is_deleting_session(project_id, session_id)
+    s.being_deleted(session_id)
+        || s.blank_cleanup.is_deleting_session(project_id, session_id)
         || crate::workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
+}
+
+/// The result positions whose conversation is still offered.
+fn offered_hits(s: &State) -> Vec<usize> {
+    let page = s.transcript_display.timeline.search.page();
+    page.into_iter()
+        .flat_map(|page| page.hits.iter().enumerate())
+        .filter(|(_, hit)| !s.being_deleted(&hit.session))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 impl Search {
@@ -611,9 +622,9 @@ fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
 }
 
 fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
+    let offered = offered_hits(s);
     let model = state(s);
-    let count = model.page().map_or(0, |page| page.hits.len());
-    if count == 0 {
+    let (Some(&first), Some(&last)) = (offered.first(), offered.last()) else {
         if model.due.is_some()
             && model.flight.is_none()
             && !model.text.is_empty()
@@ -623,12 +634,12 @@ fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
             tx.wake_after(std::time::Duration::ZERO);
         }
         return;
-    }
+    };
     let index = match model.selected {
-        Some(i) if next => (i + 1) % count,
-        Some(i) => (i + count - 1) % count,
-        None if next => 0,
-        None => count - 1,
+        Some(i) if next => offered.iter().copied().find(|&at| at > i).unwrap_or(first),
+        Some(i) => offered.iter().copied().rfind(|&at| at < i).unwrap_or(last),
+        None if next => first,
+        None => last,
     };
     if let Some(hit) = model.page().and_then(|page| page.hits.get(index)) {
         tx.scroll_into_view(view::hit_key(hit));

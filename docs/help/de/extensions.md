@@ -90,7 +90,7 @@ Die Erweiterung **Design** ist ein Leuchttisch für die Bilder, die Sie mit dem 
 2. Öffnen Sie **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install).
 3. Öffnen Sie das Panel **Design** und wählen Sie **Design-Unterhaltung öffnen**.
 
-Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**
+Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Sie bleiben in der TUI und in OpenCode Desktop verfügbar, wenn CodeNomad geschlossen ist; deaktivieren Sie die Erweiterung, um sie zu entfernen. Eine von Ihnen bearbeitete Datei bleibt, wie sie ist, und wird nicht mehr aktualisiert. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**
 
 ### Design-Unterhaltung {#design-conversation}
 
@@ -108,6 +108,6 @@ In der Design-Unterhaltung fügen **Starten mit** (ein Rezept wie ein App-Symbol
 
 ### Den Design-Agenten ohne CodeNomad verwenden {#design-without-codenomad}
 
-Der Design-Agent und seine Skills sind gewöhnliche OpenCode-Dateien. Um sie ohne CodeNomad in der OpenCode-TUI oder einem anderen Client zu verwenden, kopieren Sie den Inhalt des [Design-Inhaltsordners](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) in den Ordner `.opencode/` eines Projekts oder in Ihren globalen OpenCode-Konfigurationsordner (`~/.config/opencode/`), mit `NOTICE.md` und der Lizenz daneben. Wählen Sie dann den Agenten **design**; er lädt seine Skills über ihren Namen, und andere Agenten verwenden sie nur, wenn Sie sie nennen.
+Der Design-Agent und seine Skills sind gewöhnliche OpenCode-Dateien. Solange die Erweiterung aktiviert ist, liegen sie bereits in Ihrem globalen OpenCode-Konfigurationsordner, auch für die TUI und andere Clients und auch bei geschlossenem CodeNomad. Auf einem Computer ohne CodeNomad kopieren Sie den Inhalt des [Design-Inhaltsordners](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) in den Ordner `.opencode/` eines Projekts oder in Ihren globalen OpenCode-Konfigurationsordner (`~/.config/opencode/`), mit `NOTICE.md` und der Lizenz daneben. Wählen Sie dann den Agenten **design**; er lädt seine Skills über ihren Namen, und andere Agenten verwenden sie nur, wenn Sie sie nennen.
 
 Der Design-Agent und seine Skills adaptieren Material aus [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) und [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT); `NOTICE.md` listet jede adaptierte Datei. Die Design-Erweiterung verwendet Code der Erweiterung MCP Assets (MIT) wieder.

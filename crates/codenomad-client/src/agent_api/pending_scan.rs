@@ -5,6 +5,7 @@ use super::pending_accumulator::{
 };
 use crate::backend::{Backend, read_json_limited};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 impl Backend {
@@ -12,6 +13,7 @@ impl Backend {
         &self,
         batch: &[String],
         deadline: crate::runtime::Instant,
+        server_timeout: &AtomicBool,
     ) -> PendingRequestsBatchOutcome {
         let now = crate::runtime::Instant::now();
         let timeout = deadline.saturating_duration_since(now);
@@ -45,6 +47,12 @@ impl Backend {
         let status = response.status();
         if matches!(status.as_u16(), 404 | 405 | 501) {
             return PendingRequestsBatchOutcome::Unsupported;
+        }
+        if status.as_u16() == 503 {
+            let body = read_json_limited(response, 4096).await.unwrap_or_default();
+            let timed_out = body["code"] == "timeout";
+            server_timeout.fetch_or(timed_out, Relaxed);
+            return PendingRequestsBatchOutcome::Failed { timed_out };
         }
         if !status.is_success() {
             return PendingRequestsBatchOutcome::Failed { timed_out: false };
@@ -175,7 +183,10 @@ impl Backend {
             return PendingRequestsOutcome::Unsupported;
         };
 
-        let batch_rpc_deadline = |has_other_work: bool| -> crate::runtime::Instant {
+        // A server that ran out of time itself would not answer a smaller batch sooner: its
+        // answer spends the sweep's budget, and what is unread waits for the next sweep.
+        let server_timeout = AtomicBool::new(false);
+        let batch_rpc_deadline = move |has_other_work: bool| -> crate::runtime::Instant {
             let now = crate::runtime::Instant::now();
             let remaining = deadline.saturating_duration_since(now);
             if !has_other_work || remaining.is_zero() {
@@ -190,8 +201,16 @@ impl Backend {
 
         let first_has_other = !pending_batches.is_empty() || first_batch.len() > 1;
         let first_outcome = self
-            .pending_requests_batch(&first_batch, batch_rpc_deadline(first_has_other))
+            .pending_requests_batch(
+                &first_batch,
+                batch_rpc_deadline(first_has_other),
+                &server_timeout,
+            )
             .await;
+        let mut deadline = deadline;
+        if server_timeout.load(Relaxed) {
+            deadline = crate::runtime::Instant::now();
+        }
         if matches!(first_outcome, PendingRequestsBatchOutcome::Unsupported) {
             // Preserve the numeric scan cursor so the legacy `/form` fallback continues rotating
             // past the first 16 worktrees across successive unsupported probes.
@@ -303,9 +322,12 @@ impl Backend {
                 let rpc_deadline = batch_rpc_deadline(has_more_after);
                 let wave: Vec<_> = halves
                     .iter()
-                    .map(|(_, sub)| self.pending_requests_batch(sub, rpc_deadline))
+                    .map(|(_, sub)| self.pending_requests_batch(sub, rpc_deadline, &server_timeout))
                     .collect();
                 let outcomes = crate::runtime::join_all(wave).await;
+                if server_timeout.load(Relaxed) {
+                    deadline = crate::runtime::Instant::now();
+                }
                 let split_budget_exhausted = deadline
                     .saturating_duration_since(crate::runtime::Instant::now())
                     .is_zero();
@@ -416,9 +438,14 @@ impl Backend {
             let rpc_deadline = batch_rpc_deadline(wave_has_other);
             let wave: Vec<_> = wave_batches
                 .iter()
-                .map(|(_, batch, _)| self.pending_requests_batch(batch, rpc_deadline))
+                .map(|(_, batch, _)| {
+                    self.pending_requests_batch(batch, rpc_deadline, &server_timeout)
+                })
                 .collect();
             let outcomes = crate::runtime::join_all(wave).await;
+            if server_timeout.load(Relaxed) {
+                deadline = crate::runtime::Instant::now();
+            }
             let wave_budget_exhausted = deadline
                 .saturating_duration_since(crate::runtime::Instant::now())
                 .is_zero();

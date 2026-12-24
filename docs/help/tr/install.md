@@ -41,7 +41,7 @@ Linux grafik sürücüsü veya FUSE başlatma sorunları için bkz. [Linux grafi
 
 | Gereksinim | Nerede bulunması gerektiği | Mevcut gereksinim |
 | --- | --- | --- |
-| OpenCode CLI | Geçerli olduğu yerde seçilen WSL dağıtımı da dahil olmak üzere seçilen yürütme ana bilgisayarı | Minimum **2.4.2**; **2.6.7** önerilen/uygun hedeftir. Daha yeni veya özel sürümler, test edilmemiş sürüm yasağı yerine sözleşme doğrulamasından geçer. |
+| OpenCode CLI | Geçerli olduğu yerde seçilen WSL dağıtımı da dahil olmak üzere seçilen yürütme ana bilgisayarı | Minimum **2.6.7**. Daha yeni veya özel sürümler, CodeNomad'ın ihtiyaç duyduklarını sağlıyorsa kabul edilir. Geçmişi okumak ve temizlemek için CodeNomad'ın OpenCode ile aynı sistemde olması gerekir. |
 | Git | CodeNomad arka uç hesabının `PATH` değişkeni | Depo kimliği, Git işlemleri ve çalışma ağaçları için gereklidir. CodeNomad ile birlikte gelmez. |
 | Çalışma alanı klasörü | Arka uçtan erişilebilen disk | Uzak bir tarayıcı veya telefon tarafından çıkarılan yerel cihaz klasörü değil, açıkça açılmış bir fiziksel klasör. |
 | Derleme araç zinciri *(yalnızca kaynak derlemeleri)* | Derleme ana bilgisayarı | Paketleme ve yardım betikleri için Rust `1.99.1`, Git ve `.opencode-bun` dosyasında sabitlenen OpenCode yerleşik Bun'ı; bkz. [Kaynaktan derleyin](support.md#build-from-source). Masaüstü sürümleri, bağımsız `codenomad-rs` ikili dosyaları ve kaynak derlemeleri Node.js veya npm gerektirmez. |
@@ -68,4 +68,4 @@ Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-acces
 
 ## CodeNomad 1.x sürümünden yükseltme {#upgrade-v1}
 
-CodeNomad 2.0, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır, Görevleri otomatik olarak v3 sürümüne geçirir ve bağlanırken yerleşik OpenCode eklentilerini günceller. Windows’ta 2.0 yükleyicisi mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa 2.0 çalıştıktan sonra elle silin.
+CodeNomad 2, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır. 2.1 sürümünden itibaren Görevleriniz otomatik olarak CodeNomad sunucusuna taşınır. Windows’ta yükleyici mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa CodeNomad 2 çalıştıktan sonra elle silin.

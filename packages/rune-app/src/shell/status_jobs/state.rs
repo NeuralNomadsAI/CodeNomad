@@ -1,5 +1,5 @@
-//! State machine, demand gating, event coalescing, cancellation and error classification
-//! for the read-only session background jobs Status section.
+//! State machine, demand gating, event coalescing, read cancellation, job stops and error
+//! classification for the session background jobs Status section.
 //!
 //! Starts collapsed (`expanded = false`), performs zero reads until explicitly expanded
 //! while visible, online, authenticated and settled outside pending placement, and never
@@ -9,7 +9,7 @@ use super::model::{is_valid_session_ids, is_valid_session_scope, sort_jobs, tota
 use crate::{State, backend::Backend, platform, shell::session_target::TargetRef};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    session_jobs::{SessionJob, SessionJobsError},
+    session_jobs::{SessionJob, SessionJobStatus, SessionJobs, SessionJobsError},
 };
 use rune::Tx;
 
@@ -63,7 +63,7 @@ type ReadFlight = (
     u64,
     Backend,
     Sender<()>,
-    Receiver<Result<Vec<SessionJob>, JobsErrorKind>>,
+    Receiver<Result<SessionJobs, JobsErrorKind>>,
 );
 
 #[derive(Default)]
@@ -78,6 +78,11 @@ pub(crate) struct JobsPanel {
     last_completed_at: Option<f64>,
     scheduled_wake: Option<f64>,
     read: Option<ReadFlight>,
+    /// Stop requests in flight: the job ID and the request's failure, if any.
+    stopping: Vec<(String, Receiver<Option<JobsErrorKind>>)>,
+    /// Running jobs whose stop request failed.
+    pub(crate) stop_failed: Vec<String>,
+    pub(crate) can_cancel: bool,
     pub(crate) snapshot: Option<Vec<SessionJob>>,
     pub(crate) error: Option<JobsErrorKind>,
     pub(crate) page: usize,
@@ -216,6 +221,7 @@ impl JobsPanel {
 
     pub(crate) fn toggle_section(&mut self) {
         self.expanded = !self.expanded;
+        self.stop_failed.clear();
         self.scheduled_wake = None;
         self.pending_event_coalesce = false;
         self.page = 0;
@@ -244,6 +250,76 @@ impl JobsPanel {
         self.dirty = true;
         self.pending_event_coalesce = false;
         self.scheduled_wake = None;
+    }
+
+    pub(crate) fn is_stopping(&self, job: &str) -> bool {
+        self.stopping.iter().any(|(id, _)| id == job)
+    }
+
+    /// Asks the server to stop a running job. The row then shows what the next read reports.
+    pub(crate) fn stop(&mut self, job: &str, wake: &rune::Waker) {
+        if !self.online || !self.can_cancel || self.is_stopping(job) {
+            return;
+        }
+        let Some(backend) = self.backend.clone().filter(is_valid_session_scope) else {
+            return;
+        };
+        let id = job.to_owned();
+        let (out_tx, rx) = bounded(1);
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let failure = backend
+                .cancel_session_job(&id)
+                .await
+                .err()
+                .map(|err| classify_error(err.as_ref()));
+            let _ = out_tx.send(failure).await;
+            wake();
+        });
+        self.stop_failed.clear();
+        self.stopping.push((job.to_owned(), rx));
+    }
+
+    /// Applies finished stop requests: whether any finished, and the backend that refused its authentication.
+    fn settle_stops(&mut self) -> (bool, Option<Backend>) {
+        let (mut finished, mut unauthorized) = (false, None);
+        let mut index = 0;
+        while index < self.stopping.len() {
+            let failure = match self.stopping[index].1.try_recv() {
+                Ok(failure) => failure,
+                Err(TryRecvError::Closed) => Some(JobsErrorKind::Failed),
+                Err(TryRecvError::Empty) => {
+                    index += 1;
+                    continue;
+                }
+            };
+            let (job, _) = self.stopping.remove(index);
+            match failure {
+                Some(JobsErrorKind::Unauthorized) => unauthorized = self.backend.clone(),
+                Some(_) => self.stop_failed.push(job),
+                None => {}
+            }
+            // Success or not, the row's state is whatever OpenCode now reports.
+            if self.expanded {
+                self.dirty = true;
+                self.pending_event_coalesce = false;
+            }
+            finished = true;
+        }
+        if unauthorized.is_some() {
+            self.refused();
+        }
+        (finished, unauthorized)
+    }
+
+    /// The server refused the credentials: nothing more is read with them.
+    fn refused(&mut self) {
+        self.read = None;
+        self.snapshot = None;
+        self.page = 0;
+        self.error = Some(JobsErrorKind::Unauthorized);
+        self.dirty = false;
+        self.pending_event_coalesce = false;
     }
 
     pub(crate) fn set_page(&mut self, next: usize) {
@@ -341,7 +417,8 @@ impl JobsPanel {
             }
         }
 
-        let mut unauthorized = None;
+        let (stopped, mut unauthorized) = self.settle_stops();
+        changed |= stopped;
         if let Some((_, _, _, rx)) = &self.read {
             match rx.try_recv() {
                 Ok(outcome) => {
@@ -355,9 +432,19 @@ impl JobsPanel {
                     if still_current {
                         self.last_completed_at = Some(now);
                         match outcome {
-                            Ok(mut jobs) => {
+                            Ok(SessionJobs {
+                                mut jobs,
+                                can_cancel,
+                            }) => {
+                                self.can_cancel = can_cancel;
                                 let expected_session = flight_backend.session.as_str();
                                 jobs.retain(|job| job.session_id == expected_session);
+                                // A job that ended has nothing left to stop.
+                                self.stop_failed.retain(|id| {
+                                    jobs.iter().any(|job| {
+                                        &job.id == id && job.status == SessionJobStatus::Running
+                                    })
+                                });
                                 sort_jobs(&mut jobs);
                                 let pages = total_pages(jobs.len());
                                 self.page = if pages == 0 {
@@ -369,11 +456,7 @@ impl JobsPanel {
                                 self.error = None;
                             }
                             Err(JobsErrorKind::Unauthorized) => {
-                                self.snapshot = None;
-                                self.page = 0;
-                                self.error = Some(JobsErrorKind::Unauthorized);
-                                self.dirty = false;
-                                self.pending_event_coalesce = false;
+                                self.refused();
                                 unauthorized = Some(flight_backend);
                             }
                             Err(

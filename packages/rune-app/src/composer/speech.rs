@@ -2,19 +2,31 @@
 //! real microphone capture, and API or local Hex transcription.
 mod availability;
 mod dictation;
+mod gesture;
 mod guard;
+mod partial;
 mod poll;
 mod recovery;
+mod transcribe;
 mod view;
+mod voice_typing;
 
 pub(super) use availability::capabilities_failed;
-pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
+pub(crate) use availability::{
+    dictation_opens_settings, loaded_capabilities, transcribes, unavailable_reason,
+};
 pub(crate) use dictation::handle_escape;
+pub(crate) use gesture::{
+    awaits_words, send_after_words, shortcut_held, shortcut_pressed, shortcut_released,
+};
+pub(crate) use partial::heard_line;
 pub(crate) use poll::poll;
 pub(crate) use recovery::{
     discard_recovered_transcript_for, insert_recovered_transcript_for, recovered_transcript,
 };
+pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
+pub(crate) use voice_typing::{Shortcut, try_shortcut};
 
 use std::rc::Rc;
 
@@ -22,12 +34,16 @@ use std::rc::Rc;
 use codenomad_client::bounded;
 use codenomad_client::{
     Receiver, Sender,
+    runtime::Instant,
     settings::speech::{SpeechCapabilities, SpeechCapabilitiesOutcome},
 };
 use guard::{DictationScope, DraftSnapshot};
 use rune_theme_codenomad::composer as theme_composer;
 
-use crate::{State, platform::speech::CaptureHandle};
+use crate::{
+    State,
+    platform::speech::{CaptureHandle, choice::Voice as ReadingVoice},
+};
 
 enum CapState {
     Idle,
@@ -61,6 +77,7 @@ struct PendingTranscription {
     draft_snapshot: DraftSnapshot,
     cancel: Sender<()>,
     replies: Receiver<Result<String, &'static str>>,
+    send: Option<bool>,
 }
 
 enum DictationState {
@@ -73,6 +90,8 @@ enum DictationState {
         finishing: bool,
         use_hex: bool,
         handle: CaptureHandle,
+        /// Send was asked: whether with the alternate delivery.
+        send: Option<bool>,
     },
     Transcribing(PendingTranscription),
 }
@@ -100,6 +119,7 @@ impl Default for Mode {
 enum VoiceHold {
     Pointer,
     Key(theme_composer::VoiceHoldKey),
+    Shortcut,
 }
 
 #[derive(Default)]
@@ -112,7 +132,12 @@ pub(crate) struct Voice {
     /// Settings changed the capabilities: re-read them while the current ones stay usable.
     refresh: bool,
     dictation: DictationState,
+    partial: partial::Partial,
     hold: Option<VoiceHold>,
+    /// When the press that started the recording went down: released late, it stops it.
+    pressed_at: Option<Instant>,
+    shortcut: Option<gesture::ShortcutKey>,
+    typing: Option<voice_typing::Request>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
     error_occurrence: Rc<()>,
@@ -164,6 +189,8 @@ impl Voice {
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
         self.hold = None;
+        self.typing = None;
+        self.partial = Default::default();
         match std::mem::replace(&mut self.dictation, DictationState::Idle) {
             DictationState::Idle => false,
             DictationState::Recording { mut handle, .. } => {
@@ -201,6 +228,11 @@ impl Voice {
         availability::tts_available(s)
     }
 
+    /// Who would read a message aloud now.
+    pub(crate) fn reading_voice(&self, s: &State) -> Option<ReadingVoice> {
+        availability::reading_voice(s)
+    }
+
     #[cfg(test)]
     pub(crate) fn fixture_capabilities(&mut self, caps: SpeechCapabilities) {
         self.read = None;
@@ -233,6 +265,7 @@ pub(crate) fn fixture_transcribing(
         draft_snapshot,
         cancel,
         replies,
+        send: None,
     });
     cancelled
 }
@@ -260,7 +293,14 @@ pub(crate) fn hold_event_for_test(
     bound: &std::cell::RefCell<Option<Rc<()>>>,
     recording_button: bool,
 ) -> bool {
-    dictation::handle_hold(s, event, bound, recording_button)
+    gesture::handle_hold(s, event, bound, recording_button)
+}
+
+/// Makes the press that started the recording old enough to be a hold.
+#[cfg(test)]
+pub(crate) fn age_hold_for_test(s: &mut State) {
+    let at = s.composer.voice.pressed_at;
+    s.composer.voice.pressed_at = at.and_then(|at| at.checked_sub(gesture::TAP));
 }
 
 pub(super) fn select_mode(s: &mut State, requested: Mode) {

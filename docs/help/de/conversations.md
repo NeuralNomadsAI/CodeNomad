@@ -39,6 +39,10 @@ Fenster am selben CodeNomad-Backend teilen die Favoriten für denselben geöffne
 
 Wähle **Exportieren** und dann einen Speicherort oder im Web **JSON herunterladen**. Die Datei enthält auch Nachrichten, die außerhalb des sichtbaren Verlaufs liegen. OpenCode lässt laufende Antworten, Shell-Befehle und Komprimierungen aus. Exporte über 32 MiB werden abgelehnt.
 
+## Unterhaltung importieren {#import-conversation}
+
+Wähle in der **Befehlspalette** den Befehl **Unterhaltung importieren…** und dann eine exportierte JSON-Datei. Die Unterhaltung wird im aktuellen Projekt mit deinen Einstellungen für neue Unterhaltungen geöffnet: Die in der Datei gespeicherten Berechtigungen, Agent und Modell werden ignoriert. Eine bereits vorhandene Unterhaltung bleibt unverändert. Dateien über 32 MiB werden abgelehnt.
+
 ## Archivieren und wiederherstellen {#archive}
 
 Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu behalten und den inaktiven Zweig aus der normalen Ansicht auszublenden. Die ausgewählte Unterhaltung sowie laufende Arbeit und offene Fragen bleiben erreichbar. Archivieren beendet keine Arbeit, löscht keine Nachrichten und ändert nicht die eigenen Archivkennzeichen der Untersitzungen.
@@ -76,6 +80,8 @@ Mit **+** und **−** zoomen Sie, und über die Prozentangabe passen Sie das Bil
 | Skill | Durchsucht die Skills der Location nach Name/Beschreibung und hängt eine entfernbare Skill-Auswahl an |
 
 Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 20 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
+
+Auch ein Thread unter **Direkt** nimmt Dateien an, mit denselben Grenzen: Fügen Sie sie in sein Antwortfeld ein oder ziehen Sie sie dorthin, oder verwenden Sie **Datei anhängen…**. Schlägt eine Nachricht mit Dateien fehl, erscheint ihre Schaltfläche **Erneut versuchen** nur, solange die App die Dateien noch hat. Ein gesendetes Bild erscheint in seiner Nachricht; wählen Sie es aus, um es zu vergrößern. Nach einem Neustart oder auf einem anderen Gerät muss dafür das Projekt des Threads geöffnet sein; sonst erscheint nur der Dateiname.
 
 Die Auswahl eines Skills entfernt das `@query`-Token und fügt einen Chip hinzu. Senden leert diese Auswahl im Eingabefeld, nicht die von OpenCode bereits mit der gesendeten Nachricht gespeicherten Anweisungen. Historische Nachrichten behalten Skill-Bezeichnungen.
 
@@ -139,6 +145,7 @@ Ein Ziel gehört zu seiner Unterhaltung: Untersitzungen und Abzweigungen beginne
 1. Erstellen oder verwalten Sie zeit- oder ereignisgesteuerte Automationen in einer Unterhaltung mit `/automation` (oder über die Automationswerkzeuge des Agenten).
 2. Solange die Unterhaltung Automationen hat, zeigt **Status** sie über **Tokens** (unter **Ziel**, falls eines gesetzt ist): Jede Zeile zeigt ihren Zustand (**Aktiv**, **Pausiert** oder **Erledigt**), den Namen, die nächste Ausführung oder den Auslöser sowie die Anzahl der Ausführungen. Abgeschlossene Automationen bleiben unter **Erledigt (N)** eingeklappt.
 3. Zeigen Sie auf eine Zeile oder fokussieren Sie sie, um Auslöser, Zeitplan und letzte Ausgabe zu lesen, oder klicken Sie darauf, um das Detailfenster zu öffnen. Verwenden Sie **Jetzt ausführen** (für aktive zeitgesteuerte Automationen, sofern OpenCode dies unterstützt), **Automation pausieren**, **Automation fortsetzen** oder **Automation löschen** in einer Zeile zur direkten Steuerung. Während eine Ausführung läuft, zeigt die Zeile **Läuft** und blendet **Jetzt ausführen** aus.
+4. **Automation bearbeiten** ändert Name, Zeitplan, Prompt und Ablauf einer zeitgesteuerten Prompt-Automation; ihr Verlauf bleibt erhalten. Zeiten schreibst du wie `2027-01-31T09:00` oder `in 8 hours`; ein leeres Feld **Läuft ab** entfernt den Ablauf. Shell-, Code- und ereignisgesteuerte Automationen änderst du über den Agenten. Wurde die Automation inzwischen geändert, wird nichts gespeichert.
 
 Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann nicht rückgängig gemacht werden und macht bereits erledigte Arbeit nicht rückgängig. Ohne Automationen oder mit einem OpenCode-Dienst ohne Automations-API erscheint der Block nicht.
 
@@ -148,17 +155,17 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile, fokussieren Sie sie, drücken Sie `Eingabe` oder `Leertaste` oder tippen Sie darauf, um die vollständigen begrenzten Details zu lesen.
 3. Bei mehr als 32 Aufgaben blättern Sie über **Vorherige Seite** und **Nächste Seite** durch alle Einträge. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
 
-Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er startet eingeklappt, lädt erst nach dem Ausklappen für die aktive Unterhaltung, klappt beim Wechsel der Unterhaltung wieder ein, aktualisiert sich im ausgeklappten Zustand bei Aufgaben-Ereignissen, zeigt **Keine Hintergrundaufgaben.** bei leerer Liste und **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Stellt ein OpenCode-Dienst diese Route nicht bereit, bleibt der Abschnitt ausgeblendet.
+Jede laufende Zeile hat eine Schaltfläche **Stoppen**, die diese Aufgabe ohne Rückfrage beendet; die Zeile zeigt dann den Zustand, den OpenCode meldet. Kann OpenCode Aufgaben nicht abbrechen, fehlt die Schaltfläche. Der Abschnitt startet eingeklappt, lädt erst nach dem Ausklappen für die aktive Unterhaltung, klappt beim Wechsel der Unterhaltung wieder ein, aktualisiert sich im ausgeklappten Zustand bei Aufgaben-Ereignissen, zeigt **Keine Hintergrundaufgaben.** bei leerer Liste und **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Stellt ein OpenCode-Dienst diese Route nicht bereit, bleibt der Abschnitt ausgeblendet.
 
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
-Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
+Rückgängig entfernt die gewählte Nachricht und alles danach und setzt ihren Text anstelle des Entwurfs ins Eingabefeld. Eine laufende Antwort wird zuvor gestoppt. In einem Git-Repository werden auch die Dateien zurückgesetzt: Von den entfernten Antworten geänderte Dateien erhalten wieder ihren früheren Stand und verlieren, was Sie oder eine andere Unterhaltung im selben Ordner seitdem daran geändert haben. Von Git ignorierte Dateien und neue Dateien über 2 MiB bleiben, wie sie sind, ebenso alle Dateien in einem Ordner ohne Git. Solange Sie keine neue Nachricht senden und die Unterhaltung nicht komprimieren, stellt **Letzte Nachricht wiederherstellen** über der Unterhaltung die Nachrichten und die Dateien wieder her und ersetzt dabei alle späteren Änderungen an diesen Dateien. Um zurückzugehen, ohne Dateien anzurühren, wählen Sie **Nach dieser Nachricht abzweigen (Fork)** bei der letzten Antwort, die Sie behalten möchten. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
 
-1. Wählen Sie **Nach dieser Nachricht abzweigen (Fork)**, um ab dieser Stelle eine eigene Unterhaltung zu beginnen. Die Kopie erscheint auf der obersten Ebene der Sitzungsliste. Das Original bleibt erhalten.
+1. Wählen Sie **Nach dieser Nachricht abzweigen (Fork)**, um ab dieser Stelle eine eigene Unterhaltung zu beginnen. Die Kopie erscheint auf der obersten Ebene der Sitzungsliste. Das Original bleibt erhalten. Das Kopieren einer langen Unterhaltung dauert eine Weile: Die Schaltfläche zeigt, dass es läuft, und Sie können weiterarbeiten. Die fertige Kopie öffnet sich, wenn Sie noch im Original sind; andernfalls erscheint sie in der Sitzungsliste.
 2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** beim neuesten Gesprächsbeitrag an, wenn eine Benutzernachricht rückgängig gemacht werden kann, und **Letzte Nachricht wiederherstellen**, wenn eine Rücknahme vorgemerkt ist.
-3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
+3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
 
-Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeugt keinen Git-Worktree und isoliert keine Dateien. Zurücksetzen ist nicht bloß Navigation. Prüfen Sie vor dem Fortfahren Dateiauswirkungen und Rücknahmegrenze; nutzen Sie einen Fork für eine alternative Diskussion ohne Umschreiben des ursprünglichen Verlaufs.
+Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeugt keinen Git-Worktree und isoliert keine Dateien. Nutzen Sie einen Fork für eine alternative Diskussion ohne Umschreiben des ursprünglichen Verlaufs.
 
 Ein Status **Wiederholung** mit Countdown bedeutet, dass OpenCode einen Anbieterfehler selbstständig erneut versucht; warten Sie darauf oder stoppen Sie die Sitzung, statt erneut zu senden. Ein fehlgeschlagener Lauf kann bereits Werkzeuge ausgeführt haben: Prüfen Sie vor dem Wiederholen [Dateien](files.md), offene [Anfragen](permissions.md) und native Aktivität. **Sitzung stoppen** unterbricht die Ausführung, macht aber keine Datei- oder externen Dienständerungen rückgängig.
 

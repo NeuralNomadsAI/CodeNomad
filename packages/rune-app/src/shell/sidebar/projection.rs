@@ -14,8 +14,32 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
 };
+use unicode_normalization::UnicodeNormalization;
+use worktree::{
+    Checkouts, build_checkouts, checkout_for_dir, hash_worktree_options, worktree_label_for_dir,
+};
 pub(super) use worktree::{WorktreeOption, worktree_filter_options, worktree_matches_dir};
-use worktree::{build_worktree_label_map, hash_worktree_options, worktree_label_for_dir};
+
+/// Lower case without Latin accents, to match what was typed against a title. Only a Latin
+/// letter is taken apart: が, क़, שׁ and й are letters of their own.
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let accent = |c: char| ('\u{300}'..='\u{36f}').contains(&c);
+    let mut latin = false;
+    let mut bare = String::with_capacity(text.len());
+    for c in text.chars() {
+        if latin && accent(c) {
+            continue;
+        }
+        let mut parts = c.nfd();
+        let base = parts.next().unwrap_or(c);
+        latin = base.is_ascii_alphabetic() && parts.all(accent);
+        bare.push(if latin { base } else { c });
+    }
+    bare.to_lowercase()
+}
 
 #[derive(PartialEq, Eq)]
 struct SearchProjectionKey {
@@ -47,6 +71,7 @@ struct ProjectionKey {
     favorites_version: u64,
     expanded_version: u64,
     status_version: u64,
+    deleting: Vec<String>,
     agent_rev: (u64, u64, u64, u64, u64),
     search: Option<SearchProjectionKey>,
 }
@@ -129,7 +154,7 @@ fn project_node(
     active_chat_id: Option<&str>,
     active_path: &mut HashSet<String>,
 ) -> Option<ProjectedNode> {
-    if !active_path.insert(id.clone()) {
+    if s.being_deleted(&id) || !active_path.insert(id.clone()) {
         return None;
     }
     let archived = inherited_archived || archived_set.contains(&id);
@@ -244,7 +269,7 @@ fn collect_filter_candidates(
     children_map: &HashMap<String, Vec<ChildSession>>,
     meta_map: &HashMap<String, SessionMeta>,
     pending_input_ids: &HashSet<&str>,
-    worktree_labels: &HashMap<(bool, String), String>,
+    checkouts: &Checkouts<'_>,
     active_worktree: Option<&WorktreeOption>,
     archive_filter: ArchiveFilter,
     favorites_only: bool,
@@ -263,7 +288,7 @@ fn collect_filter_candidates(
     visited: &mut HashSet<String>,
     out: &mut Vec<FilterCandidate>,
 ) {
-    if id.starts_with("ses_cn_schedule_") || !visited.insert(id.clone()) {
+    if id.starts_with("ses_cn_schedule_") || s.being_deleted(&id) || !visited.insert(id.clone()) {
         return;
     }
     let archived = archived_set.contains(&id);
@@ -273,7 +298,9 @@ fn collect_filter_candidates(
     let archive_ok = archive_filter
         .constraint()
         .is_none_or(|want| want == archived);
-    let worktree_ok = active_worktree.is_none_or(|wt| worktree_matches_dir(wt, directory));
+    let worktree_ok = active_worktree.is_none_or(|wt| {
+        checkout_for_dir(checkouts, directory).is_some_and(|checkout| checkout.value == wt.value)
+    });
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
     let query_ok = filter.is_empty() || {
@@ -284,8 +311,11 @@ fn collect_filter_candidates(
             trimmed
         };
         let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
-        ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
-            || id.to_lowercase().contains(filter)
+        let folded = fold(display);
+        // OpenCode's title search does not fold accents: its silence says nothing about a title
+        // that folding changes.
+        let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
+        (listed && folded.contains(filter)) || id.to_lowercase().contains(filter)
     };
     if archive_ok
         && worktree_ok
@@ -301,7 +331,7 @@ fn collect_filter_candidates(
         } else {
             0
         };
-        let worktree_label = worktree_label_for_dir(worktree_labels, directory);
+        let worktree_label = worktree_label_for_dir(checkouts, directory);
         let index = out.len();
         out.push(FilterCandidate {
             id: id.clone(),
@@ -325,7 +355,7 @@ fn collect_filter_candidates(
                 children_map,
                 meta_map,
                 pending_input_ids,
-                worktree_labels,
+                checkouts,
                 active_worktree,
                 archive_filter,
                 favorites_only,
@@ -423,6 +453,7 @@ pub(super) fn visible_rows_with_options(
         favorites_version: session_actions::favorites_version(s),
         expanded_version: session_actions::expanded_version(s),
         status_version: workspace::session_status_version(s),
+        deleting: s.session_actions.deleting_ids(),
         agent_rev: agent_revision(s),
         search: l.show_search.then(|| SearchProjectionKey {
             filter: l.search.text.clone(),
@@ -530,7 +561,7 @@ fn compute_visible_rows(
         return (rows, 0);
     }
 
-    let filter = l.search.text.trim().to_lowercase();
+    let filter = fold(l.search.text.trim());
     let searching = !filter.is_empty();
     let untitled = t("sessionList.session.untitled");
     let raw_wt_filter = session_actions::worktree_filter(s);
@@ -557,8 +588,7 @@ fn compute_visible_rows(
         .flatten()
         .map(|row| row.id.as_str())
         .collect();
-    let worktree_labels =
-        build_worktree_label_map(worktree_options, project.map(|p| p.path.as_str()));
+    let checkouts = build_checkouts(worktree_options, project.map(|p| p.path.as_str()));
     let mut remote_visited = HashSet::new();
     let mut local_visited = HashSet::new();
     let mut matches = Vec::new();
@@ -570,7 +600,7 @@ fn compute_visible_rows(
             &children_map,
             &meta_map,
             &pending_input_ids,
-            &worktree_labels,
+            &checkouts,
             active_worktree,
             archive_filter,
             favorites_only,
@@ -706,7 +736,7 @@ pub(in crate::shell) fn has_multiple_visible_sessions(s: &State) -> bool {
             let archived = backend
                 .zip(project)
                 .is_some_and(|(backend, project)| backend.is_session_archived(project, id));
-            if !archived {
+            if !archived && !s.being_deleted(id) {
                 if first_visible.is_some() {
                     return true;
                 }

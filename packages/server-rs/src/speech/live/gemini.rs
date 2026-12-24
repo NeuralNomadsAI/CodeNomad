@@ -3,8 +3,10 @@ use serde_json::{Map, Value, json};
 
 use super::{
     super::config::js_trim,
-    contract::{LIVE_VOICE_TOOL_NAMES, LIVE_VOICE_TRACKED_IDS, LiveVoiceEndReason, transcript_text},
-    protocol::{GeminiUtterance, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
+    contract::{LIVE_VOICE_TRACKED_IDS, transcript_text},
+    protocol::{
+        Floor, GeminiUtterance, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters,
+    },
 };
 
 impl VoiceProviderProtocol {
@@ -13,7 +15,8 @@ impl VoiceProviderProtocol {
         let model =
             if self.model.starts_with("models/") { self.model.clone() } else { format!("models/{}", self.model) };
         let voice_name = self.voice.as_deref().unwrap_or("Kore");
-        let declarations: Vec<Value> = LIVE_VOICE_TOOL_NAMES
+        let declarations: Vec<Value> = self
+            .tools
             .iter()
             .map(|name| {
                 json!({
@@ -154,7 +157,7 @@ impl VoiceProviderProtocol {
 
     pub(super) fn from_gemini(&mut self, event: &Map<String, Value>, actions: &mut Vec<ProtocolAction>) {
         if event.contains_key("goAway") {
-            self.stop(LiveVoiceEndReason::ProviderDisconnected, actions);
+            self.leaving = true;
             return;
         }
         if event.get("setupComplete").and_then(Value::as_object).is_some() {
@@ -205,14 +208,17 @@ impl VoiceProviderProtocol {
         let interim_has_text =
             interim_user.and_then(|u| transcript_text(u.get("text"))).is_some_and(|t| !js_trim(t).is_empty());
         if matches!(activity, Some("ACTIVITY_START" | "ACTIVITY_END")) || user_has_text || interim_has_text {
+            self.floor = Floor::Awaited;
             actions.push(ProtocolAction::SpeechActivity);
         }
         if activity == Some("ACTIVITY_START") {
+            self.user_speaking = true;
             let offset = voice_activity.and_then(|v| Self::parse_gemini_offset_ns(v.get("audioOffset")));
             self.start_gemini_input(offset, actions);
             actions.push(ProtocolAction::EmitClient(json!({ "type": "speech-start" })));
         }
         if activity == Some("ACTIVITY_END") {
+            self.user_speaking = false;
             actions.push(ProtocolAction::EmitClient(json!({ "type": "thinking" })));
         }
         let Some(content) = content else {
@@ -229,6 +235,7 @@ impl VoiceProviderProtocol {
                     && val.get("mimeType").and_then(Value::as_str).is_some_and(Self::is_gemini_pcm_24k)
                 {
                     if let Some(pcm) = self.check_audio(val.get("data"), actions) {
+                        self.floor = Floor::Assistant;
                         actions.push(ProtocolAction::EmitClient(json!({ "type": "audio", "pcm": pcm })));
                     } else {
                         return;
@@ -251,6 +258,7 @@ impl VoiceProviderProtocol {
         }
         if content.get("turnComplete").and_then(Value::as_bool) == Some(true) {
             let thinking = content.get("interactionStatus").and_then(Value::as_str) == Some("IN_PROGRESS");
+            self.floor = if thinking { Floor::Awaited } else { Floor::Free };
             let msg = if thinking {
                 json!({ "type": "turn-complete", "thinking": true })
             } else {

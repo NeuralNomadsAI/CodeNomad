@@ -1,3 +1,5 @@
+mod stop;
+
 use super::{
     model::{
         JOBS_PAGE_SIZE, ProgressView, collapsed_summary, format_eta, page_slice, real_progress,
@@ -350,7 +352,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         assert!(
             req.header
                 .starts_with("GET /api/workspaces/owned/sessions/ses_1/jobs HTTP/"),
-            "expected read-only GET without query params, got: {}",
+            "expected GET without query params, got: {}",
             req.header
         );
         req.reply(200, json!({ "jobs": [] })).await;
@@ -552,7 +554,7 @@ fn pagination_reaches_last_job_256_with_bounded_render_keyboard_touch_and_rtl() 
         assert_eq!(items.len(), JOBS_PAGE_SIZE);
         let mut buttons = Vec::new();
         collect_roles(list_node, "button", &mut buttons);
-        assert!(buttons.is_empty(), "jobs list must stay read-only");
+        assert!(buttons.is_empty(), "no Stop without the capability");
         assert!(rt.find("status-job-row-job_000").is_some());
         assert!(rt.find("status-job-row-job_255").is_none());
         assert!(rt.find("status-job-progress-job_000").is_some());

@@ -9,6 +9,7 @@ pub mod linked;
 pub mod ownership;
 mod proof;
 mod proof_batch;
+mod subfolder;
 
 pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
 pub use proof::owns;
@@ -17,6 +18,7 @@ pub(crate) use proof::{
     owns_proof_registered_first_with_local,
 };
 pub(crate) use proof_batch::{SessionListBatchError, verify_session_list_batch};
+pub(crate) use subfolder::{conversation_proof, plain_subfolder, settle_location};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -375,24 +377,32 @@ pub async fn event_ownership_resolved(
         return EventOwnership::Owned;
     }
     let external = !path.starts_with(&w.path);
-    // Warm-path: when a Git SSE catalogue is already warm for `(w.id, endpoint)`, verify the
-    // workspace root's in-process layout/markers via `root_live_for` instead of spawning
-    // `git rev-parse` on every event. Fall back to `root_only(w)` whenever the cache is cold,
-    // non-Git/missing-Git, or the root layout changed on disk.
-    if app.linked_events.lock().unwrap().cached(w.id, endpoint).is_some()
-        && let Some(catalogue) = crate::worktrees::linked::event_catalogue_at(app, w, endpoint).await
-        && let Some(owned) =
+    // Streamed text never waits for Git when the last known catalogue, checked on disk, or
+    // the filesystem alone can answer.
+    let listed = match inventory::last_known_catalogue(app, w, Some(endpoint)) {
+        inventory::LastKnownLookup::Git(catalogue) => {
             ownership::catalogue_owns_event_if_root_live(catalogue, w.path.clone(), path.clone(), external).await
-    {
-        return if owned { EventOwnership::Owned } else { EventOwnership::NotOwned };
+        }
+        _ => None,
+    };
+    if listed == Some(true) {
+        inventory::trigger_background_sse_refresh(app, w, endpoint);
+        return EventOwnership::Owned;
     }
-    // An external directory can never be owned by a proven, still-canonical non-Git workspace
-    // (whether Git is installed or absent). Avoid spawning `git rev-parse --show-toplevel` on
-    // every streaming event of other workspaces when an unrelated non-Git tab is open, while
-    // falling through to `root_only` (returning `Unavailable`) if the workspace was deleted,
-    // case-renamed, or replaced by a symlink/junction.
-    if external && ownership::strict_non_git_canonical(&w.path).await {
-        return EventOwnership::NotOwned;
+    let (scope, opened, target) = (app.scope.clone(), w.path.clone(), path.clone());
+    let proved = tokio::task::spawn_blocking(move || ownership::fs_event_owner(&scope, &opened, &target)).await;
+    match proved.ok().flatten() {
+        Some(true) if !inventory::git_unusable(app, w.id) => {
+            inventory::trigger_background_sse_refresh(app, w, endpoint);
+            return EventOwnership::Owned;
+        }
+        Some(false) => return EventOwnership::NotOwned,
+        // A layout left to Git keeps a warm catalogue's refusal instead of probing per event.
+        None if listed == Some(false) && app.linked_events.lock().unwrap().cached(w.id, endpoint).is_some() => {
+            inventory::trigger_background_sse_refresh(app, w, endpoint);
+            return EventOwnership::NotOwned;
+        }
+        _ => {}
     }
     match crate::diagnostics::suppress(root_only(w)).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },
@@ -414,19 +424,36 @@ pub async fn event_ownership_resolved(
 pub struct VerifiedPlacement {
     pub slug: String,
     tree: Option<linked::Tree>,
+    /// A read recognised the opened folder: `owns_now` accepts any spelling of it.
+    any_spelling: bool,
+    /// The folder inside the checkout that a read proved, below its project folder.
+    folder: Option<std::path::PathBuf>,
 }
 
 impl VerifiedPlacement {
+    pub(super) fn with_tree(tree: linked::Tree) -> Self {
+        Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false, folder: None }
+    }
+
     /// Re-verifies live ownership of `directory` against the already-validated checkout
     /// (`owns()` parity without repeating `catalogue()`).
     pub fn owns_now(&self, scope: &std::path::Path, w: &Workspace, directory: &str) -> bool {
-        if w.location["directory"] == directory
-            && crate::fs_util::paths::canonicalize(directory).ok().as_ref() == Some(&w.path)
+        if (self.any_spelling || w.location["directory"] == directory)
+            && crate::fs_util::paths::admits_for(scope, &w.path, directory)
+            && crate::bench::checked_fixture_path(std::path::Path::new(directory))
+                .and_then(crate::fs_util::paths::canonicalize)
+                .ok()
+                .as_ref()
+                == Some(&w.path)
         {
             return true;
         }
-        let Some(tree) = &self.tree else { return false };
         let Some(path) = crate::fs_util::paths::canonical_for(scope, &w.path, directory) else { return false };
+        // The same proved folder needs no second discovery, only its checkout still live.
+        if self.folder.as_ref() == Some(&path) {
+            return path.starts_with(scope) && self.tree.as_ref().is_none_or(|tree| tree.owns_path(&tree.path));
+        }
+        let Some(tree) = &self.tree else { return false };
         path.starts_with(scope) && tree.owns_path(&path)
     }
 }
@@ -442,6 +469,28 @@ pub async fn placement_verified(
     app: &App,
     w: &Workspace,
     location: &serde_json::Value,
+) -> Result<VerifiedPlacement, bool> {
+    placement_for(app, w, location, false).await
+}
+
+/// [`owns`] for a request location; a read is answered like a session placement, without
+/// awaiting Git, and admits the folders inside a checkout.
+pub(crate) async fn owns_location(app: &App, w: &Workspace, directory: &str, read: bool) -> bool {
+    if read {
+        // Boxed: the proxy routes run on a 1 MiB stack.
+        Box::pin(placement_for(app, w, &json!({"directory": directory}), true)).await.is_ok()
+    } else {
+        Box::pin(owns(app, w, directory)).await
+    }
+}
+
+/// `read` answers a conversation read, or a write of its row alone, from the filesystem and the last
+/// known catalogue without awaiting Git. Other writes and cleanup pass `false` and keep the fresh proof.
+pub(crate) async fn placement_for(
+    app: &App,
+    w: &Workspace,
+    location: &serde_json::Value,
+    read: bool,
 ) -> Result<VerifiedPlacement, bool> {
     let Some(directory) = location["directory"].as_str() else { return Err(false) };
     if location.get("workspaceID").is_some() {
@@ -462,8 +511,16 @@ pub async fn placement_verified(
     else {
         return Err(false);
     };
-    if w.location["directory"] == directory && path == w.path {
-        return Ok(VerifiedPlacement { slug: "root".into(), tree: None });
+    // A read recognises the opened folder under any spelling.
+    if (read || w.location["directory"] == directory) && path == w.path {
+        return Ok(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: read, folder: None });
+    }
+    if read && path.starts_with(&app.scope) {
+        match ownership::resolve_read_placement(app, w, &path).await {
+            ownership::FastPlacement::Owned(verified) => return Ok(verified),
+            ownership::FastPlacement::NotOwned { elsewhere } => return Err(elsewhere),
+            ownership::FastPlacement::Indeterminate => {}
+        }
     }
     let owned = if path.starts_with(&app.scope) {
         match lookup_owned_tree(app, w, directory).await {
@@ -476,10 +533,10 @@ pub async fn placement_verified(
         None
     };
     if let Some(tree) = owned {
-        return Ok(VerifiedPlacement { slug: tree.slug.clone(), tree: Some(tree) });
+        return Ok(VerifiedPlacement::with_tree(tree));
     }
-    // The reference owns subfolders of the opened checkout (closed here), and
-    // its strict read fails rather than refuses for a non-Git folder.
+    // Reads already admitted the folders inside a checkout; writes stay closed to
+    // them, and a non-Git folder fails rather than refuses.
     Err(!path.starts_with(&w.path) && crate::worktrees::linked::readable_checkout(&path).await)
 }
 

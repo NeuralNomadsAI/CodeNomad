@@ -199,7 +199,7 @@ jobs:
               fi
             fi
 
-            for server_file in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
+            for server_file in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs; do
               rc=0
               SERVER_SRC=$(fetch_repo_file "$server_file" "$sha") || rc=$?
               if (( rc == 1 )); then
@@ -1048,14 +1048,13 @@ jobs:
         with:
           kind: cargo
 
-      - name: Build bundled plugins
+      - name: Install JavaScript dependencies
         shell: bash
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           bun install --frozen-lockfile --ignore-scripts
-          bun run --cwd packages/opencode-plugins build
 
       - name: Build Rune Web/WASM bundle
         id: bundle
@@ -1078,7 +1077,7 @@ jobs:
           bun scripts/rune/bundle-web.mjs \
             --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
-          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/opencode-plugins/dist/plugins
+          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web
           read -r WEB_SHA256 _ < <(sha256sum "$RUNNER_TEMP/rune-web.tar")
           echo "sha256=${WEB_SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -1266,7 +1265,6 @@ jobs:
           bun scripts/rune/package-windows-installer.mjs `
             --rune-exe target/dist/codenomad-rune.exe `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
-            --plugins-dir packages/opencode-plugins/dist/plugins `
             --public-dir target/rune-web `
             --build-setup `
             --profile dist `
@@ -1295,7 +1293,6 @@ jobs:
           bun scripts/rune/package-server.mjs `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --public-dir target/rune-web `
-            --plugins-dir packages/opencode-plugins/dist/plugins `
             --out $out
           if ($LASTEXITCODE -ne 0) { throw "Windows standalone server packaging failed" }
           $sha256 = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1581,7 +1578,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
               exit 1
@@ -1702,7 +1699,6 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
@@ -1783,7 +1779,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
               exit 1
@@ -1904,7 +1900,6 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
@@ -1971,7 +1966,9 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts/sign-rune-macos.sh
+          sparse-checkout: |
+            .github/scripts/sign-rune-macos.sh
+            scripts/rune
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -2099,7 +2096,9 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts/sign-rune-macos.sh
+          sparse-checkout: |
+            .github/scripts/sign-rune-macos.sh
+            scripts/rune
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -2376,7 +2375,6 @@ jobs:
           cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
           chmod 755 "${APPDIR}/usr/bin/codenomad" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
           cp images/CodeNomad-Icon.png "${APPDIR}/codenomad.png"
           cat > "${APPDIR}/codenomad.desktop" <<'EOF'
@@ -2424,7 +2422,6 @@ jobs:
           bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2660,7 +2657,6 @@ jobs:
           cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
           chmod 755 "${APPDIR}/usr/bin/codenomad" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
           cp images/CodeNomad-Icon.png "${APPDIR}/codenomad.png"
           cat > "${APPDIR}/codenomad.desktop" <<'EOF'
@@ -2708,7 +2704,6 @@ jobs:
           bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2949,7 +2944,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.9.2"
-          cache-read-only: true
 
       - name: Setup Rust 1.99.1 (Android arm64)
         uses: dtolnay/rust-toolchain@master

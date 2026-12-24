@@ -126,13 +126,13 @@ $PLAN_MARKER" '{id:42,draft:true,tag_name:$tag,target_commitish:$sha,prerelease:
 
 for (const channel of ["stable", "alpha"]) {
   const version = channel === "stable" ? "2.0.0" : "2.0.0-dev-20260101-120000-aaaaaaaa"
-  const env = { VERSION: version, PRERELEASE: String(channel === "alpha"), CHANNEL: channel,
+  const env = { VERSION: version, PRERELEASE: String(channel === "alpha"), CHANNEL: channel, IOS_ENABLED: String(channel === "stable"),
     WIN_RELEASE_SIGNED: String(channel === "stable"), ANDROID_SIGNED: String(channel === "stable"), ANDROID_VERSION_CODE: "42" }
   test(`${channel}: promotion rechecks the APK and tag; published retries retain the proof without writing`, { skip, timeout: 30000 }, () => {
     const verify = rune["publish-rune-updater"].steps.at(-1).run
     const publish = wrapper["publish-release"].steps.at(-1).run
     const output = simulate(`${fixtures}
-      PUBLISH_RELEASE=false INCLUDE_ANDROID=true ANDROID_ENABLED=true IOS_ENABLED=false VERIFIED_MANIFEST=true
+      PUBLISH_RELEASE=false INCLUDE_ANDROID=true ANDROID_ENABLED=true VERIFIED_MANIFEST=true
       for platform in windows-x64 macos-arm64 macos-x64 linux-x64 linux-arm64; do
         case "$platform" in
           windows-*) ext=-setup.exe; server=.zip ;;
@@ -147,15 +147,34 @@ for (const channel of ["stable", "alpha"]) {
       if [[ $ANDROID_SIGNED == false ]]; then apk+="-debug"; fi
       mkdir rune-release-artifacts/android-arm64
       touch "rune-release-artifacts/android-arm64/$apk.apk" latest-rune.json.sig
+      if [[ "$IOS_ENABLED" == true ]]; then
+        mkdir rune-release-artifacts/ios-arm64
+        touch "rune-release-artifacts/ios-arm64/CodeNomad-ios-$VERSION-unsigned.ipa"
+      fi
       echo '{"platforms":{"android-arm64":{}}}' > latest-rune.json
       printf '%s\\n' rune-release-artifacts/*/* latest-rune.json* | jq -R --arg digest "sha256:$(sha256sum latest-rune.json | cut -d' ' -f1)" \
         --argjson size "$(stat -c %s latest-rune.json)" --arg empty "sha256:$(sha256sum latest-rune.json.sig | cut -d' ' -f1)" '
           split("/")[-1] as $name | {name:$name, size:0, digest:$empty, label:null, state:"uploaded"}
           | if $name == "latest-rune.json" then .size=$size | .digest=$digest
             elif $name | endswith(".apk") then .label=($name+" (versionCode 42)") else . end' > assets
-      jq --slurpfile assets assets '.assets=$assets' release > next; mv next release
       curl() { [[ "\${!#}" == */git/ref/tags/* ]] || exit 1; echo 404; }
-      (${verify}) >&2
+      verify_draft() (
+        jq --slurpfile assets assets '.assets=$assets' release > next; mv next release
+        ${verify}
+      )
+      if [[ "$IOS_ENABLED" == true ]]; then
+        # All website downloads and the signed manifest are present, but the IPA upload is missing.
+        mv assets complete
+        jq 'select(.name | endswith(".ipa") | not)' complete > assets
+        set +e
+        verify_draft >log 2>&1
+        status=$?
+        set -e
+        [[ $status != 0 && ! -f writes ]] && grep -q 'failed pre-promotion verification' log || { cat log >&2; exit 1; }
+        jq -e '.draft and (.body | contains("rune-release-promotion:") | not)' release >/dev/null
+        mv complete assets
+      fi
+      verify_draft >&2
       jq -e '.draft' release >/dev/null
       cp release verified
       for invalid in "<!-- rune-release-plan: run_id=123 " "\${PLAN_MARKER/plan_artifact_id=99/plan_artifact_id=98}"; do
@@ -223,7 +242,8 @@ for (const channel of ["stable", "alpha"]) {
           */contents/package.json*) echo '{"version":"2.0.0"}' > "$3"; echo 200 ;;
           */contents/scripts/rune/bundle-android.mjs*) echo 'assembleRelease release: --version-code' > "$3"; echo 200 ;;
           */contents/packages/server-rs/*) echo macos_bundle_resources_dir > "$3"; echo 200 ;;
-          */contents/scripts/rune/bundle-ios.sh*) echo 404 ;;
+          *"/contents/scripts/rune/bundle-ios.sh?ref=$SHA")
+            if [[ "$IOS_ENABLED" == true ]]; then echo 200; else echo 404; fi ;;
           *) exit 1 ;;
         esac
       }
@@ -233,10 +253,10 @@ for (const channel of ["stable", "alpha"]) {
       (${publish}) >&2
       cat published
       jq -r '.body | split("\\n")[0]' release
-      grep -E '^(release_id|already_published|published_release_id|published_win_release_signed)=' out
+      grep -E '^(release_id|ios_release|already_published|published_release_id|published_win_release_signed)=' out
     `, env)
     assert.deepEqual(output.split(/\r?\n/), [
-      "published", "Notes", "release_id=42", "already_published=true", "published_release_id=42",
+      "published", "Notes", "release_id=42", `ios_release=${env.IOS_ENABLED}`, "already_published=true", "published_release_id=42",
       `published_win_release_signed=${env.WIN_RELEASE_SIGNED}`,
     ])
   })

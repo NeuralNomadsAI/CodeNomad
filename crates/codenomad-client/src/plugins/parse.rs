@@ -100,7 +100,6 @@ fn parse_runtime_entry(item: &Value) -> Result<RuntimeEntry> {
         });
     Ok(RuntimeEntry {
         key,
-        managed_by_codenomad: item["managedBy"].as_str() == Some("codenomad"),
         id,
         source,
         gui_feature: item["features"]["gui"] == Value::Bool(true),
@@ -162,7 +161,6 @@ fn parse_sources(value: &Value) -> Result<Vec<ConfiguredSource>> {
             path: item["path"].as_str().map(str::to_owned),
             entry_index,
             plugin_id: item["pluginId"].as_str().map(str::to_owned),
-            managed_by_codenomad: item["managedBy"].as_str() == Some("codenomad"),
             expected_revision: item["expectedRevision"]
                 .as_str()
                 .filter(|r| valid_revision(r))
@@ -216,7 +214,6 @@ fn parse_controls(value: &Value) -> Result<Vec<ActivationControl>> {
         });
         out.push(ActivationControl {
             id: id.to_owned(),
-            managed_by_codenomad: item["managedBy"].as_str() == Some("codenomad"),
             runtime,
             builtin,
             effective,

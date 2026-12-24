@@ -24,16 +24,6 @@ pub fn panel_scroll() -> El {
     crate::primitives::scroll().instant_changes()
 }
 
-pub fn section_band() -> El {
-    let t = tokens(dark());
-    col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-}
-
 /// Inline unfolded container rendered directly beneath the selected mission row
 /// (mirrors `.mission-row-children` in `mission-picker.css`: task rows span edge-to-edge).
 pub fn selected_detail_shell() -> El {

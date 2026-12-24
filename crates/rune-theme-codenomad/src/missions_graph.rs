@@ -69,8 +69,11 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
     let color = tokens(dark()).color("text-muted");
     let width = rail.width.max(MISSION_GRAPH_WIDTH);
 
+    // `mirror_x` already places every segment in physical gutter coordinates; keep the decorative
+    // gutter's interior LTR so RTL layout does not mirror the absolute bars a second time.
     let mut gutter = col()
         .key(key)
+        .dir(rune::Direction::Ltr)
         .w(width)
         .min_w(width)
         .max_w(width)

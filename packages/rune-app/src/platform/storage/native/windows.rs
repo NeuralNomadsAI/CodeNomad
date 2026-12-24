@@ -18,6 +18,17 @@ const QUIT_LOCK: &str = "windows-quit.lock";
 pub(crate) struct RestorePolicy {
     pub(crate) generation: String,
     pub(crate) enabled: bool,
+    /// Restoration came back on after being off: open windows save their live state again.
+    pub(crate) reactivated: bool,
+}
+
+pub(crate) enum ProfileUpdate {
+    Superseded,
+    Reload,
+    Cleared {
+        policy: RestorePolicy,
+        outcome: super::ClearOutcome,
+    },
 }
 
 pub(crate) enum Start<'a> {
@@ -70,6 +81,7 @@ struct Registry {
     generation: String,
     launch: String,
     cleared: bool,
+    cleared_while_disabled: bool,
     windows: Vec<String>,
     active: Option<String>,
 }
@@ -81,6 +93,7 @@ impl Registry {
             launch: generation.clone(),
             generation,
             cleared: false,
+            cleared_while_disabled: false,
             windows: Vec::new(),
             active: None,
         })
@@ -121,6 +134,7 @@ impl Registry {
             generation,
             launch,
             cleared: value["cleared"].as_bool().unwrap_or(false),
+            cleared_while_disabled: value["clearedWhileDisabled"].as_bool().unwrap_or(false),
             windows,
             active,
         })
@@ -135,6 +149,7 @@ impl Registry {
                 "generation": self.generation,
                 "launch": self.launch,
                 "cleared": self.cleared,
+                "clearedWhileDisabled": self.cleared_while_disabled,
                 "windows": self.windows,
                 "active": self.active,
             }))?,
@@ -170,9 +185,11 @@ pub(crate) fn registry_generation(profile: &Path) -> Result<String> {
 pub(crate) fn policy(profile: &Path) -> Result<RestorePolicy> {
     let files = transaction(profile)?;
     let registry = Registry::read(&files)?;
+    let enabled = files.restore_enabled()?;
     Ok(RestorePolicy {
         generation: registry.generation,
-        enabled: files.restore_enabled()?,
+        enabled,
+        reactivated: enabled && registry.cleared_while_disabled,
     })
 }
 
@@ -522,6 +539,7 @@ pub(super) fn clear(profile: &Path, keep: Option<&Path>) -> Result<()> {
     }
     let mut registry = Registry::empty()?;
     registry.cleared = true;
+    registry.cleared_while_disabled = files.restore_enabled().is_ok_and(|enabled| !enabled);
     let mut frames_ok = remove_frame(&main_frame).is_ok();
     if let Ok(previous) = Registry::read(&files) {
         registry.active = previous.active;

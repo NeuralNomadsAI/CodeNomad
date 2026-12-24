@@ -18,7 +18,7 @@ Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en
 ## Inicializar una contraseña persistente {#bootstrap}
 
 1. Inicia localmente sin un valor de contraseña de ejecución. Para inicializar en loopback sin configurar antes un certificado, usa `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. En el equipo del backend, abre `/auth/token` en la **Local Connection URL** indicada y envía el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
+2. En el equipo del backend, abre `<Local Connection URL>/auth/token#<token>` en un navegador. Usa la **Local Connection URL** indicada y sustituye `<token>` por el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. El token es válido durante 60 segundos. No compartas esa salida.
 3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
 4. Elige **Configurar contraseña**, rellena **Nueva contraseña** y **Confirmar contraseña** con al menos ocho caracteres y elige **Guardar contraseña**.
 5. La próxima vez, omite `--generate-token` y usa la contraseña por HTTP de bucle local. Para HTTPS remoto, configura [TLS y emparejamiento](remote-access.md).
@@ -29,18 +29,18 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 ## Sesiones de navegador y revocación {#sessions}
 
-Si la aplicación de escritorio inició el servidor local sin contraseña, puede renovar en el mismo lugar una sesión gestionada caducada. Los borradores permanecen abiertos. Comprueba el resultado de una acción antes de reintentarla.
+La aplicación de escritorio abre y renueva su sesión en su propio servidor local sin preguntar, aunque haya una contraseña del servidor establecida. Los borradores permanecen abiertos. Comprueba el resultado de una acción antes de reintentarla. Si ese servidor se detiene de forma inesperada, la ventana lo vuelve a iniciar y retoma la conversación.
 
 El inicio de sesión local crea una sesión opaca en memoria en el servidor y una cookie `codenomad_session` (o el nombre configurado) con `HttpOnly`, `SameSite=Lax` y `Path=/`. La cookie aparte del dispositivo emparejado también lleva `Secure`. La cookie local dura siete días incluso si reinicias el navegador; reiniciar el servidor invalida las sesiones en memoria. Si se te solicita, vuelve a iniciar sesión en la misma página en lugar de reenviar operaciones que fallaron.
 
-Cerrar sesión de forma deliberada revoca la sesión local actual. En una sesión gestionada de escritorio, también revoca el derecho de la aplicación a renovarla automáticamente. Un cambio de contraseña correcto en el host revoca todas las sesiones locales de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Para ajustar estos límites, establece `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el servidor. Los dispositivos emparejados se revocan por separado.
+Cerrar sesión de forma deliberada revoca la sesión local actual. Un cambio de contraseña correcto en el host revoca todas las sesiones locales de ese usuario, incluida la actual: en los navegadores hay que volver a iniciar sesión y la ventana de escritorio reabre su sesión por sí sola. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Para ajustar estos límites, establece `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el servidor. Los dispositivos emparejados se revocan por separado.
 
 HTTPS directo requiere un [navegador emparejado](remote-control.md#direct-https), y las escrituras deben usar el `Origin` HTTPS correspondiente. Usa el bucle local del host para cambiar contraseñas, gestionar Control remoto y usar los proxies de ventanas de escritorio. Las páginas de SideCar y los WebSockets también usan el bucle local por defecto. En el host, **Abrir SideCars por HTTPS** en **Configuración → SideCars** concede acceso a ambos a los navegadores emparejados por HTTPS directo; actívalo solo si esos usuarios pueden usar tus servicios SideCar. El túnel bloquea las páginas de SideCar y los WebSockets. [Conecta los proxies inversos al listener HTTPS](remote-access.md#upgrading) para conservar las comprobaciones de emparejamiento y origen. Un proxy que llegue al listener HTTP del bucle local tiene privilegios del host y necesita controles de acceso propios. Para gestionar servidores y escribir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 
 Si sospechas una intrusión:
 
 1. Restringe la exposición de red y establece una contraseña nueva en el anfitrión, o cambia el secreto de ejecución y reinicia.
-2. Reinicia el backend para invalidar sus sesiones locals existentes.
+2. Reinicia el backend para invalidar sus sesiones locales existentes. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 3. En **Control remoto → Dispositivos emparejados**, usa **Revocar** por separado para los dispositivos desconocidos. Detén Control remoto si necesitas cortar inmediatamente toda su vía de acceso.
 4. Revisa los archivos afectados, las cuentas de proveedores y la actividad de OpenCode. Comprueba los cambios del trabajo admitido antes de cortar el acceso.
 
@@ -71,7 +71,7 @@ OpenCode es propietario de las conexiones de proveedores y de su almacenamiento 
 | Material | Tratamiento |
 | --- | --- |
 | Contraseñas, tokens de inicialización, enlaces de emparejamiento, cookies | Nunca los pegues en incidencias, capturas, transcripciones de shell ni registros compartidos. |
-| `auth.json`, claves privadas TLS, identidad de túnel, secretos de configuración | Protégelos con permisos del sistema operativo y copias de seguridad cifradas; no subas directorios completos para obtener soporte. |
+| `auth.json`, `runtime.json`, claves privadas TLS, identidad de túnel, secretos de configuración | Protégelos con permisos del sistema operativo y copias de seguridad cifradas; no subas directorios completos para obtener soporte. |
 | Texto de conversaciones, adjuntos, rutas de espacios de trabajo y direcciones remotas | Revisa/oculta datos antes de compartir; pueden identificar personas, proyectos o infraestructura. |
 | Claves de proveedores y credenciales de voz | Introdúcelas solo en la configuración/propietario de credenciales previsto; comprueba qué proveedor recibe los datos. Consulta [Voz](voice.md). |
 | Registros debug/trace y capturas de red | Recoge solo lo necesario, inspecciona localmente y oculta datos antes de informar. No supongas que la salida de todas las herramientas posteriores está libre de secretos. |

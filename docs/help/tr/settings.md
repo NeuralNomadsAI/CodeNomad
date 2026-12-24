@@ -8,11 +8,11 @@ Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar ve istat
 2. Bir bölüm seçin. Model seçicide **Provider'ları yönet** ve bildirim geçmişindeki dişli kendi bölümlerini doğrudan açar. Görevler panelindeki dişli **Ayarlar** ekranını açar; orada **Görevler** bölümünü seçin.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 
-Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
+Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses sağlayıcıları, ses adları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 | Durum | Neyi yönetir |
 | --- | --- |
-| CodeNomad yapılandırması | Paylaşılan arayüz tercihleri ve ses API’si, SideCars, Uzaktan Kontrol ve Ortam Değişkenleri gibi **Sunucu ayarı** olarak işaretlenen seçenekler. |
+| CodeNomad yapılandırması | Paylaşılan arayüz tercihleri ve ses sağlayıcıları, ses seçimleri, SideCars, Uzaktan Kontrol ve Ortam Değişkenleri gibi **Sunucu ayarı** olarak işaretlenen seçenekler. |
 | Ses motorları | [Masaüstü dikte motoru](voice.md#desktop-dictation) cihazdaki tüm projeler için geçerlidir. [Sohbet motoru](voice.md#conversation), masaüstü profiline veya tarayıcı profili ile bağlı sunucuya göre seçilir. |
 | Pencere/proje sekmesi düzeni | CodeNomad görünüm durumu: açık paneller, seçili sekmeler, okuyucu durumu ve geri yüklenebilir taslaklar ile düzen. |
 | Genel/Proje OpenCode ayarları | Görüntülenen kapsamda yerel eklenti/yapılandırma değişiklikleri. Proje kontrolleri etkin bir proje/Location gerektirir. |
@@ -39,7 +39,7 @@ Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir p
 
 ## Bilgisayarı uyanık tutma {#keep-computer-awake}
 
-Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut** varsayılan olarak kapalıdır. Windows, macOS ve Linux’ta yerel bir pencere açıkken, simge durumuna küçültülmüş olsa bile, sistemin uyumasını önlemek için açın. Kapalıyken de etkin çalışma sistemin uyumasını önler. Ekran her iki durumda da kapanabilir. Görüntülenen konuşmanın klasöründe hâlâ çalışan bir arka plan kabuğu etkin iş sayılır; diğer sekme veya klasörlerdeki kabuklar sayılmaz.
+Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut** varsayılan olarak kapalıdır. Tüm pencereler kapalıyken veya oturum açıldığında başlatıldıktan sonra bile yerel masaüstü sunucusu tamamen kapatılana kadar çalıştığı sürece Windows, macOS ve Linux’ta sistem uykusunu önlemek için açın. Kapalıyken etkin ajan oturumları, çalışan görevler ve görüntülenen konuşmadaki arka plan kabuğu sistem uykusunu yine önler; iş bittiğinde sistem normal şekilde uykuya geçer. Ekran her iki durumda da kapanabilir.
 
 ## Yeni konuşmalar için özerk izinler {#new-conversation-permissions}
 
@@ -79,12 +79,12 @@ Tüm Durum bölümlerini tutamacından sürükleyerek veya Yukarı/Aşağı tuş
 
 Durum; belirteç bilgilerini, **İzinler** bölümünü, sağlayıcı Kullanımı, arka plan kabuklarını, MCP ve Eklentileri içerir. Görüşmenin bir [hedefi](conversations.md#goal) olduğu sürece bu bölümlerin üzerindeki bir hedef satırı onu gösterir; bu satır bir bölüm değildir, gizlenemez ve taşınamaz. Bir bölümün gizlenmesi, o bölümün hizmetini devre dışı bırakmaz veya izinleri iptal etmez. Dar düzenler, konuşmayı sıkıştırmak yerine artık sığmayan panelleri kapatır; orada açılan bir panel konuşmanın üzerinde yüzer ve bir yüzer panelin açılması diğerini kapatır.
 
-Yerleşik düzen pencereye aittir. [Görevler onay kutusu](missions.md#activation) eklentinin genel etkinliğini de değiştirir ve kutular üzerinde sürüklerken atlanır. Uzantı onay kutuları, yapılandırmayı kullanan tüm projelerde kodu etkinleştirir. **Sıfırla** uzantı onayını değiştirmez. Bkz. [Panel uzantıları](extensions.md).
+Yerleşik düzen pencereye aittir. [Görevler onay kutusu](missions.md#activation) Görevleri de açar veya kapatır ve kutular üzerinde sürüklerken atlanır. Uzantı onay kutuları, yapılandırmayı kullanan tüm projelerde kodu etkinleştirir. **Sıfırla** uzantı onayını değiştirmez. Bkz. [Panel uzantıları](extensions.md).
 
 ## Konuşma dökümü ayrıntıları ve ileti düzenleyicisi boyutu {#transcript-composer}
 
-1. Konuşma dökümü ayrıntısı varsayılanlarını seçmek için **Sohbet** öğesini açın. Ön ayarlar **Hiçbir şey**, **Minimal**, **Dengeli** ve **Her şey**'dir; bireysel değişiklikler **Özel** öğesini üretir.
-2. Her satırın **Varsayılan durum** ayarını (**Gizli**, **Daraltılmış** veya **Genişletilmiş**) belirleyin ya da aynı ayarları kullanan **Mesaj içeriği** açılır penceresini kullanın. **Araç grupları** için **Devre dışı** her çağrıyı ayrı kartta gösterir; **Daraltılmış** ve **Genişletilmiş** grupların başlangıç durumunu belirler.
+1. Konuşma dökümü ayrıntısı varsayılanlarını seçmek için konuşmanın **Mesaj içeriği** açılır penceresini açın. Ön ayarlar **Hiçbir şey**, **Minimal**, **Dengeli** ve **Her şey**'dir; bireysel değişiklikler **Özel** öğesini üretir.
+2. Her satırı göz düğmesiyle gösterin veya gizleyin, ok düğmesiyle genişletin veya daraltın. **Araç grupları** satırında her çağrıyı ayrı göstermek için göz düğmesini kapatın veya grupları varsayılan olarak açmak için ok düğmesini kullanın.
 3. **Genel** bölümünde gerektiği gibi **Mesaj zaman çizelgesini göster**, **İlk/en son mesaj oklarını zaman çizelgesinin altına yerleştir**, **Araç çağrısı diff'lerini böl** ve **Gönderilen istemleri kuyruğa al** (oturum çalışırken gönderilen istemleri yönlendirmek yerine kuyruğa alır) seçeneklerini işaretleyin.
 4. Yeniden boyutlandırma kontrolünü kullanarak ileti düzenleyicisini yeniden boyutlandırın; uzun taslaklar alanın içinde kayar.
 
@@ -110,7 +110,7 @@ Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş 
 
 Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşma hâlâ açıksa gösterilir. Pencerenin öne gelip gelmemesi masaüstü ortamına bağlıdır.
 
-Desteklenen bir HTTPS tarayıcısında veya yüklü web uygulamasında (iOS’ta önce CodeNomad’ı Ana Ekrana ekleyin) **Anlık bildirimler** bölümü **Doğrudan mesajlar**, **Yanıt gerekiyor** ve **Oturum tamamlandı** için arka plan Web Push uyarılarını etkinleştirmenizi sağlar. Anlık uyarılar mesaj metni veya oturum kimliği olmadan genel etiketler gösterir; bir bildirimi açmak kimlik doğrulamanın ardından hedef başlığı açar ve cihazın eşleşmesini kaldırmak veya yetkisini iptal etmek aboneliği otomatik olarak sonlandırır.
+Desteklenen bir HTTPS tarayıcısında veya yüklü web uygulamasında (iOS’ta önce CodeNomad’ı Ana Ekrana ekleyin) **Anlık bildirimler** bölümü **Doğrudan mesajlar**, **Yanıt gerekiyor** ve **Oturum tamamlandı** için arka plan Web Push uyarılarını etkinleştirmenizi sağlar. Anlık uyarılar mesaj metni veya oturum kimliği olmadan genel etiketler gösterir; bir bildirimi açmak kimlik doğrulamanın ardından ilgili doğrudan mesaj başlığını veya konuşmayı açar ve cihazın eşleşmesini kaldırmak veya yetkisini iptal etmek aboneliği otomatik olarak sonlandırır.
 
 ## Gelişmiş seçenekler {#advanced}
 
@@ -123,7 +123,7 @@ Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gere
 
 | Seçenek | Etki ve dikkat |
 | --- | --- |
-| Boş oturumları otomatik temizleme | Yeni bir oturum oluşturduğunuzda geçerli projedeki boş oturumlar temizlenir. Diğer sunuculara bağlı sekmelerin gezinme geçmişi korunur. Boş oturumları saklamak için bu seçeneği kapalı bırakın. |
+| Boş session'ları otomatik temizle | Varsayılan olarak açıktır: yeni bir oturum oluşturduğunuzda geçerli projedeki boş oturumlar silinir. Diğer sunuculara bağlı sekmelerin gezinme geçmişi korunur. Boş oturumları saklamak için bu seçeneği kapatın. |
 | Alt aracı boşta işaretleyicilerini tut | Görünmeyen boşta kalma işaretlerini beş saniye sonra gizlemek yerine görüntülenene kadar korur. |
 | Mevcut pencereyi ikinci başlatmaya odakla | Yalnızca yerel masaüstü; sekme oluşturmayı değil, ikinci başlatma penceresi davranışını değiştirir. |
 | Sağlayıcı kredi bakiyesi | Kullanımdaki ek bakiyeleri gösterir; kredi satın almaz veya hesap değiştirmez. |

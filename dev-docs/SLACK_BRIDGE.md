@@ -2,7 +2,7 @@
 
 The native Slack bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidirectionally with paired Slack direct messages (`im`) through a single centralized Socket Mode and Web API adapter in `packages/server-rs/src/slack/`. No public webhook endpoint or exposed port is required.
 
-## Storage, secrets and host-only administration
+## Storage, secrets and administration
 
 - The [store](../packages/server-rs/src/slack/store/mod.rs) writes `<data>/slack-bridge.json` atomically through [private file I/O](../packages/server-rs/src/fs_util/private_io.rs). The 512 KiB limit includes the lookup tables for mirrored messages and Block Kit action tokens. Compaction discards the oldest records first.
 - Both Slack credentials are protected by the operating system through the shared [Direct bridge credential store](../packages/server-rs/src/direct/secret.rs) via dedicated scopes in [secret.rs](../packages/server-rs/src/slack/secret.rs):
@@ -12,7 +12,7 @@ The native Slack bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidi
   - **macOS**: User login Keychain (`kSecClassGenericPassword`, service `ai.neuralnomads.codenomad.slack`, distinct account prefixes `bot-token:` and `app-token:`). Only `(service, account)` references are written to `slack-bridge.json`.
   - **Linux / other Unix**: Owner-only (`0600`) storage in `slack-bridge.json`.
   - **Locked-store recovery**: If either credential cannot be unlocked at load time, the bridge fails closed without clearing stored configuration (`GET /api/slack/status` reports `configured: true`, `running: false`, masked tokens, and the unlock detail in `lastError`; mutations other than replacing the locked credential(s) or deleting configuration return `503`) and retries automatically on subsequent accesses.
-- Every `/api/slack/*` route is mounted strictly on the local loopback listener, marked host-only in [remote_admin.rs](../packages/server-rs/src/auth/remote_admin.rs), excluded from the remote catalog and paired-server admin routes, refused when `x-codenomad-server-request` is present, and served with `Cache-Control: no-store`.
+- Every `/api/slack/*` route serves the host and paired devices, with `Cache-Control: no-store`.
 - Saving tokens verifies `botToken` via `auth.test` and `appToken` via `apps.connections.open` before persisting. `SlackStatus` exposes `configured`, `enabled`, `running`, `teamId`, `teamName`, `botUserId`, `botId`, `maskedBotToken`, `maskedAppToken`, `autoMirrorNewThreads`, `defaultChannelId`, `activePairing`, `pairedChannels`, `bindings`, `lastError`, and `lastEventAt`; raw tokens are never returned and are scrubbed from error summaries.
 - State mutations emit a minimal `slack.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::SlackStatusUpdated` and `PreferencesWatch::take_slack_status_updated`.
 
@@ -37,3 +37,4 @@ The native Slack bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidi
 - [socket.rs](../packages/server-rs/src/slack/socket.rs) connects outbound to the WebSocket URL returned by `apps.connections.open` via `tokio-tungstenite` with a 1 MiB frame/message cap.
 - [worker/mod.rs](../packages/server-rs/src/slack/worker/mod.rs) acknowledges every valid `envelope_id` immediately before forwarding events to the sequential inbound worker, reconnects cleanly on Slack `disconnect` (`refresh_requested`), backs off on transient failures, and halts until config changes on unauthorized app tokens.
 - [crates/codenomad-client/src/slack.rs](../crates/codenomad-client/src/slack.rs) exposes the typed `/api/slack/*` client shared across desktop, mobile, and WebAssembly targets.
+- `packages/rune-app/src/settings/remote/slack.rs` (and `slack/{service,view,channels_view,threads_view}.rs`, over the state and synchronisation shared with the other bridges in `remote/bridge.rs`) renders the **Settings → Chat → Slack** disclosure (dual-token setup and partial rotation, Socket Mode pairing command copy, dedicated Slack thread linking, per-destination test receipt reconciled on `slack.statusUpdated` SSE, and collapsed **Advanced** controls).

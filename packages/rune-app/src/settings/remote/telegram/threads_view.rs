@@ -1,10 +1,10 @@
 //! Step 3 (Direct thread link + private Telegram topic + test delivery) inside
-//! Settings -> Remote Access -> Telegram.
+//! Settings -> Chat -> Telegram.
 use super::{
-    Action, Preferences, Remote, TelegramBridge, bridge_state, chats_view::chat_display_name,
-    is_bridge_ready, valid_bot_username,
+    Action, Preferences, Remote, TelegramBridge, bridge::on_backend, bridge_state,
+    chats_view::chat_display_name, is_bridge_ready, valid_bot_username,
 };
-use crate::strings::t;
+use crate::{settings::remote::bridge_common::thread_display_name, strings::t};
 use codenomad_client::{
     direct::DirectThreadSummary,
     telegram::{PairedChat, SetBindingRequest, TelegramStatus, TestMessageRequest, ThreadBinding},
@@ -13,25 +13,10 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space, feedback,
     layout::{self, Layout},
-    select::SelectOption,
     selection_controls::Switch,
     settings as chrome,
 };
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
-
-fn thread_display_name(thread: &DirectThreadSummary) -> String {
-    if let Some(label) = thread.label.as_deref().filter(|s| !s.trim().is_empty()) {
-        return label.to_owned();
-    }
-    if !thread.title.trim().is_empty() {
-        return thread.title.clone();
-    }
-    thread.id.clone()
-}
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 fn binding_title(binding: &ThreadBinding, thread: Option<&DirectThreadSummary>) -> String {
     if let Some(thread) = thread {
@@ -82,8 +67,7 @@ impl TelegramBridge {
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let mut card = col()
             .full_width()
             .separate(Space::Sm)
@@ -96,42 +80,8 @@ impl TelegramBridge {
         if let Some(target_chat) = preferred_chat(status) {
             let target_chat_id = target_chat.chat_id;
             let is_private = target_chat.chat_type == "private";
-            let bound_ids: HashSet<&str> = status
-                .bindings
-                .iter()
-                .map(|b| b.thread_id.as_str())
-                .collect();
-            let unbound: Vec<&DirectThreadSummary> = self
-                .direct_threads
-                .iter()
-                .filter(|th| !bound_ids.contains(th.id.as_str()))
-                .collect();
-
-            if !unbound.is_empty() {
-                let raw_names: Vec<String> =
-                    unbound.iter().map(|th| thread_display_name(th)).collect();
-                let mut name_counts: HashMap<&str, usize> = HashMap::with_capacity(raw_names.len());
-                for name in &raw_names {
-                    *name_counts.entry(name.as_str()).or_insert(0) += 1;
-                }
-                let current_idx = self
-                    .selected_thread_id
-                    .as_deref()
-                    .and_then(|sel| unbound.iter().position(|th| th.id == sel))
-                    .unwrap_or(0);
-                let selected_tid = unbound[current_idx].id.clone();
-                let select_options: Vec<SelectOption> = unbound
-                    .iter()
-                    .zip(raw_names.iter())
-                    .map(|(th, name)| {
-                        let label = if name_counts.get(name.as_str()).copied().unwrap_or(0) > 1 {
-                            format!("{name} ({})", th.id)
-                        } else {
-                            name.clone()
-                        };
-                        SelectOption::new(&th.id, label)
-                    })
-                    .collect();
+            if let Some((current_idx, selected_tid, select_options)) = self.unbound_threads(status)
+            {
                 let picker = chrome::wide_options_picker(
                     "remote-telegram-thread-picker",
                     t("remoteControl.telegram.threads.select"),
@@ -166,12 +116,12 @@ impl TelegramBridge {
                 if is_private {
                     let create_topic_switch = Switch::new(
                         t("remoteControl.telegram.threads.createTopic"),
-                        self.create_topic,
+                        self.own.create_topic,
                     )
                     .disabled(!ready)
                     .on_toggle(move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.telegram.create_topic = !state.telegram.create_topic;
+                            state.telegram.own.create_topic = !state.telegram.own.create_topic;
                         }
                     })
                     .build()
@@ -183,36 +133,24 @@ impl TelegramBridge {
                     ));
                 }
 
-                let link_shared = shared.clone();
-                let create_topic = is_private && self.create_topic;
+                let create_topic = is_private && self.own.create_topic;
                 card = card.child(
                     layout::action_row().child(
                         chrome::primary_action(
                             t("remoteControl.telegram.threads.link"),
                             !ready || !status.enabled,
-                            move |s: &mut S| {
-                                let Some(state) = access(s) else { return };
-                                let prefs = link_shared.borrow();
-                                if let Some(backend) = state.local_backend(&prefs).cloned()
-                                    && let Some(wake) =
-                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                {
-                                    state.telegram.start(
-                                        &prefs,
-                                        &backend,
-                                        wake,
-                                        Action::SetBinding {
-                                            thread_id: selected_tid.clone(),
-                                            request: SetBindingRequest {
-                                                chat_id: target_chat_id,
-                                                message_thread_id: None,
-                                                create_topic: create_topic.then_some(true),
-                                                topic_name: None,
-                                            },
-                                        },
-                                    );
-                                }
-                            },
+                            on_backend(shared, access, move |state, prefs, backend, wake| {
+                                let action = Action::SetBinding {
+                                    thread_id: selected_tid.clone(),
+                                    request: SetBindingRequest {
+                                        chat_id: target_chat_id,
+                                        message_thread_id: None,
+                                        create_topic: create_topic.then_some(true),
+                                        topic_name: None,
+                                    },
+                                };
+                                state.telegram.start(prefs, backend, wake, action);
+                            }),
                         )
                         .key("remote-telegram-thread-link"),
                     ),
@@ -283,30 +221,18 @@ impl TelegramBridge {
                     );
                 }
 
-                let test_shared = shared.clone();
                 let test_tid = tid.clone();
                 row_actions.push(
                     chrome::secondary_action(
                         t("remoteControl.telegram.test.send"),
                         !ready || !status.enabled,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = test_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.telegram.start(
-                                    &prefs,
-                                    &backend,
-                                    wake,
-                                    Action::SendTest(TestMessageRequest {
-                                        thread_id: Some(test_tid.clone()),
-                                        chat_id: None,
-                                    }),
-                                );
-                            }
-                        },
+                        on_backend(shared, access, move |state, prefs, backend, wake| {
+                            let action = Action::SendTest(TestMessageRequest {
+                                thread_id: Some(test_tid.clone()),
+                                chat_id: None,
+                            });
+                            state.telegram.start(prefs, backend, wake, action);
+                        }),
                     )
                     .label(&format!(
                         "{} · {title}",
@@ -315,27 +241,15 @@ impl TelegramBridge {
                     .key(format!("remote-telegram-test-{tid}")),
                 );
 
-                let unlink_shared = shared.clone();
                 let unlink_tid = tid.clone();
                 row_actions.push(
                     chrome::secondary_action(
                         t("remoteControl.telegram.threads.unlink"),
                         !ready,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = unlink_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.telegram.start(
-                                    &prefs,
-                                    &backend,
-                                    wake,
-                                    Action::RemoveBinding(unlink_tid.clone()),
-                                );
-                            }
-                        },
+                        on_backend(shared, access, move |state, prefs, backend, wake| {
+                            let action = Action::RemoveBinding(unlink_tid.clone());
+                            state.telegram.start(prefs, backend, wake, action);
+                        }),
                     )
                     .label(&format!(
                         "{} · {title}",
@@ -359,7 +273,6 @@ impl TelegramBridge {
             && status.auto_mirror_new_threads
             && status.default_chat_id.is_some()
         {
-            let test_shared = shared.clone();
             let (tone, state_key, _) = bridge_state(status);
             let sent_tag = self
                 .test_sent_for
@@ -371,20 +284,10 @@ impl TelegramBridge {
             let test_btn = chrome::secondary_action(
                 t("remoteControl.telegram.test.send"),
                 !ready || !status.enabled,
-                move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = test_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
-                        state.telegram.start(
-                            &prefs,
-                            &backend,
-                            wake,
-                            Action::SendTest(TestMessageRequest::default()),
-                        );
-                    }
-                },
+                on_backend(shared, access, |state, prefs, backend, wake| {
+                    let action = Action::SendTest(TestMessageRequest::default());
+                    state.telegram.start(prefs, backend, wake, action);
+                }),
             )
             .key("remote-telegram-test-default");
             card = card.child(chrome::remote_status_card_with_key(

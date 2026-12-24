@@ -1,4 +1,4 @@
-use super::{API_PCM_RATE, CaptureError, HEX_PCM_RATE, RecordedAudio};
+use super::{API_PCM_RATE, CaptureError, HEX_PCM_RATE, RecordedAudio, Tail};
 use crate::platform::speech::wav;
 
 pub(super) fn capture_rate(rate: u32) -> u32 {
@@ -13,10 +13,10 @@ pub(super) fn byte_limit(rate: u32, requested: usize) -> usize {
     requested.min(rate as usize * 2 * wav::MAX_RECORDING_SECONDS) & !1
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", mobile)))))]
 pub(super) const WORKER_READY: u8 = 1;
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", mobile)))))]
 pub(super) fn worker_payload(chunk: &[u8]) -> Result<&[u8], CaptureError> {
     match chunk.split_first() {
         Some((&WORKER_READY, pcm)) => Ok(pcm),
@@ -28,6 +28,7 @@ pub(super) struct Pcm {
     data: Vec<u8>,
     limit: usize,
     rate: u32,
+    tail: Tail,
 }
 
 impl Pcm {
@@ -37,12 +38,21 @@ impl Pcm {
             data: Vec::with_capacity(limit.min(rate as usize * 2)),
             limit,
             rate,
+            tail: Tail::default(),
         }
+    }
+
+    /// Lets `tail` read the recording while it grows.
+    #[cfg(all(unix, not(target_os = "android"), not(test)))]
+    pub(super) fn tailed(mut self, tail: Tail) -> Self {
+        self.tail = tail;
+        self
     }
 
     pub(super) fn push(&mut self, data: &[u8]) {
         let take = data.len().min(self.limit - self.data.len());
         self.data.extend_from_slice(&data[..take]);
+        self.tail.push(&data[..take]);
     }
 
     pub(super) fn full(&self) -> bool {
@@ -86,6 +96,20 @@ pub(super) fn spawn(
     + Send
     + 'static,
 ) -> Result<super::CaptureHandle, CaptureError> {
+    spawn_event(wake, move |control, started, _| {
+        super::CaptureEvent::Finished(capture(control, started))
+    })
+}
+
+/// [`spawn`] for a worker that ends on an event of its own choosing, and may report the words
+/// heard so far: `false` asks it to report them again later.
+#[cfg(all(unix, not(test)))]
+pub(super) fn spawn_event(
+    wake: codenomad_client::Wake,
+    capture: impl FnOnce(&dyn Fn() -> Mode, &dyn Fn(), &dyn Fn(String) -> bool) -> super::CaptureEvent
+    + Send
+    + 'static,
+) -> Result<super::CaptureHandle, CaptureError> {
     use super::{CaptureEvent, CaptureHandle};
     use std::sync::{
         Arc,
@@ -110,9 +134,17 @@ pub(super) fn spawn(
                     wake();
                 }
             };
-            let result = capture(&control, &started);
+            // Words only enter an empty channel: the ending always finds room.
+            let partial = |words| {
+                let sent = tx.is_empty() && tx.try_send(CaptureEvent::Partial(words)).is_ok();
+                if sent {
+                    wake();
+                }
+                sent
+            };
+            let ended = capture(&control, &started, &partial);
             if control() != Mode::Cancel {
-                let _ = tx.try_send(CaptureEvent::Finished(result));
+                let _ = tx.try_send(ended);
                 wake();
             }
         })

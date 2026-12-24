@@ -32,7 +32,7 @@ fn is_symlink_or_non_file(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-const fn o_nofollow() -> i32 {
+pub(super) const fn o_nofollow() -> i32 {
     #[cfg(all(
         target_os = "linux",
         any(
@@ -135,7 +135,7 @@ pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
     }
 }
 
-/// Shared for window attachment, exclusive for deletion and idle probes.
+/// Shared for window presence, exclusive for deletion and idle probes.
 #[cfg(not(mobile))]
 #[derive(Debug)]
 pub(crate) struct AttachHold {
@@ -224,11 +224,6 @@ pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
     }
-}
-
-#[cfg(not(mobile))]
-pub(crate) fn has_attached_windows(path: &Path) -> bool {
-    presence_in_use(path).unwrap_or(false)
 }
 
 #[cfg(not(mobile))]

@@ -87,10 +87,10 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Start Remote Control | Connects this backend and remembers the choice for future launches. |
 | Close the remote browser | Does not stop the host backend or revoke the device. |
 | Stop Remote Control | Disconnects tunnel access and clears automatic launch-resume; keeps device records. |
-| Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
+| Backend shutdown, or **File → Quit Completely** on desktop | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
 | Launch after leaving Remote Control started | Reconnects in the background. For a headless server, use the [terminal pairing commands](#headless-server). |
 
-Use one backend per configuration directory for automatic launch-resume. To keep Remote Control available after the desktop app exits, run a separately managed [standalone server](server.md) and keep it running.
+Use one backend per configuration directory for automatic launch-resume. Closing the desktop windows keeps Remote Control available. To use it without the desktop app, run a separately managed [standalone server](server.md).
 
 ## Available and unavailable surfaces {#remote-surface}
 
@@ -102,12 +102,13 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Password sign-in, password changes, local token bootstrap | Host loopback only. Devices authenticate by pairing. |
 | Remote Control status | Paired devices can read the status and see paired devices and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
 | Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
-| Paired server administration | From CodeNomad Desktop, select a paired server in **Settings → Info**, **Settings → OpenCode**, **Settings → Remote Access**, or **Settings → Config Files** to inspect OpenCode logs, manage paired devices (pairing links, rename, revoke, and previews, without stopping the tunnel), edit OpenCode config files, or run **Update server** and **Restart server** on a standalone server. A paired browser can open **Settings → OpenCode** for its own server, without the logs; the other controls remain blocked. |
+| Paired server administration | From CodeNomad Desktop, select a paired server in **Settings → Info**, **Settings → OpenCode**, **Settings → Remote Access**, or **Settings → Config Files** to inspect OpenCode logs, manage paired devices (pairing links, rename, revoke, and previews, without stopping the tunnel), edit OpenCode config files, or run **Update server** on a standalone server. A paired browser can open **Settings → OpenCode** for its own server; the other controls remain blocked. |
+| Restarting the server | From a phone, a browser or another PC signed in to the server, **Settings → Info → Restart server** restarts it and briefly disconnects every device. |
+| Stopping the server | From a phone, a browser or another PC signed in to the server, **Settings → Info → Stop server**, once confirmed, stops it and disconnects every device. Start CodeNomad again on the server's own computer. |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
 | SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
-| Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
-| Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
+| Web preview content | Available to paired devices while **Web previews** is on. See [Open a session browser](browser-sidecars.md#session-browser). |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
 ## Relay and privacy {#relay-privacy}
@@ -120,7 +121,7 @@ TLS terminates in the CodeNomad backend. The relay forwards ciphertext and canno
 
 ## Administrator policy {#administrator-policy}
 
-Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting.
+Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting. On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 
 ## Telegram bridge {#telegram-bridge}
 
@@ -128,12 +129,36 @@ The native Telegram bridge mirrors Direct channel threads bidirectionally betwee
 
 Use **one dedicated Telegram bot per CodeNomad host**, separate from any other Telegram bot or relay: Telegram allows only one active `getUpdates` consumer per bot token, and keeping the Direct channel bot distinct avoids routing conflicts.
 
-1. On the local host, open **Settings → Remote Access → Telegram**.
+1. On the host or a paired device, open **Settings → Chat → Telegram**.
 2. Choose **Open BotFather** to create a dedicated bot with `/newbot` (or reuse an existing dedicated bot), paste the token into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it (protected by Windows DPAPI on Windows, the user login Keychain on macOS, or owner-only `0600` file permissions on Linux) and clears the input immediately.
 3. Choose **Create pairing code**, then scan the QR code, choose **Open in Telegram**, or send the generated `/pair <CODE>` command to your bot from a personal Telegram account. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
 4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Telegram topic** turned on to isolate each agent in its own named private Telegram topic, and choose **Link thread**. Use **Send test** to verify delivery and **Open topic** to jump straight to that topic in Telegram; the bridge shows **Ready** once linked and running.
 5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default chat**, manage paired chats, **Replace token**, or remove the bot.
 
-Telegram bridge administration is **host-only** (`/api/telegram/*` is blocked on paired remote clients). Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Replies in a dedicated topic, swipe-replies, and inline choice buttons route back to the owning session; cross-topic replies and ambiguous plain messages fail closed until you reply to a specific message.
+Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Replies in a dedicated topic, swipe-replies, and inline choice buttons route back to the owning session; cross-topic replies and ambiguous plain messages fail closed until you reply to a specific message.
 
-Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
+Answer an agent's question from Telegram with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
+
+## Discord bridge {#discord-bridge}
+
+The native Discord bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Discord DMs or private channels through Discord Gateway v10 without any public webhook endpoint.
+
+1. On the host or a paired device, open **Settings → Chat → Discord**.
+2. Choose **Open Discord Developer Portal** to create a dedicated Discord bot, paste its token into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Discord before saving it (Windows DPAPI, macOS user login Keychain, or `0600` file permissions on Linux) and clears the input immediately.
+3. Choose **Create pairing code**, copy the generated `!pair <CODE>` command with **Copy command**, and send it in a DM or private channel with the bot. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
+4. Under **Linked Direct threads**, pick a **Direct thread** and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.
+5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default channel**, manage paired channels, **Replace token**, or choose **Remove bot**.
+
+Answer an agent's question from Discord with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Discord. Open **Advanced** and choose **Unpair** or **Remove bot** to revoke access immediately.
+
+## Slack bridge {#slack-bridge}
+
+The native Slack bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Slack direct messages over Socket Mode without any public webhook endpoint or exposed port.
+
+1. On the host or a paired device, open **Settings → Chat → Slack**.
+2. Choose **Open Slack Apps** to create a Slack app with Socket Mode enabled, paste its **Bot token (xoxb-)** and **App-level token (xapp-)**, and choose **Verify and save**. CodeNomad verifies both tokens with Slack before saving them (Windows DPAPI, macOS user login Keychain, or `0600` file permissions on Linux) and clears both inputs immediately.
+3. Choose **Create pairing code**, copy the generated `pair <CODE>` command with **Copy command**, and send it in a DM with the Slack app. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
+4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Slack thread** turned on to isolate each agent in its own Slack thread, and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.
+5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default DM**, manage paired Slack DMs, **Replace tokens**, or choose **Remove app**.
+
+Answer an agent's question from Slack with its buttons or by typing a message; a question with a link or conditional fields asks you to open CodeNomad. Permissions and Wayfinder human gates stay inside CodeNomad and cannot be approved from Slack. Open **Advanced** and choose **Unpair** or **Remove app** to revoke access immediately.

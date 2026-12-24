@@ -9,7 +9,6 @@ mod catalogue_sync;
 mod config_files;
 mod connection;
 mod contrast;
-mod conversation;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod data_profiles;
 mod delivery;
@@ -75,23 +74,25 @@ pub(crate) use accessors::sync_window_filter;
 pub(crate) use accessors::toggle_message_timeline;
 pub(crate) use accessors::{
     add_recent_model, auto_cleanup_blank_sessions, auto_expand_active_subsessions,
-    blocks_shell_shortcuts, confirm_mission_delete, hidden_models, hold_long_assistant_replies,
-    icon_session_status, invalidate_device_requests, invalidate_project_visibility,
-    invalidate_telegram_status, is_model_visible, keep_unseen_subagent_idle_status, match_shortcut,
-    message_usage_visibility, model_favorites, model_favorites_only, multi_backend,
-    queues_follow_ups, recent_models, remote_servers_snapshot, scroll_controls_in_timeline_corner,
-    set_model_favorites_only, show_prompt_voice_input, show_provider_usage_credit_balance,
-    show_timeline, speech_playback_mode, speech_tts_format, state_loaded,
-    stop_confirming_mission_delete, toggle_favorite_model, transcript_mode,
-    transcript_visibility_mask, window_filter_header,
+    blocks_shell_shortcuts, confirm_mission_delete, hold_long_assistant_replies,
+    icon_session_status, invalidate_device_requests, invalidate_discord_status,
+    invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
+    is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
+    multi_backend, queues_follow_ups, recent_models, remote_servers_snapshot,
+    scroll_controls_in_timeline_corner, show_prompt_voice_input,
+    show_provider_usage_credit_balance, show_timeline, speech_playback_mode, speech_tts_format,
+    state_loaded, stop_confirming_mission_delete, transcript_mode, transcript_visibility_mask,
+    window_filter_header,
 };
+#[cfg(test)]
+pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};
 #[cfg(mobile)]
 use android_unconfirmed::sync_android_unconfirmed;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use appearance::effective_contrast;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
-pub(crate) use appearance::{app_dark, app_locale, render};
+pub(crate) use appearance::{app_dark, app_locale, render, selected_locale};
 #[cfg(test)]
 pub(crate) use connection::connection_event;
 #[cfg(not(target_arch = "wasm32"))]
@@ -120,7 +121,8 @@ pub(crate) use fixtures::preferences_requested;
 #[cfg(test)]
 pub(crate) use fixtures::{
     fixture_appearance, fixture_backend, fixture_config_doc, fixture_message_usage,
-    fixture_settings, fixture_shortcuts, fixture_state, has_window,
+    fixture_model_preferences, fixture_refreshing, fixture_settings, fixture_shortcuts,
+    fixture_state, has_window,
 };
 pub(crate) use poll::poll;
 #[cfg(any(target_arch = "wasm32", mobile))]

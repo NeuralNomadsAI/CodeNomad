@@ -1,19 +1,15 @@
 # Native fixtures
 
 Most native product fixtures (`scripts/test-*-native.mjs`) run an isolated OpenCode daemon through
-`withProductRuntime` in `scripts/native-product-fixture.mjs`; others, such as `test-session-pruning-native.mjs`,
+`withProductRuntime` in `scripts/native-product-fixture.mjs`; others, such as `test-mission-goal-restart-native.mjs`,
 start their own service with `fixtureEnvironment`. `withProductRuntime` provides a private home, profile, temp, XDG and npm tree,
 an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and enables only
 its loopback synthetic model provider.
 
-The pruning fixture initializes a Git checkout at its private root and a separate nested
-history project. With `privateGitRoot: true`, each daemon launch verifies Git's worktree,
+With `privateGitRoot: true`, each daemon launch verifies Git's worktree,
 Git directory and common directory under the standard discovery ceiling before removing
-`GIT_CEILING_DIRECTORIES` for that daemon: ranked search requires unmodified discovery.
-Setup tools and other fixtures keep the ceiling at the private root's parent.
-
-Plugin-dependent native checks establish the named plugin's readiness in each newly
-admitted Location (its active state, or its own status RPC) before their first RPC.
+`GIT_CEILING_DIRECTORIES` for that daemon. Setup tools and other fixtures keep the ceiling
+at the private root's parent.
 
 - Daemon package installs default to offline mode with a loopback registry on port 0. Package fixtures pass a
   loopback URL as the `registry` option (`npm_config_registry`). `scripts/fixtures/fake-npm-registry.mjs` serves
@@ -74,10 +70,7 @@ discarding the profile and exiting.
 - `prepare({ root, configDirectory, signal, env })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
-  and requires it for update checks. Use `plugins: true` for the default bundled set,
-  or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
-  Build those assets first with `bun run --cwd packages/opencode-plugins build`.
-  `fixturePluginAssets` selects assets prepared under the private fixture root.
+  and requires it for update checks.
   The synthetic `fixture` provider accepts additional models from
   `prepare`'s `providers.fixture.models`. `respond(request, kind, response)` can
   observe the private provider request headers and hold a turn until the response
@@ -170,12 +163,12 @@ discards after each run. PATH entries must be free of the platform's PATH delimi
 
 ### Missions
 
-Run `bun run test:missions-v3-native <absolute-path-to-private-opencode-binary>`.
-The [native probe](../scripts/test-missions-v3-native.mjs) loads the Mission plugin
-from source in an isolated OpenCode service. It exercises migration of stored rules,
-recursive creation and rollups, schedule and coordinator edits, revision conflicts,
-cascading controls and deletion. For races involving a late reply, a lost receipt
-or a suspended schedule, start with the [transition diagnostics](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics).
+Run `bun run test:native:missions-engine <absolute-path-to-private-opencode-binary>` to
+exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`codenomad-rs`)
+against an isolated OpenCode service while killing and restarting the server around turn deliveries. `test:native:missions-calendar` takes the same argument and exercises its calendars.
+
+`test:native:missions-switch` takes the same argument and [moves Missions written by CodeNomad 2.0.7's plugin](MISSIONS_ENGINE.md#taking-over-from-the-plugin)
+to the server while killing it. It builds that plugin from the `v2.0.7` tag, which the checkout must have.
 
 ### Workspace and session fixtures
 
@@ -186,10 +179,7 @@ Run each workspace fixture separately with
 |---|---|
 | Workspace and Git | `git-degraded`, `git-init`, `temporary-workspaces`, `worktree-management`, `worktree-families` |
 | Usage and accounts | `service-usage`, `provider-usage`, `usage-settings`, `provider-account-selection` |
-| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts`, `pruning-location-ready` |
-
-Build the bundled plugin assets before running `pruning-location-ready`. Pass
-`--part-rows` after the executable to check the split-part storage format.
+| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts` |
 
 Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml git_fallback_`
 alongside `test:native:git-degraded`. The Rust tests check warm display fallback
@@ -204,9 +194,8 @@ session's next shell send and restores inherited values when cleared.
 ### Plugins, integrations and settings
 
 Run the cases serially: `bun run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
-Build plugin assets for `plugin-packages` and `automation`. Set
-`CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
-for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
+Set `CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
+for `opencode-settings` and `subagent-nesting`.
 
 | Case | Coverage |
 |---|---|
@@ -216,8 +205,6 @@ for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
 | `subagent-nesting` | Depth settings and project inheritance, real General families and completion delivery |
 | `integrations-recognition` | Mixed inventory, catalog installation, raw RPC and Python discovery/host lifecycle |
 | `integrations-host-install` | Real integration-kit install and WSL policy, RPC/request/event audit and private writes |
-| `automation` | Provisioning against an existing daemon, model-visible tools, heartbeat and independent leases |
-| `memory-tool` | Model CRUD, ten timed first-child context calls, bridge faults, committed response loss and leases |
 
 `integrations-recognition` uses Python 3. On Windows, set `CODENOMAD_FIXTURE_PYTHON`
 to its absolute executable path before running the fixture. On other platforms it defaults
@@ -258,8 +245,7 @@ swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
 
 ### Conversation scale
 
-Build the bundled plugins (`bun run --cwd packages/opencode-plugins build`)
-and the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
+Build the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
 packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
 leave the fixture-job launcher configured as above.
 
@@ -333,9 +319,7 @@ of `run` to remove the test unit and restore the service profile.
 ## When a fixture child exits zero with malformed JSONL
 
 Inspect the `native-fixture-run-*` directory logged by
-[`runNativeFixture`](../scripts/native-fixture-diagnostics.mjs) (wired in
-[`run-session-pruning-native.mjs`](../scripts/run-session-pruning-native.mjs) for
-[`test-session-pruning-native.mjs`](../scripts/test-session-pruning-native.mjs)):
+[`runNativeFixture`](../scripts/native-fixture-diagnostics.mjs):
 compare `result.json`, `child.jsonl`, `stdout.log`, `stderr.log` and `<fixture>/server.log`.
 
 1. **Locate the last stage.** `runNativeFixture` sets `CODENOMAD_NATIVE_TEST_RECEIPT`

@@ -17,14 +17,14 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 ## Activar el acceso directo {#enable-direct-access}
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
-2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
+2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad.
 3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, CodeNomad lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
-La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
+La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad, o inicia el servidor con escucha en bucle local. Hasta entonces, el servidor sigue escuchando. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
 
-Para usar otro puerto HTTPS, escríbelo en **Puerto** dentro de **Modo de escucha** (de 1024 a 65535; vacío para 9898), elige **Guardar** y reinicia CodeNomad. Si el puerto está ocupado al iniciar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**. Los dispositivos emparejados por HTTPS directo deben emparejarse de nuevo tras cambiar el puerto.
+Para usar otro puerto HTTPS, escríbelo en **Puerto** dentro de **Modo de escucha** (de 1024 a 65535; vacío para 9898), elige **Guardar**, después **Archivo → Salir por completo**, y vuelve a abrir CodeNomad. Si el puerto está ocupado al iniciar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**. Los dispositivos emparejados por HTTPS directo deben emparejarse de nuevo tras cambiar el puerto.
 
 ### Servidor sin pantalla en una red local {#headless-local-network}
 
@@ -67,7 +67,7 @@ No supongas que el puerto es 9898 o 9899: los puertos omitidos pueden cambiar si
 
 ## Política del administrador {#administrator-policy}
 
-Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy).
+Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy). En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
@@ -83,7 +83,7 @@ Configura en el proxy un certificado para `code.example.test` en el que confíen
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
-Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
+Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
 
 Las API de registro `/api/sidecars` están disponibles para los clientes locales y los dispositivos emparejados. El contenido de las vistas previas web (`/previews/`) requiere un token de capacidad válido y el ajuste **Vistas previas web** del anfitrión. Para gestionar servidores, consulta [Guardar un servidor remoto](#saved-servers).
 
@@ -93,7 +93,7 @@ Las API de registro `/api/sidecars` están disponibles para los clientes locales
 
 1. Usa un certificado cuyos nombres alternativos del sujeto (SAN) cubran la dirección que abre el navegador: la IP anunciada o el nombre de host de un [alias HTTPS configurado](#upgrading). Para una IP de una LAN privada, usa la [CA local generada](#generated-certificates) u otra en la que confíe el navegador.
 2. Proporciona `--tls-key <path>` y `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si necesitas una cadena de certificados. Si un proxy inverso termina el TLS del navegador, coloca en el proxy el certificado que verá el navegador y configura por separado el certificado del servidor para la conexión HTTPS del proxy.
-3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección.
+3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 
 Los archivos de certificados personalizados se leen al iniciar y CodeNomad nunca los reescribe. Tú te encargas de renovarlos y del reinicio necesario para cargar los archivos renovados. `--tlsSANs` configura certificados generados; no puede añadir nombres a un certificado proporcionado. Protege las claves privadas y confía solo en certificados cuya identidad de anfitrión hayas verificado.
 
@@ -136,7 +136,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 En la barra de pestañas, un servidor identifica un proyecto remoto y una ventana de aplicación identifica un SideCar.
 
-En un dispositivo vinculado, **Explorar** muestra por defecto las pestañas recientes del equipo anfitrión. Selecciona el teléfono para ver las pestañas abiertas desde la aplicación móvil o el globo terráqueo para ver las del navegador.
+En un teléfono o navegador vinculado, **Pestañas recientes** muestra primero las pestañas abiertas desde él. Para ver las del equipo anfitrión o de otro dispositivo, selecciónalo en **Explorar**.
 
 En **Explorar**, el nombre y el icono del dispositivo seleccionado usan el color de acento del tema. Los campos de dirección del servidor y de búsqueda permanecen encima de sus listas al desplazarte. **SideCars** se mantiene al pie de la columna, debajo del separador.
 
@@ -144,7 +144,7 @@ En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus ser
 
 Los teléfonos vinculados siguen visibles al explorar un servidor. Selecciona el icono del servidor en la cabecera de **Pestañas recientes** para ver su nombre y dirección. Los teléfonos vinculados solo al servidor aparecen en sus **Pestañas recientes**.
 
-El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales.
+El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales. Si este no puede abrirse, se abre en su lugar el selector de carpetas de la propia aplicación.
 
 **Pestañas recientes** agrupa las carpetas y los SideCars por el dispositivo que los abrió. Una carpeta remota abierta aquí queda en el historial de este equipo. Selecciona un teléfono vinculado para ver sus pestañas recientes y las abiertas en la última sincronización. Abrirlas aquí no las cierra en el teléfono. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

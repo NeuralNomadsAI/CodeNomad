@@ -24,19 +24,20 @@ const MAX_SYNTHESIZED_PCM_BYTES: usize = 32 * 1024 * 1024 - WAV_HEADER_BYTES;
 const MAX_WS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 
 const TTS_INSTRUCTIONS: &str = "You are a text-to-speech engine. Read the user's text aloud verbatim in its original language. \
 Do not answer, summarize, translate, or add any commentary.";
 
-type UpstreamWs = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+pub(super) type UpstreamWs = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub(super) fn uses_realtime_tts(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
     lower == "gpt-realtime" || lower.starts_with("gpt-realtime-")
 }
 
-fn realtime_ws_url(base_url: Option<&str>, model: &str) -> Result<Url, ProviderError> {
+/// The Realtime WebSocket of the configured base URL.
+pub(super) fn realtime_url(base_url: Option<&str>) -> Result<Url, ProviderError> {
     let mut url = endpoint_url(base_url, "realtime")?;
     let scheme = match url.scheme() {
         "https" => "wss",
@@ -44,8 +45,29 @@ fn realtime_ws_url(base_url: Option<&str>, model: &str) -> Result<Url, ProviderE
         _ => return Err(ProviderError::Upstream),
     };
     url.set_scheme(scheme).map_err(|_| ProviderError::Upstream)?;
+    Ok(url)
+}
+
+fn realtime_ws_url(base_url: Option<&str>, model: &str) -> Result<Url, ProviderError> {
+    let mut url = realtime_url(base_url)?;
     url.query_pairs_mut().append_pair("model", model);
     Ok(url)
+}
+
+pub(super) async fn open(url: &Url, api_key: &str, cancel: &CancellationToken) -> Result<UpstreamWs, ProviderError> {
+    let mut req = url.as_str().into_client_request().map_err(|_| ProviderError::Upstream)?;
+    let auth = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|_| ProviderError::Upstream)?;
+    req.headers_mut().insert(header::AUTHORIZATION, auth);
+
+    let connect_deadline = Instant::now() + CONNECT_TIMEOUT;
+    let (ws, _) = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+        res = timeout_at(connect_deadline, connect_async_with_config(req, Some(ws_config()), false)) => {
+            res.map_err(|_| ProviderError::Upstream)?.map_err(|_| ProviderError::Upstream)?
+        }
+    };
+    Ok(ws)
 }
 
 fn ws_config() -> WebSocketConfig {
@@ -76,7 +98,7 @@ fn pcm16_mono_wav(sample_rate: u32, pcm: &[u8]) -> Option<Vec<u8>> {
     Some(wav)
 }
 
-async fn send_json(
+pub(super) async fn send_json(
     ws: &mut UpstreamWs,
     value: &Value,
     deadline: Instant,
@@ -128,7 +150,7 @@ async fn next_event(
     }
 }
 
-async fn wait_for_type(
+pub(super) async fn wait_for_type(
     ws: &mut UpstreamWs,
     expected: &str,
     deadline: Instant,
@@ -154,18 +176,7 @@ pub(super) async fn synthesize_realtime(
     }
     let api_key = settings.api_key.as_deref().ok_or(ProviderError::NotConfigured)?;
     let url = realtime_ws_url(settings.base_url.as_deref(), &settings.tts_model)?;
-    let mut req = url.as_str().into_client_request().map_err(|_| ProviderError::Upstream)?;
-    let auth = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|_| ProviderError::Upstream)?;
-    req.headers_mut().insert(header::AUTHORIZATION, auth);
-
-    let connect_deadline = Instant::now() + CONNECT_TIMEOUT;
-    let (mut ws, _) = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
-        res = timeout_at(connect_deadline, connect_async_with_config(req, Some(ws_config()), false)) => {
-            res.map_err(|_| ProviderError::Upstream)?.map_err(|_| ProviderError::Upstream)?
-        }
-    };
+    let mut ws = open(&url, api_key, cancel).await?;
 
     let deadline = Instant::now() + TOTAL_TIMEOUT;
     wait_for_type(&mut ws, "session.created", deadline, cancel).await?;

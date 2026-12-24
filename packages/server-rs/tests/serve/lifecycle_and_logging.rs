@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn shutdown_cancels_pending_plugin_snapshot() {
+async fn shutdown_cancels_pending_snapshot() {
     let root = scratch("pending-stop");
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
@@ -14,7 +14,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
             axum::routing::get(move || async move { axum::Json(serde_json::json!({"directory":directory})) }),
         )
         .route(
-            "/api/plugin",
+            "/api/debug/location",
             axum::routing::get(move || async move {
                 entered.notify_one();
                 std::future::pending::<axum::http::StatusCode>().await
@@ -80,12 +80,68 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
             .query(&[("directories", project.to_str().unwrap())])
             .send(),
     );
-    timeout(Duration::from_secs(15), waiting.notified()).await.expect("snapshot reached the plugin");
+    timeout(Duration::from_secs(15), waiting.notified()).await.expect("snapshot reached OpenCode");
     child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     let response = timeout(Duration::from_secs(15), pending).await.expect("cancel pending snapshot").unwrap().unwrap();
     assert_eq!(response.status(), 503);
     assert_eq!(response.json::<serde_json::Value>().await.unwrap()["error"], "Server is shutting down");
     assert!(timeout(Duration::from_secs(15), child.wait()).await.unwrap().unwrap().success());
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A service installed by 2.0.7 is the application's server: it answers for Missions, and its update scripts roll the
+/// release back unless the status file names the running one.
+#[tokio::test]
+async fn a_service_installed_by_2_0_7_is_updated_in_place() {
+    let root = scratch("service-2-0-7");
+    fs::create_dir_all(&root).unwrap();
+    let identity = root.join("host.json");
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(root.join("host.data")).unwrap();
+    // Already moved: a debug build takes nothing over by itself.
+    drop(codenomad_missions::Store::open(&root.join("host.data/missions.sqlite")).unwrap());
+    let directory = dunce::canonicalize(&project).unwrap();
+    let location = serde_json::json!({ "directory": directory, "project": { "id": "prj", "canonical": directory } });
+    let stub =
+        axum::Router::new().route("/api/location", axum::routing::get(move || async move { axum::Json(location) }));
+    let (native_url, proof) = owned_mock(&root, stub).await;
+    // The positional launch of its unit, with the variable its installer wrote.
+    let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
+    let mut server =
+        Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |command| {
+            command
+                .env("CNRS_PROVISION_PLUGINS", "1")
+                .env("CNRS_SERVER_PASSWORD", "fixture-only")
+                .env("CNRS_FIXTURE_URL", native_url)
+                .env("CNRS_FIXTURE_PROOF", proof)
+                .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
+                .env("CNRS_FIXTURE_STDIN_STOP", "1");
+        });
+    let url = server.line().await;
+    let status = fs::read(root.join("host.data/plugin-provision.json")).expect("the file those scripts read");
+    let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
+    assert_eq!(status["state"], "provisioned");
+    assert_eq!(status["pid"], server.pid);
+    assert_eq!(status["features"].as_array().map(Vec::len), status["expected"].as_u64().map(|n| n as usize));
+
+    let client = client();
+    let login = serde_json::json!({ "username": "codenomad", "password": "fixture-only" });
+    let login = client.post(format!("{url}/api/auth/login")).json(&login).send().await.unwrap();
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let get = |path: String| client.get(format!("{url}{path}")).header("cookie", &cookie).send();
+    let meta: serde_json::Value = get("/api/meta".into()).await.unwrap().json().await.unwrap();
+    assert!(meta["capabilities"].as_array().unwrap().contains(&"missions".into()), "{meta}");
+    let body = serde_json::json!({ "path": project });
+    let open = client.post(format!("{url}/api/workspaces")).header("cookie", &cookie).json(&body);
+    let workspace: serde_json::Value = open.send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let id = workspace["id"].as_str().unwrap();
+    let missions = get(format!("/api/workspaces/{id}/missions/v3")).await.unwrap();
+    let (status, answer) = (missions.status(), missions.text().await.unwrap());
+    assert_eq!(status, 200, "{answer}");
+
+    server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
     let _ = fs::remove_dir_all(root);
 }
 

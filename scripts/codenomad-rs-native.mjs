@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants, accessSync, realpathSync } from "node:fs"
-import { access, mkdir } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
@@ -15,7 +15,6 @@ import { fixturePath } from "./native-fixture-location.mjs"
 import { sseReader } from "./perf/lib.mjs"
 
 const repo = path.resolve(import.meta.dirname, "..")
-const bundles = path.join(repo, "packages/opencode-plugins/dist/plugins")
 const executable = `codenomad-rs${process.platform === "win32" ? ".exe" : ""}`
 const execFileAsync = promisify(execFile)
 const postJson = body => ({
@@ -42,12 +41,12 @@ export function primaryFixture(fixture, backend) {
   return fixture
 }
 
-/** Provisioning uses the Rust server's normal installer against the daemon's private config. */
+/** The Rust server against a private OpenCode. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
+  prepare = async () => ({}), beforeServer,
   deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, afterShutdown,
-  missions = false, missionsRead = false, httpConnections, routeTrace, onNativeRequest, beforeNativeEventChunk,
+  missions = false, missionsRead = false, serverEnv, httpConnections, routeTrace, onNativeRequest, beforeNativeEventChunk,
   rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
@@ -85,20 +84,12 @@ export async function withCodenomadRs({
   const server = resolveLocalExecutable(process.env.RUNE_SERVER_EXE ??
     path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "packages/server-rs/target", "debug", executable), "codenomad-rs executable")
   if (catalog) assertFixtureRegistry(catalog)
-  const provision = plugins === true ? "1" : plugins
-  if (provision && !fixturePluginAssets) {
-    await access(bundles).catch(cause => {
-      throw Error("Build plugin assets with `bun run --cwd packages/opencode-plugins build`", { cause })
-    })
-  }
   let callback, handlerFailure, backendCleanup
   const handlers = new Set()
   const backendOutputs = []
   const result = await withProductRuntime(cli, prepare, async ({
     client, connection, env, root, requests, providerRequests, quotaOrigin, requestKind, daemonLog, daemonOutputFiles,
   }) => {
-    const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
-    if (provision && fixturePluginAssets) await access(pluginAssets)
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
     const lifetime = new AbortController()
@@ -117,6 +108,7 @@ export async function withCodenomadRs({
         injectAuthorization: authorization,
         socketAttestation: connection.socketAttestation,
         beforeEventChunk: beforeNativeEventChunk,
+        acceptUpgrade: url => url.pathname === "/api/experimental/client-mcp",
         onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && (async (req, res, url) => {
           lifetime.signal.throwIfAborted()
           observeNativeRequest?.(req.method, url.pathname, url.search)
@@ -181,6 +173,8 @@ export async function withCodenomadRs({
             CNRS_FIXTURE_STDIN_STOP: "1",
             CNRS_SERVER_PASSWORD: password,
             CNRS_FIXTURE_PROVIDERS: quotaOrigin,
+            // Read at each start: a scenario can change it before a restart.
+            ...serverEnv,
             ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
             ...(missions || missionsRead ? { CNRS_FIXTURE_MISSIONS_READ: "1" } : {}),
             ...(missions ? { CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),
@@ -189,7 +183,7 @@ export async function withCodenomadRs({
             ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
             ...(wslKernel || genericKernel ? { CNRS_FIXTURE_WSL_KERNEL: wslKernel ? "1" : "generic" } : {}),
             ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
-            ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
+            CNRS_OPENCODE_PROFILE_ROOT: root,
           },
           shutdown: stoppedDeveloper ? "codenomad:shutdown\n" : "shutdown\n",
           redact: [password],
@@ -280,7 +274,7 @@ export async function withCodenomadRs({
         return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
           backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
           countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
-          stopServer: stop, serverClosed: host.closed, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
+          stopServer: stop, killServer: () => host.kill(), serverClosed: host.closed, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
           async restart() {
             await stop()
             return launchBackend(options, identity)

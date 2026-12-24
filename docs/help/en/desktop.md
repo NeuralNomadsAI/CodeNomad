@@ -12,7 +12,7 @@ For a local project, the **File** menu and the Command Palette can open the acti
 
 Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. When you close or reload a window or quit the app, CodeNomad releases its backend project connections once the window state is saved. Startup restore reconnects the saved tabs; see [Projects](projects.md). OpenCode work and scheduled Missions can continue after the window closes.
 
-Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible local windows with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
+Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible windows, including those of other computers connected to this server, with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
 
 An agent can open **Settings** from the main window, select the `settings` window, change preferences and close it. Unsaved changes use the same confirmations as manual input.
 Native pointer and keyboard input in the app window requires its main page. Use the separate browser-preview tools for a conversation's web preview.
@@ -43,10 +43,10 @@ For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG`
 ## Settings and startup restore {#preferences-startup}
 
 1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
-2. In **General**, turn **Restore previous state** on or off.
-3. Use **Clear saved startup state** to clear this window’s saved restore data, reset the profile’s saved window list, and clear saved placements for its other windows. It applies immediately, without a confirmation.
+2. In **General**, turn **Restore previous state** on or off. If the switch is disabled while the window applies a change, wait for it to become available before quitting.
+3. Before choosing **Clear saved startup state**, back up important unsent drafts from every open window in this profile. The action resets the saved window list and clears saved startup data and window positions without asking for confirmation.
 
-Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Clearing startup state removes those saved items from this window and preserves CodeNomad configuration and OpenCode conversations. Save any important unsent draft elsewhere first.
+Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Each open window applies the clear separately. CodeNomad settings and OpenCode conversations are preserved.
 
 Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation.
 

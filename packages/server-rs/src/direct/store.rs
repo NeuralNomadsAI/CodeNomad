@@ -6,12 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use super::model::{
-    Choice, DeliveryState, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, MAX_MESSAGES_PER_THREAD,
-    MAX_STORE_BYTES, MAX_THREADS, MessageKind, PersistedStore, Sender, SourceRef, ThreadTarget, new_id,
-    new_opencode_message_id,
+    Choice, DeliveryState, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, FormCard, FormStatus,
+    MAX_MESSAGES_PER_THREAD, MAX_STORE_BYTES, MAX_THREADS, MessageFile, MessageKind, PersistedStore, Sender, SourceRef,
+    ThreadTarget, new_id, new_opencode_message_id,
 };
 use crate::{fs_util::private_io, shared::panic_guard::Lock};
 
@@ -29,6 +29,9 @@ pub struct DirectState {
     /// Per-(thread_id, client_message_id) async mutex so concurrent retries of the same reply
     /// serialize and execute at most one OpenCode session delivery.
     reply_locks: Lock<HashMap<(String, String), Arc<AsyncMutex<()>>>>,
+    pub(super) form_drafts: super::form_drafts::Drafts,
+    /// Threads that just received an agent message, for voice calls in progress.
+    arrivals: broadcast::Sender<String>,
 }
 
 #[derive(Default)]
@@ -46,6 +49,7 @@ pub struct PublishInput {
     pub choices: Vec<Choice>,
     pub source_ref: Option<SourceRef>,
     pub client_message_id: Option<String>,
+    pub form: Option<FormCard>,
 }
 
 pub struct PublishOutcome {
@@ -89,6 +93,8 @@ impl DirectState {
             write_budget_bytes: WRITE_BUDGET_BYTES,
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
+            form_drafts: super::form_drafts::Drafts::new(data_dir),
+            arrivals: broadcast::channel(MAX_THREADS).0,
         }
     }
 
@@ -100,7 +106,17 @@ impl DirectState {
             write_budget_bytes,
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
+            form_drafts: super::form_drafts::Drafts::new(data_dir),
+            arrivals: broadcast::channel(MAX_THREADS).0,
         }
+    }
+
+    pub fn arrivals(&self) -> broadcast::Receiver<String> {
+        self.arrivals.subscribe()
+    }
+
+    pub fn arrived(&self, thread_id: &str) {
+        let _ = self.arrivals.send(thread_id.to_owned());
     }
 
     pub fn reply_lock(&self, thread_id: &str, client_message_id: &str) -> Arc<AsyncMutex<()>> {
@@ -231,7 +247,11 @@ impl DirectState {
             && let Some(existing) = next_threads[idx]
                 .messages
                 .iter()
-                .find(|m| m.sender == Sender::Agent && m.client_message_id.as_deref() == Some(cid))
+                .find(|m| {
+                    m.sender == Sender::Agent
+                        && m.client_message_id.as_deref() == Some(cid)
+                        && m.form.is_some() == input.form.is_some()
+                })
                 .cloned()
         {
             return Ok(PublishOutcome { thread: next_threads[idx].clone(), message: existing, deduplicated: true });
@@ -258,6 +278,7 @@ impl DirectState {
             sender: Sender::Agent,
             kind: input.kind,
             text: input.text,
+            files: Vec::new(),
             choices: input.choices,
             in_reply_to: None,
             choice_id: None,
@@ -266,6 +287,7 @@ impl DirectState {
             device_id: None,
             created_at: now_ms,
             delivery: None,
+            form: input.form,
         };
         thread.messages.push(message.clone());
         trim_messages(&mut thread.messages);
@@ -286,7 +308,12 @@ impl DirectState {
 
     /// Records (or looks up) a human reply under its `client_message_id` and persists it as
     /// `Pending` with a stable OpenCode `msg_...` ID BEFORE any upstream POST is attempted.
-    pub fn prepare_user_reply(&self, input: ReplyInput, now_ms: u64) -> Result<PreparedReply, StoreError> {
+    pub fn prepare_user_reply(
+        &self,
+        input: ReplyInput,
+        files: Vec<MessageFile>,
+        now_ms: u64,
+    ) -> Result<PreparedReply, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let inner = self.load_locked(&mut slot)?;
         let idx = inner
@@ -304,6 +331,7 @@ impl DirectState {
             .cloned()
         {
             if existing.text != input.text
+                || existing.files != files
                 || existing.in_reply_to != input.in_reply_to
                 || existing.choice_id != input.choice_id
                 || existing.source_ref != input.source_ref
@@ -358,6 +386,7 @@ impl DirectState {
             sender: Sender::User,
             kind: MessageKind::Reply,
             text: input.text,
+            files,
             choices: Vec::new(),
             in_reply_to: input.in_reply_to,
             choice_id: input.choice_id,
@@ -372,6 +401,7 @@ impl DirectState {
                 error: None,
                 attempts: 0,
             }),
+            form: None,
         };
         thread.messages.push(message.clone());
         trim_messages(&mut thread.messages);
@@ -494,14 +524,62 @@ impl DirectState {
             return Ok((thread.clone(), false));
         }
         let resolved_id = thread.messages[target_pos].id.clone();
-        let remaining_unread =
-            thread.messages[target_pos + 1..].iter().filter(|m| m.sender == Sender::Agent).count() as u32;
+        let remaining_unread = thread.messages[target_pos + 1..].iter().filter(|m| m.counts_as_unread()).count() as u32;
         thread.last_read_message_id = Some(resolved_id);
         thread.unread_count = remaining_unread;
         self.persist(&next_threads)?;
         let out = next_threads[idx].clone();
         inner.threads = next_threads;
         Ok((out, true))
+    }
+
+    /// `(session, form)` of every card still waiting for an answer.
+    pub fn pending_forms(&self) -> Vec<(String, String)> {
+        let mut slot = self.store.lock().unwrap();
+        let Ok(inner) = self.load_locked(&mut slot) else { return Vec::new() };
+        let messages = inner.threads.iter().flat_map(|thread| &thread.messages);
+        messages
+            .filter(|message| message.has_pending_form())
+            .filter_map(|message| message.form.as_ref())
+            .map(|form| (form.session_id.clone(), form.id.clone()))
+            .collect()
+    }
+
+    pub fn form_card(&self, thread_id: &str, form_id: &str) -> Result<FormCard, StoreError> {
+        let thread = self.get_thread(thread_id)?;
+        let mut cards = thread.messages.into_iter().filter_map(|message| message.form);
+        cards.find(|form| form.id == form_id).ok_or(StoreError::NotFound("Question not found"))
+    }
+
+    /// Records the end of a form; `None` when no card was waiting for it.
+    pub fn settle_form(
+        &self,
+        form_id: &str,
+        status: FormStatus,
+        answer: Option<serde_json::Value>,
+    ) -> Result<Option<DirectThread>, StoreError> {
+        let mut slot = self.store.lock().unwrap();
+        let inner = self.load_locked(&mut slot)?;
+        let waits = |message: &DirectMessage| {
+            message.has_pending_form() && message.form.as_ref().is_some_and(|form| form.id == form_id)
+        };
+        let Some(idx) = inner.threads.iter().position(|thread| thread.messages.iter().any(waits)) else {
+            return Ok(None);
+        };
+        let mut next_threads = inner.threads.clone();
+        let thread = &mut next_threads[idx];
+        if let Some(form) = thread.messages.iter_mut().find(|m| waits(m)).and_then(|m| m.form.as_mut()) {
+            form.status = status;
+            form.answer = answer;
+        }
+        thread.needs_reply = recompute_needs_reply(&thread.messages);
+        thread.unread_count = recompute_unread_count(thread);
+        let id = thread.id.clone();
+        let bytes = compact_to_budget(&mut next_threads, &id, self.write_budget_bytes)?;
+        self.persist_bytes(&bytes)?;
+        let out = next_threads.iter().find(|thread| thread.id == id).cloned();
+        inner.threads = next_threads;
+        Ok(out)
     }
 
     /// Returns true if `message_id` in `thread_id` is still unread or awaiting a human reply
@@ -524,6 +602,9 @@ impl DirectState {
         if !unread {
             return false;
         }
+        if thread.messages[msg_pos].form.is_some() {
+            return thread.messages[msg_pos].has_pending_form();
+        }
         // If any delivered user reply arrived after `msg_pos`, treat as already handled.
         !thread.messages[msg_pos + 1..].iter().any(|m| {
             m.sender == Sender::User && m.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
@@ -532,7 +613,13 @@ impl DirectState {
 }
 
 fn recompute_needs_reply(messages: &[DirectMessage]) -> bool {
-    let Some(last_ask_pos) = messages.iter().rposition(|m| m.sender == Sender::Agent && m.kind.expects_reply()) else {
+    // A form waits for its own answer; a message never settles it.
+    if messages.iter().any(DirectMessage::has_pending_form) {
+        return true;
+    }
+    let Some(last_ask_pos) =
+        messages.iter().rposition(|m| m.sender == Sender::Agent && m.kind.expects_reply() && m.form.is_none())
+    else {
         return false;
     };
     !messages[last_ask_pos + 1..]
@@ -556,7 +643,7 @@ fn recompute_unread_count(thread: &DirectThread) -> u32 {
         .as_deref()
         .and_then(|cur| thread.messages.iter().position(|m| m.id == cur))
         .map_or(0, |pos| pos + 1);
-    thread.messages[start..].iter().filter(|m| m.sender == Sender::Agent).count() as u32
+    thread.messages[start..].iter().filter(|m| m.counts_as_unread()).count() as u32
 }
 
 fn trim_messages(messages: &mut Vec<DirectMessage>) {

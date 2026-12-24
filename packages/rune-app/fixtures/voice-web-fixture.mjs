@@ -149,7 +149,6 @@ async function check(page,origin) {
   }
   await routeGithubStars(page, origin)
   await page.goto(`${origin}/?locale=en`)
-  await activateControl(page,button('Connect'))
   await activateControl(page,button(`project · ${directory}`))
   await page.getByText('Start a conversation',{exact:true}).waitFor({state:'attached'})
   await activateControl(page,button('More actions').first())
