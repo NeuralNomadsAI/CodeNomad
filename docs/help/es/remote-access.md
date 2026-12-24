@@ -136,7 +136,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 En la barra de pestañas, un servidor identifica un proyecto remoto y una ventana de aplicación identifica un SideCar.
 
-En un dispositivo vinculado, **Explorar** muestra por defecto las pestañas recientes del equipo anfitrión. Selecciona el teléfono para ver las pestañas abiertas desde la aplicación móvil o el globo terráqueo para ver las del navegador.
+En un teléfono o navegador vinculado, **Pestañas recientes** muestra primero las pestañas abiertas desde él. Para ver las del equipo anfitrión o de otro dispositivo, selecciónalo en **Explorar**.
 
 En **Explorar**, el nombre y el icono del dispositivo seleccionado usan el color de acento del tema. Los campos de dirección del servidor y de búsqueda permanecen encima de sus listas al desplazarte. **SideCars** se mantiene al pie de la columna, debajo del separador.
 
