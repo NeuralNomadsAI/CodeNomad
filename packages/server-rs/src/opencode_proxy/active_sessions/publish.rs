@@ -108,6 +108,9 @@ async fn arm_and_confirm_publication(
     } = scan;
 
     for _pass in 0..2 {
+        // One whose deletion began during this request: its status was read before.
+        owned_proofs.retain(|sid, _| !ctx.app.session_being_deleted(sid));
+        active.retain(|sid, _| !ctx.app.session_being_deleted(sid));
         let (final_distinct, final_sid_idx) = dedup_owned_proofs(owned_proofs);
         let arm_proofs = final_distinct.clone();
         let guard = tokio::select! {

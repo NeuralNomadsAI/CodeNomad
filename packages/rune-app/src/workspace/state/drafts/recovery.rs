@@ -68,7 +68,7 @@ fn reserve_recovery_keys_with(
 }
 
 /// Records confirmed deletion of the active conversation (e.g. native `session.deleted`)
-/// so its authored draft is recovered as soon as the session is unselected, switched, or closed.
+/// so it is left, and its authored draft recovered once unselected, switched, or closed.
 pub fn note_session_deleted(s: &mut State) {
     let Some(id) = crate::workspace::state::active_session(s).map(str::to_owned) else {
         return;
@@ -85,6 +85,7 @@ pub fn note_session_deleted(s: &mut State) {
         recover_missing_session_draft(s, &id);
         return;
     }
+    s.session_actions.note_deleted_elsewhere(&id);
     if let Some(ui) = &mut s.workspace
         && let Some(entry) = ui.entries.get_mut(ui.active)
     {

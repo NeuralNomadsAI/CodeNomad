@@ -279,6 +279,7 @@ impl Reader {
         self.fence = stamp;
         *connection_lost = false;
         self.read_retries = 0;
+        self.unreadable = false;
         self.initial = false;
         self.cold_start = false;
         self.historical = self.anchored.is_some() && page.newer.is_some();
@@ -433,13 +434,21 @@ impl Reader {
             return Ok(Turn::Stop);
         }
         let diagnostic = fence::read_diagnostic(&error);
-        match fence::decide_sync_read_error(
-            matches!(self.anchored, Some(demand::Target::Around(_))),
-            error.is::<history::AnchorMissing>(),
-            &diagnostic,
-            error.downcast_ref::<reqwest::Error>().is_some(),
-            self.read_retries,
-        ) {
+        let is_reqwest = error.downcast_ref::<reqwest::Error>().is_some();
+        // A history nothing will ever read gives every retry the same answer.
+        let unreadable = !is_reqwest && backend.history_unreadable().is_some();
+        let action = if unreadable {
+            SyncReadErrorAction::ParkAndFail
+        } else {
+            fence::decide_sync_read_error(
+                matches!(self.anchored, Some(demand::Target::Around(_))),
+                error.is::<history::AnchorMissing>(),
+                &diagnostic,
+                is_reqwest,
+                self.read_retries,
+            )
+        };
+        match action {
             SyncReadErrorAction::FallbackAroundToLatest => {
                 self.anchored = Some(demand::Target::Latest);
                 self.quiet = Instant::now();
@@ -452,7 +461,17 @@ impl Reader {
                 eprintln!("Rune history refresh failed: {diagnostic}");
                 self.dirty = false;
                 self.parked = true;
-                reader_event(reading, self.generation, out, wake, Event::Failed).await;
+                if unreadable {
+                    self.live_without_window();
+                }
+                reader_event(
+                    reading,
+                    self.generation,
+                    out,
+                    wake,
+                    Event::Failed(unreadable),
+                )
+                .await;
             }
         }
         Ok(Turn::Process)

@@ -46,13 +46,16 @@ fn only_releases_below_the_minimum_are_refused() {
     for below in ["2.4.1", "2.3.2", "1.9.99", "2.2.10", "2.4.1+build.7", "0.0.0-beta-12"] {
         assert!(below_minimum(below), "{below}");
     }
-    for admitted in ["2.4.2", "2.4.10", "3.0.0", "2.5.0+local", "dev", "2.4.1-rc.1", "2.4"] {
+    for admitted in ["2.4.3", "2.4.10", "3.0.0", "2.5.0+local", "dev", "2.4.1-rc.1", "2.4"] {
         assert!(!below_minimum(admitted), "{admitted}");
     }
     let refusal = Refusal::Unsupported { actual: "2.4.1".into(), reason: "native_contract" };
     let text = refusal.to_string();
     assert!(text.starts_with("opencode_update_required: OpenCode 2.4.1; requires the background"), "{text}");
-    assert!(text.ends_with("Mission Automations and the browser permission check of 2.4.2"), "{text}");
+    assert!(
+        text.ends_with("Mission Automations, the browser permission check and the space write route of 2.4.3"),
+        "{text}"
+    );
 }
 
 fn contract_document() -> Value {
@@ -171,7 +174,7 @@ async fn fake_daemon(password: &'static str, pid: u64) -> (String, Arc<std::sync
             let (status, body) = if !head.contains(&auth) {
                 ("401 Unauthorized", String::new())
             } else if head.starts_with("get /api/info ") {
-                ("200 OK", json!({"version": "2.4.2", "pid": pid, "urls": []}).to_string())
+                ("200 OK", json!({"version": "2.4.3", "pid": pid, "urls": []}).to_string())
             } else {
                 ("404 Not Found", String::new())
             };
@@ -238,7 +241,7 @@ async fn discovery_authenticates_a_running_daemon_and_starts_a_missing_one() {
 
     fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
     let found = lifecycle.discover(soon()).await.unwrap().unwrap();
-    assert_eq!((found.url.as_str(), found.version.as_str(), found.pid), (&*format!("{url}/"), "2.4.2", 4242));
+    assert_eq!((found.url.as_str(), found.version.as_str(), found.pid), (&*format!("{url}/"), "2.4.3", 4242));
 
     // Stopped, no registration and no configured port: absence, then one start.
     fs::write(dir.join("status.txt"), "stopped\n").unwrap();
@@ -445,7 +448,7 @@ async fn gated_fake_daemon(
                     counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     reached.notify_waiters();
                     release.notified().await;
-                    ("200 OK", json!({"version": "2.4.2", "pid": pid, "urls": []}).to_string())
+                    ("200 OK", json!({"version": "2.4.3", "pid": pid, "urls": []}).to_string())
                 } else {
                     ("404 Not Found", String::new())
                 };
@@ -606,7 +609,7 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
                         } else if head.starts_with("get /api/info ") {
                             info_hits.fetch_add(1, Ordering::SeqCst);
                             info_seen.notify_waiters();
-                            ("200 OK", json!({"version": "2.4.2", "pid": 303, "urls": []}).to_string())
+                            ("200 OK", json!({"version": "2.4.3", "pid": 303, "urls": []}).to_string())
                         } else {
                             ("404 Not Found", String::new())
                         };
@@ -753,8 +756,8 @@ async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status()
                             ("401 Unauthorized", String::new())
                         } else if head.starts_with("get /api/info ") {
                             match mode.load(Ordering::SeqCst) {
-                                0 => ("200 OK", json!({"version": "2.4.2", "pid": 401, "urls": []}).to_string()),
-                                1 => ("200 OK", json!({"version": "2.4.2", "pid": 402, "urls": []}).to_string()),
+                                0 => ("200 OK", json!({"version": "2.4.3", "pid": 401, "urls": []}).to_string()),
+                                1 => ("200 OK", json!({"version": "2.4.3", "pid": 402, "urls": []}).to_string()),
                                 2 => ("404 Not Found", String::new()),
                                 _ => ("500 Internal Server Error", String::new()),
                             }

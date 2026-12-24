@@ -10,7 +10,7 @@ fn cli(dir: &Path, name: &str, status: &str) -> String {
     fs::write(dir.join("status.txt"), format!("{status}\n")).unwrap();
     // Fail any unexpected start locally, before the service route can check npm.
     fs::write(dir.join("start.txt"), "unexpected-start\n").unwrap();
-    write_fake_cli(dir, name, "2.4.2")
+    write_fake_cli(dir, name, "2.4.3")
 }
 
 async fn action(app: &Arc<App>, body: Value) -> Status {
@@ -29,7 +29,7 @@ async fn d2_reload_does_not_start_a_disappearing_service() {
         let file = status_file.clone();
         async move {
             fs::write(file, "stopped\n").unwrap();
-            axum::Json(json!({"version":"2.4.2", "pid":17, "urls":[]}))
+            axum::Json(json!({"version":"2.4.3", "pid":17, "urls":[]}))
         }
     });
     let (url, server) = start_server(Router::new().route("/api/info", info)).await;
@@ -52,7 +52,7 @@ async fn d2_reload_does_not_follow_a_replacement_at_the_same_url() {
     let seen = reloads.clone();
     let info = axum::routing::get(move || {
         let pid = pid.fetch_add(1, Ordering::SeqCst);
-        async move { axum::Json(json!({"version":"2.4.2", "pid":pid, "urls":[]})) }
+        async move { axum::Json(json!({"version":"2.4.3", "pid":pid, "urls":[]})) }
     });
     let reload = axum::routing::post(move || {
         seen.fetch_add(1, Ordering::SeqCst);
@@ -71,7 +71,7 @@ async fn d2_reload_does_not_follow_a_replacement_at_the_same_url() {
 #[tokio::test]
 async fn d3_unreadable_profile_blocks_stop() {
     let Some(dir) = sandbox().await else { return };
-    let running = spawn_daemon("2.4.2", 17, true).await;
+    let running = spawn_daemon("2.4.3", 17, true).await;
     let binary = cli(&dir, "fixture", &running.url);
     let profile = dir.join("config.yaml");
     assert!(opencode::launch::daemon_environment_from_config(Some(&profile)).is_ok());
@@ -97,7 +97,7 @@ async fn d4_new_selection_does_not_inherit_pending_discovery_error() {
     let Some(dir) = sandbox().await else { return };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let first = cli(&dir.join("a"), "old", &format!("http://{}", listener.local_addr().unwrap()));
-    let second = spawn_daemon("2.4.2", 22, true).await;
+    let second = spawn_daemon("2.4.3", 22, true).await;
     let next = cli(&dir.join("b"), "new", &second.url);
     let native = Native::connect(&first).unwrap();
     let acquire = |n: Native| async move { n.acquire(Instant::now() + daemon::TIMEOUT).await.map(|ep| ep.pid) };
@@ -124,8 +124,8 @@ async fn d4_new_selection_does_not_inherit_pending_discovery_error() {
 #[tokio::test]
 async fn d5_existing_workspace_follows_adopted_binary() {
     let Some(dir) = sandbox().await else { return };
-    let a = spawn_daemon("2.4.2", 11, true).await;
-    let b = spawn_daemon("2.4.2", 22, true).await;
+    let a = spawn_daemon("2.4.3", 11, true).await;
+    let b = spawn_daemon("2.4.3", 22, true).await;
     let old = cli(&dir.join("a"), "old", &a.url);
     let new = cli(&dir.join("b"), "new", &b.url);
     let (app, _) = test_app(&dir, &old);

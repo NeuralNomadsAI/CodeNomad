@@ -475,6 +475,18 @@ pub(crate) fn is_stale_reused_socket_error(err: &reqwest::Error) -> bool {
     matched
 }
 
+/// The same request on a connection of its own that waits for the answer however long OpenCode
+/// works; the caller bounds it.
+pub(crate) fn without_idle_limit(request: RequestBuilder) -> Result<RequestBuilder, reqwest::Error> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .pool_max_idle_per_host(0)
+        .build()?;
+    let request = request.build_split().1?;
+    Ok(RequestBuilder::from_parts(client, request))
+}
 /// Sends an upstream request, retrying **once** on a fresh connection when an idempotent
 /// `GET` or `HEAD` fails before receiving any HTTP response due to a stale reused keep-alive socket.
 pub(crate) async fn send_idempotent_with_retry(request: RequestBuilder) -> Result<reqwest::Response, reqwest::Error> {

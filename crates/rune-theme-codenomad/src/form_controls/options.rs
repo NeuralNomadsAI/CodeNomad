@@ -74,22 +74,24 @@ fn option_copy(label: &str, desc: Option<&str>, label_color: Color, desc_color: 
         .shrink()
         .min_w(0.0)
         .gap(t.space(Space::Xxs).px())
-        .child(
+        .child(layout::own_direction(
             text(label)
                 .key("label")
                 .text_role(TextRole::Button)
                 .color(label_color)
                 .wrap_anywhere(),
-        )
+            label,
+        ))
         .a11y_hidden();
     if let Some(d) = desc {
-        copy = copy.child(
+        copy = copy.child(layout::own_direction(
             text(d)
                 .key("description")
                 .text_role(TextRole::Small)
                 .color(desc_color)
                 .wrap_anywhere(),
-        );
+            d,
+        ));
     }
     copy
 }

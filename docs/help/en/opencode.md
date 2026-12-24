@@ -17,7 +17,7 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 
 | Classification | Current requirement | Meaning |
 | --- | --- | --- |
-| Minimum | OpenCode **2.4.2** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
+| Minimum | OpenCode **2.4.3** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
 | Recommended | See **Version details**. | Recommendation for the connected CodeNomad server. |
 | Unverified | A newer or custom version not fully validated | Not rejected merely for being untested; the connected service's actual API contracts are checked. |
 

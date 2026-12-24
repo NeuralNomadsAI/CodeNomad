@@ -62,6 +62,14 @@ too; pruning runs on the plugin.
   local regular file are eligible. Resolved candidate paths, blobs directories
   and lasting negative causes (refused path, unknown schema) are cached per
   daemon generation; transient errors stay uncached.
+- **The server's own `OPENCODE_DB`**: the daemon environment above leaves it
+  out, while an OpenCode started outside CodeNomad may carry it. When the server
+  process has it, the file it names (same path and `blobs/` rules) is a second
+  candidate: the only one when the usual file is absent; otherwise one proof
+  below stores one value, looks for it in both files and keeps the one holding
+  it. An empty variable counts as absent. Remaining case: the variable set only
+  in the terminal that started OpenCode. No OpenCode route gives its database
+  path, so that database is not read and cleanup is refused.
 - **Database binding proof** (`proof.rs`):
   1. Once per `(endpoint url, pid, version, generation, canonical path, file
      identity)` (cached in an 8-entry LRU), the daemon stores a fresh random
@@ -94,8 +102,8 @@ too; pruning runs on the plugin.
     this already corrupts the daemon's own database. Replacing the file with
     its `-wal` and `-shm` is refused, and Windows refuses the replacement
     itself. Custom-channel builds whose version omits a numeric
-    `major.minor.patch` base and external daemons with non-default `OPENCODE_DB`
-    fall back to the plugin.
+    `major.minor.patch` base, and external daemons whose `OPENCODE_DB` the
+    server does not have, fall back to the plugin where it can answer.
 - **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
   SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,
   so the broker never creates, writes or checkpoints the main database file.
@@ -383,12 +391,25 @@ snapshot (live or disk copy) stays as painted until bind. If placement
 disagrees (404/403, changed placement or staged revert), the pending preview is
 cleared or trimmed on bind.
 
+A staged undo is known before that read: session lists carry it, and the
+[event hub](../crates/codenomad-client/src/stream/hub/revisions.rs) keeps it up
+to date from the revert events and from undo and redo here. The copy painted on
+click and the last messages painted during placement are cut there
+([`cut_at_undo`](../packages/rune-app/src/session_snapshot.rs)), and the cut copy
+stays at bind when the session confirms the same boundary. A copy saved under an
+undo keeps the boundary it was cut at, in the disk file too, and paints at once
+when the list carries the same one. Otherwise a copy without the boundary row
+proves nothing, since prompt IDs can be random: unless it was saved under a fence
+which still holds, it is not painted before the session read.
+
 After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
 [`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
 in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
 staged revert boundary, declining if outside the tail or if older history remains
 with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
-unhydrated disk stub. A disk stub the reader has scrolled up in waits for the
+unhydrated disk stub. When a staged undo leaves fewer than six of those rows, the
+last messages are read again, up to 100 of them. A message over 16 MiB is left
+out of the last messages; the others are shown. A disk stub the reader has scrolled up in waits for the
 full window. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
 lets the preview survive live SSE deltas while the reader stays provisional
 (`blocks_send`).
@@ -405,6 +426,47 @@ scrolls up while the fast tail is visible,
 captures the live mid-tail bookmark and calls `anchor_in_place` when older rows
 prepend, covered in
 [`cold_progressive.rs`](../packages/rune-app/src/launcher/session_switch_ux_tests/cold_progressive.rs).
+
+When the window gives up and the screen has no row for the conversation, the
+[reader](../packages/rune-app/src/chat/reader/preview.rs) asks for the same fast
+tail once, then for the undo boundary from the session
+(`prefetch_last_messages`). It stays a provisional preview: the window replaces
+it and finds the bookmark untouched. A bookmark on an older message gets no
+preview; rows a filter hides stay hidden. Once the window says nothing will ever
+read the history, the client stops retrying. It is asked again only when its
+rows are dropped or the user retries, and, for a reply it caught under way, when
+a failed read reports again: the live reader does not hold that row. That reading
+replaces only an unfinished reply, never with less than is shown; rows which
+arrive or are sent while it is on its way come after it. When OpenCode answers
+again and the screen has no row, the same read does not wait for the window. A
+read lost to a reconnection or a failure is made once more, no further.
+
+With a lasting cause (`history_unreadable`), no window is coming and nothing
+waits for one: the user can send, queue, run commands and follow the replies
+live below the last messages. Revert, fork, edit, undo, redo and cleanup stay
+refused, since they need the real history. A lost connection or a passing
+failure waits for a window again. Until a window is read, or a new connection or
+conversation, the client keeps only the newest rows and the replies still under
+way.
+
+Rows on screen stay until something replaces them: the window, another
+conversation, or the deletion of this one or its project. A preview whose fence closes
+(reconnection, history change, stopped project) loses its authority, not its
+display: it stays provisional, so what a provisional row forbids stays forbidden
+while the window read goes on. Confirmed rows set aside for a preview come back
+instead. A revert made elsewhere drops the preview, whose rows may hold what was
+undone. The empty conversation screen needs a window, or a preview, known to be
+empty. A cleanup clears an installed window, so the last messages may replace it
+while the next one is refused. A copy saved under a fence which still holds, the
+last messages and a prefetched page are cut at a staged undo, so they are admitted
+as a window: the undo row need not be among their rows. Admission never reopens a
+window closed by a change. A copy read from disk or kept through a lost connection
+is admitted only when the list and the session agree on the undo it was cut at.
+Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
+confirmed rows come back or the last messages are read. Admission gives no write:
+while the reader is provisional, undo, fork, edit and per-message cleanup are
+refused. Redo and the whole-conversation cleanup stay offered, being proven by the
+server: a window refused for an oversized message leaves the preview for good.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
@@ -438,22 +500,48 @@ return immediately without interruption or retry
 
 Choose **Fork after this message** on a saved prompt. The fork should
 include that prompt even if the next native message is hidden in the UI.
-[Dispatch](../packages/rune-app/src/chat/message_actions/dispatch.rs)
-cancels a pending search destination and reserves a navigation ticket.
+OpenCode copies every message in one transaction before it answers, so a fork of
+a long conversation takes long.
+[The forks in flight](../packages/rune-app/src/chat/message_actions/forks.rs)
+belong to the application, not to the displayed conversation: the button shows
+the copy running and ignores another click, everything else stays usable, and the
+copy opens only if its source is still displayed and nothing navigated since the
+click; otherwise it stays in the session list.
 
-[The fork client](../crates/codenomad-client/src/message_actions/session_ops.rs)
-picks the boundary by scanning `GET .../message?limit=200&order=desc` backward,
-tracking the immediate native successor and rejecting incomplete assistant targets. In
-[the fork fixtures](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
-forking after `prompt` when a `system` row `hidden` follows it
-(`fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes`) sends
-`POST .../fork` with `{"before":"hidden"}` and requires `data.fork.boundary`
-`{"type":"before","messageID":"hidden"}`. When `prompt` is the tail row, it
-sends `{}` and requires `{"type":"through","messageID":"prompt"}`. On a match,
-[session selection](../packages/rune-app/src/launcher/sessions/select.rs) opens
-the new session while the ticket stays current and no selection or search jump
-is pending; otherwise the fork stays in the session list.
+[The fork client](../crates/codenomad-client/src/message_actions/fork.rs) asks
+`POST /api/workspaces/:id/session-history/fork` with the `messageID`
+([route](../packages/server-rs/src/sessions/history/navigation/fork.rs)): the
+server reads the following message in OpenCode's database, whatever its
+distance from the tail, and answers with its machine's time, which is OpenCode's.
+Where it cannot read, the client scans
+`GET .../message?limit=200&order=desc` backward, for at most 64 pages and 15 s.
+It then sends `POST .../fork` (`{"before":"<next>"}`, or `{}` for the tail row)
+with a one-hour deadline, and requires `data.fork.boundary` to match (`before`
+the next row, `through` the chosen tail).
 
+An answer lost on the way (connection, gateway, OpenCode replaced) is settled by
+reading: the same route without `messageID` says whether the server is still
+waiting on a fork of this conversation, and a copy of the boundary whose
+`time.created` is at or after the server's time is adopted. Two windows forking
+the same point at the same moment may open each other's identical copy. The fork
+has failed when the server waits no more and no such copy exists, or at once
+against a server that gives no time. A lost server ends the `POST` (natively,
+TCP keepalive finds one gone silent), closing the source's project ends it with a
+refusal that is not shown, and closing the application drops it.
+
+On the server a fork or a session deletion may take up to 30 minutes
+([`long_write.rs`](../packages/server-rs/src/sessions/long_write.rs)), including
+through [the relay to a registered server](../packages/server-rs/src/previews/backend/relay.rs).
+Once sent, it is kept that long after its caller leaves, holds its session
+admission and releases the checkout ones, so a worktree deletion never waits on
+it. Stopping the server does not wait for it either. While a conversation is
+being deleted, `GET /api/session/active` leaves it out and answers for the
+others.
+
+OpenCode has one database connection and a copy's or a deletion's transaction
+holds it: until it ends, its other requests that read or write the database
+wait, a conversation not yet loaded can be slow to open and conversation
+statuses can be unavailable.
 **Check the sidebar before and after reopening the project.** A fork
 appears at the root on both reads. In `session.forked`, `data.parentID`
 names the source copied through the chosen boundary. The

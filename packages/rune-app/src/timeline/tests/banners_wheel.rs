@@ -12,7 +12,8 @@ pub(super) fn check(
     // natively, and returning to the rail on the next frame scrolls the rail natively.
     rt.update(|s, _| owner(s).outline_error = false);
     settle(&mut rt);
-    rt.update(|s, tx| navigation::select(s, "row-26:User:0:false", tx));
+    // This marker stays visible in the rail throughout the burst, so nothing glides the rail back.
+    rt.update(|s, tx| navigation::select(s, "row-20:User:0:false", tx));
     settle(&mut rt);
     rt.update(|s, _| owner(s).outline_error = true);
     rt.frame(0.016);

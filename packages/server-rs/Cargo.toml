@@ -66,7 +66,7 @@ qrcode = { version = "0.14", default-features = false }
 # Live voice WebSocket gateway (`/api/speech/conversation/live`, already in lock via opentunnel).
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 # Native read-only SQLite outline reader (sessions/history/native).
-rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

@@ -108,7 +108,8 @@ pub(in crate::stream) async fn relay(
     let catalogues = (own && value["type"] == "instance.event")
         .then(|| match native["type"].as_str() {
             Some("command.updated") => Some(WorkspaceEvent::CommandsChanged),
-            Some("agent.updated" | "skill.updated") => Some(WorkspaceEvent::MentionsChanged),
+            Some("agent.updated") => Some(WorkspaceEvent::AgentsChanged),
+            Some("skill.updated") => Some(WorkspaceEvent::MentionsChanged),
             Some("config.updated" | "plugin.updated" | "models-dev.refreshed") => {
                 Some(WorkspaceEvent::ComposerCataloguesChanged)
             }

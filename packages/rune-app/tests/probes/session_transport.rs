@@ -63,7 +63,7 @@ pub fn fresh() {
                 }
                 commands.send(prompt("Fresh second")).unwrap();
             }
-            Event::Failed => panic!("fresh session failed"),
+            Event::Failed(_) => panic!("fresh session failed"),
             _ => {}
         }
     }
@@ -129,7 +129,7 @@ pub fn contract() {
                 chunks = 0;
                 commands.send(prompt(prompts[completed])).unwrap();
             }
-            Event::AuthenticationRequired(..) | Event::Failed => panic!("adapter failed"),
+            Event::AuthenticationRequired(..) | Event::Failed(_) => panic!("adapter failed"),
             Event::Sync(_)
             | Event::ReaderSync { .. }
             | Event::ReaderNavigation { .. }

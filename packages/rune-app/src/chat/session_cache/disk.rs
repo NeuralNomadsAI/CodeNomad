@@ -93,7 +93,9 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 scope.placement,
                 entry.disk.can_older,
                 messages,
-                entry.disk.avail_tokens
+                entry.disk.avail_tokens,
+                // Read by position: an application without this field ignores it.
+                entry.disk.cut_at
             ]))
         })
         .collect();
@@ -172,6 +174,10 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     hydrated: false,
                     bookmark: crate::chat::reading::Bookmark::Latest,
                     filter_header: None,
+                    cut_at: value[7]
+                        .as_str()
+                        .filter(|id| super::valid_row_id(id))
+                        .map(str::to_owned),
                 }),
                 warm_bytes: 0,
                 bytes,

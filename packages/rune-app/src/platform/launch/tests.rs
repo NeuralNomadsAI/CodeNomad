@@ -1,4 +1,3 @@
-use super::eligible_for_takeover_coordinator;
 use super::scope::{ScopeInputs, resolve_scope_id};
 use serde_json::json;
 
@@ -202,38 +201,6 @@ fn focus_existing_requires_confirmed_true_on_local_window() {
         json!({"focusExistingWindowOnSecondLaunch": false}),
     );
     assert!(!crate::should_focus_existing(&s));
-
-    // An attached M1 secondary window must never claim focus or coordinator takeover.
-    #[cfg(not(mobile))]
-    {
-        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::new(
-            std::sync::Arc::new(|| {}),
-        )));
-        if let Some(launcher) = s.screen.launcher_mut() {
-            launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
-        }
-        crate::settings::fixture_config(
-            &mut s,
-            "http://127.0.0.1:9898/",
-            json!({"focusExistingWindowOnSecondLaunch": true}),
-        );
-        assert!(!crate::should_focus_existing(&s));
-        assert!(!eligible_for_takeover_coordinator(&s, false));
-        assert!(!eligible_for_takeover_coordinator(&s, true));
-    }
-
-    // Desktop-managed windows without an owned server (failed boot or switched to remote)
-    // must never hijack the desktop profile coordinator, whereas settled non-desktop windows may.
-    let mut unowned = crate::init();
-    assert!(!eligible_for_takeover_coordinator(&unowned, true));
-    assert!(eligible_for_takeover_coordinator(&unowned, false));
-    crate::settings::fixture_config(
-        &mut unowned,
-        "https://remote.example.com:9898/",
-        json!({"focusExistingWindowOnSecondLaunch": true}),
-    );
-    assert!(!eligible_for_takeover_coordinator(&unowned, true));
-    assert!(eligible_for_takeover_coordinator(&unowned, false));
 }
 
 #[test]

@@ -48,7 +48,7 @@ Si un worktree détenu ou l’emplacement d’une conversation ne peut être vé
 Pour modifier les variables d’environnement, utilisez **Avancé → Variables d'environnement**.
 
 1. Ouvrez **Paramètres → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
-2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.2** ; version recommandée/qualifiée : **2.6.7**.
+2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.3** ; version recommandée/qualifiée : **2.6.7**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
 **Redémarrer le service OpenCode**, sous **Dépannage**, redémarre immédiatement. Cette action interrompt les travaux des clients connectés et conserve l’historique des sessions. **Recharger la configuration OpenCode** s’exécute aussi immédiatement ; l’action conserve le processus, recrée les Locations chargées et annule les questions et permissions en attente. Prévoyez d’interrompre le travail avant d’utiliser l’une de ces commandes.
@@ -86,6 +86,11 @@ Voir [Fournisseurs](providers.md), [Intégrations](integrations.md) et [Extensio
 La recherche dans tout l’historique ne se limite pas aux lignes de transcription chargées. Un filtre d’affichage masque sans supprimer ; utilisez [Historique](history.md) pour distinguer recherche, compactage, nettoyage technique et suppression.
 
 Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une autre suppression. Annuler ne défait pas un lot déjà envoyé. Ne réparez pas l’historique en modifiant la base native.
+
+- **Historique illisible : CodeNomad doit tourner sur le même système qu'OpenCode.** OpenCode tourne dans WSL ou sur un autre ordinateur : lancez CodeNomad dans ce même système.
+- **Historique illisible : mettez CodeNomad à jour pour cette version d'OpenCode.** Cet OpenCode enregistre les conversations d'une façon que votre CodeNomad ne sait pas lire : mettez CodeNomad à jour.
+
+Dans ces deux cas, seuls les derniers messages sont affichés.
 
 ## Journaux et diagnostics sûrs {#diagnostics}
 

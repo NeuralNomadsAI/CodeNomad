@@ -16,6 +16,7 @@ use super::request::session_action;
 use crate::opencode::{
     Endpoint, NativeBody, pre_dispatch_unavailable, proof_read::ProofReadBudget, read_json, upstream_error,
 };
+use crate::sessions::long_write::{LONG_WRITE, LongWrite, is_long_write};
 use crate::{Error, Shared, Workspace, error, not_found};
 
 pub(super) struct DispatchContext {
@@ -108,6 +109,11 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         WriteKind::Mutation
     };
     let dispatched_mutation = mutation.is_some();
+    let long = session
+        .as_deref()
+        .filter(|_| dispatched_mutation && is_long_write(&method, &route))
+        .map(|session| if fork { LongWrite::fork(&id, session) } else { LongWrite::deletion() });
+    let long_write = long.is_some();
     let observer = principal.0.clone();
     let self_invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let self_invalidated_dispatch = Arc::clone(&self_invalidated);
@@ -268,9 +274,15 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             let active_deadline = active_deadline.or_else(|| {
                 (route == "/api/session/active").then(|| super::active_sessions::start_deadline(workspace.id))
             });
-            let headers_deadline = active_deadline
-                .map(|d| d.filter)
-                .unwrap_or_else(|| tokio::time::Instant::now() + crate::opencode::PROXY_IDLE);
+            let headers_deadline = active_deadline.map(|d| d.filter).unwrap_or_else(|| {
+                let wait = if long_write { LONG_WRITE } else { crate::opencode::PROXY_IDLE };
+                tokio::time::Instant::now() + wait
+            });
+            let upstream = if long_write {
+                crate::opencode::without_idle_limit(upstream).map_err(|_| upstream_error())?
+            } else {
+                upstream
+            };
             // Fence brokered session moves (global because OpenCode cascades to descendants) and
             // deletes across `/api/session/active` publication from before dispatch until settled.
             let _placement_mutation_guard = if method == "POST"
@@ -278,7 +290,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             {
                 Some(app.begin_session_placement_mutation(None))
             } else if method == "DELETE" && session.as_deref().is_some_and(|s| route == format!("/api/session/{s}")) {
-                Some(app.begin_session_placement_mutation(session.as_deref()))
+                session.as_deref().map(|session| app.begin_session_deletion(session))
             } else {
                 None
             };
@@ -709,6 +721,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 observer_app.wait_workspace_closed(&observer_workspace).await;
             }),
             kind,
+            long,
         };
         crate::opencode_proxy::proxy_write::forward(permit, rules_lock, session_cleanup_guard, guards, dispatch).await
     } else {

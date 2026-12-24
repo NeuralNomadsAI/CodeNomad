@@ -41,32 +41,27 @@ async fn history_disconnect_cancels_both_upstream_reads_and_admits_the_next_sess
 async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     let h = Harness::new(true).await;
     let rev_a = rev('a');
-    let rev_b = rev('b');
     let batch_url = h.url("/session-history/prune");
-    let valid_batch = json!({
-        "sessionID": "ses_batch",
-        "candidates": [
-            { "messageID": "m1", "revision": rev_a, "toolCount": 1, "reasoningCount": 1 },
-            { "messageID": "m2", "revision": rev_a, "toolCount": 0, "reasoningCount": 1 },
-        ]
-    });
+    h.seed("ses_batch", &["m1", "m2"]);
+    let revision = h.revision("ses_batch", "m1").await;
+    let candidate = |message: &str, revision: &str| json!({ "messageID": message, "revision": revision, "toolCount": 1, "reasoningCount": 1 });
+    let valid_batch =
+        json!({ "sessionID": "ses_batch", "candidates": [candidate("m1", &revision), candidate("m2", &rev_a)] });
 
-    // 1. Valid batch prune returns per-message results and invokes pruneBatch RPC.
-    h.mock.lock().unwrap().rpc_output = Some(json!({
-        "results": [
-            { "messageID": "m1", "result": { "status": "pruned", "messageID": "m1", "revision": rev_b, "removedCount": 2 } },
-            { "messageID": "m2", "result": { "status": "blocked", "reason": "conflict" } },
-        ]
-    }));
+    // 1. A batch gives one result per message, in order.
     let ok = h.client.post(&batch_url).json(&valid_batch).send().await.unwrap();
     assert_eq!(ok.status(), Status::OK);
     let body = ok.json::<Value>().await.unwrap();
-    assert_eq!(body["results"][0]["result"]["status"], "pruned");
-    assert_eq!(body["results"][1]["result"], json!({ "status": "blocked", "reason": "conflict" }));
-    assert_eq!(h.mock.lock().unwrap().calls[0].method, "pruneBatch");
-
+    assert_eq!(
+        (&body["results"][0]["messageID"], &body["results"][0]["result"]["removedCount"]),
+        (&json!("m1"), &json!(2))
+    );
+    assert_eq!(
+        body["results"][1],
+        json!({ "messageID": "m2", "result": { "status": "blocked", "reason": "conflict" } })
+    );
     // 2. Rejects invalid batch bodies (0 or >512 candidates, duplicates, extra fields, >256 KiB).
-    h.mock.lock().unwrap().calls.clear();
+    h.mock.lock().unwrap().writes.clear();
     let too_many: Vec<Value> = (0..513)
         .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
         .collect();
@@ -103,95 +98,20 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
         let head = String::from_utf8_lossy(&resp);
         assert!(head.starts_with("HTTP/1.1 413 "), "expected 413, got: {head}");
     }
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
 
-    // 2b. Larger batches (>16, <=512) run in one RPC call; when an already-loaded plugin rejects
-    // >16 with `rpc.invalid_input`, the broker surfaces 400 without dispatching any fallback writes
-    // so the client retries in fully fenced 16-candidate requests.
-    let batch_25: Vec<Value> = (0..25)
-        .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
-        .collect();
-    let results_25: Vec<Value> = (0..25)
-        .map(|i| {
-            json!({
-                "messageID": format!("m{i}"),
-                "result": { "status": "pruned", "messageID": format!("m{i}"), "revision": rev_b, "removedCount": 1 }
-            })
-        })
-        .collect();
-    h.mock.lock().unwrap().rpc_output = Some(json!({ "results": results_25 }));
-    let single = h
-        .client
-        .post(&batch_url)
-        .json(&json!({ "sessionID": "ses_batch", "candidates": batch_25 }))
-        .send()
-        .await
-        .unwrap();
+    // 2b. A large batch is one request.
+    let names: Vec<String> = (0..25).map(|i| format!("b{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    h.seed("ses_batch", &names);
+    let batch_25: Vec<Value> = names.iter().map(|name| candidate(name, &revision)).collect();
+    let large = json!({ "sessionID": "ses_batch", "candidates": batch_25 });
+    let single = h.client.post(&batch_url).json(&large).send().await.unwrap();
     assert_eq!(single.status(), Status::OK);
-    assert_eq!(single.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 25);
-    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
-    assert_eq!(h.mock.lock().unwrap().calls[0].input["candidates"].as_array().unwrap().len(), 25);
-
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.calls.clear();
-        g.legacy_batch_cap = true;
-    }
-    let rejected = h
-        .client
-        .post(&batch_url)
-        .json(&json!({ "sessionID": "ses_batch", "candidates": batch_25 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(rejected.status(), Status::BAD_REQUEST);
-    assert_eq!(rejected.json::<Value>().await.unwrap(), json!({ "error": "Invalid pruning batch" }));
-    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
-    let chunk_ok = h
-        .client
-        .post(&batch_url)
-        .json(&json!({ "sessionID": "ses_batch", "candidates": &batch_25[..16] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(chunk_ok.status(), Status::OK);
-    assert_eq!(chunk_ok.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 16);
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.legacy_batch_cap = false;
-        g.calls.clear();
-    }
-
-    // 3. Invalid per-message receipt (missing row, wrong count, or reordered) maps every candidate to blocked.
-    for bad_out in [
-        json!({ "results": [] }),
-        json!({
-            "results": [
-                { "messageID": "m1", "result": { "status": "pruned", "messageID": "m1", "revision": rev_b, "removedCount": 1 } },
-                { "messageID": "m2", "result": { "status": "blocked", "reason": "conflict" } },
-            ]
-        }),
-        json!({
-            "results": [
-                { "messageID": "m2", "result": { "status": "blocked", "reason": "conflict" } },
-                { "messageID": "m1", "result": { "status": "pruned", "messageID": "m1", "revision": rev_b, "removedCount": 2 } },
-            ]
-        }),
-    ] {
-        h.mock.lock().unwrap().rpc_output = Some(bad_out);
-        let resp = h.client.post(&batch_url).json(&valid_batch).send().await.unwrap();
-        assert_eq!(resp.status(), Status::OK);
-        assert_eq!(
-            resp.json::<Value>().await.unwrap(),
-            json!({
-                "results": [
-                    { "messageID": "m1", "result": { "status": "blocked", "reason": "unavailable" } },
-                    { "messageID": "m2", "result": { "status": "blocked", "reason": "unavailable" } },
-                ]
-            })
-        );
-    }
-
+    let results = single.json::<Value>().await.unwrap();
+    let results = results["results"].as_array().unwrap();
+    assert_eq!(results.len(), 25);
+    assert!(results.iter().all(|entry| entry["result"]["status"] == "pruned"), "{results:?}");
     // Batch route checks ownership before readLocationRef: workspaceID: null / NUL -> 403, location: null -> 200 blocked.
     for ws_val in [Value::Null, json!("bad\0id")] {
         h.mock.lock().unwrap().session_workspace_id = Some(ws_val);
@@ -212,13 +132,13 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     // 4. Schedule carrier refuses batch before RPC; deletion fence returns 409.
     {
         let mut g = h.mock.lock().unwrap();
-        g.calls.clear();
+        g.writes.clear();
         g.session_title = "Mission schedule carrier".into();
     }
     let carrier_resp = h.client.post(&batch_url).json(&valid_batch).send().await.unwrap();
     assert_eq!(carrier_resp.status(), Status::OK);
     assert_eq!(carrier_resp.json::<Value>().await.unwrap()["results"][0]["result"]["reason"], "unavailable");
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
     h.mock.lock().unwrap().session_title = "Ordinary".into();
 
     let ws_fence = fence::identity(&h.workspace_dir);

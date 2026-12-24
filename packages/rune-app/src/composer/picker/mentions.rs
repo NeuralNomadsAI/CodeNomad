@@ -82,6 +82,17 @@ impl Mentions {
         self.catalog_loaded = previous.catalog_loaded;
     }
 
+    pub(super) fn listed_agents(
+        &self,
+    ) -> Option<(&str, Vec<codenomad_client::prompt_catalogue::Named>)> {
+        let directory = self.directory.as_deref().filter(|_| self.catalog_loaded)?;
+        let agents = self.catalog.iter().filter_map(|item| match item {
+            Item::Agent(agent) => Some(agent.clone()),
+            _ => None,
+        });
+        Some((directory, agents.collect()))
+    }
+
     pub(super) fn loading(&self) -> bool {
         self.catalog_read.is_some() || self.file_read.is_some()
     }

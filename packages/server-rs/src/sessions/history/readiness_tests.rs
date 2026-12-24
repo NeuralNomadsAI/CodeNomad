@@ -286,10 +286,23 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
         let h = Harness::new(reply).await;
         let started = Instant::now();
         let body = h.window("ses_warm").await;
-        assert_eq!(body, json!({ "status": "blocked", "reason": "unavailable" }));
-        assert_eq!(h.state.plugin_polls.load(Relaxed), 1);
+        // This daemon cannot be attested as local: with no plugin, nothing will ever read it.
+        assert_eq!(body, json!({ "status": "blocked", "reason": "unavailable", "cause": "other_system" }));
+        // The readiness poll, then the look for a plugin still there to answer.
+        assert_eq!(h.state.plugin_polls.load(Relaxed), 2);
         assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
     }
+}
+
+#[tokio::test]
+async fn a_plugin_still_loading_is_not_reported_absent() {
+    let _pool_guard = super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = Harness::new(json!([{ "id": "other.plugin", "state": { "status": "active" } }])).await;
+    let lease = h._dir.0.join("loading.lease");
+    let _lease_guard =
+        crate::bundled_plugins::lifecycle::install_test_readiness_lease(h.app.native.endpoint().unwrap(), lease);
+    // No cause: the app keeps "Retry".
+    assert_eq!(h.window("ses_warm").await, json!({ "status": "blocked", "reason": "unavailable" }));
 }
 
 #[tokio::test]

@@ -83,8 +83,11 @@ daemon restart.
    [cleanup result](SESSION_HISTORY_QUERIES.md#cleanup-semantics);
    reconnect reconciles authoritative data.
 
-The write path lives in `packages/opencode-plugins/src/opencode/session-pruning/service.ts`
-and `packages/opencode-plugins/src/opencode/session-pruning/transaction.ts`.
+CodeNomad's write path lives in
+`packages/server-rs/src/sessions/history/native/cleanup/` and holds the rules of
+`packages/opencode-plugins/src/opencode/session-pruning/service.ts` and
+`transaction.ts`; see [session content pruning](SESSION_PRUNING_RPC.md) for how
+it proves the database.
 Use the shared daemon for native writes; keep direct writers and concurrent
 daemon instances away from its database.
 

@@ -154,7 +154,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
-                    && permission.detail.is_none()
+                    && permission_diff::detail_reviewed(self, permission)
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,

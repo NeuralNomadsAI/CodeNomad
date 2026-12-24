@@ -440,7 +440,7 @@ fn transient_blocked_window_retries_and_loads_history_without_parking() {
         let mut loaded_ids = Vec::new();
         recv_reader(&reader_rx, |seen_gen, event| {
             assert!(
-                !matches!(event, Event::Failed),
+                !matches!(event, Event::Failed(_)),
                 "transient blocked window must retry before emitting Event::Failed"
             );
             if seen_gen == gen1

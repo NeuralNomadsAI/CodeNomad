@@ -58,7 +58,7 @@ Les demandes protégées concernant des automatisations planifiées sans surveil
 - **Automatisations sans surveillance** : affichent l’indicateur **Exécution planifiée sans surveillance**, le nom d’**Automatisation**, le **Déclencheur** (`at`, `every` ou `cron`, avec son fuseau horaire s’il est défini) et soit la **Commande shell** exacte, soit le **Code** exact accompagné de tous les **Outils** déclarés. Les commandes ou codes longs sont paginés (**Page précédente** / **Page suivante**) avec leur propre action **Copier la commande** / **Copier le code**, séparée de tout **Diff demandé**. Appuyez sur `Tab` pour placer le focus sur la commande, le code, la longue liste d’outils ou le diff, puis utilisez les touches fléchées ou `Page Up`/`Page Down` pour faire défiler la page affichée.
 - **Publications d’artefacts** : affichent la **Visibilité** (**Local**, **Privé** ou **Public**), le **Titre**, le **Fournisseur** et la **Destination**.
 
-Cette consultation est en lecture seule. **Autoriser une fois** et **Toujours autoriser** restent désactivés sur les demandes protégées d’automatisation et de publication même lorsque tous les détails sont chargés (et chaque fois que les détails sont indisponibles). **Refuser**, avec commentaire facultatif, reste disponible.
+Une fois les détails chargés, **Autoriser une fois** et **Toujours autoriser** deviennent disponibles. Si la commande, le code ou le diff compte plusieurs pages, allez d’abord jusqu’à la dernière ou copiez le texte complet. Lorsque les détails sont indisponibles, vous pouvez seulement **Refuser**, avec un commentaire facultatif.
 
 ## Lire les reçus d’autorisation {#permission-receipts}
 

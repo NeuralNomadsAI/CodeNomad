@@ -48,7 +48,7 @@ Sahip olunan bir çalışma ağacı veya konuşma yerleşimi doğrulanamıyorsa,
 Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri** bölümünü kullanın.
 
 1. **Ayarlar → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
-2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.2**; önerilen/doğrulanan sürüm: **2.6.7**.
+2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.3**; önerilen/doğrulanan sürüm: **2.6.7**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
 
 **Sorun giderme** altındaki **OpenCode hizmetini yeniden başlat** hemen yeniden başlatır. Yeniden başlatma tüm bağlı istemcilerde etkin işi keser ve oturum geçmişini korur. **OpenCode yapılandırmasını yeniden yükle** de hemen çalışır; süreci çalışır tutar, yüklenmiş konumları yeniden oluşturur ve bekleyen sorularla izinleri iptal eder. Her iki işlemi de çalışmanın kesileceği bir zamana planlayın.
@@ -86,6 +86,11 @@ Bkz. [Sağlayıcılar](providers.md), [Entegrasyonlar](integrations.md) ve [Uzan
 Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıyla sınırlı değildir. Görüntüleme filtresi içeriği silmeden gizler; Arama, sıkıştırma, teknik temizleme ve silme işlemlerini ayırt etmek için [Geçmiş](history.md)'yi kullanın.
 
 İptal edilmiş veya kısmi temizlikte başka silme başlatmadan önce ilerlemeyi/karar kayıtlarını okuyun. İptal gönderilmiş toplu işlemi geri almaz. Geçmişi OpenCode veritabanını düzenleyerek onarmayın.
+
+- **Geçmiş okunamıyor: CodeNomad, OpenCode ile aynı sistemde çalışmalı.** OpenCode WSL içinde veya başka bir bilgisayarda çalışıyor: CodeNomad'ı aynı sistemde çalıştırın.
+- **Geçmiş okunamıyor: bu OpenCode sürümü için CodeNomad'ı güncelleyin.** Bu OpenCode konuşmaları CodeNomad'ınızın okuyamadığı bir biçimde saklıyor: CodeNomad'ı güncelleyin.
+
+Her iki durumda da yalnızca son mesajlar gösterilir.
 
 ## Günlükler ve güvenli tanılama {#diagnostics}
 

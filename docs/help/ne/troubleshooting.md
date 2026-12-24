@@ -48,7 +48,7 @@ owned worktree वा conversation placement verify गर्न नसके �
 वातावरण चर बदल्न **उन्नत → वातावरण चरहरू (Environment Variables)** प्रयोग गर्नुहोस्।
 
 1. **सेटिङहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
-2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.4.2**; recommended/qualified संस्करण: **2.6.7**।
+2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.4.3**; recommended/qualified संस्करण: **2.6.7**।
 3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
 
 **समस्या समाधान** अन्तर्गत **OpenCode सेवा पुनः सुरु गर्नुहोस्** तुरुन्तै चल्छ। यसले जडान भएका सबै क्लाइन्टको सक्रिय काम रोक्छ र सत्रको इतिहास राख्छ। **OpenCode कन्फिगरेसन पुनः लोड गर्नुहोस्** पनि तुरुन्तै चल्छ; यसले प्रक्रिया चलिरहने राख्छ, लोड भएका स्थान फेरि बनाउँछ र बाँकी प्रश्न र अनुमति रद्द गर्छ। यी काम गर्नुअघि काम रोकिने समय मिलाउनुहोस्।
@@ -86,6 +86,11 @@ revoked वा inactivity-expired device credential लाई re-pair चाह�
 full-history search हाल loaded transcript row मा सीमित छैन। display filter ले नमेटी सामग्री लुकाउँछ; search, compaction, technical cleanup र deletion छुट्याउन [इतिहास](history.md) प्रयोग गर्नुहोस्।
 
 cancelled वा partial cleanup मा अर्को deletion अघि progress/receipt पढ्नुहोस्। cancel ले dispatched batch undo गर्दैन। native database सम्पादन गरी history मर्मत नगर्नुहोस्।
+
+- **इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।** OpenCode WSL वा अर्को कम्प्युटरमा चलिरहेको छ: CodeNomad त्यही प्रणालीमा चलाउनुहोस्।
+- **इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।** यो OpenCode ले तपाईंको CodeNomad ले पढ्न नसक्ने तरिकाले कुराकानी भण्डारण गर्छ: CodeNomad अद्यावधिक गर्नुहोस्।
+
+दुवै अवस्थामा पछिल्ला सन्देशहरू मात्र देखिन्छन्।
 
 ## log र सुरक्षित निदान {#diagnostics}
 

@@ -271,9 +271,9 @@ pub(super) fn is_visible(s: &State) -> bool {
 fn transcript_settled(s: &State) -> bool {
     s.goal_read_drain.prefetch_settled()
         && !crate::chat::reader::placement_pending(s)
-        && s.reader
-            .as_ref()
-            .is_some_and(|reader| reader.has_visible_window() && !reader.provisional())
+        && s.reader.as_ref().is_some_and(|reader| {
+            reader.unreadable() || reader.has_visible_window() && !reader.provisional()
+        })
 }
 
 fn run(s: &mut State, id: &str, action: Action) {

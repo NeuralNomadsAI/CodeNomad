@@ -7,7 +7,7 @@ use super::{
     ownership::{Ownership, Verdict},
     parts_statement,
     ranking::{PREFILTER_BYTES, Terms, ranked_excerpt, score, slice_utf16, weights},
-    row_bytes,
+    row_bytes, without_lone_surrogates,
 };
 use crate::sessions::history_search::cursor;
 use icu_collator::{Collator, CollatorBorrowed};
@@ -126,7 +126,9 @@ impl Reader<'_> {
     fn mask(&mut self, session: &str, kind: &str, id: &str, data: &str, bytes: i64) -> Result<Mask, ReadError> {
         // A large message is read as the SQL text projection, which drops more.
         let projected = !self.technical && bytes > PREFILTER_BYTES as i64;
-        let Some(stored) = Stored::read(self.parts.as_mut(), session, kind, id, data, self.cancelled)? else {
+        let Some(stored) =
+            Stored::read(self.parts.as_mut(), session, kind, id, data, without_lone_surrogates, self.cancelled)?
+        else {
             return Ok(Mask::Unsupported);
         };
         if !projected && !stored.split() {
@@ -169,7 +171,9 @@ impl Reader<'_> {
         data: &str,
         weights: &[f64],
     ) -> Result<Result<Option<Best>, ()>, ReadError> {
-        let Some(stored) = Stored::read(self.parts.as_mut(), session, kind, id, data, self.cancelled)? else {
+        let Some(stored) =
+            Stored::read(self.parts.as_mut(), session, kind, id, data, without_lone_surrogates, self.cancelled)?
+        else {
             return Ok(Err(()));
         };
         let Some(value) = stored.value(self.conn)? else { return Ok(Err(())) };

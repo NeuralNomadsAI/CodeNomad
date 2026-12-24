@@ -78,7 +78,7 @@
           }
         },
         "candidates": {
-          "maxItems": 32,
+          "maxItems": 1024,
           "type": "array",
           "items": {
             "type": "object",

@@ -3,7 +3,7 @@ use super::{Missions, Picker};
 use crate::{
     model_picker::{
         Highlight, ModelPreferences, PickerState,
-        mission::{self as model_field, Choices, Field, FieldView},
+        mission::{self as model_field, Choices, Field, FieldView, Select},
     },
     strings::t,
 };
@@ -11,7 +11,7 @@ use codenomad_client::settings::missions::{
     MissionExecution, MissionModelRef, ProfileAgent, ProfileModel,
 };
 use rune::{El, Tx, edit::TextEdit};
-use rune_theme_codenomad::{composer::model_picker::ModelPickerFrame, settings as chrome};
+use rune_theme_codenomad::composer::model_picker::ModelPickerFrame;
 use std::{collections::BTreeMap, rc::Rc};
 
 pub(super) fn role_label(role: &str) -> &'static str {
@@ -42,92 +42,6 @@ pub(super) fn role_label(role: &str) -> &'static str {
     }
 }
 
-pub(super) fn push_unique_label(labels: &mut Vec<String>, candidate: String, disambiguator: &str) {
-    if !labels.contains(&candidate) {
-        labels.push(candidate);
-        return;
-    }
-    let mut unique = format!("{candidate} ({disambiguator})");
-    let mut suffix = 2usize;
-    while labels.contains(&unique) {
-        unique = format!("{candidate} ({disambiguator} #{suffix})");
-        suffix += 1;
-    }
-    labels.push(unique);
-}
-
-pub(crate) struct PickerOptions<T> {
-    pub(crate) labels: Vec<String>,
-    pub(crate) values: Vec<Option<T>>,
-    pub(crate) current_index: usize,
-}
-
-pub(crate) fn prepare_string_picker_options<'a>(
-    current: Option<&str>,
-    available: impl IntoIterator<Item = &'a str>,
-    default_label: &str,
-    unavailable_label: &str,
-    collision_suffix: &str,
-) -> PickerOptions<String> {
-    let available: Vec<&str> = available.into_iter().collect();
-    let mut labels = vec![default_label.to_owned()];
-    let mut values: Vec<Option<String>> = vec![None];
-    if let Some(saved) = current
-        && !available.iter().any(|&item| item == saved)
-    {
-        push_unique_label(&mut labels, format!("{saved} · {unavailable_label}"), saved);
-        values.push(Some(saved.to_owned()));
-    }
-    for item in available {
-        let candidate = if item == default_label || labels.iter().any(|label| label == item) {
-            format!("{item} · {collision_suffix}")
-        } else {
-            item.to_owned()
-        };
-        push_unique_label(&mut labels, candidate, item);
-        values.push(Some(item.to_owned()));
-    }
-    let current_index = current
-        .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
-        .unwrap_or(0);
-    PickerOptions {
-        labels,
-        values,
-        current_index,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn settings_role_picker<S: 'static, T: Clone + 'static>(
-    key: &str,
-    aria: &str,
-    options: PickerOptions<T>,
-    picker_id: Picker,
-    open_picker: Option<Picker>,
-    disabled: bool,
-    layers: &mut Vec<El>,
-    set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
-    on_choose: impl Fn(&mut S, Option<T>) + 'static,
-) -> El {
-    let refs: Vec<&str> = options.labels.iter().map(String::as_str).collect();
-    let is_open = open_picker == Some(picker_id) && !disabled;
-    let labels_for_choose = options.labels.clone();
-    let values = options.values;
-    let control = chrome::picker(key, aria, &refs)
-        .current(Some(refs[options.current_index]))
-        .disabled(disabled)
-        .open(is_open)
-        .on_toggle(move |s: &mut S| set_picker(s, (!is_open).then_some(picker_id)))
-        .on_close(move |s: &mut S| set_picker(s, None))
-        .on_choose(move |s: &mut S, value, _| {
-            set_picker(s, None);
-            if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                on_choose(s, values[pos].clone());
-            }
-        });
-    chrome::build_picker(control, layers)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_agent_picker<S: 'static>(
     index: usize,
@@ -141,31 +55,28 @@ pub(super) fn build_agent_picker<S: 'static>(
     set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
     change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
 ) -> El {
-    let options = prepare_string_picker_options(
-        selected.and_then(|e| e.agent.as_deref()),
-        available.iter().map(|a| a.id.as_str()),
-        t("missions.control.execution.nativeDefault"),
-        t("missions.control.profiles.unavailable"),
-        t("missions.control.execution.agent"),
-    );
-    let aria = format!("{title} · {}", t("missions.control.execution.agent"));
     let base = selected.cloned().unwrap_or_default();
-    settings_role_picker(
-        &format!("mission-agent-{role}"),
-        &aria,
-        options,
-        Picker::RoleAgent(index),
-        open_picker,
-        disabled,
-        layers,
-        set_picker,
-        move |s, chosen| {
+    model_field::select(
+        Select {
+            key: &format!("mission-agent-{role}"),
+            role: title,
+            kind: t("missions.control.execution.agent"),
+            fill: false,
+            disabled,
+            open: open_picker == Some(Picker::RoleAgent(index)),
+            current: selected.and_then(|e| e.agent.as_deref()),
+            default_label: t("missions.control.execution.nativeDefault"),
+        },
+        available.iter().map(|a| a.id.as_str()),
+        move |s: &mut S, open| set_picker(s, open.then_some(Picker::RoleAgent(index))),
+        move |s: &mut S, chosen| {
             if chosen != base.agent {
                 let mut next = base.clone();
                 next.agent = chosen;
                 change_role(s, role, Some(next));
             }
         },
+        layers,
     )
 }
 
@@ -297,30 +208,23 @@ pub(super) fn build_variant_picker<S: 'static>(
     change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
 ) -> El {
     let native = inherited_variant.unwrap_or_else(|| t("missions.control.execution.nativeDefault"));
-    let has_model = selected.and_then(|e| e.model.as_ref()).is_some();
-    let control_disabled = disabled || !has_model;
+    let model = selected.and_then(|e| e.model.as_ref());
     let available: &[String] = selected_model.map(|m| m.variants.as_slice()).unwrap_or(&[]);
-    let options = prepare_string_picker_options(
-        selected
-            .and_then(|e| e.model.as_ref())
-            .and_then(|m| m.variant.as_deref()),
-        available.iter().map(String::as_str),
-        native,
-        t("missions.control.profiles.unavailable"),
-        t("missions.control.execution.variant"),
-    );
-    let aria = format!("{title} · {}", t("missions.control.execution.variant"));
     let base = selected.cloned().unwrap_or_default();
-    settings_role_picker(
-        &format!("mission-variant-{role}"),
-        &aria,
-        options,
-        Picker::RoleVariant(index),
-        open_picker,
-        control_disabled,
-        layers,
-        set_picker,
-        move |s, chosen| {
+    model_field::select(
+        Select {
+            key: &format!("mission-variant-{role}"),
+            role: title,
+            kind: t("missions.control.execution.variant"),
+            fill: false,
+            disabled: disabled || model.is_none(),
+            open: open_picker == Some(Picker::RoleVariant(index)),
+            current: model.and_then(|m| m.variant.as_deref()),
+            default_label: native,
+        },
+        available.iter().map(String::as_str),
+        move |s: &mut S, open| set_picker(s, open.then_some(Picker::RoleVariant(index))),
+        move |s: &mut S, chosen| {
             if let Some(mut model) = base.model.clone()
                 && chosen != model.variant
             {
@@ -330,5 +234,6 @@ pub(super) fn build_variant_picker<S: 'static>(
                 change_role(s, role, Some(next));
             }
         },
+        layers,
     )
 }
