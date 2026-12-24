@@ -18,7 +18,8 @@ impl std::error::Error for CreationRefused {}
 async fn creation_response(response: reqwest::Response) -> Result<Value> {
     // The server refuses an OpenCode it cannot work with before publishing anything.
     if response.status() == reqwest::StatusCode::UPGRADE_REQUIRED {
-        let data = read_json(response).await?;
+        // `super::read_json` rejects an error status before reading what it says.
+        let data = crate::backend::read_json(response).await?;
         if data["error"] != "opencode_update_required" {
             return Err("workspace creation rejected with uncertain ownership".into());
         }
