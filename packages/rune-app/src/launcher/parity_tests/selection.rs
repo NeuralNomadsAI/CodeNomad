@@ -55,7 +55,7 @@ fn a_folder_refused_for_an_outdated_opencode_offers_the_update() {
         rt.frame(0.0);
         rt.frame(0.02);
         assert!(rt.find("launcher-opencode-update").is_some());
-        let text = rt.texts().join("\n");
+        let text = rt.a11y_json();
         assert!(text.contains("2.6.6") && text.contains("2.6.7"), "{text}");
     });
 }
