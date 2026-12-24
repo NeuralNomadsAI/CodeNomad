@@ -344,7 +344,7 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     };
     s.session_actions.batches += 1;
     let number = s.session_actions.batches;
-    let mut started = Vec::new();
+    let first_new = s.session_actions.deletions.len();
     for session_id in &ids {
         if delete_disabled(s, session_id) {
             continue;
@@ -397,22 +397,23 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
             confirmed,
             stage: deletion::Stage::Waiting,
         });
-        started.push(session_id.clone());
     }
     // The conversation shown, or being opened, and the deletion that takes it.
     let on_screen = [
         workspace::active_session(s),
         s.screen.launcher().and_then(launcher::Launcher::opening),
     ];
-    let holds_shown = started.iter().find(|id| {
-        s.session_actions.deletions.iter().any(|d| {
-            d.id == **id
-                && d.hidden
-                    .iter()
-                    .any(|h| on_screen.contains(&Some(h.as_str())))
+    let started = &s.session_actions.deletions[first_new..];
+    let root = started
+        .iter()
+        .find(|d| {
+            d.hidden
+                .iter()
+                .any(|h| on_screen.contains(&Some(h.as_str())))
         })
-    });
-    if let Some(root) = holds_shown.or(started.last()).cloned() {
+        .or(started.last())
+        .map(|d| d.id.clone());
+    if let Some(root) = root {
         deletion::leave(s, &root, &visible, &HashSet::new(), return_focus, tx);
     }
     deletion::start(s);

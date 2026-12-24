@@ -375,6 +375,40 @@ fn a_parent_waits_until_it_is_known_what_became_of_its_child() {
     assert!(rt.state.notifications.queued_messages().is_empty());
 }
 
+/// Opens another project in a new tab, listing `kept`.
+fn switch_project(s: &mut State, tx: &mut rune::Tx) {
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    workspace::new_tab(s, tx);
+    let other = crate::catalog::Project {
+        id: "other".into(),
+        path: "/other".into(),
+        ..project
+    };
+    let l = s.screen.launcher_mut().unwrap();
+    l.project = Some(other.clone());
+    l.sessions = rows(&["kept"]);
+    workspace::opened(s, &other);
+}
+
+/// The launcher's project in a tab, with `unsent` typed in `second` and `shown` on screen.
+fn with_draft(base: &str, shown: &str) -> (State, crate::catalog::Project) {
+    let mut s = state_with_sessions(base);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    workspace::opened(&mut s, &project);
+    show(&mut s, "second");
+    s.draft = rune::edit::TextEdit::new("unsent");
+    workspace::draft_changed(&mut s, &mut rune::Tx::default());
+    if shown != "second" {
+        show(&mut s, shown);
+        s.draft = rune::edit::TextEdit::new("");
+        workspace::draft_changed(&mut s, &mut rune::Tx::default());
+    }
+    (s, project)
+}
+
 #[test]
 fn a_deletion_ending_in_another_project_moves_nothing_there_and_keeps_the_draft() {
     let gate = Gate::default();
@@ -386,32 +420,12 @@ fn a_deletion_ending_in_another_project_moves_nothing_there_and_keeps_the_draft(
         }
         _ => (200, r#"{"data":[]}"#.into()),
     });
-    let mut s = state_with_sessions(&base);
-    let project = s.screen.launcher().unwrap().project.clone().unwrap();
-    let mut ui = workspace::Ui::new();
-    ui.fixture_ready();
-    s.workspace = Some(ui);
-    workspace::opened(&mut s, &project);
-    show(&mut s, "second");
-    s.draft = rune::edit::TextEdit::new("unsent");
-    workspace::draft_changed(&mut s, &mut rune::Tx::default());
-    show(&mut s, "first");
-    s.draft = rune::edit::TextEdit::new("");
-    workspace::draft_changed(&mut s, &mut rune::Tx::default());
+    let (s, project) = with_draft(&base, "first");
     let mut rt = runtime(s);
 
     delete(&mut rt, "second");
     rt.update(|s, tx| {
-        workspace::new_tab(s, tx);
-        let other = crate::catalog::Project {
-            id: "other".into(),
-            path: "/other".into(),
-            ..project.clone()
-        };
-        let l = s.screen.launcher_mut().unwrap();
-        l.project = Some(other.clone());
-        l.sessions = rows(&["kept"]);
-        workspace::opened(s, &other);
+        switch_project(s, tx);
         let _ = poll(s, tx);
         fixture_favorites(s, &["kept"]);
     });
@@ -432,4 +446,92 @@ fn a_deletion_ending_in_another_project_moves_nothing_there_and_keeps_the_draft(
             "unsent".to_owned()
         )]
     );
+}
+
+#[test]
+fn a_background_tab_whose_open_conversation_is_deleted_keeps_its_draft() {
+    let (mut s, project) = with_draft("http://127.0.0.1:9/", "second");
+    let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let (answer, outcome) = codenomad_client::bounded(1);
+    under_way(&mut s, "second", false, &backend, outcome);
+    let mut rt = runtime(s);
+    rt.update(switch_project);
+    let _ = answer.try_send(super::super::DeleteOutcome::Deleted);
+    rt.update(|s, tx| {
+        let _ = poll(s, tx);
+    });
+    let drafts = workspace::fixture_drafts(&rt.state, &project.path);
+    assert!(
+        drafts.iter().any(|(_, text)| text == "unsent"),
+        "{drafts:?}"
+    );
+}
+
+#[test]
+fn what_waits_for_a_closed_project_is_not_sent() {
+    let mut s = state_with_sessions("http://127.0.0.1:9/");
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let (answer, outcome) = codenomad_client::bounded(1);
+    under_way(&mut s, "child", true, &backend, outcome);
+    waiting(&mut s, "parent", "child", &backend);
+    for deletion in &mut s.session_actions.deletions {
+        deletion.owner = workspace::ProjectScope::of((None, None), "/closed".into());
+    }
+    let _ = answer.try_send(super::super::DeleteOutcome::Deleted);
+    let mut rt = runtime(s);
+    rt.update(|s, tx| {
+        let _ = poll(s, tx);
+    });
+    // A sent deletion stays listed until its answer.
+    assert!(rt.state.session_actions.deletions.is_empty());
+}
+
+#[test]
+fn a_selected_parent_is_not_sent_once_its_selected_child_is_refused() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let requests = sent.clone();
+    let base = serve(move |method, path| {
+        let id = session_id(path);
+        if method == "DELETE" {
+            requests.lock().unwrap().push(id.to_owned());
+            return (409, "{}".into());
+        }
+        match id {
+            "ses_parent" | "ses_child" => record(id, id),
+            _ => (200, r#"{"data":[]}"#.into()),
+        }
+    });
+    let mut s = state_with_sessions(&base);
+    let l = s.screen.launcher_mut().unwrap();
+    l.sessions = rows(&["ses_parent"]);
+    l.show_search = true;
+    l.search.text = "ses".into();
+    let mut rt = runtime(s);
+    rt.update(|s, tx| {
+        let members = [("ses_parent", None), ("ses_child", Some("ses_parent"))]
+            .map(|(id, parent)| codenomad_client::catalog::Member {
+                session: rows(&[id]).remove(0),
+                directory: "/repo".into(),
+                parent: parent.map(str::to_owned),
+                updated: 10,
+                archived: false,
+                interrupted_idle: None,
+            })
+            .into();
+        crate::launcher::search::receive_fixture(s, members);
+        // The child is selectable only once its row shows.
+        // Search lists a child, so it can be selected, once subsessions are included.
+        crate::shell::session_actions::toggle_include_subsessions(s, tx);
+        let ids = vec!["ses_parent".into(), "ses_child".into()];
+        request_bulk_delete(s, ids, None, tx);
+        confirm_delete(s, tx);
+    });
+    assert_eq!(rt.state.session_actions.deletions.len(), 2);
+
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    assert_eq!(*sent.lock().unwrap(), ["ses_child"]);
+    assert_eq!(rt.state.notifications.queued_messages().len(), 1);
 }

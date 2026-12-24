@@ -128,24 +128,37 @@ fn reconnect(s: &State, deletion: &mut Deletion) {
 /// Sends what may go. In a bulk deletion a family goes one conversation at a time,
 /// sub-conversations first, and `LANES` families at once.
 pub(super) fn start(s: &mut State) {
-    for at in 0..s.session_actions.deletions.len() {
+    let mut at = 0;
+    while at < s.session_actions.deletions.len() {
         let all = &s.session_actions.deletions;
         let next = &all[at];
-        if !matches!(next.stage, Stage::Waiting) {
-            continue;
-        }
-        if let Some(batch) = &next.batch {
-            let behind = all[..at].iter().any(|d| d.batch.as_ref() == Some(batch));
-            let sent = all.iter().filter(|d| {
-                matches!(d.stage, Stage::Sent(_))
-                    && d.batch.as_ref().is_some_and(|b| b.number == batch.number)
+        let held = !matches!(next.stage, Stage::Waiting)
+            || next.batch.as_ref().is_some_and(|batch| {
+                let behind = all[..at].iter().any(|d| d.batch.as_ref() == Some(batch));
+                let sent = all.iter().filter(|d| {
+                    matches!(d.stage, Stage::Sent(_))
+                        && d.batch.as_ref().is_some_and(|b| b.number == batch.number)
+                });
+                behind || sent.count() >= LANES
             });
-            if behind || sent.count() >= LANES {
-                continue;
-            }
+        if held {
+            at += 1;
+            continue;
         }
         let mut next = s.session_actions.deletions.remove(at);
         reconnect(s, &mut next);
+        if abandoned(s, &next) {
+            // Not sent, nor is what waited behind it: their rows come back without a word.
+            if let Some(batch) = &next.batch {
+                s.session_actions
+                    .deletions
+                    .retain(|d| d.batch.as_ref() != Some(batch));
+            }
+            if shown(s, &next.owner) {
+                workspace::schedule_catalogue_refresh(s);
+            }
+            continue;
+        }
         let (done, outcome) = bounded(1);
         next.stage = Stage::Sent(outcome);
         let (backend, project) = (next.backend.clone(), next.project.clone());
@@ -158,6 +171,7 @@ pub(super) fn start(s: &mut State) {
             wake();
         });
         s.session_actions.deletions.insert(at, next);
+        at += 1;
     }
 }
 

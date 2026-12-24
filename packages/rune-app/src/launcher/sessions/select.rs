@@ -401,6 +401,8 @@ fn choose_from_inner(
     close_mission_reader: bool,
     mission_navigation: Option<MissionNavigation>,
 ) {
+    // Before `recovery`, which describes the candidate that will be opened.
+    candidates.retain(|(id, _)| !s.being_deleted(id));
     let recovery = candidates
         .first()
         .is_some_and(|(id, step)| step.is_none() && can_rebind(s, id));
@@ -411,7 +413,6 @@ fn choose_from_inner(
     {
         return;
     }
-    candidates.retain(|(id, _)| !s.being_deleted(id));
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
