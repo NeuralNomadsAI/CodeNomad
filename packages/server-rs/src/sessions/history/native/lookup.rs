@@ -68,17 +68,18 @@ pub(super) async fn proven_by(
         version: endpoint.version.clone(),
         generation,
     };
-    let (path, blobs_dir, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
+    // Where no plugin can answer, the read waits as long as its request allows.
+    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
+    let wait = || if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
+    let found = resolve_or_cached_candidate(app, endpoint, &endpoint_key, Some(wait()), || {}).await;
+    let (path, blobs_dir, file_id) = match found {
         Ok(found) => found,
         Err(cause) => {
             record_fallback(&endpoint_key, label, cause);
             return None;
         }
     };
-    // Where no plugin can answer, the read waits as long as its request allows.
-    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
-    let wait = if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
-    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
+    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait()).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }

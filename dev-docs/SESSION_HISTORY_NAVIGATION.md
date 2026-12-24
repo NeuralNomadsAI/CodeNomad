@@ -62,6 +62,14 @@ too; pruning runs on the plugin.
   local regular file are eligible. Resolved candidate paths, blobs directories
   and lasting negative causes (refused path, unknown schema) are cached per
   daemon generation; transient errors stay uncached.
+- **The server's own `OPENCODE_DB`**: the daemon environment above leaves it
+  out, while an OpenCode started outside CodeNomad may carry it. When the server
+  process has it, the file it names (same path and `blobs/` rules) is a second
+  candidate: the only one when the usual file is absent; otherwise one proof
+  below stores one value, looks for it in both files and keeps the one holding
+  it. An empty variable counts as absent. Remaining case: the variable set only
+  in the terminal that started OpenCode. No OpenCode route gives its database
+  path, so that database is not read and cleanup is refused.
 - **Database binding proof** (`proof.rs`):
   1. Once per `(endpoint url, pid, version, generation, canonical path, file
      identity)` (cached in an 8-entry LRU), the daemon stores a fresh random
@@ -94,8 +102,8 @@ too; pruning runs on the plugin.
     this already corrupts the daemon's own database. Replacing the file with
     its `-wal` and `-shm` is refused, and Windows refuses the replacement
     itself. Custom-channel builds whose version omits a numeric
-    `major.minor.patch` base and external daemons with non-default `OPENCODE_DB`
-    fall back to the plugin.
+    `major.minor.patch` base, and external daemons whose `OPENCODE_DB` the
+    server does not have, fall back to the plugin where it can answer.
 - **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
   SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,
   so the broker never creates, writes or checkpoints the main database file.

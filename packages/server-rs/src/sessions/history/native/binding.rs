@@ -333,6 +333,41 @@ pub(super) fn validate_local_regular_file(candidate: &Path) -> Option<(PathBuf, 
     Some((canonical, file_id))
 }
 
+/// A database file that could be a daemon's.
+pub(super) struct Candidate {
+    pub(super) path: PathBuf,
+    pub(super) blobs_dir: Option<PathBuf>,
+    pub(super) file_id: FileIdentity,
+}
+
+fn candidate(env: &[(String, String)], channel: &str) -> Result<Candidate, &'static str> {
+    let named = database_path_from_env(env, channel).ok_or("candidate_path_unavailable")?;
+    let (path, file_id) = validate_local_regular_file(&named).ok_or("candidate_not_local_regular_file")?;
+    let blobs_dir = blobs_dir_from_env(env, &path);
+    Ok(Candidate { path, blobs_dir, file_id })
+}
+
+/// The file the daemon's environment names and, when it is another one, the file named by `own`, this
+/// process's `OPENCODE_DB`: an OpenCode started with that variable writes there. With two, only the
+/// proof can tell which.
+pub(super) fn candidates(
+    mut env: Vec<(String, String)>,
+    own: Option<String>,
+    channel: &str,
+) -> Result<(Candidate, Option<Candidate>), &'static str> {
+    let usual = candidate(&env, channel);
+    let Some(own) = own.filter(|own| !own.is_empty()) else { return Ok((usual?, None)) };
+    env.push(("OPENCODE_DB".into(), own));
+    match (usual, candidate(&env, channel).ok()) {
+        (Ok(usual), named) => {
+            let other = named.filter(|named| named.path != usual.path);
+            Ok((usual, other))
+        }
+        (Err(_), Some(named)) => Ok((named, None)),
+        (Err(cause), None) => Err(cause),
+    }
+}
+
 pub(super) fn is_loopback_url(url: &url::Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;

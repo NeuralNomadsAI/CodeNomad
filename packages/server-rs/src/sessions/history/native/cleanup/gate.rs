@@ -237,7 +237,9 @@ pub(super) async fn write<T: Clone + Send + 'static>(
         version: endpoint.version.clone(),
         generation: app.native.generation(),
     };
-    let Ok((path, blobs_dir, file_id)) = resolve_or_cached_candidate(app, endpoint, &endpoint_key).await else {
+    let deadline = tokio::time::Instant::now() + proof::PROOF_LIMIT;
+    let found = resolve_or_cached_candidate(app, endpoint, &endpoint_key, Some(deadline), || {}).await;
+    let Ok((path, blobs_dir, file_id)) = found else {
         return (None, Err("unsupported_storage"));
     };
 
