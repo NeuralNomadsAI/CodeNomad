@@ -432,13 +432,14 @@ fn the_end_of_a_kept_older_page_is_not_the_end_of_the_conversation() {
         let start = Instant::now();
         let release = on_kept_page(&mut rt, start, &backend, &gates).await;
 
+        // Up, then down again: a gesture which ends at the bottom of the kept page.
+        run(&mut rt, start, 200, 180.0).await;
         run(&mut rt, start, 800, -600.0).await;
         assert_eq!(rt.scroll_at_bottom("history"), Some(true));
         let bounds = rt.state.tool_diff_preferences.history_bounds.get();
-        let reader = rt.state.reader.as_ref().unwrap();
-        assert!(
-            reader.bookmark_at(rt.state.transcript_display.reading(), bounds) != Bookmark::Latest
-        );
+        let gap = rt.state.reader.as_ref().unwrap().has_gap();
+        let reading = rt.state.transcript_display.reading();
+        assert!(reading.live_bookmark(bounds, gap) != Bookmark::Latest);
 
         // A retry after a failed read asks for the same place, not for the end.
         gates.unreadable_around.store(true, SeqCst);
