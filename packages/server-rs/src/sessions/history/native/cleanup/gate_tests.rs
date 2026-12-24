@@ -3,9 +3,14 @@
 use super::{
     super::binding::{EndpointKey, FileIdentity},
     Target,
-    gate::{Marker, locked, opened},
+    gate::{Marker, Owner, locked, opened, write},
 };
+use crate::sessions::pruning::tests::Harness;
 use rusqlite::Connection;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 /// Each audited layout, with one session a write may touch and the value OpenCode stored for it.
 fn database(layout: &str) -> Connection {
@@ -53,8 +58,11 @@ fn a_write_goes_through_on_either_audited_index() {
 #[test]
 fn a_write_is_refused_and_leaves_the_history() {
     let cases = [
-        // Another database, or another server's value.
-        ("UPDATE space SET value='other'", "maintenance_required"),
+        // Another server wrote after us; then other databases, which never held this value.
+        ("UPDATE space SET value='other', revision=8", "maintenance_required"),
+        ("UPDATE space SET value='other'", "unsupported_storage"),
+        ("UPDATE space SET revision=6", "unsupported_storage"),
+        ("DELETE FROM space", "unsupported_storage"),
         ("UPDATE session_v2 SET time_suspended=1", "maintenance_required"),
         ("UPDATE session_v2 SET time_compacting=1", "maintenance_required"),
         ("UPDATE session_v2 SET revert='{}'", "maintenance_required"),
@@ -143,11 +151,16 @@ fn a_file_is_written_only_while_it_is_the_one_opencode_writes() {
     let open = |revision: i64| {
         let marker =
             Marker { value: "fresh".into(), revision, unchanged: Box::new(|| true), contended: Default::default() };
-        opened(&path, &FileIdentity::read(&path).unwrap(), &endpoint, &marker)
+        let opened = opened(&path, &FileIdentity::read(&path).unwrap(), &endpoint, &marker);
+        (opened, marker.contended.get())
     };
-    assert_eq!(open(8).err(), Some("maintenance_required"));
+    // Only a write of the key after ours is worth another try.
+    let (later, again) = open(6);
+    assert_eq!((later.err(), again), (Some("maintenance_required"), true));
+    let (older, again) = open(8);
+    assert_eq!((older.err(), again), (Some("unsupported_storage"), false));
 
-    let mut conn = open(7).unwrap();
+    let mut conn = open(7).0.unwrap();
     // OpenCode claims the session on its own connection.
     let opencode = Connection::open(&path).unwrap();
     opencode.execute("UPDATE session_v2 SET time_suspended=1", []).unwrap();
@@ -160,6 +173,29 @@ fn a_file_is_written_only_while_it_is_the_one_opencode_writes() {
     // Another file, holding the same value, takes its place while the same daemon runs.
     std::fs::rename(&path, dir.join("moved.db")).unwrap();
     create();
-    assert_eq!(open(7).err(), Some("unsupported_storage"));
+    assert_eq!(open(7).0.err(), Some("unsupported_storage"));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn an_attempt_that_fails_after_one_that_ran_keeps_its_reply() {
+    let h = Harness::new(true).await;
+    let endpoint = h.app.native.endpoint().unwrap();
+    let ran = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&ran);
+    let owner = Owner { session: "s".into(), directory: "/repo".into(), project: "p".into() };
+    // The first attempt meets another server after its job; no next one is wanted.
+    let done = write(
+        &h.app,
+        &endpoint,
+        owner,
+        move || !asked.load(Relaxed),
+        move |_, _, marker, _, _| {
+            ran.store(true, Relaxed);
+            marker.contended.set(true);
+            "committed"
+        },
+    )
+    .await;
+    assert_eq!(done, (Some("committed"), Err("unavailable")));
 }

@@ -92,3 +92,18 @@ async fn post(native: &Native, endpoint: &Endpoint, action: &str, body: &Value) 
     // `subscribe` answers without a body.
     Some(response.json().await.unwrap_or_default())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_relays_what_another_wrote_and_not_its_own() {
+        let change = |server: &str| {
+            let value = json!({ "server": server, "directory": "/repo", "data": { "sessionID": "s" } });
+            json!({ "type": "experimental.space.updated", "data": { "key": KEY, "value": value.to_string() } })
+        };
+        assert!(heard(&change(&SERVER)).is_none());
+        assert_eq!(heard(&change("another")).unwrap()["data"]["sessionID"], "s");
+    }
+}

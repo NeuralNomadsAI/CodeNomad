@@ -76,15 +76,26 @@ pub(crate) async fn read(
     .await
 }
 
-/// Makes `write` in `owner`'s session, tells of what it removed, and gives the route's reply.
-pub(crate) async fn write(app: &crate::App, endpoint: &Arc<Endpoint>, owner: Owner, write: Arc<Write>) -> Value {
+/// Makes `write` in `owner`'s session while it is `wanted`, tells of what it removed, and gives the
+/// route's reply.
+pub(crate) async fn write(
+    app: &crate::App,
+    endpoint: &Arc<Endpoint>,
+    owner: Owner,
+    write: Arc<Write>,
+    wanted: impl Fn() -> bool + Send + Sync,
+) -> Value {
     let (directory, session) = (owner.directory.clone(), owner.session.clone());
     let job = Arc::clone(&write);
-    let reply = gate::write(app, endpoint, owner, move |conn, marker, target, blobs_dir| {
-        run(conn, marker, target, blobs_dir, &job)
+    let (last, ended) = gate::write(app, endpoint, owner, wanted, move |before, conn, marker, target, blobs_dir| {
+        let reply = run(conn, marker, target, blobs_dir, &job);
+        match before {
+            Some(before) => merged(before, reply),
+            None => reply,
+        }
     })
-    .await
-    .unwrap_or_else(|reason| write.refused(reason));
+    .await;
+    let reply = settled(&write, last, ended);
     if let Some(removed) = committed(&reply) {
         let data = json!({ "sessionID": session, "messageID": removed["messageID"], "revision": removed["revision"] });
         crate::sessions::pruned::announce(app, endpoint, &directory, data);
@@ -124,11 +135,51 @@ fn run(
     }
 }
 
+/// `next`, with every result an earlier attempt had committed.
+fn merged(before: Value, mut next: Value) -> Value {
+    if let (Some(old), Some(new)) = (before["results"].as_array(), next["results"].as_array_mut()) {
+        for (old, new) in old.iter().zip(new) {
+            if old["result"]["status"] == "pruned" && new["result"]["status"] != "pruned" {
+                *new = old.clone();
+            }
+        }
+    } else if committed(&before).is_some() && committed(&next).is_none() {
+        return before;
+    }
+    next
+}
+
+/// The route's reply. An attempt that failed before its job hides nothing an earlier one committed.
+fn settled(write: &Write, last: Option<Value>, ended: Result<(), &'static str>) -> Value {
+    last.filter(|reply| ended.is_ok() || committed(reply).is_some())
+        .unwrap_or_else(|| write.refused(ended.err().unwrap_or("unavailable")))
+}
+
 /// The result of the first message a reply says was pruned.
 fn committed(reply: &Value) -> Option<&Value> {
     let pruned = |result: &&Value| result["status"] == "pruned";
     match reply["results"].as_array() {
         Some(results) => results.iter().map(|entry| &entry["result"]).find(pruned),
         None => Some(reply).filter(pruned),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neither_a_failure_nor_a_shorter_reply_hides_what_was_committed() {
+        let candidate =
+            |message: &str| Candidate { message: message.into(), revision: "r".into(), tools: 1, reasoning: 0 };
+        let candidates = vec![candidate("m1"), candidate("m2")];
+        let busy = || prune::blocked("maintenance_required");
+        let pruned = json!({ "status": "pruned", "messageID": "m1" });
+        let committed = answers(&candidates, [pruned, busy()]);
+        let less = answers(&candidates, [busy(), busy()]);
+        let write = Write::Batch { candidates, only: None };
+        assert_eq!(merged(committed.clone(), less.clone()), committed);
+        assert_eq!(settled(&write, Some(committed.clone()), Err("unavailable")), committed);
+        assert_eq!(settled(&write, Some(less), Err("unavailable")), write.refused("unavailable"));
     }
 }

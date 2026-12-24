@@ -61,9 +61,11 @@ sides together; the tests' expected values are the plugin's answers and written
 rows on `cleanup/fixture.sql`. `cleanup/gate.rs` is the server's only write path:
 it proves the database with a value written for that write and holds it and the
 `claim-fence.ts` checks under `BEGIN IMMEDIATE`. Two servers on one database can
-write at once: the one that finds the lock taken or another value stored proves
+write at once: the one that finds the lock taken or a later value stored proves
 again and reruns its request after a short random pause, for up to 10 seconds,
-then answers `maintenance_required`; receipts make the rerun safe.
+then answers `maintenance_required`; receipts make the rerun safe. No attempt
+starts once the caller has left or been told it failed, and nothing that follows
+hides what an attempt committed.
 A write still in its job after a second under the lock is rolled back. After a
 slice that held the lock that long, a batch pauses, tries it once more if time
 is why it failed, and refuses the rest after two in a row.

@@ -279,3 +279,51 @@ async fn ownership_carrier_guard_fences_and_session_move() {
     );
     release.notify_one();
 }
+
+#[tokio::test]
+async fn a_cleanup_that_waited_past_its_deadline_deletes_nothing() {
+    let h = Harness::new(true).await;
+    h.seed("ses_first", &["m1"]);
+    h.seed("ses_waiting", &["m2"]);
+    let first = h.revision("ses_first", "m1").await;
+    let waiting = h.revision("ses_waiting", "m2").await;
+    let (started, release) = {
+        let mut g = h.mock.lock().unwrap();
+        g.pause_write = true;
+        (g.rpc_started.clone(), g.rpc_release.clone())
+    };
+    // The first holds this server's writes while OpenCode is slow to store its proof.
+    let holding = tokio::spawn({
+        let client = h.client.clone();
+        let url = h.url("/session-pruning/prune");
+        let body = json!({ "sessionID": "ses_first", "messageID": "m1", "revision": first, "indexes": [0] });
+        async move { client.post(url).json(&body).send().await.unwrap().json::<Value>().await.unwrap() }
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
+
+    let ws = h.app.workspace(&h.workspace_id).unwrap();
+    let ep = h.app.native.endpoint().unwrap();
+    let parsed = super::super::contract::ParsedInput {
+        session_id: "ses_waiting".into(),
+        kind: super::super::contract::Kind::Write(Arc::new(sessions::history::cleanup::Write::Prune {
+            message: "m2".into(),
+            revision: waiting,
+            indexes: vec![0],
+        })),
+    };
+    let principal = auth::Principal(CancellationToken::new());
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+    let action = super::super::contract::Action::Prune;
+    let second = super::super::execute(&h.app, &principal, &ws, &ep, &parsed, action, Vec::new(), deadline);
+    assert!(tokio::time::timeout_at(deadline, second).await.is_err(), "the second must wait for the first");
+
+    release.notify_one();
+    assert_eq!(holding.await.unwrap()["status"], "pruned");
+    // Its task has ended once nothing holds its session.
+    let held = [fence::session("ses_waiting")];
+    let ended = fence::block(&held);
+    assert!(tokio::time::timeout(Duration::from_secs(5), ended).await.is_ok(), "the second must not write");
+    let kept = "SELECT data FROM session_message WHERE id='m2'";
+    let kept: String = h.database().query_row(kept, [], |row| row.get(0)).unwrap();
+    assert!(kept.contains("thought") && kept.contains("\"tool\""), "{kept}");
+}

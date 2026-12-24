@@ -350,11 +350,11 @@ fn spawn_readiness_follower(
     })
 }
 
-struct Harness {
+pub(crate) struct Harness {
     dir: TempDir,
     workspace_dir: PathBuf,
     workspace_id: String,
-    app: Shared,
+    pub(crate) app: Shared,
     mock: Arc<Mutex<NativeMock>>,
     server_addr: SocketAddr,
     base: String,
@@ -367,7 +367,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn new(skip_auth: bool) -> Self {
+    pub(crate) async fn new(skip_auth: bool) -> Self {
         let dir = TempDir::new("cn-pruning");
         let workspace_dir = dir.0.join("repo");
         let config_dir = dir.0.join("config");

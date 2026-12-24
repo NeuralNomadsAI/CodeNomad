@@ -23,7 +23,7 @@ use axum::{
     http::StatusCode as Status,
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::Instant;
 
 use self::contract::{Action, Kind, ParsedInput, parse_request};
@@ -249,17 +249,18 @@ async fn execute(
     let (workspace_write, principal_write) = (workspace.clone(), principal.0.clone());
     tokio::spawn(async move {
         let _entered = entered;
-        // Nothing starts after the caller left or its place changed.
-        if detached.is_cancelled()
-            || principal_write.is_cancelled()
-            || !app_write.native.current(&endpoint_write)
-            || !app_write.workspace_current(&workspace_write)
-            || !displays.iter().all(|d| d.load(Relaxed))
-            || Instant::now() >= deadline
-        {
-            return;
-        }
-        let _ = tx.send(cleanup::write(&app_write, &endpoint_write, owner, write).await);
+        // Nothing starts after the caller left or was told it failed, or once its place changed,
+        // however long it waited for another write.
+        let (app_wanted, endpoint_wanted) = (app_write.clone(), endpoint_write.clone());
+        let wanted = move || {
+            !detached.is_cancelled()
+                && !principal_write.is_cancelled()
+                && app_wanted.native.current(&endpoint_wanted)
+                && app_wanted.workspace_current(&workspace_write)
+                && displays.iter().all(|d| d.load(Relaxed))
+                && Instant::now() < deadline
+        };
+        let _ = tx.send(cleanup::write(&app_write, &endpoint_write, owner, write, wanted).await);
     });
     match rx.await {
         Ok(reply) => Json(reply).into_response(),
@@ -436,4 +437,4 @@ fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
 
 #[cfg(test)]
 #[path = "pruning_tests.rs"]
-mod tests;
+pub(crate) mod tests;
