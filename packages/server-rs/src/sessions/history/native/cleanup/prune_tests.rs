@@ -50,7 +50,8 @@ fn database() -> Connection {
 }
 
 fn run<T>(job: impl FnOnce(&Marker, &Target<'_>) -> T) -> T {
-    let marker = Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true) };
+    let marker =
+        Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true), contended: Default::default() };
     job(&marker, &Target { session: "s", directory: "/repo", project: "p" })
 }
 

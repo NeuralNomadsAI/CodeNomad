@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "हालको कार्य सकिएपछि सफाइ फेरि प्रयास गर्नुहोस्।",
   "session.pruning.not_deletable": "यस सत्रका पूरा भएका उपकरण र तर्क मात्र हटाउन सकिन्छ।",
   "session.pruning.unavailable": "CodeNomad फेरि खोलेर प्रयास गर्नुहोस्।",
-  "session.pruning.unsupported_storage": "सफाइ प्लगइनले यस सत्रको भण्डारण प्रमाणित गर्न सकेन। सफाइ अस्वीकार गरियो।",
+  "session.pruning.unsupported_storage": "CodeNomad ले यस सत्रको भण्डारण प्रमाणित गर्न सकेन। सफाइ अस्वीकार गरियो।",
   "sessionEvents.notify.done": "सत्र “{label}” सकियो",
   "sessionEvents.notify.needsInput": "सत्र “{label}” तपाईंको जवाफ पर्खिरहेको छ",
   "sessionEvents.notify.serverTitle": "{server} · {label}",

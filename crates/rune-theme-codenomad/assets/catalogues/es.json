@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "Espera a que termine la operación actual y vuelve a intentar la limpieza.",
   "session.pruning.not_deletable": "Solo se pueden quitar las herramientas y los razonamientos terminados de esta sesión.",
   "session.pruning.unavailable": "Vuelve a abrir CodeNomad e inténtalo de nuevo.",
-  "session.pruning.unsupported_storage": "El complemento de limpieza no pudo validar el almacenamiento de esta sesión. Se rechazó la limpieza.",
+  "session.pruning.unsupported_storage": "CodeNomad no pudo validar el almacenamiento de esta sesión. Se rechazó la limpieza.",
   "sessionEvents.notify.done": "La sesión «{label}» ha terminado",
   "sessionEvents.notify.needsInput": "La sesión «{label}» espera tu respuesta",
   "sessionEvents.notify.serverTitle": "{server} · {label}",

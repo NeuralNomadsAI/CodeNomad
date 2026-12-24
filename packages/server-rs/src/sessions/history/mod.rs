@@ -7,8 +7,11 @@ mod navigation;
 pub(super) use native::SLOT_WAIT;
 pub(super) use native::images as native_images;
 pub(super) use native::images_conversation as native_images_conversation;
+#[cfg(test)]
+pub(super) use native::name_test_database;
 pub(super) use native::outline_preview as native_outline_preview;
 pub(super) use native::search::answer as native_search;
+pub(super) use native::serve as cleanup;
 pub(crate) use native::{database, storage::open_readonly};
 mod payload;
 mod placement;

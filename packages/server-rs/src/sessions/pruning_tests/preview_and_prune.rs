@@ -14,115 +14,71 @@ async fn send_raw_http(addr: SocketAddr, req: &str, half_close: bool) -> String 
 }
 
 #[tokio::test]
-async fn preview_and_prune_pin_rpc_method_location_and_validate_inputs_and_outputs() {
+async fn preview_and_prune_work_on_the_database_and_validate_inputs() {
     let h = Harness::new(true).await;
     let rev_a = rev('a');
-    let rev_b = rev('b');
+    h.seed("ses a/b#c", &["m"]);
+    h.seed("ses_single", &["other"]);
 
-    // 1. Preview accepts IDs only, uses fixed "preview" method, strips extra part fields,
-    //    exercises the real readiness nonce/ACK handshake, and accepts up to 100,001 parts.
-    h.mock.lock().unwrap().rpc_output = Some(json!({
-        "status": "preview",
-        "revision": rev_a,
-        "liveMutation": false,
-        "parts": [{ "index": 0, "type": "tool", "bytes": 128, "extra": "dropped" }]
-    }));
-    let resp = h
-        .client
-        .post(h.url("/session-pruning/preview"))
-        .json(&json!({ "sessionID": "ses a/b#c", "messageID": "m" }))
-        .send()
-        .await
-        .unwrap();
+    // 1. Preview accepts IDs only and lists the technical parts.
+    let target = json!({ "sessionID": "ses a/b#c", "messageID": "m" });
+    let resp = h.client.post(h.url("/session-pruning/preview")).json(&target).send().await.unwrap();
     assert_eq!(resp.status(), Status::OK);
-    assert_eq!(
-        resp.json::<Value>().await.unwrap(),
-        json!({
-            "status": "preview",
-            "revision": rev_a,
-            "liveMutation": false,
-            "parts": [{ "index": 0, "type": "tool", "bytes": 128 }]
-        })
-    );
-    assert!(h.readiness_acks.load(Relaxed) >= 1, "real readiness nonce/ACK handshake must run");
-    {
-        let g = h.mock.lock().unwrap();
-        assert_eq!(g.last_session_path.as_deref(), Some("/api/session/ses%20a%2Fb%23c"));
-        assert_eq!(g.calls.len(), 1);
-        assert_eq!(g.calls[0].method, "preview");
-        assert_eq!(g.calls[0].directory, h.workspace_dir.to_string_lossy());
-        assert_eq!(g.calls[0].input, json!({ "sessionID": "ses a/b#c", "messageID": "m" }));
-    }
-
-    // Large valid preview (100,001 parts, matching TS planner.ts max) must succeed.
-    let large_parts: Vec<Value> = (0..100_001u64).map(|i| json!({ "index": i, "type": "tool", "bytes": 32 })).collect();
-    h.mock.lock().unwrap().rpc_output = Some(json!({
-        "status": "preview",
-        "revision": rev_a,
-        "liveMutation": false,
-        "parts": large_parts,
-    }));
-    let big_resp = h
-        .client
-        .post(h.url("/session-pruning/preview"))
-        .json(&json!({ "sessionID": "ses_single", "messageID": "m" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(big_resp.status(), Status::OK);
-    let big_json: Value = big_resp.json().await.unwrap();
-    assert_eq!(big_json["status"], "preview");
-    assert_eq!(big_json["parts"].as_array().unwrap().len(), 100_001);
+    let preview: Value = resp.json().await.unwrap();
+    let parts: Vec<_> =
+        preview["parts"].as_array().unwrap().iter().map(|p| (p["index"].as_u64(), &p["type"])).collect();
+    assert_eq!(parts, [(Some(0), &json!("tool")), (Some(2), &json!("reasoning"))]);
+    assert_eq!((&preview["status"], &preview["liveMutation"]), (&json!("preview"), &json!(true)));
+    assert_eq!(h.mock.lock().unwrap().last_session_path.as_deref(), Some("/api/session/ses%20a%2Fb%23c"));
 
     // UTF-16 ID boundaries: 128 astral chars (256 UTF-16 code units) pass; 129 (258 units) -> 400.
-    let astral_256 = "😀".repeat(128);
-    let astral_258 = "😀".repeat(129);
-    h.mock.lock().unwrap().rpc_output =
-        Some(json!({ "status": "preview", "revision": rev_a, "liveMutation": false, "parts": [] }));
-    let ok_u16 = h
-        .client
-        .post(h.url("/session-pruning/preview"))
-        .json(&json!({ "sessionID": astral_256, "messageID": astral_256 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(ok_u16.status(), Status::OK);
-    assert_eq!(ok_u16.json::<Value>().await.unwrap()["status"], "preview");
-    let bad_u16 = h
-        .client
-        .post(h.url("/session-pruning/preview"))
-        .json(&json!({ "sessionID": astral_258, "messageID": "m" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(bad_u16.status(), Status::BAD_REQUEST);
-
-    // 2. Prune forwards exact schema-checked body and returns pruned receipt or blocked reason.
-    h.mock.lock().unwrap().calls.clear();
-    h.mock.lock().unwrap().rpc_output = Some(json!({
-        "status": "pruned",
-        "messageID": "m",
-        "revision": rev_b,
-        "removedCount": 2
-    }));
-    let prune_payload = json!({ "sessionID": "ses_single", "messageID": "m", "revision": rev_a, "indexes": [0, 2] });
-    let resp = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(resp.status(), Status::OK);
-    assert_eq!(
-        resp.json::<Value>().await.unwrap(),
-        json!({ "status": "pruned", "messageID": "m", "revision": rev_b, "removedCount": 2 })
-    );
-    assert_eq!(h.mock.lock().unwrap().calls[0].method, "prune");
-
-    for reason in ["conflict", "maintenance_required", "not_deletable", "unsupported_storage"] {
-        h.mock.lock().unwrap().rpc_output = Some(json!({ "status": "blocked", "reason": reason }));
-        let resp = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-        assert_eq!(resp.status(), Status::OK);
-        assert_eq!(resp.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": reason }));
+    let astral = |count| "\u{1F600}".repeat(count);
+    for (count, status) in [(128, Status::OK), (129, Status::BAD_REQUEST)] {
+        let target = json!({ "sessionID": astral(count), "messageID": "m" });
+        let r = h.client.post(h.url("/session-pruning/preview")).json(&target).send().await.unwrap();
+        assert_eq!(r.status(), status);
     }
 
+    // 2. A prune answers with its receipt, again on a retry, and tells the other servers.
+    let revision = preview["revision"].as_str().unwrap();
+    let prune = |revision: &str, indexes: &[u64]| {
+        let body = json!({ "sessionID": "ses a/b#c", "messageID": "m", "revision": revision, "indexes": indexes });
+        let request = h.client.post(h.url("/session-pruning/prune")).json(&body);
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let blocked = |reason: &str| json!({ "status": "blocked", "reason": reason });
+    assert_eq!(prune(&rev_a, &[0]).await, blocked("conflict"));
+    assert_eq!(prune(revision, &[1]).await, blocked("not_deletable"));
+    h.database().execute("UPDATE session_v2 SET time_compacting=1", []).unwrap();
+    assert_eq!(prune(revision, &[0, 2]).await, blocked("maintenance_required"));
+    h.database().execute("UPDATE session_v2 SET time_compacting=NULL", []).unwrap();
+    let done = prune(revision, &[0, 2]).await;
+    assert_eq!(
+        (&done["status"], &done["messageID"], &done["removedCount"]),
+        (&json!("pruned"), &json!("m"), &json!(2))
+    );
+    let left = "SELECT data FROM session_message WHERE id='m'";
+    let left: String = h.database().query_row(left, [], |row| row.get(0)).unwrap();
+    assert!(left.contains("kept") && !left.contains("thought"), "{left}");
+    assert_eq!(prune(revision, &[0, 2]).await, done);
+    let told = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let told =
+                h.mock.lock().unwrap().writes.iter().find(|(space, _)| space == "codenomad.session-pruning").cloned();
+            if let Some((_, value)) = told {
+                return serde_json::from_str::<Value>(&value).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(told["data"]["sessionID"], "ses a/b#c");
+    assert_eq!(told["data"]["revision"], done["revision"]);
+
     // 3. Rejects caller-selected extra keys, bad revision/indexes, non-JSON types, empty/oversized bodies.
-    h.mock.lock().unwrap().calls.clear();
+    h.mock.lock().unwrap().writes.clear();
+    let before = h.stored();
     for bad in [
         json!({ "sessionID": "ses_single", "messageID": "m", "revision": rev_a, "indexes": [0], "location": { "directory": "/other" } }),
         json!({ "sessionID": "ses_single", "messageID": "m", "revision": rev_a, "indexes": [0], "rpcID": "other" }),
@@ -198,7 +154,8 @@ async fn preview_and_prune_pin_rpc_method_location_and_validate_inputs_and_outpu
     assert!(oversized.starts_with("HTTP/1.1 413 "), "got: {oversized}");
     assert!(oversized.to_ascii_lowercase().contains("\r\nconnection: close\r\n"), "got: {oversized}");
     assert!(oversized.contains("FST_ERR_CTP_BODY_TOO_LARGE"), "got: {oversized}");
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
+    assert_eq!(h.stored(), before);
 
     // Truncated body stream (EOF before Content-Length) must never be misclassified as 413.
     let truncated = send_raw_http(
@@ -247,55 +204,18 @@ async fn preview_and_prune_pin_rpc_method_location_and_validate_inputs_and_outpu
         assert_eq!(r.json::<Value>().await.unwrap(), json!({ "message": "Not Found" }));
     }
 
-    // 4. Non-200 / non-JSON native RPC or session responses, malformed outputs, or mismatched
-    //    receipts never report success.
-    for (rpc_status, rpc_ct, output) in [
-        (Status::INTERNAL_SERVER_ERROR, "application/json", json!({})),
-        (
-            Status::CREATED,
-            "application/json",
-            json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 2 }),
-        ),
-        (
-            Status::OK,
-            "text/plain",
-            json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 2 }),
-        ),
-        (Status::OK, "application/json", json!({})),
-        (Status::OK, "application/json", json!({ "status": "blocked", "reason": "unknown_reason" })),
-        (
-            Status::OK,
-            "application/json",
-            json!({ "status": "pruned", "messageID": "other", "revision": rev_a, "removedCount": 2 }),
-        ),
-        (
-            Status::OK,
-            "application/json",
-            json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }),
-        ),
-        (
-            Status::OK,
-            "application/json",
-            json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 2, "extra": 1 }),
-        ),
-    ] {
+    // 4. Another project than the folder's, or a session record that is not JSON, writes nothing.
+    let payload = json!({ "sessionID": "ses_single", "messageID": "other", "revision": rev_a, "indexes": [0] });
+    for (project, content_type, reason) in
+        [("prj_2", "application/json", "not_deletable"), ("prj_1", "text/plain", "unavailable")]
+    {
         {
             let mut g = h.mock.lock().unwrap();
-            g.rpc_status = rpc_status;
-            g.rpc_content_type = rpc_ct.into();
-            g.rpc_output = Some(output);
+            g.session_project = project.into();
+            g.session_content_type = content_type.into();
         }
-        let resp = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-        assert_eq!(resp.status(), Status::OK);
-        assert_eq!(resp.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
+        let resp = h.client.post(h.url("/session-pruning/prune")).json(&payload).send().await.unwrap();
+        assert_eq!(resp.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": reason }));
     }
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.rpc_status = Status::OK;
-        g.rpc_content_type = "application/json".into();
-        g.session_content_type = "text/plain".into();
-        g.rpc_output = Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 2 }));
-    }
-    let bad_sess_ct = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(bad_sess_ct.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
+    assert_eq!(h.stored(), before);
 }

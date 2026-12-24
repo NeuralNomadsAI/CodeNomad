@@ -32,7 +32,7 @@ pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(5);
 pub(super) struct Proven {
     generation: u64,
     path: PathBuf,
-    blobs_dir: Option<PathBuf>,
+    pub(super) blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
     /// The request's.
     deadline: Instant,

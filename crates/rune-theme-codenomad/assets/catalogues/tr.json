@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "Geçerli işlem bitince temizlemeyi yeniden deneyin.",
   "session.pruning.not_deletable": "Yalnızca bu oturumdaki tamamlanmış araçlar ve düşünceler kaldırılabilir.",
   "session.pruning.unavailable": "CodeNomad'i yeniden açıp tekrar deneyin.",
-  "session.pruning.unsupported_storage": "Temizleme eklentisi bu oturumun depolama alanını doğrulayamadı. Temizleme reddedildi.",
+  "session.pruning.unsupported_storage": "CodeNomad bu oturumun depolama alanını doğrulayamadı. Temizleme reddedildi.",
   "sessionEvents.notify.done": "“{label}” oturumu tamamlandı",
   "sessionEvents.notify.needsInput": "“{label}” oturumu yanıtınızı bekliyor",
   "sessionEvents.notify.serverTitle": "{server} · {label}",
