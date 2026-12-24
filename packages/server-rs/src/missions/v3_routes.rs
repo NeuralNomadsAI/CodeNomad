@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn playbook_summaries_come_from_the_generated_contract() {
+    fn playbook_summaries_come_from_the_playbooks_of_the_engine() {
         let summaries: Value = serde_json::from_str(&V3_PLAYBOOKS_JSON).unwrap();
         let ids: Vec<&str> =
             summaries["playbooks"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
