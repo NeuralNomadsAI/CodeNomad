@@ -244,6 +244,13 @@ fn attach_or_start(
             }
         }
         if let Some(host) = try_attach_existing(data_dir, expected_version, false, &identity) {
+            // Another window's server answered. Ours, still starting, would take the lock once
+            // that one stops, and serve after Quit Completely.
+            if let Some(child) = spawned.as_mut()
+                && runtime::read_verified(data_dir).is_some_and(|record| record.pid != child.id())
+            {
+                let _ = child.kill();
+            }
             reap_in_background(spawned);
             return Ok(host);
         }
