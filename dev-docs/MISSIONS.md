@@ -18,7 +18,7 @@ The CodeNomad server runs Missions: its [engine](MISSIONS_ENGINE.md) records and
 - `GET /api/workspaces/{id}/missions/v3/{mission}/text?field=`: one whole text, of the Mission, of a `step` (its key) or of a `result` (its ID).
 - `POST /api/workspaces/{id}/missions/v3/{mission}/control`
 
-The panel lists Missions newest first. It reads the list whole from `v3/summaries`: each answer replaces the rows, and a `409` keeps them and schedules a new read. It reads the open Mission, with every step, from `v3/{mission}/map`, keeping the shown one while it refreshes. `panel-page` serves older applications, re-slicing inventory windows of 50 rows by cursor under 64 KiB.
+The panel lists Missions newest first. It reads the list whole from `v3/summaries`: each answer replaces the rows. It reads the open Mission, with every step, from `v3/{mission}/map`, keeping the shown one while it refreshes. `panel-page` serves older applications, re-slicing inventory windows of 50 rows by cursor under 64 KiB.
 
 The compatibility routes for older applications and their retirement conditions are listed in [`v2_compat.rs`](../packages/server-rs/src/missions/v2_compat.rs).
 
