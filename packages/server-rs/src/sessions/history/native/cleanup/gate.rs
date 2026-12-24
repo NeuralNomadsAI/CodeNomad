@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{self, RecvTimeoutError},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -24,7 +24,7 @@ const KEY: &str = "write";
 /// Waiting for OpenCode's lock blocks nobody; a longer one means it is busy.
 const BUSY: Duration = Duration::from_secs(1);
 /// How long a write may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
-const HELD: Duration = Duration::from_secs(1);
+pub(super) const HELD: Duration = Duration::from_secs(1);
 
 /// The value OpenCode stored for one write, and whether that OpenCode is still connected with its
 /// database file in place.
@@ -37,7 +37,9 @@ pub(super) struct Marker {
 /// The plugin's `blocked` reason for an SQLite failure.
 pub(super) fn reason(error: rusqlite::Error) -> &'static str {
     match error.sqlite_error_code() {
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => "maintenance_required",
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::OperationInterrupted) => {
+            "maintenance_required"
+        }
         _ => "unsupported_storage",
     }
 }
@@ -86,42 +88,60 @@ fn fence(conn: &Connection, marker: &Marker, target: &Target<'_>) -> Result<(), 
 /// Runs `job` under the write lock once the fence passes, and commits what it did only when it
 /// succeeds within [`HELD`].
 pub(super) fn locked<T>(
-    conn: &Connection,
+    conn: &mut Connection,
     marker: &Marker,
     target: &Target<'_>,
     job: impl FnOnce(&Connection) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    audit::references().map_err(reason)?;
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(reason)?;
+    timed(conn, marker, target, job).0
+}
+
+/// [`locked`], and whether the lock was held for [`HELD`] or more. Waiting for it does not count.
+pub(super) fn timed<T>(
+    conn: &mut Connection,
+    marker: &Marker,
+    target: &Target<'_>,
+    job: impl FnOnce(&Connection) -> Result<T, &'static str>,
+) -> (Result<T, &'static str>, bool) {
+    let begun = audit::references().and_then(|_| conn.execute_batch("BEGIN IMMEDIATE"));
+    if let Err(error) = begun {
+        return (Err(reason(error)), false);
+    }
     let started = Instant::now();
-    let done = std::thread::scope(|scope| {
-        let (finished, wait) = mpsc::channel::<()>();
-        let interrupt = conn.get_interrupt_handle();
-        // Stops a statement still running at the limit; the check below covers the rest of the job.
-        scope.spawn(move || {
-            if wait.recv_timeout(HELD) == Err(RecvTimeoutError::Timeout) {
-                interrupt.interrupt();
-            }
-        });
+    // Stops a statement still running at the limit; the check below covers the rest of the job.
+    let cut = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cut);
+    let over = move || {
+        let over = started.elapsed() >= HELD;
+        flag.fetch_or(over, Ordering::Relaxed);
+        over
+    };
+    let done = conn.progress_handler(1000, Some(over)).map_err(reason).and_then(|()| {
         let done = fence(conn, marker, target).and_then(|()| job(conn));
-        drop(finished);
+        // Before `COMMIT` and `ROLLBACK`, which must not be stopped.
+        conn.progress_handler(0, None::<fn() -> bool>).map_err(reason)?;
         done
     });
-    let done = done.and_then(|value| {
-        if started.elapsed() >= HELD {
-            return Err("maintenance_required");
-        }
-        // Gone or replaced while the job ran.
-        if !(marker.unchanged)() {
-            return Err("unavailable");
-        }
-        conn.execute_batch("COMMIT").map_err(reason)?;
-        Ok(value)
-    });
+    let done = match done {
+        // A stopped statement reports whatever its caller makes of a failure: the cause is time.
+        // Any other failure keeps its reason, however long it took.
+        Err(_) if cut.load(Ordering::Relaxed) => Err("maintenance_required"),
+        done => done.and_then(|value| {
+            if started.elapsed() >= HELD {
+                return Err("maintenance_required");
+            }
+            // Gone or replaced while the job ran.
+            if !(marker.unchanged)() {
+                return Err("unavailable");
+            }
+            conn.execute_batch("COMMIT").map_err(reason)?;
+            Ok(value)
+        }),
+    };
     if !conn.is_autocommit() {
         let _ = conn.execute_batch("ROLLBACK");
     }
-    if done.is_err() && started.elapsed() >= HELD { Err("maintenance_required") } else { done }
+    (done, started.elapsed() >= HELD)
 }
 
 /// Opens the proven database for a write, never creating it.
@@ -175,12 +195,13 @@ pub(super) struct Owner {
     pub(super) project: String,
 }
 
-/// Runs `job`, given the database and its blobs directory, on this daemon's database.
+/// Gives `job` this daemon's database, proven for one write. Whatever it writes to history goes
+/// through [`locked`] with the value and session given.
 pub(super) async fn write<T: Send + 'static>(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     owner: Owner,
-    job: impl FnOnce(&Connection, Option<&Path>) -> Result<T, &'static str> + Send + 'static,
+    job: impl FnOnce(&mut Connection, &Marker, &Target<'_>, Option<&Path>) -> T + Send + 'static,
 ) -> Result<T, &'static str> {
     // The key holds one value, kept until its transaction ends.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -216,9 +237,9 @@ pub(super) async fn write<T: Send + 'static>(
         if !(marker.unchanged)() {
             return Err("unavailable");
         }
-        let conn = opened(&path, &file_id, &endpoint_key, &marker)?;
+        let mut conn = opened(&path, &file_id, &endpoint_key, &marker)?;
         let target = Target { session: &owner.session, directory: &owner.directory, project: &owner.project };
-        locked(&conn, &marker, &target, |conn| job(conn, blobs_dir.as_deref()))
+        Ok(job(&mut conn, &marker, &target, blobs_dir.as_deref()))
     })
     .await
     .map_err(|_| "unavailable")?
