@@ -116,6 +116,11 @@ fn reopened(in_background: bool) {
             let launcher = rt.state.screen.launcher().unwrap();
             assert!(!launcher.lost_project("remote-folder"));
             rt.update(|s, tx| crate::workspace::select(s, &tab, tx));
+            // The New tab that was on screen meanwhile keeps no dot.
+            let tabs = crate::workspace::tab_strip_projection(&rt.state)
+                .unwrap()
+                .tabs;
+            assert!(tabs.last().unwrap().status.is_none());
         }
         while folder(&rt) != Some("reopened") || !opened(&rt, "ses-warm") {
             assert!(Instant::now() < deadline, "the folder was not opened again");
