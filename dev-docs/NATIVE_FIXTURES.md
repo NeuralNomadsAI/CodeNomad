@@ -193,10 +193,7 @@ Run each workspace fixture separately with
 |---|---|
 | Workspace and Git | `git-degraded`, `git-init`, `temporary-workspaces`, `worktree-management`, `worktree-families` |
 | Usage and accounts | `service-usage`, `provider-usage`, `usage-settings`, `provider-account-selection` |
-| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts`, `pruning-location-ready` |
-
-Build the bundled plugin assets before running `pruning-location-ready`. Pass
-`--part-rows` after the executable to check the split-part storage format.
+| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts` |
 
 Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml git_fallback_`
 alongside `test:native:git-degraded`. The Rust tests check warm display fallback
