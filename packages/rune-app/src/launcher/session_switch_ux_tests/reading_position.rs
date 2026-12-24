@@ -120,13 +120,20 @@ fn an_older_page_comes_back_after_another_conversation_and_after_a_restart() {
         let saved = place(&rt);
 
         choose(&mut rt, start, "ses-a").await;
+        let since = Instant::now();
         rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
         assert!(
-            super::super::pending_warm_preview(&rt.state).is_none(),
-            "the last messages must not be painted before the older page"
+            super::super::pending_warm_preview(&rt.state)
+                .is_some_and(|(copy, _)| copy.messages.iter().any(|row| row.id == saved.0)),
+            "the page that was left is painted at once"
         );
         settle(&mut rt, start, "ses-cold").await;
         assert_same_place(&rt, &saved);
+        assert_eq!(
+            gates.count_after("latest-cold", since),
+            0,
+            "the latest window would be dropped: it is not read"
+        );
 
         // Closed while reading: nothing but what was recorded on the way.
         let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
@@ -134,8 +141,15 @@ fn an_older_page_comes_back_after_another_conversation_and_after_a_restart() {
         let mut rt = open(&backend, Some(&disk));
         let start = Instant::now();
         choose(&mut rt, start, "ses-a").await;
-        choose(&mut rt, start, "ses-cold").await;
+        let since = Instant::now();
+        rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
+        assert!(
+            super::super::pending_warm_preview(&rt.state).is_none(),
+            "the disk holds the last messages: they are not painted before the older page"
+        );
+        settle(&mut rt, start, "ses-cold").await;
         assert_same_place(&rt, &saved);
+        assert_eq!(gates.count_after("latest-cold", since), 0);
     });
 }
 
@@ -301,5 +315,27 @@ fn a_position_scrolled_to_is_recorded_without_leaving_the_conversation() {
         choose(&mut rt, start, "ses-a").await;
         choose(&mut rt, start, "ses-rich").await;
         assert_same_place(&rt, &saved);
+    });
+}
+
+#[test]
+fn a_place_reached_while_nothing_can_be_recorded_is_recorded_after() {
+    crate::platform::block_on(async {
+        let (backend, _server, _frames) = ux_fixture(Gates::default()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-rich").await;
+        let before = rt.state.session_snapshots.disk_changes();
+        for _ in 0..3 {
+            rt.wheel(700.0, 420.0, 180.0);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.state.history_error = true;
+        run(&mut rt, start, 900, 0.0).await;
+        assert_eq!(rt.state.session_snapshots.disk_changes(), before);
+        rt.state.history_error = false;
+        run(&mut rt, start, 300, 0.0).await;
+        assert_eq!(rt.state.session_snapshots.disk_changes(), before + 1);
     });
 }

@@ -235,9 +235,12 @@ leave a conversation mid-history and return. Compare three moments:
    an unhydrated disk stub or an uncached selection also runs the fast tail and
    promotes arrived prefetch rows into the pending preview while placement is in
    flight. The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
-   bookmark and usage. A copy which cannot open at the bookmark (its row is
-   not held, or the copy is prose only) is not painted: other messages would
-   show first, then jump. Keep the preview inert: static file chips, suspended
+   bookmark and usage. The copy holds the rows around the bookmark, so an older
+   page is painted again, the answer the reader stopped on included while still
+   being written. A bookmark on a message replaces the latest window: it is not
+   prefetched, the history around it is read once bound. A copy which cannot open
+   at the bookmark (its row is not held, or the copy is prose only) is not
+   painted: other messages would show first, then jump. Keep the preview inert: static file chips, suspended
    observers, timeline and image reads, and no departing permissions.
    A lost connection (CodeNomad or OpenCode) does not remove a visited
    conversation: while `content_current()` holds, so no undo, pruning, move or

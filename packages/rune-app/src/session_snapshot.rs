@@ -82,6 +82,8 @@ pub(crate) struct Snapshot {
     pub(crate) can_older: bool,
     pub(crate) avail_tokens: Option<u64>,
     pub(crate) hydrated: bool,
+    /// The rows stop before the latest message: an older page, or those around an older place.
+    pub(crate) ends_early: bool,
     pub(crate) bookmark: Bookmark,
     pub(crate) filter_header: Option<String>,
     /// The undo these rows are proven to end before; `None` when unknown.
@@ -99,6 +101,7 @@ impl Snapshot {
             };
             let undone = self.messages.split_off(keep);
             self.cut_at = Some(boundary.to_owned());
+            self.ends_early = false;
             // A place older than the copy is not among the undone messages: it stays.
             if let Bookmark::Message { id, .. } = &self.bookmark
                 && undone.iter().any(|row| row.id == *id)
@@ -113,7 +116,7 @@ impl Snapshot {
     /// other messages, then jump. A copy read from disk holds prose only, so no exact place.
     pub(crate) fn holds_place(&self) -> bool {
         match &self.bookmark {
-            Bookmark::Latest => true,
+            Bookmark::Latest => !self.ends_early,
             Bookmark::Message { id, .. } => {
                 self.hydrated && self.messages.iter().any(|row| row.id == *id)
             }

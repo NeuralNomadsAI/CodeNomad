@@ -316,6 +316,7 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
         crate::chat::reading::Bookmark::Latest,
         nothing.clone(),
         None,
+        false,
     );
     assert!(
         cache
@@ -673,6 +674,7 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
         at.clone(),
         filter.clone(),
         None,
+        false,
     );
     s.messages = vec![row("m1", "one".into())];
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
@@ -707,4 +709,31 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
 
     screen(&mut s, saved.clone());
     assert_eq!(left_at(&mut s), Some(Bookmark::Latest));
+}
+
+#[test]
+fn an_answer_still_being_written_is_kept_where_the_reader_stopped_on_it() {
+    let at = crate::chat::reading::Bookmark::Message {
+        id: "reply".into(),
+        offset: -12.0,
+    };
+    // Still being written.
+    let reply: Row = Message {
+        completed: false,
+        ..(*row("reply", "so far".into())).clone()
+    }
+    .into();
+    let mut cache = Cache::default();
+    cache.save(
+        scope("/repo", "ses-1"),
+        "ws-1",
+        None,
+        &[row("prompt", "go".into()), reply],
+        false,
+        None,
+        at.clone(),
+    );
+    let copy = cache.get(&scope("/repo", "ses-1")).unwrap();
+    assert!(copy.holds_place(), "it is shown at once on coming back");
+    assert_eq!(copy.bookmark, at);
 }

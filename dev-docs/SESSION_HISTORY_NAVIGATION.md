@@ -275,9 +275,10 @@ First/Latest and [edge paging](#earlier-messages-are-missing-at-the-top) use
 bounded reads. A jump can stay local when the current window contains the endpoint.
 For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
 The reading position is kept with the
-[saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation),
-also alone when the window is an older page, and recorded once the view settles:
-closing the application sends nothing. Reopening reads the window around it. A
+[saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation).
+In memory the copy holds the older page itself; the disk keeps the last messages
+and the position. The position is recorded once the view settles: closing the
+application sends nothing. Reopening reads the window around it. A
 message asked for, such as a search result, wins over the saved position.
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
@@ -321,7 +322,8 @@ admits prefetch, two reads can overlap the placement check:
 - The fast tail requests the last 12 messages (`limit=12&order=desc`).
 - The [latest window](../crates/codenomad-client/src/backend/window.rs)
   supplies the larger history page. A hydrated [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
-  can still prefetch this window while skipping the fast tail.
+  can still prefetch this window while skipping the fast tail. Neither read is
+  made when the saved position is on a message.
 
 While placement is still in flight,
 [`poll_pending_prefetch`](../packages/rune-app/src/launcher/selection.rs)

@@ -563,6 +563,13 @@ fn choose_from_inner(
             s.session_snapshots
                 .peek_warm_session(candidate, server, &p.path, &row.id)
         });
+    // The history around an older place is read once bound: the latest window would be dropped.
+    let older = warm_preview.as_ref().is_some_and(|snap| {
+        matches!(
+            snap.bookmark,
+            crate::session_snapshot::Bookmark::Message { .. }
+        )
+    });
     // A copy which cannot open at the saved place would show other messages, then jump.
     let elsewhere = warm_preview
         .as_ref()
@@ -596,14 +603,18 @@ fn choose_from_inner(
             let fence = candidate.history_fence();
             let (stamp_out, stamp) = bounded(1);
             let wake = l.wake.clone();
-            let (window, fast_tail) = spawn_cold_prefetch(
-                &candidate,
-                &fence,
-                &wake,
-                elsewhere || warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
-                goal_drain.clone(),
-                prefetch_done,
-            );
+            let (window, fast_tail) = if older {
+                (None, None)
+            } else {
+                spawn_cold_prefetch(
+                    &candidate,
+                    &fence,
+                    &wake,
+                    warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
+                    goal_drain.clone(),
+                    prefetch_done,
+                )
+            };
             (l.wake)();
             let warm_from_cache = warm_preview.is_some();
             (

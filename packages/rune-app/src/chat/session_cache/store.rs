@@ -82,6 +82,7 @@ impl Cache {
             bookmark,
             None,
             None,
+            false,
         );
     }
 
@@ -97,30 +98,38 @@ impl Cache {
         bookmark: crate::chat::reading::Bookmark,
         filter_header: Option<String>,
         cut_at: Option<String>,
+        // The rows do not reach the latest message.
+        older_page: bool,
     ) {
-        let mut warm_messages = Vec::new();
-        let mut warm_bytes = 0;
-        for row in rows.iter().rev() {
-            if !valid_row_id(&row.id)
-                || !matches!(
-                    row.role.as_str(),
-                    "user" | "assistant" | "shell" | "compaction" | "system"
-                )
-                || !row.completed
-                || (row.body.is_empty() && row.parts.is_empty())
-            {
-                continue;
-            }
-            let row_bytes = warm_weight(row);
-            if warm_messages.len() == MAX_WARM_ROWS
-                || warm_bytes + row_bytes > MAX_WARM_BYTES_PER_SESSION
-            {
-                break;
-            }
-            warm_messages.push(row.clone());
-            warm_bytes += row_bytes;
+        // An answer still being written is kept where the reader stopped on it.
+        let at = match &bookmark {
+            crate::chat::reading::Bookmark::Message { id, .. } => Some(id.as_str()),
+            crate::chat::reading::Bookmark::Latest => None,
+        };
+        let candidates: Vec<&Row> = rows
+            .iter()
+            .filter(|row| {
+                valid_row_id(&row.id)
+                    && matches!(
+                        row.role.as_str(),
+                        "user" | "assistant" | "shell" | "compaction" | "system"
+                    )
+                    && (row.completed || at == Some(row.id.as_str()))
+                    && (!row.body.is_empty() || !row.parts.is_empty())
+            })
+            .collect();
+        // The newest rows, or those around a place they do not reach.
+        let mut range = warm_range(&candidates, candidates.len().saturating_sub(1));
+        if let Some(place) = candidates
+            .iter()
+            .position(|row| at == Some(row.id.as_str()))
+            && !range.contains(&place)
+        {
+            range = warm_range(&candidates, place);
         }
-        warm_messages.reverse();
+        let ends_early = older_page || range.end < candidates.len();
+        let warm_messages: Vec<Row> = candidates[range].iter().map(|row| (*row).clone()).collect();
+        let warm_bytes = warm_messages.iter().map(warm_weight).sum::<usize>();
         let warm = (!warm_messages.is_empty() || (rows.is_empty() && !can_older)).then(|| {
             let can_older = can_older || warm_messages.len() < rows.len();
             Snapshot {
@@ -128,53 +137,31 @@ impl Cache {
                 messages: warm_messages,
                 avail_tokens,
                 hydrated: true,
+                ends_early,
                 bookmark: bookmark.clone(),
                 filter_header,
                 cut_at: cut_at.clone(),
             }
         });
 
-        let mut disk_messages = Vec::new();
-        let mut disk_bytes = 0;
-        for row in rows.iter().rev() {
-            if !valid_row_id(&row.id)
-                || !matches!(row.role.as_str(), "user" | "assistant")
-                || !row.completed
-                || row.body.is_empty()
-            {
-                continue;
-            }
-            let row_bytes = weight(row);
-            if disk_messages.len() == MAX_ROWS || disk_bytes + row_bytes > MAX_BYTES_PER_SESSION {
-                break;
-            }
-            disk_messages.push(
-                Message {
-                    id: row.id.clone(),
-                    role: row.role.clone(),
-                    body: row.body.clone(),
-                    completed: true,
-                    parts: Vec::new(),
-                    usage: None,
-                }
-                .into(),
-            );
-            disk_bytes += row_bytes;
-        }
-        disk_messages.reverse();
-        let disk = (!disk_messages.is_empty()).then(|| {
-            let can_older = can_older || disk_messages.len() < rows.len();
-            Snapshot {
-                can_older,
-                messages: disk_messages,
-                avail_tokens,
-                hydrated: false,
-                bookmark,
-                filter_header: None,
-                cut_at,
-            }
-        });
-
+        // An older page is not the prose to show after a restart: what is kept stays.
+        let disk = if older_page {
+            let kept = self
+                .entries
+                .iter()
+                .find(|entry| {
+                    scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
+                })
+                .and_then(|entry| entry.disk.clone());
+            let mut disk = kept.unwrap_or_else(|| position_only(bookmark.clone()));
+            disk.bookmark = bookmark;
+            (!disk.messages.is_empty() || !disk.holds_place()).then_some(disk)
+        } else {
+            latest_prose(rows, can_older, avail_tokens, bookmark, cut_at)
+        };
+        let disk_bytes: usize = disk
+            .as_ref()
+            .map_or(0, |disk| disk.messages.iter().map(weight).sum());
         self.entries
             .retain(|entry| !entry.scope.same_session(&scope));
         if warm.is_some() || disk.is_some() {
@@ -273,9 +260,9 @@ impl Cache {
         }
         let expected_filter = candidate.window_filter();
         let mut copy = match entry.warm.as_ref() {
-            Some(warm) => {
-                (warm.hydrated && warm.filter_header == expected_filter).then(|| warm.clone())?
-            }
+            Some(warm) if warm.hydrated && warm.filter_header == expected_filter => warm.clone(),
+            // Rows of another filter are not shown; where the reader was still holds.
+            Some(_) => entry.disk.clone().filter(|snap| !snap.holds_place())?,
             None => entry
                 .disk
                 .clone()
@@ -351,25 +338,16 @@ impl Cache {
     }
 
     /// Moves the reading position of a conversation, its rows untouched. One whose rows cannot be
-    /// kept, read on an older page, keeps the position alone.
+    /// kept, offline or previewed, keeps the position alone.
     pub(super) fn keep_position(
         &mut self,
         scope: &Scope,
         workspace: &str,
         fence: &codenomad_client::backend::HistoryFence,
-        filter_header: Option<&str>,
         bookmark: crate::chat::reading::Bookmark,
     ) {
         let older = matches!(bookmark, crate::chat::reading::Bookmark::Message { .. });
-        let alone = || Snapshot {
-            messages: Vec::new(),
-            can_older: true,
-            avail_tokens: None,
-            hydrated: false,
-            bookmark: bookmark.clone(),
-            filter_header: None,
-            cut_at: None,
-        };
+        let alone = || position_only(bookmark.clone());
         let index = self.entries.iter().position(|entry| {
             scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
         });
@@ -390,13 +368,6 @@ impl Cache {
             return;
         };
         let entry = &mut self.entries[index];
-        if entry
-            .warm
-            .as_ref()
-            .is_some_and(|warm| warm.filter_header.as_deref() != filter_header)
-        {
-            return;
-        }
         // Rows read before a reconnection are never written again: the position is kept without.
         if older && fence.is_current() && entry.fence.as_ref().is_some_and(|old| !old.is_current())
         {
@@ -466,5 +437,95 @@ impl Cache {
         self.entries.clear();
         self.entries.shrink_to_fit();
         self.disk = super::disk::Disk::default();
+    }
+}
+
+/// The rows of a copy around `anchor`, within its bounds.
+fn warm_range(rows: &[&Row], anchor: usize) -> std::ops::Range<usize> {
+    let Some(mut bytes) = rows.get(anchor).map(|row| warm_weight(row)) else {
+        return 0..0;
+    };
+    if bytes > MAX_WARM_BYTES_PER_SESSION {
+        return 0..0;
+    }
+    let (mut from, mut to) = (anchor, anchor + 1);
+    loop {
+        let held = (from, to);
+        let next = [(to < rows.len()).then_some(to), from.checked_sub(1)];
+        for index in next.into_iter().flatten() {
+            let size = warm_weight(rows[index]);
+            if to - from < MAX_WARM_ROWS && bytes + size <= MAX_WARM_BYTES_PER_SESSION {
+                bytes += size;
+                if index == to {
+                    to += 1;
+                } else {
+                    from -= 1;
+                }
+            }
+        }
+        if held == (from, to) {
+            return from..to;
+        }
+    }
+}
+
+/// The last messages as text, which the disk keeps.
+fn latest_prose(
+    rows: &[Row],
+    can_older: bool,
+    avail_tokens: Option<u64>,
+    bookmark: crate::chat::reading::Bookmark,
+    cut_at: Option<String>,
+) -> Option<Snapshot> {
+    let mut messages = Vec::new();
+    let mut bytes = 0;
+    for row in rows.iter().rev() {
+        if !valid_row_id(&row.id)
+            || !matches!(row.role.as_str(), "user" | "assistant")
+            || !row.completed
+            || row.body.is_empty()
+        {
+            continue;
+        }
+        let row_bytes = weight(row);
+        if messages.len() == MAX_ROWS || bytes + row_bytes > MAX_BYTES_PER_SESSION {
+            break;
+        }
+        messages.push(
+            Message {
+                id: row.id.clone(),
+                role: row.role.clone(),
+                body: row.body.clone(),
+                completed: true,
+                parts: Vec::new(),
+                usage: None,
+            }
+            .into(),
+        );
+        bytes += row_bytes;
+    }
+    messages.reverse();
+    (!messages.is_empty()).then(|| Snapshot {
+        can_older: can_older || messages.len() < rows.len(),
+        messages,
+        avail_tokens,
+        hydrated: false,
+        ends_early: false,
+        bookmark,
+        filter_header: None,
+        cut_at,
+    })
+}
+
+fn position_only(bookmark: crate::chat::reading::Bookmark) -> Snapshot {
+    Snapshot {
+        messages: Vec::new(),
+        can_older: true,
+        avail_tokens: None,
+        hydrated: false,
+        ends_early: false,
+        bookmark,
+        filter_header: None,
+        cut_at: None,
     }
 }

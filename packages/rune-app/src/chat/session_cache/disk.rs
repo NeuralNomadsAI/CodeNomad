@@ -194,6 +194,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     can_older,
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
+                    ends_early: false,
                     bookmark,
                     filter_header: None,
                     cut_at: value[7]

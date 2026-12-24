@@ -225,6 +225,9 @@ async fn ux_fixture(
                     }
                     if !outline {
                         gates.record("window");
+                        if id == "ses-cold" && request.body["target"]["kind"] == "latest" {
+                            gates.record("latest-cold");
+                        }
                         let gate = gates.window.lock().unwrap().clone();
                         if let Some(gate) = gate
                             && codenomad_client::runtime::until_closed(&hold, gate.recv())
