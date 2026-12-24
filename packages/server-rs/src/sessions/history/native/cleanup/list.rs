@@ -2,7 +2,7 @@
 //! (`history-store.ts`) for `purpose: "prune"`, undone messages included.
 use super::{
     super::{js::Js, project::ReadError, storage::storage_directory},
-    Source, Target, content, inline_media, revision, with_stored,
+    Answers, Source, Target, content, inline_media, revision, with_stored,
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -23,8 +23,14 @@ enum Answer {
 }
 
 /// Answer `id`, with its tool and reasoning parts counted in `found`.
-fn answer(source: &Source<'_>, target: &Target<'_>, id: &str, found: &mut (u64, u64)) -> Result<Answer, ReadError> {
-    with_stored(source, target, id, |stored| {
+fn answer(
+    source: &Source<'_>,
+    answers: &mut Answers<'_>,
+    target: &Target<'_>,
+    id: &str,
+    found: &mut (u64, u64),
+) -> Result<Answer, ReadError> {
+    with_stored(source, answers, target, id, |stored| {
         let Ok((mut message, bytes)) = stored else { return Ok(Answer::Skipped) };
         let Some(Js::Arr(parts)) = message.get("content") else { return Ok(Answer::Skipped) };
         let count = |kind| parts.iter().filter(|part| part.get("type").and_then(Js::str) == Some(kind)).count() as u64;
@@ -39,8 +45,9 @@ fn answer(source: &Source<'_>, target: &Target<'_>, id: &str, found: &mut (u64, 
     })
 }
 
-/// The page after `token`. Rows are walked by rowid up to the last one of the first page, so that
-/// a reply in progress does not extend the walk.
+/// The page after `token`. Rows are walked by `seq`, which the session's index holds in order, so
+/// that a page starts at its cursor without sorting. The walk ends at the last row the first page
+/// saw, so that a reply in progress does not extend it.
 pub(super) fn page(source: &Source<'_>, target: &Target<'_>, token: Option<&str>) -> Result<Value, ReadError> {
     let rows = "FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id \
                 WHERE raw.session_id=?1 AND raw.type='assistant' AND s.directory=?2 AND s.project_id=?3 \
@@ -52,15 +59,16 @@ pub(super) fn page(source: &Source<'_>, target: &Target<'_>, token: Option<&str>
             .and_then(|(after, through)| Some((after.parse().ok()?, through.parse().ok()?)))
             .ok_or(ReadError::Fallback("cleanup_cursor"))?,
         None => {
-            let sql = format!("SELECT coalesce(max(raw.rowid),0) {rows}");
+            let sql = format!("SELECT coalesce(max(raw.seq),0) {rows}");
             let through = source
                 .conn
                 .query_row(&sql, params![target.session, directory, target.project], |row| row.get(0))
                 .map_err(|_| source.failed("cleanup_horizon"))?;
-            (0, through)
+            (i64::MIN, through)
         }
     };
-    let sql = format!("SELECT raw.rowid, raw.id {rows} AND raw.rowid > ?4 AND raw.rowid <= ?5 ORDER BY raw.rowid");
+    let sql = format!("SELECT raw.seq, raw.id {rows} AND raw.seq > ?4 AND raw.seq <= ?5 ORDER BY raw.seq");
+    let mut answers = source.answers()?;
     let mut statement = source.conn.prepare(&sql).map_err(|_| source.failed("cleanup_list_prepare"))?;
     let mut listed = statement
         .query(params![target.session, directory, target.project, after, through])
@@ -81,7 +89,7 @@ pub(super) fn page(source: &Source<'_>, target: &Target<'_>, token: Option<&str>
         let id: String = row.get(1).map_err(|_| source.failed("cleanup_list_column"))?;
         scanned += 1;
         let mut found = (0, 0);
-        let read = answer(source, target, &id, &mut found);
+        let read = answer(source, &mut answers, target, &id, &mut found);
         tools += found.0;
         reasoning += found.1;
         match read {

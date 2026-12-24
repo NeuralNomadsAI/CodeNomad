@@ -105,7 +105,7 @@ fn a_trim_writes_what_the_plugin_writes() {
     let source = Source { conn: &conn, split: true, blobs_dir: None, cancelled: &never };
     let preview = trim::preview(&source, &TARGET).unwrap();
     assert_eq!((&preview["revision"], &preview["count"]), (&json!(AFTER), &json!(0)));
-    // A cleanup lists the technical parts only now: a refusal here comes once history is gone.
+    // A cleanup lists the technical parts only now, once history is gone: both must still go through.
     conn.execute_batch(
         "UPDATE session_message SET data='{\"content\":[]}' WHERE id LIKE 'body%';
          INSERT INTO session_message VALUES('new','t','assistant',210,1,1,

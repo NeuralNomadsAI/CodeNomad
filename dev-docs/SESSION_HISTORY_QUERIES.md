@@ -441,8 +441,8 @@ submitted cleanups across conversation switches until each result arrives.
 Technical planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, undone messages included. The server
 answers it in the proven database (`sessions/history/native/cleanup/list.rs`),
-reusing the verified binding across pages: rows by rowid up to the first page's
-horizon, at most 1,024 candidates, 192 KiB of them and 500 ms a page. An
+reusing the verified binding across pages: rows by `seq`, in index order, up to
+the first page's horizon, at most 1,024 candidates, 192 KiB of them and 500 ms a page. An
 unreadable or oversized answer counts as skipped; a database that cannot be
 resolved or has an unknown layout answers `unsupported_storage`. The client follows unique cursors until an explicit null, with
 256 KiB per response and 24 MiB across all planning responses, counting each
