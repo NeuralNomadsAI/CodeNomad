@@ -42,6 +42,10 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
         live_by_id.entry(row.id.as_str()).or_insert(row);
     }
     for row in page.iter_mut().filter(|r| r.role == "assistant") {
+        // A stand-in is not mixed with the copy it replaces: Copy and Speak follow what is shown.
+        if row.parts.contains(&Part::TooLarge) {
+            continue;
+        }
         if row.completed {
             if let Some(&prior) = live_by_id.get(row.id.as_str())
                 && row
@@ -181,6 +185,7 @@ fn part_keys(parts: &[Part]) -> Vec<String> {
             Part::Skill(s) => format!("skill:{}", s.id),
             Part::File(f) => format!("file:{}", f.id),
             Part::PriorUsage(_) => "prior_usage".into(),
+            Part::TooLarge => "too_large".into(),
         })
         .collect()
 }

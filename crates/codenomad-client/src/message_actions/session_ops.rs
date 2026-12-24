@@ -10,7 +10,7 @@ pub(super) fn verified_user_text(
     mut wire: Value,
     session: &str,
     message: &str,
-    expected: [u8; 32],
+    expected: Option<[u8; 32]>,
 ) -> Result<String> {
     let foreign = |record: &Value| record.get("sessionID").is_some_and(|id| id != session);
     if foreign(&wire) {
@@ -23,7 +23,7 @@ pub(super) fn verified_user_text(
     let Value::String(text) = row["text"].take() else {
         return Err("missing user message text".into());
     };
-    if Sha256::digest(text.as_bytes())[..] != expected {
+    if expected.is_some_and(|expected| Sha256::digest(text.as_bytes())[..] != expected) {
         return Err("user message changed".into());
     }
     Ok(text)
@@ -34,9 +34,11 @@ impl Backend {
         if message.role != "user" || !valid_id(&message.id) {
             return Err("invalid user message target".into());
         }
-        let Some(expected) = message.truncated_user_digest() else {
+        if !message.text_is_partial() {
             return Ok(message.body.clone());
-        };
+        }
+        // A message too large to be sent comes with no digest to check against.
+        let expected = message.truncated_user_digest();
         let fence = self.history_fence();
         if !fence.is_current() {
             return Err("user message scope expired".into());

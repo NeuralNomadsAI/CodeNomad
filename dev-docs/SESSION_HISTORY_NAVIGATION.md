@@ -47,8 +47,14 @@ too; pruning runs on the plugin.
   visibility and usage SQL, scan cap and byte budget. Selection holds only the
   kept rows' headers; each returned row is projected once to measure it and
   once to write it, so one message is held at a time. An assistant or `idle`
-  row whose stored data, or one of its parts, exceeds 16 MiB falls back to the
-  plugin before the filter parses it.
+  row whose stored data, or one of its parts, exceeds 16 MiB is shown without
+  the filter parsing it.
+
+- **Oversized messages** differ from the plugin: the native reader never refuses
+  a page for one row over 16 MiB (a user row read by reference: over 44 MiB, or
+  whose text alone is over 16 MiB). The window returns its `id`, `type`, `time`
+  and `tooLarge: true`, without content; the outline keeps its entry, its preview
+  is empty, and Rune shows **Content too large to display.** in its place.
 
 - **Candidate path**: mirrored from `database-path.ts` using the daemon's
   frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
@@ -466,7 +472,7 @@ Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
 confirmed rows come back or the last messages are read. Admission gives no write:
 while the reader is provisional, undo, fork, edit and per-message cleanup are
 refused. Redo and the whole-conversation cleanup stay offered, being proven by the
-server: a window refused for an oversized message leaves the preview for good.
+server: a window the server keeps refusing leaves the preview for good.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`

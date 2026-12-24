@@ -9,7 +9,7 @@ use super::{
     user_files::USER_FILES_REFERENCE,
     window_assemble::Assembler,
     window_filter::WindowFilter,
-    window_project::{Projector, Stop, fallback, within},
+    window_project::{Projector, Stop, fallback, stored_limit, within},
     window_rows::{ScanStatus, SelectedRow, select_side, trim_reference_budget},
     window_scan::{FilterScan, FilteredSelection},
     window_usage::PriorUsage,
@@ -190,15 +190,13 @@ fn anchor_sequence(
     }
 }
 
-/// Refuses stored rows too large to serve; a filtered window measures its total after projection.
+/// Refuses a window whose stored rows are together too large to serve; a filtered window measures
+/// its total after projection.
 fn check_stored_size(rows: &[SelectedRow], req: &WindowRequest, shells: &HashSet<i64>) -> Result<(), Stop> {
     let mut ordinary_bytes: i64 = 0;
     for row in rows {
-        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) {
+        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) || row.bytes > MESSAGE_LIMIT {
             continue;
-        }
-        if row.bytes > MESSAGE_LIMIT {
-            return Err(Stop::Blocked("unsupported_storage"));
         }
         if req.filter.is_none() {
             match ordinary_bytes.checked_add(row.bytes) {
@@ -306,7 +304,9 @@ fn build_window(
         let (count, first, last) = (rows.len(), rows.first().map(|r| r.seq), rows.last().map(|r| r.seq));
         // A filtered window strips assistant rows before measuring them.
         let cost = |row: &SelectedRow| {
-            let free = (req.filter.is_some() && row.kind == "assistant") || shells.contains(&row.seq);
+            let free = (req.filter.is_some() && row.kind == "assistant")
+                || shells.contains(&row.seq)
+                || row.bytes > stored_limit(&row.kind, req.reference_files);
             if free { 0 } else { row.bytes }
         };
         rows = trim_reference_budget(rows, &req.target, sequence, &cost).map_err(Stop::Blocked)?;
