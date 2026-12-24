@@ -12,7 +12,7 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const serverEnv = { CODENOMAD_MISSIONS_ENGINE: "server" }
 const calendarCode = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
-let cut = false, killed = false
+let cut = false, killed = false, reads = 0
 const encoded = [..."codenomad.missions"].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join("")
 
 await withCodenomadRs({
@@ -24,7 +24,17 @@ await withCodenomadRs({
   prepare: () => ({ update: "disable", snapshots: false, automations: true }),
   // The server dies once the plugin has left, before the record is there.
   async onNativeRequest(request, response, url) {
+    // The private OpenCode reads no project configuration: this is what it answers for one that switches the plugin off.
+    const home = url.searchParams.get("location[directory]") ?? ""
+    if (url.pathname === "/api/config" && path.basename(home) === "off") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify([
+        { type: "directory", path: path.join(home, "..", "config") },
+        { type: "document", path: path.join(home, ".opencode", "opencode.json"), info: { plugins: ["-codenomad.missions"] } },
+      ]))
+      return false
+    }
     if (killed || request.method !== "GET" || !url.pathname.startsWith("/api/experimental/automation")) return
+    if (++reads < 2) return
     const closed = new Promise(resolve => response.once("close", resolve))
     cut = true
     await closed
@@ -52,13 +62,13 @@ await withCodenomadRs({
     try { return use(db) } finally { db.close() }
   }
   const createdAt = Date.now() - 86_400_000
-  const seed = ({ id: projectID, canonical }, id) => write(db => {
+  const seed = ({ id: projectID, canonical }, id, launch = { when: [] }) => write(db => {
     const token = projectTokenFor(projectID, canonical)
     const put = (key, value) => db.prepare("INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)")
       .run(`plugin:${encoded}:codenomad-missions/${key}`, JSON.stringify(value), createdAt, createdAt)
     const shared = { version: 1, projectID, projectCanonical: canonical, createdAt }
     put(`documents-v1/project/${token}/missions/${id}`, { ...shared, id, revision: 3, state: "running",
-      configuration: { title: id, objective: "Old", template: "custom", launch: { when: [] } }, history: [] })
+      configuration: { title: id, objective: "Old", template: "custom", launch }, history: [] })
     put(`v2/${token}/${id}/evt_001`, { ...shared, id: "evt_001", missionID: id, type: "mission.created", title: id,
       objective: "Old", template: "custom", coordinator: { sessionID: `ses_${id}`, title: id, location: { directory: canonical } } })
   })
@@ -78,6 +88,9 @@ await withCodenomadRs({
   // OpenCode gave this ID to a folder without a commit.
   seed({ ...await project(plain), id: "global" }, "msn_plain")
   seed(await project(gone), "msn_gone")
+  // The user switched the plugin off there: its calendar must not start.
+  const off = folder("off", true)
+  seed(await project(off), "msn_off", { when: [{ kind: "cron", expression: "0 4 * * *", zone: "UTC" }] })
   // A calendar that never launched: only its automation names the project.
   const owner = await project(calendar)
   const sessionID = `ses_cn_schedule_calendar_${stableToken(`${owner.id}\0${owner.canonical}`)}`
@@ -91,7 +104,7 @@ await withCodenomadRs({
     db.prepare(`UPDATE "${table}" SET action = ? WHERE id = ?`).run(
       JSON.stringify({ type: "code", code: calendarCode, args: { calendar: "cal_nightly", title: "Nightly", objective: "Old" } }), ruleID)
   })
-  for (const directory of [closed, plain, gone, calendar]) await native("DELETE", "/api/debug/location", directory)
+  for (const directory of [closed, plain, gone, off, calendar]) await native("DELETE", "/api/debug/location", directory)
   rmSync(gone, { recursive: true, force: true })
 
   let backend = await fixture.startBackend()
@@ -110,9 +123,10 @@ await withCodenomadRs({
     try { return Object.fromEntries(db.prepare("SELECT title, status FROM mission").all().map(row => [row.title, row.status])) } finally { db.close() }
   }
   const first = missions()
-  assert.deepEqual(Object.keys(first).sort(), ["Nightly", "msn_closed", "msn_gone", "msn_open", "msn_plain"], log())
+  assert.deepEqual(Object.keys(first).sort(), ["Nightly", "msn_closed", "msn_gone", "msn_off", "msn_open", "msn_plain"], log())
   assert.equal(first.Nightly, "idle", "The calendar waits for its next launch")
   assert.equal(first.msn_gone, "paused", "Nothing starts in a folder that is gone")
+  assert.equal(first.msn_off, "paused", "Nor where the plugin was switched off")
   assert(log().includes(gone), "The log names the folder that is gone")
   console.log("PASS the Missions of CodeNomad 1.x reach the server across a kill, with their projects closed or gone")
 

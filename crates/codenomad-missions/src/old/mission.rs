@@ -287,9 +287,8 @@ fn past_runs(id: &str, raw: &Value, slot: &Value, calendar: bool, now: i64) -> (
         };
         let runs = past.iter().enumerate().map(|(index, run)| {
             let created = number(&run["createdAt"]);
-            let own = text(&run["id"]).map(str::to_owned);
             json!({
-                "id": own.unwrap_or_else(|| format!("run_{}", digest(&format!("{id}\0{index}"), 16))),
+                "id": format!("run_{}", digest(&format!("{id}\0{index}"), 16)),
                 "trigger": "schedule", "status": ended(run["outcome"].as_str()),
                 "startedAt": created.or(number(&run["dueAt"])).unwrap_or(now),
                 "endedAt": number(&run["settledAt"]).or(created).unwrap_or(now),

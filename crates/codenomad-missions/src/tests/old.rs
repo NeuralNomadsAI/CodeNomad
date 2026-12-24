@@ -107,7 +107,7 @@ fn a_mission_keeps_its_work_and_its_results() {
 }
 
 #[test]
-fn a_calendar_that_never_launched_comes_with_its_dates() {
+fn a_calendar_without_a_mission_comes_with_its_dates_and_launches() {
     let carrier = token("prj");
     let rule = json!({
         "id": "aut_1", "projectID": "prj", "sessionID": format!("ses_cn_schedule_calendar_{carrier}"), "directory": HOME,
@@ -115,11 +115,16 @@ fn a_calendar_that_never_launched_comes_with_its_dates() {
         "action": { "type": "code", "code": "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
             "args": { "calendar": "cal_night", "title": "Nightly", "objective": "O" } },
     });
+    let launched = json!({ "launches": 1, "history": [{ "at": 50, "outcome": "completed" }] });
     let mut unknown = rule.clone();
     unknown["id"] = json!("aut_2");
     unknown["action"]["args"] =
         json!({ "calendar": "cal_other", "title": "Other", "when": [{ "kind": "new-kind" }] });
     let old = Old {
+        rows: vec![(
+            format!("calendar-v1/{carrier}/cal_night"),
+            launched.to_string(),
+        )],
         rules: vec![rule, unknown],
         ..Default::default()
     };
@@ -136,6 +141,7 @@ fn a_calendar_that_never_launched_comes_with_its_dates() {
         ),
         (&json!("idle"), &json!("UTC"))
     );
+    assert_eq!(docs[0]["runs"][0]["startedAt"], 50);
 }
 
 #[test]

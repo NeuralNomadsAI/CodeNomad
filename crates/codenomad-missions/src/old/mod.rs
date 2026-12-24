@@ -40,7 +40,7 @@ struct Project {
 
 impl Old {
     pub fn convert(&self, now: i64) -> Vec<Value> {
-        let mut projects = BTreeMap::<&str, Project>::new();
+        let mut projects = BTreeMap::<String, Project>::new();
         for (key, value) in &self.rows {
             let Ok(value) = serde_json::from_str::<Value>(value) else {
                 continue;
@@ -52,7 +52,7 @@ impl Old {
                 | ["calendar-v1", token, _] => token,
                 _ => continue,
             };
-            let project = projects.entry(token).or_default();
+            let project = projects.entry(token.to_owned()).or_default();
             if let (Some(id), Some(home)) =
                 (text(&value["projectID"]), text(&value["projectCanonical"]))
             {
@@ -71,25 +71,20 @@ impl Old {
                 _ => {}
             }
         }
-        let mut projects: Vec<Project> = projects.into_values().collect();
-        projects.retain(|project| !project.id.is_empty());
-        // A calendar that never launched is only a rule of OpenCode.
+        // Nothing else names the project of a calendar without a Mission: it can even be only a rule of OpenCode.
         for rule in self.rules.iter().filter(|rule| launches::is_calendar(rule)) {
             let (Some(id), Some(home)) = (text(&rule["projectID"]), text(&rule["directory"]))
             else {
                 continue;
             };
-            if !projects.iter().any(|project| project.owns(id, home)) {
-                projects.push(Project {
-                    id: id.to_owned(),
-                    home: home.to_owned(),
-                    ..Default::default()
-                });
+            if !projects.values().any(|project| project.owns(id, home)) {
+                let project = projects.entry(token(id, home)).or_default();
+                (project.id, project.home) = (id.to_owned(), home.to_owned());
             }
         }
-        projects.retain(|project| !self.converted(project));
+        projects.retain(|_, project| !project.id.is_empty() && !self.converted(project));
         let documents = projects
-            .into_iter()
+            .into_values()
             .flat_map(|project| project.convert(&self.rules, now));
         documents.collect()
     }

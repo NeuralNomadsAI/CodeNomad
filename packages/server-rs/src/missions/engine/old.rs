@@ -19,7 +19,7 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 pub(super) struct Found {
     pub documents: Vec<Value>,
     /// Those that 1.x still ran before this start. After weeks with a later version, nothing starts by itself.
-    pub live: Vec<String>,
+    pub live: BTreeSet<String>,
 }
 
 /// `known` are the documents of the plugin: it converted these ones.
@@ -61,7 +61,8 @@ pub(super) async fn late(app: &App, endpoint: &Arc<Endpoint>, engine: &Engine) -
     // Another CodeNomad runs the Missions of this OpenCode.
     let owner = match std::fs::read_to_string(database.with_extension(switch::OWNER)) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
-        owner => switch::owns(&owner.map_err(|err| err.to_string())?, &app.data),
+        Err(err) => return Err(err.to_string()),
+        Ok(owner) => owner.is_empty() || switch::owns(&owner, &app.data),
     };
     if owner {
         let documents = read(app, endpoint, &database, &[]).await?.documents;

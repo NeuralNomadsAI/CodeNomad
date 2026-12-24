@@ -82,23 +82,29 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     };
     let ids = |goes: bool| known.iter().filter(move |known| *known.1 == goes).map(|known| known.0.clone());
     let (mut live, mut unseen): (BTreeSet<String>, BTreeSet<String>) = (ids(true).collect(), ids(false).collect());
-    let moving = |documents: &[Value]| -> Vec<String> {
+    let ids_moving = |documents: &[Value]| -> Vec<String> {
         documents.iter().filter(|doc| moves(doc)).map(|doc| text(doc, "id").to_owned()).collect()
     };
-    live.extend(moving(&documents));
+    live.extend(ids_moving(&documents));
     live.retain(|id| !unseen.contains(id));
 
     // Whatever can fail comes before the first pause: until then, the plugin goes on as if nothing happened.
     let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
     let mut rules = BTreeMap::new();
     survey(app, endpoint, homes(&documents, &live), &mut rules).await?;
-    let (data, trial, going) = (app.data.clone(), documents.clone(), live.clone());
+    // Those of CodeNomad 1.x that the plugin does not run: there is nothing to pause.
+    let old = old::read(app, endpoint, &database, &documents).await?;
+    let old_homes = homes(&old.documents, &old.live);
+    survey(app, endpoint, old_homes.clone(), &mut rules).await?;
+    let (data, trial, going) = (app.data.clone(), [&documents[..], &old.documents].concat(), live.clone());
     blocking(move || convert(&data, &trial, &going)).await?;
-    remember(&file, &live, &unseen).await?;
 
     // Pausing a Mission pauses its parts, except those with their own calendar.
     let (mut refused, mut silent) = (HashMap::new(), HashMap::new());
     for round in 0..3 {
+        // The plugin can have converted others since, or an agent launched one.
+        live.extend(ids_moving(&documents).into_iter().filter(|id| !unseen.contains(id)));
+        remember(&file, &live, &unseen).await?;
         let mut moving: Vec<&Value> = documents.iter().filter(|doc| moves(doc)).collect();
         // Nothing runs in a project that is gone.
         moving.retain(|doc| Path::new(text(doc, "projectCanonical")).is_dir() && !unseen.contains(text(doc, "id")));
@@ -132,6 +138,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     // of the windows.
     let mut homes = homes(&documents, &live);
     survey(app, endpoint, homes.clone(), &mut rules).await?;
+    homes.extend(old_homes);
     // Where the user switched the plugin off, nothing runs, before or after.
     let on = !global || rules.values().any(|off| !off.here);
     let switched = if on { mission_files::switch_on(app) } else { mission_files::switch_off(app, "") };
@@ -171,15 +178,22 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     drop_rules(app, endpoint).await?;
     let (mut documents, left) = read(&database).await?;
     // An agent may have launched one meanwhile.
-    live.extend(moving(&documents));
-    let old = old::read(app, endpoint, &database, &documents).await?;
-    for doc in old.documents.iter().filter(|doc| old.live.iter().any(|id| *id == text(doc, "id"))) {
-        for session in at_work(doc) {
-            let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
+    live.extend(ids_moving(&documents));
+    let converted: HashSet<String> = documents.iter().map(|doc| text(doc, "id").to_owned()).collect();
+    for doc in old.documents {
+        let id = text(&doc, "id").to_owned();
+        // The plugin converted it meanwhile, in a project with a window.
+        if converted.contains(&id) {
+            continue;
         }
+        if old.live.contains(&id) {
+            for session in at_work(&doc) {
+                let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
+            }
+            live.insert(id);
+        }
+        documents.push(doc);
     }
-    live.extend(old.live);
-    documents.extend(old.documents);
     live.retain(|id| !unseen.contains(id));
     for doc in documents.iter().filter(|doc| off.contains(text(doc, "projectCanonical"))) {
         live.remove(text(doc, "id"));

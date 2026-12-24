@@ -113,14 +113,18 @@ pub(super) fn schedules(
         match kind {
             "cron" => triggers.extend(cron(timing)),
             "multi" => triggers.extend(list(&timing["calendars"]).filter_map(cron)),
-            "every" => triggers.extend(number(&timing["intervalMs"]).map(|every| {
-                let every = every.max(60_000);
-                let every = match every % 60_000 {
-                    0 => format!("{} minutes", every / 60_000),
-                    _ => format!("{every} millis"),
-                };
-                json!({ "type": "every", "every": every })
-            })),
+            "every" => triggers.extend(
+                number(&timing["intervalMs"])
+                    .filter(|every| *every > 0)
+                    .map(|every| {
+                        let every = every.max(60_000);
+                        let every = match every % 60_000 {
+                            0 => format!("{} minutes", every / 60_000),
+                            _ => format!("{every} millis"),
+                        };
+                        json!({ "type": "every", "every": every })
+                    }),
+            ),
             "at" | "in" => {
                 // Editing a delay moves its date: only the date it saved then counts.
                 let at = if kind == "in" {
