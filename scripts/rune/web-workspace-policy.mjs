@@ -327,6 +327,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         // The forms refresh falls back to the workspace root when the previous worktree inventory disappears.
         if(smoke&&mobilePreferences&&this.restarting.has(scoped[1])&&scoped[2]==='form')
           return !query.size&&body==null
+        if(missions&&/^session\/(active|ses_actor\/(permission|form))$/.test(scoped[2])&&query.size===0)return true
         if(smoke&&scoped[2]==='session/active')return query.size===1&&query.get('paginated')==='1'
         if(smoke&&(/^session\/ses_(existing|another)\/message$/.test(scoped[2])||
           mobilePreferences&&menuPrompt===undefined&&scoped[2]==='session/ses_linked_next/message'&&body==null))
@@ -357,19 +358,9 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         Number.isSafeInteger(body.expectedRevision)&&body.expectedRevision>0&&typeof body.requestId==='string'&&/^[a-f0-9-]{36}$/.test(body.requestId)&&
         Object.keys(body).every(key=>['action','expectedRevision','requestId','graceful'].includes(key))&&
         (body.graceful===undefined||body.action==='pause'&&body.graceful===true)
-      if(missions&&method==='POST'&&owned[2]==='missions/panel-page'){
-        if(body?.source==='task-marks'){
-          const window=body.window
-          return body.missionID==='gamma'&&query.size===0&&Object.keys(body).length===3&&
-            (window?.offset===0&&Object.keys(window).length===1||window?.offset===50&&Object.keys(window).length===2&&
-              typeof window.order==='string'&&/^[\w-]{43}$/.test(window.order))
-        }
-        if(body?.source==='mission')return body.header===true&&['alpha','beta','gamma'].includes(body.missionID)
-        if(body?.source==='activity')return body.actorOffset===0&&['alpha','beta','gamma'].includes(body.missionID)
-        if(body?.source==='tasks')return body.task?.missionID==='gamma'&&
-          ([0,50].includes(body.task.offset)||body.task.attention===0||body.task.ids?.length===1&&body.task.ids[0]==='tsk-51')
-        return body?.source==='summaries'&&Number.isSafeInteger(body?.window?.offset)
-      }
+      if(missions&&method==='GET'&&owned[2]==='missions/v3/summaries')return query.size===0
+      if(missions&&method==='GET'&&/^missions\/v3\/(alpha|beta|gamma)\/map$/.test(owned[2]))return query.size===0
+      if(missions&&method==='GET'&&owned[2]==='missions/v3/gamma/text')return query.size===1&&query.get('field')==='objective'
        return false
     },
     admit(input,body,responseUrl){

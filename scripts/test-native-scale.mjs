@@ -373,9 +373,8 @@ async function runCase(fixture, report, metrics, attempts, gates) {
     },
     async read => {
       await read("worktrees", `${base}/worktrees`, { validate: validateInventory })
-      await read("missions/summaries", `${base}/missions/panel-page`, {
-        body: { source: "summaries", initial: true, window: { offset: 0 } },
-        validate: page => assert.equal(page.available, true),
+      await read("missions/summaries", `${base}/missions/v3/summaries`, {
+        validate: page => assert(Array.isArray(page.missions)),
       })
       await read("settings/ui", "/api/storage/config/ui")
       await read("settings/server", "/api/storage/config/server")

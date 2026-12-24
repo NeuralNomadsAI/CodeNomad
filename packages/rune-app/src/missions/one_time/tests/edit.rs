@@ -1,10 +1,7 @@
 use super::super::{CreateDraft, Mode};
 use super::{answer_prefs, detail_snapshot, edit_panel, make_panel, poll_until, summary};
 use crate::{files::test_http::Http, missions::directory::Panel, platform::reads::Reads};
-use codenomad_client::{
-    backend::Backend,
-    missions::{Template, content_digest},
-};
+use codenomad_client::{backend::Backend, missions::Template};
 use rune::edit::TextEdit;
 use serde_json::json;
 use std::sync::Arc;
@@ -35,12 +32,8 @@ fn one_time_objective_cannot_exceed_the_plugins_utf16_limit() {
     );
 }
 
-fn edit_body(field: &str, text: &str) -> serde_json::Value {
-    json!({
-        "available":true, "version":1, "projectID":"project", "missionID":"msn_1", "revision":4,
-        "content":{"kind":"mission", "field":field, "digest":content_digest(text),
-            "offset":0, "characters":text.encode_utf16().count(), "text":text, "next":null}
-    })
+fn text_answer(text: &str) -> serde_json::Value {
+    json!({ "revision": 4, "content": text })
 }
 
 #[test]
@@ -63,7 +56,7 @@ fn edit_objective_preserves_existing_unicode_notes_at_the_scalar_limit() {
             ] {
                 let read = http.accept().await;
                 assert!(read.header.contains(&format!("field={field}")));
-                read.reply(200, edit_body(field, text)).await;
+                read.reply(200, text_answer(text)).await;
             }
             poll_until(
                 &mut panel,
@@ -110,10 +103,10 @@ fn edit_visible_during_rebind_reloads_the_interrupted_body() {
         drop(interrupted);
         loop {
             let read = http.accept().await;
-            if read.header.contains("/missions/msn_1/content?")
+            if read.header.contains("/missions/v3/msn_1/text?")
                 && read.header.contains("field=objective")
             {
-                read.reply(200, edit_body("objective", "Full editable objective"))
+                read.reply(200, text_answer("Full editable objective"))
                     .await;
                 break;
             }
@@ -152,59 +145,18 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         let obj_req = http.accept().await;
         assert!(
             obj_req.header.contains("field=objective"),
-            "expected objective content fetch: {}",
+            "expected objective text read: {}",
             obj_req.header
         );
         let obj_text = "Full editable objective";
-        obj_req
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_1",
-                    "revision": 4,
-                    "content": {
-                        "kind": "mission",
-                        "field": "objective",
-                        "digest": content_digest(obj_text),
-                        "offset": 0,
-                        "characters": obj_text.encode_utf16().count(),
-                        "text": obj_text,
-                        "next": null
-                    }
-                }),
-            )
-            .await;
+        obj_req.reply(200, text_answer(obj_text)).await;
         let notes_req = http.accept().await;
         assert!(
             notes_req.header.contains("field=notes"),
-            "expected notes content fetch: {}",
+            "expected notes text read: {}",
             notes_req.header
         );
-        let notes_text = "Existing notes";
-        notes_req
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_1",
-                    "revision": 4,
-                    "content": {
-                        "kind": "mission",
-                        "field": "notes",
-                        "digest": content_digest(notes_text),
-                        "offset": 0,
-                        "characters": notes_text.encode_utf16().count(),
-                        "text": notes_text,
-                        "next": null
-                    }
-                }),
-            )
-            .await;
+        notes_req.reply(200, text_answer("Existing notes")).await;
 
         poll_until(&mut panel, |p| {
             matches!(
@@ -324,69 +276,26 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         no_proj_panel.submit_one_time();
         assert!(!no_proj_panel.one_time.busy);
 
-        // 2. Refused objective content fails closed (never treats Refused as Ok(None)).
+        // 2. A missing objective fails closed (never treated as an empty text).
         panel.open_edit_mission("msn_safe");
-        let refused_req = http.accept().await;
-        assert!(refused_req.header.contains("field=objective"));
-        refused_req
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_safe",
-                    "revision": 7,
-                    "refused": "content-changed"
-                }),
-            )
-            .await;
+        let missing_req = http.accept().await;
+        assert!(missing_req.header.contains("field=objective"));
+        missing_req.reply(404, json!({})).await;
         poll_until(&mut panel, |p| {
-            matches!(&p.one_time.mode, Some(Mode::Edit(d)) if !d.loading_bodies && d.load_failed && d.load_changed && !d.bodies_ready)
+            matches!(&p.one_time.mode, Some(Mode::Edit(d)) if !d.loading_bodies && d.load_failed && !d.bodies_ready)
         })
         .await;
         panel.submit_one_time();
         assert!(!panel.one_time.busy);
 
-        // 3. Retry succeeds when objective returns complete text and notes returns content-not-found.
+        // 3. Retry succeeds when objective returns its text and notes are not found.
         panel.reload_edit_mission();
         let obj_req = http.accept().await;
         let full_obj = "Complete mission objective body";
-        obj_req
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_safe",
-                    "revision": 7,
-                    "content": {
-                        "kind": "mission",
-                        "field": "objective",
-                        "digest": content_digest(full_obj),
-                        "offset": 0,
-                        "characters": full_obj.encode_utf16().count(),
-                        "text": full_obj,
-                        "next": null
-                    }
-                }),
-            )
-            .await;
+        obj_req.reply(200, text_answer(full_obj)).await;
         let notes_req = http.accept().await;
-        notes_req
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_safe",
-                    "revision": 7,
-                    "refused": "content-not-found"
-                }),
-            )
-            .await;
+        assert!(notes_req.header.contains("field=notes"));
+        notes_req.reply(404, json!({})).await;
         poll_until(&mut panel, |p| {
             matches!(
                 &p.one_time.mode,

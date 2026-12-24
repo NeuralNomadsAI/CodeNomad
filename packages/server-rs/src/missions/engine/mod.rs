@@ -26,12 +26,12 @@ use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use axum::http::StatusCode as Status;
+use axum::{Json, http::StatusCode as Status};
 
 use crate::{
     App, Error, Shared,
     auth::Principal,
-    error,
+    error_silent,
     host::log_file,
     mission_files::{FILE, off_reason, present, switched_on},
     older_install,
@@ -193,7 +193,13 @@ pub(super) fn record(app: &App) -> Result<&Record, Error> {
         Some(_) => off_reason(app),
         None => app.missions_held.lock().unwrap().clone().unwrap_or_else(|| "Missions are not open yet".to_owned()),
     };
-    Err(error(Status::SERVICE_UNAVAILABLE, &why))
+    // The panel reads again while it gets this: the engine logs why once, not once per read.
+    let (status, Json(mut body)) = error_silent(Status::SERVICE_UNAVAILABLE, &why);
+    // The application words this one itself, since the user can end it.
+    if why.ends_with(older_install::OLDER_RUNS) {
+        body["code"] = json!("older-codenomad-running");
+    }
+    Err((status, Json(body)))
 }
 
 async fn with<T: Send + 'static>(

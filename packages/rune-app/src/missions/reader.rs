@@ -13,8 +13,8 @@ mod tests;
 mod tests_regressions;
 pub(super) mod view;
 
-use self::body_cache::BodyCache;
-pub(super) use self::body_cache::{BodyKey, BodyStatus, BodyView, MAX_WHOLE_BODY_UNITS};
+use self::body_cache::{BodyCache, Version};
+pub(super) use self::body_cache::{BodyKey, BodyStatus, BodyView};
 use self::reports::{current_task_report, overview_progress, task_history_reports};
 use super::detail::{CancelToken, Snapshot};
 use crate::platform::{self, reads::Reads};
@@ -22,7 +22,7 @@ use codenomad_client::{
     Receiver, Wake,
     backend::Backend,
     bounded,
-    missions::{BodyDescriptor, ContentSelector, PlaybookDetails, TaskMode, Template},
+    missions::{ContentSelector, PlaybookDetails, Report, TaskMode, Template},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -56,12 +56,7 @@ pub(crate) struct Reader {
     cache: BodyCache,
     pages: HashMap<String, usize>,
     disclosures: HashSet<String>,
-    pending_copy: Option<(BodyKey, Option<String>)>,
-    ready_copy: Option<String>,
     return_focus: Option<String>,
-    pending_lookup: Option<(String, String)>,
-    lookup_missing: Option<String>,
-    lookup_failed: Option<String>,
     focus_close_pending: bool,
     navigation_epoch: u64,
     playbooks: Option<PlaybookDetails>,
@@ -86,7 +81,6 @@ impl Reader {
 
     pub(super) fn show_graph(&mut self, graph: bool) {
         self.graph = graph;
-        self.cancel_pending_lookup();
     }
 
     pub(super) fn is_graph_open(&self) -> bool {
@@ -130,51 +124,6 @@ impl Reader {
         self.navigation_epoch
     }
 
-    pub(super) fn request_task_lookup(&mut self, mission_id: String, task_key: String) {
-        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-        self.pending_lookup = Some((mission_id, task_key));
-    }
-
-    pub(super) fn pending_lookup(&self) -> Option<(&str, &str)> {
-        self.pending_lookup
-            .as_ref()
-            .map(|(mid, key)| (mid.as_str(), key.as_str()))
-    }
-
-    pub(super) fn lookup_missing(&self) -> Option<&str> {
-        self.lookup_missing.as_deref()
-    }
-
-    pub(super) fn lookup_failed(&self) -> Option<&str> {
-        self.lookup_failed.as_deref()
-    }
-
-    pub(super) fn resolve_lookup(&mut self, mission_id: String, task_id: String, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-        self.open_task(mission_id, task_id, task_key);
-        self.focus_close_pending = true;
-    }
-
-    pub(super) fn fail_lookup(&mut self, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_failed = None;
-        self.lookup_missing = Some(task_key);
-    }
-
-    pub(super) fn fail_lookup_error(&mut self, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = Some(task_key);
-    }
-
-    pub(super) fn clear_lookup_error(&mut self) {
-        self.lookup_failed = None;
-    }
-
     pub(crate) fn open_playbook(&mut self, template: Template) {
         let next = ReaderTarget::Playbook { template };
         if self.target.as_ref() != Some(&next) {
@@ -182,11 +131,6 @@ impl Reader {
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
-            self.pending_copy = None;
-            self.ready_copy = None;
-            self.pending_lookup = None;
-            self.lookup_missing = None;
-            self.lookup_failed = None;
             self.target = Some(next);
         }
     }
@@ -208,14 +152,11 @@ impl Reader {
     pub(crate) fn open_overview(&mut self, mission_id: String) {
         self.playbook_flight = None;
         let next = ReaderTarget::Overview { mission_id };
-        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
-            self.pending_copy = None;
-            self.ready_copy = None;
             self.target = Some(next);
         }
     }
@@ -227,14 +168,11 @@ impl Reader {
             task_id,
             task_key,
         };
-        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
-            self.pending_copy = None;
-            self.ready_copy = None;
             self.target = Some(next);
         }
     }
@@ -258,7 +196,7 @@ impl Reader {
     }
 
     pub(crate) fn close(&mut self) {
-        if self.target.is_some() || self.pending_lookup.is_some() {
+        if self.target.is_some() {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         }
         self.cache.cancel_all_flights();
@@ -266,11 +204,6 @@ impl Reader {
         self.target = None;
         self.pages.clear();
         self.disclosures.clear();
-        self.pending_copy = None;
-        self.ready_copy = None;
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
         self.focus_close_pending = false;
         self.cache.evict_unused(&HashSet::new());
         self.coordinator_goal.clear();
@@ -278,25 +211,16 @@ impl Reader {
 
     pub(crate) fn suspend(&mut self) {
         self.playbook_flight = None;
-        self.cache.suspend();
+        self.cache.cancel_all_flights();
         self.coordinator_goal.suspend();
-        self.pending_copy = None;
-        self.ready_copy = None;
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.cache
-            .retained_bytes()
-            .saturating_add(self.ready_copy.as_ref().map_or(0, String::len))
+        self.cache.retained_bytes()
     }
 
     pub(crate) fn evict_cache(&mut self) -> usize {
-        let mut freed = self.cache.evict_all();
-        if let Some(copy) = self.ready_copy.take() {
-            freed = freed.saturating_add(copy.len());
-        }
-        self.pending_copy = None;
-        freed
+        self.cache.evict_all()
     }
 
     #[cfg(test)]
@@ -313,39 +237,25 @@ impl Reader {
 
     pub(crate) fn invalidate(&mut self) {
         self.cache.invalidate_all();
-        self.lookup_missing = None;
-        self.lookup_failed = None;
         self.playbook_flight = None;
         self.playbook_failed = false;
         self.coordinator_goal.invalidate();
     }
 
-    pub(super) fn cancel_pending_lookup(&mut self) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-    }
-
     pub(crate) fn follow_selection(&mut self, selected: Option<&str>) {
-        let Some(target) = &self.target else {
-            self.cancel_pending_lookup();
-            return;
-        };
-        let Some(current_mission) = target.mission_id() else {
+        let Some(current_mission) = self.target.as_ref().and_then(ReaderTarget::mission_id) else {
             return;
         };
         match selected {
             None => self.close(),
             Some(id) if id != current_mission => self.open_overview(id.to_owned()),
-            Some(_) => self.cancel_pending_lookup(),
+            Some(_) => {}
         }
     }
 
     /// Re-selecting the mission row while a task of that same mission is open in the reader
-    /// switches the reader back to that mission's overview (`MissionControl.tsx` `followReader`),
-    /// and always revokes any pending off-page task lookup from an earlier click.
+    /// switches the reader back to that mission's overview (`MissionControl.tsx` `followReader`).
     pub(super) fn follow_mission_selection(&mut self, id: &str) {
-        self.cancel_pending_lookup();
         if matches!(&self.target, Some(ReaderTarget::Task { .. })) {
             self.open_overview(id.to_owned());
         }
@@ -371,43 +281,6 @@ impl Reader {
 
     pub(super) fn retry(&mut self, key: &BodyKey) {
         self.cache.retry(key);
-    }
-
-    /// Returns text immediately when the whole clicked digest is already loaded; otherwise queues
-    /// a whole-body fetch bound to that digest. Bodies beyond `MAX_WHOLE_BODY_UNITS` are never
-    /// silently truncated into the clipboard.
-    pub(super) fn request_copy(
-        &mut self,
-        key: BodyKey,
-        expected_digest: Option<String>,
-        characters: u64,
-    ) -> Option<String> {
-        if self
-            .target
-            .as_ref()
-            .and_then(ReaderTarget::mission_id)
-            .is_none_or(|mid| mid != key.1)
-        {
-            self.pending_copy = None;
-            return None;
-        }
-        if characters > MAX_WHOLE_BODY_UNITS {
-            self.pending_copy = None;
-            return None;
-        }
-        if let Some(text) = self.cache.complete_text(&key, expected_digest.as_deref()) {
-            self.pending_copy = None;
-            return Some(text.to_owned());
-        }
-        if self.cache.body_view(&key).status == BodyStatus::Error {
-            self.cache.retry(&key);
-        }
-        self.pending_copy = Some((key, expected_digest));
-        None
-    }
-
-    pub(crate) fn take_ready_copy(&mut self) -> Option<String> {
-        self.ready_copy.take()
     }
 
     pub(crate) fn take_auth_expired(&mut self) -> Option<Backend> {
@@ -487,63 +360,18 @@ impl Reader {
             Some((target.clone(), project_id, snapshot))
         });
 
-        // Synchronize expected `(revision, digest)` BEFORE draining in-flight completions so a
-        // body from an older revision completing in the same poll cannot publish over a newer header.
-        if let Some((ref target, project_id, snapshot)) = active_snap {
-            let pre_demands = self.collect_demands(target, project_id, snapshot);
-            self.cache
-                .sync_expectations(snapshot.header.root.revision, &pre_demands);
-        }
-
         changed |= self.cache.poll_flights(backend);
         changed |= self
             .coordinator_goal
             .poll(backend, self.target.as_ref(), snapshot, reads, wake);
 
         let Some((target, project_id, snapshot)) = active_snap else {
-            self.pending_copy = None;
             return changed;
         };
-
-        let revision = snapshot.header.root.revision;
         let demands = self.collect_demands(&target, project_id, snapshot);
-        let active_digests: HashMap<BodyKey, (String, u64)> = demands
-            .iter()
-            .map(|(k, d, _)| (k.clone(), (d.digest.clone(), d.characters)))
-            .collect();
-        changed |= self.cache.drive(backend, revision, demands, reads, wake);
-
-        if let Some((copy_key, exp_digest)) = self.pending_copy.clone() {
-            let body_view = self.cache.body_view(&copy_key);
-            let superseded_by_body = exp_digest
-                .as_deref()
-                .is_some_and(|exp| body_view.body.is_some_and(|b| b.digest != exp));
-            let still_valid = !superseded_by_body
-                && active_digests
-                    .get(&copy_key)
-                    .is_some_and(|(digest, chars)| {
-                        *chars <= MAX_WHOLE_BODY_UNITS
-                            && exp_digest.as_deref().is_none_or(|exp| exp == digest)
-                    });
-            if !still_valid {
-                self.pending_copy = None;
-                changed = true;
-            } else if let Some(text) = self.cache.complete_text(&copy_key, exp_digest.as_deref()) {
-                // On wasm32, calling navigator.clipboard outside a live user gesture can be
-                // rejected without feedback; keep the verified body cached so the user's Copy
-                // click succeeds synchronously in the gesture.
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.ready_copy = Some(text.to_owned());
-                }
-                let _ = text;
-                self.pending_copy = None;
-                changed = true;
-            } else if matches!(body_view.status, BodyStatus::Error | BodyStatus::Missing) {
-                self.pending_copy = None;
-                changed = true;
-            }
-        }
+        changed |= self
+            .cache
+            .drive(backend, snapshot.header.root.revision, demands, reads, wake);
         changed
     }
 
@@ -552,198 +380,87 @@ impl Reader {
         target: &ReaderTarget,
         project_id: &str,
         snapshot: &Snapshot,
-    ) -> Vec<(BodyKey, BodyDescriptor, u64)> {
+    ) -> Vec<(BodyKey, Version)> {
         let Some(mission_id) = target.mission_id() else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        let pending_copy = self.pending_copy.as_ref();
-        let push_paged = |out: &mut Vec<(BodyKey, BodyDescriptor, u64)>,
-                          section: &str,
-                          selector: ContentSelector,
-                          desc: Option<&BodyDescriptor>| {
-            let Some(desc) = desc else {
-                return;
-            };
-            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-            let wants_copy = pending_copy.is_some_and(|(copy_key, exp_digest)| {
-                copy_key == &key
-                    && desc.characters <= MAX_WHOLE_BODY_UNITS
-                    && exp_digest.as_deref().is_none_or(|exp| exp == desc.digest)
-            });
-            let need = if wants_copy {
-                desc.characters
-            } else {
-                let page = self.page(section);
-                self.cache.need_for_paged(&key, desc, page)
-            };
-            out.push((key, desc.clone(), need));
-        };
-        let push_whole = |out: &mut Vec<(BodyKey, BodyDescriptor, u64)>,
-                          selector: ContentSelector,
-                          desc: Option<&BodyDescriptor>| {
-            let Some(desc) = desc else {
-                return;
-            };
-            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-            out.push((key, desc.clone(), desc.characters.min(MAX_WHOLE_BODY_UNITS)));
-        };
-
+        let mut wanted = Vec::new();
         match target {
             ReaderTarget::Overview { .. } if self.graph => {}
             ReaderTarget::Overview { .. } => {
                 let root = &snapshot.header.root;
-                let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
-                if has_summary {
-                    push_paged(
-                        &mut out,
-                        "summary",
-                        ContentSelector::mission("summary"),
-                        root.body("summary"),
-                    );
-                } else {
+                if root.body("summary").is_none_or(|b| b.characters == 0) {
                     let (recorded, blockers) = overview_progress(snapshot);
                     for (_, report) in recorded.into_iter().chain(blockers) {
-                        if let Some(desc) = report.body("summary") {
-                            push_whole(
-                                &mut out,
-                                ContentSelector::report(report.id.clone(), "summary"),
-                                Some(&desc),
-                            );
-                        }
+                        wanted.extend(result_demand(report, "summary"));
                     }
                 }
-                push_paged(
-                    &mut out,
-                    "objective",
-                    ContentSelector::mission("objective"),
-                    root.body("objective"),
-                );
-                push_paged(
-                    &mut out,
-                    "notes",
-                    ContentSelector::mission("notes"),
-                    root.body("notes"),
-                );
+                for field in ["summary", "objective", "notes"] {
+                    if let Some(body) = root.body(field) {
+                        let version = Version {
+                            at: root.updated_at,
+                            results: 0,
+                            characters: body.characters,
+                        };
+                        wanted.push((ContentSelector::mission(field), version));
+                    }
+                }
             }
             ReaderTarget::Task {
                 task_id, task_key, ..
             } => {
                 if let Some(task) = snapshot.tasks.find_by_id_or_key(task_id, task_key) {
-                    if self.is_disclosure_open("task-brief") {
-                        push_paged(
-                            &mut out,
-                            "brief",
-                            ContentSelector::task(task.key.clone(), "brief"),
-                            task.body("brief"),
-                        );
+                    let step = |field: &str, characters: u64| {
+                        let version = Version {
+                            at: task.updated_at(),
+                            results: task.report_count,
+                            characters,
+                        };
+                        (ContentSelector::task(task.key.clone(), field), version)
+                    };
+                    if self.is_disclosure_open("task-brief")
+                        && let Some(body) = task.body("brief")
+                    {
+                        wanted.push(step("brief", body.characters));
                     }
-                    if let Some(report) = current_task_report(snapshot, task) {
-                        if let Some(desc) = report.body("summary") {
-                            push_paged(
-                                &mut out,
-                                "report-summary",
-                                ContentSelector::report(report.id.clone(), "summary"),
-                                Some(&desc),
-                            );
+                    if let Some(report) = current_task_report(task) {
+                        for field in ["summary", "evidence", "next"] {
+                            wanted.extend(result_demand(report, field));
                         }
-                        if let Some(desc) = report.body("evidence").filter(|b| b.characters > 2) {
-                            push_whole(
-                                &mut out,
-                                ContentSelector::report(report.id.clone(), "evidence"),
-                                Some(&desc),
-                            );
-                        }
-                        if let Some(desc) = report.body("next").filter(|b| b.characters > 2) {
-                            push_whole(
-                                &mut out,
-                                ContentSelector::report(report.id.clone(), "next"),
-                                Some(&desc),
-                            );
-                        }
-                        if (self.is_disclosure_open("task-technical")
+                        if self.is_disclosure_open("task-technical")
                             || self.is_disclosure_open("report-artifact")
-                            || task.role() == "comparator")
-                            && let Some(desc) = report.body("artifact")
+                            || task.role() == "comparator"
                         {
-                            if task.role() == "comparator" {
-                                push_whole(
-                                    &mut out,
-                                    ContentSelector::report(report.id.clone(), "artifact"),
-                                    Some(&desc),
-                                );
-                            } else {
-                                push_paged(
-                                    &mut out,
-                                    "report-artifact",
-                                    ContentSelector::report(report.id.clone(), "artifact"),
-                                    Some(&desc),
-                                );
-                            }
+                            wanted.extend(result_demand(report, "artifact"));
                         }
                     }
                     if self.is_disclosure_open("task-all-history") {
-                        let oversized = task
-                            .body("reports")
-                            .is_some_and(|b| b.characters > MAX_WHOLE_BODY_UNITS);
-                        if !oversized {
-                            let desc = task.body("reports").cloned().unwrap_or(BodyDescriptor {
-                                characters: MAX_WHOLE_BODY_UNITS,
-                                digest: String::new(),
-                            });
-                            push_whole(
-                                &mut out,
-                                ContentSelector::task(task.key.clone(), "reports"),
-                                Some(&desc),
-                            );
-                        }
+                        // No step announces the history's length.
+                        wanted.push(step("reports", 0));
                     }
                     for report in task_history_reports(snapshot, task) {
-                        let disc = format!("history-report-{}", report.id);
-                        if !self.is_disclosure_open(&disc) {
+                        if !self.is_disclosure_open(&format!("history-report-{}", report.id)) {
                             continue;
                         }
-                        if let Some(desc) = report.body("summary") {
-                            push_paged(
-                                &mut out,
-                                &format!("history-{}-summary", report.id),
-                                ContentSelector::report(report.id.clone(), "summary"),
-                                Some(&desc),
-                            );
+                        for field in ["summary", "evidence", "next"] {
+                            wanted.extend(result_demand(report, field));
                         }
-                        if let Some(desc) = report.body("evidence").filter(|b| b.characters > 2) {
-                            push_whole(
-                                &mut out,
-                                ContentSelector::report(report.id.clone(), "evidence"),
-                                Some(&desc),
-                            );
-                        }
-                        if let Some(desc) = report.body("next").filter(|b| b.characters > 2) {
-                            push_whole(
-                                &mut out,
-                                ContentSelector::report(report.id.clone(), "next"),
-                                Some(&desc),
-                            );
-                        }
-                        let art_disc = format!("report-artifact-{}", report.id);
-                        if self.is_disclosure_open(&art_disc)
-                            && let Some(desc) = report.body("artifact")
-                        {
-                            push_paged(
-                                &mut out,
-                                &art_disc,
-                                ContentSelector::report(report.id.clone(), "artifact"),
-                                Some(&desc),
-                            );
+                        if self.is_disclosure_open(&format!("report-artifact-{}", report.id)) {
+                            wanted.extend(result_demand(report, "artifact"));
                         }
                     }
                 }
             }
             ReaderTarget::Playbook { .. } => {}
         }
-        out
+        wanted
+            .into_iter()
+            .map(|(selector, version)| {
+                let key = (project_id.to_owned(), mission_id.to_owned(), selector);
+                (key, version)
+            })
+            .collect()
     }
-
     pub(super) fn on_goal_changed(
         &mut self,
         workspace: &str,
@@ -752,4 +469,21 @@ impl Reader {
     ) {
         self.coordinator_goal.changed(workspace, session, snapshot);
     }
+}
+
+/// A result is written once; one kept on its step keeps its ID and gets a new creation time.
+fn result_demand(report: &Report, field: &str) -> Option<(ContentSelector, Version)> {
+    // An empty list is `[]`.
+    let empty = if matches!(field, "evidence" | "next") {
+        2
+    } else {
+        0
+    };
+    let body = report.body(field).filter(|b| b.characters > empty)?;
+    let version = Version {
+        at: report.created_at,
+        results: 0,
+        characters: body.characters,
+    };
+    Some((ContentSelector::report(report.id.clone(), field), version))
 }

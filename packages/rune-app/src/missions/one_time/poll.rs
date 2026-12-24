@@ -333,23 +333,15 @@ impl OneTimeController {
                                 }
                                 draft.bodies_ready = true;
                                 draft.load_failed = false;
-                                draft.load_changed = false;
                             }
                             Err(ReadFieldError::AuthExpired) => {
                                 self.auth_expired = Some(backend.clone());
                                 draft.bodies_ready = false;
                                 draft.load_failed = true;
-                                draft.load_changed = false;
                             }
-                            Err(ReadFieldError::Changed) => {
+                            Err(ReadFieldError::Changed | ReadFieldError::Failed) => {
                                 draft.bodies_ready = false;
                                 draft.load_failed = true;
-                                draft.load_changed = true;
-                            }
-                            Err(ReadFieldError::Failed) => {
-                                draft.bodies_ready = false;
-                                draft.load_failed = true;
-                                draft.load_changed = false;
                             }
                         }
                         changed = true;

@@ -207,8 +207,6 @@ impl OneTimeController {
                         draft.needs_reload = false;
                         draft.loading_bodies = true;
                         draft.load_failed = false;
-                        draft.load_changed = false;
-                        let project = draft.project_id.clone();
                         let mid = draft.mission_id.clone();
                         let fetch_obj = draft.fetch_objective;
                         let fetch_notes = draft.fetch_notes;
@@ -217,7 +215,6 @@ impl OneTimeController {
                             backend,
                             reads,
                             wake,
-                            &project,
                             &mid,
                             fetch_obj,
                             fetch_notes,
@@ -367,7 +364,6 @@ impl OneTimeController {
             bodies_ready,
             loading_bodies,
             load_failed: missing_project,
-            load_changed: false,
             needs_reload: false,
             conflict: false,
         };
@@ -377,7 +373,6 @@ impl OneTimeController {
                 backend,
                 reads,
                 wake,
-                project_id,
                 mission_id,
                 fetch_objective,
                 fetch_notes,
@@ -422,7 +417,6 @@ impl OneTimeController {
             draft.load_failed = true;
             return;
         }
-        let project = draft.project_id.clone();
         let mid = draft.mission_id.clone();
         let fetch_obj = true;
         let fetch_notes = true;
@@ -433,20 +427,10 @@ impl OneTimeController {
         draft.bodies_ready = false;
         draft.loading_bodies = true;
         draft.load_failed = false;
-        draft.load_changed = false;
         draft.needs_reload = false;
         draft.conflict = false;
         self.error = None;
-        self.load_edit_bodies(
-            backend,
-            reads,
-            wake,
-            &project,
-            &mid,
-            fetch_obj,
-            fetch_notes,
-            allow_nf,
-        );
+        self.load_edit_bodies(backend, reads, wake, &mid, fetch_obj, fetch_notes, allow_nf);
     }
 
     pub(super) fn open_delete(
@@ -592,7 +576,6 @@ impl OneTimeController {
         backend: &Backend,
         _reads: &Reads,
         wake: &Wake,
-        project_id: &str,
         mission_id: &str,
         fetch_objective: bool,
         fetch_notes: bool,
@@ -605,26 +588,19 @@ impl OneTimeController {
         let backend = backend.clone();
         let out = self.out.clone();
         let wake = wake.clone();
-        let project = project_id.to_owned();
         let mid = mission_id.to_owned();
         platform::spawn(async move {
             let outcome = signal
                 .run(async {
                     let objective = if fetch_objective {
-                        Some(read_whole_field(&backend, &project, &mid, "objective", false).await?)
+                        Some(read_whole_field(&backend, &mid, "objective", false).await?)
                     } else {
                         None
                     };
                     let notes = if fetch_notes {
                         Some(
-                            read_whole_field(
-                                &backend,
-                                &project,
-                                &mid,
-                                "notes",
-                                notes_allow_not_found,
-                            )
-                            .await?,
+                            read_whole_field(&backend, &mid, "notes", notes_allow_not_found)
+                                .await?,
                         )
                     } else {
                         None

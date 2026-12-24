@@ -304,7 +304,6 @@ pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) bodies_ready: bool,
     pub(in crate::missions) loading_bodies: bool,
     pub(in crate::missions) load_failed: bool,
-    pub(in crate::missions) load_changed: bool,
     pub(in crate::missions) needs_reload: bool,
     pub(in crate::missions) conflict: bool,
 }

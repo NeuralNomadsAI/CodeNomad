@@ -22,7 +22,7 @@ fn collapsed_selected_mission_keeps_calendar_editor_feedback_and_action_callouts
     state.supported = Some(true);
     let mut row = summary("msn-cal", "Nightly sweep");
     row.task_count = Some(2);
-    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![row]),));
+    assert!(state.accept(page("project", vec![row])));
     let cal: CalendarView = serde_json::from_value(json!({
         "id": "cal-1",
         "title": "Nightly sweep",
@@ -159,12 +159,8 @@ fn collapsing_parent_of_selected_sub_mission_keeps_open_calendar_editor_accessib
     parent.task_count = Some(1);
     let mut child = summary("msn-sub", "Scheduled Sub-Mission");
     child.parent_id = Some("msn-root".into());
-    child.root_id = Some("msn-root".into());
     child.task_count = Some(0);
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![parent, child]),
-    ));
+    assert!(state.accept(page("project", vec![parent, child])));
     let cal: CalendarView = serde_json::from_value(json!({
         "id": "cal-sub",
         "title": "Scheduled Sub-Mission",
@@ -235,16 +231,10 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
     use rune::{Env, Runtime};
 
     let mut state = panel();
-    assert!(state.accept(
-        Read::Refresh,
-        page(
-            "project",
-            "v1",
-            0,
-            1,
-            vec![summary("a", "Alpha Mission With Very Long Title")],
-        ),
-    ));
+    assert!(state.accept(page(
+        "project",
+        vec![summary("a", "Alpha Mission With Very Long Title")],
+    )));
     state.select("a");
     state.filter = TextEdit::new("unmatched-query");
 

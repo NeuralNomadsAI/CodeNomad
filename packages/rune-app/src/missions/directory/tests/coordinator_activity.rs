@@ -1,6 +1,6 @@
 use super::*;
 use crate::missions::view::mission_status_and_tone;
-use codenomad_client::missions::{Activity, CalendarView, RequestIdentity, RunState, Window};
+use codenomad_client::missions::{CalendarView, RequestIdentity, RunState};
 use rune_theme_codenomad::missions::StatusTone;
 use serde_json::json;
 
@@ -8,20 +8,6 @@ fn row_status_and_tone(state: &Panel, id: &str, fallback: Status) -> (&'static s
     crate::strings::with_locale("en", || {
         mission_status_and_tone(state, id, fallback, Some(RunState::Running))
     })
-}
-
-fn empty_observation(revision: u64) -> Activity {
-    Activity {
-        revision,
-        observed_at: 1.0,
-        window: Window {
-            order: "order".into(),
-            offset: 0,
-            end: 0,
-            total: 0,
-        },
-        actors: Vec::new(),
-    }
 }
 
 #[test]
@@ -65,7 +51,6 @@ fn selected_row_reflects_and_clears_live_coordinator_permission() {
     row.revision = 1;
     state.summaries.push(row);
     state.selected = Some("m".into());
-    state.observation.fixture_page(empty_observation(1));
 
     assert_eq!(
         row_status_and_tone(&state, "m", Status::Active),
@@ -105,16 +90,13 @@ fn worker_session_activity_stays_on_child_chevron_and_never_marks_mission_row() 
 
     let marks = child_activity::Marks {
         revision,
-        tasks: vec![
-            serde_json::from_value(json!({
-                "id": "task-1",
-                "key": "worker-task",
-                "status": "ready",
-                "updatedAt": 1,
-                "actorSessionId": "ses_worker"
-            }))
-            .unwrap(),
-        ],
+        tasks: vec![mark(
+            "task-1",
+            "worker-task",
+            TaskStatus::Ready,
+            1.0,
+            Some("ses_worker"),
+        )],
         ..Default::default()
     };
     state.row_activities.insert(

@@ -160,13 +160,7 @@ impl super::MapHeader {
             project: self.root.project.clone(),
             canonical: self.root.project_canonical.clone(),
             coordinator: self.root.coordinator_session_id.clone(),
-            coordinator_location: self.coordinator.as_ref().and_then(|actor| {
-                let location = &actor["location"];
-                Some((
-                    location["directory"].as_str()?.into(),
-                    location["workspaceID"].as_str().map(str::to_owned),
-                ))
-            }),
+            coordinator_location: self.directory.clone().map(|directory| (directory, None)),
         }
     }
 }

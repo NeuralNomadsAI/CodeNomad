@@ -174,7 +174,7 @@ for(const file of ['web-smoke.mjs','web-restore.mjs'])test(`${file}: real route 
   assert.equal(await route('GET','/workspaces/one/instance/api/session/ses_existing'),'continued')
   assert.equal(await route('POST','/workspaces/one/instance/api/session/ses_existing/prompt',{body:{text:'forbidden'}}),'aborted')
    assert.equal(await route('POST','/api/workspaces/one/session-history/window',{body:{sessionID:'ses_existing'}}),'continued')
-  assert.equal(await route('POST','/api/workspaces/one/missions/panel-page',{body:{source:'summaries',window:{offset:0}}}),'aborted')
+  assert.equal(await route('GET','/api/workspaces/one/missions/v3/summaries'),'aborted')
   assert.equal(await route('POST','/api/workspaces/one/creation/release',{body:{requestId:'owned'}}),'continued')
   assert.equal(await route('DELETE','/api/workspaces/one'),'continued')
   assert.equal(await route('POST','/api/workspaces/one/creation/release',{body:{requestId:'foreign'}}),'aborted')
