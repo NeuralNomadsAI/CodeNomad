@@ -159,13 +159,13 @@ A running row has a **Stop** button that stops that job without a confirmation; 
 
 ## Fork, undo and recover a failed run {#fork-errors}
 
-Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+Undo removes the chosen message and everything after it, and puts its text back in the composer, replacing the draft. It stops a running reply first. Files go back too: those the removed replies changed return to their earlier state, and lose what you or another conversation in the same folder changed in them since. **Redo Last Message**, above the conversation, restores the messages and the files. To go back without touching any file, use **Fork after this message** on the last reply you want to keep. Undo and technical cleanup require server support.
 
 1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact. A long conversation takes a while to copy: the button shows it running and you can keep working. The copy opens when ready if you are still on the original; otherwise it appears in the session list.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
-3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
+3. If execution fails, inspect the response error and any **Send failed** details before sending again.
 
-Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Revert is not merely navigation. Review file effects and the undo boundary before continuing; use a fork when you want an alternative discussion without rewriting the original path.
+Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Use a fork when you want an alternative discussion without rewriting the original path.
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 

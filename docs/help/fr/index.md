@@ -8,7 +8,7 @@ Le client OpenCode natif en Rust pour les développeurs : un espace de travail p
 
 ## Confier le travail de longue haleine aux Missions {#missions}
 
-Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
+Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. Une mission créée dans le formulaire est en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après sa création. Une mission créée par un agent démarre aussitôt, sauf si elle est programmée. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
 
 ## Continuer à travailler depuis votre téléphone {#phone-access}
 

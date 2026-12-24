@@ -78,7 +78,7 @@ Satırın **…** menüsü bağlantı durumuyla başlar, örneğin **Blender: 1 
 
 Katalogdan kurulum, uygulama bölümünün kurulumu/güncellenmesi ve kaldırma onay gerektirir. Önce **İptal** odaklanır; onay eylemi 600 ms sonra kullanılabilir olur. Etkinleştirme, eklenti güncellemeleri, bağlama ve bağlantıyı kesme doğrudan çalışır.
 
-Kaldırma uyarısı eklentiyi ve tam kapsamı adlandırır. **İptal** odaklanır; **Genel/Proje kapsamından kaldır** 600 ms sonra kullanılabilir ve açık bir işlem gerektirir. Kullanan konuşmalarda kullanılabilirliği ve bağlantıları kesebilir; Genel kapsam diğer projeleri de etkileyebilir. Yalnızca onaylanan bildirim ve yukarıda açıklanan etkinleştirme kuralları kaldırılır; önbellek, uygulama dosyaları ve kayıtlı bağlantı ipuçları korunur. Yapılandırma değişirse yeniden seçim ve onay gerekir.
+Kaldırma uyarısı eklentiyi ve tam kapsamı adlandırır. **Kapat** odaklanır; **Genel/Proje kapsamından kaldır** 600 ms sonra kullanılabilir ve açık bir işlem gerektirir. Kullanan konuşmalarda kullanılabilirliği ve bağlantıları kesebilir; Genel kapsam diğer projeleri de etkileyebilir. Yalnızca onaylanan bildirim ve yukarıda açıklanan etkinleştirme kuralları kaldırılır; önbellek, uygulama dosyaları ve kayıtlı bağlantı ipuçları korunur. Yapılandırma değişirse yeniden seçim ve onay gerekir.
 
 ## Uygulama entegrasyonunu kurun veya güncelleyin {#application-installation}
 

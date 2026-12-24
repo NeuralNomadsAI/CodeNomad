@@ -66,7 +66,7 @@ Ayrıntılar yüklendiğinde **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** ku
 2. Kaynak mesajı olmayan kararlar için **Oturum izin kararları** öğesini açın.
 3. Bir sayfa hiç makbuz eklemese bile düğme göründüğü sürece **Daha fazla karar yükle** seçeneğini kullanmaya devam edin. Okuma hatasından sonra **Yeniden dene** seçeneğini kullanın.
 
-Makbuzlar bilinen istekleri ve kaynakları, doğrulanmış kararı ve varsa gerekçeyi ve kararın kaynağını kaydeder. **CodeNomad'da verilen karar** ve **Otomatik karar** bu kaynaklara atfedilen yanıtları belirtir. **Yerel karar** OpenCode’da gözlemlenen bir izin yanıtını kaydeder.
+Makbuzlar bilinen istekleri ve kaynakları, doğrulanmış kararı ve varsa gerekçeyi ve kararın kaynağını kaydeder. **CodeNomad'da verilen karar** orada verilen yanıtları belirtir; **Otomatik karar** eski kayıtlarda görünür. **Yerel karar** OpenCode’da gözlemlenen bir izin yanıtını kaydeder.
 
 Karar kayıtları OpenCode mesajı veya izin kuralı düzenleyicisi değil, salt okunur CodeNomad açıklamalarıdır. OpenCode tam geçmiş araması, mesaj kopyalama ve dışa aktarmaya dahil edilmezler. CodeNomad çevrimdışıyken kaçırılan kararları yeniden kuramazlar; başarılı araç sonucu eksik kaydın yerine geçmez. Oturumun silinmesi karar kayıtlarını da kaldırır.
 

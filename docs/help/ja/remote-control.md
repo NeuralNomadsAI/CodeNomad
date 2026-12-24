@@ -108,7 +108,7 @@ codenomad-rs serve --remote-control
 | デスクトップのリモートウィンドウとウィンドウプロキシ | ホスト専用（`/api/remote-proxy/`）。 |
 | SideCar ページと WebSocket（`/sidecars/`） | トンネルは両方をブロックします。ホストの **設定 → SideCar** で [**HTTPS で SideCar を開く**](browser-sidecars.md#register-sidecar) をオンにすると、直接 HTTPS でペアリングしたブラウザーが両方を利用できます。 |
 | SideCar 登録（`/api/sidecars`） | ペアリング済みデバイスとローカルクライアントで利用できます。 |
-| Web プレビューの内容 | [セッションのブラウザーを開く](browser-sidecars.md#session-browser) |
+| Web プレビューの内容 | **Web プレビュー** がオンの間、ペアリング済み端末で利用できます。[セッションのブラウザーを開く](browser-sidecars.md#session-browser)を参照してください。 |
 | WebSocket アップグレード | Web プレビューで利用可能。ペアリング済み端末では[リアルタイム音声会話](voice.md#conversation)にも利用可能。 |
 
 ## リレーとプライバシー {#relay-privacy}

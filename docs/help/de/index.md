@@ -8,7 +8,7 @@ Der native Rust-Client für OpenCode für Entwickler: ein Arbeitsbereich für De
 
 ## Lange Arbeit an Missionen übergeben {#missions}
 
-Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
+Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Eine im Formular erstellte Mission ist standardmäßig pausiert; **Automatisch starten** startet sie nach dem Erstellen. Eine von einem Agenten erstellte Mission startet sofort, außer sie hat einen Zeitplan. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
 
 ## Vom Smartphone aus weiterarbeiten {#phone-access}
 

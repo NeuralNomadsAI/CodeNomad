@@ -78,7 +78,7 @@ El menú **…** de la fila empieza por el estado de la conexión, por ejemplo *
 
 La instalación desde el catálogo, la instalación o actualización de la parte de la aplicación y la eliminación requieren confirmación. **Cancelar** recibe el foco primero; la acción de confirmación se habilita tras 600 ms. La activación, las actualizaciones de plugins, la vinculación y la desvinculación se ejecutan directamente.
 
-Al quitar un plugin se muestra una advertencia con su nombre y ámbito exacto. **Cancelar** recibe el foco; **Quitar de Global/Proyecto** se habilita tras 600 ms y exige una acción explícita. Puede interrumpir la disponibilidad y las conexiones de las conversaciones que lo usan; Global también puede afectar a otros proyectos. Solo se quitan la declaración confirmada y las reglas de activación descritas arriba; se conservan caché, archivos de la aplicación y pistas guardadas de conexión. Si cambia la configuración, selecciona y confirma de nuevo.
+Al quitar un plugin se muestra una advertencia con su nombre y ámbito exacto. **Cerrar** recibe el foco; **Quitar de Global/Proyecto** se habilita tras 600 ms y exige una acción explícita. Puede interrumpir la disponibilidad y las conexiones de las conversaciones que lo usan; Global también puede afectar a otros proyectos. Solo se quitan la declaración confirmada y las reglas de activación descritas arriba; se conservan caché, archivos de la aplicación y pistas guardadas de conexión. Si cambia la configuración, selecciona y confirma de nuevo.
 
 ## Instalar o actualizar la integración de la aplicación {#application-installation}
 

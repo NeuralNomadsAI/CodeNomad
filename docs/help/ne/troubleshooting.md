@@ -79,7 +79,7 @@ revoked वा inactivity-expired device credential लाई re-pair चाह�
 
 - थपेको plugin असफल भयो वा **पुष्टि भएको छैन** देखाउँछ — OpenCode host बाट package नाम, संस्करण र रजिस्ट्री पहुँच जाँच्नुहोस्। plugin tooltip को त्रुटि सन्दर्भ OpenCode लगमा खोज्नुहोस्। निष्क्रिय plugin का लागि पनि **पुष्टि भएको छैन** देखिन्छ।
 - स्थापित extension हराएको — panel customization मा यसलाई सक्रिय गर्नुहोस्।
-- **पूरा टाइमलाइन उपलब्ध छैन** — OpenCode लगमा `codenomad-session-pruning` को लोड त्रुटि हेर्नुहोस्।
+- **पूरा टाइमलाइन उपलब्ध छैन** — **पुन: प्रयास गर्नुहोस्** छान्नुहोस्।
 
 [प्रदायक](providers.md), [एकीकरण](integrations.md) र [विस्तार](extensions.md) हेर्नुहोस्।
 

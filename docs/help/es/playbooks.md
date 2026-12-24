@@ -40,7 +40,7 @@ Son instrucciones. Lo que un agente puede hacer realmente lo deciden los permiso
 
 ### Preguntas que se te hacen {#questions}
 
-El coordinador resuelve las preguntas por sí mismo y anota sus elecciones en las notas. Antes de la primera tarea de una misión única, puede hacerte un solo grupo de preguntas. Después, solo te pregunta si tu objetivo o tus **Notas** lo piden. Las tareas nunca te preguntan.
+El coordinador resuelve las preguntas por sí mismo e indica al final sus elecciones importantes. Solo te pregunta si tu objetivo o tus **Notas** lo piden. Las tareas nunca te preguntan.
 
 Responde en el panel de interrupciones, que se abre al seleccionar la misión o la tarea en rojo: solo eso cuenta como tu respuesta. Una respuesta escrita en el chat es un mensaje normal.
 

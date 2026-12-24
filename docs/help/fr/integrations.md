@@ -78,7 +78,7 @@ Le menu **…** de la ligne commence par l’état de la connexion, par exemple 
 
 L’installation depuis le catalogue, l’installation ou la mise à jour de la partie dans l’application et le retrait demandent une confirmation. **Annuler** reçoit d’abord le focus ; l’action de confirmation devient disponible après 600 ms. L’activation, les mises à jour de plugins, le rattachement et le détachement s’exécutent directement.
 
-Retirer un plugin ouvre un avertissement nommant le plugin et sa portée exacte. **Annuler** reçoit le focus ; **Retirer de Global/Projet** devient disponible après 600 ms et exige une action explicite. Le retrait peut interrompre la disponibilité et les connexions des conversations utilisant le plugin ; Global peut aussi affecter d’autres projets. Seules la déclaration confirmée et les règles d’activation décrites plus haut sont retirées : cache, fichiers d’application et indications d’attachement sont conservés. Une configuration modifiée exige une nouvelle sélection et confirmation.
+Retirer un plugin ouvre un avertissement nommant le plugin et sa portée exacte. **Fermer** reçoit le focus ; **Retirer de Global/Projet** devient disponible après 600 ms et exige une action explicite. Le retrait peut interrompre la disponibilité et les connexions des conversations utilisant le plugin ; Global peut aussi affecter d’autres projets. Seules la déclaration confirmée et les règles d’activation décrites plus haut sont retirées : cache, fichiers d’application et indications d’attachement sont conservés. Une configuration modifiée exige une nouvelle sélection et confirmation.
 
 ## Installer ou mettre à jour l’intégration de l’application {#application-installation}
 

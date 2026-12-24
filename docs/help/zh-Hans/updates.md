@@ -31,6 +31,12 @@
 
 桌面安装会保存窗口状态、关闭该配置文件的窗口，并在替换和重启应用前停止本地 `codenomad-rs`。共享 OpenCode 服务继续运行；依赖 CodeNomad 后端的功能在应用重启后恢复。
 
+## 从 CodeNomad 2.0.x 更新 {#from-2-0}
+
+CodeNomad 2.1 不需要在 OpenCode 中安装任何插件。它会移除早期版本安装的插件，并将任务迁移到 CodeNomad 服务器，此过程只进行一次。
+
+请停止所有仍在运行的 CodeNomad 2.0.x，包括服务器：在此之前，任务不会迁移，插件也会保留。如果退回 2.0.x，任务会恢复到更新时的状态。参见[任务](missions.md#lifetime)。
+
 ## 更新独立服务器 {#standalone-update}
 
 1. 确认 `codenomad-rs` 的运行方式（发行版二进制文件或源码构建），并保存依赖该后端的所有工作。

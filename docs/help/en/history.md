@@ -2,6 +2,8 @@
 
 Stored history, what the transcript currently displays and the model's compacted context are separate. Choose navigation or filtering before deleting anything.
 
+Reading history and cleanup require CodeNomad to run on the same system as OpenCode. If OpenCode runs in WSL or on another computer, run CodeNomad there too.
+
 ## Search full history {#full-history-search}
 
 1. Open **Search chat history** in the conversation header, or use its configured shortcut (default **Ctrl/Cmd+F**).
@@ -93,6 +95,6 @@ Automatic cleanup and **Scrub Sessions** remove only verified empty, inactive se
 
 Deleting a session closes its web preview. Previews on other servers stay open, even when two sessions share an ID.
 
-If a conversation disappears during cleanup, look for its unsent text and attachments in the project’s new-conversation composer. Use **Switch draft** to open a saved draft without replacing the current one. This also works when you reopen the project.
+If a conversation disappears during cleanup, look for its unsent text and attachments in the project’s new-conversation composer. This also works when you reopen the project.
 
 Deletion removes conversations, not Git commits or a rollback of filesystem/external effects. If cleanup only partly succeeds, already deleted sessions stay deleted. Review the remaining list and errors before retrying. See [Conversations](conversations.md) for forks/undo and [Projects](projects.md) for deleting temporary folders or worktrees.

@@ -108,7 +108,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
 | SideCar-Seiten und WebSockets (`/sidecars/`) | Der Tunnel blockiert beides. Ein über direktes HTTPS gekoppelter Browser kann beides nutzen, wenn auf dem Host [**SideCars über HTTPS öffnen**](browser-sidecars.md#register-sidecar) unter **Einstellungen → SideCars** aktiviert ist. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
-| Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
+| Inhalt der Web-Vorschau | Für gekoppelte Geräte verfügbar, solange **Web-Vorschauen** aktiviert ist. Siehe [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser). |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
 
 ## Relay und Datenschutz {#relay-privacy}

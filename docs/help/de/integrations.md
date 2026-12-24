@@ -78,7 +78,7 @@ Das Menü **…** der Zeile beginnt mit dem Verbindungsstatus, zum Beispiel **Bl
 
 Kataloginstallation, Installation/Aktualisierung des Anwendungsteils und Entfernen erfordern eine Bestätigung. **Abbrechen** erhält zuerst den Fokus; die Bestätigungsaktion wird nach 600 ms verfügbar. Aktivierung, Plugin-Updates, Verbinden und Trennen werden direkt ausgeführt.
 
-Beim Entfernen zeigt eine Warnung Plugin und genauen Bereich. **Abbrechen** erhält den Fokus; **Aus Global/Projekt entfernen** wird nach 600 ms verfügbar und erfordert eine ausdrückliche Aktion. Das Entfernen kann Verfügbarkeit und Verbindungen verwendender Unterhaltungen unterbrechen; Global kann weitere Projekte betreffen. Nur die bestätigte Deklaration und die oben beschriebenen Aktivierungsregeln werden entfernt; Cache, Anwendungsdateien und gespeicherte Verbindungshinweise bleiben erhalten. Änderungen der Konfiguration erfordern eine neue Auswahl und Bestätigung.
+Beim Entfernen zeigt eine Warnung Plugin und genauen Bereich. **Schließen** erhält den Fokus; **Aus Global/Projekt entfernen** wird nach 600 ms verfügbar und erfordert eine ausdrückliche Aktion. Das Entfernen kann Verfügbarkeit und Verbindungen verwendender Unterhaltungen unterbrechen; Global kann weitere Projekte betreffen. Nur die bestätigte Deklaration und die oben beschriebenen Aktivierungsregeln werden entfernt; Cache, Anwendungsdateien und gespeicherte Verbindungshinweise bleiben erhalten. Änderungen der Konfiguration erfordern eine neue Auswahl und Bestätigung.
 
 ## Anwendungsintegration installieren oder aktualisieren {#application-installation}
 

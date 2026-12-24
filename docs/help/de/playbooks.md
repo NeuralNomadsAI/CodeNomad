@@ -40,7 +40,7 @@ Das sind Anweisungen. Was ein Agent tatsächlich tun kann, bestimmen die OpenCod
 
 ### Fragen an Sie {#questions}
 
-Der Koordinator klärt Fragen selbst und hält seine Entscheidungen in den Notizen fest. Vor der ersten Aufgabe einer einmaligen Mission darf er Ihnen einmal gebündelte Fragen stellen. Danach fragt er nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Aufgaben fragen Sie nie.
+Der Koordinator klärt Fragen selbst und nennt seine wichtigen Entscheidungen am Ende. Er fragt Sie nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Aufgaben fragen Sie nie.
 
 Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission oder Aufgabe öffnet: Nur das zählt als Ihre Antwort. Eine im Chat getippte Antwort ist eine gewöhnliche Nachricht.
 

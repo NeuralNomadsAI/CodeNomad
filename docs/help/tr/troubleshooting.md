@@ -79,7 +79,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 
 - Eklenen eklenti başarısız oldu veya **Onaylanmadı** gösteriyor — OpenCode ana makinesinden paket adını, sürümü ve kayıt defteri erişimini denetleyin. Eklenti araç ipucundaki hata referansını OpenCode günlüğünde arayın. **Onaylanmadı** devre dışı bir eklenti için de görünür.
 - Yüklü uzantı eksik — Panel özelleştirmesinde etkinleştirin.
-- **Tam zaman çizelgesi kullanılamıyor** — OpenCode günlüğündeki `codenomad-session-pruning` yükleme hatasını okuyun.
+- **Tam zaman çizelgesi kullanılamıyor** — **Yeniden dene** seçeneğini kullanın.
 
 Bkz. [Sağlayıcılar](providers.md), [Entegrasyonlar](integrations.md) ve [Uzantılar](extensions.md).
 

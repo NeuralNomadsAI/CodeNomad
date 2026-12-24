@@ -31,6 +31,12 @@ La instalación integrada verifica la firma del paquete y su SHA-256 si se inclu
 
 La instalación de escritorio guarda el estado de las ventanas, cierra las del perfil y detiene `codenomad-rs` local antes de sustituir y reiniciar la aplicación. El servicio compartido de OpenCode sigue activo mientras las funciones de CodeNomad esperan al reinicio.
 
+## Actualizar desde CodeNomad 2.0.x {#from-2-0}
+
+CodeNomad 2.1 no necesita ningún plugin en OpenCode. Elimina una sola vez el que instalaban las versiones anteriores y traslada tus Misiones al servidor CodeNomad.
+
+Detén todos los CodeNomad 2.0.x que sigan en marcha, servidores incluidos: hasta entonces, las Misiones no se trasladan y el plugin permanece. Si vuelves a 2.0.x, las Misiones reaparecen tal como estaban al actualizar. Consulta [Misiones](missions.md#lifetime).
+
 ## Actualizar un servidor independiente {#standalone-update}
 
 1. Identifica cómo ejecutas `codenomad-rs` (binario de versión o compilación desde el código fuente) y guarda el trabajo que dependa de ese backend.

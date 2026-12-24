@@ -31,6 +31,12 @@ L’installation intégrée vérifie la signature du fichier et son SHA-256 si f
 
 L’installation sur ordinateur enregistre l’état des fenêtres, ferme celles du profil et arrête le serveur local `codenomad-rs` avant de remplacer et relancer l’application. Le service OpenCode partagé reste actif ; les fonctions qui dépendent du serveur CodeNomad reprennent au retour de l’application.
 
+## Passer de CodeNomad 2.0.x à 2.1 {#from-2-0}
+
+CodeNomad 2.1 n’a besoin d’aucun plugin dans OpenCode. Il retire une seule fois celui qu’installaient les versions précédentes et déplace vos Missions vers le serveur CodeNomad.
+
+Arrêtez tous les CodeNomad 2.0.x encore en marche, serveurs compris : tant qu’il en reste un, les Missions ne sont pas déplacées et le plugin reste en place. Si vous revenez à la 2.0.x, les Missions reviennent dans l’état où elles étaient au moment de la mise à jour. Voir [Missions](missions.md#lifetime).
+
 ## Mettre à jour un serveur autonome {#standalone-update}
 
 1. Identifiez comment vous exécutez `codenomad-rs` (binaire publié ou compilation depuis les sources) et enregistrez le travail dépendant de ce backend.

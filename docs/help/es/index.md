@@ -8,7 +8,7 @@ El cliente nativo en Rust de OpenCode para desarrolladores: un espacio de trabaj
 
 ## Delega el trabajo largo a las Misiones {#missions}
 
-Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
+Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Una misión creada en el formulario queda en pausa por defecto; activa **Iniciar automáticamente** para iniciarla tras crearla. Una creada por un agente empieza enseguida, salvo que tenga una programación. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
 
 ## Sigue trabajando desde tu teléfono {#phone-access}
 

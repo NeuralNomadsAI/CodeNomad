@@ -78,7 +78,7 @@ The row's **…** menu starts with the connection state, for example **Blender: 
 
 Catalogue installation, application-part installation/update and removal require confirmation. **Cancel** is focused first; the confirming action becomes available after 600 ms. Activation, plugin updates, attaching and detaching run directly.
 
-Removing any plugin opens a warning naming the plugin and exact scope. **Cancel** is initially focused; **Remove from Global/Project** becomes available after 600 ms and needs an explicit click or keyboard action. Removal can interrupt availability and connections in conversations using the plugin; Global can also affect other projects. CodeNomad removes only the confirmed declaration and the activation rules described above, preserving the package cache, application files and saved attachment hints. Changed configuration requires a fresh selection and confirmation.
+Removing any plugin opens a warning naming the plugin and exact scope. **Close** is initially focused; **Remove from Global/Project** becomes available after 600 ms and needs an explicit click or keyboard action. Removal can interrupt availability and connections in conversations using the plugin; Global can also affect other projects. CodeNomad removes only the confirmed declaration and the activation rules described above, preserving the package cache, application files and saved attachment hints. Changed configuration requires a fresh selection and confirmation.
 
 ## Install or update the application integration {#application-installation}
 

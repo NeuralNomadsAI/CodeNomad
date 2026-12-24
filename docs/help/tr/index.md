@@ -8,7 +8,7 @@ Geliştiriciler için yerel Rust OpenCode istemcisi: birçok ajan, proje, uzun k
 
 ## Uzun işleri Görevlere devredin {#missions}
 
-Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
+Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Formda oluşturduğunuz görev varsayılan olarak duraklatılmış olur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bir ajanın oluşturduğu görev, zamanlaması yoksa hemen başlar. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 

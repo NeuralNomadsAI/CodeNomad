@@ -41,7 +41,7 @@ For Linux graphics driver or FUSE launch issues, see [Linux graphics and FUSE](t
 
 | Requirement | Where it must be available | Current requirement |
 | --- | --- | --- |
-| OpenCode CLI | Selected execution host, including the selected WSL distribution where applicable | Minimum **2.6.7**. Newer or custom versions undergo contract validation rather than an untested-version ban. |
+| OpenCode CLI | Selected execution host, including the selected WSL distribution where applicable | Minimum **2.6.7**. Newer or custom versions are accepted if they provide what CodeNomad needs. Reading history and cleanup require CodeNomad on the same system as OpenCode. |
 | Git | CodeNomad backend account's `PATH` | Required for repository identity, Git operations and worktrees. Not bundled with CodeNomad. |
 | Workspace folder | Backend-accessible disk | An explicitly opened physical folder, not a device-local folder inferred by a remote browser or phone. |
 | Build toolchain *(source builds only)* | Build host | Rust `1.99.1`, Git, and OpenCode's embedded Bun pinned in `.opencode-bun` for bundling and help scripts; see [Build from source](support.md#build-from-source). Desktop releases, standalone `codenomad-rs` binaries and source builds do not require Node.js or npm. |
@@ -68,4 +68,4 @@ For ports, bindings and TLS, use [direct access](remote-access.md). To pair a de
 
 ## Upgrading from CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, and migrates Missions to v3 automatically. On Windows, the 2.0 installer replaces an existing 1.x installation and its shortcuts cleanly; delete any standalone portable 1.x archive manually once 2.0 is running.
+CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, and moves your Missions to the CodeNomad server automatically. On Windows, the 2.0 installer replaces an existing 1.x installation and its shortcuts cleanly; delete any standalone portable 1.x archive manually once 2.0 is running.

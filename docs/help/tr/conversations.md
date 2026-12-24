@@ -159,13 +159,13 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
-Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
+Geri alma, seçilen mesajı ve sonrasındaki her şeyi kaldırır, mesajın metnini de taslağın yerine yazma alanına koyar. Önce devam eden yanıtı durdurur. Dosyalar da geri alınır: kaldırılan yanıtların değiştirdiği dosyalar önceki durumlarına döner; sizin veya aynı klasördeki başka bir konuşmanın o zamandan beri bu dosyalarda yaptığı değişiklikler kaybolur. Konuşmanın üzerindeki **Son Mesajı Yinele**, mesajları ve dosyaları geri yükler. Hiçbir dosyaya dokunmadan geri dönmek için, tutmak istediğiniz son yanıtta **Bu mesajdan sonra fork'la** öğesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
 
 1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır. Uzun bir konuşmanın kopyalanması zaman alır: düğme kopyalamanın sürdüğünü gösterir ve çalışmaya devam edebilirsiniz. Hâlâ ilk konuşmadaysanız kopya hazır olunca açılır; değilseniz oturum listesinde görünür.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Son tur yüklendiğinde geri alınabilecek bir kullanıcı mesajı varsa palette **Son Mesajı Geri Al**, hazırlanmış bir geri alma işlemi varsa **Son Mesajı Yinele** kullanılabilir.
-3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
+3. Yürütme başarısız olursa, tekrar göndermeden önce yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 
-Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Geri alma yalnızca gezinme değildir. Devam etmeden önce dosya etkilerini ve geri alma sınırını inceleyin; özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
+Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
 

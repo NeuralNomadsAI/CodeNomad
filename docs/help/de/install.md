@@ -41,7 +41,7 @@ Bei Problemen mit Linux-Grafiktreibern oder FUSE-Startproblemen siehe [Linux-Gra
 
 | Anforderung | Wo sie verfügbar sein muss | Aktuelle Anforderung |
 | --- | --- | --- |
-| OpenCode-CLI | Ausgewählter Ausführungshost, gegebenenfalls einschließlich der ausgewählten WSL-Distribution | Mindestens **2.6.7**. Neuere oder angepasste Versionen werden anhand der Schnittstellenverträge geprüft, nicht wegen fehlender Tests ausgeschlossen. |
+| OpenCode-CLI | Ausgewählter Ausführungshost, gegebenenfalls einschließlich der ausgewählten WSL-Distribution | Mindestens **2.6.7**. Neuere oder angepasste Versionen werden akzeptiert, wenn sie bieten, was CodeNomad braucht. Um den Verlauf zu lesen und zu bereinigen, muss CodeNomad auf demselben System laufen wie OpenCode. |
 | Git | Im `PATH` des CodeNomad-Backend-Kontos | Erforderlich für Repository-Identität, Git-Vorgänge und Worktrees. Wird nicht mit CodeNomad mitgeliefert. |
 | Arbeitsbereichsordner | Für das Backend zugänglicher Datenträger | Ein ausdrücklich geöffneter physischer Ordner, kein von einem Remote-Browser oder Smartphone angenommener gerätelokaler Ordner. |
 | Build-Toolchain *(nur für Quellcode-Builds)* | Build-Host | Rust `1.99.1`, Git sowie das in `.opencode-bun` festgelegte eingebettete Bun von OpenCode für Bundling- und Hilfeskripte; siehe [Aus Quellcode bauen](support.md#build-from-source). Desktop-Releases, eigenständige `codenomad-rs`-Programmdateien und Quellcode-Builds benötigen weder Node.js noch npm. |
@@ -68,4 +68,4 @@ Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum K
 
 ## Upgrade von CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen und migriert Missionen automatisch auf v3. Unter Windows ersetzt der 2.0-Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald 2.0 läuft.
+CodeNomad 2.0 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen und verschiebt Ihre Missionen automatisch auf den CodeNomad-Server. Unter Windows ersetzt der 2.0-Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald 2.0 läuft.
