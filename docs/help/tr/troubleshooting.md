@@ -90,6 +90,8 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 - **Geçmiş okunamıyor: CodeNomad, OpenCode ile aynı sistemde çalışmalı.** OpenCode WSL içinde veya başka bir bilgisayarda çalışıyor: CodeNomad'ı aynı sistemde çalıştırın.
 - **Geçmiş okunamıyor: bu OpenCode sürümü için CodeNomad'ı güncelleyin.** Bu OpenCode konuşmaları CodeNomad'ınızın okuyamadığı bir biçimde saklıyor: CodeNomad'ı güncelleyin.
 
+Her iki durumda da yalnızca son mesajlar gösterilir.
+
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
 1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.

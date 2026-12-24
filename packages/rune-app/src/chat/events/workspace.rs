@@ -195,11 +195,12 @@ pub(super) fn handle_workspace(
                 s.status_permissions.detach();
                 s.status_usage.disconnect();
                 suspend_preserving_page_retry(s);
-                if let Some(reader) = &mut s.reader {
-                    if reader.provisional() {
-                        (s.messages, s.can_older) = reader.expire_preview();
-                        s.transcript_display.note_session_candidates_changed();
-                    }
+                if let Some(reader) = &mut s.reader
+                    && reader.provisional()
+                    && let Some(prior) = reader.expire_preview()
+                {
+                    (s.messages, s.can_older) = prior;
+                    s.transcript_display.note_session_candidates_changed();
                 }
                 s.composer.picker.set_attachments_supported(false);
                 s.attachments.cancel();

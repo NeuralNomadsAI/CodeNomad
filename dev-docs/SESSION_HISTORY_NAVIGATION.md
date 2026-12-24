@@ -406,6 +406,23 @@ captures the live mid-tail bookmark and calls `anchor_in_place` when older rows
 prepend, covered in
 [`cold_progressive.rs`](../packages/rune-app/src/launcher/session_switch_ux_tests/cold_progressive.rs).
 
+When the window gives up and the screen has no row for the conversation, the
+[reader](../packages/rune-app/src/chat/reader/preview.rs) asks for the same fast
+tail once, with the undo boundary read from the session
+(`prefetch_last_messages`). It stays a provisional preview: the window replaces
+it and finds the bookmark untouched. A bookmark on an older message gets no
+preview; rows a filter hides stay hidden. Once the window says nothing will ever
+read the history, the client stops retrying.
+
+Rows on screen stay until something replaces them: the window, another
+conversation, or the deletion of this one. A preview whose fence closes
+(reconnection, history change, stopped project) loses its authority, not its
+display: it stays provisional, so what a provisional row forbids stays forbidden
+while the window read goes on. Confirmed rows set aside for a preview come back
+instead. A revert made elsewhere drops the preview, whose rows may hold what was
+undone. The empty conversation screen needs a window, or a preview, known to be
+empty.
+
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
 ([`reply.rs`](../packages/rune-app/src/launcher/reply.rs)) or emitting

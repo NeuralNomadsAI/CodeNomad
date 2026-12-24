@@ -147,6 +147,8 @@ pub struct PrefetchedTailPage {
     pub rows: Vec<history::Row>,
     pub has_older: bool,
     metadata: WindowMetadata,
+    /// The staged undo read with the rows, when the caller had none to give.
+    pub(super) revert_boundary: Option<String>,
 }
 
 impl PrefetchedTailPage {
@@ -157,6 +159,7 @@ impl PrefetchedTailPage {
             rows,
             has_older,
             metadata,
+            revert_boundary: None,
         })
     }
 
@@ -167,7 +170,8 @@ impl PrefetchedTailPage {
         backend: &Backend,
         revert_boundary: Option<&str>,
     ) -> Option<(Vec<history::Row>, bool)> {
-        if let Some(boundary) = revert_boundary {
+        let own = self.revert_boundary.take();
+        if let Some(boundary) = revert_boundary.or(own.as_deref()) {
             let cut = self.rows.iter().position(|row| row.id == boundary)?;
             self.rows.truncate(cut);
             self.metadata

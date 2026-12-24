@@ -96,6 +96,15 @@ impl Backend {
         PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
     }
 
+    /// The fast tail of a conversation whose window cannot be read: no placement proof says what
+    /// is undone, so the session does.
+    pub async fn prefetch_last_messages(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        let session = self.read_activity_session(false).await.ok()?;
+        let mut tail = self.prefetch_fast_tail(fence).await?;
+        tail.revert_boundary = session["revert"]["messageID"].as_str().map(str::to_owned);
+        Some(tail)
+    }
+
     async fn native_tail(&self, limit: usize) -> Result<Value> {
         let response = self
             .client

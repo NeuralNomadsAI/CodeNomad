@@ -58,7 +58,10 @@ fn session_is_empty(s: &State) -> bool {
         && !failed
         && !s.can_older
         && !s.history_detached
-        && s.reader.as_ref().is_none_or(|reader| !reader.can_retry())
+        // Only a conversation known to be empty says so.
+        && s.reader.as_ref().is_none_or(|reader| {
+            !reader.can_retry() && (reader.has_visible_window() || reader.has_empty_preview())
+        })
         && s.transcript_display
             .messages
             .visible(&s.messages)

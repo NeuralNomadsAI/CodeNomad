@@ -379,7 +379,7 @@ fn suspend_inner(s: &mut State, unbind_pictures: bool) {
     if let Some(reader) = &mut s.reader {
         reader.discard_deferred_sync();
         if reader.has_confirmed_fallback() {
-            (s.messages, s.can_older) = reader.expire_preview();
+            (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();
             crate::timeline::structure_changed(s);
         }

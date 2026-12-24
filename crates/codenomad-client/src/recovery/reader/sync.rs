@@ -433,13 +433,20 @@ impl Reader {
             return Ok(Turn::Stop);
         }
         let diagnostic = fence::read_diagnostic(&error);
-        match fence::decide_sync_read_error(
-            matches!(self.anchored, Some(demand::Target::Around(_))),
-            error.is::<history::AnchorMissing>(),
-            &diagnostic,
-            error.downcast_ref::<reqwest::Error>().is_some(),
-            self.read_retries,
-        ) {
+        let is_reqwest = error.downcast_ref::<reqwest::Error>().is_some();
+        // A history nothing will ever read gives every retry the same answer.
+        let action = if !is_reqwest && backend.history_unreadable().is_some() {
+            SyncReadErrorAction::ParkAndFail
+        } else {
+            fence::decide_sync_read_error(
+                matches!(self.anchored, Some(demand::Target::Around(_))),
+                error.is::<history::AnchorMissing>(),
+                &diagnostic,
+                is_reqwest,
+                self.read_retries,
+            )
+        };
+        match action {
             SyncReadErrorAction::FallbackAroundToLatest => {
                 self.anchored = Some(demand::Target::Latest);
                 self.quiet = Instant::now();

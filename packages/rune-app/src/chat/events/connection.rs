@@ -349,7 +349,7 @@ pub(super) fn handle_content_failed(s: &mut State) {
     if let Some(reader) = &mut s.reader {
         reader.failed();
         if reader.has_confirmed_fallback() {
-            (s.messages, s.can_older) = reader.expire_preview();
+            (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();
             s.transcript_display
                 .reading_mut()

@@ -70,8 +70,9 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
     let mut changed = false;
     if let Some(reader) = &mut s.reader
         && reader.provisional_expired()
+        && let Some(prior) = reader.expire_preview()
     {
-        (s.messages, s.can_older) = reader.expire_preview();
+        (s.messages, s.can_older) = prior;
         s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()
@@ -79,6 +80,13 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         crate::timeline::structure_changed(s);
         s.revision += 1;
         changed = true;
+    }
+    if visible
+        && s.messages.is_empty()
+        && let Some(backend) = s.transcript_display.messages.backend()
+        && let Some(reader) = &mut s.reader
+    {
+        reader.read_last_messages(backend, &s.wake);
     }
     let upgrading_unhydrated = s
         .reader

@@ -90,6 +90,8 @@ Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar
 - **No se puede leer el historial: CodeNomad debe ejecutarse en el mismo sistema que OpenCode.** OpenCode se ejecuta en WSL o en otro ordenador: ejecuta CodeNomad en ese mismo sistema.
 - **No se puede leer el historial: actualiza CodeNomad para esta versión de OpenCode.** Este OpenCode guarda las conversaciones de una forma que tu CodeNomad no lee: actualiza CodeNomad.
 
+En ambos casos, solo se muestran los últimos mensajes.
+
 ## Registros y diagnósticos seguros {#diagnostics}
 
 1. Abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
