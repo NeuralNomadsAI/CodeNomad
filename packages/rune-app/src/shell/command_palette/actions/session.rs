@@ -1,4 +1,4 @@
-use super::{Flight, active_session_backend, can_compact, can_redo, can_undo};
+use super::{Flight, active_session_backend, can_compact, can_undo};
 use crate::{
     State,
     backend::Backend,
@@ -78,7 +78,7 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn run_redo(s: &mut State, tx: &mut Tx) {
-    if !can_redo(s) {
+    if s.command_palette.actions.busy_for(s) {
         return;
     }
     let Some(expected) = s

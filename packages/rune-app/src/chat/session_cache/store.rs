@@ -75,6 +75,7 @@ impl Cache {
             avail_tokens,
             bookmark,
             None,
+            None,
         );
     }
 
@@ -89,6 +90,7 @@ impl Cache {
         avail_tokens: Option<u64>,
         bookmark: crate::chat::reading::Bookmark,
         filter_header: Option<String>,
+        cut_at: Option<String>,
     ) {
         let mut warm_messages = Vec::new();
         let mut warm_bytes = 0;
@@ -130,6 +132,7 @@ impl Cache {
                 hydrated: true,
                 bookmark,
                 filter_header,
+                cut_at: cut_at.clone(),
             }
         });
 
@@ -170,6 +173,7 @@ impl Cache {
                 hydrated: false,
                 bookmark: crate::chat::reading::Bookmark::Latest,
                 filter_header: None,
+                cut_at,
             }
         });
 

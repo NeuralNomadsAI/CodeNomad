@@ -275,35 +275,102 @@ async fn list_says_undone(backend: &Backend, gates: &Gates, id: &str, boundary: 
     backend.sessions(&project, None).await.unwrap();
 }
 
+/// Where the copy shown on the click comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum Copy {
+    Memory,
+    /// Written to the profile's file, then read back.
+    File,
+    /// The same, written without the boundary it was cut at, as before that field.
+    OlderFile,
+}
+
 /// Undone elsewhere while the application was closed: the copy on disk still holds it.
 #[test]
 fn a_copy_read_from_disk_is_painted_at_once_cut_at_the_listed_undo() {
-    saved_copy_and_a_listed_undo(true, false);
+    saved_copy_and_a_listed_undo(Copy::File, false);
+}
+
+/// Its rows end before the undo, so only the boundary kept with them can prove it.
+#[test]
+fn a_copy_saved_under_an_undo_paints_on_the_first_frame() {
+    saved_copy_and_a_listed_undo(Copy::File, true);
+}
+
+#[test]
+fn an_older_copy_without_the_boundary_waits_for_the_session_read() {
+    saved_copy_and_a_listed_undo(Copy::OlderFile, true);
 }
 
 #[test]
 fn a_copy_held_in_memory_is_painted_at_once_cut_at_the_listed_undo() {
-    saved_copy_and_a_listed_undo(false, false);
+    saved_copy_and_a_listed_undo(Copy::Memory, false);
 }
 
 #[test]
 fn a_copy_held_in_memory_and_saved_under_the_undo_is_painted_at_once() {
-    saved_copy_and_a_listed_undo(false, true);
+    saved_copy_and_a_listed_undo(Copy::Memory, true);
 }
 
-/// Nothing in it says where the undo is: the session read does.
-#[test]
-fn a_disk_copy_without_the_listed_boundary_waits_for_the_session_read() {
-    saved_copy_and_a_listed_undo(true, true);
+/// Drops the copies in memory once the file holds them, and reads the file again.
+async fn read_back_from_file(
+    rt: &mut Runtime<State>,
+    start: Instant,
+    store: &crate::platform::storage::Store,
+    copy: Copy,
+    boundary: Option<&str>,
+) {
+    use crate::chat::session_cache::FILE;
+    let deadline = Instant::now() + SETTLE_DEADLINE;
+    let written = loop {
+        frame(rt, start).await;
+        let written = store.load_startup_cache(FILE, 1 << 20).await.unwrap();
+        if written == Some(rt.state.session_snapshots.encode_disk_bytes_for_test()) {
+            break written.unwrap();
+        }
+        assert!(Instant::now() < deadline, "the copies were not written");
+    };
+    let mut entries: Vec<Vec<serde_json::Value>> = serde_json::from_slice(&written).unwrap();
+    let warm = entries.iter().find(|entry| entry[2] == "ses-warm").unwrap();
+    assert_eq!(
+        warm[7].as_str(),
+        boundary,
+        "the boundary kept with the copy"
+    );
+    if copy == Copy::OlderFile {
+        entries.iter_mut().for_each(|entry| entry.truncate(7));
+        let older = serde_json::to_vec(&entries).unwrap();
+        store
+            .start_save_startup_cache(FILE, 1 << 20, move || older)
+            .await
+            .unwrap();
+    }
+    rt.update(|s, _| s.session_snapshots.clear_saved());
+    while rt.state.session_snapshots.entry_count() < entries.len() {
+        assert!(Instant::now() < deadline, "the file was not read");
+        frame(rt, start).await;
+    }
 }
 
 /// Shown before its window, a copy never carries an undone message nor allows a write.
-fn saved_copy_and_a_listed_undo(from_disk: bool, saved_under_it: bool) {
+fn saved_copy_and_a_listed_undo(copy: Copy, saved_under_it: bool) {
     crate::platform::block_on(async {
         let gates = Gates::default();
         let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
         backend.attest_server().await.unwrap();
         let (mut state, initial) = ux_state(&backend);
+        let profile = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
+        std::fs::create_dir(&profile).unwrap();
+        let store = crate::platform::storage::Store::open(profile.join("rune"))
+            .await
+            .unwrap();
+        if copy != Copy::Memory {
+            state
+                .workspace
+                .as_mut()
+                .unwrap()
+                .fixture_store(store.clone());
+        }
         crate::git::connected_placed(&mut state, &initial, "root");
         crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
         let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
@@ -313,12 +380,9 @@ fn saved_copy_and_a_listed_undo(from_disk: bool, saved_under_it: bool) {
         }
         open(&mut rt, start, "ses-warm").await;
         open(&mut rt, start, "ses-a").await;
-        if from_disk {
-            rt.update(|s, _| {
-                let saved = s.session_snapshots.encode_disk_bytes_for_test();
-                s.session_snapshots.clear();
-                s.session_snapshots.load_disk_bytes_for_test(&saved);
-            });
+        if copy != Copy::Memory {
+            let boundary = saved_under_it.then_some("warm-20");
+            read_back_from_file(&mut rt, start, &store, copy, boundary).await;
         }
         list_says_undone(&backend, &gates, "ses-warm", "warm-20").await;
         let (release_placement, placement_gate) = bounded(1);
@@ -339,7 +403,7 @@ fn saved_copy_and_a_listed_undo(from_disk: bool, saved_under_it: bool) {
         };
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
         rt.frame(1.0 / 60.0);
-        assert_cut(&mut rt, !(from_disk && saved_under_it));
+        assert_cut(&mut rt, copy != Copy::OlderFile);
         drop(release_placement);
         let deadline = Instant::now() + SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm") {
@@ -352,12 +416,14 @@ fn saved_copy_and_a_listed_undo(from_disk: bool, saved_under_it: bool) {
             assert_eq!(
                 (
                     crate::chat::message_actions::writes(&rt.state),
-                    crate::shell::command_palette::history_writes(&rt.state),
+                    crate::shell::command_palette::history_writes(&rt.state)[0],
                 ),
-                ([false; 3], [false; 3]),
-                "a write is offered before the window"
+                ([false; 3], false),
+                "a write needing the window is offered before it"
             );
         }
+        drop((rt, store));
+        let _ = std::fs::remove_dir_all(profile);
     });
 }
 

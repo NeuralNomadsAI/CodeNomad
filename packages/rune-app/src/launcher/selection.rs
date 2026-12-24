@@ -417,6 +417,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
                 hydrated: true,
                 bookmark: crate::session_snapshot::Bookmark::Latest,
                 filter_header,
+                cut_at: None,
             })
         }
         Ready::FastTail(tail) => {
@@ -441,6 +442,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
                 hydrated: false,
                 bookmark: crate::session_snapshot::Bookmark::Latest,
                 filter_header: None,
+                cut_at: None,
             })
         }
     };
