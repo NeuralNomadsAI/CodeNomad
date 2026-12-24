@@ -44,41 +44,6 @@ fn source_boundary(text: &str, utf16_offset: usize) -> usize {
     text.len()
 }
 
-/// Whether `text` (a loaded prefix of a body with `characters` total UTF-16 units) covers `page`
-/// exactly as the whole text would, matching `missionBodyCovers`.
-pub fn body_covers(text: &str, characters: u64, page: usize, page_size: usize) -> bool {
-    let loaded = utf16_len(text) as u64;
-    if loaded >= characters {
-        return true;
-    }
-    let Some(end_units) = page.checked_add(1).and_then(|p| p.checked_mul(page_size)) else {
-        return false;
-    };
-    if (end_units as u64) >= loaded {
-        return false;
-    }
-    let byte_start = source_boundary(text, end_units);
-    text[byte_start..].contains('\n')
-}
-
-/// Prefix length in UTF-16 code units to load for `page`, matching `missionBodyNeed`.
-pub fn body_need(
-    loaded_utf16: Option<u64>,
-    characters: u64,
-    covers: bool,
-    page: usize,
-    page_size: usize,
-) -> u64 {
-    let end = (page as u64)
-        .saturating_add(1)
-        .saturating_mul(page_size as u64);
-    match loaded_utf16 {
-        None => end.saturating_add(1),
-        Some(loaded) if covers => loaded.min(characters),
-        Some(loaded) => end.saturating_add(1).max(loaded.saturating_add(1)),
-    }
-}
-
 fn fence_run(bytes: &[u8], start: usize, end: usize) -> Option<(u8, usize, usize)> {
     let mut cursor = start;
     while cursor < end && bytes[cursor] == b' ' && cursor - start < 4 {

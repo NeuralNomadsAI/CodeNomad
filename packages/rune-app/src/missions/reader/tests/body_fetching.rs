@@ -1,10 +1,7 @@
-use super::super::{BodyStatus, Reader};
-use super::{header_with, slice_reply, spawn_http};
+use super::super::{BodyStatus, Reader, body_cache::MAX_WHOLE_BODY_UNITS};
+use super::{header_with, header_with_reports, spawn_http, task_and_report, text_reply};
 use crate::{files::test_http::wait, platform::reads::Reads};
-use codenomad_client::{
-    Wake, bounded,
-    missions::{ContentSelector, content_digest},
-};
+use codenomad_client::{Wake, backend::Backend, bounded, missions::ContentSelector};
 use serde_json::json;
 use std::sync::{
     Arc,
@@ -12,160 +9,53 @@ use std::sync::{
 };
 
 #[test]
-fn multi_slice_body_pages_and_copies_whole_digest() {
+fn only_a_changed_text_is_read_again_while_the_old_one_stays_shown() {
     crate::platform::block_on(async {
-        let full = "Alpha ".repeat(1800); // 10_800 UTF-16 units (> READER_PAGE_SIZE = 9_000)
-        let digest = content_digest(&full);
-        let total_units = full.encode_utf16().count();
-        let requests = Arc::new(AtomicUsize::new(0));
-        let req_c = requests.clone();
-        let d_c = digest.clone();
-        let full_c = full.clone();
+        let objectives = Arc::new(AtomicUsize::new(0));
+        let summaries = Arc::new(AtomicUsize::new(0));
+        let objectives_c = objectives.clone();
+        let summaries_c = summaries.clone();
         let backend = spawn_http(move |params| {
-            req_c.fetch_add(1, Ordering::SeqCst);
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            slice_reply(
-                3,
-                "mission",
-                "objective",
-                json!({}),
-                &d_c,
-                &full_c,
-                offset,
-                6000,
-                false,
-            )
+            if params.contains_key("result") {
+                summaries_c.fetch_add(1, Ordering::SeqCst);
+                return text_reply(1, "All passed!");
+            }
+            match objectives_c.fetch_add(1, Ordering::SeqCst) {
+                0 => text_reply(1, "First text"),
+                _ => text_reply(3, "Other text"),
+            }
         })
         .await;
 
-        let (wake_tx, wake_rx) = bounded(32);
+        let (wake_tx, wake_rx) = bounded(16);
         let wake: Wake = Arc::new(move || {
             let _ = wake_tx.try_send(());
         });
         let mut reader = Reader::default();
         reader.open_overview("msn_1".into());
-        let snap = header_with(
-            "msn_1",
-            3,
-            json!({ "objective": { "characters": total_units } }),
-            vec![],
-        );
         let reads = Reads::default();
-        let sel = ContentSelector::mission("objective");
+        let snapshot = |revision: u64, updated_at: u64| {
+            let (task, report) =
+                task_and_report("tsk_a", "task-a", "Build", "completed", "completed", &[], 0);
+            let mut snap = header_with_reports(
+                "msn_1",
+                revision,
+                json!({ "objective": { "characters": 10 } }),
+                vec![task],
+                vec![report],
+            );
+            snap.header.root.updated_at = updated_at;
+            snap
+        };
+        let objective = ContentSelector::mission("objective");
+        let summary = ContentSelector::report("rep_tsk_a", "summary");
 
+        let first = snapshot(1, 10);
         wait(async {
             loop {
-                reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-                let v = reader.body_view("project", "msn_1", &sel);
-                if v.body.is_some_and(|b| b.utf16_len >= 9_000) {
-                    break;
-                }
-                wake_rx.recv().await.unwrap();
-            }
-        })
-        .await;
-
-        assert_eq!(requests.load(Ordering::SeqCst), 2);
-        let key = ("project".into(), "msn_1".into(), sel);
-        let copied = reader
-            .request_copy(key, Some(digest), total_units as u64)
-            .expect("full body loaded");
-        assert_eq!(copied, full);
-    });
-}
-
-#[test]
-fn content_changed_refusal_stops_after_four_restarts_and_recovers_on_retry() {
-    crate::platform::block_on(async {
-        // Real server sequence: offset=0 succeeds with slice 1 (next=6000), then the digest-bound
-        // continuation (offset=6000) is refused with `content-changed` across 1 initial + 4 bounded
-        // restarts before parking in BodyStatus::Error until Retry recovers both slices.
-        let full = "Recov ".repeat(1800); // 10_800 UTF-16 units (> 6000 chunk)
-        let total_units = full.encode_utf16().count();
-        let digest = content_digest(&full);
-        let refusals = Arc::new(AtomicUsize::new(0));
-        let ref_c = refusals.clone();
-        let d_c = digest.clone();
-        let full_c = full.clone();
-        let backend = spawn_http(move |params| {
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            if offset > 0 {
-                let n = ref_c.fetch_add(1, Ordering::SeqCst);
-                if n < 5 {
-                    return (
-                        200,
-                        json!({
-                            "available": true,
-                            "version": 1,
-                            "projectID": "project",
-                            "missionID": "msn_1",
-                            "revision": 4,
-                            "refused": "content-changed"
-                        }),
-                    );
-                }
-            }
-            slice_reply(
-                4,
-                "mission",
-                "objective",
-                json!({}),
-                &d_c,
-                &full_c,
-                offset,
-                6000,
-                false,
-            )
-        })
-        .await;
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut reader = Reader::default();
-        reader.open_overview("msn_1".into());
-        let snap = header_with(
-            "msn_1",
-            4,
-            json!({ "objective": { "characters": total_units } }),
-            vec![],
-        );
-        let reads = Reads::default();
-        let sel = ContentSelector::mission("objective");
-
-        wait(async {
-            loop {
-                reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-                if reader.body_view("project", "msn_1", &sel).status == BodyStatus::Error {
-                    break;
-                }
-                wake_rx.recv().await.unwrap();
-            }
-        })
-        .await;
-        assert_eq!(
-            refusals.load(Ordering::SeqCst),
-            5,
-            "1 initial + 4 bounded continuation restarts"
-        );
-
-        reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-        assert_eq!(refusals.load(Ordering::SeqCst), 5);
-
-        reader.retry(&("project".into(), "msn_1".into(), sel.clone()));
-        wait(async {
-            loop {
-                reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-                let v = reader.body_view("project", "msn_1", &sel);
-                if v.status == BodyStatus::Ready
-                    && v.body.is_some_and(|b| b.utf16_len == total_units as u64)
+                reader.poll(&backend, Some("project"), Some(&first), &reads, &wake);
+                if reader.body_view("project", "msn_1", &objective).text == Some("First text")
+                    && reader.body_view("project", "msn_1", &summary).text == Some("All passed!")
                 {
                     break;
                 }
@@ -173,15 +63,53 @@ fn content_changed_refusal_stops_after_four_restarts_and_recovers_on_retry() {
             }
         })
         .await;
-        assert_eq!(
-            reader
-                .body_view("project", "msn_1", &sel)
-                .body
-                .unwrap()
-                .text,
-            full
-        );
+
+        // A newer revision alone starts no read.
+        let revised = snapshot(2, 10);
+        assert!(!reader.poll(&backend, Some("project"), Some(&revised), &reads, &wake));
+
+        let updated = snapshot(3, 20);
+        assert!(reader.poll(&backend, Some("project"), Some(&updated), &reads, &wake));
+        wait(async {
+            loop {
+                let view = reader.body_view("project", "msn_1", &objective);
+                assert_eq!(view.status, BodyStatus::Ready);
+                if view.text == Some("Other text") {
+                    break;
+                }
+                assert_eq!(view.text, Some("First text"));
+                wake_rx.recv().await.unwrap();
+                reader.poll(&backend, Some("project"), Some(&updated), &reads, &wake);
+            }
+        })
+        .await;
+        assert_eq!(objectives.load(Ordering::SeqCst), 2);
+        assert_eq!(summaries.load(Ordering::SeqCst), 1);
     });
+}
+
+#[test]
+fn an_oversized_text_is_refused_without_a_read() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let wake: Wake = Arc::new(|| {});
+    let mut reader = Reader::default();
+    reader.open_overview("msn_1".into());
+    let snap = header_with(
+        "msn_1",
+        1,
+        json!({ "objective": { "characters": MAX_WHOLE_BODY_UNITS + 1 } }),
+        vec![],
+    );
+    reader.poll(
+        &backend,
+        Some("project"),
+        Some(&snap),
+        &Reads::default(),
+        &wake,
+    );
+    let objective = ContentSelector::mission("objective");
+    let view = reader.body_view("project", "msn_1", &objective);
+    assert_eq!(view.status, BodyStatus::TooLarge);
 }
 
 #[test]

@@ -8,7 +8,6 @@ use crate::{
     history::{Result, valid_id},
     missions::{
         BodyDescriptor, CalendarLaunch, ControlReceipt, TaskMode, Template,
-        content::valid_task_key,
         directory::{DEADLINE, JS_MAX, TRANSFERS, invalid, panel_id},
         summaries::{coordinator, state, title, truncate_utf16},
     },
@@ -17,7 +16,6 @@ use crate::{
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize)]
@@ -188,6 +186,7 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         stop_pending,
         running_task_session_ids: workers,
         revision: mission.revision,
+        updated_at: mission.updated_at as u64,
         project: answer.project_id,
         project_canonical: if canonical.is_empty() {
             "/".into()
@@ -231,7 +230,7 @@ fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)>
             .id
             .filter(|id| panel_id(id))
             .unwrap_or_else(|| format!("node-{order}"));
-        let key = task_key(step.key.as_deref().unwrap_or(&id));
+        let key = step.key.unwrap_or_else(|| id.clone());
         if !ids.insert(id.clone()) || !keys.insert(key.clone()) {
             return invalid();
         }
@@ -277,12 +276,7 @@ fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)>
                 240,
             ),
             status,
-            blocked_by: step
-                .blocked_by
-                .iter()
-                .take(24)
-                .map(|key| task_key(key))
-                .collect(),
+            blocked_by: step.blocked_by.into_iter().take(24).collect(),
             order: order as u64,
             report_count,
             role: step
@@ -290,11 +284,7 @@ fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)>
                 .filter(|role| panel_id(role))
                 .unwrap_or_else(|| "worker".into()),
             updated_at,
-            dependents: step
-                .key
-                .and_then(|key| dependents.get(&key).copied())
-                .unwrap_or(0)
-                .min(total),
+            dependents: dependents.get(&key).copied().unwrap_or(0).min(total),
             outstanding_execution: status == TaskStatus::Dispatching,
             report,
             actor_session_id: step.session_id.filter(|id| panel_id(id)),
@@ -333,14 +323,6 @@ fn task_status(raw: Option<&str>) -> TaskStatus {
         "cancelled" => TaskStatus::Withdrawn,
         _ => TaskStatus::Ready,
     }
-}
-
-/// The content read only takes 2-64 lowercase key bytes; any other key is named by its digest.
-fn task_key(raw: &str) -> String {
-    if valid_task_key(raw) && !(raw.len() == 64 && raw.starts_with("v3-")) {
-        return raw.to_owned();
-    }
-    format!("v3-{:x}", Sha256::digest(raw.as_bytes()))[..64].to_owned()
 }
 
 fn bodies(texts: HashMap<String, u64>) -> HashMap<String, BodyDescriptor> {

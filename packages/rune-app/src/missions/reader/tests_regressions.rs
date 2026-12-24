@@ -2,7 +2,7 @@ mod interrupted_reads;
 mod lookups;
 
 use super::{
-    tests::{header_with, header_with_reports, query_params, slice_reply, task_and_report},
+    tests::{header_with, header_with_reports, query_params, task_and_report, text_reply},
     *,
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, bounded,
-    missions::{ContentSelector, Status, Summary, content_digest},
+    missions::{ContentSelector, Status, Summary},
 };
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -218,26 +218,13 @@ fn running_task_keeps_progress_as_current_without_counting_a_completion() {
 #[test]
 fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
     crate::platform::block_on(async {
-        let digest = content_digest("Old attempt body");
         let report_requests = Arc::new(AtomicUsize::new(0));
         let req_c = report_requests.clone();
-        let d_c = digest.clone();
         let mock = MockHttp::spawn_query(move |params| {
-            let kind = params.get("kind").map(String::as_str).unwrap_or_default();
             let field = params.get("field").map(String::as_str).unwrap_or_default();
-            if kind == "report" && field == "summary" {
+            if params.contains_key("result") && field == "summary" {
                 req_c.fetch_add(1, Ordering::SeqCst);
-                slice_reply(
-                    2,
-                    "report",
-                    "summary",
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &d_c,
-                    "Old attempt body",
-                    0,
-                    60_000,
-                    false,
-                )
+                text_reply(2, "Old attempt body")
             } else {
                 (404, json!({}))
             }
@@ -325,334 +312,6 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
         })
         .await;
         assert_eq!(report_requests.load(Ordering::SeqCst), 1);
-    });
-}
-
-#[test]
-fn body_cache_promotes_newer_revision_rereads_on_advance_and_rejects_bad_continuation() {
-    crate::platform::block_on(async {
-        let digest_a = content_digest("Stable digest");
-        let digest_b = content_digest("Newer rev text");
-        let mode = Arc::new(AtomicUsize::new(0));
-        let calls = Arc::new(AtomicUsize::new(0));
-        let rereads = Arc::new(AtomicUsize::new(0));
-        let mode_c = mode.clone();
-        let calls_c = calls.clone();
-        let rereads_c = rereads.clone();
-        let da = digest_a.clone();
-        let db = digest_b.clone();
-        let mock = MockHttp::spawn_query(move |params| {
-            calls_c.fetch_add(1, Ordering::SeqCst);
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            match mode_c.load(Ordering::SeqCst) {
-                0 => {
-                    // Server already advanced to rev 6 while the header is at rev 5.
-                    slice_reply(
-                        6,
-                        "mission",
-                        "objective",
-                        json!({}),
-                        &db,
-                        "Newer rev text",
-                        0,
-                        6000,
-                        false,
-                    )
-                }
-                1 => {
-                    // The same text, first from before the header's rev 7, then at it.
-                    let older = rereads_c.fetch_add(1, Ordering::SeqCst) == 0;
-                    slice_reply(
-                        if older { 6 } else { 7 },
-                        "mission",
-                        "objective",
-                        json!({}),
-                        &db,
-                        "Newer rev text",
-                        0,
-                        6000,
-                        false,
-                    )
-                }
-                _ => {
-                    // Multi-slice where the second slice is individually valid at the HTTP client
-                    // layer (offset=6000, text=6000 units, characters=12000, next=None) so it
-                    // reaches BodyCache::accept_slice, which must reject the total mismatch vs
-                    // slice 1's characters=10000.
-                    if offset == 0 {
-                        let chunk = "X".repeat(6000);
-                        (
-                            200,
-                            json!({
-                                "available": true,
-                                "version": 1,
-                                "projectID": "project",
-                                "missionID": "msn_1",
-                                "revision": 8,
-                                "content": {
-                                    "kind": "mission",
-                                    "field": "summary",
-                                    "digest": da,
-                                    "offset": 0,
-                                    "characters": 10000,
-                                    "json": false,
-                                    "text": chunk,
-                                    "next": 6000
-                                }
-                            }),
-                        )
-                    } else {
-                        let chunk = "Y".repeat(6000);
-                        (
-                            200,
-                            json!({
-                                "available": true,
-                                "version": 1,
-                                "projectID": "project",
-                                "missionID": "msn_1",
-                                "revision": 8,
-                                "content": {
-                                    "kind": "mission",
-                                    "field": "summary",
-                                    "digest": da,
-                                    "offset": offset,
-                                    "characters": 12000,
-                                    "json": false,
-                                    "text": chunk
-                                }
-                            }),
-                        )
-                    }
-                }
-            }
-        })
-        .await;
-
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let reads = Reads::default();
-        let mut reader = Reader::default();
-        reader.open_overview("msn_1".into());
-
-        // Case (a): a newer revision is promoted and settles without loop.
-        let snap_a = header_with(
-            "msn_1",
-            5,
-            json!({ "objective": { "characters": 14 } }),
-            vec![],
-        );
-        let obj_sel = ContentSelector::mission("objective");
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_a), &reads, &wake);
-            let v = reader.body_view("project", "msn_1", &obj_sel);
-            v.body
-                .is_some_and(|b| b.text == "Newer rev text")
-                .then_some(())
-        })
-        .await;
-        let calls_after_a = calls.load(Ordering::SeqCst);
-        reader.poll(&backend, Some("project"), Some(&snap_a), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_a);
-
-        // Case (b): an advanced revision re-reads the shown text; an older answer restarts.
-        mode.store(1, Ordering::SeqCst);
-        let snap_b = header_with(
-            "msn_1",
-            7,
-            json!({ "objective": { "characters": 14 } }),
-            vec![],
-        );
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-            let body = reader.body_view("project", "msn_1", &obj_sel).body;
-            assert_eq!(body.map(|b| b.text.as_str()), Some("Newer rev text"));
-            body.is_some_and(|b| b.revision == 7).then_some(())
-        })
-        .await;
-        reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_a + 2);
-
-        // Case (c): continuation with inconsistent `characters` fails closed and parks.
-        mode.store(2, Ordering::SeqCst);
-        let snap_c = header_with(
-            "msn_1",
-            8,
-            json!({ "summary": { "characters": 10000 } }),
-            vec![],
-        );
-        let sum_sel = ContentSelector::mission("summary");
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_c), &reads, &wake);
-            (reader.body_view("project", "msn_1", &sum_sel).status == BodyStatus::Error)
-                .then_some(())
-        })
-        .await;
-        let calls_after_c = calls.load(Ordering::SeqCst);
-        reader.poll(&backend, Some("project"), Some(&snap_c), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_c);
-    });
-}
-
-#[test]
-fn async_copy_delivers_bound_digest_cancels_on_change_and_refuses_oversized() {
-    crate::platform::block_on(async {
-        let full = "Hello ".repeat(2200); // 13_200 units (> 9_000 page, 3 chunks of 5_000)
-        let digest_a = content_digest(&full);
-        let digest_b = content_digest("Changed digest body");
-        let total = full.encode_utf16().count();
-        let switch_digest = Arc::new(AtomicBool::new(false));
-        let sw_c = switch_digest.clone();
-        let da = digest_a.clone();
-        let db = digest_b.clone();
-        let full_c = full.clone();
-        let mock = MockHttp::spawn_query(move |params| {
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            let field = params
-                .get("field")
-                .map(String::as_str)
-                .unwrap_or("objective");
-            if sw_c.load(Ordering::SeqCst) {
-                slice_reply(
-                    4,
-                    "mission",
-                    field,
-                    json!({}),
-                    &db,
-                    "Changed digest body",
-                    0,
-                    5000,
-                    false,
-                )
-            } else {
-                slice_reply(
-                    3,
-                    "mission",
-                    field,
-                    json!({}),
-                    &da,
-                    &full_c,
-                    offset,
-                    5000,
-                    false,
-                )
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let reads = Reads::default();
-        let mut reader = Reader::default();
-        reader.open_overview("msn_1".into());
-        let snap = header_with(
-            "msn_1",
-            3,
-            json!({ "objective": { "characters": total } }),
-            vec![],
-        );
-        let sel = ContentSelector::mission("objective");
-        let key = ("project".into(), "msn_1".into(), sel.clone());
-
-        // Oversized bodies beyond MAX_WHOLE_BODY_UNITS must be refused without truncating.
-        assert!(
-            reader
-                .request_copy(
-                    key.clone(),
-                    Some(digest_a.clone()),
-                    MAX_WHOLE_BODY_UNITS + 1
-                )
-                .is_none()
-        );
-        assert!(reader.take_ready_copy().is_none());
-
-        // Wait until first page (10_000 units loaded out of 13_200), then request whole copy.
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &sel)
-                .body
-                .is_some_and(|b| b.utf16_len >= 9_000)
-                .then_some(())
-        })
-        .await;
-        assert!(
-            reader
-                .request_copy(key.clone(), Some(digest_a.clone()), total as u64)
-                .is_none(),
-            "whole body is not loaded yet"
-        );
-        let delivered = wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap), &reads, &wake);
-            reader.take_ready_copy()
-        })
-        .await;
-        assert_eq!(delivered, full);
-
-        // Queue a copy on a second multi-slice body (`notes`) while only slice 1 is loaded,
-        // then advance the revision to a changed text: copy must cancel, not deliver.
-        let notes_sel = ContentSelector::mission("notes");
-        let notes_key = ("project".into(), "msn_1".into(), notes_sel.clone());
-        let snap_notes = header_with(
-            "msn_1",
-            3,
-            json!({ "notes": { "characters": total } }),
-            vec![],
-        );
-        wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_notes), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &notes_sel)
-                .body
-                .is_some_and(|b| b.utf16_len >= 9_000)
-                .then_some(())
-        })
-        .await;
-        assert!(
-            reader
-                .request_copy(notes_key, Some(digest_a), total as u64)
-                .is_none(),
-            "notes body is only partially loaded"
-        );
-        switch_digest.store(true, Ordering::SeqCst);
-        let snap_changed =
-            header_with("msn_1", 4, json!({ "notes": { "characters": 19 } }), vec![]);
-        wait_until(&wake_rx, || {
-            reader.poll(
-                &backend,
-                Some("project"),
-                Some(&snap_changed),
-                &reads,
-                &wake,
-            );
-            assert!(reader.take_ready_copy().is_none());
-            reader
-                .body_view("project", "msn_1", &notes_sel)
-                .body
-                .is_some_and(|b| b.text == "Changed digest body")
-                .then_some(())
-        })
-        .await;
-        reader.poll(
-            &backend,
-            Some("project"),
-            Some(&snap_changed),
-            &reads,
-            &wake,
-        );
-        assert!(reader.take_ready_copy().is_none());
     });
 }
 

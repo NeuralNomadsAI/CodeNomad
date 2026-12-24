@@ -85,17 +85,10 @@ impl Recorded {
 
     async fn read_fields(&self, backend: &Backend) -> Result<MissionBrief, ReadFieldError> {
         let mut brief = self.brief.clone();
-        brief.objective = read_brief_field(
-            backend,
-            &self.project,
-            &self.mission,
-            "objective",
-            &self.objective,
-        )
-        .await?;
+        brief.objective =
+            read_brief_field(backend, &self.mission, "objective", &self.objective).await?;
         if let Some(notes) = &self.notes {
-            brief.notes =
-                read_brief_field(backend, &self.project, &self.mission, "notes", notes).await?;
+            brief.notes = read_brief_field(backend, &self.mission, "notes", notes).await?;
         }
         Ok(brief)
     }

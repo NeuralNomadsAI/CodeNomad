@@ -409,10 +409,6 @@ impl Panel {
         self.lane.loaded = true;
     }
 
-    pub(crate) fn take_reader_copy(&mut self) -> Option<String> {
-        self.reader.take_ready_copy()
-    }
-
     pub(crate) fn take_reader_focus_close(&mut self) -> bool {
         self.reader.take_focus_close()
     }

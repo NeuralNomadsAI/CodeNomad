@@ -42,6 +42,9 @@ pub struct Header {
     #[serde(rename = "runningTaskSessionIDs")]
     pub running_task_session_ids: Option<Vec<String>>,
     pub revision: u64,
+    /// The Mission's own last change.
+    #[serde(default)]
+    pub updated_at: u64,
     #[serde(rename = "projectID")]
     pub(super) project: String,
     pub(super) project_canonical: String,
@@ -97,7 +100,7 @@ impl Header {
         self.task_mode
     }
 
-    /// The length of a text that the content read can answer.
+    /// The length of a text that the text read can answer.
     pub fn body(&self, field: &str) -> Option<&BodyDescriptor> {
         self.bodies.get(field)
     }
@@ -131,7 +134,6 @@ pub enum TaskStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
-    /// The step's key as the content read takes it.
     pub key: String,
     pub title: String,
     pub status: TaskStatus,

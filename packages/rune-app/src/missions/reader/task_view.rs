@@ -1,6 +1,6 @@
 use super::{
     super::{detail::Snapshot, directory::Panel, task_rows::role_label},
-    BodyStatus, MAX_WHOLE_BODY_UNITS,
+    BodyStatus,
     compare_view::render_compare_artifact,
     current_task_report,
     overview_view::{reader_task_link, task_display_name, task_status_label_key},
@@ -15,7 +15,7 @@ use codenomad_client::missions::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, feedback,
+    Space, TextRole, catalogue,
     layout::{self, Layout},
     missions as mtheme,
 };
@@ -208,17 +208,12 @@ fn render_task_history<S: 'static>(
             .reader
             .body_view(project_id, mission_id, &full_history_selector)
     });
-    let history_unavailable = full_history_view
-        .and_then(|view| view.body)
-        .is_some_and(|body| body.characters > MAX_WHOLE_BODY_UNITS);
-    let full_history_complete =
-        full_history_view.and_then(|v| v.body.filter(|b| b.utf16_len >= b.characters));
-    let full_history: Option<Vec<FullTaskReport>> = full_history_complete
-        .and_then(|loaded| serde_json::from_str::<Vec<FullTaskReport>>(&loaded.text).ok())
+    let history_text = full_history_view.and_then(|view| view.text);
+    let full_history: Option<Vec<FullTaskReport>> = history_text
+        .and_then(|text| serde_json::from_str::<Vec<FullTaskReport>>(text).ok())
         .filter(|list| {
             let mut ids = HashSet::with_capacity(list.len());
-            list.iter()
-                .all(|r| r.task_key == task.key && ids.insert(r.id.as_str()))
+            list.iter().all(|r| ids.insert(r.id.as_str()))
         })
         .map(|mut list| {
             list.retain(|r| Some(r.id.as_str()) != current_id);
@@ -250,16 +245,10 @@ fn render_task_history<S: 'static>(
             .key("mission-reader-show-all-history"),
         );
     }
-    if history_unavailable {
-        body = body.child(feedback::error_note(t(
-            "missions.control.reader.unavailable",
-        )));
-    } else if let Some(view) = full_history_view
+    if let Some(view) = full_history_view
         && (full_history.is_none() || view.status == BodyStatus::Error)
     {
-        let status = if view.status == BodyStatus::Error
-            || (full_history_complete.is_some() && full_history.is_none())
-        {
+        let status = if history_text.is_some() && full_history.is_none() {
             BodyStatus::Error
         } else {
             view.status
@@ -610,15 +599,15 @@ fn render_report<S: 'static>(
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
         let selector = ContentSelector::report(report.id.clone(), "artifact");
         let view = panel.reader.body_view(project_id, mission_id, &selector);
-        let complete = view.body.filter(|b| b.utf16_len >= b.characters);
-        let loaded_compare = complete
-            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b.text).ok())
+        let loaded_compare = view
+            .text
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
             .and_then(|val| CompareArtifact::parse(&val));
         if let Some(compare) = loaded_compare {
             body = body.child(render_compare_artifact(
                 panel, scoped, &report.id, &compare, profiles,
             ));
-        } else if auto_compare && (complete.is_none() || view.status != BodyStatus::Ready) {
+        } else if auto_compare && (view.text.is_none() || view.status != BodyStatus::Ready) {
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             body = body.child(body_status_note(view.status, key, artifact_disc, scoped));
         } else if show_raw_artifact {

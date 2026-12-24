@@ -1,3 +1,4 @@
+//! The whole texts the reader holds, each read again when the map says it may have changed.
 use crate::platform::{
     self,
     reads::{self, Reads},
@@ -7,212 +8,127 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{
-        BodyDescriptor, ContentOutcome, ContentRefusal, ContentSelector, ContentSlice,
-        READER_PAGE_SIZE, body_covers, body_need, content_digest, utf16_len,
-    },
+    missions::{ContentOutcome, ContentSelector, utf16_len},
 };
 use std::collections::{HashMap, HashSet};
 
 pub(super) const MAX_BODY_CACHE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_WHOLE_BODY_UNITS: u64 = (MAX_BODY_CACHE_BYTES / 2) as u64;
 const MAX_RETAINED_BODIES: usize = 128;
-const MAX_RESTARTS: u8 = 4;
-const MAX_SLICES_PER_BODY: u16 = 128;
 
 pub(crate) type BodyKey = (String, String, ContentSelector);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What the latest map says of a text: another value means the text held may be out of date.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Version {
+    /// When its owner last changed: the Mission, the step, or the result was written.
+    pub at: u64,
+    /// Results of the step; zero elsewhere.
+    pub results: u64,
+    /// Announced length; zero when the map gives none.
+    pub characters: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum BodyStatus {
+    #[default]
     Loading,
     Ready,
     Missing,
+    TooLarge,
     Error,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct LoadedBody {
-    pub digest: String,
-    pub revision: u64,
-    pub characters: u64,
-    pub json: bool,
-    pub text: String,
-    pub utf16_len: u64,
-}
-
+/// A shown `text` stays while it is read again, and under a failure.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyView<'a> {
     pub status: BodyStatus,
-    pub body: Option<&'a LoadedBody>,
+    pub text: Option<&'a str>,
+}
+
+struct Held {
+    text: String,
+    revision: u64,
+    bytes: usize,
 }
 
 struct BodyFlight {
-    epoch: u64,
-    offset: u64,
-    digest: Option<String>,
-    dispatched_revision: Option<u64>,
+    version: Version,
+    revision: u64,
     cancel: Sender<()>,
     inbox: Receiver<Result<ContentOutcome>>,
 }
 
+#[derive(Default)]
 struct BodyEntry {
     status: BodyStatus,
-    display: Option<LoadedBody>,
-    pending: Option<LoadedBody>,
-    /// The Mission revision a shown text must have been read at.
-    expected: Option<u64>,
-    need: u64,
-    epoch: u64,
-    stale: bool,
-    parked: bool,
-    restarts: u8,
-    slices: u16,
-    missing_revision: Option<u64>,
+    held: Option<Held>,
+    /// The version the last answer was asked for.
+    read: Option<Version>,
+    /// The Mission revision at which a read failed or found nothing: a newer one tries again.
+    failed: Option<u64>,
     flight: Option<BodyFlight>,
     last_used: u64,
 }
 
-impl Default for BodyEntry {
-    fn default() -> Self {
-        Self {
-            status: BodyStatus::Loading,
-            display: None,
-            pending: None,
-            expected: None,
-            need: 0,
-            epoch: 0,
-            stale: false,
-            parked: false,
-            restarts: 0,
-            slices: 0,
-            missing_revision: None,
-            flight: None,
-            last_used: 0,
-        }
-    }
-}
-
 impl BodyEntry {
-    fn ready_or_loading(&self) -> BodyStatus {
-        if self.display.is_some() {
-            BodyStatus::Ready
-        } else {
-            BodyStatus::Loading
-        }
-    }
-
-    fn fail_pending(&mut self) {
-        self.pending = None;
-        self.status = BodyStatus::Error;
-        self.parked = true;
-    }
-
-    fn fail_display(&mut self) {
-        self.stale = true;
-        self.status = BodyStatus::Error;
-        self.parked = true;
-    }
-
-    fn restart_or_fail(&mut self) {
-        self.pending = None;
-        if self.restarts < MAX_RESTARTS {
-            self.restarts += 1;
-            self.stale = true;
-        } else {
-            self.status = BodyStatus::Error;
-            self.parked = true;
-        }
-    }
-
     fn cancel(&mut self) {
         if let Some(flight) = self.flight.take() {
             flight.cancel.close();
         }
     }
 
-    fn utf16_bytes(&self) -> usize {
-        let measure = |b: &LoadedBody| b.text.len().max((b.utf16_len as usize).saturating_mul(2));
-        self.display
-            .as_ref()
-            .map_or(0, measure)
-            .saturating_add(self.pending.as_ref().map_or(0, measure))
+    fn read_again(&mut self) {
+        self.cancel();
+        self.read = None;
+        self.failed = None;
     }
 
-    fn covers(&self, body: &LoadedBody) -> bool {
-        body.utf16_len >= body.characters || body.utf16_len >= self.need
+    fn bytes(&self) -> usize {
+        self.held.as_ref().map_or(0, |held| held.bytes)
     }
 
-    fn satisfies(&self, body: &LoadedBody) -> bool {
-        self.expected
-            .is_none_or(|expected| body.revision >= expected)
+    fn due(&self, version: Version, revision: u64) -> bool {
+        self.flight.is_none()
+            && (self.read != Some(version) || self.failed.is_some_and(|at| revision > at))
     }
 
-    fn fresh(&self) -> bool {
-        if self.stale {
-            return false;
-        }
-        self.pending
-            .as_ref()
-            .or(self.display.as_ref())
-            .is_none_or(|body| self.satisfies(body))
+    fn refuse(&mut self) {
+        self.held = None;
+        self.status = BodyStatus::TooLarge;
     }
 
-    fn promote(&mut self) {
-        let should_promote = self.pending.as_ref().is_some_and(|pending| {
-            self.satisfies(pending) && (self.display.is_none() || self.covers(pending))
-        });
-        if should_promote {
-            self.display = self.pending.take();
-            self.stale = false;
-        }
-    }
-
-    fn sync_expected(&mut self, revision: u64) {
-        if self.expected >= Some(revision) {
-            return;
-        }
-        self.expected = Some(revision);
-        if self.status != BodyStatus::Missing {
-            self.parked = false;
-            self.restarts = 0;
-        } else if self
-            .missing_revision
-            .is_none_or(|missing_rev| revision > missing_rev)
-        {
-            self.parked = false;
-            self.restarts = 0;
-            self.missing_revision = None;
-            self.status = BodyStatus::Loading;
-            self.stale = true;
-        }
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| !self.satisfies(pending))
-        {
-            self.pending = None;
-        }
-    }
-
-    fn next_query(&self) -> Option<(u64, Option<String>)> {
-        if self.flight.is_some() || self.parked || self.need == 0 {
-            return None;
-        }
-        if let Some(pending) = &self.pending {
-            if !self.covers(pending) && pending.utf16_len < pending.characters {
-                return Some((pending.utf16_len, Some(pending.digest.clone())));
+    fn settle(&mut self, flight: BodyFlight, outcome: Option<Result<ContentOutcome>>) {
+        self.read = Some(flight.version);
+        self.failed = Some(flight.revision);
+        match outcome {
+            Some(Ok(ContentOutcome::Text { revision, text })) => {
+                self.failed = None;
+                self.status = BodyStatus::Ready;
+                // Never an older text over a newer one.
+                if self
+                    .held
+                    .as_ref()
+                    .is_some_and(|held| held.revision > revision)
+                {
+                    return;
+                }
+                let bytes = text.len().max(utf16_len(&text).saturating_mul(2));
+                if bytes > MAX_BODY_CACHE_BYTES {
+                    self.refuse();
+                } else {
+                    self.held = Some(Held {
+                        text,
+                        revision,
+                        bytes,
+                    });
+                }
             }
-            return None;
-        }
-        if !self.fresh() {
-            return Some((0, None));
-        }
-        match &self.display {
-            None => Some((0, None)),
-            Some(display) if !self.covers(display) && display.utf16_len < display.characters => {
-                Some((display.utf16_len, Some(display.digest.clone())))
+            Some(Ok(ContentOutcome::Missing)) => {
+                self.held = None;
+                self.status = BodyStatus::Missing;
             }
-            Some(_) => None,
+            _ => self.status = BodyStatus::Error,
         }
     }
 }
@@ -226,9 +142,9 @@ pub(super) struct BodyCache {
 
 impl BodyCache {
     pub(super) fn retained_bytes(&self) -> usize {
-        self.entries.values().fold(0usize, |total, entry| {
-            total.saturating_add(entry.utf16_bytes())
-        })
+        self.entries
+            .values()
+            .fold(0usize, |total, entry| total.saturating_add(entry.bytes()))
     }
 
     pub(super) fn evict_all(&mut self) -> usize {
@@ -240,47 +156,41 @@ impl BodyCache {
 
     #[cfg(test)]
     pub(super) fn fixture_insert_body(&mut self, key: BodyKey, text: String) {
-        let utf16_len = text.encode_utf16().count() as u64;
+        let bytes = text.len().max(utf16_len(&text) * 2);
         self.entries.insert(
             key,
             BodyEntry {
                 status: BodyStatus::Ready,
-                display: Some(LoadedBody {
-                    digest: "fixture".into(),
-                    revision: 1,
-                    characters: utf16_len,
-                    json: false,
+                held: Some(Held {
                     text,
-                    utf16_len,
+                    revision: 1,
+                    bytes,
                 }),
                 ..BodyEntry::default()
             },
         );
     }
 
-    pub(super) fn suspend(&mut self) {
-        self.cancel_all_flights();
+    pub(super) fn cancel_all_flights(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.cancel();
+        }
     }
 
     pub(super) fn invalidate_all(&mut self) {
         for entry in self.entries.values_mut() {
-            entry.cancel();
-            entry.epoch = entry.epoch.wrapping_add(1);
-            entry.stale = true;
-            entry.parked = false;
-            entry.restarts = 0;
-            entry.pending = None;
+            entry.read_again();
         }
     }
 
     pub(super) fn retry(&mut self, key: &BodyKey) {
         if let Some(entry) = self.entries.get_mut(key) {
-            entry.cancel();
-            entry.epoch = entry.epoch.wrapping_add(1);
-            entry.parked = false;
-            entry.restarts = 0;
-            entry.pending = None;
-            entry.status = entry.ready_or_loading();
+            entry.read_again();
+            entry.status = if entry.held.is_some() {
+                BodyStatus::Ready
+            } else {
+                BodyStatus::Loading
+            };
         }
     }
 
@@ -292,76 +202,18 @@ impl BodyCache {
         self.entries.get(key).map_or(
             BodyView {
                 status: BodyStatus::Loading,
-                body: None,
+                text: None,
             },
             |entry| BodyView {
                 status: entry.status,
-                body: entry.display.as_ref(),
+                text: entry.held.as_ref().map(|held| held.text.as_str()),
             },
         )
     }
 
-    pub(super) fn complete_text(
-        &self,
-        key: &BodyKey,
-        expected_digest: Option<&str>,
-    ) -> Option<&str> {
-        let entry = self.entries.get(key)?;
-        if !entry.fresh() {
-            return None;
-        }
-        let body = entry.display.as_ref()?;
-        let digest_ok = expected_digest.is_none_or(|digest| body.digest == digest);
-        (digest_ok
-            && body.utf16_len == body.characters
-            && body.utf16_len <= MAX_WHOLE_BODY_UNITS
-            && content_digest(&body.text) == body.digest)
-            .then_some(body.text.as_str())
-    }
-
-    pub(super) fn need_for_paged(&self, key: &BodyKey, desc: &BodyDescriptor, page: usize) -> u64 {
-        let existing = self.entries.get(key).and_then(|entry| {
-            entry
-                .pending
-                .as_ref()
-                .or(entry.display.as_ref())
-                .filter(|body| entry.satisfies(body))
-        });
-        match existing {
-            Some(body) => {
-                let covers = body_covers(&body.text, body.characters, page, READER_PAGE_SIZE);
-                body_need(
-                    Some(body.utf16_len),
-                    body.characters,
-                    covers,
-                    page,
-                    READER_PAGE_SIZE,
-                )
-            }
-            None => body_need(None, desc.characters, false, page, READER_PAGE_SIZE),
-        }
-    }
-
-    /// Updates each demanded entry's expected revision BEFORE draining in-flight
-    /// completions so an older slice or refusal completing in the same poll is evaluated against
-    /// the newly installed header rather than a superseded expectation.
-    pub(super) fn sync_expectations(
-        &mut self,
-        revision: u64,
-        demands: &[(BodyKey, BodyDescriptor, u64)],
-    ) {
-        for (key, _, _) in demands {
-            let Some(entry) = self.entries.get_mut(key) else {
-                continue;
-            };
-            entry.sync_expected(revision);
-        }
-    }
-
     pub(super) fn poll_flights(&mut self, backend: &Backend) -> bool {
         let mut changed = false;
-        let mut completed = Vec::new();
-        for (key, entry) in &self.entries {
+        for entry in self.entries.values_mut() {
             let Some(flight) = &entry.flight else {
                 continue;
             };
@@ -370,59 +222,12 @@ impl BodyCache {
                 Err(TryRecvError::Closed) => None,
                 Err(TryRecvError::Empty) => continue,
             };
-            completed.push((
-                key.clone(),
-                flight.epoch,
-                flight.offset,
-                flight.digest.clone(),
-                flight.dispatched_revision,
-                outcome,
-            ));
-        }
-        for (key, epoch, offset, expected_digest, dispatched_revision, outcome) in completed {
-            let Some(entry) = self.entries.get_mut(&key) else {
-                continue;
-            };
-            let is_current = entry.flight.as_ref().is_some_and(|f| {
-                f.epoch == epoch && f.offset == offset && f.digest == expected_digest
-            });
-            if !is_current {
-                continue;
+            if matches!(outcome, Some(Ok(ContentOutcome::AuthExpired))) {
+                self.auth_expired = Some(backend.clone());
             }
-            entry.flight = None;
-            if entry.epoch != epoch {
-                continue;
-            }
-            changed = true;
-            match outcome {
-                Some(Ok(ContentOutcome::AuthExpired)) => {
-                    entry.fail_pending();
-                    self.auth_expired = Some(backend.clone());
-                }
-                Some(Ok(ContentOutcome::Refused {
-                    revision, refusal, ..
-                })) => match refusal {
-                    ContentRefusal::ContentChanged => entry.restart_or_fail(),
-                    ContentRefusal::MissionNotFound | ContentRefusal::ContentNotFound => {
-                        let effective_rev = revision.or(dispatched_revision);
-                        let older_than_expected = effective_rev.is_some_and(|rev| {
-                            entry.expected.is_some_and(|expected| rev < expected)
-                        });
-                        if older_than_expected {
-                            entry.restart_or_fail();
-                        } else {
-                            entry.display = None;
-                            entry.pending = None;
-                            entry.status = BodyStatus::Missing;
-                            entry.missing_revision = effective_rev;
-                            entry.parked = true;
-                        }
-                    }
-                },
-                Some(Ok(ContentOutcome::Slice { revision, slice })) => {
-                    accept_slice(entry, offset, revision, slice);
-                }
-                Some(Err(_)) | None => entry.fail_pending(),
+            if let Some(flight) = entry.flight.take() {
+                entry.settle(flight, outcome);
+                changed = true;
             }
         }
         changed
@@ -432,120 +237,70 @@ impl BodyCache {
         &mut self,
         backend: &Backend,
         revision: u64,
-        demands: Vec<(BodyKey, BodyDescriptor, u64)>,
+        demands: Vec<(BodyKey, Version)>,
         reads: &Reads,
         wake: &Wake,
     ) -> bool {
         let mut changed = false;
-        let active_keys: HashSet<BodyKey> = demands.iter().map(|(k, _, _)| k.clone()).collect();
+        let active: HashSet<BodyKey> = demands.iter().map(|(key, _)| key.clone()).collect();
         for (key, entry) in &mut self.entries {
-            if !active_keys.contains(key) {
+            if !active.contains(key) {
                 entry.cancel();
             }
         }
 
-        for (key, descriptor, need) in demands {
+        for (key, version) in demands {
             self.use_clock = self.use_clock.wrapping_add(1);
-            let now = self.use_clock;
             let entry = self.entries.entry(key.clone()).or_default();
-            entry.last_used = now;
-
-            if descriptor.characters == 0 {
-                entry.cancel();
-                let empty = LoadedBody {
-                    digest: content_digest(""),
-                    revision,
-                    characters: 0,
-                    json: false,
-                    text: String::new(),
-                    utf16_len: 0,
-                };
-                if entry.status != BodyStatus::Ready
-                    || entry
-                        .display
-                        .as_ref()
-                        .is_none_or(|b| b.digest != empty.digest)
-                {
-                    changed = true;
-                }
-                entry.expected = Some(revision);
-                entry.display = Some(empty);
-                entry.pending = None;
-                entry.status = BodyStatus::Ready;
-                entry.stale = false;
-                entry.parked = false;
-                entry.restarts = 0;
+            entry.last_used = self.use_clock;
+            if !entry.due(version, revision) {
                 continue;
             }
-
-            entry.sync_expected(revision);
-
-            let capped = need.min(MAX_WHOLE_BODY_UNITS);
-            if capped > entry.need {
-                entry.need = capped;
-                entry.parked = false;
+            changed = true;
+            if version.characters > MAX_WHOLE_BODY_UNITS {
+                entry.refuse();
+                entry.read = Some(version);
+                entry.failed = None;
+                continue;
+            }
+            entry.status = if entry.held.is_some() {
+                BodyStatus::Ready
             } else {
-                entry.need = capped;
-            }
-            entry.promote();
-
-            if let Some((offset, digest)) = entry.next_query() {
-                if entry.status == BodyStatus::Error {
-                    entry.status = entry.ready_or_loading();
+                BodyStatus::Loading
+            };
+            let (cancel, cancelled) = bounded(1);
+            let (out, inbox) = bounded(1);
+            entry.flight = Some(BodyFlight {
+                version,
+                revision,
+                cancel,
+                inbox,
+            });
+            let backend = backend.clone();
+            let reads = reads.clone();
+            let wake = wake.clone();
+            let (_, mission, selector) = key;
+            platform::spawn(async move {
+                let Some(permit) = reads.preview(&cancelled).await else {
+                    return;
+                };
+                let outcome =
+                    reads::cancellable(&cancelled, backend.mission_text(&mission, &selector)).await;
+                drop(permit);
+                if let Some(outcome) = outcome
+                    && out.send(outcome).await.is_ok()
+                {
+                    wake();
                 }
-                let epoch = entry.epoch;
-                let (cancel_tx, cancelled) = bounded(1);
-                let (out, inbox) = bounded(1);
-                entry.flight = Some(BodyFlight {
-                    epoch,
-                    offset,
-                    digest: digest.clone(),
-                    dispatched_revision: entry.expected,
-                    cancel: cancel_tx,
-                    inbox,
-                });
-                let backend = backend.clone();
-                let reads = reads.clone();
-                let wake = wake.clone();
-                let (project, mission, selector) = key;
-                platform::spawn(async move {
-                    let Some(permit) = reads.preview(&cancelled).await else {
-                        return;
-                    };
-                    let outcome = reads::cancellable(
-                        &cancelled,
-                        backend.mission_content(
-                            &project,
-                            &mission,
-                            &selector,
-                            offset,
-                            digest.as_deref(),
-                        ),
-                    )
-                    .await;
-                    drop(permit);
-                    if let Some(outcome) = outcome
-                        && out.send(outcome).await.is_ok()
-                    {
-                        wake();
-                    }
-                });
-                changed = true;
-            }
+            });
         }
 
-        self.evict_unused(&active_keys);
+        self.evict_unused(&active);
         changed
     }
 
-    pub(super) fn cancel_all_flights(&mut self) {
-        for entry in self.entries.values_mut() {
-            entry.cancel();
-        }
-    }
-
     pub(super) fn evict_unused(&mut self, active: &HashSet<BodyKey>) {
-        let mut total_bytes: usize = self.entries.values().map(BodyEntry::utf16_bytes).sum();
+        let mut total_bytes = self.retained_bytes();
         while self.entries.len() > MAX_RETAINED_BODIES || total_bytes > MAX_BODY_CACHE_BYTES {
             let victim = self
                 .entries
@@ -557,141 +312,9 @@ impl BodyCache {
                 break;
             };
             if let Some(removed) = self.entries.remove(&victim) {
-                total_bytes = total_bytes.saturating_sub(removed.utf16_bytes());
+                total_bytes = total_bytes.saturating_sub(removed.bytes());
             }
         }
-    }
-}
-
-fn append_continuation(
-    target: &mut LoadedBody,
-    slices: &mut u16,
-    offset: u64,
-    revision: u64,
-    slice: &ContentSlice,
-    slice_units: u64,
-    preserve_on_error: bool,
-) -> bool {
-    *slices = slices.saturating_add(1);
-    let next_len = offset.saturating_add(slice_units);
-    let next_bytes = target.text.len().saturating_add(slice.text.len());
-    if *slices > MAX_SLICES_PER_BODY
-        || next_len > MAX_WHOLE_BODY_UNITS
-        || next_bytes > MAX_BODY_CACHE_BYTES
-        || next_len > target.characters
-        || target.json != slice.json
-        || target.characters != slice.characters
-        || slice_units == 0
-    {
-        return false;
-    }
-    if preserve_on_error && next_len == target.characters {
-        let mut candidate = String::with_capacity(next_bytes);
-        candidate.push_str(&target.text);
-        candidate.push_str(&slice.text);
-        if content_digest(&candidate) != target.digest {
-            return false;
-        }
-        target.text = candidate;
-    } else {
-        target.text.push_str(&slice.text);
-        if next_len == target.characters && content_digest(&target.text) != target.digest {
-            return false;
-        }
-    }
-    target.revision = target.revision.max(revision);
-    target.utf16_len = next_len;
-    true
-}
-
-fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: ContentSlice) {
-    let slice_units = utf16_len(&slice.text) as u64;
-    if offset == 0 {
-        if slice_units > MAX_WHOLE_BODY_UNITS
-            || slice.text.len() > MAX_BODY_CACHE_BYTES
-            || slice_units > slice.characters
-        {
-            entry.fail_pending();
-            return;
-        }
-        if entry.expected.is_some_and(|expected| revision < expected) {
-            entry.restart_or_fail();
-            return;
-        }
-        if slice_units == slice.characters && content_digest(&slice.text) != slice.digest {
-            entry.fail_pending();
-            return;
-        }
-        entry.slices = 1;
-        let body = LoadedBody {
-            digest: slice.digest,
-            revision,
-            characters: slice.characters,
-            json: slice.json,
-            text: slice.text,
-            utf16_len: slice_units,
-        };
-        if let Some(display) = &mut entry.display
-            && display.digest == body.digest
-        {
-            if display.characters != body.characters || display.json != body.json {
-                entry.fail_pending();
-                return;
-            }
-            display.revision = display.revision.max(revision);
-            if body.utf16_len > display.utf16_len {
-                display.text = body.text;
-                display.utf16_len = body.utf16_len;
-            }
-            entry.pending = None;
-            entry.stale = false;
-        } else {
-            entry.pending = Some(body);
-        }
-    } else if let Some(pending) = &mut entry.pending
-        && pending.digest == slice.digest
-        && pending.utf16_len == offset
-    {
-        if !append_continuation(
-            pending,
-            &mut entry.slices,
-            offset,
-            revision,
-            &slice,
-            slice_units,
-            false,
-        ) {
-            entry.fail_pending();
-            return;
-        }
-    } else if let Some(display) = &mut entry.display
-        && display.digest == slice.digest
-        && display.utf16_len == offset
-    {
-        if !append_continuation(
-            display,
-            &mut entry.slices,
-            offset,
-            revision,
-            &slice,
-            slice_units,
-            true,
-        ) {
-            entry.fail_display();
-            return;
-        }
-    } else {
-        return;
-    }
-
-    entry.missing_revision = None;
-    entry.promote();
-    entry.status = entry.ready_or_loading();
-    if entry.pending.is_none()
-        && entry.display.as_ref().is_some_and(|b| entry.covers(b))
-        && entry.fresh()
-    {
-        entry.restarts = 0;
     }
 }
 
@@ -699,40 +322,59 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
 mod tests {
     use super::*;
 
-    #[test]
-    fn poll_flights_clears_flight_and_marks_error_when_channel_closes() {
-        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        let key = (
+    fn key() -> BodyKey {
+        (
             "proj_1".to_owned(),
             "msn_1".to_owned(),
             ContentSelector::mission("objective"),
-        );
-        let (cancel, _cancelled) = bounded(1);
+        )
+    }
+
+    fn flight(inbox: Receiver<Result<ContentOutcome>>) -> BodyFlight {
+        BodyFlight {
+            version: Version::default(),
+            revision: 1,
+            cancel: bounded(1).0,
+            inbox,
+        }
+    }
+
+    #[test]
+    fn poll_flights_clears_flight_and_marks_error_when_channel_closes() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
         let (out, inbox) = bounded(1);
         let mut cache = BodyCache::default();
         cache.entries.insert(
-            key.clone(),
+            key(),
             BodyEntry {
-                flight: Some(BodyFlight {
-                    epoch: 0,
-                    offset: 0,
-                    digest: None,
-                    dispatched_revision: Some(1),
-                    cancel,
-                    inbox,
-                }),
+                flight: Some(flight(inbox)),
                 ..BodyEntry::default()
             },
         );
         assert!(!cache.poll_flights(&backend));
-        assert!(cache.entries[&key].flight.is_some());
-        assert_eq!(cache.entries[&key].status, BodyStatus::Loading);
+        assert!(cache.entries[&key()].flight.is_some());
+        assert_eq!(cache.entries[&key()].status, BodyStatus::Loading);
 
         drop(out);
         assert!(cache.poll_flights(&backend));
-        let entry = &cache.entries[&key];
+        let entry = &cache.entries[&key()];
         assert!(entry.flight.is_none());
         assert_eq!(entry.status, BodyStatus::Error);
-        assert!(entry.parked);
+    }
+
+    #[test]
+    fn an_older_answer_or_a_failure_never_replaces_the_shown_text() {
+        let mut entry = BodyEntry::default();
+        let answer = |revision, text: &str| {
+            Some(Ok(ContentOutcome::Text {
+                revision,
+                text: text.into(),
+            }))
+        };
+        for outcome in [answer(5, "newer"), answer(4, "older"), None] {
+            entry.settle(flight(bounded(1).1), outcome);
+            assert_eq!(entry.held.as_ref().unwrap().text, "newer");
+        }
+        assert_eq!(entry.status, BodyStatus::Error);
     }
 }

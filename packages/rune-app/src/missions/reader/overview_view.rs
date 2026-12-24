@@ -213,11 +213,7 @@ fn progress_section<S: 'static>(
         };
         let selector = ContentSelector::report(report.id.clone(), "summary");
         let view = panel.reader.body_view(project_id, mission_id, &selector);
-        let complete = view
-            .body
-            .filter(|b| b.utf16_len >= b.characters)
-            .map(|b| b.text.as_str());
-        if report.body("summary").is_some_and(|b| b.characters > 0) && complete.is_none() {
+        if report.body("summary").is_some_and(|b| b.characters > 0) && view.text.is_none() {
             all_complete = false;
         }
         if view.status == BodyStatus::Error {
@@ -226,7 +222,7 @@ fn progress_section<S: 'static>(
                 format!("progress-{name}-{}", report.id),
             ));
         }
-        let summary = complete.or_else(|| report.excerpt()).unwrap_or_default();
+        let summary = view.text.or_else(|| report.excerpt()).unwrap_or_default();
         parts.push(if summary.is_empty() {
             title.to_owned()
         } else {

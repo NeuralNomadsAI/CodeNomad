@@ -31,47 +31,14 @@ fn a_task_link_follows_its_id_through_rename_but_not_key_reuse() {
 }
 
 #[test]
-fn tampered_body_digest_fails_closed_and_older_not_found_unparks_on_restore() {
+fn a_failed_or_missing_text_is_read_again_on_retry_or_a_newer_revision() {
     crate::platform::block_on(async {
-        let genuine = "Restored notes body";
-        let genuine_digest = content_digest(genuine);
         let phase = Arc::new(AtomicUsize::new(0));
         let phase_c = phase.clone();
-        let d_c = genuine_digest.clone();
         let mock = MockHttp::spawn_query(move |_| match phase_c.load(Ordering::SeqCst) {
-            0 => slice_reply(
-                3,
-                "mission",
-                "notes",
-                json!({}),
-                &d_c,
-                "TAMPERED notes body",
-                0,
-                6000,
-                false,
-            ),
-            1 => (
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_1",
-                    "revision": 4,
-                    "refused": "content-not-found"
-                }),
-            ),
-            _ => slice_reply(
-                5,
-                "mission",
-                "notes",
-                json!({}),
-                &d_c,
-                genuine,
-                0,
-                6000,
-                false,
-            ),
+            0 => (503, json!({})),
+            1 => (404, json!({})),
+            _ => text_reply(4, "Restored notes body"),
         })
         .await;
         let backend = mock.backend.clone();
@@ -85,65 +52,41 @@ fn tampered_body_digest_fails_closed_and_older_not_found_unparks_on_restore() {
         reader.open_overview("msn_1".into());
         let sel = ContentSelector::mission("notes");
         let key = ("project".into(), "msn_1".into(), sel.clone());
-        let snap_v3 = header_with(
-            "msn_1",
-            3,
-            json!({ "notes": { "characters": genuine.len() } }),
-            vec![],
-        );
+        let snapshot = |revision| {
+            header_with(
+                "msn_1",
+                revision,
+                json!({ "notes": { "characters": 19 } }),
+                vec![],
+            )
+        };
+        let snap_v3 = snapshot(3);
 
         wait_until(&wake_rx, || {
             reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake);
             (reader.body_view("project", "msn_1", &sel).status == BodyStatus::Error).then_some(())
         })
         .await;
-        assert!(reader.body_view("project", "msn_1", &sel).body.is_none());
-        assert!(
-            reader
-                .request_copy(
-                    key.clone(),
-                    Some(genuine_digest.clone()),
-                    genuine.len() as u64
-                )
-                .is_none()
-        );
+        assert!(reader.body_view("project", "msn_1", &sel).text.is_none());
+        assert!(!reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake));
 
         phase.store(1, Ordering::SeqCst);
-        let snap_v4 = header_with(
-            "msn_1",
-            4,
-            json!({ "notes": { "characters": genuine.len() } }),
-            vec![],
-        );
         reader.retry(&key);
         wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_v4), &reads, &wake);
+            reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake);
             (reader.body_view("project", "msn_1", &sel).status == BodyStatus::Missing).then_some(())
         })
         .await;
 
         phase.store(2, Ordering::SeqCst);
-        let snap_v5 = header_with(
-            "msn_1",
-            5,
-            json!({ "notes": { "characters": genuine.len() } }),
-            vec![],
-        );
+        let snap_v4 = snapshot(4);
         wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_v5), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &sel)
-                .body
-                .is_some_and(|b| b.text == genuine)
+            reader.poll(&backend, Some("project"), Some(&snap_v4), &reads, &wake);
+            let view = reader.body_view("project", "msn_1", &sel);
+            (view.status == BodyStatus::Ready && view.text == Some("Restored notes body"))
                 .then_some(())
         })
         .await;
-        assert_eq!(
-            reader
-                .request_copy(key, Some(genuine_digest), genuine.len() as u64)
-                .as_deref(),
-            Some(genuine)
-        );
     });
 }
 

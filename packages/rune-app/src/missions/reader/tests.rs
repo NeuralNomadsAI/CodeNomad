@@ -128,48 +128,8 @@ pub(super) async fn spawn_http(
     backend
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn slice_reply(
-    revision: u64,
-    kind: &str,
-    field: &str,
-    extra_sel: Value,
-    digest: &str,
-    full: &str,
-    offset: usize,
-    chunk: usize,
-    json_body: bool,
-) -> (u16, Value) {
-    let units: Vec<u16> = full.encode_utf16().collect();
-    let total = units.len();
-    let end = (offset + chunk).min(total);
-    let text = String::from_utf16(&units[offset..end]).unwrap();
-    let next = (end < total).then_some(end);
-    let mut content = serde_json::Map::new();
-    content.insert("kind".into(), json!(kind));
-    content.insert("field".into(), json!(field));
-    if let Some(map) = extra_sel.as_object() {
-        for (k, v) in map {
-            content.insert(k.clone(), v.clone());
-        }
-    }
-    content.insert("digest".into(), json!(digest));
-    content.insert("offset".into(), json!(offset));
-    content.insert("characters".into(), json!(total));
-    content.insert("json".into(), json!(json_body));
-    content.insert("text".into(), json!(text));
-    if let Some(next) = next {
-        content.insert("next".into(), json!(next));
-    }
-    (
-        200,
-        json!({
-            "available": true,
-            "version": 1,
-            "projectID": "project",
-            "missionID": "msn_1",
-            "revision": revision,
-            "content": content,
-        }),
-    )
+/// What the text read answers.
+pub(super) fn text_reply(revision: u64, content: impl Into<Value>) -> (u16, Value) {
+    let content: Value = content.into();
+    (200, json!({ "revision": revision, "content": content }))
 }

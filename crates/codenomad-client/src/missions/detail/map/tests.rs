@@ -78,8 +78,11 @@ fn a_map_derives_the_header_and_steps() {
     );
     let unnamed = &read.tasks[1];
     assert_eq!((unnamed.id.as_str(), unnamed.role()), ("node-1", "worker"));
-    assert!(unnamed.key.starts_with("v3-") && unnamed.key.len() == 64);
-    assert_eq!(unnamed.title, unnamed.key);
+    assert_eq!(
+        (unnamed.key.as_str(), unnamed.title.as_str()),
+        ("Not A Key", "Not A Key")
+    );
+    assert_eq!(root.updated_at, 9);
     assert_eq!(unnamed.blocked_by, ["api"]);
     assert_eq!(read.tasks[0].dependents(), 1);
     assert!(read.tasks[2].is_sub_mission() && read.tasks[2].outstanding_execution());
@@ -170,30 +173,6 @@ fn bridge_one_time_edit_must_not_accept_an_objective_the_engine_will_truncate() 
         utf16_len(&request.objective),
         MISSION_OBJECTIVE_MAX
     );
-}
-
-#[test]
-fn bridge_v3_report_keeps_the_structured_deliverable() {
-    let wire = json!({
-        "id":"rpt_1", "nodeKey":"judge", "sessionID":"ses_worker", "outcome":"completed",
-        "createdAt":12, "summary":"Comparison", "evidence":[], "next":[],
-        "artifact":{"version":1,"kind":"comparison","runRefs":["left","right"],"verdict":"a",
-            "results":[{"criterion":"quality","a":8,"b":7,"observation":"Fewer errors",
-                "evidence":[{"kind":"file","path":"scores.txt","sha256":"a".repeat(64)}]}]}
-    });
-    assert!(crate::missions::CompareArtifact::parse(&wire["artifact"]).is_some());
-    let doc: crate::missions::v3::MissionDocV3 = serde_json::from_value(json!({
-        "version":3, "id":"msn_1", "projectID":"project", "projectCanonical":"/repo",
-        "parentID":null, "rootID":"msn_1", "title":"Compare", "objective":"Judge both runs",
-        "template":"compare", "status":"idle", "autoReport":true,
-        "launches":1, "launchLimit":2, "launchEndsAt":5000,
-        "nodes":[], "schedules":[], "runs":[], "reports":[wire],
-        "revision":4, "createdAt":1, "updatedAt":12
-    }))
-    .unwrap();
-    let decoded = serde_json::to_value(&doc.reports[0]).unwrap();
-    assert_eq!(decoded["summary"], wire["summary"]);
-    assert_eq!(decoded["artifact"], wire["artifact"]);
 }
 
 #[test]

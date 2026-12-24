@@ -65,68 +65,11 @@ fn a_playbook_error_queued_before_rebind_cannot_park_the_new_reader() {
 }
 
 #[test]
-fn a_newer_body_than_the_header_still_loads_enough_to_render_its_first_page() {
-    crate::platform::block_on(async {
-        let notes = "x".repeat(32_769);
-        let digest = content_digest(&notes);
-        let http = Http::new().await;
-        let (mut panel, ready) = with_wake(http.backend.clone());
-        let snapshot = header_with(
-            "msn_1",
-            5,
-            json!({"notes":{"characters":notes.len()}}),
-            vec![],
-        );
-        panel.reader.open_overview("msn_1".into());
-        let mut poll = || {
-            panel.reader.poll(
-                &panel.backend,
-                Some("project"),
-                Some(&snapshot),
-                &panel.reads,
-                &panel.wake,
-            );
-        };
-        poll();
-        for offset in [0, 32_768] {
-            let req = wait(http.accept()).await;
-            let (_, body) = slice_reply(
-                6,
-                "mission",
-                "notes",
-                json!({}),
-                &digest,
-                &notes,
-                offset,
-                32_768,
-                false,
-            );
-            req.reply(200, body).await;
-            wait(ready.recv()).await.unwrap();
-            poll();
-        }
-        let selector = ContentSelector::mission("notes");
-        let view = panel.reader.body_view("project", "msn_1", &selector);
-        assert_eq!(view.body.unwrap().text, notes);
-    });
-}
-
-#[test]
 fn a_complete_unrecognized_comparator_artifact_is_not_still_loading() {
     crate::platform::block_on(async {
         let raw = r#"{"kind":"comparison","version":2}"#;
         let mock = MockHttp::spawn_query(move |_| {
-            slice_reply(
-                5,
-                "report",
-                "artifact",
-                json!({"reportId":"r"}),
-                &content_digest(raw),
-                raw,
-                0,
-                6000,
-                true,
-            )
+            text_reply(5, serde_json::from_str::<Value>(raw).unwrap())
         })
         .await;
         let (mut panel, ready) = with_wake(mock.backend.clone());
@@ -155,8 +98,7 @@ fn a_complete_unrecognized_comparator_artifact_is_not_still_loading() {
         wait_until(&ready, || {
             panel.poll();
             let view = panel.reader.body_view("project", "msn_1", &selector);
-            (view.status == BodyStatus::Ready && view.body.is_some_and(|b| b.text == raw))
-                .then_some(())
+            (view.status == BodyStatus::Ready && view.text == Some(raw)).then_some(())
         })
         .await;
         let rt = render(panel);

@@ -12,7 +12,6 @@ mod one_time;
 mod playbooks;
 mod recovery;
 mod summaries;
-pub mod v3;
 pub use activity::{ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
     CalendarAction, CalendarConfiguration, CalendarLast, CalendarLastOutcome, CalendarLaunch,
@@ -23,9 +22,8 @@ pub use compare::{
     CompareArtifact, CompareEvidence, CompareResult, CompareVerdict, compare_model_names,
 };
 pub use content::{
-    BodyDescriptor, BriefingDoc, BriefingItem, ContentOutcome, ContentRefusal, ContentSelector,
-    ContentSlice, FullTaskReport, MarkdownPage, READER_PAGE_SIZE, body_covers, body_need,
-    content_digest, markdown_page, page_count, utf16_len,
+    BodyDescriptor, ContentOutcome, ContentSelector, FullTaskReport, MarkdownPage,
+    READER_PAGE_SIZE, content_digest, markdown_page, page_count, utf16_len,
 };
 pub use detail::{
     EditConfiguration, Header, MapHeader, MissionMap, Report, ReportOutcome, Task, TaskMark,
