@@ -340,6 +340,47 @@ fn seed_opened_numbers_replayed_status_monotonically_before_live_inbox_frames() 
 }
 
 #[test]
+fn the_undo_of_a_conversation_follows_lists_and_events() {
+    let backend = Backend {
+        workspace: "workspace".into(),
+        session: "session".into(),
+        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+    };
+    let hub = backend.client.sse_hub();
+    let (_done, done) = bounded(1);
+    let shared = SharedStream {
+        base: backend.base.clone(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Open,
+            subscribers: Vec::new(),
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: None,
+        }),
+        done,
+    };
+    let event = |kind: &str| {
+        let data = json!({
+            "type":"instance.event", "instanceId":"workspace",
+            "event":{"type":kind,"data":{"sessionID":"session","revert":{"messageID":"msg_2"}}}
+        });
+        shared.broadcast_frame(&hub, String::new(), data.to_string());
+    };
+    // A list read says where the undo cuts.
+    let mark = hub.undo_mark();
+    hub.note_read_undo("workspace", "session", Some("msg_1"), mark);
+    assert_eq!(backend.known_undo().as_deref(), Some("msg_1"));
+    event("session.revert.staged");
+    assert_eq!(backend.known_undo().as_deref(), Some("msg_2"));
+    event("session.revert.cleared");
+    assert_eq!(backend.known_undo(), None);
+    // A list asked before the redo answers after it.
+    hub.note_read_undo("workspace", "session", Some("msg_2"), mark);
+    assert_eq!(backend.known_undo(), None);
+}
+
+#[test]
 fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
     let backend = Backend {
         workspace: "workspace".into(),

@@ -246,15 +246,13 @@ impl Cache {
 
     /// Returns a live warm snapshot or a scoped disk stub for `(candidate, server, root, session)`
     /// without waiting for an HTTP placement roundtrip, for synchronous Frame-0 paint on click.
-    /// `true` with a copy read from disk: nothing says where it is cut at an undo, so it waits for
-    /// the session before it is painted.
     pub(crate) fn peek_warm_session(
         &self,
         candidate: &Backend,
         server: &str,
         root: &str,
         session: &str,
-    ) -> Option<(Snapshot, bool)> {
+    ) -> Option<Snapshot> {
         let entry = self.entries.iter().rev().find(|entry| {
             entry.scope.server == server
                 && entry.scope.session == session
@@ -271,17 +269,11 @@ impl Cache {
         } else if entry.workspace.is_some() {
             return None;
         }
-        let from_disk = entry.fence.is_none();
         let expected_filter = candidate.window_filter();
         if let Some(warm) = entry.warm.as_ref() {
-            return (warm.hydrated && warm.filter_header == expected_filter)
-                .then(|| (warm.clone(), from_disk));
+            return (warm.hydrated && warm.filter_header == expected_filter).then(|| warm.clone());
         }
-        let disk = entry
-            .disk
-            .clone()
-            .filter(|snap| !snap.messages.is_empty())?;
-        Some((disk, from_disk))
+        entry.disk.clone().filter(|snap| !snap.messages.is_empty())
     }
 
     #[cfg(test)]

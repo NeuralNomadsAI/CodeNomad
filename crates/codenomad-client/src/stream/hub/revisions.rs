@@ -23,9 +23,80 @@ pub(super) struct LocationRevisions {
     upstream_unhealthy: HashSet<String>,
     upstream_verified_healthy: HashSet<String>,
     overflow_unhealthy: bool,
+    /// The staged undo of each conversation known to have, or to have had, one.
+    undo: HashMap<(String, String), (u64, Option<String>)>,
+    /// Counts events and commands: a read which started before one of them yields to it.
+    undo_mark: u64,
 }
 
 impl Hub {
+    pub(crate) fn undo_mark(&self) -> u64 {
+        self.location_revisions.lock().unwrap().undo_mark
+    }
+
+    /// An event or a command of this client says where the undo is staged now.
+    pub(crate) fn note_undo(&self, workspace: &str, session: &str, boundary: Option<&str>) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        rev.undo_mark += 1;
+        let mark = rev.undo_mark;
+        let key = (workspace.to_owned(), session.to_owned());
+        if rev.undo.len() < MAX_TRACKED_LOCATIONS || rev.undo.contains_key(&key) {
+            rev.undo.insert(key, (mark, boundary.map(str::to_owned)));
+        }
+    }
+
+    /// What a read of the session, started at `mark`, says of its undo.
+    pub(crate) fn note_read_undo(
+        &self,
+        workspace: &str,
+        session: &str,
+        boundary: Option<&str>,
+        mark: u64,
+    ) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        let key = (workspace.to_owned(), session.to_owned());
+        let known = rev.undo.get(&key).map(|(at, _)| *at);
+        if known.is_some_and(|at| at > mark) {
+            return;
+        }
+        match boundary {
+            Some(id) if known.is_some() || rev.undo.len() < MAX_TRACKED_LOCATIONS => {
+                rev.undo.insert(key, (mark, Some(id.to_owned())));
+            }
+            _ => {
+                rev.undo.remove(&key);
+            }
+        }
+    }
+
+    pub(crate) fn undo_boundary(&self, workspace: &str, session: &str) -> Option<String> {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.undo
+            .get(&(workspace.into(), session.into()))
+            .and_then(|(_, boundary)| boundary.clone())
+    }
+
+    pub(super) fn note_undo_event(&self, data: &str) {
+        if !data.contains("session.revert.") {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+            return;
+        };
+        let native = &value["event"];
+        let boundary = match native["type"].as_str() {
+            Some("session.revert.staged") => native["data"]["revert"]["messageID"].as_str(),
+            Some("session.revert.cleared" | "session.revert.committed") => None,
+            _ => return,
+        };
+        if value["type"] == "instance.event"
+            && let Some(workspace) = value["instanceId"].as_str()
+            && let Some(session) = native["data"]["sessionID"].as_str()
+        {
+            self.note_undo(workspace, session, boundary);
+        }
+    }
+
     pub(crate) fn subscribe_fence(&self) -> crate::Receiver<()> {
         self.fence_watch.subscribe()
     }

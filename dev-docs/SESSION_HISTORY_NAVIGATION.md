@@ -372,8 +372,8 @@ the jump before acceptance and the original error survives.
 
 Choose a known session with no warm snapshot. The
 [pending view](../packages/rune-app/src/chat/view.rs) paints a loading
-skeleton and an inert composer on the first frame. A prose-only copy read from
-disk waits for the session read, which says where an undo cuts it. When
+skeleton and an inert composer on the first frame (or the scoped prose-only
+disk stub when present). When
 [`can_prefetch_cold_selection`](../packages/rune-app/src/launcher/sessions/select.rs)
 admits prefetch, two reads can overlap the placement check:
 
@@ -387,10 +387,16 @@ While placement is still in flight,
 promotes arrived `window` or visible `fast_tail` rows into the inert pending
 preview so messages paint immediately while keeping the original payloads for
 authoritative verification when `GET /api/session/:id` completes. A cached
-snapshot stays as painted until bind. The placement stamp includes the staged
-undo, so a copy saved under another undo state is left out at bind. If placement
+snapshot (live or disk copy) stays as painted until bind. If placement
 disagrees (404/403, changed placement or staged revert), the pending preview is
 cleared or trimmed on bind.
+
+A staged undo is known before that read: session lists carry it, and the
+[event hub](../crates/codenomad-client/src/stream/hub/revisions.rs) keeps it up
+to date from the revert events and from undo and redo here. The copy painted on
+click and the last messages painted during placement are cut there
+([`cut_at_undo`](../packages/rune-app/src/session_snapshot.rs)), and the cut copy
+stays at bind when the session confirms the same boundary.
 
 After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
 [`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
@@ -398,7 +404,8 @@ in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
 staged revert boundary, declining if outside the tail or if older history remains
 with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
 unhydrated disk stub. When a staged undo leaves fewer than six of those rows, the
-last messages are read again, up to 100 of them. A disk stub the reader has scrolled up in waits for the
+last messages are read again, up to 100 of them. A message over 16 MiB is left
+out of the last messages; the others are shown. A disk stub the reader has scrolled up in waits for the
 full window. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
 lets the preview survive live SSE deltas while the reader stays provisional
 (`blocks_send`).

@@ -176,6 +176,7 @@ impl SharedStream {
             }
             if notify_quota {
                 hub.note_window_change_routed(&frame.1, route.as_ref());
+                hub.note_undo_event(&frame.1);
             }
             match &class {
                 FrameClass::ReplayStatus { id, connected } => {

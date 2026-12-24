@@ -434,17 +434,17 @@ fn hydrate_cold_preview(
             .is_some_and(|scope| s.session_snapshots.vouches(scope));
     // Binding is nothing better than the rows already on screen for this conversation: they stay
     // when no copy can be read for the bound scope, unless another placement is proven.
+    let boundary = cold.as_ref().and_then(|cold| cold.revert_boundary.clone());
+    // The list read before the click and the session agree on the undo: the copy ends before it.
+    let undone = boundary.is_some() && cold.as_ref().is_some_and(|cold| cold.undo == boundary);
     let cached_snapshot = cached_snapshot.or_else(|| {
-        let cold = cold.as_mut()?;
-        let mut shown = cold.shown.take()?;
+        let mut shown = cold.as_mut()?.shown.take()?;
         // Last messages painted before the session was read may hold what is undone.
-        if !shown.hydrated
-            && let Some(boundary) = &cold.revert_boundary
-        {
-            let cut = shown.messages.iter().position(|row| row.id == *boundary)?;
-            shown.messages.truncate(cut);
+        if !shown.hydrated && boundary.as_deref().is_some_and(|id| !shown.cut_at_undo(id)) {
+            return None;
         }
-        (may_restore && !moved).then_some((shown, true))
+        // That undo is then why the placement differs.
+        (may_restore && (!moved || undone)).then_some((shown, true))
     });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
@@ -470,7 +470,7 @@ fn hydrate_cold_preview(
                     reader.mark_unhydrated_cached_preview(cold.fence.clone())
                 }
             {
-                cut = vouched && !lost;
+                cut = undone || vouched && !lost;
                 let hydrated = snapshot.hydrated;
                 let bookmark = snapshot.bookmark;
                 let skip = disk_skip;

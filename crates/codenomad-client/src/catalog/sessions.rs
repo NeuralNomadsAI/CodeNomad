@@ -181,6 +181,7 @@ impl Backend {
                 }
             }
         };
+        let mark = self.client.sse_hub().undo_mark();
         let response = request.send().await?;
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(LocationUnavailable.into());
@@ -188,6 +189,7 @@ impl Backend {
         let data = read_json(response).await?;
         let mut page = inventory::decode_page(&data)?;
         source.check(&mut page.members)?;
+        inventory::record_page_undo(&self.client, &project.id, &data, mark);
         Ok(page)
     }
 

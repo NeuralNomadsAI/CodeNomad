@@ -83,12 +83,33 @@ impl Backend {
             }
             _ => return Err("invalid session inventory scope".into()),
         };
+        let mark = self.client.sse_hub().undo_mark();
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
+        record_page_undo(&self.client, &project.id, &value, mark);
         record_page_archived(&self.client, &project.id, &page.members, &archive_read);
         record_page_interrupted(&self.client, &project.id, &page.members, &archive_read);
         record_page_meta(&self.client, &project.id, &page.members, &archive_read);
         Ok(page)
+    }
+}
+
+/// Keeps where a staged undo cuts each listed conversation.
+pub(super) fn record_page_undo(
+    client: &crate::http::Http,
+    project_id: &str,
+    page: &Value,
+    mark: u64,
+) {
+    for row in page["data"].as_array().into_iter().flatten() {
+        if let Some(id) = row["id"].as_str() {
+            let boundary = row["revert"]["messageID"]
+                .as_str()
+                .filter(|id| valid_id(id));
+            client
+                .sse_hub()
+                .note_read_undo(project_id, id, boundary, mark);
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! A conversation clicked while OpenCode reconnects: shown from memory, bound, then installed.
 use super::super::bounded;
 use super::{Gates, SETTLE_DEADLINE, ux_fixture, ux_state};
-use crate::State;
+use crate::{State, backend::Backend, catalog::Project};
 use rune::{Env, Runtime};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -209,6 +209,7 @@ fn copy_older_than_the_undo(from_disk: bool) {
                 fence: candidate.history_fence(),
                 selection: true,
                 shown: None,
+                undo: None,
             };
             let title = "ses-warm".into();
             super::super::sessions::bind_selected(
@@ -259,9 +260,33 @@ fn copy_older_than_the_undo(from_disk: bool) {
     });
 }
 
+/// The session list, as read at start, says where an undo cuts `id`.
+async fn list_says_undone(backend: &Backend, gates: &Gates, id: &str, boundary: &str) {
+    gates
+        .reverted
+        .lock()
+        .unwrap()
+        .insert(id.into(), boundary.into());
+    let project = Project {
+        id: "owned".into(),
+        path: "/private".into(),
+        temporary: false,
+    };
+    backend.sessions(&project, None).await.unwrap();
+}
+
 /// Undone elsewhere while the application was closed: the copy on disk still holds it.
 #[test]
-fn a_copy_read_from_disk_is_not_painted_before_the_undo_is_known() {
+fn a_copy_read_from_disk_is_painted_at_once_cut_at_the_listed_undo() {
+    disk_copy_and_a_listed_undo(false);
+}
+
+#[test]
+fn a_copy_saved_under_an_undo_stays_on_screen() {
+    disk_copy_and_a_listed_undo(true);
+}
+
+fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
     crate::platform::block_on(async {
         let gates = Gates::default();
         let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
@@ -271,6 +296,9 @@ fn a_copy_read_from_disk_is_not_painted_before_the_undo_is_known() {
         crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
         let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
         let start = Instant::now();
+        if saved_under_it {
+            list_says_undone(&backend, &gates, "ses-warm", "warm-20").await;
+        }
         open(&mut rt, start, "ses-warm").await;
         open(&mut rt, start, "ses-a").await;
         rt.update(|s, _| {
@@ -278,37 +306,75 @@ fn a_copy_read_from_disk_is_not_painted_before_the_undo_is_known() {
             s.session_snapshots.clear();
             s.session_snapshots.load_disk_bytes_for_test(&saved);
         });
-        gates
-            .reverted
-            .lock()
-            .unwrap()
-            .insert("ses-warm".into(), "warm-20".into());
+        list_says_undone(&backend, &gates, "ses-warm", "warm-20").await;
         let (release_placement, placement_gate) = bounded(1);
         let (_hold_window, window_gate) = bounded(1);
         let (_hold_tail, tail_gate) = bounded(1);
         *gates.placement.lock().unwrap() = Some(placement_gate);
         *gates.window.lock().unwrap() = Some(window_gate);
         *gates.fast_tail.lock().unwrap() = Some(tail_gate);
-        let shows_undone = |rt: &mut Runtime<State>| {
+        let assert_cut = |rt: &mut Runtime<State>| {
             let screen = rt.accessibility_json().to_string();
-            ["user turn 20", "reply 21", "user turn 22", "reply 23"]
-                .iter()
-                .any(|text| screen.contains(text))
+            assert!(screen.contains("reply 19"), "the copy is not on screen");
+            assert!(
+                ["user turn 20", "reply 21", "user turn 22", "reply 23"]
+                    .iter()
+                    .all(|text| !screen.contains(text)),
+                "undone messages are shown"
+            );
         };
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
         rt.frame(1.0 / 60.0);
-        assert!(
-            !shows_undone(&mut rt),
-            "undone messages are shown on the click"
-        );
-        assert!(rt.find("history-loading-skeleton").is_some());
+        assert_cut(&mut rt);
         drop(release_placement);
         let deadline = Instant::now() + SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm") {
             assert!(Instant::now() < deadline, "ses-warm was not bound");
             frame(&mut rt, start).await;
-            assert!(!shows_undone(&mut rt), "undone messages are shown");
         }
+        for _ in 0..20 {
+            frame(&mut rt, start).await;
+            assert_cut(&mut rt);
+        }
+    });
+}
+
+#[test]
+fn last_messages_painted_before_the_session_read_are_cut_at_the_listed_undo() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        open(&mut rt, start, "ses-a").await;
+        list_says_undone(&backend, &gates, "ses-cold", "cold-30").await;
+        let (_hold_placement, placement_gate) = bounded(1);
+        let (_hold_window, window_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        *gates.window.lock().unwrap() = Some(window_gate);
+        rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        while super::super::pending_warm_preview(&rt.state).is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "the last messages did not arrive"
+            );
+            frame(&mut rt, start).await;
+        }
+        rt.frame(1.0 / 60.0);
+        let screen = rt.accessibility_json().to_string();
+        assert!(
+            screen.contains("reply 29"),
+            "the last messages are not shown"
+        );
+        assert!(
+            !screen.contains("user turn 30") && !screen.contains("reply 35"),
+            "undone messages are shown"
+        );
     });
 }
 

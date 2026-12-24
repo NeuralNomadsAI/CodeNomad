@@ -196,6 +196,17 @@ async fn ux_fixture(
                     }
                     return;
                 }
+                if path.ends_with("/instance/api/session") {
+                    let reverted = gates.reverted.lock().unwrap().clone();
+                    let rows: Vec<_> = reverted
+                        .iter()
+                        .map(|(id, boundary)| session_record_with_revert(id, Some(boundary)))
+                        .collect();
+                    request
+                        .reply(200, json!({"data": rows, "cursor": {}}))
+                        .await;
+                    return;
+                }
                 if path.ends_with("/session-history/window")
                     || path.ends_with("/session-history/outline")
                 {

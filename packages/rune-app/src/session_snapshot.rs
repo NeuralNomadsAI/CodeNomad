@@ -75,3 +75,21 @@ pub(crate) struct Snapshot {
     pub(crate) bookmark: Bookmark,
     pub(crate) filter_header: Option<String>,
 }
+
+impl Snapshot {
+    /// Cuts the copy at a staged undo; `false` when no row is proven to come before it.
+    pub(crate) fn cut_at_undo(&mut self, boundary: &str) -> bool {
+        let rows = &self.messages;
+        let keep = codenomad_client::history::before_revert(rows, boundary, |row| row.id.as_str());
+        if keep == rows.len() {
+            return true;
+        }
+        self.messages.truncate(keep);
+        if let Bookmark::Message { id, .. } = &self.bookmark
+            && !self.messages.iter().any(|row| row.id == *id)
+        {
+            self.bookmark = Bookmark::Latest;
+        }
+        keep > 0
+    }
+}
