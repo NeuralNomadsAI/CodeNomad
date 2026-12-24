@@ -99,8 +99,12 @@ impl Backend {
     /// The fast tail of a conversation whose window cannot be read: no placement proof says what
     /// is undone, so the session does.
     pub async fn prefetch_last_messages(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
-        let session = self.read_activity_session(false).await.ok()?;
+        // The boundary is read after the rows: a revert in between then hides them.
         let mut tail = self.prefetch_fast_tail(fence).await?;
+        let session = self.read_activity_session(false).await.ok()?;
+        if !fence.placement.is_current() {
+            return None;
+        }
         tail.revert_boundary = session["revert"]["messageID"].as_str().map(str::to_owned);
         Some(tail)
     }

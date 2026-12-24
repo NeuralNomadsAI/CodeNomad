@@ -102,8 +102,13 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
             ),
             chat::reading::Bookmark::Message { id, .. } if s.messages.iter().any(|row| row.id == id)
         );
+    // Last messages already on screen are read again only to complete a reply.
+    let completing = !s.messages.is_empty()
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::has_fast_tail_preview);
     if visible
-        && (s.messages.is_empty() || upgrading_unhydrated && !scrolled_up)
+        && (s.messages.is_empty() || completing || upgrading_unhydrated && !scrolled_up)
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
         && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
@@ -119,15 +124,24 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
     {
         // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
         // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
-        if upgrading_unhydrated && !s.messages.is_empty() {
-            let previous_rows = std::mem::take(&mut s.messages);
-            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
-            if !unchanged {
-                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+        if completing {
+            // What arrived live since stays: only the rows already shown are replaced.
+            for row in rows {
+                if let Some(shown) = s.messages.iter_mut().find(|shown| shown.id == row.id) {
+                    *shown = row;
+                }
             }
+        } else {
+            if upgrading_unhydrated && !s.messages.is_empty() {
+                let previous_rows = std::mem::take(&mut s.messages);
+                let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+                if !unchanged {
+                    chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+                }
+            }
+            s.can_older = has_older;
+            s.messages = rows;
         }
-        s.can_older = has_older;
-        s.messages = rows;
         s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);

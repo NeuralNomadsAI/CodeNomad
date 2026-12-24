@@ -408,14 +408,16 @@ prepend, covered in
 
 When the window gives up and the screen has no row for the conversation, the
 [reader](../packages/rune-app/src/chat/reader/preview.rs) asks for the same fast
-tail once, with the undo boundary read from the session
+tail once, then for the undo boundary from the session
 (`prefetch_last_messages`). It stays a provisional preview: the window replaces
 it and finds the bookmark untouched. A bookmark on an older message gets no
 preview; rows a filter hides stay hidden. Once the window says nothing will ever
-read the history, the client stops retrying.
+read the history, the client stops retrying. It is asked again only when its
+rows are dropped or the user retries, and, for a reply it caught under way, when
+a failed read reports again: the live reader does not hold that row.
 
 Rows on screen stay until something replaces them: the window, another
-conversation, or the deletion of this one. A preview whose fence closes
+conversation, or the deletion of this one or its project. A preview whose fence closes
 (reconnection, history change, stopped project) loses its authority, not its
 display: it stays provisional, so what a provisional row forbids stays forbidden
 while the window read goes on. Confirmed rows set aside for a preview come back

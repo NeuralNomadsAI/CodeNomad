@@ -361,6 +361,11 @@ pub(super) fn handle_content_failed(s: &mut State) {
     if show_outline {
         crate::timeline::first_window_visible(s);
     }
+    if let Some(reader) = &mut s.reader
+        && let Some(backend) = s.transcript_display.messages.backend()
+    {
+        reader.read_unfinished_reply(&s.messages, backend, &s.wake);
+    }
     chat::reader::fail_pending_page(s);
     s.paging = false;
     s.history_error = true;

@@ -36,6 +36,24 @@ impl Reader {
         }));
     }
 
+    /// The last messages can catch a reply under way, whose following text the live reader cannot
+    /// place: it does not have the row. They are read again when the next failed read reports.
+    pub(in crate::chat) fn read_unfinished_reply(
+        &mut self,
+        shown: &[crate::history::Row],
+        backend: &crate::backend::Backend,
+        wake: &codenomad_client::Wake,
+    ) {
+        if self.fast_tail_preview
+            && shown
+                .iter()
+                .any(|row| row.role == "assistant" && !row.completed)
+        {
+            self.asked_last_messages = false;
+            self.read_last_messages(backend, wake);
+        }
+    }
+
     /// The window gave up and the screen has no row: the preview of a conversation switch, once.
     /// Not for a reader who was at an older message.
     pub(in crate::chat) fn read_last_messages(
@@ -45,6 +63,7 @@ impl Reader {
     ) {
         if !self.parked
             || self.installed
+            || self.hidden
             || self.asked_last_messages
             || self.fast_tail.is_some()
             || !matches!(self.bookmark, Bookmark::Latest)
@@ -263,6 +282,8 @@ impl Reader {
         self.unhydrated_preview = false;
         self.cached_context_avail = None;
         self.tail_fallback = None;
+        // The rows are going: the last messages may be read again.
+        self.asked_last_messages = false;
         self.provisional.take().is_some()
     }
 
@@ -282,11 +303,10 @@ impl Reader {
         None
     }
 
-    /// For rows which must not stay. The last messages may then be read again.
+    /// For rows which must not stay.
     pub(in crate::chat) fn drop_preview(&mut self) -> (Vec<crate::history::Row>, bool) {
         let prior = self.tail_fallback.take().unwrap_or_default();
         self.revoke_prefetch();
-        self.asked_last_messages = false;
         prior
     }
 

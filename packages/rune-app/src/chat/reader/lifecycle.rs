@@ -543,6 +543,7 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
     if let Some(reader) = &mut s.reader
         && reader.can_retry()
     {
+        reader.asked_last_messages = false;
         if reader.resume_pending {
             if reader.bookmark_width > 0.0
                 && width.is_finite()

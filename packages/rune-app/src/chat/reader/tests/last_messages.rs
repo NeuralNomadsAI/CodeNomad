@@ -8,8 +8,23 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+const SESSION: &str = r#"{"data":{"id":"ses"}}"#;
+const TAIL: &str = r#"{"data":[{"id":"a1","type":"assistant","time":{"created":2,"completed":3},"content":[{"type":"text","text":"answer"}]},{"id":"u1","type":"user","text":"question","time":{"created":1}}],"cursor":{}}"#;
+/// The same, the reply still being written.
+const OPEN_TAIL: &str = r#"{"data":[{"id":"a1","type":"assistant","time":{"created":2},"content":[{"type":"text","text":"ans"}]},{"id":"u1","type":"user","text":"question","time":{"created":1}}],"cursor":{}}"#;
+const EMPTY_TAIL: &str = r#"{"data":[],"cursor":{}}"#;
+
 /// A conversation whose window just gave up, on a server which holds its last two messages.
 fn given_up(bookmark: Bookmark) -> (State, ReadingLane, Arc<AtomicUsize>) {
+    given_up_on(bookmark, SESSION, &[TAIL])
+}
+
+/// `tails` answer the successive reads of the last messages; the last one repeats.
+fn given_up_on(
+    bookmark: Bookmark,
+    session: &'static str,
+    tails: &'static [&'static str],
+) -> (State, ReadingLane, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
     let listener = crate::platform::block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
@@ -19,10 +34,9 @@ fn given_up(bookmark: Bookmark) -> (State, ReadingLane, Arc<AtomicUsize>) {
             let mut request = [0; 4096];
             let n = socket.read(&mut request).await.unwrap_or(0);
             let body = if String::from_utf8_lossy(&request[..n]).contains("/message?") {
-                counted.fetch_add(1, SeqCst);
-                r#"{"data":[{"id":"a1","type":"assistant","time":{"created":2,"completed":3},"content":[{"type":"text","text":"answer"}]},{"id":"u1","type":"user","text":"question","time":{"created":1}}],"cursor":{}}"#
+                tails[counted.fetch_add(1, SeqCst).min(tails.len() - 1)]
             } else {
-                r#"{"data":{"id":"ses"}}"#
+                session
             };
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -57,14 +71,110 @@ fn shown(state: &State) -> Vec<&str> {
     state.messages.iter().map(|row| row.id.as_str()).collect()
 }
 
+fn poll_until(state: &mut State, done: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done(state) {
+        assert!(Instant::now() < deadline, "timed out: {:?}", shown(state));
+        std::thread::sleep(Duration::from_millis(10));
+        poll_chat(state, 8);
+    }
+}
+
+/// The read of the last messages has been answered and taken.
+fn answered(state: &State) -> bool {
+    state.reader.as_ref().unwrap().fast_tail.is_none()
+}
+
+fn send(state: &mut State, lane: &ReadingLane, event: Event) {
+    let generation = lane.demand.current().generation;
+    lane.events.try_send((generation, 0, event)).unwrap();
+    poll_chat(state, 8);
+}
+
+fn text(row: &crate::history::Row) -> String {
+    row.parts
+        .iter()
+        .filter_map(|part| match part {
+            crate::content::Part::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn what_is_undone_among_the_last_messages_is_not_shown() {
+    const UNDONE: &str = r#"{"data":{"id":"ses","revert":{"messageID":"a1"}}}"#;
+    let (mut state, _lane, _) = given_up_on(Bookmark::Latest, UNDONE, &[TAIL]);
+    poll_until(&mut state, answered);
+    assert_eq!(shown(&state), ["u1"]);
+}
+
+#[test]
+fn an_undo_older_than_the_last_messages_shows_none_of_them() {
+    const UNDONE: &str = r#"{"data":{"id":"ses","revert":{"messageID":"u0"}}}"#;
+    let (mut state, _lane, _) = given_up_on(Bookmark::Latest, UNDONE, &[TAIL]);
+    poll_until(&mut state, answered);
+    assert!(state.messages.is_empty());
+}
+
+#[test]
+fn an_empty_read_is_repeated_only_once_the_history_is_reset() {
+    let (mut state, lane, reads) = given_up_on(Bookmark::Latest, SESSION, &[EMPTY_TAIL, TAIL]);
+    poll_until(&mut state, answered);
+    fail(&mut state, &lane);
+    assert_eq!(reads.load(SeqCst), 1);
+
+    send(&mut state, &lane, Event::HistoryInvalidated);
+    fail(&mut state, &lane);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    assert_eq!(shown(&state), ["u1", "a1"]);
+    assert_eq!(reads.load(SeqCst), 2);
+}
+
+#[test]
+fn a_reply_under_way_among_the_last_messages_is_completed_when_it_ends() {
+    let (mut state, lane, reads) = given_up_on(Bookmark::Latest, SESSION, &[OPEN_TAIL, TAIL]);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    assert_eq!(text(&state.messages[1]), "ans");
+
+    // A late start of the same reply empties its row, and newer rows arrive live.
+    for message in [
+        serde_json::json!({"id": "a1", "type": "assistant", "content": []}),
+        serde_json::json!({"id": "u9", "type": "user", "text": "next"}),
+    ] {
+        let message = crate::history::decode_message(&message).unwrap();
+        send(&mut state, &lane, Event::Message(message));
+    }
+    assert_eq!(text(&state.messages[1]), "");
+    assert_eq!(reads.load(SeqCst), 1);
+
+    fail(&mut state, &lane);
+    poll_until(&mut state, |state| text(&state.messages[1]) == "answer");
+    assert_eq!(shown(&state), ["u1", "a1", "u9"]);
+    fail(&mut state, &lane);
+    assert_eq!(reads.load(SeqCst), 2);
+}
+
+#[test]
+fn a_deleted_workspace_takes_the_last_messages_with_it() {
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    send(
+        &mut state,
+        &lane,
+        Event::Workspace(codenomad_client::transport::WorkspaceEvent::Stopped {
+            workspace_id: "ws".into(),
+            deleted: true,
+            temporary_retained: false,
+        }),
+    );
+    assert!(state.messages.is_empty());
+}
+
 #[test]
 fn the_last_messages_are_read_once_and_make_way_for_the_window() {
     let (mut state, lane, reads) = given_up(Bookmark::Latest);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while state.messages.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        poll_chat(&mut state, 8);
-    }
+    poll_until(&mut state, |state| !state.messages.is_empty());
     assert_eq!(shown(&state), ["u1", "a1"]);
     let reader = state.reader.as_ref().unwrap();
     assert!(reader.provisional() && !reader.is_installed());
