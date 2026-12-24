@@ -1,4 +1,5 @@
-//! A Mission role's model field: the closed field and the shared list over the catalogue.
+//! A Mission role's fields: the model field with the shared list over the catalogue, and the
+//! agent and variant selects.
 use super::{
     Candidate, Entry, Highlight, Host, Listing, ModelPreferences, PickerState, entries, overlay,
 };
@@ -239,4 +240,99 @@ pub(crate) fn view<F: Field>(
         );
     }
     control
+}
+
+/// A role's agent or variant select: the default choice over the offered values.
+pub(crate) struct Select<'a> {
+    pub key: &'a str,
+    pub role: &'a str,
+    /// The field's name; it also tells apart a value spelled like the default.
+    pub kind: &'a str,
+    /// Fills its row instead of taking the settings picker width.
+    pub fill: bool,
+    pub disabled: bool,
+    pub open: bool,
+    /// The saved value, listed as unavailable when `available` lacks it.
+    pub current: Option<&'a str>,
+    pub default_label: &'a str,
+}
+
+/// Appends `candidate`, telling it apart with `disambiguator` when already listed.
+pub(crate) fn push_unique_label(labels: &mut Vec<String>, candidate: String, disambiguator: &str) {
+    if !labels.contains(&candidate) {
+        labels.push(candidate);
+        return;
+    }
+    let mut unique = format!("{candidate} ({disambiguator})");
+    let mut suffix = 2usize;
+    while labels.contains(&unique) {
+        unique = format!("{candidate} ({disambiguator} #{suffix})");
+        suffix += 1;
+    }
+    labels.push(unique);
+}
+
+/// The labels and values of a [`Select`], and the saved value's position.
+fn options<'a>(
+    view: &Select<'_>,
+    available: impl IntoIterator<Item = &'a str>,
+) -> (Vec<String>, Vec<Option<String>>, usize) {
+    let available: Vec<&str> = available.into_iter().collect();
+    let mut labels = vec![view.default_label.to_owned()];
+    let mut values: Vec<Option<String>> = vec![None];
+    if let Some(saved) = view.current
+        && !available.iter().any(|&item| item == saved)
+    {
+        let unavailable = t("missions.control.profiles.unavailable");
+        push_unique_label(&mut labels, format!("{saved} · {unavailable}"), saved);
+        values.push(Some(saved.to_owned()));
+    }
+    for item in available {
+        let candidate = if item == view.default_label || labels.iter().any(|label| label == item) {
+            format!("{item} · {}", view.kind)
+        } else {
+            item.to_owned()
+        };
+        push_unique_label(&mut labels, candidate, item);
+        values.push(Some(item.to_owned()));
+    }
+    let current_index = view
+        .current
+        .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
+        .unwrap_or(0);
+    (labels, values, current_index)
+}
+
+/// `choose` receives every pick, the current value included, after the list closes.
+pub(crate) fn select<'a, S: 'static>(
+    view: Select<'_>,
+    available: impl IntoIterator<Item = &'a str>,
+    set_open: impl Fn(&mut S, bool) + Clone + 'static,
+    choose: impl Fn(&mut S, Option<String>) + 'static,
+    layers: &mut Vec<El>,
+) -> El {
+    let (labels, values, current_index) = options(&view, available);
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let label = format!("{} · {}", view.role, view.kind);
+    let picker = if view.fill {
+        chrome::full_picker(view.key, &label, &refs)
+    } else {
+        chrome::picker(view.key, &label, &refs)
+    };
+    let is_open = view.open && !view.disabled;
+    let toggle = set_open.clone();
+    let close = set_open.clone();
+    let control = picker
+        .current(Some(refs[current_index]))
+        .disabled(view.disabled)
+        .open(is_open)
+        .on_toggle(move |s: &mut S| toggle(s, !is_open))
+        .on_close(move |s: &mut S| close(s, false));
+    let control = control.on_choose(move |s: &mut S, value, _| {
+        set_open(s, false);
+        if let Some(pos) = labels.iter().position(|label| label == value) {
+            choose(s, values[pos].clone());
+        }
+    });
+    chrome::build_picker(control, layers)
 }
