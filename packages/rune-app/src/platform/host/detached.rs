@@ -25,9 +25,11 @@ pub(crate) struct DetachedHost {
     pub(crate) cookie_name: String,
     pub(crate) session_id: Option<String>,
     pub(crate) identity: crate::platform::automation::HostIdentity,
+    pub(crate) start_id: String,
 }
 
 pub(crate) struct RenewedSession {
+    pub(crate) start_id: String,
     pub(crate) url: String,
     pub(crate) cookie_name: String,
     pub(crate) session_id: String,
@@ -97,6 +99,7 @@ fn try_attach_existing(
         cookie_name,
         session_id,
         identity: identity.clone(),
+        start_id: record.start_id,
     })
 }
 
@@ -169,6 +172,20 @@ pub(crate) fn connect_or_start(
     config: &LaunchConfig,
     stopping: &AtomicBool,
 ) -> io::Result<DetachedHost> {
+    attach_or_start(config, stopping, true)
+}
+
+/// The launch path for a window that lost its server. It never stops a running server of another
+/// version: an open window joins it.
+pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result<DetachedHost> {
+    attach_or_start(config, stopping, false)
+}
+
+fn attach_or_start(
+    config: &LaunchConfig,
+    stopping: &AtomicBool,
+    allow_version_restart: bool,
+) -> io::Result<DetachedHost> {
     if stopping.load(Ordering::SeqCst) {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -182,7 +199,9 @@ pub(crate) fn connect_or_start(
     let expected_version = crate::platform::updater::current_app_version();
     let identity = make_identity(config);
 
-    if let Some(host) = try_attach_existing(data_dir, expected_version, true, &identity) {
+    if let Some(host) =
+        try_attach_existing(data_dir, expected_version, allow_version_restart, &identity)
+    {
         return Ok(host);
     }
 
@@ -254,6 +273,7 @@ pub(crate) fn renew_session(data_dir: &Path) -> (ManagedRenewal, Option<RenewedS
         Ok(backend) => (
             ManagedRenewal::Renewed(backend),
             Some(RenewedSession {
+                start_id: record.start_id,
                 url: record.url,
                 cookie_name,
                 session_id,

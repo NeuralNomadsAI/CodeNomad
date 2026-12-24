@@ -97,6 +97,7 @@ pub enum ManagedRenewal {
     Renewed(crate::backend::Backend),
     Denied,
     Transient,
+    Unavailable,
 }
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug)]

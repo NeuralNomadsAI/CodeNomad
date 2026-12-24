@@ -70,6 +70,21 @@ stops the server. OpenCode runs as a separate service and survives both.
    the launcher connects but opening a folder fails, follow
    [OpenCode acquisition](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
 
+### A window that loses the local server
+
+Each window watches `runtime.json` and `server.lock`
+([`reattach.rs`](../packages/rune-app/src/platform/host/reattach.rs)) and
+attaches again when another server runs or its own died, then opens the tab's
+folder again under the conversation on screen.
+
+- A record whose lock is free for 1.5 s means the server died: the window starts
+  one by the launch path, at most three times in two minutes, then shows Retry.
+- A removed record means a deliberate stop (Quit Completely, an update, a
+  signal): the window starts nothing and joins the next server that appears.
+- A running server of another version is joined. Only an application launch
+  stops it.
+- A window on a remote server ignores all of this.
+
 The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; restarting
 the server or quitting completely and reopening does. After

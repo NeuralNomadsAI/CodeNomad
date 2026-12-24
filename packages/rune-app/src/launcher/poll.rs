@@ -99,6 +99,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             relayed = true;
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if connection::poll_local_server(s) {
+        relayed = true;
+    }
     if connection::poll_managed_renewal(s, selected.clone(), tx) {
         tx.instant();
         return true;
@@ -330,6 +334,12 @@ pub(super) fn apply_connected_with_meta(
         return;
     };
     let reauthenticated = std::mem::take(&mut l.authentication_required);
+    l.server_unavailable = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let server_replaced = l
+        .host
+        .as_ref()
+        .is_some_and(crate::platform::LocalHost::take_server_replaced);
     let live_ids: Option<HashSet<String>> = if reauthenticated {
         projects
             .as_ref()
@@ -420,11 +430,17 @@ pub(super) fn apply_connected_with_meta(
             crate::workspace::stop_unlisted_detached(s, &live);
         }
         crate::workspace::resume_restored_draft_checks(s, live_ids.as_ref());
+        // The old server process's stream delivers nothing more.
+        #[cfg(not(target_arch = "wasm32"))]
+        if server_replaced {
+            s.incoming = None;
+            s.commands = None;
+        }
         if has_project && s.composer.pending() && s.incoming.is_none() {
             crate::workspace::settle_unconfirmed_pending(s);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !s.composer.pending()
+        if (server_replaced || !s.composer.pending())
             && !s.status_permissions.writing()
             && !job_pending
             && s.screen
@@ -432,13 +448,19 @@ pub(super) fn apply_connected_with_meta(
                 .and_then(|l| l.project.as_ref())
                 .zip(live_ids.as_ref())
                 .is_some_and(|(project, live)| !live.contains(&project.id))
-            && let Some(agent) = s.agent.as_mut()
         {
-            // The server restarted or someone closed the project: only Retry opens it again.
-            agent.mark_scope_missing();
-            s.phase = Phase::Failed;
-            s.show_chat();
-            return;
+            // A restarted server gives each folder a new ID: open it again, as Retry does.
+            if server_replaced {
+                super::reopen_missing(s);
+                return;
+            }
+            if let Some(agent) = s.agent.as_mut() {
+                // Someone closed the project: only Retry opens it again.
+                agent.mark_scope_missing();
+                s.phase = Phase::Failed;
+                s.show_chat();
+                return;
+            }
         }
         if has_project && let Some(id) = selected {
             if (s.composer.pending() && s.incoming.is_some())

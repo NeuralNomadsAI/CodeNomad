@@ -9,6 +9,8 @@ mod lifecycle;
 mod persistent;
 mod protocol;
 #[cfg(not(mobile))]
+pub(crate) mod reattach;
+#[cfg(not(mobile))]
 pub(crate) mod runtime;
 mod service_start;
 use codenomad_client::backend::Backend;
@@ -64,6 +66,8 @@ pub enum ManagedRenewal {
     Renewed(Backend),
     Denied,
     Transient,
+    /// No local server answers and none was started.
+    Unavailable,
 }
 pub struct ChildHost {
     process: OwnedProcess,

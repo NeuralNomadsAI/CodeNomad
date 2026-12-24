@@ -71,6 +71,8 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
 pub(crate) use connection::browse_local;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::retry_local_server;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use connection::start_connection;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -187,6 +189,8 @@ pub struct Launcher {
     pub visits: Visits,
     pub connection: Option<Backend>,
     pub(crate) authentication_required: bool,
+    /// The local server is gone; Retry attaches again.
+    server_unavailable: bool,
     pub(crate) password_required: bool,
     #[cfg(not(target_arch = "wasm32"))]
     access_request: access_request::AccessRequest,
@@ -601,6 +605,7 @@ impl Launcher {
             visits: Visits::default(),
             connection: None,
             authentication_required: false,
+            server_unavailable: false,
             password_required: false,
             #[cfg(not(target_arch = "wasm32"))]
             access_request: Default::default(),
