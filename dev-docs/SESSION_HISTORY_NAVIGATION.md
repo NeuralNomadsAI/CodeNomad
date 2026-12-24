@@ -373,7 +373,8 @@ When the window gives up and the screen has no row for the conversation, the
 tail once, then for the undo boundary from the session
 (`prefetch_last_messages`). It stays a provisional preview: the window replaces
 it and finds the bookmark untouched. A bookmark on an older message gets no
-preview; rows a filter hides stay hidden. Once the window says nothing will ever
+preview, unless the conversation is opened on it with no row on screen and that
+read fails; rows a filter hides stay hidden. Once the window says nothing will ever
 read the history, the client stops retrying. It is asked again only when its
 rows are dropped or the user retries, and, for a reply it caught under way, when
 a failed read reports again: the live reader does not hold that row. That reading
