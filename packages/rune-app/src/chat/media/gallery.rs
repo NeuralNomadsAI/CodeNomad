@@ -89,7 +89,7 @@ pub(super) enum PreviewOrigin {
         index: usize,
         chain: Vec<(Option<Rc<str>>, Rc<str>, (u64, u64))>,
     },
-    #[cfg(test)]
+    /// Opened from [`super::standalone`] or a test: no transcript row owns it.
     Standalone,
 }
 

@@ -1,7 +1,8 @@
 //! Speech capabilities parsing, playback support checks, and host speech API calls.
 use super::{
     SpeechPlaybackMode, SpeechTtsFormat, VoiceConversationCapabilities, VoiceConversationEngine,
-    VoiceConversationProviderCapabilities, js_trim, non_empty_trimmed,
+    VoiceConversationProviderCapabilities, non_empty_trimmed,
+    providers::{SoundProvider, parse_sound_providers},
 };
 use crate::backend::{Backend, read_json};
 use serde_json::{Value, json};
@@ -57,18 +58,19 @@ pub struct SpeechCapabilities {
     pub supports_stt: bool,
     pub supports_tts: bool,
     pub supports_streaming_tts: bool,
-    pub base_url: Option<String>,
     pub stt_model: String,
     pub tts_model: String,
     pub tts_voice: String,
     pub tts_formats: Vec<String>,
     pub streaming_tts_formats: Vec<String>,
-    pub supports_separate_providers: bool,
-    pub separate_providers: bool,
     pub stt_configured: bool,
     pub tts_configured: bool,
-    pub stt_base_url: Option<String>,
-    pub tts_base_url: Option<String>,
+    /// The registered providers; empty when the server keeps no registry.
+    pub sound_providers: Vec<SoundProvider>,
+    /// Who transcribes: a provider id.
+    pub stt_provider: Option<String>,
+    /// Who reads aloud: a provider id.
+    pub tts_provider: Option<String>,
     pub voice_conversation: Option<VoiceConversationCapabilities>,
     pub desktop_voice_conversation_engine: bool,
     /// Version of each notice the user agreed to, by [`live_voice_consent_key`].
@@ -78,6 +80,12 @@ pub struct SpeechCapabilities {
 }
 
 impl SpeechCapabilities {
+    pub fn sound_provider(&self, id: &str) -> Option<&SoundProvider> {
+        self.sound_providers
+            .iter()
+            .find(|provider| provider.id == id)
+    }
+
     pub fn has_desktop_live_voice_consent(
         &self,
         engine: VoiceConversationEngine,
@@ -147,11 +155,6 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
             .map(str::to_owned)
             .collect()
     };
-    let supports_separate_providers = map.contains_key("separateProviders");
-    let separate_providers = map
-        .get("separateProviders")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let stt_configured = map
         .get("sttConfigured")
         .and_then(Value::as_bool)
@@ -201,7 +204,6 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         supports_stt,
         supports_tts,
         supports_streaming_tts,
-        base_url: non_empty_trimmed(map.get("baseUrl")),
         stt_model: map
             .get("sttModel")
             .and_then(Value::as_str)
@@ -219,26 +221,15 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
             .to_owned(),
         tts_formats: string_list("ttsFormats"),
         streaming_tts_formats: string_list("streamingTtsFormats"),
-        supports_separate_providers,
-        separate_providers,
         stt_configured,
         tts_configured,
-        stt_base_url: non_empty_trimmed(map.get("sttBaseUrl")),
-        tts_base_url: non_empty_trimmed(map.get("ttsBaseUrl")),
+        sound_providers: parse_sound_providers(map.get("soundProviders")),
+        stt_provider: non_empty_trimmed(map.get("sttProvider")),
+        tts_provider: non_empty_trimmed(map.get("ttsProvider")),
         voice_conversation,
         desktop_voice_conversation_engine,
         desktop_live_voice_consents,
         direct_call_conversations,
-    })
-}
-
-/// Extract host (including optional port) from an HTTP(S) base URL for display, without leaking paths/userinfo.
-pub fn url_display_host(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(js_trim(raw)).ok()?;
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
     })
 }
 

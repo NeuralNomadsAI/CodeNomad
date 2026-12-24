@@ -8,11 +8,11 @@ Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar ve istat
 2. Bir bölüm seçin. Model seçicide **Provider'ları yönet** ve bildirim geçmişindeki dişli kendi bölümlerini doğrudan açar. Görevler panelindeki dişli **Ayarlar** ekranını açar; orada **Görevler** bölümünü seçin.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 
-Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
+Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses sağlayıcıları, ses adları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 | Durum | Neyi yönetir |
 | --- | --- |
-| CodeNomad yapılandırması | Paylaşılan arayüz tercihleri ve ses API’si, SideCars, Uzaktan Kontrol ve Ortam Değişkenleri gibi **Sunucu ayarı** olarak işaretlenen seçenekler. |
+| CodeNomad yapılandırması | Paylaşılan arayüz tercihleri ve ses sağlayıcıları, ses seçimleri, SideCars, Uzaktan Kontrol ve Ortam Değişkenleri gibi **Sunucu ayarı** olarak işaretlenen seçenekler. |
 | Ses motorları | [Masaüstü dikte motoru](voice.md#desktop-dictation) cihazdaki tüm projeler için geçerlidir. [Sohbet motoru](voice.md#conversation), masaüstü profiline veya tarayıcı profili ile bağlı sunucuya göre seçilir. |
 | Pencere/proje sekmesi düzeni | CodeNomad görünüm durumu: açık paneller, seçili sekmeler, okuyucu durumu ve geri yüklenebilir taslaklar ile düzen. |
 | Genel/Proje OpenCode ayarları | Görüntülenen kapsamda yerel eklenti/yapılandırma değişiklikleri. Proje kontrolleri etkin bir proje/Location gerektirir. |

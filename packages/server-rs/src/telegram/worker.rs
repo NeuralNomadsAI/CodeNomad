@@ -191,7 +191,7 @@ fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> Strin
         (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
         (Sender::Agent, _) => format!("[{}]", thread.title),
     };
-    truncate_utf16(&format!("{header}\n{}", message.text), TELEGRAM_TEXT_UTF16_LIMIT)
+    truncate_utf16(&format!("{header}\n{}", message.readable_text()), TELEGRAM_TEXT_UTF16_LIMIT)
 }
 
 async fn poll_loop(app: Shared, stop: CancellationToken) {

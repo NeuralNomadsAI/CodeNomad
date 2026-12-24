@@ -107,7 +107,7 @@ impl LiveStopReason {
         }
     }
 
-    fn status_key(self) -> &'static str {
+    pub(crate) fn status_key(self) -> &'static str {
         match self {
             Self::Stopped => "voice.live.status.stopped",
             Self::Idle => "voice.live.status.idle",

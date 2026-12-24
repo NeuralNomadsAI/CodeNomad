@@ -1,19 +1,58 @@
 //! Windows voice typing: a click on the microphone focuses the composer, then sends Win+H.
 //! Windows shows its own bar and types into the field: nothing is recorded or shown here.
-use super::{Mode, VoiceHold, guard::DictationScope, unavailable_reason};
-use crate::{State, platform};
+use super::{
+    Mode, VoiceHold, availability::system_engine, guard::DictationScope, unavailable_reason,
+};
+use crate::{
+    State,
+    platform::{self, speech::SystemDictation},
+};
 use rune::Tx;
 use rune_theme_codenomad::composer::VoiceHoldEvent;
 
-/// How long a click waits for the composer's focus and for held modifiers to be released.
+/// Time for the focus asked at the click to be applied.
+const SETTLE_SECONDS: f64 = 0.1;
+/// How long the field's focus and the release of held modifiers are waited for.
 const WAIT_SECONDS: f64 = 2.0;
 const RETRY: std::time::Duration = std::time::Duration::from_millis(30);
 
 /// A click whose shortcut is still to be sent.
 pub(super) struct Request {
     scope: DictationScope,
-    /// The first poll after the click: the focus it asked for is applied after that frame.
-    seen: Option<(u64, f64)>,
+    /// When the first poll after the click tried.
+    since: Option<f64>,
+}
+
+/// Where voice typing's shortcut stands after a try.
+pub(crate) enum Shortcut {
+    /// Another try is scheduled.
+    Waiting,
+    /// What the system answered: `false` when it could not send.
+    Sent(bool),
+    GaveUp,
+}
+
+/// One try at Win+H, for every microphone that opens voice typing. It leaves once the focus had
+/// time to be applied, when the caller is `ready` and no modifier is held, which `send` answers
+/// with `None`. Timed, not counted in frames: a retry is a poll outside any frame.
+pub(crate) fn try_shortcut(
+    since: &mut Option<f64>,
+    tx: &mut Tx,
+    ready: bool,
+    send: impl FnOnce() -> Option<bool>,
+) -> Shortcut {
+    let waited = tx.clock() - *since.get_or_insert(tx.clock());
+    if waited > WAIT_SECONDS {
+        return Shortcut::GaveUp;
+    }
+    if ready
+        && waited >= SETTLE_SECONDS
+        && let Some(sent) = send()
+    {
+        return Shortcut::Sent(sent);
+    }
+    tx.wake_after(RETRY);
+    Shortcut::Waiting
 }
 
 /// Win+H toggles, so it is sent once per activation, on release.
@@ -51,7 +90,7 @@ pub(super) fn release(s: &mut State, hold: VoiceHold) -> bool {
     s.composer.voice.set_error(None);
     s.composer.voice.typing = Some(Request {
         scope: DictationScope::capture(s),
-        seen: None,
+        since: None,
     });
     true
 }
@@ -64,30 +103,27 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.composer.voice.mode != Mode::Dictation
         || !request.scope.matches(&DictationScope::capture(s))
         || unavailable_reason(s).is_some()
+        // Chosen since the click: Win+H is no longer wanted.
+        || system_engine(s) != Some(SystemDictation::VoiceTyping)
     {
         return false;
     }
-    let first = request.seen.is_none();
-    let (frame, since) = *request.seen.get_or_insert_with(|| {
+    let first = request.since.is_none();
+    if first {
         tx.focus("composer", false);
-        (tx.frame_id(), tx.clock())
-    });
-    if tx.clock() - since > WAIT_SECONDS {
-        return false;
     }
-    if tx.frame_id() > frame && s.draft.focused {
-        match platform::speech::open_voice_typing() {
-            Some(true) => return false,
-            Some(false) => {
-                s.composer
-                    .voice
-                    .set_error(Some("promptInput.voiceInput.error.transcribe"));
-                return true;
-            }
-            None => {}
+    let send = platform::speech::open_voice_typing;
+    match try_shortcut(&mut request.since, tx, s.draft.focused, send) {
+        Shortcut::Waiting => {
+            s.composer.voice.typing = Some(request);
+            first
         }
+        Shortcut::Sent(false) => {
+            s.composer
+                .voice
+                .set_error(Some("promptInput.voiceInput.error.transcribe"));
+            true
+        }
+        Shortcut::Sent(true) | Shortcut::GaveUp => false,
     }
-    s.composer.voice.typing = Some(request);
-    tx.wake_after(RETRY);
-    first
 }

@@ -8,7 +8,6 @@ use crate::{
     },
     tokens,
 };
-use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use rune::{El, ScrollSpec};
 use rune_kit::{Markdown, MarkdownRenderers, MissingImage, Placement};
 use std::{cell::RefCell, time::Duration};
@@ -59,27 +58,8 @@ fn prepared_excerpt(text: &str) -> (String, String) {
 }
 
 fn rendered_words(source: &str) -> String {
-    let mut rendered = String::new();
-    let options =
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(source, options) {
-        match event {
-            Event::Text(text) | Event::Code(text) => rendered.push_str(&text),
-            Event::SoftBreak
-            | Event::HardBreak
-            | Event::End(
-                TagEnd::Paragraph
-                | TagEnd::Heading(_)
-                | TagEnd::Item
-                | TagEnd::CodeBlock
-                | TagEnd::TableCell
-                | TagEnd::TableHead
-                | TagEnd::TableRow,
-            ) => rendered.push(' '),
-            _ => {}
-        }
-    }
-    rendered.split_whitespace().collect::<Vec<_>>().join(" ")
+    let plain = markdown::plain_text(source, false);
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn surface(

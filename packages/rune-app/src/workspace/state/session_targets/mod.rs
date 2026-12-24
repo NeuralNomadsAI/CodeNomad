@@ -3,6 +3,7 @@
 mod authorize;
 mod walk;
 
+pub(crate) use self::authorize::directory_backend;
 use self::authorize::{AuthorizedTab, WindowGuards, authorized_tab, disambiguated_labels};
 use super::{State, Tx, Ui, active_session, close_mission_reader, tabs};
 use std::{cell::OnceCell, rc::Rc};

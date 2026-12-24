@@ -347,6 +347,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 | `device-tabs` | The UI state API maps `deviceTabs.mobile` to the authenticated pairing. Paired clients keep pending history in memory until the host advertises this capability. |
 | `device-tab-windows` | Paired mobile browser documents publish separate open-tab snapshots. The server combines the latest snapshots for each pairing and deduplicates entries by destination. |
 | `speech`, `previews`, `sidecars`, `remote-control`, `opencode-admin`, `config-files` | Voice, previews, SideCars, Remote Access, OpenCode and Config Files |
+| `direct-attachments` | [Files in a Direct reply](DIRECT_CHANNEL.md#files-in-a-reply) |
 
 ## Feature Ownership
 

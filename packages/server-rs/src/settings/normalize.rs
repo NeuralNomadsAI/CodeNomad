@@ -1,6 +1,7 @@
 use crate::shared::js_trim;
 use serde_json::{Value, json};
 
+use super::sound_providers::same_url;
 use super::{Failure, document::Doc};
 
 /// `normalizeServerConfigOwner`.
@@ -35,7 +36,7 @@ fn vc_trimmed(v: Option<&Value>) -> Option<&str> {
 fn vc_valid_api_key(v: Option<&Value>) -> bool {
     vc_trimmed(v).is_some_and(|s| !s.is_empty() && s.len() <= 4096 && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
 }
-fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
+pub(super) fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
     vc_trimmed(v).filter(|s| {
         !s.is_empty()
             && s.len() <= 256
@@ -43,7 +44,7 @@ fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
     })
 }
-fn vc_valid_voice(v: Option<&Value>) -> Option<&str> {
+pub(super) fn vc_valid_voice(v: Option<&Value>) -> Option<&str> {
     vc_trimmed(v).filter(|s| {
         !s.is_empty()
             && s.len() <= 128
@@ -108,7 +109,7 @@ fn sanitize_voice_conversation(value: &Value) -> Option<Value> {
             return json!({ "hasApiKey": false });
         };
         let mut out = Doc::new();
-        out.insert("hasApiKey".into(), json!(vc_valid_api_key(raw.get("apiKey"))));
+        out.insert("hasApiKey".into(), json!(vc_trimmed(raw.get("apiKey")).is_some_and(|key| !key.is_empty())));
         if let Some(model) = vc_valid_model(raw.get("model"))
             && !secrets.contains(&model)
         {
@@ -128,7 +129,8 @@ fn sanitize_voice_conversation(value: &Value) -> Option<Value> {
     }))
 }
 
-/// `sanitizeServerOwner`: speech and voiceConversation keys are replaced by `hasApiKey`.
+/// `sanitizeServerOwner`: speech, voiceConversation and soundProviders keys are replaced by
+/// `hasApiKey`.
 pub(super) fn sanitize_server(mut server: Doc) -> Doc {
     if let Some(vc) = server.remove("voiceConversation").and_then(|v| sanitize_voice_conversation(&v)) {
         server.insert("voiceConversation".into(), vc);
@@ -140,6 +142,11 @@ pub(super) fn sanitize_server(mut server: Doc) -> Doc {
             json!(key.as_ref().and_then(Value::as_str).is_some_and(|s| !js_trim(s).is_empty())),
         );
     };
+    if let Some(Value::Object(providers)) = server.get_mut("soundProviders") {
+        providers.retain(|_, entry| entry.as_object_mut().map(hide).is_some());
+    } else {
+        server.remove("soundProviders");
+    }
     let Some(Value::Object(speech)) = server.get_mut("speech") else {
         server.remove("speech");
         return server;
@@ -195,7 +202,9 @@ pub(super) fn speech_pairing(patch: &Value, current: &Doc) -> Value {
     let current = current.get("speech").and_then(Value::as_object);
     let url = |o: Option<&Doc>| o.and_then(|o| o.get("baseUrl")).filter(|v| !v.is_null()).cloned().unwrap_or(json!(""));
     let unpaired = |patch: &Doc, current: Option<&Doc>| {
-        patch.contains_key("baseUrl") && !patch.contains_key("apiKey") && url(Some(patch)) != url(current)
+        let (next, before) = (url(Some(patch)), url(current));
+        let moved = next != before && !next.as_str().zip(before.as_str()).is_some_and(|(a, b)| same_url(a, b));
+        patch.contains_key("baseUrl") && !patch.contains_key("apiKey") && moved
     };
     if unpaired(speech, current) {
         speech.insert("apiKey".into(), Value::Null);

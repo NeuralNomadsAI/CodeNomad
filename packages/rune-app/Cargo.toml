@@ -70,6 +70,8 @@ tempfile = "3"
 [target.'cfg(target_os = "windows")'.dependencies]
 codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
 codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
+# Renamed: the application has its own modules called `windows`.
+windows-media = { package = "windows", version = "0.62.2", features = ["Media_Core", "Media_SpeechSynthesis", "Storage_Streams"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 libc = "0.2"

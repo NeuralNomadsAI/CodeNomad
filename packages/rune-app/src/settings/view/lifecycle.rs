@@ -241,6 +241,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     )
                 });
                 let speech_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.speech.sound.shown =
+                        s.section == Section::Providers && s.confirm_close.is_none() && !s.closing;
                     s.speech.poll(
                         &mut prefs,
                         &wake,
@@ -331,7 +333,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 && s.section == Section::OpenCode
                 && s.opencode.dismiss_overlays()
             {
-            } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
+            } else if s.section == Section::Providers
+                && (s.providers.dismiss_modal(tx) || s.speech.sound.dismiss_modal())
+            {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();
             } else if s.section == Section::General

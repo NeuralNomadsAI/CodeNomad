@@ -2,6 +2,7 @@ use super::{
     Cx, El, Layout, Preferences, Section, Window, chrome, col, general, layout,
     notification_settings, opencode, providers, t,
 };
+use rune_theme_codenomad::Space;
 
 pub(super) fn content(
     s: &Window,
@@ -131,19 +132,32 @@ pub(super) fn content(
                 !s.closing && s.confirm_close.is_none(),
                 layers,
                 |s: &mut Window| &mut *s.speech,
+                |s: &mut Window, tx| {
+                    s.select_nav_section(Section::Providers.nav_key(), Some(tx));
+                },
             ),
         ),
         Section::Providers => (
             "providers",
-            providers::view(
-                s,
-                prefs.can_retry()
-                    && prefs
-                        .provider_target
-                        .as_ref()
-                        .is_some_and(providers::Target::online),
-                layers,
-            ),
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(providers::view(
+                    s,
+                    prefs.can_retry()
+                        && prefs
+                            .provider_target
+                            .as_ref()
+                            .is_some_and(providers::Target::online),
+                    layers,
+                ))
+                // The server's own configuration: no project is needed.
+                .child(s.speech.sound_view(
+                    &s.shared,
+                    !s.closing && s.confirm_close.is_none(),
+                    layers,
+                    |s: &mut Window| &mut *s.speech,
+                )),
         ),
         Section::Missions => (
             "missions",

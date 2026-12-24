@@ -4,7 +4,7 @@ L’authentification des fournisseurs appartient au service OpenCode connecté, 
 
 ## Connecter un fournisseur de modèles ou de recherche {#connect}
 
-1. Ouvrez un espace de travail, puis **Paramètres → Fournisseurs**. **Modèles** est déplié au départ ; dépliez **Recherche web** pour les fournisseurs de recherche. **Images** regroupe les réglages d'images.
+1. Ouvrez un espace de travail, puis **Paramètres → Fournisseurs**. **Modèles** est déplié au départ ; dépliez **Recherche web** pour les fournisseurs de recherche. **Images** regroupe les réglages d'images. **Voix** les [fournisseurs vocaux](#voice).
 2. Dans ce groupe, choisissez **Sélectionner un fournisseur**, puis **Connecter**. Pour un fournisseur de modèles déjà présent dans la liste, utilisez **Ajouter un compte** (+) dans sa ligne, y compris pour sa première connexion.
 3. Pour un fournisseur de modèles, effectuez la **Méthode d'authentification** native proposée : clé API, OAuth ou commande. Pour OAuth, utilisez **Ouvrir la page d'autorisation** et ne soumettez un code d’autorisation que si demandé. Les fournisseurs de recherche se connectent avec une clé API.
 4. Vérifiez la ligne du fournisseur configuré après la fin.
@@ -111,6 +111,10 @@ Gardez les jetons/cookies hors de l’historique shell, des captures et des rapp
 Les changements s’enregistrent automatiquement. **Par défaut / hérité** utilise la configuration héritée ou le choix natif enregistré ; un remplacement Projet l’emporte sur Global. **Désactivé** coupe la recherche à la portée sélectionnée ; **Fournisseur automatique** demande la sélection automatique native. **Déconnecter** retire une clé de recherche enregistrée ; une connexion fournie par une variable d’environnement est indiquée en lecture seule et n’a pas de **Déconnecter**.
 
 Les identifiants de recherche restent globaux au service même si le choix du fournisseur est propre au Projet. Enregistrer une clé ne la sélectionne pas comme recherche par défaut. Pour la configuration native, voir la [documentation OpenCode](https://opencode.ai/v2/docs/) et la [configuration d’OpenCode](opencode.md).
+
+## Fournisseurs vocaux {#voice}
+
+Dans **Paramètres → Fournisseurs**, dépliez **Voix**. On y trouve **OpenAI**, **Gemini** et les services compatibles avec l’API vocale d’OpenAI que vous ajoutez, chacun avec l’état de sa clé, ce qu’il sait faire et ses actions. L’ajout et la modification ouvrent une boîte de dialogue ; effacer une clé ou retirer un service demande confirmation. Ce sont des réglages du serveur CodeNomad, disponibles sans projet ouvert, entre lesquels [Voix](voice.md#configure) choisit.
 
 ## Génération et stockage d'images {#images}
 

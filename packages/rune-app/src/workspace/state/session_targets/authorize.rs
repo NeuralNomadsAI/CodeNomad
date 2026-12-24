@@ -308,6 +308,23 @@ pub(super) fn authorized_tab<'a>(
     })
 }
 
+/// The connection of the open project on `host` that serves `directory`: its folder or one of
+/// its worktrees.
+pub(crate) fn directory_backend(s: &State, host: &Backend, directory: &str) -> Option<Backend> {
+    let ui = s.workspace.as_ref()?;
+    let directory = exact_key(directory)?;
+    (0..ui.entries.len()).find_map(|index| {
+        let tab = authorized_tab(ui, index, s)?;
+        (same_host_binding(tab.backend, host)
+            && tab.dir_is_served(&directory)
+            && !tab.dir_in_nested_tab(&directory))
+        .then(|| Backend {
+            workspace: tab.project.id.clone(),
+            ..tab.backend.clone()
+        })
+    })
+}
+
 impl AuthorizedTab<'_> {
     pub(super) fn matches_target(&self, target: &SessionTarget) -> bool {
         let tab = &target.tab;

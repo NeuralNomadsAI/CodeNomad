@@ -13,13 +13,13 @@ use crate::settings::{
     Kind, Settings,
     document::{self, Doc},
     profile,
+    sound_providers::{GEMINI, KeyState, OPENAI, Registry, canonical_base_url},
 };
 
 pub(super) const DEFAULT_PROVIDER: &str = "openai-compatible";
-pub(super) const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
-pub(super) const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
-pub(super) const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
-pub(super) const DEFAULT_TTS_VOICE: &str = "alloy";
+pub(super) use crate::settings::sound_providers::{
+    DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, DEFAULT_TTS_VOICE, OPENAI_BASE_URL as DEFAULT_BASE_URL,
+};
 pub(super) const DEFAULT_TTS_FORMAT: &str = "mp3";
 pub(super) const LIVE_VOICE_NOTICE_VERSION: u64 = 2;
 
@@ -36,6 +36,12 @@ pub(super) struct NormalizedSpeechSettings {
 
 #[derive(Debug)]
 pub(super) struct InvalidSpeechConfig;
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Stt,
+    Tts,
+}
 
 #[derive(Debug)]
 pub(super) enum DesktopStoreError {
@@ -54,20 +60,6 @@ pub(super) use crate::shared::js_trim;
 fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
     value.map(js_trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
-
-fn env_non_empty(settings: &Settings, key: &str) -> Option<String> {
-    #[cfg(test)]
-    if let Some((api_key, base_url)) = settings.speech_env_for_test() {
-        return match key {
-            "OPENAI_API_KEY" => api_key.filter(|s| !s.is_empty()),
-            "OPENAI_BASE_URL" => base_url.filter(|s| !s.is_empty()),
-            _ => None,
-        };
-    }
-    let _ = settings;
-    env::var(key).ok().filter(|s| !s.is_empty())
-}
-
 pub(super) fn parse_tts_format(raw: &str) -> Option<&'static str> {
     match raw {
         "mp3" => Some("mp3"),
@@ -87,25 +79,11 @@ pub(super) fn parse_voice_engine(raw: &str) -> Option<&'static str> {
     }
 }
 
-struct ParsedDirection {
-    api_key: Option<String>,
-    base_url: Option<String>,
-    model: Option<String>,
-}
-
 struct ParsedSpeech {
     provider: Option<String>,
-    api_key: Option<String>,
-    base_url: Option<String>,
-    stt_model: Option<String>,
-    tts_model: Option<String>,
-    tts_voice: Option<String>,
     tts_format: Option<&'static str>,
     separate_providers: bool,
-    stt: ParsedDirection,
-    tts: ParsedDirection,
 }
-
 fn opt_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>, InvalidSpeechConfig> {
     match map.get(key) {
         None => Ok(None),
@@ -122,18 +100,27 @@ fn nullish_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>,
     }
 }
 
-fn parse_direction(map: &Map<String, Value>, key: &str) -> Result<ParsedDirection, InvalidSpeechConfig> {
-    match map.get(key) {
-        None => Ok(ParsedDirection { api_key: None, base_url: None, model: None }),
-        Some(Value::Object(obj)) => Ok(ParsedDirection {
-            api_key: nullish_string(obj, "apiKey")?,
-            base_url: nullish_string(obj, "baseUrl")?,
-            model: nullish_string(obj, "model")?,
-        }),
-        Some(_) => Err(InvalidSpeechConfig),
+/// The registry reads the keys, URLs, models and voices; a malformed one still fails here.
+fn check_older_fields(speech: &Map<String, Value>) -> Result<(), InvalidSpeechConfig> {
+    for key in ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice"] {
+        opt_string(speech, key)?;
     }
+    for key in ["sttProvider", "ttsProvider"] {
+        nullish_string(speech, key)?;
+    }
+    for direction in ["stt", "tts"] {
+        match speech.get(direction) {
+            None => {}
+            Some(Value::Object(fields)) => {
+                for key in ["apiKey", "baseUrl", "model"] {
+                    nullish_string(fields, key)?;
+                }
+            }
+            Some(_) => return Err(InvalidSpeechConfig),
+        }
+    }
+    Ok(())
 }
-
 fn parse_server_speech(server: &Doc) -> Result<ParsedSpeech, InvalidSpeechConfig> {
     let empty = Map::new();
     let speech = match server.get("speech") {
@@ -151,133 +138,48 @@ fn parse_server_speech(server: &Doc) -> Result<ParsedSpeech, InvalidSpeechConfig
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err(InvalidSpeechConfig),
     };
-    Ok(ParsedSpeech {
-        provider: opt_string(speech, "provider")?,
-        api_key: opt_string(speech, "apiKey")?,
-        base_url: opt_string(speech, "baseUrl")?,
-        stt_model: opt_string(speech, "sttModel")?,
-        tts_model: opt_string(speech, "ttsModel")?,
-        tts_voice: opt_string(speech, "ttsVoice")?,
-        tts_format,
-        separate_providers,
-        stt: parse_direction(speech, "stt")?,
-        tts: parse_direction(speech, "tts")?,
-    })
+    check_older_fields(speech)?;
+    Ok(ParsedSpeech { provider: opt_string(speech, "provider")?, tts_format, separate_providers })
 }
-
-fn canonical_base_url(raw: &str) -> Option<reqwest::Url> {
-    let with_slash = if raw.ends_with('/') { raw.to_owned() } else { format!("{raw}/") };
-    let url = reqwest::Url::parse(&with_slash).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    Some(url)
-}
-
-fn env_api_key_for_base_url(settings: &Settings, yaml_base_url: Option<&str>) -> Option<String> {
-    let env_key = env_non_empty(settings, "OPENAI_API_KEY")?;
-    let Some(yaml_url) = yaml_base_url else {
-        return Some(env_key);
-    };
-    // Allow OPENAI_API_KEY with an explicit YAML baseUrl only when it resolves to the
-    // exact host-configured OPENAI_BASE_URL (or OpenAI's default URL when unset), so a
-    // remote-patched foreign baseUrl can never exfiltrate the host environment key.
-    let candidate = canonical_base_url(yaml_url)?;
-    let env_base = env_non_empty(settings, "OPENAI_BASE_URL");
-    let trusted = canonical_base_url(env_base.as_deref().unwrap_or(DEFAULT_BASE_URL))?;
-    (candidate == trusted).then_some(env_key)
-}
-
-fn resolve_shared(settings: &Settings, speech: &ParsedSpeech) -> NormalizedSpeechSettings {
-    let shared_base_url = non_empty_trimmed(speech.base_url.as_deref());
-    let env_api_key = env_api_key_for_base_url(settings, shared_base_url.as_deref());
+/// The chosen provider's key, URL, model and voice.
+fn resolve(settings: &Settings, server: &Doc, speech: &ParsedSpeech, direction: Direction) -> NormalizedSpeechSettings {
+    let registry = Registry::load(settings, server);
+    // An unknown id gets no key.
+    let provider = registry.get(match direction {
+        Direction::Stt => &registry.stt,
+        Direction::Tts => &registry.tts,
+    });
+    let model = provider.and_then(|provider| match direction {
+        Direction::Stt => provider.stt_model.as_ref(),
+        Direction::Tts => provider.tts_model.as_ref(),
+    });
+    let or = |value: Option<&String>, fallback: &str| value.map_or_else(|| fallback.to_owned(), String::clone);
     NormalizedSpeechSettings {
         provider: non_empty_trimmed(speech.provider.as_deref()).unwrap_or_else(|| DEFAULT_PROVIDER.into()),
-        api_key: non_empty_trimmed(speech.api_key.as_deref()).or(env_api_key),
-        base_url: shared_base_url.or_else(|| env_non_empty(settings, "OPENAI_BASE_URL")),
-        stt_model: non_empty_trimmed(speech.stt_model.as_deref()).unwrap_or_else(|| DEFAULT_STT_MODEL.into()),
-        tts_model: non_empty_trimmed(speech.tts_model.as_deref()).unwrap_or_else(|| DEFAULT_TTS_MODEL.into()),
-        tts_voice: non_empty_trimmed(speech.tts_voice.as_deref()).unwrap_or_else(|| DEFAULT_TTS_VOICE.into()),
+        api_key: provider.filter(|_| model.is_some()).and_then(|provider| provider.key.clone()),
+        base_url: provider.map(|provider| provider.base_url.clone()).filter(|url| !url.is_empty()),
+        stt_model: or(model, DEFAULT_STT_MODEL),
+        tts_model: or(model, DEFAULT_TTS_MODEL),
+        tts_voice: or(provider.and_then(|provider| provider.tts_voice.as_ref()), DEFAULT_TTS_VOICE),
         tts_format: speech.tts_format.unwrap_or(DEFAULT_TTS_FORMAT),
     }
 }
-
-fn resolve_directional(
+fn resolve_direction(
     settings: &Settings,
-    speech: &ParsedSpeech,
-    dir: &ParsedDirection,
-    is_stt: bool,
-) -> NormalizedSpeechSettings {
-    if !speech.separate_providers {
-        return resolve_shared(settings, speech);
-    }
-    let shared_base_url = non_empty_trimmed(speech.base_url.as_deref());
-    let raw_dir_base_url = non_empty_trimmed(dir.base_url.as_deref());
-    let dir_api_key = non_empty_trimmed(dir.api_key.as_deref());
-    let dir_base_url = if dir_api_key.is_some() {
-        raw_dir_base_url
-    } else {
-        raw_dir_base_url.filter(|u| shared_base_url.as_deref() != Some(u.as_str()))
-    };
-    let has_complete = dir_api_key.is_some() && dir_base_url.is_some();
-    let has_none = dir_api_key.is_none() && dir_base_url.is_none();
-    let api_key = if has_complete {
-        dir_api_key
-    } else if has_none {
-        let env_api_key = env_api_key_for_base_url(settings, shared_base_url.as_deref());
-        non_empty_trimmed(speech.api_key.as_deref()).or(env_api_key)
-    } else {
-        None
-    };
-    let base_url = if has_complete || has_none {
-        dir_base_url.or(shared_base_url).or_else(|| env_non_empty(settings, "OPENAI_BASE_URL"))
-    } else {
-        dir_base_url
-    };
-    let dir_model = non_empty_trimmed(dir.model.as_deref());
-    let (stt_model, tts_model) = if is_stt {
-        (
-            dir_model
-                .or_else(|| non_empty_trimmed(speech.stt_model.as_deref()))
-                .unwrap_or_else(|| DEFAULT_STT_MODEL.into()),
-            non_empty_trimmed(speech.tts_model.as_deref()).unwrap_or_else(|| DEFAULT_TTS_MODEL.into()),
-        )
-    } else {
-        (
-            non_empty_trimmed(speech.stt_model.as_deref()).unwrap_or_else(|| DEFAULT_STT_MODEL.into()),
-            dir_model
-                .or_else(|| non_empty_trimmed(speech.tts_model.as_deref()))
-                .unwrap_or_else(|| DEFAULT_TTS_MODEL.into()),
-        )
-    };
-    NormalizedSpeechSettings {
-        provider: non_empty_trimmed(speech.provider.as_deref()).unwrap_or_else(|| DEFAULT_PROVIDER.into()),
-        api_key,
-        base_url,
-        stt_model,
-        tts_model,
-        tts_voice: non_empty_trimmed(speech.tts_voice.as_deref()).unwrap_or_else(|| DEFAULT_TTS_VOICE.into()),
-        tts_format: speech.tts_format.unwrap_or(DEFAULT_TTS_FORMAT),
-    }
+    direction: Direction,
+) -> Result<NormalizedSpeechSettings, InvalidSpeechConfig> {
+    let server = settings.owner(Kind::Config, "server");
+    let speech = parse_server_speech(&server)?;
+    Ok(resolve(settings, &server, &speech, direction))
 }
 
 pub(super) fn resolve_stt_settings(settings: &Settings) -> Result<NormalizedSpeechSettings, InvalidSpeechConfig> {
-    let server = settings.owner(Kind::Config, "server");
-    let speech = parse_server_speech(&server)?;
-    Ok(resolve_directional(settings, &speech, &speech.stt, true))
+    resolve_direction(settings, Direction::Stt)
 }
 
 pub(super) fn resolve_tts_settings(settings: &Settings) -> Result<NormalizedSpeechSettings, InvalidSpeechConfig> {
-    let server = settings.owner(Kind::Config, "server");
-    let speech = parse_server_speech(&server)?;
-    Ok(resolve_directional(settings, &speech, &speech.tts, false))
+    resolve_direction(settings, Direction::Tts)
 }
-
 fn has_desktop_identity(settings: &Settings) -> bool {
     #[cfg(test)]
     if let Some((ref identity, _)) = settings.desktop_voice_env_for_test() {
@@ -374,10 +276,10 @@ pub(super) enum VoiceConversationProvider {
 }
 
 impl VoiceConversationProvider {
-    pub(super) fn config_key(self) -> &'static str {
+    fn sound_provider(self) -> &'static str {
         match self {
-            Self::GeminiLive => "geminiLive",
-            Self::OpenAiRealtime => "openaiRealtime",
+            Self::GeminiLive => GEMINI,
+            Self::OpenAiRealtime => OPENAI,
         }
     }
 }
@@ -390,18 +292,9 @@ pub(super) struct VoiceConversationProviderSettings {
     pub voice: Option<String>,
 }
 
-fn vc_trimmed(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(js_trim)
-}
-
-fn vc_valid_api_key(value: Option<&Value>) -> Option<String> {
-    vc_trimmed(value)
-        .filter(|s| !s.is_empty() && s.len() <= 4096 && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
-        .map(str::to_owned)
-}
-
-fn vc_valid_model(value: Option<&Value>) -> Option<String> {
-    vc_trimmed(value)
+fn vc_valid_model(value: Option<&str>) -> Option<String> {
+    value
+        .map(js_trim)
         .filter(|s| {
             !s.is_empty()
                 && s.len() <= 256
@@ -411,59 +304,49 @@ fn vc_valid_model(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn vc_valid_voice(value: Option<&Value>) -> Result<Option<String>, ()> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(other) => vc_trimmed(Some(other))
-            .filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 128
-                    && s.as_bytes()[0].is_ascii_alphanumeric()
-                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-            })
-            .map(|s| Some(s.to_owned()))
-            .ok_or(()),
-    }
+fn vc_valid_voice(value: &str) -> Option<String> {
+    Some(js_trim(value))
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .map(str::to_owned)
 }
-
 pub(super) fn resolve_voice_conversation_provider(
     settings: &Settings,
     provider: VoiceConversationProvider,
 ) -> Option<VoiceConversationProviderSettings> {
     let server = settings.owner(Kind::Config, "server");
-    let raw = server.get("voiceConversation")?.as_object()?.get(provider.config_key())?.as_object()?;
-    if !raw.keys().all(|k| matches!(k.as_str(), "apiKey" | "model" | "voice")) {
-        return None;
-    }
-    let api_key = vc_valid_api_key(raw.get("apiKey"))?;
-    let model = vc_valid_model(raw.get("model"))?;
-    let voice = vc_valid_voice(raw.get("voice")).ok()?;
-    Some(VoiceConversationProviderSettings { provider, api_key, model, voice })
+    conversation_provider(&Registry::load(settings, &server), provider)
 }
 
-pub(super) fn voice_conversation_capabilities(settings: &Settings) -> Value {
-    let gemini = resolve_voice_conversation_provider(settings, VoiceConversationProvider::GeminiLive).is_some();
-    let openai = resolve_voice_conversation_provider(settings, VoiceConversationProvider::OpenAiRealtime).is_some();
-    json!({
-        "geminiLive": { "configured": gemini },
-        "openaiRealtime": { "configured": openai },
-    })
+fn conversation_provider(
+    registry: &Registry,
+    provider: VoiceConversationProvider,
+) -> Option<VoiceConversationProviderSettings> {
+    // Both live services have fixed URLs: only the OpenAI and Gemini entries serve them.
+    let entry = registry.get(provider.sound_provider())?;
+    let api_key = entry.key.clone()?;
+    let model = vc_valid_model(entry.live_model.as_deref())?;
+    let voice = match &entry.live_voice {
+        None => None,
+        Some(voice) => Some(vc_valid_voice(voice)?),
+    };
+    Some(VoiceConversationProviderSettings { provider, api_key, model, voice })
 }
 
 pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<Value, ()> {
     let server = settings.owner(Kind::Config, "server");
     let speech = parse_server_speech(&server).map_err(|_| ())?;
+    let registry = Registry::load(settings, &server);
     let separate = speech.separate_providers;
-    let stt = resolve_directional(settings, &speech, &speech.stt, true);
-    let tts = resolve_directional(settings, &speech, &speech.tts, false);
+    let stt = resolve(settings, &server, &speech, Direction::Stt);
+    let tts = resolve(settings, &server, &speech, Direction::Tts);
     let stt_configured = stt.api_key.is_some();
     let tts_configured = tts.api_key.is_some();
     let configured = if separate { stt_configured && tts_configured } else { stt_configured || tts_configured };
-    let shared_base_url = if separate {
-        None
-    } else {
-        non_empty_trimmed(speech.base_url.as_deref()).or_else(|| env_non_empty(settings, "OPENAI_BASE_URL"))
-    };
     let desktop_engine = is_local && has_desktop_identity(settings);
 
     let mut out = Map::new();
@@ -474,9 +357,6 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("supportsTts".into(), json!(true));
     out.insert("supportsStreamingTts".into(), json!(true));
     out.insert("supportsLiveStt".into(), json!(uses_live_transcription(&stt.stt_model)));
-    if let Some(url) = shared_base_url {
-        out.insert("baseUrl".into(), json!(url));
-    }
     out.insert("sttModel".into(), json!(stt.stt_model));
     out.insert("ttsModel".into(), json!(tts.tts_model));
     out.insert("ttsVoice".into(), json!(tts.tts_voice));
@@ -485,18 +365,24 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("separateProviders".into(), json!(separate));
     out.insert("sttConfigured".into(), json!(stt_configured));
     out.insert("ttsConfigured".into(), json!(tts_configured));
+    out.insert("soundProviders".into(), public_providers(&registry));
+    if registry.get(&registry.stt).is_some() {
+        out.insert("sttProvider".into(), json!(registry.stt));
+    }
+    if registry.get(&registry.tts).is_some() {
+        out.insert("ttsProvider".into(), json!(registry.tts));
+    }
     out.insert("desktopVoiceConversationEngine".into(), json!(desktop_engine));
     // A Direct call of this server also acts on ordinary conversations.
     out.insert("directCallConversations".into(), json!(true));
-    if separate {
-        if let Some(url) = stt.base_url {
-            out.insert("sttBaseUrl".into(), json!(url));
-        }
-        if let Some(url) = tts.base_url {
-            out.insert("ttsBaseUrl".into(), json!(url));
-        }
-    }
-    out.insert("voiceConversation".into(), voice_conversation_capabilities(settings));
+    let live = |provider| json!({ "configured": conversation_provider(&registry, provider).is_some() });
+    out.insert(
+        "voiceConversation".into(),
+        json!({
+            "geminiLive": live(VoiceConversationProvider::GeminiLive),
+            "openaiRealtime": live(VoiceConversationProvider::OpenAiRealtime),
+        }),
+    );
     if desktop_engine {
         let mut consent = Map::new();
         for engine in CONSENTS {
@@ -507,4 +393,35 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
         out.insert("desktopLiveVoiceConsent".into(), Value::Object(consent));
     }
     Ok(Value::Object(out))
+}
+
+/// What a client may know of each provider: never its key.
+fn public_providers(registry: &Registry) -> Value {
+    let providers = registry.providers.iter().map(|provider| {
+        let state = match provider.state {
+            KeyState::Saved => "saved",
+            KeyState::Environment => "environment",
+            KeyState::Missing => "missing",
+        };
+        let mut out = Map::new();
+        out.insert("id".into(), json!(provider.id));
+        out.insert("name".into(), json!(provider.name));
+        out.insert("key".into(), json!(state));
+        if provider.id != OPENAI && canonical_base_url(&provider.base_url).is_some() {
+            out.insert("baseUrl".into(), json!(provider.base_url));
+        }
+        for (field, value) in [
+            ("sttModel", provider.stt_model.as_ref()),
+            ("ttsModel", provider.tts_model.as_ref()),
+            ("liveModel", provider.live_model.as_ref()),
+            ("ttsVoice", provider.tts_voice.as_ref()),
+            ("liveVoice", provider.live_voice.as_ref()),
+        ] {
+            if let Some(value) = value {
+                out.insert(field.into(), json!(value));
+            }
+        }
+        Value::Object(out)
+    });
+    Value::Array(providers.collect())
 }

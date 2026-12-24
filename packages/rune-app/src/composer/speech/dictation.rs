@@ -1,14 +1,11 @@
 use std::rc::Rc;
 
-use codenomad_client::{
-    TryRecvError, bounded,
-    speech::{SpeechApiError, TranscribeAudioRequest, transcribe_audio},
-};
+use codenomad_client::{TryRecvError, bounded};
 use rune::Tx;
 
 use super::{
-    DictationState, Mode, PendingTranscription,
-    availability::system_engine,
+    DictationState, Mode, PendingTranscription, Transcriber,
+    availability::listener,
     guard::{DictationScope, DraftSnapshot},
     partial::Partial,
     unavailable_reason,
@@ -17,7 +14,9 @@ use crate::{
     State,
     platform::{
         self,
-        speech::{CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail},
+        speech::{
+            CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail, choice::Listener,
+        },
     },
 };
 
@@ -30,19 +29,21 @@ fn begin_transcription(
     use_hex: bool,
     send: Option<bool>,
 ) {
-    let backend = s.composer.picker.backend().cloned();
-    if use_hex && !audio.canonical_wav {
+    let transcriber = if use_hex {
+        audio.canonical_wav.then_some(Transcriber::Hex)
+    } else {
+        s.composer
+            .picker
+            .backend()
+            .cloned()
+            .map(Transcriber::Server)
+    };
+    let Some(transcriber) = transcriber else {
         s.composer
             .voice
             .set_error(Some("promptInput.voiceInput.error.transcribe"));
         return;
-    }
-    if !use_hex && backend.is_none() {
-        s.composer
-            .voice
-            .set_error(Some("promptInput.voiceInput.error.transcribe"));
-        return;
-    }
+    };
     let (cancel, cancelled) = bounded(1);
     let (done, replies) = bounded(1);
     s.composer.voice.dictation = DictationState::Transcribing(PendingTranscription {
@@ -56,45 +57,8 @@ fn begin_transcription(
     let wake = s.wake.clone();
 
     platform::spawn(async move {
-        let result: Result<String, &'static str> = if use_hex {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                match platform::speech::hex::transcribe_wav(audio.bytes, &cancelled).await {
-                    Ok(text) => Ok(text),
-                    Err(platform::speech::hex::HexError::Cancelled) => return,
-                    Err(_) => Err("promptInput.voiceInput.error.transcribe"),
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Err("promptInput.voiceInput.error.transcribe")
-            }
-        } else {
-            // Re-verify fresh desktop choice.json right before uploading audio to the cloud API.
-            if !platform::speech::authorize_api_upload() {
-                Err("promptInput.voiceInput.error.transcribe")
-            } else {
-                let backend = backend.expect("checked above");
-                let req = TranscribeAudioRequest {
-                    audio: audio.bytes,
-                    mime_type: audio.mime_type,
-                    filename: Some(audio.filename),
-                    language: None,
-                    prompt: None,
-                };
-                let Some(outcome) =
-                    platform::reads::cancellable(&cancelled, transcribe_audio(&backend, req)).await
-                else {
-                    return;
-                };
-                match outcome {
-                    Ok(resp) => Ok(resp.text),
-                    Err(SpeechApiError::NotConfigured | SpeechApiError::Unsupported) => {
-                        Err("voice.command.setupDictation")
-                    }
-                    Err(_) => Err("promptInput.voiceInput.error.transcribe"),
-                }
-            }
+        let Some(result) = transcriber.transcribe(audio, &cancelled).await else {
+            return;
         };
         if done.send(result).await.is_ok() {
             wake();
@@ -132,14 +96,10 @@ pub(super) fn start_recording(s: &mut State) -> bool {
     {
         return false;
     }
-    let use_hex = match platform::speech::dictation_route() {
-        platform::speech::DictationRoute::HexReady => true,
-        platform::speech::DictationRoute::Unchosen
-        | platform::speech::DictationRoute::Api
-        | platform::speech::DictationRoute::System => false,
-        platform::speech::DictationRoute::HexNotReady
-        | platform::speech::DictationRoute::PreferenceUnavailable => return false,
+    let Some(listener) = listener(s) else {
+        return false;
     };
+    let use_hex = listener == Listener::Hex;
     s.composer.voice.set_error(None);
     // Mirror Legacy `microphoneBlocksPlayback`: stop any active TTS before claiming the mic.
     crate::chat::speech::stop(s);
@@ -155,7 +115,7 @@ pub(super) fn start_recording(s: &mut State) -> bool {
         )
     };
     let tail = Tail::default();
-    let capture = if !use_hex && system_engine(s) == Some(SystemDictation::Recognizer) {
+    let capture = if listener == Listener::System(SystemDictation::Recognizer) {
         let language = crate::settings::selected_locale(s);
         platform::speech::start_recognition(language, s.wake.clone())
     } else {
