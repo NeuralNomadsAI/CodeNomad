@@ -1,6 +1,6 @@
 use super::*;
 use crate::files::test_http::Http;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},

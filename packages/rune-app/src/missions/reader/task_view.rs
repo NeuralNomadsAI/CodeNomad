@@ -54,7 +54,6 @@ pub(super) fn task_body<S: 'static>(
     body = render_task_outcome(
         body,
         panel,
-        snapshot,
         project_id,
         mission_id,
         task,
@@ -75,16 +74,13 @@ pub(super) fn task_body<S: 'static>(
         scoped,
     );
     body = render_task_brief(body, panel, project_id, mission_id, task, scoped);
-    render_task_technical_details(
-        body, panel, snapshot, project_id, mission_id, task, current, scoped,
-    )
+    render_task_technical_details(body, panel, project_id, mission_id, task, current, scoped)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_task_outcome<S: 'static>(
     mut body: El,
     panel: &Panel,
-    snapshot: &Snapshot,
     project_id: &str,
     mission_id: &str,
     task: &Task,
@@ -343,7 +339,6 @@ fn render_task_brief<S: 'static>(
 fn render_task_technical_details<S: 'static>(
     body: El,
     panel: &Panel,
-    snapshot: &Snapshot,
     project_id: &str,
     mission_id: &str,
     task: &Task,

@@ -418,7 +418,11 @@ impl Panel {
                     && !self.task_seen.seen(&item.id, task.id, task.updated_at)
             })
             .then_some(
-                marks.map_or(item.updated_at, |marks| marks.through.max(item.updated_at)) as u64,
+                marks
+                    .map(|marks| marks.through)
+                    .into_iter()
+                    .chain(detail.map(|snap| snap.through))
+                    .fold(item.updated_at, f64::max) as u64,
             )
     }
 
