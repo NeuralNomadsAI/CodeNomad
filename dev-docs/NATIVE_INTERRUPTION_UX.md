@@ -99,8 +99,10 @@ and press **Enter**.
    projection shows **Permission details are unavailable.**
 3. The fixture shows **Nightly backup**, `Cron 0 9 * * 1-5 (Europe/Paris)`,
    the code, `bash`, `read`, `write` and **Always Allow scope**. A publication
-   shows title, provider, destination and visibility instead. Both are
-   read-only: **Deny** remains available and approvals stay blocked.
+   shows title, provider, destination and visibility instead. The approval
+   buttons open once a publication is displayed, or once the last page of an
+   automation's command or code is reached or its full text copied
+   (`detail_reviewed`).
 
 ### Where does focus go after Load details?
 
@@ -177,9 +179,10 @@ with a localized name and a height limit from `interruption::panel`.
 
 Start with the [dock fixture](../packages/rune-app/src/agent/shortcut_tests/diff_review.rs).
 For a protected request, [`can_reply_permission`](../packages/rune-app/src/agent/actions.rs)
-blocks `once` and `always` even with a complete publication detail. With
-the owning session online and the queue ready, **Deny** still sends `reject`.
-The approval examples below call the client directly.
+blocks `once` and `always` until its details are displayed and read, and
+for good when they are `Unavailable`. With the owning session online and the
+queue ready, **Deny** still sends `reject`. The approval examples below call
+the client directly.
 
 ### Count the reply POSTs
 

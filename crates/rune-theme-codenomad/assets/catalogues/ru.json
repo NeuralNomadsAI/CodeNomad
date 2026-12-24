@@ -3561,7 +3561,7 @@
   "toolCall.permission.diff.next": "Следующая страница изменений",
   "toolCall.permission.diff.page": "Страница {page} из {total}",
   "toolCall.permission.diff.previous": "Предыдущая страница изменений",
-  "toolCall.permission.diff.reviewRequired": "Просмотрите все страницы или скопируйте полный патч, чтобы разрешить одобрение.",
+  "toolCall.permission.diff.reviewRequired": "Просмотрите все страницы или скопируйте весь текст, чтобы разрешить одобрение.",
   "toolCall.permission.errors.unableToUpdate": "Не удалось обновить разрешение",
   "toolCall.permission.queuedText": "Ожидание предыдущих ответов по разрешениям.",
   "toolCall.permission.rejectReason.placeholder": "Необязательный отзыв при отказе, например используйте более безопасную команду...",

@@ -3559,7 +3559,7 @@
   "toolCall.permission.diff.next": "Page suivante du diff",
   "toolCall.permission.diff.page": "Page {page} sur {total}",
   "toolCall.permission.diff.previous": "Page précédente du diff",
-  "toolCall.permission.diff.reviewRequired": "Consultez chaque page ou copiez le correctif complet pour activer l’approbation.",
+  "toolCall.permission.diff.reviewRequired": "Consultez chaque page ou copiez le texte complet pour activer l’approbation.",
   "toolCall.permission.errors.unableToUpdate": "Impossible de mettre à jour l'autorisation",
   "toolCall.permission.queuedText": "En attente des réponses d'autorisations précédentes.",
   "toolCall.permission.rejectReason.placeholder": "Retour facultatif pour Refuser, p. ex. utilise une commande plus sûre...",
