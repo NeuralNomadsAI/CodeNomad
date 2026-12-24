@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-let repo, linked
+let repo, linked, other, inner
 const instruction = "Keep the chosen directory."
 const nativePrompts = []
 await withCodenomadRs({
@@ -14,6 +14,10 @@ await withCodenomadRs({
     linked = path.join(root, "linked")
     await initRepository(env, repo)
     git(env, repo, "worktree", "add", "-b", "linked-fixture", linked)
+    other = path.join(root, "other")
+    inner = path.join(repo, "inner")
+    await initRepository(env, other)
+    await initRepository(env, inner)
   },
   onNativeRequest(req, _res, url) {
     if (req.method === "POST" && url.pathname.endsWith("/prompt")) nativePrompts.push(url.pathname)
@@ -28,6 +32,7 @@ await withCodenomadRs({
   assert.deepEqual(inventory.worktrees.map(entry => entry.kind), ["root"])
   await request(fetch, worktrees)
 
+  const model = { providerID: "fixture", id: "fixture" }
   const nested = path.join(repo, "child")
   const stray = path.join(root, "stray-marker")
   await mkdir(nested)
@@ -49,23 +54,65 @@ await withCodenomadRs({
   })
   assert.equal(path.resolve(session.location.directory), path.resolve(repo))
 
-  for (const directory of [linked, nested, stray]) {
-    const foreign = await client.session.create({ location: { directory } }, { signal })
-    await request(fetch, `${proxy}/api/session/${foreign.id}`, { status: 403 })
-    const refused = await fetch(`${proxy}/api/session/${foreign.id}/prompt`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "Reject this out-of-scope prompt." }),
-    })
-    assert.ok([403, 502].includes(refused.status), await refused.text())
+  // Conversations of folders the workspace does not hold. Without Git, a linked worktree or a plain subfolder can be
+  // read once the last Git probe is old, so only writing to them is refused at all times.
+  const converse = async directory => {
+    const marker = `MARKER_${path.basename(directory)}`
+    const { id } = await client.session.create({ location: { directory }, model }, { signal })
+    await client.session.prompt({ sessionID: id, text: marker }, { signal })
+    await client.session.wait({ sessionID: id }, { signal })
+    return { id, marker }
   }
+  const [linkedOne, nestedOne, otherOne, innerOne, strayOne] =
+    await Promise.all([linked, nested, other, inner, stray].map(converse))
+  nativePrompts.length = 0
+  const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  const refused = async ({ marker }, route, init) => {
+    const reply = await fetch(route, init)
+    const answer = await reply.text()
+    // The history window answers 200 with a `blocked` status instead of a refusal code.
+    assert.ok(!reply.ok || JSON.parse(answer).status === "blocked", `${route}: ${reply.status} ${answer}`)
+    assert.ok(!answer.includes(marker), `${route} shows the conversation`)
+  }
+  const record = ({ id }) => `${proxy}/api/session/${id}`
+  const rename = one => [one, record(one), json("PATCH", { title: "Renamed" })]
+  const send = one => [one, `${record(one)}/prompt`, json("POST", { text: "Reject this out-of-scope prompt." })]
+  const writes = [linkedOne, nestedOne].flatMap(one => [rename(one), send(one)])
+  // Another repository, outside or inside the opened folder, and a mere marker are refused entirely.
+  const at = `/api/workspaces/${workspace.id}`
+  const everything = [otherOne, innerOne, strayOne].flatMap(one => [
+    [one, record(one)],
+    [one, `${record(one)}/message?limit=10`],
+    [one, `${at}/session-history/window`, json("POST", { sessionID: one.id, target: { kind: "latest" } })],
+    [one, `${at}/session-history/query`, json("POST", { sessionID: one.id, query: one.marker, purpose: "search" })],
+    [one, `${at}/sessions/${one.id}/export?sanitize=false`],
+    rename(one),
+    send(one),
+  ])
+  for (const check of [...writes, ...everything]) await refused(...check)
+  // The server answers differently once its last Git probe is older than 10 s, and any request probes again: each of
+  // these is alone after its own quiet period.
+  for (const check of [rename(linkedOne), send(linkedOne), [otherOne, record(otherOne)], [innerOne, record(innerOne)],
+    [strayOne, record(strayOne)]]) {
+    await new Promise(done => setTimeout(done, 11_000))
+    await refused(...check)
+  }
+  assert.deepEqual(nativePrompts, [])
+  for (const { id } of [linkedOne, nestedOne, otherOne, innerOne, strayOne]) {
+    assert.notEqual((await client.session.get({ sessionID: id }, { signal })).title, "Renamed")
+  }
+  const listed = await request(fetch, `${proxy}/api/session?limit=100`)
+  assert.ok([linkedOne, nestedOne, otherOne, innerOne, strayOne].every(one => listed.data.every(row => row.id !== one.id)))
   await request(fetch, `${proxy}/api/experimental/session/${session.id}/instructions/entries/codenomad.session-placement`, {
     method: "PUT", body: { value: instruction }, status: 204,
   })
   const prompt = await request(fetch, `${proxy}/api/session/${session.id}/prompt`, {
-    method: "POST", body: { text: "Reply in the explicitly opened folder.", model: { providerID: "fixture", id: "fixture" } },
+    method: "POST", body: { text: "Reply in the explicitly opened folder.", model },
   })
   assert.equal(prompt.data.sessionID, session.id)
   assert.deepEqual(nativePrompts, [`/api/session/${session.id}/prompt`])
+  // The route refused above does rename the workspace's own conversation.
+  assert.ok((await fetch(record(session), json("PATCH", { title: "Renamed" }))).ok)
   await client.session.wait({ sessionID: session.id }, { signal })
   const messages = await request(fetch, `${proxy}/api/session/${session.id}/message?limit=100`)
   assert.match(JSON.stringify(messages), /FIXTURE_ANSWER/)
@@ -88,4 +135,4 @@ await withCodenomadRs({ cli: process.argv[2], git: false }, async ({ root, clien
   await client.session.wait({ sessionID: native.id }, { signal })
 })
 
-console.log("PASS Git-absent root-only admission and prompt/reply; installed Git permits prompts in owned non-Git descendants")
+console.log("PASS Git-absent writes to the opened folder only, other repositories refused; installed Git permits prompts in owned non-Git descendants")
