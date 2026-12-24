@@ -173,7 +173,7 @@ impl Speech {
         let mut rows = vec![chrome::row_with_notes(provider_row, notes)];
         if named {
             let save_shared = shared.clone();
-            rows.push(voice_field(
+            let voice = voice_field(
                 &self.voice,
                 "speech-tts-voice",
                 "speech-save",
@@ -184,10 +184,14 @@ impl Speech {
                 move |s: &mut S| {
                     let sp = access(s);
                     if let Some(patch) = sp.voice.patch("ttsVoice") {
-                        sp.save(&mut save_shared.borrow_mut(), Card::Playback, patch);
+                        sp.save(&mut save_shared.borrow_mut(), Card::PlaybackVoice, patch);
                     }
                 },
-            ));
+            );
+            let failed = self
+                .save_failed(prefs, Card::PlaybackVoice)
+                .then(|| inline_error(t("settings.speech.save.error")));
+            rows.push(chrome::row_with_notes(voice, failed));
         }
         // The device's voices take neither.
         if !self.reads_with_system() {

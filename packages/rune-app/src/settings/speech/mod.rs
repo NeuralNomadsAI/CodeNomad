@@ -59,6 +59,8 @@ pub(super) enum InfoTip {
 pub(super) enum Card {
     Dictation,
     Playback,
+    /// The playback voice field.
+    PlaybackVoice,
     Conversation,
     /// Playback mode and output format.
     Options,

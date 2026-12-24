@@ -129,8 +129,9 @@ impl Speech {
         let through_server = self.shown_engine() == DeviceEngine::Api;
         #[cfg(target_arch = "wasm32")]
         let through_server = true;
-        // The test records for the server's transcription only.
-        let test = through_server.then(|| {
+        // The test records for the server's transcription only; a running one keeps its Stop.
+        let testing = !matches!(self.test_input, TestInputPhase::Idle);
+        let test = (through_server || testing).then(|| {
             let (label, icon, disabled, busy) = match &self.test_input {
                 TestInputPhase::Idle => (
                     t("settings.speech.testInput.action"),
