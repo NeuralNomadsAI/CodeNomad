@@ -4,6 +4,7 @@ pub use rune_kit::markdown::ImageFrame;
 use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle};
 
 pub mod bare_paths;
+mod blank_lines;
 #[cfg(test)]
 mod cache_tests;
 mod highlight_cache;
@@ -353,9 +354,20 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
         Some(resolve) => bare_paths::rewrite_markdown(&normalized, resolve).into_owned(),
         None => normalized.into_owned(),
     };
+    let user = style::PROSE_ACCENT.with(std::cell::Cell::get) == ProseAccent::User;
+    let source = if user {
+        blank_lines::keep(&source)
+    } else {
+        source
+    };
     let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
     let md = prose_markdown_base(source, style, matches, streaming);
     let md = prose_markdown_links(md, link, secondary, help);
     let md = prose_markdown_media(md, image, image_frame, active_image_key);
-    prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit)
+    let el = prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit);
+    if user {
+        el.selection_copy(|selection| blank_lines::copied(selection.text()))
+    } else {
+        el
+    }
 }
