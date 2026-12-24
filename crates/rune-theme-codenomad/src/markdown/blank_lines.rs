@@ -8,25 +8,35 @@ const BLANK: char = '\u{200b}';
 pub(super) fn keep(source: &str) -> String {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let is_gap = |c: char| c.is_whitespace() || c == '>';
     let mut result = String::with_capacity(source.len());
     let mut last = 0;
     let mut image = false;
+    let mut quotes = 0usize;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
             Event::Start(Tag::Paragraph) => image = false,
             // Rune gives an image its own block: a line added after it would become a paragraph.
             Event::Start(Tag::Image { .. }) => image = true,
             Event::End(TagEnd::Paragraph) if !image => {
                 let end = range.start + source[range].trim_end().len();
-                let after = &source[end..];
-                let next = after.trim_start();
-                if next.is_empty() {
+                if source[end..].trim_start_matches(is_gap).is_empty() {
                     continue;
                 }
-                let gap = &after[..after.len() - next.len()];
+                // A line without `>` ends a quote, whose own margin then separates it.
+                let blank_lines = source[end..]
+                    .split('\n')
+                    .skip(1)
+                    .take_while(|line| {
+                        line.trim_start_matches(is_gap).is_empty()
+                            && line.contains('>') == (quotes > 0)
+                    })
+                    .count();
                 result.push_str(&source[last..end]);
                 // A lazy continuation line, so it also stays inside a list item or a quote.
-                for _ in 1..gap.matches('\n').count() {
+                for _ in 0..blank_lines {
                     result.push_str("  \n");
                     result.push(BLANK);
                 }
@@ -51,7 +61,9 @@ mod tests {
     use super::*;
     use crate::markdown::{ProseAccent, prose, with_prose_accent};
 
-    fn height(source: &'static str, accent: ProseAccent) -> f32 {
+    type Message = (&'static str, ProseAccent);
+
+    fn drawn(source: &'static str, accent: ProseAccent) -> rune::Runtime<Message> {
         let mut rt = rune::Runtime::new(
             (source, accent),
             |&(source, accent), cx| {
@@ -63,8 +75,8 @@ mod tests {
                             false,
                             false,
                             None,
-                            |_: &mut (&str, ProseAccent), _, _| {},
-                            |_: &mut (&str, ProseAccent), _, _, _| {},
+                            |_: &mut Message, _, _| {},
+                            |_: &mut Message, _, _, _| {},
                             |_| None,
                             |_, _| true,
                             |card, _| card,
@@ -78,7 +90,12 @@ mod tests {
             rune::Env::new(true, 1.0),
         );
         rt.frame(0.02);
-        rt.elements()
+        rt
+    }
+
+    fn height(source: &'static str, accent: ProseAccent) -> f32 {
+        drawn(source, accent)
+            .elements()
             .into_iter()
             .find(|el| el.path.ends_with("message"))
             .expect("message")
@@ -91,6 +108,8 @@ mod tests {
         assert_eq!(user("1\n\n2"), user("1\nx\n2"));
         assert_eq!(user("1\n\n\n\n2"), user("1\nx\nx\nx\n2"));
         assert_eq!(keep("1\n\n"), "1\n\n");
+        assert_eq!(user("> 1\n>\n>\n> 2"), user("> 1\n> x\n> x\n> 2"));
+        assert_eq!(keep("> 1\n\n> 2"), "> 1\n\n> 2");
         let code = "```\n1\n\n\n2\n```";
         assert_eq!(keep(code), code);
     }
@@ -103,11 +122,23 @@ mod tests {
 
     #[test]
     fn copying_leaves_no_invisible_character() {
-        assert_eq!(copied("1\n\u{200b}\n\n2").as_deref(), Some("1\n\n2"));
-        assert_eq!(
-            copied("1\n\u{200b}\n\u{200b}\n\n2").as_deref(),
-            Some("1\n\n\n2")
-        );
-        assert_eq!(copied("1\n\n2"), None);
+        for source in ["1\n\n2", "1\n\n\n\n2"] {
+            let mut rt = drawn(source, ProseAccent::User);
+            let clipboard = rune::clipboard::memory();
+            rt.use_clipboard(&clipboard);
+            rt.update(|_, tx| tx.select_all_text("message"));
+            rt.frame(0.02);
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Command('c'),
+                mods: rune::Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.02);
+            let content = clipboard.content().expect("copied");
+            assert_eq!(content.text(), source);
+            assert!(content.html().is_none_or(|html| !html.contains(BLANK)));
+        }
     }
 }

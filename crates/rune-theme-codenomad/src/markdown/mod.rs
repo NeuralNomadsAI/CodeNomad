@@ -366,7 +366,9 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
     let md = prose_markdown_media(md, image, image_frame, active_image_key);
     let el = prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit);
     if user {
+        // The HTML hook runs only when a line was kept: that copy is plain text alone.
         el.selection_copy(|selection| blank_lines::copied(selection.text()))
+            .selection_copy_html(|_| None)
     } else {
         el
     }
