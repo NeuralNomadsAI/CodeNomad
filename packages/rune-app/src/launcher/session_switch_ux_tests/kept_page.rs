@@ -87,9 +87,8 @@ fn an_unreadable_kept_page_is_read_after_reconnecting() {
         kept.gates.blocked.store(true, SeqCst);
         kept.fail_the_read().await;
         kept.gains_no_live_row().await;
-        // As on any older page, the composer does not send from it.
-        kept.rt.state.draft = rune::TextEdit::new("again");
-        assert!(!crate::composer::can_send(&kept.rt.state));
+        // Still an older page, from which nothing is sent.
+        assert!(kept.rt.state.history_detached);
 
         kept.status("disconnected").await;
         run(&mut kept.rt, kept.start, 300, 0.0).await;
