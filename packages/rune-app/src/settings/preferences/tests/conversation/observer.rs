@@ -18,7 +18,7 @@ fn settings_config_observation_resumes_after_the_conversation_reports_an_outage(
             assert!(!sse.first.contains("-preferences"));
             sse.reply(503, json!({})).await;
         }
-        until(&events, |event| matches!(event, Event::Failed)).await;
+        until(&events, |event| matches!(event, Event::Failed(_))).await;
         let mut restored = request_with_timeout(&listener, Duration::from_secs(6)).await;
         assert!(restored.first.starts_with("GET /api/events?"));
         assert!(!restored.first.contains("-preferences"));

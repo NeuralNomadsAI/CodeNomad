@@ -228,28 +228,25 @@ fn selection_prefetch_choose_action_and_adopt_retention_decisions_are_pure() {
 
     // Cold prefetch requires single non-visit, non-recovery, different session on healthy prefetch server.
     assert!(can_prefetch_cold_selection(
-        1, false, false, false, false, false, true
+        1, false, false, false, false, true
     ));
     assert!(!can_prefetch_cold_selection(
-        2, false, false, false, false, false, true
+        2, false, false, false, false, true
     ));
     assert!(!can_prefetch_cold_selection(
-        1, true, false, false, false, false, true
+        1, true, false, false, false, true
     ));
     assert!(!can_prefetch_cold_selection(
-        1, false, true, false, false, false, true
+        1, false, true, false, false, true
     ));
     assert!(!can_prefetch_cold_selection(
-        1, false, false, true, false, false, true
+        1, false, false, true, false, true
     ));
     assert!(!can_prefetch_cold_selection(
-        1, false, false, false, true, false, true
+        1, false, false, false, true, true
     ));
     assert!(!can_prefetch_cold_selection(
-        1, false, false, false, false, true, true
-    ));
-    assert!(!can_prefetch_cold_selection(
-        1, false, false, false, false, false, false
+        1, false, false, false, false, false
     ));
 
     // adopt_recovered_for is kept only for the exact single candidate matching the expected ticket.

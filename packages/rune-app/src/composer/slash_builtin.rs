@@ -129,9 +129,12 @@ fn active_session(s: &State) -> Option<(String, String)> {
     Some((backend.workspace.clone(), backend.session.clone()))
 }
 
-pub(crate) fn can_run(s: &State) -> bool {
+pub(crate) fn can_run(s: &State, kind: BuiltinKind) -> bool {
+    // Compacting is OpenCode's own work: an unreadable history here does not prevent it.
+    let unreadable = s.reader.as_ref().is_some_and(|reader| reader.unreadable());
     active_session(s).is_some()
-        && crate::chat::message_actions::has_authoritative_history(s)
+        && (crate::chat::message_actions::has_authoritative_history(s)
+            || kind == BuiltinKind::Compact && unreadable)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && s.phase == Phase::Ready
         && !s.stream_offline
@@ -169,7 +172,7 @@ fn set_error(s: &mut State, tx: &mut Tx, kind: BuiltinKind, detail: Option<&str>
 }
 
 pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
-    if !can_run(s) {
+    if !can_run(s, kind) {
         set_error(s, tx, kind, None);
         return false;
     }

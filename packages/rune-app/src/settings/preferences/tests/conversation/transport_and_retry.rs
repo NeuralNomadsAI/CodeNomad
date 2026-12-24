@@ -178,7 +178,7 @@ fn settings_terminal_transport_close_restores_an_unsettled_prompt_before_retry()
     );
     runtime.update(crate::send);
     assert!(runtime.state.draft.text.is_empty());
-    events.try_send(Event::Failed).unwrap();
+    events.try_send(Event::Failed(false)).unwrap();
     runtime.update(crate::retry_connection);
     assert_eq!(
         runtime.state.composer.pending_text(),

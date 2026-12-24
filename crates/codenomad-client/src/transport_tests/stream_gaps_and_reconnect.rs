@@ -204,7 +204,7 @@ fn prompt_during_stream_gap(with_reading: bool) {
                 });
                 loop {
                     match events.recv().await.unwrap() {
-                        Event::Reconnecting | Event::Failed => {
+                        Event::Reconnecting | Event::Failed(_) => {
                             panic!("reopening SSE after a stream gap must not emit Reconnecting or Failed");
                         }
                         Event::Sync(_) => break,
@@ -270,7 +270,7 @@ fn direct_stream_gap_escalates_to_reconnecting_when_reconnect_fails() {
             loop {
                 match events.recv().await.unwrap() {
                     Event::ConnectionLost => break,
-                    Event::Reconnecting | Event::Failed => {
+                    Event::Reconnecting | Event::Failed(_) => {
                         panic!("first disconnect from an established stream must not emit Reconnecting before reconnect fails")
                     }
                     _ => {}
@@ -494,7 +494,7 @@ fn repeated_upstream_disconnect_keeps_http_send_authority_without_reconnecting()
             loop {
                 match events.recv().await.unwrap() {
                     Event::ConnectionLost => break,
-                    Event::Reconnecting | Event::Failed => {
+                    Event::Reconnecting | Event::Failed(_) => {
                         panic!("repeated upstream SSE disconnect must not revoke HTTP send authority");
                     }
                     _ => {}
@@ -531,7 +531,7 @@ fn repeated_upstream_disconnect_keeps_http_send_authority_without_reconnecting()
                         attempted,
                         outcome: PromptOutcome::Confirmed(confirmed),
                     } if attempted == id && confirmed == id => break,
-                    Event::Reconnecting | Event::Failed => {
+                    Event::Reconnecting | Event::Failed(_) => {
                         panic!("repeated upstream SSE disconnect must not emit Reconnecting or Failed");
                     }
                     _ => {}

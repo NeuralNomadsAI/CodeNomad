@@ -1,7 +1,4 @@
 //! Explicit isolated local-server bootstrap; one worker owns process start through shutdown.
-#[cfg(not(mobile))]
-#[allow(dead_code)]
-mod attach;
 mod owner;
 mod plan;
 #[cfg(test)]
@@ -89,39 +86,23 @@ pub(super) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
 
 enum HostCommand {
     CloseReason(String),
-    Stop { force: bool },
+    Stop,
     Renew(codenomad_client::Sender<crate::host::ManagedRenewal>),
 }
 
-type OwnerWorker = (
-    Arc<AtomicBool>,
-    Arc<AtomicBool>,
-    mpsc::Sender<HostCommand>,
-    JoinHandle<()>,
-);
+type OwnerWorker = (Arc<AtomicBool>, mpsc::Sender<HostCommand>, JoinHandle<()>);
 
 #[derive(Default)]
 struct Workers {
     owners: Vec<OwnerWorker>,
-    #[cfg(not(mobile))]
-    attach_holds: Vec<Arc<Mutex<Option<crate::host::AttachHold>>>>,
 }
 impl Workers {
-    fn finish(self, force: bool) {
-        #[cfg(not(mobile))]
-        for hold in self.attach_holds {
-            if let Ok(mut slot) = hold.lock() {
-                *slot = None;
-            }
-        }
-        for (stopping, force_stop, commands, _) in &self.owners {
-            if force {
-                force_stop.store(true, Ordering::SeqCst);
-            }
+    fn finish(self) {
+        for (stopping, commands, _) in &self.owners {
             stopping.store(true, Ordering::SeqCst);
-            let _ = commands.send(HostCommand::Stop { force });
+            let _ = commands.send(HostCommand::Stop);
         }
-        for (_, _, _, worker) in self.owners {
+        for (_, _, worker) in self.owners {
             let _ = worker.join();
         }
     }
@@ -132,18 +113,14 @@ fn workers() -> &'static Mutex<Workers> {
 }
 pub(super) fn record_close_reason(detail: &str) {
     if let Ok(workers) = workers().lock() {
-        for (_, _, commands, _) in &workers.owners {
+        for (_, commands, _) in &workers.owners {
             let _ = commands.send(HostCommand::CloseReason(detail.to_owned()));
         }
     }
 }
 pub fn finish() {
     let pending = std::mem::take(&mut *workers().lock().unwrap());
-    #[cfg(not(mobile))]
-    let force = super::updater::has_pending_install() || super::automation::has_pending_relaunch();
-    #[cfg(mobile)]
-    let force = false;
-    pending.finish(force);
+    pending.finish();
     #[cfg(not(mobile))]
     if SHUTDOWN_DAEMON_ON_EXIT.swap(false, Ordering::AcqRel) {
         let override_cookie = SHUTDOWN_OVERRIDE_COOKIE
@@ -168,54 +145,23 @@ pub fn finish() {
 
 #[derive(Debug)]
 pub struct LocalHost {
-    owned: bool,
     stopping: Arc<AtomicBool>,
     commands: Option<mpsc::Sender<HostCommand>>,
     state_directory: Option<PathBuf>,
     #[cfg(not(mobile))]
-    attach_scope: Option<String>,
-    #[cfg(not(mobile))]
-    attach_hold: Option<Arc<Mutex<Option<crate::host::AttachHold>>>>,
-    #[cfg(not(mobile))]
     detached_data_dir: Option<PathBuf>,
 }
 impl LocalHost {
-    pub fn is_owned(&self) -> bool {
-        self.owned
-    }
     pub fn state_directory(&self) -> Option<PathBuf> {
         self.state_directory.clone()
     }
     #[cfg(not(mobile))]
     pub(super) fn detached(state_directory: Option<PathBuf>, data_dir: PathBuf) -> Self {
         Self {
-            owned: true,
             stopping: Arc::new(AtomicBool::new(false)),
             commands: None,
             state_directory,
-            attach_scope: None,
-            attach_hold: None,
             detached_data_dir: Some(data_dir),
-        }
-    }
-    #[cfg(all(test, not(mobile)))]
-    pub(crate) fn attached(scope_id: Option<String>) -> Self {
-        Self::attached_with_hold(scope_id, None)
-    }
-    #[cfg(not(mobile))]
-    #[allow(dead_code)]
-    fn attached_with_hold(
-        scope_id: Option<String>,
-        attach_hold: Option<Arc<Mutex<Option<crate::host::AttachHold>>>>,
-    ) -> Self {
-        Self {
-            owned: false,
-            stopping: Arc::new(AtomicBool::new(false)),
-            commands: None,
-            state_directory: None,
-            attach_scope: scope_id,
-            attach_hold,
-            detached_data_dir: None,
         }
     }
     pub fn renew_managed_session(&self) -> Option<Receiver<crate::host::ManagedRenewal>> {
@@ -248,31 +194,6 @@ impl LocalHost {
                 });
             return Some(receiver);
         }
-        #[cfg(not(mobile))]
-        if let Some(scope) = self.attach_scope.clone() {
-            let (reply, receiver) = codenomad_client::bounded(1);
-            let _ = std::thread::Builder::new()
-                .name("codenomad-attach-renew".into())
-                .spawn(move || {
-                    let outcome =
-                        match codenomad_host_process::LaunchCoordinator::request_renew(&scope) {
-                            codenomad_host_process::AttachProbe::Ready(target) => {
-                                match attach::connect_attach_target(&target) {
-                                    Ok(backend) => crate::host::ManagedRenewal::Renewed(backend),
-                                    Err(_) => crate::host::ManagedRenewal::Denied,
-                                }
-                            }
-                            codenomad_host_process::AttachProbe::Wait => {
-                                crate::host::ManagedRenewal::Transient
-                            }
-                            codenomad_host_process::AttachProbe::None => {
-                                crate::host::ManagedRenewal::Denied
-                            }
-                        };
-                    let _ = reply.send_blocking(outcome);
-                });
-            return Some(receiver);
-        }
         None
     }
     #[cfg(test)]
@@ -286,7 +207,7 @@ impl LocalHost {
             while let Ok(command) = rx.recv() {
                 match command {
                     HostCommand::CloseReason(_) => {}
-                    HostCommand::Stop { .. } => break,
+                    HostCommand::Stop => break,
                     HostCommand::Renew(reply) => {
                         let _ = reply.send_blocking(handler());
                     }
@@ -294,14 +215,9 @@ impl LocalHost {
             }
         });
         Self {
-            owned: true,
             stopping,
             commands: Some(commands),
             state_directory: None,
-            #[cfg(not(mobile))]
-            attach_scope: None,
-            #[cfg(not(mobile))]
-            attach_hold: None,
             #[cfg(not(mobile))]
             detached_data_dir: None,
         }
@@ -316,13 +232,7 @@ impl Drop for LocalHost {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
         if let Some(commands) = &self.commands {
-            let _ = commands.send(HostCommand::Stop { force: false });
-        }
-        #[cfg(not(mobile))]
-        if let Some(hold) = self.attach_hold.take()
-            && let Ok(mut slot) = hold.lock()
-        {
-            *slot = None;
+            let _ = commands.send(HostCommand::Stop);
         }
     }
 }

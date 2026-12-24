@@ -99,7 +99,7 @@ pub fn decode_native(e: &Value) -> Option<Event> {
         }
         "session.execution.succeeded" | "session.execution.interrupted" => Some(Event::Done),
         "session.execution.failed" | "session.deleted" | "session.revert.committed" => {
-            Some(Event::Failed)
+            Some(Event::Failed(false))
         }
         _ => None,
     }

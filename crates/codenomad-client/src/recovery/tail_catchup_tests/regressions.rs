@@ -306,7 +306,7 @@ fn admission_review_workspace_stop_rejects_only_an_unsent_shell() {
                         );
                         received = true;
                     }
-                    Event::Failed => break,
+                    Event::Failed(_) => break,
                     _ => {}
                 }
             }

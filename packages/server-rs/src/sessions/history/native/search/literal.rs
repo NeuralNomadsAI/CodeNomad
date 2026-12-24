@@ -6,7 +6,7 @@ use super::{
     content::{Item, Stored, items, texts},
     parts_statement,
     ranking::{literal_excerpt, literal_query},
-    row_bytes,
+    row_bytes, without_lone_surrogates,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OptionalExtension, Statement, params_from_iter, types::ValueRef};
@@ -70,7 +70,9 @@ fn read_message(
     technical: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Read>, ReadError> {
-    let Some(stored) = Stored::read(parts, session, kind, id, data, cancelled)? else { return Ok(None) };
+    let Some(stored) = Stored::read(parts, session, kind, id, data, without_lone_surrogates, cancelled)? else {
+        return Ok(None);
+    };
     let Some(value) = stored.value(conn)? else { return Ok(None) };
     let Some(items) = items(&value, kind, !technical) else { return Ok(None) };
     let count = |wanted: &str| {

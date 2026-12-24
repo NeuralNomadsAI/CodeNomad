@@ -1,11 +1,9 @@
 //! A stored message as search reads it: the rows `message-storage.ts` accepts, merged, and the
 //! texts `history-content.ts` takes from them.
-use super::{
-    super::{
-        project::ReadError,
-        window_rows::{ReconstructOutcome, each_part, sqlite_json_valid},
-    },
-    value::{Js, parse, without_lone_surrogates},
+use super::super::{
+    js::{Js, parse},
+    project::ReadError,
+    window_rows::{ReconstructOutcome, each_part, sqlite_json_valid},
 };
 use rusqlite::{Connection, Statement};
 use std::{borrow::Cow, cell::Cell};
@@ -14,15 +12,18 @@ use std::{borrow::Cow, cell::Cell};
 const MESSAGE_DOM_BYTES: usize = 32 * 1024 * 1024;
 
 /// The stored texts of one message.
-pub(super) struct Stored<'a> {
+pub(in super::super) struct Stored<'a> {
     envelope: Cow<'a, str>,
     /// Type, call ID and text of each `session_part` row.
     parts: Vec<(String, Option<String>, String)>,
     scrubbed: bool,
 }
 
-fn scrub<'a>(text: &'a str, scrubbed: &mut bool) -> Cow<'a, str> {
-    match without_lone_surrogates(text) {
+/// What stands in for unpaired surrogates, which `serde_json` refuses.
+type Scrub = fn(&str) -> Option<String>;
+
+fn scrubbed_text<'a>(scrub: Scrub, text: &'a str, scrubbed: &mut bool) -> Cow<'a, str> {
+    match scrub(text) {
         Some(clean) => {
             *scrubbed = true;
             Cow::Owned(clean)
@@ -33,20 +34,25 @@ fn scrub<'a>(text: &'a str, scrubbed: &mut bool) -> Cow<'a, str> {
 
 impl<'a> Stored<'a> {
     /// `None` where the plugin reads no data: split rows it rejects.
-    pub(super) fn read(
+    pub(in super::super) fn read(
         parts: Option<&mut Statement<'_>>,
         session: &str,
         kind: &str,
         id: &str,
         data: &'a str,
+        scrub: Scrub,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, ReadError> {
         let mut scrubbed = false;
-        let envelope = scrub(data, &mut scrubbed);
+        let envelope = scrubbed_text(scrub, data, &mut scrubbed);
         let mut found = Vec::new();
         if let Some(stmt) = parts {
             let walked = each_part(stmt, session, kind, id, cancelled, &mut |kind, call, text| {
-                found.push((kind.to_owned(), call.map(str::to_owned), scrub(text, &mut scrubbed).into_owned()));
+                found.push((
+                    kind.to_owned(),
+                    call.map(str::to_owned),
+                    scrubbed_text(scrub, text, &mut scrubbed).into_owned(),
+                ));
                 Ok(())
             });
             match walked {
@@ -71,8 +77,17 @@ impl<'a> Stored<'a> {
 
     /// The message as one value, split parts before the inline tail. `None` where the plugin
     /// reads no data.
-    pub(super) fn value<'s>(&'s self, conn: &Connection) -> Result<Option<Js<'s>>, ReadError> {
-        let budget = Cell::new(MESSAGE_DOM_BYTES);
+    pub(in super::super) fn value<'s>(&'s self, conn: &Connection) -> Result<Option<Js<'s>>, ReadError> {
+        self.value_within(conn, MESSAGE_DOM_BYTES)
+    }
+
+    /// [`Self::value`] with a parsed size of `budget`.
+    pub(in super::super) fn value_within<'s>(
+        &'s self,
+        conn: &Connection,
+        budget: usize,
+    ) -> Result<Option<Js<'s>>, ReadError> {
+        let budget = Cell::new(budget);
         let read = |text: &'s str| match parse(text, &budget) {
             Some(value) => Ok(Some(value)),
             None => match sqlite_json_valid(conn, text) {

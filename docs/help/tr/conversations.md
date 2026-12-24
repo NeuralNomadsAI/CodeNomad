@@ -159,7 +159,7 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 
 Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
 
-1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır.
+1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır. Uzun bir konuşmanın kopyalanması zaman alır: düğme kopyalamanın sürdüğünü gösterir ve çalışmaya devam edebilirsiniz. Hâlâ ilk konuşmadaysanız kopya hazır olunca açılır; değilseniz oturum listesinde görünür.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Son tur yüklendiğinde geri alınabilecek bir kullanıcı mesajı varsa palette **Son Mesajı Geri Al**, hazırlanmış bir geri alma işlemi varsa **Son Mesajı Yinele** kullanılabilir.
 3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 

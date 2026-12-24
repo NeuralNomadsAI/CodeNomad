@@ -1,6 +1,6 @@
 use super::Ui;
 use crate::{
-    agent_api::Form,
+    agent_api::{Form, PermissionReviewDetail},
     agent_forms::{self, Drafts},
 };
 
@@ -214,7 +214,10 @@ pub(crate) fn focused_control_key(
     if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
         if key == "reject"
             || (p.supported
-                && p.detail.is_none()
+                && !matches!(
+                    p.detail,
+                    Some(PermissionReviewDetail::Deferred | PermissionReviewDetail::Unavailable)
+                )
                 && (key == "allow_once" || (key == "allow_always" && p.can_save)))
         {
             return Some((key.to_string(), None));

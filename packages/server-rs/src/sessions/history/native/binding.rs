@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_CACHED_BINDINGS: usize = 8;
+/// Tests run many daemons at once in one process: none may push out the database another named.
+const MAX_CACHED_BINDINGS: usize = if cfg!(test) { 256 } else { 8 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct EndpointKey {
@@ -64,9 +65,25 @@ pub(super) struct BindingCache {
     endpoint_states: VecDeque<(EndpointKey, CachedCandidate)>,
     /// Daemons without the route the proof writes through. It says nothing about their database path.
     without_proof_route: VecDeque<EndpointKey>,
+    /// The database file each daemon process was first seen on, at each path. OpenCode keeps that
+    /// file open whatever takes its place. One small entry per daemon seen, kept.
+    pins: Vec<CachedBinding>,
 }
 
 impl BindingCache {
+    /// Records the file at `path` for this daemon. `false` when another one was recorded there.
+    pub(super) fn pin(&mut self, endpoint: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
+        let same = |pin: &&CachedBinding| {
+            pin.endpoint.pid == endpoint.pid && pin.endpoint.url == endpoint.url && pin.path == path
+        };
+        if let Some(pin) = self.pins.iter().find(same) {
+            return &pin.file_id == file_id;
+        }
+
+        self.pins.push(CachedBinding { endpoint: endpoint.clone(), path: path.to_owned(), file_id: file_id.clone() });
+        true
+    }
+
     pub(super) fn lacks_proof_route(&self, endpoint: &EndpointKey) -> bool {
         self.without_proof_route.contains(endpoint)
     }
@@ -104,6 +121,10 @@ impl BindingCache {
     }
 
     pub(super) fn insert(&mut self, endpoint: EndpointKey, path: PathBuf, file_id: FileIdentity) {
+        // A file proven at a path already pinned to another one is not remembered.
+        if !self.pin(&endpoint, &path, &file_id) {
+            return;
+        }
         self.entries.retain(|e| !(&e.endpoint == &endpoint && e.path == path));
         while self.entries.len() >= MAX_CACHED_BINDINGS {
             self.entries.pop_front();
@@ -311,6 +332,41 @@ pub(super) fn validate_local_regular_file(candidate: &Path) -> Option<(PathBuf, 
     }
     let file_id = FileIdentity::read(&canonical).ok()?;
     Some((canonical, file_id))
+}
+
+/// A database file that could be a daemon's.
+pub(super) struct Candidate {
+    pub(super) path: PathBuf,
+    pub(super) blobs_dir: Option<PathBuf>,
+    pub(super) file_id: FileIdentity,
+}
+
+fn candidate(env: &[(String, String)], channel: &str) -> Result<Candidate, &'static str> {
+    let named = database_path_from_env(env, channel).ok_or("candidate_path_unavailable")?;
+    let (path, file_id) = validate_local_regular_file(&named).ok_or("candidate_not_local_regular_file")?;
+    let blobs_dir = blobs_dir_from_env(env, &path);
+    Ok(Candidate { path, blobs_dir, file_id })
+}
+
+/// The file the daemon's environment names and, when it is another one, the file named by `own`, this
+/// process's `OPENCODE_DB`: an OpenCode started with that variable writes there. With two, only the
+/// proof can tell which.
+pub(super) fn candidates(
+    mut env: Vec<(String, String)>,
+    own: Option<String>,
+    channel: &str,
+) -> Result<(Candidate, Option<Candidate>), &'static str> {
+    let usual = candidate(&env, channel);
+    let Some(own) = own.filter(|own| !own.is_empty()) else { return Ok((usual?, None)) };
+    env.push(("OPENCODE_DB".into(), own));
+    match (usual, candidate(&env, channel).ok()) {
+        (Ok(usual), named) => {
+            let other = named.filter(|named| named.path != usual.path);
+            Ok((usual, other))
+        }
+        (Err(_), Some(named)) => Ok((named, None)),
+        (Err(cause), None) => Err(cause),
+    }
 }
 
 pub(super) fn is_loopback_url(url: &url::Url) -> bool {

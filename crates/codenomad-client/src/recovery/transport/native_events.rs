@@ -259,6 +259,7 @@ impl TransportLoop<'_> {
                                 if !self.reader.push_resident_checked(row.clone().into()) {
                                     self.reader.known.remove(&row.id);
                                 } else {
+                                    self.reader.trim_unread();
                                     reader_event(
                                         self.reading,
                                         self.reader.generation,
@@ -450,6 +451,7 @@ impl TransportLoop<'_> {
                 if !self.reader.push_resident_checked(row.clone().into()) {
                     self.reader.known.remove(&row.id);
                 } else {
+                    self.reader.trim_unread();
                     if !crate::http::filter_hides_task(self.backend.window_filter().as_deref())
                         && self.reader.owed_synthetics.len() < 16
                     {

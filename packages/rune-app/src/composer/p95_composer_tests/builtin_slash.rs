@@ -173,7 +173,7 @@ fn native_slash_commands_autocomplete_and_execute_compact_undo_redo_with_guards(
     let (mut redo_rt, _) = bound_runtime(&redo_mock.base, (1280.0, 800.0));
     redo_rt.update(|s, tx| {
         s.draft = TextEdit::new("/redo");
-        assert!(slash_builtin::can_run(s));
+        assert!(slash_builtin::can_run(s, slash_builtin::BuiltinKind::Redo));
         send(s, tx, false);
     });
     wait_until(&mut redo_rt, |s| !s.composer.builtin_slash.pending());

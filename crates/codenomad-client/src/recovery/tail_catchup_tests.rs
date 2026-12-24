@@ -27,6 +27,7 @@ use tokio::{
 };
 
 mod regressions;
+mod unread_window;
 
 fn run(test: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
@@ -477,7 +478,7 @@ fn compaction_and_step_failed_events_reconcile_and_unpark_reader() {
             sse.flush().await.unwrap();
             loop {
                 let (_, _, event) = reader_rx.recv().await.unwrap();
-                if matches!(event, Event::Failed) {
+                if matches!(event, Event::Failed(_)) {
                     break;
                 }
             }
@@ -630,7 +631,7 @@ fn upstream_available_triggers_immediate_sync_resets_cooldown_and_retries_transi
             loop {
                 let (_, _, event) = reader_rx.recv().await.unwrap();
                 match event {
-                    Event::Failed => {
+                    Event::Failed(_) => {
                         panic!("transient 503 after reconnect must retry without parking")
                     }
                     Event::ReaderSync { page, .. }

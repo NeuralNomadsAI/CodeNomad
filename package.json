@@ -42,7 +42,6 @@
     "test:native:plugin-removal": "bun scripts/test-plugin-removal-native.mjs",
     "test:native:provider-account-selection": "bun scripts/test-provider-account-selection-native.mjs",
     "test:native:provider-usage": "bun scripts/test-provider-usage-native.mjs",
-    "test:native:pruning-location-ready": "bun scripts/test-pruning-location-ready-native.mjs",
     "test:native:scale": "bun scripts/test-native-scale.mjs",
     "test:native:service-usage": "bun scripts/test-service-usage-native.mjs",
     "test:native:session-environment": "bun scripts/test-session-environment-native.mjs",

@@ -2,7 +2,7 @@ use super::super::{
     actions::apply_deleted_session, delete_disabled, fixture_favorites, is_favorite, is_open, poll,
     request_delete, toggle_favorite,
 };
-use super::state_with_sessions;
+use super::{state_with_sessions, under_way};
 use crate::{backend::Backend, launcher, strings, workspace};
 use rune::{Env, Runtime};
 use std::{
@@ -147,7 +147,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     rt2.update(|s, tx| {
         fixture_favorites(s, &["first"]);
-        apply_deleted_session(s, &backend2, "first", None, tx);
+        apply_deleted_session(s, &backend2, &backend2.workspace, "first", Vec::new(), tx);
     });
     let bind_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < bind_deadline {
@@ -207,7 +207,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     // Simulate an already in-flight DELETE completing while streaming: must detach and move to "second".
     rt3.update(|s, tx| {
-        apply_deleted_session(s, &backend3, "first", None, tx);
+        apply_deleted_session(s, &backend3, &backend3.workspace, "first", Vec::new(), tx);
     });
     let stream_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < stream_deadline {
@@ -243,13 +243,36 @@ fn debug_shell_confirmed_delete_recovers_draft_without_sse() {
     s.draft = rune::TextEdit::new("unsent first");
     let mut tx = rune::Tx::default();
     let (out, rx) = codenomad_client::bounded(1);
-    s.session_actions.deleting.insert("first".into());
-    s.session_actions
-        .delete_writes
-        .push(("first".into(), None, false, backend, rx));
+    under_way(&mut s, "first", false, &backend, rx);
     assert!(out.try_send(super::super::DeleteOutcome::Deleted).is_ok());
     poll(&mut s, &mut tx);
     assert_eq!(workspace::active_session(&s), None);
+    workspace::sync_no_session_draft(&mut s);
+    assert_eq!(s.draft.text, "unsent first");
+}
+
+#[test]
+fn shown_conversation_deleted_elsewhere_is_left_and_keeps_its_draft() {
+    let mut s = state_with_sessions("http://127.0.0.1:9/");
+    let l = s.screen.launcher_mut().unwrap();
+    l.sessions.truncate(1);
+    let mut backend = l.connection.clone().unwrap();
+    backend.workspace = l.project.as_ref().unwrap().id.clone();
+    backend.session = "first".into();
+    workspace::bound(&mut s, &backend);
+    s.screen.show_chat();
+    fixture_favorites(&mut s, &[]);
+    s.draft = rune::TextEdit::new("unsent first");
+    let mut tx = rune::Tx::default();
+    let (events, incoming) = codenomad_client::bounded(1);
+    s.incoming = Some(incoming);
+    events
+        .try_send(crate::transport::Event::SessionDeleted)
+        .unwrap();
+    crate::chat::events::poll_chat(&mut s, 8);
+    poll(&mut s, &mut tx);
+    assert_eq!(workspace::active_session(&s), None);
+    assert!(s.screen.launcher().is_some_and(|l| l.sessions.is_empty()));
     workspace::sync_no_session_draft(&mut s);
     assert_eq!(s.draft.text, "unsent first");
 }
@@ -318,6 +341,8 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         }],
     );
 
+    // Never answered: the sender outlives the test.
+    let (_unanswered, other) = codenomad_client::bounded(1);
     rt.update(|s, tx| {
         crate::gallery::shell::fixture(s);
         let mut ui = workspace::Ui::new();
@@ -360,7 +385,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.session_actions.expanded.insert("ses_parent".into());
         s.session_actions.expanded.insert("ses_survivor".into());
         // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
-        s.session_actions.deleting.insert("ses_deleting".into());
+        super::under_way(s, "ses_deleting", true, &backend, other.clone());
         request_delete(s, "ses_parent".into(), "Parent".into(), None, tx);
         super::super::actions::confirm_delete(s, tx);
     });
@@ -371,7 +396,9 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
             let _ = poll(s, tx);
         });
         rt.frame(1.0 / 60.0);
-        if workspace::active_session(&rt.state) == Some("ses_survivor") {
+        if workspace::active_session(&rt.state) == Some("ses_survivor")
+            && rt.state.session_actions.deletions.len() == 1
+        {
             break;
         }
         thread::sleep(Duration::from_millis(5));
@@ -440,8 +467,15 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         let _ = workspace::bound(s, &bound);
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
-        s.session_actions.deleting.clear();
-        super::super::actions::apply_deleted_session(s, &backend, "ses_lone_parent", None, tx);
+        s.session_actions.deletions.clear();
+        super::super::actions::apply_deleted_session(
+            s,
+            &backend,
+            &project.id,
+            "ses_lone_parent",
+            Vec::new(),
+            tx,
+        );
     });
     assert_eq!(
         workspace::active_session(&rt.state),

@@ -1,6 +1,6 @@
 use super::{
     Actions, ErrorMessage, Intent, PruneConfirmation, ReturnFocus, available, can_fork, can_revert,
-    show_delete_parts, start,
+    forks, show_delete_parts, start,
 };
 use crate::chat::queue;
 use crate::{
@@ -66,7 +66,7 @@ fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
 enum ActionKind {
     Copy,
     Speak { loading: bool, playing: bool },
-    Fork,
+    Fork { loading: bool },
     Revert,
     Prune { loading: bool },
     Queued(QueuedActionIcon),
@@ -274,25 +274,25 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
         });
     }
     // A sent message still only in the inbox has no native row to fork after.
-    if eligible && owner.backend.is_some() && !s.composer.is_optimistic(id) {
+    if let Some(backend) = &owner.backend
+        && eligible
+        && !s.composer.is_optimistic(id)
+    {
         let id_owned = id.clone();
         let return_focus = focus("fork");
+        let loading = s.forks.running(backend, id);
         actions.push(ActionEntry {
-            kind: ActionKind::Fork,
+            kind: ActionKind::Fork { loading },
             menu_key: "fork",
             inline_key: format!("fork-message-{scope_id}"),
             label: t("messageItem.actions.forkTitle"),
             description: None,
-            disabled: !can_fork(s),
+            disabled: loading || !can_fork(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
                 if !s.composer.is_optimistic(&id_owned)
                     && lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed)
                 {
-                    start(
-                        s,
-                        Intent::Fork(id_owned.clone()),
-                        Some(return_focus.clone()),
-                    );
+                    forks::start(s, id_owned.clone(), return_focus.clone());
                 }
             })),
         });
@@ -387,8 +387,10 @@ fn inline_button(entry: ActionEntry) -> El {
             entry.disabled,
             move |s, tx| press(s, tx),
         ),
-        ActionKind::Fork => {
-            transcript::fork_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
+        ActionKind::Fork { loading } => {
+            transcript::fork_action(entry.label, loading, entry.disabled, move |s, tx| {
+                press(s, tx)
+            })
         }
         ActionKind::Revert => {
             transcript::revert_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
@@ -492,15 +494,18 @@ fn controls(
     s: &State,
     target: Target,
     actions: Vec<ActionEntry>,
-) -> Option<(Rc<Menu<State>>, bool)> {
+) -> Option<(Rc<Menu<State>>, Option<&'static str>)> {
     if actions.is_empty()
         || matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy))
     {
         return None;
     }
-    let pruning = actions
-        .iter()
-        .any(|entry| matches!(entry.kind, ActionKind::Prune { loading: true }));
+    // What the closed menu shows as running.
+    let busy = actions.iter().find_map(|entry| match entry.kind {
+        ActionKind::Prune { loading: true } => Some("messagePart.actions.deleting"),
+        ActionKind::Fork { loading: true } => Some("messageItem.actions.forkTitle"),
+        _ => None,
+    });
     let items: Vec<Rc<Item<State>>> = actions
         .into_iter()
         .map(|entry| {
@@ -532,14 +537,13 @@ fn controls(
             }
         }
     }));
-    Some((Rc::new(menu), pruning))
+    Some((Rc::new(menu), busy))
 }
 
-fn parts(s: &State, (menu, pruning): (Rc<Menu<State>>, bool)) -> (El, Option<El>) {
-    let trigger = if pruning {
-        transcript::pruning_menu_trigger(&menu.label, t("messagePart.actions.deleting"))
-    } else {
-        MenuTrigger::compact(&menu.label)
+fn parts(s: &State, (menu, busy): (Rc<Menu<State>>, Option<&str>)) -> (El, Option<El>) {
+    let trigger = match busy {
+        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running)),
+        None => MenuTrigger::compact(&menu.label),
     };
     action_menu::view(
         &s.transcript_display.messages.menu,

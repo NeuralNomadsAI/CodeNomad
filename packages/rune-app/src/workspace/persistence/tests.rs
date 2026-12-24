@@ -813,15 +813,13 @@ fn unbacked_native_window_surfaces_save_warning_and_refuses_silent_flush() {
         base: "http://127.0.0.1:43210/".into(),
         workspace: String::new(),
         session: String::new(),
-        client_id: "attached-window".into(),
+        client_id: "external-window".into(),
         session_directory: None,
         fresh_mode: false,
     };
     {
         let launcher = state.screen.launcher_mut().unwrap();
         launcher.connection = Some(backend);
-        #[cfg(not(mobile))]
-        launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
     }
     state.workspace = Some(crate::workspace::Ui::new());
     crate::workspace::connected(&mut state);

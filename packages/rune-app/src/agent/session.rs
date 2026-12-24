@@ -576,6 +576,31 @@ impl Ui {
         let _ = self.try_request_agents();
     }
 
+    /// The agents changed; `listed` is a new list of them when another reader has one. The shown
+    /// list stays until its replacement, and the session keeps its agent. `false`: ask again later.
+    pub(crate) fn agents_changed(
+        &mut self,
+        listed: Option<(&str, Vec<codenomad_client::prompt_catalogue::Named>)>,
+    ) -> bool {
+        // A read under way may predate the change: ask again after its reply.
+        if self.agents_reading {
+            return false;
+        }
+        if let Some((directory, agents)) = listed
+            && self.catalog_directory.as_deref() == Some(directory)
+        {
+            self.agents = agents;
+            self.agents_directory = Some(directory.to_owned());
+            return true;
+        }
+        // Never listed: the selector reads when it opens.
+        if self.agents.is_empty() && self.agents_directory.is_none() {
+            return true;
+        }
+        self.agents_directory = None;
+        self.try_request_agents() || self.scope_missing || !self.online
+    }
+
     pub(super) fn try_request_agents(&mut self) -> bool {
         if self.scope_missing || !self.online || self.agents_reading {
             return false;

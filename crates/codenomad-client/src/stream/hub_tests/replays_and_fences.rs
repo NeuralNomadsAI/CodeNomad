@@ -340,6 +340,62 @@ fn seed_opened_numbers_replayed_status_monotonically_before_live_inbox_frames() 
 }
 
 #[test]
+fn the_undo_of_a_conversation_follows_lists_and_events() {
+    let backend = Backend {
+        workspace: "workspace".into(),
+        session: "session".into(),
+        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+    };
+    let hub = backend.client.sse_hub();
+    let (_done, done) = bounded(1);
+    let shared = SharedStream {
+        base: backend.base.clone(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Open,
+            subscribers: Vec::new(),
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: None,
+        }),
+        done,
+    };
+    let event = |kind: &str| {
+        let data = json!({
+            "type":"instance.event", "instanceId":"workspace",
+            "event":{"type":kind,"data":{"sessionID":"session","revert":{"messageID":"msg_2"}}}
+        });
+        shared.broadcast_frame(&hub, String::new(), data.to_string());
+    };
+    let read = |boundary, mark| hub.note_read_undo("workspace", "session", boundary, mark);
+    // A list read says where the undo cuts.
+    read(Some("msg_1"), hub.begin_undo_read());
+    assert_eq!(backend.known_undo().as_deref(), Some("msg_1"));
+    // A list in flight while the undo is staged then cleared answers last.
+    let slow = hub.begin_undo_read();
+    event("session.revert.staged");
+    assert_eq!(backend.known_undo().as_deref(), Some("msg_2"));
+    event("session.revert.cleared");
+    read(None, hub.begin_undo_read());
+    read(Some("msg_2"), slow);
+    assert_eq!(backend.known_undo(), None);
+    // Two reads in flight, the older answering last.
+    let (older, newer) = (hub.begin_undo_read(), hub.begin_undo_read());
+    read(None, newer);
+    read(Some("msg_1"), older);
+    assert_eq!(backend.known_undo(), None);
+    // Conversations without an undo never crowd out a new one.
+    for i in 0..super::MAX_TRACKED_LOCATIONS {
+        hub.note_undo("workspace", &format!("redone-{i}"), None);
+    }
+    hub.note_undo("workspace", "late", Some("msg_3"));
+    assert_eq!(
+        hub.undo_boundary("workspace", "late").as_deref(),
+        Some("msg_3")
+    );
+}
+
+#[test]
 fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
     let backend = Backend {
         workspace: "workspace".into(),
@@ -401,6 +457,22 @@ fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
     }
     assert!(!before.placement_current());
     assert!(other.placement_current());
+
+    // Only a lost connection leaves the content current; a change received before it still counts.
+    assert!(before.content_current());
+    let dropped = backend.history_fence();
+    backend.client.record_transport_drop("lost", true);
+    assert!(!dropped.is_current() && dropped.content_current());
+    let undone = backend.history_fence();
+    hub.note_history_change("workspace", "session");
+    let moved = backend.history_fence();
+    hub.note_session_location_change("workspace", "session");
+    let stopped = backend.history_fence();
+    hub.note_workspace_stopped("workspace");
+    hub.note_workspace_upstream_status("workspace", false);
+    for fence in [undone, moved, stopped] {
+        assert!(!fence.content_current());
+    }
 
     for (workspace, session) in [
         ("x".repeat(257), "session".into()),

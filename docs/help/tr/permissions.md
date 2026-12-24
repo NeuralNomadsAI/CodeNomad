@@ -58,7 +58,7 @@ Gözetimsiz zamanlanmış otomasyonlara ve yapı yayınlamalarına yönelik koru
 - **Gözetimsiz otomasyonlar**, **Gözetimsiz zamanlanmış çalıştırma** göstergesini, **Otomasyon** adını, **Tetikleyici** zamanlamasını (`at`, `every` veya `cron`, tanımlıysa saat dilimiyle birlikte) ve tam **Shell komutu** ya da tam **Kod** ile bildirilen tüm **Araçlar** listesini gösterir. Uzun komutlar veya kodlar sayfalara bölünür (**Önceki sayfa** / **Sonraki sayfa**) ve herhangi bir **İstenen diff** bölümünden ayrı olarak kendi **Komutu kopyala** / **Kodu kopyala** eylemine sahiptir. Komuta, koda, uzun araç listesine veya diff alanına odaklanmak için `Tab` tuşuna basın; görüntülenen sayfayı ok tuşlarıyla veya `Page Up`/`Page Down` ile kaydırın.
 - **Yapı yayınlamaları**, **Görünürlük** (**Yerel**, **Özel** veya **Herkese açık**), **Başlık**, **Sağlayıcı** ve **Hedef** bilgilerini gösterir.
 
-Bu görünüm salt okunurdur. Korumalı otomasyon ve yayınlama isteklerinde tüm ayrıntılar yüklendikten sonra bile (ve ayrıntılar kullanılamadığında) **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** devre dışı kalır. İsteğe bağlı geri bildirimle **Reddet** kullanılabilir durumda kalır.
+Ayrıntılar yüklendiğinde **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** kullanılabilir olur. Komut, kod veya diff birden fazla sayfaysa önce son sayfaya gidin ya da metnin tamamını kopyalayın. Ayrıntılar kullanılamadığında yalnızca isteğe bağlı geri bildirimle **Reddet** kullanılabilir.
 
 ## İzin makbuzlarını okuma {#permission-receipts}
 

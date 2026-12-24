@@ -38,6 +38,8 @@ pub enum WorkspaceEvent {
     },
     CommandsChanged,
     MentionsChanged,
+    /// The agents, listed by the `@` mentions and the agent selector.
+    AgentsChanged,
     ComposerCataloguesChanged,
     PluginsChanged {
         workspace_id: Option<String>,
@@ -272,7 +274,8 @@ pub enum Event {
     Tool(String, std::sync::Arc<crate::content::Tool>),
     Done,
     AuthenticationRequired(Authentication),
-    Failed,
+    /// `true` when the cause is lasting: the history can never be read, and nothing waits for it.
+    Failed(bool),
     ConnectionLost,
     WorkspaceMissing,
     Reconnecting,

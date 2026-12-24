@@ -575,11 +575,7 @@ impl Placement {
         let still_valid =
             || self.operation_current_fast(app, id) && self.displays.iter().all(|display| display.load(Relaxed));
         let url = self.endpoint.url.join("/api/plugin").map_err(|_| Recheck::Unavailable)?;
-        let mode = if crate::bundled_plugins::lifecycle::provisioning_active(&self.endpoint) {
-            crate::sessions::pending::PluginPollMode::Provisioned
-        } else {
-            crate::sessions::pending::PluginPollMode::Builtin
-        };
+        let mode = crate::sessions::pending::PluginPollMode::codenomad(&self.endpoint);
         crate::sessions::pending::await_plugin_with_mode(
             crate::sessions::pending::CODENOMAD_PLUGIN,
             directory,
@@ -683,11 +679,7 @@ pub(in crate::sessions) async fn prepare(
         return None;
     }
     let url = endpoint.url.join("/api/plugin").ok()?;
-    let mode = if crate::bundled_plugins::lifecycle::provisioning_active(endpoint) {
-        crate::sessions::pending::PluginPollMode::Provisioned
-    } else {
-        crate::sessions::pending::PluginPollMode::Builtin
-    };
+    let mode = crate::sessions::pending::PluginPollMode::codenomad(endpoint);
     crate::sessions::pending::await_plugin_with_mode(
         crate::sessions::pending::CODENOMAD_PLUGIN,
         directory,

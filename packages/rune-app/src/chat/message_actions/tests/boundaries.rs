@@ -337,7 +337,9 @@ fn audit_chat_explicit_revert_keeps_a_failed_detached_page_hidden_without_a_back
     assert_ne!(refresh, before);
     assert!(anchors::visible_rows(&s).is_empty());
 
-    lane.events.try_send((refresh, 0, Event::Failed)).unwrap();
+    lane.events
+        .try_send((refresh, 0, Event::Failed(false)))
+        .unwrap();
     crate::poll_chat(&mut s, 8);
     assert!(s.history_error);
     poll(&mut s, &mut Tx::default());

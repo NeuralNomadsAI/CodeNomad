@@ -54,12 +54,13 @@ pub fn root(name: &str, directory: &str) -> El {
         .gap(t.space(Space::Sm).px())
         .help(directory)
         .child(icon(&icons::FOLDER_OPEN, t.metric("workspaceRoot", "glyph").px()).a11y_hidden())
-        .child(
+        .child(crate::layout::own_direction(
             rune::text(name).truncate().font(
                 TextStyle::new(size, t.number("font-weight-medium").px())
                     .lh(size * t.number("line-height-normal").px()),
             ),
-        )
+            name,
+        ))
 }
 
 pub fn workspace_body(header: El, tree: El, status: Vec<El>) -> El {
@@ -187,6 +188,10 @@ pub fn row(rtl: bool, row: Row<'_>) -> El {
         Some(open) => crate::disclosure::chevron(open, m("chevron")).color(muted),
         None => rune::el().w(m("chevron")),
     };
+    let label = crate::layout::own_direction(
+        crate::list_row::row_title(row.label, row_label_style(t), ink),
+        row.label,
+    );
     e = e
         .children((!row.selected).then(|| {
             rune::el()
@@ -211,11 +216,7 @@ pub fn row(rtl: bool, row: Row<'_>) -> El {
                 .color(muted)
                 .a11y_hidden(),
         )
-        .child(
-            crate::list_row::row_title(row.label, row_label_style(t), ink)
-                .key("label")
-                .a11y_hidden(),
-        );
+        .child(label.key("label").a11y_hidden());
     if row.busy {
         e = e.child(
             crate::loading::LoadingIndicator::spinner()

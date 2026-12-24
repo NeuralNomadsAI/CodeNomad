@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod reconnect;
 mod selection;
 mod warm_disk_and_prefetch;
 mod warm_preview;
@@ -193,6 +194,17 @@ async fn ux_fixture(
                             .send_open("", format!("data: {frame}\n\n").as_bytes())
                             .await;
                     }
+                    return;
+                }
+                if path.ends_with("/instance/api/session") {
+                    let reverted = gates.reverted.lock().unwrap().clone();
+                    let rows: Vec<_> = reverted
+                        .iter()
+                        .map(|(id, boundary)| session_record_with_revert(id, Some(boundary)))
+                        .collect();
+                    request
+                        .reply(200, json!({"data": rows, "cursor": {}}))
+                        .await;
                     return;
                 }
                 if path.ends_with("/session-history/window")

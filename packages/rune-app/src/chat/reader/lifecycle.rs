@@ -66,6 +66,8 @@ impl Reader {
         self.awaiting_manual_probe = ManualProbeWait::Idle;
         self.resume_manual_seq = None;
         self.reconciled_manual_scroll = false;
+        // A new demand: the live reader holds none of the rows on screen.
+        self.live_rows.clear();
         self.bookmark = current;
         self.drain();
         self.generation = self.request.publish(Some(target));
@@ -171,7 +173,10 @@ impl Reader {
         self.cached_preview = false;
         self.unhydrated_preview = false;
         self.tail_fallback = None;
+        self.live_rows = Default::default();
         self.installed = true;
+        self.read_again = false;
+        self.unreadable = false;
         self.pending_placement = false;
         self.cold_initial = false;
         self.gap = gap;
@@ -201,10 +206,21 @@ impl Reader {
         self.pending_scroll = true;
     }
 
-    pub(crate) fn failed(&mut self) {
+    /// `unreadable`: the cause is lasting, so no window is coming and nothing waits for one.
+    pub(crate) fn failed(&mut self, unreadable: bool) {
         self.parked = true;
         self.settling = false;
         self.offline_send = false;
+        self.unreadable = unreadable;
+        if unreadable {
+            // A resume left pending would reload, and hold the view, on the next message.
+            self.resume_pending = false;
+            self.filter_target = None;
+            self.pending_placement = false;
+            self.cold_initial = false;
+            self.gap = false;
+            self.reconnect_sync_pending = false;
+        }
         if self.provisional_empty {
             self.revoke_prefetch();
         }
@@ -245,6 +261,8 @@ impl Reader {
         stream_lost: bool,
     ) {
         self.activity = None;
+        // Another OpenCode or CodeNomad may answer: a passing failure waits again.
+        self.unreadable = false;
         // A settled historical window keeps its page and does not request a live sync.
         self.reconnect_sync_pending = !self.gap || self.resume_pending;
         self.settling = false;
@@ -379,7 +397,7 @@ fn suspend_inner(s: &mut State, unbind_pictures: bool) {
     if let Some(reader) = &mut s.reader {
         reader.discard_deferred_sync();
         if reader.has_confirmed_fallback() {
-            (s.messages, s.can_older) = reader.expire_preview();
+            (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();
             crate::timeline::structure_changed(s);
         }
@@ -471,8 +489,10 @@ pub(crate) fn latest_local(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
     release_position(s);
+    // An unreadable history has nothing to reload, only an older page to leave.
     if let Some(reader) = &mut s.reader
         && (reader.needs_latest() || s.history_error)
+        && (!reader.unreadable || s.history_detached)
     {
         reader.jump_latest(s.transcript_display.reading());
         s.history_error = false;
@@ -499,7 +519,7 @@ pub(crate) fn follow_sent(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn release_position(s: &mut State) {
+pub(crate) fn release_position(s: &mut State) {
     crate::chat::reading::release_long_reply(s);
     cancel_page(s);
     crate::timeline::cancel_jump(s);
@@ -543,6 +563,7 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
     if let Some(reader) = &mut s.reader
         && reader.can_retry()
     {
+        reader.asked_last_messages = false;
         if reader.resume_pending {
             if reader.bookmark_width > 0.0
                 && width.is_finite()

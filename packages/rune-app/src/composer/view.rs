@@ -215,7 +215,10 @@ pub fn view(
         ))
         .child(footer)
         .children(
-            (retry || (s.history_error && s.phase != Phase::Failed)).then(|| {
+            // A history that can never be read says why above the transcript: no retry here.
+            ((retry || (s.history_error && s.phase != Phase::Failed))
+                && crate::timeline::history_unreadable(s).is_none())
+            .then(|| {
                 let label = t(if s.paging {
                     "rune.loading"
                 } else {

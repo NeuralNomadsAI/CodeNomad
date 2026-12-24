@@ -60,8 +60,6 @@ Establece valores por defecto para **Todas las misiones** o un guion concreto. C
 
 **Comparar dos modelos** requiere A y B distintos; cambiar solo Razonamiento no basta. El juez usa el modelo del coordinador salvo otra selección. Usar A o B como juez puede sesgar la comparación.
 
-[Programar una misión](missions.md#native-scheduling) requiere elegir explícitamente un agente y un modelo para el coordinador y cada rol del guion.
-
 ### Iniciar automáticamente {#automatic-start}
 
 **Iniciar automáticamente** está fuera de Programación y desactivado por defecto. Desactivado crea una Misión en pausa para iniciarla después desde ▶. Activado solicita el inicio tras confirmar la creación, con las comprobaciones habituales y la preparación automática de la programación.

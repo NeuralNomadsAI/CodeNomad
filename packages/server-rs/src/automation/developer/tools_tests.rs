@@ -228,7 +228,7 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
             assert_eq!(words(&none), " {\n  \"targets\": []\n}");
         })
         .await;
-    std::fs::remove_dir_all(&base).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 const SHOWN: &str = "ses_shown";
@@ -310,7 +310,7 @@ async fn a_restart_ends_on_the_successor_of_the_inspected_window_or_says_why_not
             assert!(app.automation_selections.get(SHOWN).is_none());
         })
         .await;
-    std::fs::remove_dir_all(&base).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[tokio::test]
@@ -322,7 +322,8 @@ async fn the_three_tools_are_listed_together_once_a_window_can_be_driven() {
     let tools = crate::agent_tools::wanted(&app).await.0;
     let names: Vec<_> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
     assert!(names.ends_with(&["inspect", "act", "screenshot"]), "{names:?}");
-    std::fs::remove_dir_all(&base).unwrap();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[tokio::test]

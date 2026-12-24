@@ -13,7 +13,7 @@ use super::{
     user_files::read_stored_user_file,
     witness::{SessionWitness, verify_session_row},
 };
-use rusqlite::types::ValueRef;
+use rusqlite::{OptionalExtension, types::ValueRef};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -32,7 +32,7 @@ pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(5);
 pub(super) struct Proven {
     generation: u64,
     path: PathBuf,
-    blobs_dir: Option<PathBuf>,
+    pub(super) blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
     /// The request's.
     deadline: Instant,
@@ -68,17 +68,18 @@ pub(super) async fn proven_by(
         version: endpoint.version.clone(),
         generation,
     };
-    let (path, blobs_dir, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
+    // Where no plugin can answer, the read waits as long as its request allows.
+    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
+    let wait = || if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
+    let found = resolve_or_cached_candidate(app, endpoint, &endpoint_key, Some(wait()), || {}).await;
+    let (path, blobs_dir, file_id) = match found {
         Ok(found) => found,
         Err(cause) => {
             record_fallback(&endpoint_key, label, cause);
             return None;
         }
     };
-    // Where no plugin can answer, the read waits as long as its request allows.
-    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
-    let wait = if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
-    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
+    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait()).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }
@@ -102,6 +103,47 @@ pub(crate) async fn attachment(
     read_proven(app, &placement.endpoint, database, "attachment", move |conn, _, cancelled| {
         let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
         read_stored_user_file(conn, blobs_dir.as_deref(), &input, boundary.as_deref(), cancelled)
+    })
+    .await
+}
+
+/// What forking the session `placement` witnessed after `message` needs: the message that follows
+/// it, which OpenCode copies up to, without reading any message. `None` leaves the client to page.
+pub(crate) async fn fork_boundary(
+    app: &crate::App,
+    placement: &crate::sessions::history::Placement,
+    message: String,
+    deadline: Instant,
+) -> Option<Value> {
+    let witness = SessionWitness::from_placement_source(placement.source())?;
+    let database = proven_by(app, &placement.endpoint, "forkBoundary", deadline, false).await?;
+    read_proven(app, &placement.endpoint, database, "forkBoundary", move |conn, _, cancelled| {
+        verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
+        let failed = |_| {
+            if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("fork_boundary_query") }
+        };
+        let target = conn
+            .query_row(
+                "SELECT seq, type='assistant' AND json_extract(data, '$.time.completed') IS NULL \
+                 FROM session_message WHERE session_id=?1 AND id=?2",
+                [&witness.id, &message],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .optional()
+            .map_err(failed)?;
+        let Some((seq, unfinished)) = target else { return Ok(json!({ "status": "missing" })) };
+        if unfinished {
+            return Ok(json!({ "status": "unfinished" }));
+        }
+        let next = conn
+            .query_row(
+                "SELECT id FROM session_message WHERE session_id=?1 AND seq>?2 ORDER BY seq LIMIT 1",
+                rusqlite::params![witness.id, seq],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        Ok(json!({ "status": "found", "next": next }))
     })
     .await
 }
@@ -220,6 +262,17 @@ pub(super) async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
+    read_proven_or_cause(app, endpoint, database, label, read).await.ok()
+}
+
+/// [`read_proven`], telling why nothing was read.
+pub(super) async fn read_proven_or_cause(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    database: Proven,
+    label: &'static str,
+    read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
+) -> Result<Value, &'static str> {
     // Bounds the memory of concurrent reads. A third one waits rather than go to the plugin at once,
     // so that it is answered without one.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -229,7 +282,7 @@ pub(super) async fn read_proven(
     let until = Instant::now() + SLOT_WAIT.min(if plugin { left / 2 } else { left });
     let Ok(Ok(slot)) = tokio::time::timeout_at(until, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
-        return None;
+        return Err("slots_busy");
     };
     let cancel = CancellationToken::new();
     let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
@@ -250,16 +303,12 @@ pub(super) async fn read_proven(
     });
     let joined = tasks.join_next().await;
     drop(guard);
-    match joined {
-        Some(Ok(Ok(value))) => Some(value),
-        Some(Ok(Err(BlockingError::Cancelled))) => None,
-        Some(Ok(Err(BlockingError::Fallback(cause)))) => {
-            log_fallback_once(generation, label, cause);
-            None
-        }
-        _ => {
-            log_fallback_once(generation, label, "worker_join_failed");
-            None
-        }
-    }
+    let cause = match joined {
+        Some(Ok(Ok(value))) => return Ok(value),
+        Some(Ok(Err(BlockingError::Cancelled))) => return Err("cancelled"),
+        Some(Ok(Err(BlockingError::Fallback(cause)))) => cause,
+        _ => "worker_join_failed",
+    };
+    log_fallback_once(generation, label, cause);
+    Err(cause)
 }

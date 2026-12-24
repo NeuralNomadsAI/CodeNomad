@@ -207,7 +207,6 @@ fn render_automation(
             previous_key: "permission-review-previous",
             next_key: "permission-review-next",
             source_key_prefix: "permission-review-source-",
-            review_required_notice: None,
         },
     ));
     section

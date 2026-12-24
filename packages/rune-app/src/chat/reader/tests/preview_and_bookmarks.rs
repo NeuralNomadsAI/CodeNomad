@@ -34,7 +34,7 @@ fn losing_the_tail_preview_restores_the_original_confirmed_window() {
         assert_eq!(displayed[0].id, id);
         assert!(can_older);
     }
-    let (restored, can_older) = reader.expire_preview();
+    let (restored, can_older) = reader.expire_preview().unwrap();
     assert_eq!(restored[0].id, "confirmed");
     assert!(!can_older);
 }
