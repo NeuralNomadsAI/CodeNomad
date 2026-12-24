@@ -7,6 +7,8 @@ mod tests;
 pub use owner::start;
 
 use codenomad_client::Receiver;
+#[cfg(not(mobile))]
+use std::time::{Duration, Instant};
 use std::{
     path::PathBuf,
     sync::{
@@ -84,6 +86,30 @@ pub(super) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
     SHUTDOWN_DAEMON_ON_EXIT.store(true, Ordering::Release);
 }
 
+/// Renewals with the local server under way, each with its window's stop flag.
+#[cfg(not(mobile))]
+fn renewals() -> &'static Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> {
+    static RENEWALS: Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> = Mutex::new(Vec::new());
+    &RENEWALS
+}
+
+/// Run before this window gives up its place among the open ones: nothing more is started, and a
+/// server it is starting gets to publish itself, so that Quit Completely, here or in another
+/// window, finds it. Bounded under the 15 s a quitting window waits for the others.
+#[cfg(not(mobile))]
+pub(super) fn settle_server_starts() {
+    let Ok(pending) = renewals().lock().map(|mut list| std::mem::take(&mut *list)) else {
+        return;
+    };
+    for (stopping, _) in &pending {
+        stopping.store(true, Ordering::SeqCst);
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && pending.iter().any(|(_, worker)| !worker.is_finished()) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 enum HostCommand {
     CloseReason(String),
     Stop,
@@ -137,7 +163,7 @@ pub fn finish() {
             let _ = crate::host::runtime::request_graceful_shutdown_with_cookie(
                 &handle.data_dir,
                 cookie.as_deref(),
-                std::time::Duration::from_secs(5),
+                Duration::from_secs(5),
             );
         }
     }
@@ -225,7 +251,7 @@ impl LocalHost {
         if let Some(reattach) = self.reattach.clone() {
             let (reply, receiver) = codenomad_client::bounded(1);
             let stopping = self.stopping.clone();
-            let _ = std::thread::Builder::new()
+            let worker = std::thread::Builder::new()
                 .name("codenomad-detached-renew".into())
                 .spawn(move || {
                     let (outcome, session) = reattach.session(&stopping);
@@ -239,6 +265,12 @@ impl LocalHost {
                     }
                     let _ = reply.send_blocking(outcome);
                 });
+            if let Ok(worker) = worker
+                && let Ok(mut pending) = renewals().lock()
+            {
+                pending.retain(|(_, worker)| !worker.is_finished());
+                pending.push((self.stopping.clone(), worker));
+            }
             return Some(receiver);
         }
         None

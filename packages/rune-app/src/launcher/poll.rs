@@ -100,8 +100,21 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if connection::poll_local_server(s) {
-        relayed = true;
+    {
+        if s.screen
+            .launcher()
+            .is_some_and(|l| l.reopen_due && !l.pending && !l.authentication_required)
+            && !s.status_permissions.writing()
+        {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.reopen_due = false;
+            }
+            super::reopen_missing(s, true);
+            relayed = true;
+        }
+        if connection::poll_local_server(s) {
+            relayed = true;
+        }
     }
     if connection::poll_managed_renewal(s, selected.clone(), tx) {
         tx.instant();
@@ -200,6 +213,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         l.access_request = Default::default();
     }
     l.pending = false;
+    // The reopening that waited for this job is taken up by the next poll.
+    if l.reopen_due {
+        (l.wake)();
+    }
     l.listing = false;
     l.saved_server_connecting = false;
     let restoring = l.pending_restore_intent.take().is_some();
@@ -339,7 +356,8 @@ pub(super) fn apply_connected_with_meta(
     let server_replaced = l
         .host
         .as_ref()
-        .is_some_and(crate::platform::LocalHost::take_server_replaced);
+        .is_some_and(crate::platform::LocalHost::take_server_replaced)
+        | std::mem::take(&mut l.reopen_due);
     let live_ids: Option<HashSet<String>> = if reauthenticated {
         projects
             .as_ref()
@@ -439,8 +457,28 @@ pub(super) fn apply_connected_with_meta(
         if has_project && s.composer.pending() && s.incoming.is_none() {
             crate::workspace::settle_unconfirmed_pending(s);
         }
+        // A restarted server gives each folder a new ID: open it again, as Retry does. Unlisted
+        // projects count as new ones.
         #[cfg(not(target_arch = "wasm32"))]
-        if (server_replaced || !s.composer.pending())
+        if server_replaced
+            && s.screen
+                .launcher()
+                .and_then(|l| l.project.as_ref())
+                .is_some_and(|project| {
+                    live_ids
+                        .as_ref()
+                        .is_none_or(|live| !live.contains(&project.id))
+                })
+        {
+            if !job_pending && !s.status_permissions.writing() {
+                super::reopen_missing(s, true);
+            } else if let Some(l) = s.screen.launcher_mut() {
+                l.reopen_due = true;
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !s.composer.pending()
             && !s.status_permissions.writing()
             && !job_pending
             && s.screen
@@ -448,19 +486,13 @@ pub(super) fn apply_connected_with_meta(
                 .and_then(|l| l.project.as_ref())
                 .zip(live_ids.as_ref())
                 .is_some_and(|(project, live)| !live.contains(&project.id))
+            && let Some(agent) = s.agent.as_mut()
         {
-            // A restarted server gives each folder a new ID: open it again, as Retry does.
-            if server_replaced {
-                super::reopen_missing(s, true);
-                return;
-            }
-            if let Some(agent) = s.agent.as_mut() {
-                // Someone closed the project: only Retry opens it again.
-                agent.mark_scope_missing();
-                s.phase = Phase::Failed;
-                s.show_chat();
-                return;
-            }
+            // Someone closed the project: only Retry opens it again.
+            agent.mark_scope_missing();
+            s.phase = Phase::Failed;
+            s.show_chat();
+            return;
         }
         if has_project && let Some(id) = selected {
             if (s.composer.pending() && s.incoming.is_some())

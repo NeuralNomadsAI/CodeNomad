@@ -40,7 +40,8 @@ pub(in crate::launcher) fn start_managed_renewal(l: &mut Launcher, expired: &Bac
     if !current.client.same_connection(&expired.client) {
         return false;
     }
-    let Some(host) = &l.host else {
+    // The host outlives the choice of a saved server, whose refusal must not start this one.
+    let Some(host) = l.host.as_ref().filter(|_| l.local_connection()) else {
         return false;
     };
     let Some(rx) = host.renew_managed_session() else {
@@ -211,9 +212,10 @@ pub(in crate::launcher) fn poll_managed_renewal(
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::launcher) fn poll_local_server(s: &mut State) -> bool {
     let changed = s.screen.launcher().is_some_and(|l| {
-        l.host
-            .as_ref()
-            .is_some_and(crate::platform::LocalHost::take_server_change)
+        l.local_connection()
+            && l.host
+                .as_ref()
+                .is_some_and(crate::platform::LocalHost::take_server_change)
     });
     changed && reattach(s)
 }

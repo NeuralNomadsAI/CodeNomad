@@ -230,6 +230,10 @@ pub fn write_picked_file(
     });
     input
 }
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) fn settle_server_starts() {
+    boot::settle_server_starts();
+}
 /// Called after Rune releases the event loop; process waits remain outside active UI work.
 pub fn finish() {
     #[cfg(not(target_arch = "wasm32"))]

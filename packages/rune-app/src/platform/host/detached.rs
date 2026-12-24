@@ -176,7 +176,7 @@ pub(crate) fn connect_or_start(
 }
 
 /// The launch path for a window that lost its server. It never stops a running server of another
-/// version: an open window joins it.
+/// version (an open window joins it) and never starts one that no record shows to have died.
 pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result<DetachedHost> {
     attach_or_start(config, stopping, false)
 }
@@ -184,7 +184,7 @@ pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result
 fn attach_or_start(
     config: &LaunchConfig,
     stopping: &AtomicBool,
-    allow_version_restart: bool,
+    launching: bool,
 ) -> io::Result<DetachedHost> {
     if stopping.load(Ordering::SeqCst) {
         return Err(io::Error::new(
@@ -199,22 +199,25 @@ fn attach_or_start(
     let expected_version = crate::platform::updater::current_app_version();
     let identity = make_identity(config);
 
-    if let Some(host) =
-        try_attach_existing(data_dir, expected_version, allow_version_restart, &identity)
-    {
+    if let Some(host) = try_attach_existing(data_dir, expected_version, launching, &identity) {
         return Ok(host);
     }
 
-    let mut spawned = if !runtime::is_server_lock_held(data_dir) {
-        Some(spawn_detached(config)?)
-    } else {
+    // A server that stops removes its record before it releases the lock: the lock is read first.
+    let stopped = || !launching && runtime::read_verified(data_dir).is_none();
+    let mut spawned = if runtime::is_server_lock_held(data_dir) {
         None
+    } else if stopped() {
+        return Err(server_stopped());
+    } else {
+        Some(spawn_detached(config)?)
     };
 
     let deadline = Instant::now() + config.startup_timeout;
     let mut respawned = false;
     loop {
-        if stopping.load(Ordering::SeqCst) {
+        // A server this window starts again is waited for, so that Quit Completely finds it.
+        if stopping.load(Ordering::SeqCst) && (launching || spawned.is_none()) {
             reap_in_background(spawned);
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -236,6 +239,9 @@ fn attach_or_start(
             }
         } else if spawned.is_none() && !respawned && !runtime::is_server_lock_held(data_dir) {
             // The competing daemon exited before publishing runtime.json; take over once.
+            if stopped() {
+                return Err(server_stopped());
+            }
             respawned = true;
             spawned = Some(spawn_detached(config)?);
         }
@@ -248,6 +254,10 @@ fn attach_or_start(
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+fn server_stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "Desktop server stopped")
 }
 
 /// Renews a managed local session against an autonomous desktop daemon via `<data>/runtime.json`.
@@ -324,6 +334,127 @@ mod tests {
                 .any(|(k, v)| k == "CODENOMAD_NATIVE_PARENT" && v.is_some()),
             "detached daemon must not set CODENOMAD_NATIVE_PARENT"
         );
+    }
+
+    fn hold_lock(dir: &Path) -> std::fs::File {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
+        }
+        let file = options.open(dir.join(runtime::LOCK_FILE)).unwrap();
+        #[cfg(not(windows))]
+        file.try_lock().unwrap();
+        file
+    }
+
+    fn write_record(dir: &Path, port: u16, start_id: &str) {
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": start_id,
+            "url": format!("http://127.0.0.1:{port}"),
+            "serverId": "srv-a",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "tok-a"
+        });
+        std::fs::write(dir.join(runtime::RUNTIME_FILE), record.to_string()).unwrap();
+    }
+
+    fn config_for(executable: PathBuf, dir: &Path) -> LaunchConfig {
+        LaunchConfig::explicit(
+            executable,
+            dir.to_path_buf(),
+            dir.join("config.yaml"),
+            "stable",
+            BTreeMap::new(),
+        )
+        .unwrap()
+    }
+
+    fn loopback() -> (std::net::TcpListener, u16) {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    #[test]
+    fn rejoin_starts_nothing_after_a_deliberate_stop() {
+        let dir = temp_dir("rejoin-stopped");
+        // Starting this one fails with NotFound.
+        let config = config_for(dir.join("absent-server"), &dir);
+        let failure = || {
+            let result = rejoin(&config, &AtomicBool::new(false));
+            result.map(|_| ()).unwrap_err().kind()
+        };
+        assert_eq!(failure(), io::ErrorKind::NotConnected);
+        // A dead server leaves its record: a start is tried.
+        write_record(&dir, 9, "start-dead");
+        assert_eq!(failure(), io::ErrorKind::NotFound);
+        // A stopping server answers nothing while it still has both, then removes the record
+        // and releases the lock.
+        let (listener, port) = loopback();
+        write_record(&dir, port, "start-stopping");
+        let lock = hold_lock(&dir);
+        let record = dir.join(runtime::RUNTIME_FILE);
+        let server = std::thread::spawn(move || {
+            // Past the first attempt: the window is waiting.
+            for _ in 0..4 {
+                drop(listener.accept().unwrap());
+            }
+            std::fs::remove_file(record).unwrap();
+            drop(lock);
+        });
+        assert_eq!(failure(), io::ErrorKind::NotConnected);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejoin_waits_for_the_server_it_started_though_the_window_stops() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("rejoin-stopping");
+        let script = dir.join("server.sh");
+        std::fs::write(&script, "#!/bin/sh\n: > started\nexec sleep 10\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (listener, port) = loopback();
+        write_record(&dir, port, "start-dead");
+        let stopping = std::sync::Arc::new(AtomicBool::new(false));
+        let (window, data_dir) = (stopping.clone(), dir.clone());
+        let server = std::thread::spawn(move || {
+            // Silent until the window has stopped and still asks, then ready.
+            let mut unanswered = 0;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0; 1024];
+                let length = stream.read(&mut request).unwrap();
+                if unanswered < 4 {
+                    if data_dir.join("started").exists() {
+                        window.store(true, Ordering::SeqCst);
+                        unanswered += 1;
+                        if unanswered == 4 {
+                            write_record(&data_dir, port, "start-new");
+                        }
+                    }
+                } else if request[..length].starts_with(b"POST /api/auth/token") {
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=new; HttpOnly\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+                } else if request[..length].starts_with(b"GET /api/meta") {
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"serverId\":\"srv-a\"}").unwrap();
+                    break;
+                }
+            }
+        });
+
+        let host = rejoin(&config_for(script, &dir), &stopping).unwrap();
+        assert_eq!(host.start_id, "start-new");
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -538,25 +669,11 @@ mod tests {
 
     #[test]
     fn try_attach_existing_stops_a_server_of_another_version() {
-        use std::fs::OpenOptions;
         use std::io::{Read, Write};
         use std::net::{Ipv4Addr, TcpListener};
 
         let dir = temp_dir("version-restart");
-        let lock_path = dir.join(runtime::LOCK_FILE);
-        let lock_file = {
-            let mut opts = OpenOptions::new();
-            opts.read(true).write(true).create(true);
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                opts.share_mode(0);
-            }
-            let file = opts.open(&lock_path).unwrap();
-            #[cfg(not(windows))]
-            file.try_lock().unwrap();
-            file
-        };
+        let lock_file = hold_lock(&dir);
         assert!(runtime::is_server_lock_held(&dir));
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

@@ -269,6 +269,8 @@ pub struct Launcher {
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
+    /// The server was replaced while a job or a write was running: the folder is still to open.
+    reopen_due: bool,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -676,6 +678,7 @@ impl Launcher {
             rebind_after_send: None,
             adopt_recovered_for: None,
             resume_after_job: false,
+            reopen_due: false,
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,

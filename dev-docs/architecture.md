@@ -81,6 +81,8 @@ folder again under the conversation on screen.
   one by the launch path, at most three times in two minutes, then shows Retry.
 - A removed record means a deliberate stop (Quit Completely, an update, a
   signal): the window starts nothing and joins the next server that appears.
+  A window closes its place only once a server it is starting is published, so
+  that Quit Completely finds it.
 - A running server of another version is joined. Only an application launch
   stops it.
 - A window on a remote server ignores all of this.
