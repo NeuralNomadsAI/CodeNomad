@@ -84,13 +84,13 @@ fn a_task_worker_can_clear_its_pending_badge() {
         row.task_count = Some(1);
         state.fixture_seed_summaries("project", vec![row]);
         let marks = child_activity::Marks {
-            tasks: vec![
-                serde_json::from_value(json!({
-                    "id":"task","key":"worker-task","status":"ready","updatedAt":1,
-                    "actorSessionId":"ses_worker"
-                }))
-                .unwrap(),
-            ],
+            tasks: vec![mark(
+                "task",
+                "worker-task",
+                TaskStatus::Ready,
+                1.0,
+                Some("ses_worker"),
+            )],
             ..Default::default()
         };
         // A separate native read supplied the task actor's pending state.

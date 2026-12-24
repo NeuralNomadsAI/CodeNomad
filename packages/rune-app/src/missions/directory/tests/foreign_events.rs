@@ -1,6 +1,5 @@
 use super::*;
 use crate::files::test_http::Http;
-use codenomad_client::missions::{ActorState, content_digest};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -20,27 +19,6 @@ struct FixtureState {
     requests: Vec<String>,
     direct_children: HashMap<String, Vec<String>>,
     worker_permissions: HashSet<String>,
-}
-
-fn page_value(rows: Vec<Value>) -> Value {
-    let rows: Vec<_> = rows.into_iter().map(|value| value.to_string()).collect();
-    let pieces: Vec<_> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            json!({
-                "index": index,
-                "offset": 0,
-                "characters": text.encode_utf16().count(),
-                "text": text,
-            })
-        })
-        .collect();
-    json!({
-        "total": rows.len(),
-        "digest": content_digest(&format!("[{}]", rows.join(","))),
-        "pieces": pieces,
-    })
 }
 
 fn mission_index(id: &str) -> usize {
@@ -70,13 +48,6 @@ fn spawn_fixture(
     }));
     let state = shared.clone();
     let handle = tokio::spawn(async move {
-        let order = "a".repeat(43);
-        let empty_collection = json!({
-            "characters": 0,
-            "digest": "0".repeat(43),
-            "total": 0,
-            "array": true,
-        });
         loop {
             let request = http.accept().await;
             let path = request
@@ -183,187 +154,34 @@ fn spawn_fixture(
                 request.reply(200, list).await;
                 continue;
             }
-            let source = request.body["source"].as_str().unwrap_or_else(|| {
-                panic!("unexpected request: {} {}", request.header, request.body)
-            });
-            let mut response = json!({
-                "available": true,
-                "version": 1,
-                "projectID": "project",
-                "source": source,
-                "discardedEvents": 0,
-                "controlUnavailable": false,
-                "notificationUnavailable": false,
-                "cleanupUnavailable": false,
-            });
-            let revisions = state.lock().unwrap().revisions;
-            let key = match source {
-                "mission" => {
-                    let id = request.body["missionID"].as_str().unwrap();
-                    let i = mission_index(id);
-                    let rev = revisions[i];
-                    let total = match tasks {
-                        TaskProfile::None => 0,
-                        TaskProfile::LiveNativeAndWorker => 1,
-                    };
-                    let counts = if total == 1 {
-                        json!({ "ready": 1 })
-                    } else {
-                        json!({})
-                    };
-                    let version = format!("{}{:02}", "b".repeat(41), rev % 100);
-                    response["missionID"] = json!(id);
-                    response["revision"] = json!(rev);
-                    response["header"] = json!(true);
-                    response["page"] = page_value(vec![json!({
-                        "root": {
-                            "version": 1,
-                            "id": id,
-                            "projectID": "project",
-                            "projectCanonical": "/fixture",
-                            "title": format!("Mission {i}"),
-                            "excerpt": "Synthetic profile",
-                            "template": "custom",
-                            "status": "active",
-                            "runState": "running",
-                            "coordinatorSessionId": format!("ses_coord_{i}"),
-                            "revision": rev,
-                            "createdAt": 1,
-                            "updatedAt": 1,
-                            "historyTruncated": false,
-                            "bodies": {},
-                        },
-                        "collections": {
-                            "actors": empty_collection,
-                            "history": empty_collection,
-                            "reports": empty_collection,
-                        },
-                        "tasks": {
-                            "page": {
-                                "order": order,
-                                "offset": 0,
-                                "end": total,
-                                "total": total,
-                                "counts": counts,
-                                "reports": 0,
-                            },
-                            "pins": [],
-                            "reportPins": [],
-                            "version": version,
-                        },
-                    })]);
-                    format!("mission:{id}")
-                }
-                "tasks" => {
-                    let id = request.body["task"]["missionID"].as_str().unwrap();
-                    let i = mission_index(id);
-                    let rev = revisions[i];
-                    let mut task = json!({
-                        "id": format!("tsk_{i}"),
-                        "key": format!("task-{i}"),
-                        "title": format!("Task {i}"),
-                        "role": "specialist",
-                        "status": "ready",
-                        "blockedBy": [],
-                        "order": 0,
-                        "createdAt": 1,
-                        "updatedAt": 1,
-                        "dependents": 0,
-                        "reportCount": 0,
-                        "outstandingExecution": false,
-                    });
+            let id = path
+                .strip_prefix("/api/workspaces/owned/missions/v3/")
+                .and_then(|rest| rest.strip_suffix("/map"))
+                .unwrap_or_else(|| {
+                    panic!("unexpected request: {} {}", request.header, request.body)
+                });
+            let i = mission_index(id);
+            let rev = state.lock().unwrap().revisions[i];
+            let plan = match tasks {
+                TaskProfile::None => json!([]),
+                TaskProfile::LiveNativeAndWorker => {
+                    let mut task = step(
+                        &format!("task-{i}"),
+                        "ready",
+                        json!({"id": format!("tsk_{i}"), "updatedAt": 1}),
+                    );
                     if i > 0 {
-                        task["actorSessionId"] = json!(format!("ses_worker_{i}"));
+                        task["sessionID"] = json!(format!("ses_worker_{i}"));
                     }
-                    response["missionID"] = json!(id);
-                    response["revision"] = json!(rev);
-                    response["page"] = page_value(vec![json!({
-                        "taskPage": {
-                            "order": order,
-                            "offset": 0,
-                            "end": 1,
-                            "total": 1,
-                            "counts": { "ready": 1 },
-                            "reports": 0,
-                        },
-                        "tasks": [task],
-                        "reports": [],
-                    })]);
-                    format!("tasks:{id}")
+                    json!([task])
                 }
-                "task-marks" => {
-                    let id = request.body["missionID"].as_str().unwrap();
-                    let i = mission_index(id);
-                    let rev = revisions[i];
-                    let mut row = json!({
-                        "id": format!("tsk_{i}"),
-                        "key": format!("task-{i}"),
-                        "status": "ready",
-                        "updatedAt": 1,
-                    });
-                    if i > 0 {
-                        row["actorSessionId"] = json!(format!("ses_worker_{i}"));
-                    }
-                    response["missionID"] = json!(id);
-                    response["revision"] = json!(rev);
-                    response["taskMarksThrough"] = json!(1);
-                    response["window"] = json!({
-                        "order": order,
-                        "offset": 0,
-                        "end": 1,
-                        "total": 1,
-                    });
-                    response["page"] = page_value(vec![row]);
-                    format!("task-marks:{id}")
-                }
-                "activity" => {
-                    let id = request.body["missionID"].as_str().unwrap();
-                    let i = mission_index(id);
-                    let rev = revisions[i];
-                    let coord = format!("ses_coord_{i}");
-                    response["missionID"] = json!(id);
-                    response["revision"] = json!(rev);
-                    response["phase"] = json!("observed");
-                    response["observedAt"] = json!(rev * 10);
-                    response["page"] = page_value(vec![json!({
-                        "context": {
-                            "id": id,
-                            "projectID": "project",
-                            "revision": rev,
-                            "status": "active",
-                            "runState": "running",
-                            "coordinatorSessionId": coord,
-                            "actors": [{
-                                "sessionId": coord,
-                                "title": "Coordinator",
-                                "location": { "directory": "/fixture" },
-                                "reportOwed": false,
-                                "callOpen": false,
-                            }],
-                            "actorPage": {
-                                "order": order,
-                                "offset": 0,
-                                "end": 1,
-                                "total": 1,
-                            },
-                            "discardedEvents": 0,
-                            "controlUnavailable": false,
-                            "notificationUnavailable": false,
-                            "cleanupUnavailable": false,
-                        },
-                        "coverage": "unknown",
-                        "requests": { "state": "unknown", "items": [] },
-                        "activity": {
-                            "actors": [],
-                            "family": { "state": "unknown", "members": [] },
-                        },
-                    })]);
-                    format!("activity:{id}")
-                }
-                _ => panic!("unexpected Mission selector: {}", request.body),
             };
-            state.lock().unwrap().requests.push(key);
-            request.reply(200, response).await;
+            let changes = json!({"sessionID": format!("ses_coord_{i}")});
+            let map = answer("project", id, rev, changes, plan);
+            state.lock().unwrap().requests.push(format!("map:{id}"));
+            request
+                .reply(200, serde_json::from_str(&map).unwrap())
+                .await;
         }
     });
     (shared, handle)
@@ -402,7 +220,8 @@ fn initial_settled(panel: &Panel, with_tasks: bool) -> bool {
             .snapshot
             .as_ref()
             .is_some_and(|s| s.header.root.id == "m-0")
-        && panel.observation.has_current_page()
+        && panel.detail.live_actors().is_some()
+        && !panel.detail.busy()
         && !panel.busy()
         && !panel.calendars.busy_read()
         && panel.row_activity_flights.is_empty()
@@ -662,14 +481,14 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
         assert_eq!(
             phase2,
             vec![
-                "activity:m-2".to_string(),
                 "calendars".to_string(),
+                "map:m-2".to_string(),
                 "summaries".to_string(),
             ]
         );
 
-        // Positive control: MissionChanged on selected m-0 refreshes m-0 detail + observation,
-        // without re-probing m-1..m-5.
+        // Positive control: MissionChanged on selected m-0 refreshes m-0's detail, without
+        // re-probing m-1..m-5.
         shared.lock().unwrap().revisions[0] = 4;
         clock += 2.0;
         state.invalidate(Some(("m-0", 4)), clock);
@@ -684,7 +503,6 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
                         .snapshot
                         .as_ref()
                         .is_some_and(|s| s.header.root.revision == 4)
-                    && p.observation.revision() == Some(4)
             },
             &shared,
         )
@@ -699,9 +517,8 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
         assert_eq!(
             selected_change,
             vec![
-                "activity:m-0".to_string(),
                 "calendars".to_string(),
-                "mission:m-0".to_string(),
+                "map:m-0".to_string(),
                 "summaries".to_string(),
             ]
         );
@@ -761,7 +578,7 @@ fn phase_3_hidden_panel_with_open_reader_ignores_foreign_mission_and_ordinary_se
         assert_eq!(hidden_requests, Vec::<String>::new());
 
         // Positive controls: reader target coordinator activity requests a redraw, and
-        // MissionChanged on m-0 refreshes only m-0 detail + observation.
+        // MissionChanged on m-0 refreshes only m-0's detail.
         assert!(
             state.session_activity(HashMap::from([
                 ("ses_coord_0".into(), ActorState::Running,)
@@ -779,7 +596,6 @@ fn phase_3_hidden_panel_with_open_reader_ignores_foreign_mission_and_ordinary_se
                     .snapshot
                     .as_ref()
                     .is_some_and(|s| s.header.root.revision == 4)
-                    && p.observation.revision() == Some(4)
             },
             &shared,
         )
@@ -788,10 +604,7 @@ fn phase_3_hidden_panel_with_open_reader_ignores_foreign_mission_and_ordinary_se
         state.poll();
         let mut reader_refresh = take_requests(&shared);
         reader_refresh.sort();
-        assert_eq!(
-            reader_refresh,
-            vec!["activity:m-0".to_string(), "mission:m-0".to_string()]
-        );
+        assert_eq!(reader_refresh, vec!["map:m-0".to_string()]);
         server.abort();
     });
 }

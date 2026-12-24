@@ -59,7 +59,8 @@ struct BodyEntry {
     status: BodyStatus,
     display: Option<LoadedBody>,
     pending: Option<LoadedBody>,
-    expected: Option<(u64, String)>,
+    /// The Mission revision a shown text must have been read at.
+    expected: Option<u64>,
     need: u64,
     epoch: u64,
     stale: bool,
@@ -142,9 +143,8 @@ impl BodyEntry {
     }
 
     fn satisfies(&self, body: &LoadedBody) -> bool {
-        self.expected.as_ref().is_none_or(|(exp_rev, exp_digest)| {
-            &body.digest == exp_digest || body.revision >= *exp_rev
-        })
+        self.expected
+            .is_none_or(|expected| body.revision >= expected)
     }
 
     fn fresh(&self) -> bool {
@@ -167,45 +167,30 @@ impl BodyEntry {
         }
     }
 
-    fn sync_expected(&mut self, revision: u64, digest: &str) {
-        let new_expected = Some((revision, digest.to_owned()));
-        let expected_changed = self
-            .expected
+    fn sync_expected(&mut self, revision: u64) {
+        if self.expected >= Some(revision) {
+            return;
+        }
+        self.expected = Some(revision);
+        if self.status != BodyStatus::Missing {
+            self.parked = false;
+            self.restarts = 0;
+        } else if self
+            .missing_revision
+            .is_none_or(|missing_rev| revision > missing_rev)
+        {
+            self.parked = false;
+            self.restarts = 0;
+            self.missing_revision = None;
+            self.status = BodyStatus::Loading;
+            self.stale = true;
+        }
+        if self
+            .pending
             .as_ref()
-            .is_none_or(|(old_rev, old_d)| revision > *old_rev || old_d != digest);
-        if expected_changed {
-            let digest_changed = self.expected.as_ref().is_some_and(|(_, old)| old != digest);
-            self.expected = new_expected;
-            if digest_changed {
-                self.parked = false;
-                self.restarts = 0;
-                self.missing_revision = None;
-            } else if self.status == BodyStatus::Missing
-                && self
-                    .missing_revision
-                    .is_none_or(|missing_rev| revision > missing_rev)
-            {
-                self.parked = false;
-                self.restarts = 0;
-                self.missing_revision = None;
-                self.status = BodyStatus::Loading;
-                self.stale = true;
-            }
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| !self.satisfies(pending))
-            {
-                self.pending = None;
-            }
-            if digest_changed
-                && self
-                    .flight
-                    .as_ref()
-                    .is_some_and(|f| f.digest.as_deref() != Some(digest))
-            {
-                self.cancel();
-            }
+            .is_some_and(|pending| !self.satisfies(pending))
+        {
+            self.pending = None;
         }
     }
 
@@ -357,7 +342,7 @@ impl BodyCache {
         }
     }
 
-    /// Updates each demanded entry's expected `(revision, digest)` BEFORE draining in-flight
+    /// Updates each demanded entry's expected revision BEFORE draining in-flight
     /// completions so an older slice or refusal completing in the same poll is evaluated against
     /// the newly installed header rather than a superseded expectation.
     pub(super) fn sync_expectations(
@@ -365,11 +350,11 @@ impl BodyCache {
         revision: u64,
         demands: &[(BodyKey, BodyDescriptor, u64)],
     ) {
-        for (key, descriptor, _) in demands {
+        for (key, _, _) in demands {
             let Some(entry) = self.entries.get_mut(key) else {
                 continue;
             };
-            entry.sync_expected(revision, &descriptor.digest);
+            entry.sync_expected(revision);
         }
     }
 
@@ -421,10 +406,7 @@ impl BodyCache {
                     ContentRefusal::MissionNotFound | ContentRefusal::ContentNotFound => {
                         let effective_rev = revision.or(dispatched_revision);
                         let older_than_expected = effective_rev.is_some_and(|rev| {
-                            entry
-                                .expected
-                                .as_ref()
-                                .is_some_and(|(exp_rev, _)| rev < *exp_rev)
+                            entry.expected.is_some_and(|expected| rev < expected)
                         });
                         if older_than_expected {
                             entry.restart_or_fail();
@@ -471,7 +453,7 @@ impl BodyCache {
             if descriptor.characters == 0 {
                 entry.cancel();
                 let empty = LoadedBody {
-                    digest: descriptor.digest.clone(),
+                    digest: content_digest(""),
                     revision,
                     characters: 0,
                     json: false,
@@ -486,7 +468,7 @@ impl BodyCache {
                 {
                     changed = true;
                 }
-                entry.expected = Some((revision, descriptor.digest));
+                entry.expected = Some(revision);
                 entry.display = Some(empty);
                 entry.pending = None;
                 entry.status = BodyStatus::Ready;
@@ -496,7 +478,7 @@ impl BodyCache {
                 continue;
             }
 
-            entry.sync_expected(revision, &descriptor.digest);
+            entry.sync_expected(revision);
 
             let capped = need.min(MAX_WHOLE_BODY_UNITS);
             if capped > entry.need {
@@ -518,7 +500,7 @@ impl BodyCache {
                     epoch,
                     offset,
                     digest: digest.clone(),
-                    dispatched_revision: entry.expected.as_ref().map(|(rev, _)| *rev),
+                    dispatched_revision: entry.expected,
                     cancel: cancel_tx,
                     inbox,
                 });
@@ -632,10 +614,7 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
             entry.fail_pending();
             return;
         }
-        if let Some((exp_rev, exp_digest)) = &entry.expected
-            && revision < *exp_rev
-            && &slice.digest != exp_digest
-        {
+        if entry.expected.is_some_and(|expected| revision < expected) {
             entry.restart_or_fail();
             return;
         }

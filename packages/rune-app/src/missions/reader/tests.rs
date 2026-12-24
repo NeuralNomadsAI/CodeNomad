@@ -3,16 +3,13 @@ mod coordinator_goals;
 mod node_view;
 mod runtime_views;
 
-use crate::{
-    files::test_http::Http,
-    missions::{detail::Snapshot, task_rows::TaskRows},
-};
+use crate::{files::test_http::Http, missions::detail::Snapshot};
 use codenomad_client::{
     backend::Backend,
-    missions::{MapHeader, Report, Task, content_digest},
+    missions::{MapHeader, MissionMap, Report, Task},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 pub(super) fn header_with_reports(
     mission_id: &str,
@@ -20,18 +17,9 @@ pub(super) fn header_with_reports(
     bodies: Value,
     tasks: Vec<Task>,
     reports: Vec<Report>,
-    total_override: Option<u64>,
 ) -> Snapshot {
-    let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
-    let loaded = tasks.len() as u64;
-    let total = total_override.unwrap_or(loaded);
-    let mut counts = serde_json::Map::new();
-    if total > 0 {
-        counts.insert("completed".into(), json!(total));
-    }
     let header: MapHeader = serde_json::from_value(json!({
         "root": {
-            "version": 1,
             "id": mission_id,
             "projectID": "project",
             "projectCanonical": "/fixture",
@@ -41,41 +29,16 @@ pub(super) fn header_with_reports(
             "status": "active",
             "coordinatorSessionId": "ses_fixture",
             "revision": revision,
-            "createdAt": 1,
-            "updatedAt": 1,
-            "historyTruncated": false,
             "bodies": bodies,
-        },
-        "collections": {
-            "actors": descriptor,
-            "history": descriptor,
-            "reports": descriptor,
-        },
-        "tasks": {
-            "page": {
-                "order": "a".repeat(43),
-                "offset": 0,
-                "end": loaded,
-                "total": total,
-                "counts": counts,
-                "reports": reports.len(),
-            },
-            "pins": [],
-            "reportPins": [],
-            "version": "b".repeat(43),
         }
     }))
     .unwrap();
-    let report_map = reports
-        .into_iter()
-        .map(|report| (report.id.clone(), report))
-        .collect();
-    Snapshot {
+    Snapshot::new(MissionMap {
         header,
-        tasks: Rc::new(TaskRows::new(tasks)),
-        reports: report_map,
-        end: loaded,
-    }
+        tasks,
+        reports,
+        through: 1.0,
+    })
 }
 
 pub(super) fn header_with(
@@ -84,11 +47,10 @@ pub(super) fn header_with(
     bodies: Value,
     tasks: Vec<Task>,
 ) -> Snapshot {
-    header_with_reports(mission_id, revision, bodies, tasks, vec![], None)
+    header_with_reports(mission_id, revision, bodies, tasks, vec![])
 }
 
-/// Real compact-map wire shape: `task.report` omits `bodies`, which live on the top-level
-/// `TaskWindow.reports` entry returned alongside the task.
+/// A step and its current result, which the Mission also lists among its results.
 pub(super) fn task_and_report(
     id: &str,
     key: &str,
@@ -98,12 +60,20 @@ pub(super) fn task_and_report(
     blocked_by: &[&str],
     order: u64,
 ) -> (Task, Report) {
-    let brief_digest = content_digest("Task brief!!");
-    let summary_digest = content_digest("All passed!");
-    let evidence_digest = content_digest("[\"cargo test ok\"]");
-    let next_digest = content_digest("[\"ship it!\"]");
-    let artifact_digest = content_digest("{\"artifactMarker\":true}");
-    let report_id = format!("rep_{id}");
+    let report = json!({
+        "id": format!("rep_{id}"),
+        "taskKey": key,
+        "sessionId": "ses_task",
+        "outcome": outcome,
+        "excerpt": format!("Excerpt for {key}"),
+        "createdAt": 2,
+        "bodies": {
+            "summary": { "characters": 11 },
+            "evidence": { "characters": 17 },
+            "next": { "characters": 12 },
+            "artifact": { "characters": 23 }
+        }
+    });
     let task: Task = serde_json::from_value(json!({
         "id": id,
         "key": key,
@@ -118,34 +88,12 @@ pub(super) fn task_and_report(
         "reportCount": 1,
         "outstandingExecution": false,
         "bodies": {
-            "brief": { "characters": 12, "digest": brief_digest }
+            "brief": { "characters": 12 }
         },
-        "report": {
-            "id": report_id,
-            "taskKey": key,
-            "sessionId": "ses_task",
-            "outcome": outcome,
-            "excerpt": format!("Excerpt for {key}"),
-            "createdAt": 2
-        }
+        "report": report
     }))
     .unwrap();
-    let report: Report = serde_json::from_value(json!({
-        "id": format!("rep_{id}"),
-        "taskKey": key,
-        "sessionId": "ses_task",
-        "outcome": outcome,
-        "excerpt": format!("Excerpt for {key}"),
-        "createdAt": 2,
-        "bodies": {
-            "summary": { "characters": 11, "digest": summary_digest },
-            "evidence": { "characters": 17, "digest": evidence_digest },
-            "next": { "characters": 12, "digest": next_digest },
-            "artifact": { "characters": 23, "digest": artifact_digest }
-        }
-    }))
-    .unwrap();
-    (task, report)
+    (task, serde_json::from_value(report).unwrap())
 }
 
 pub(super) fn query_params(header: &str) -> HashMap<String, String> {

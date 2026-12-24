@@ -11,7 +11,7 @@ mod graph;
 mod graph_tests;
 mod lifecycle;
 mod lifecycle_view;
-mod observation;
+
 mod one_time;
 mod one_time_view;
 mod questions;
@@ -20,6 +20,8 @@ mod recovery;
 mod relative_time;
 mod task_rows;
 pub(crate) mod task_seen;
+#[cfg(test)]
+pub(crate) mod test_map;
 mod view;
 
 pub(crate) use calendars::delete_confirmation as calendar_delete_confirmation;

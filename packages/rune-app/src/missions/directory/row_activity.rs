@@ -30,8 +30,8 @@ pub(super) struct RowObservation {
     pub(super) activity_attempted: bool,
     pub(super) flag_attempted: bool,
     pub(super) flag_observed: bool,
-    pub(super) flag_only: bool,
-    pub(super) marks_only: bool,
+    /// A first answer, sent before the native reads.
+    pub(super) staged: bool,
 }
 
 impl RowObservation {
@@ -186,9 +186,14 @@ impl Panel {
     }
 
     pub(crate) fn settle_question(&mut self, request: &RequestIdentity) {
-        self.observation.settle_request(request);
+        if !self.settled_requests.contains(request) {
+            if self.settled_requests.len() == 512 {
+                self.settled_requests.pop_front();
+            }
+            self.settled_requests.push_back(request.clone());
+        }
         for (_, _, row) in self.row_activities.values_mut() {
-            row.remove_settled_child_marks(|request| self.observation.request_pending(request));
+            row.remove_settled_child_marks(|request| !self.settled_requests.contains(request));
         }
     }
 
@@ -238,7 +243,7 @@ impl Panel {
             self.summaries
                 .iter()
                 .any(|row| row.coordinator_session_id == session)
-                || self.observation.includes_actor(session)
+                || self.detail.includes_actor(session)
                 || self
                     .detail
                     .snapshot
@@ -249,7 +254,7 @@ impl Panel {
                     .values()
                     .any(|(_, _, row)| row.has_known_session(session))
         } else if self.reader.is_open() {
-            self.observation.includes_actor(session)
+            self.detail.includes_actor(session)
                 || self
                     .reader
                     .target()
@@ -262,11 +267,6 @@ impl Panel {
 
     pub(crate) fn activity_changed(&mut self, now: f64, session: Option<&str>) {
         if self.visible {
-            let mut woke = false;
-            if self.selected.is_some() && self.observation.should_revalidate() {
-                self.observation.invalidate(now);
-                woke = true;
-            }
             let mut dirty = Vec::new();
             for (row, flag, marks) in self.row_probe_targets() {
                 let can_change = marks
@@ -310,16 +310,6 @@ impl Panel {
                     self.row_activity_due
                         .map_or(due, |previous| previous.min(due)),
                 );
-                woke = true;
-            }
-            if woke {
-                (self.wake)();
-            }
-        } else if self.reader.is_open() {
-            if self.reader.target().and_then(|t| t.mission_id()).is_some()
-                && self.observation.should_revalidate()
-            {
-                self.observation.invalidate(now);
                 (self.wake)();
             }
         }
@@ -358,8 +348,6 @@ impl Panel {
             .map(|(_, _, row)| row);
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let actors = row.and_then(|row| row.actors.as_ref());
-        let live = (selected && self.observation.has_current_page())
-            .then(|| self.observation.current_actors());
         let native = row.map(|row| &row.native.states);
         let seen = |task: TaskFact<'_>| self.task_seen.seen(&item.id, task.id, task.updated_at);
         let detail = selected
@@ -377,28 +365,23 @@ impl Panel {
         {
             let current = marks.filter(|marks| marks.revision == revision);
             let detail = detail.filter(|snap| snap.header.root.revision == revision);
-            let partial = current.clone().all(|marks| marks.partial)
-                && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
             return child_activity::activity(
                 current
-                    .clone()
                     .flat_map(|marks| marks.tasks.iter().map(TaskFact::from))
                     .chain(
                         detail
                             .into_iter()
                             .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
                     ),
-                partial,
+                false,
                 &item.coordinator_session_id,
                 actors,
-                live.as_deref(),
                 native,
                 &self.cached_session_activity,
                 seen,
             );
         }
-        let partial = task_marks_wanted(item, self.task_seen.through(&item.id))
-            && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
+        let partial = task_marks_wanted(item, self.task_seen.through(&item.id)) && detail.is_none();
         child_activity::activity(
             detail
                 .into_iter()
@@ -406,7 +389,6 @@ impl Panel {
             partial,
             &item.coordinator_session_id,
             actors,
-            live.as_deref(),
             native,
             &self.cached_session_activity,
             seen,
@@ -453,7 +435,7 @@ impl Panel {
         let before = self.task_seen.clone();
         if self.task_seen.apply(&acknowledgement) {
             self.task_seen_changes.push(acknowledgement);
-            self.reopen_unseen_tail(Some(&before));
+            self.probe_after_lost_watermark(&before);
         }
     }
 
@@ -471,7 +453,7 @@ impl Panel {
             return false;
         }
         let before = std::mem::replace(&mut self.task_seen, shared.clone());
-        self.reopen_unseen_tail(Some(&before));
+        self.probe_after_lost_watermark(&before);
         true
     }
 
@@ -526,25 +508,13 @@ impl Panel {
         })
     }
 
-    pub(super) fn reopen_unseen_tail(&mut self, before: Option<&TaskSeen>) {
-        let mut reread = before.is_some_and(|before| self.task_seen.lost_watermark(before));
-        for (mission, (_, epoch, row)) in &mut self.row_activities {
-            if row.marks.as_ref().is_some_and(|marks| {
-                marks.needs_more(&self.task_seen, mission)
-                    && (!self.row_activity_deferred.contains_key(mission)
-                        || before.is_some_and(|before| !marks.needs_more(before, mission)))
-            }) {
-                *epoch = 0;
-                self.row_activity_deferred.remove(mission);
-                reread = true;
-            }
-        }
-        if reread && self.visible {
+    /// A lowered watermark can make a row want its steps again.
+    fn probe_after_lost_watermark(&mut self, before: &TaskSeen) {
+        if self.visible && self.task_seen.lost_watermark(before) {
             self.row_activity_due = Some(self.now);
             (self.wake)();
         }
     }
-
     pub(super) fn cancel_row_activities(&mut self) {
         self.row_activity_due = None;
         for (_, (_, cancel)) in self

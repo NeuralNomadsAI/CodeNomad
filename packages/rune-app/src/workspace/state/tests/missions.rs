@@ -1,10 +1,10 @@
 use super::*;
-use crate::{files::test_http, workspace::RightPanelTab};
+use crate::{
+    files::test_http,
+    missions::test_map::{answer, step},
+    workspace::RightPanelTab,
+};
 use serde_json::json;
-
-const ORDER: &str = "Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE";
-const HEADER: &str = r#"{"root":{"version":1,"id":"alpha","projectID":"fixture-project","projectCanonical":"/repo","title":"Owned mission","excerpt":"Owned mission objective 🦀","template":"custom","status":"active","coordinatorSessionId":"ses_fixture","revision":3,"createdAt":1,"updatedAt":3,"historyTruncated":false,"bodies":{}},"collections":{"actors":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true},"history":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true},"reports":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc","total":0,"array":true}},"tasks":{"page":{"order":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE","offset":0,"end":1,"total":1,"reports":0,"counts":{"ready":1}},"pins":[],"reportPins":[],"version":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE"}}"#;
-const TASKS: &str = r#"{"taskPage":{"order":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE","offset":0,"end":1,"total":1,"reports":0,"counts":{"ready":1}},"tasks":[{"id":"task-one","key":"task-one","title":"Owned task","role":"specialist","status":"ready","blockedBy":[],"order":0,"createdAt":1,"updatedAt":3,"dependents":0,"reportCount":0,"outstandingExecution":false}],"reports":[]}"#;
 
 #[test]
 fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
@@ -20,13 +20,22 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     ui.ready = true;
     s.workspace = Some(ui);
     opened(&mut s, &project);
-    let mut panel =
-        crate::missions::Panel::new(backend("session"), None, s.reads.clone(), s.wake.clone());
-    panel.fixture_ready_with_lookup(
-        serde_json::from_str(HEADER).unwrap(),
-        "task-one",
-        "task-one",
-    );
+    // The Missions tab exists once the server has announced the capability.
+    let reads = s.reads.clone();
+    let panel = crate::platform::block_on(async {
+        let http = test_http::Http::new().await;
+        let (wake, notify) = test_http::wake_signal();
+        let mut panel = crate::missions::Panel::new(http.backend.clone(), None, reads, wake);
+        panel.probe();
+        let meta = http.accept().await;
+        meta.reply(200, json!({"capabilities":["missions"]})).await;
+        test_http::settle_until(&notify, "Missions capability", || {
+            panel.poll();
+            panel.supported()
+        })
+        .await;
+        panel
+    });
     s.workspace.as_mut().unwrap().entries[0].missions = Some(panel);
 
     let mut rt = rune::Runtime::new(s, crate::view, (1400.0, 880.0), rune::Env::new(false, 1.0));
@@ -121,18 +130,6 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     rt.update(|s, _| s.shell.wanted[0] = Some([true, true]));
     frame(&mut rt);
     assert_expanded(&rt, false);
-}
-
-fn detail_page(source: &str, text: &str, digest: &str) -> serde_json::Value {
-    let mut page = json!({
-        "available":true,"version":1,"source":source,"projectID":"fixture-project","missionID":"alpha","revision":3,
-        "discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-        "page":{"digest":digest,"total":1,"pieces":[{"index":0,"offset":0,"characters":text.encode_utf16().count(),"text":text}]}
-    });
-    if source == "mission" {
-        page["header"] = json!(true);
-    }
-    page
 }
 
 #[test]
@@ -298,65 +295,27 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         .await;
         click(&mut rt, "mission-row-alpha");
         click(&mut rt, "mission-row-expand-alpha");
-        let header = http.accept().await;
-        assert_eq!(
-            header.body,
-            json!({"source":"mission","missionID":"alpha","header":true})
-        );
-        let header_text = format!(
-            "{}{}",
-            HEADER.strip_suffix('}').unwrap(),
-            r#","control":{"id":"op-fixture","requestID":"pause-request","action":"pause","expectedRevision":2,"completedRevision":3,"pending":0,"receipts":1,"unconfirmedReceipts":0,"partialDescendants":1}}"#
-        );
-        header
-            .reply(
-                200,
-                detail_page(
-                    "mission",
-                    &header_text,
-                    "sroHj1qVqLjPp9aSmuG0e5eUKhRU1N7fV1TWCHtG2ZA",
-                ),
-            )
-            .await;
-        let tasks = http.accept().await;
-        assert_eq!(
-            tasks.body,
-            json!({"source":"tasks","task":{"missionID":"alpha","offset":0,"order":ORDER}})
-        );
-        assert!(
-            !rt.accessibility_json()
-                .to_string()
-                .contains("Owned mission objective")
-        );
-        tasks
-            .reply(
-                200,
-                detail_page(
-                    "tasks",
-                    TASKS,
-                    "L2wfoi8OxmyX4OB8WULLBV48Yr4h1vfWr_f87GB8ek4",
-                ),
-            )
-            .await;
+        const MAP: &str = "GET /api/workspaces/header-windows/missions/v3/alpha/map ";
+        let map = http.accept().await;
+        assert!(map.header.starts_with(MAP), "{}", map.header);
+        let changes = json!({
+            "title":"Owned mission","excerpt":"Owned mission objective 🦀","sessionID":"ses_fixture",
+            "control":{"id":"op-fixture","requestID":"pause-request","action":"pause",
+                "expectedRevision":2,"completedRevision":3,"pending":0,"receipts":1,
+                "unconfirmedReceipts":0,"partialDescendants":1},
+        });
+        let plan = json!([step(
+            "task-one",
+            "ready",
+            json!({"title":"Owned task","role":"specialist","updatedAt":3}),
+        )]);
+        let answer = answer("fixture-project", "alpha", 3, changes, plan);
+        map.reply(200, serde_json::from_str(&answer).unwrap()).await;
         until(&mut rt, &signal, |rt| {
             let tree = rt.accessibility_json().to_string();
             tree.contains("Owned mission objective 🦀") && tree.contains("Owned task")
         })
         .await;
-        let activity = http.accept().await;
-        assert_eq!(
-            activity.body,
-            json!({"source":"activity","missionID":"alpha","actorOffset":0})
-        );
-        while signal.try_recv().is_ok() {}
-        activity
-            .reply(
-                503,
-                json!({"available":false,"reason":"plugin-unavailable","missions":[]}),
-            )
-            .await;
-        test_http::wait(signal.recv()).await.unwrap();
-        tick(&mut rt);
         let ui = rt.state.workspace.as_ref().unwrap();
         assert!(
             matches!(&ui.entries[ui.active].saved,Tab::Workspace(w) if w.view.selected_mission.as_deref()==Some("alpha"))
@@ -383,9 +342,9 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         tick(&mut rt);
         let mut detail = false;
         let mut calendars = false;
-        for _ in 0..4 {
+        for _ in 0..3 {
             let req = http.accept().await;
-            detail |= req.body == json!({"source":"mission","missionID":"alpha","header":true});
+            detail |= req.header.starts_with(MAP);
             calendars |= req
                 .header
                 .starts_with("GET /api/workspaces/header-windows/missions/calendars ");
@@ -395,7 +354,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             )
             .await;
         }
-        assert!(detail, "Journal changes reread the selected header");
+        assert!(detail, "Journal changes reread the selected Mission");
         assert!(calendars, "Journal changes refresh programmed calendars");
         tick(&mut rt);
         rt.update(|s, _| {
@@ -405,9 +364,9 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         tick(&mut rt);
         let mut detail = false;
         let mut calendars = false;
-        for _ in 0..4 {
+        for _ in 0..3 {
             let req = http.accept().await;
-            detail |= req.body["source"] == "mission";
+            detail |= req.header.starts_with(MAP);
             calendars |= req
                 .header
                 .starts_with("GET /api/workspaces/header-windows/missions/calendars ");
@@ -417,7 +376,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
             )
             .await;
         }
-        assert!(detail, "Reconnection rereads the selected header");
+        assert!(detail, "Reconnection rereads the selected Mission");
         assert!(calendars, "Reconnection refreshes programmed calendars");
         tick(&mut rt);
         click(&mut rt, "right-panel-tab-status");

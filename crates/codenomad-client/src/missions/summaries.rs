@@ -92,14 +92,44 @@ fn decode(answer: Answer) -> Result<DirectoryPage> {
 
 /// What the panel shows of a Mission, derived from the facts of its row.
 fn summary(row: Row) -> Summary {
+    let (status, run_state) = state(
+        &row.status,
+        row.scheduled,
+        row.open,
+        row.last_outcome.as_deref(),
+    );
+    let passes = row.passes.min(JS_MAX);
+    let coordinator = coordinator(row.session_id, &row.id);
+    Summary {
+        parent_id: row.parent_id.filter(|id| panel_id(id)),
+        title: title(row.title.as_deref()),
+        objective: row.excerpt,
+        status,
+        run_state: Some(run_state),
+        coordinator_session_id: coordinator,
+        updated_at: row.updated_at,
+        revision: row.revision.min(JS_MAX),
+        finish_sequence: (status == Status::Completed && passes > 0).then_some(passes),
+        task_count: Some(row.steps),
+        id: row.id,
+    }
+}
+
+/// The status and run state the panel shows, from the engine's status.
+pub(super) fn state(
+    status: &str,
+    scheduled: bool,
+    open: bool,
+    last_outcome: Option<&str>,
+) -> (Status, RunState) {
     use RunState::{Paused, Prepared, Running};
     use Status::{Active, Completed, Failed, Stopped};
-    let (status, run_state) = match row.status.as_str() {
+    match status {
         "draft" => (Active, Prepared),
         "running" => (Active, Running),
-        "paused" if !row.scheduled || row.open => (Active, Paused),
+        "paused" if !scheduled || open => (Active, Paused),
         // Between two passes, the latest ended one tells.
-        "idle" | "paused" => match row.last_outcome.as_deref() {
+        "idle" | "paused" => match last_outcome {
             Some("failed") => (Failed, Running),
             Some("stopped") => (Stopped, Running),
             Some(_) => (Completed, Running),
@@ -109,29 +139,23 @@ fn summary(row: Row) -> Summary {
         "completed" => (Completed, Running),
         "failed" => (Failed, Running),
         _ => (Active, Running),
-    };
-    let passes = row.passes.min(JS_MAX);
-    let title = row.title.as_deref().map(str::trim);
-    let title = title.filter(|title| !title.is_empty());
-    let coordinator = row.session_id.filter(|id| panel_id(id));
-    let coordinator =
-        coordinator.unwrap_or_else(|| truncate_utf16(&format!("pending:{}", row.id), 240));
-    Summary {
-        parent_id: row.parent_id.filter(|id| panel_id(id)),
-        title: title.map(|title| truncate_utf16(title, 60)),
-        objective: row.excerpt,
-        status,
-        run_state: Some(run_state),
-        coordinator_session_id: coordinator,
-        updated_at: row.updated_at,
-        revision: row.revision.min(JS_MAX),
-        finish_sequence: (status == Completed && passes > 0).then_some(passes),
-        task_count: Some(row.steps),
-        id: row.id,
     }
 }
 
-fn truncate_utf16(text: &str, units: usize) -> String {
+pub(super) fn title(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(|title| truncate_utf16(title, 60))
+}
+
+/// The Mission's conversation, or a placeholder until it has one.
+pub(super) fn coordinator(session: Option<String>, mission: &str) -> String {
+    session
+        .filter(|id| panel_id(id))
+        .unwrap_or_else(|| truncate_utf16(&format!("pending:{mission}"), 240))
+}
+
+pub(super) fn truncate_utf16(text: &str, units: usize) -> String {
     let mut used = 0;
     text.chars()
         .take_while(|c| {

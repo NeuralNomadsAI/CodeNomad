@@ -1,7 +1,6 @@
 //! Display, lifecycle, and programmed-mission contracts for Missions on the workspace's owning backend.
 mod activity;
 mod calendars;
-mod codec;
 mod compare;
 mod content;
 mod detail;
@@ -13,15 +12,13 @@ mod one_time;
 mod playbooks;
 mod recovery;
 mod summaries;
-mod task_marks;
 pub mod v3;
-pub use activity::{Activity, Actor, ActorState, MissionQuestion, RequestIdentity};
+pub use activity::{ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
     CalendarAction, CalendarConfiguration, CalendarLast, CalendarLastOutcome, CalendarLaunch,
     CalendarLaunchHistoryEntry, CalendarMission, CalendarOutcome, CalendarRule,
     CalendarSaveRequest, CalendarTrigger, CalendarView, calendar_id_valid,
 };
-pub use codec::RevisionChanged;
 pub use compare::{
     CompareArtifact, CompareEvidence, CompareResult, CompareVerdict, compare_model_names,
 };
@@ -31,8 +28,8 @@ pub use content::{
     content_digest, markdown_page, page_count, utf16_len,
 };
 pub use detail::{
-    DetailRead, EditConfiguration, Header, MapHeader, Report, ReportOutcome, Task, TaskPage,
-    TaskStatus, TaskWindow,
+    EditConfiguration, Header, MapHeader, MissionMap, Report, ReportOutcome, Task, TaskMark,
+    TaskStatus,
 };
 pub use directory::{DirectoryChanged, is_auth_expired, never_sent};
 pub use launch::{
@@ -57,4 +54,3 @@ pub use playbooks::{
     CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };
 pub use recovery::RecoveryOutcome;
-pub use task_marks::{TaskMark, TaskMarks};

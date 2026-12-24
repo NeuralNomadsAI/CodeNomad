@@ -3,22 +3,13 @@ use codenomad_client::{
     backend::Backend,
     missions::{
         BodyDescriptor, ContentOutcome, ContentRefusal, ContentSelector, DeleteMissionOutcome,
-        ExecutionProfile, MISSION_OBJECTIVE_MAX, ModelRef, Profiles, Template, content_digest,
+        ExecutionProfile, MISSION_OBJECTIVE_MAX, ModelRef, Profiles, Template,
     },
     settings::missions::{MissionExecution, MissionModelRef, MissionProfiles},
 };
 use std::collections::BTreeMap;
 
-pub(super) async fn read_whole_field(
-    backend: &Backend,
-    project: &str,
-    mission: &str,
-    field: &str,
-    allow_not_found: bool,
-) -> Result<String, ReadFieldError> {
-    read_field(backend, project, mission, field, allow_not_found, None).await
-}
-
+/// The Mission text whose length its latest read announced; another length means it changed.
 pub(in crate::missions) async fn read_brief_field(
     backend: &Backend,
     project: &str,
@@ -32,34 +23,25 @@ pub(in crate::missions) async fn read_brief_field(
     let text = if descriptor.characters == 0 {
         String::new()
     } else {
-        read_field(
-            backend,
-            project,
-            mission,
-            field,
-            false,
-            Some(&descriptor.digest),
-        )
-        .await?
+        read_whole_field(backend, project, mission, field, true).await?
     };
-    (text.encode_utf16().count() as u64 == descriptor.characters
-        && content_digest(&text) == descriptor.digest)
+    (text.encode_utf16().count() as u64 == descriptor.characters)
         .then_some(text)
         .ok_or(ReadFieldError::Changed)
 }
 
-async fn read_field(
+pub(super) async fn read_whole_field(
     backend: &Backend,
     project: &str,
     mission: &str,
     field: &str,
     allow_not_found: bool,
-    digest: Option<&str>,
 ) -> Result<String, ReadFieldError> {
     const MAX_SLICES: usize = 64;
     let selector = ContentSelector::mission(field);
     let mut offset = 0u64;
-    let mut expected_digest = digest.map(str::to_owned);
+    // The first slice pins the text the following ones must continue.
+    let mut expected_digest = None::<String>;
     let mut out = String::new();
     for _ in 0..MAX_SLICES {
         match backend
@@ -97,7 +79,6 @@ async fn read_field(
     }
     Err(ReadFieldError::Failed)
 }
-
 pub(super) fn create_error_key(code: Option<&str>) -> &'static str {
     match code {
         Some("compare-models-required") => "missions.compare.compare-models-required",

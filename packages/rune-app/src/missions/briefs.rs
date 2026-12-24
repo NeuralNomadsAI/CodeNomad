@@ -70,8 +70,8 @@ impl Recorded {
         Some(Self {
             project: root.project_id().into(),
             mission: root.id.clone(),
-            objective: root.body("objective")?.clone(),
-            notes: root.body("notes").cloned(),
+            objective: *root.body("objective")?,
+            notes: root.body("notes").copied(),
             brief: MissionBrief {
                 objective: String::new(),
                 notes: String::new(),
@@ -101,15 +101,11 @@ impl Recorded {
     }
 
     async fn refreshed(&self, backend: &Backend) -> Result<Self, ReadFieldError> {
-        let mut read = backend
-            .mission_header(&self.project, &self.mission)
+        let map = backend
+            .mission_map(&self.project, &self.mission)
+            .await
             .map_err(|_| ReadFieldError::Failed)?;
-        for _ in 0..64 {
-            if let Some(header) = read.read_next().await.map_err(|_| ReadFieldError::Failed)? {
-                return Self::from_header(&header.root).ok_or(ReadFieldError::Failed);
-            }
-        }
-        Err(ReadFieldError::Failed)
+        Self::from_header(&map.header.root).ok_or(ReadFieldError::Failed)
     }
 }
 

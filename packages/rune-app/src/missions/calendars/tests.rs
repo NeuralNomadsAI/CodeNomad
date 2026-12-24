@@ -534,27 +534,26 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "expected failure reason in detail node, got {oldest_detail}"
     );
 
-    // Open legacy inline editor via Barre 2 `…` -> Edit (older servers omit `edit` on the header)
+    // Open the calendar inline editor via Barre 2 `…` -> Edit (a header without the `edit` form)
     // and verify controls + criterion remove button.
-    let legacy_header: codenomad_client::missions::MapHeader = serde_json::from_value(json!({
+    let header: codenomad_client::missions::MapHeader = serde_json::from_value(json!({
         "root": {
-            "version": 1, "id": "msn_run_20", "projectID": "proj_1", "projectCanonical": "/fixture",
+            "id": "msn_run_20", "projectID": "proj_1", "projectCanonical": "/fixture",
             "title": "Nightly sweep", "excerpt": "Nightly sweep", "template": "custom",
             "status": "active", "runState": "running",
-            "coordinatorSessionId": "ses_coord_hist", "revision": 1, "createdAt": 1, "updatedAt": 2,
-            "historyTruncated": false, "bodies": {}
-        },
-        "collections": {},
-        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
+            "coordinatorSessionId": "ses_coord_hist", "revision": 1
+        }
     }))
     .unwrap();
     rt.update(|s, _| {
-        s.0.detail.snapshot = Some(crate::missions::detail::Snapshot {
-            header: legacy_header,
-            tasks: std::rc::Rc::new(crate::missions::task_rows::TaskRows::new(Vec::new())),
-            reports: Default::default(),
-            end: 0,
-        });
+        s.0.detail.snapshot = Some(crate::missions::detail::Snapshot::new(
+            codenomad_client::missions::MissionMap {
+                header,
+                tasks: Vec::new(),
+                reports: Vec::new(),
+                through: 2.0,
+            },
+        ));
     });
     rt.frame(0.02);
     let (mx, my) = rt.find("mission-toolbar-more").unwrap();

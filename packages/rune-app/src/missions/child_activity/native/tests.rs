@@ -2,11 +2,21 @@ use super::{
     CHILD_CONCURRENCY, COORDINATOR_PAGE_LIMIT, assignments::short_assignment, children, observe,
 };
 use crate::{files::test_http::Http, missions::detail::CancelToken, platform::reads::Reads};
-use codenomad_client::missions::{ActorState, TaskMark};
+use codenomad_client::missions::{ActorState, TaskMark, TaskStatus};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 mod pending;
+
+fn mark(key: &str, actor: Option<&str>) -> TaskMark {
+    TaskMark {
+        id: format!("id-{key}"),
+        key: key.into(),
+        status: TaskStatus::Ready,
+        updated_at: 1.0,
+        actor_session_id: actor.map(str::to_owned),
+    }
+}
 
 /// Answers the permission and form reads of one child; `asks` has a pending form.
 async fn reply_pending(http: &Http, asks: Option<&str>) {
@@ -83,9 +93,7 @@ fn a_verified_native_worker_without_declared_actor_propagates_work_and_input() {
                 reply_pending(&http, asks).await;
             }
         });
-        let task =
-            serde_json::from_value(json!({"id":"t","key":"run","status":"ready","updatedAt":1}))
-                .unwrap();
+        let task = mark("run", None);
         let (_cancel, signal) = CancelToken::new();
         for (id, expected) in [
             ("ses_running", ActorState::Running),
@@ -153,9 +161,7 @@ fn a_new_child_without_a_coordinator_call_cannot_displace_a_linked_task() {
             request.reply(200, json!({"data":{"ses_new":true}})).await;
             reply_pending(&http, Some("ses_old")).await;
         });
-        let task =
-            serde_json::from_value(json!({"id":"t","key":"run","status":"ready","updatedAt":1}))
-                .unwrap();
+        let task = mark("run", None);
         let children = ["ses_old".to_owned(), "ses_new".to_owned()];
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(
@@ -226,20 +232,10 @@ fn a_new_native_call_can_resume_either_child() {
                 // Both tasks can share a conversation: it is asked once.
                 reply_pending(&http, None).await;
             });
-            let mut tasks = vec![
-                serde_json::from_value(
-                    json!({"id":"t","key":"run","status":"ready","updatedAt":1}),
-                )
-                .unwrap(),
-            ];
+            let mut tasks = vec![mark("run", None)];
             let mut expected = HashMap::from([("run".into(), ActorState::Running)]);
             if distinct {
-                tasks.push(
-                    serde_json::from_value(
-                        json!({"id":"u","key":"other","status":"ready","updatedAt":1}),
-                    )
-                    .unwrap(),
-                );
+                tasks.push(mark("other", None));
                 expected.insert("other".into(), ActorState::Running);
             }
             let children = ["ses_old".to_owned(), "ses_new".to_owned()];
@@ -346,14 +342,7 @@ fn child_reads_run_in_bounded_parallel_batches_and_coordinator_scan_caps_at_4_pa
             }
         });
 
-        let tasks: Vec<TaskMark> = (1..=8)
-            .map(|i| {
-                serde_json::from_value(
-                    json!({"id":format!("id_{i}"),"key":format!("t{i}"),"status":"ready","updatedAt":1}),
-                )
-                .unwrap()
-            })
-            .collect();
+        let tasks: Vec<TaskMark> = (1..=8).map(|i| mark(&format!("t{i}"), None)).collect();
         let children: Vec<String> = (1..=8).map(|i| format!("ses_t{i}")).collect();
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(

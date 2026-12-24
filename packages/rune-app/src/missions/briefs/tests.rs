@@ -1,10 +1,12 @@
 use super::{Editor, Mode};
 use crate::{
     files::test_http::Http,
-    missions::{Panel, one_time::Mode as EditorMode},
+    missions::{Panel, detail::Snapshot, one_time::Mode as EditorMode, test_map::answer},
     platform::reads::Reads,
 };
-use codenomad_client::missions::{MapHeader, Status, Summary, Template, content_digest};
+use codenomad_client::missions::{
+    MapHeader, MissionMap, Status, Summary, Template, content_digest,
+};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -178,19 +180,14 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
     let mut panel = panel(&http);
     let objective = "Full recorded objective";
     let notes = "  recorded notes\n";
-    let order = content_digest("[]");
-    let collection = json!({"array":true,"digest":order,"characters":2,"total":0});
-    let header = |revision, objective: &str| json!({
-        "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/fixture",
-            "title":"Selected Mission","excerpt":"Short excerpt","template":"debug","status":"active","coordinatorSessionId":"session",
-            "profiles":{"coordinator":{"agent":"build"}},"taskMode":"independent",
-            "revision":revision,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{
-                "objective":{"characters":objective.len(),"digest":content_digest(objective)},
-                "notes":{"characters":notes.len(),"digest":content_digest(notes)}}},
-        "collections":{"actors":collection,"history":collection,"reports":collection},
-        "tasks":{"page":{"order":order,"offset":0,"end":0,"total":0,"counts":{},"reports":0},
-            "pins":[],"reportPins":[],"version":order}
-    });
+    let header: MapHeader = serde_json::from_value(json!({
+        "root":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
+            "title":"Selected Mission","excerpt":"Short excerpt","template":"debug","status":"active",
+            "coordinatorSessionId":"session","revision":4,"bodies":{
+                "objective":{"characters":"Old objective".len()},
+                "notes":{"characters":notes.len()}}}
+    }))
+    .unwrap();
     let summary = |id: &str| Summary {
         id: id.into(),
         parent_id: None,
@@ -206,43 +203,38 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
     };
     panel.summaries = vec![summary("mission"), summary("other")];
     panel.selected = Some("mission".into());
-    panel
-        .detail
-        .fixture_snapshot_and_lookup(
-            serde_json::from_value::<MapHeader>(header(4, "Old objective")).unwrap(),
-            "task".into(), "task-key".into(),
-        );
+    panel.detail.snapshot = Some(Snapshot::new(MissionMap {
+        header,
+        tasks: vec![],
+        reports: vec![],
+        through: 1.0,
+    }));
     panel.save_selected_brief("mission");
 
     http.accept().await.reply(200, json!({"settings":{"locale":"en"}})).await;
+    let content = |field: &str, text: &str| json!({"available":true,"version":1,"projectID":"project",
+        "missionID":"mission","revision":5,"content":{"kind":"mission","field":field,
+            "digest":content_digest(text),"offset":0,"characters":text.len(),"text":text,"next":null}});
+    // The text no longer has the length the shown header announced.
     let stale = http.accept().await;
-    assert!(stale.header.contains(&format!("digest={}", content_digest("Old objective"))));
-    stale.reply(200, json!({"available":true,"version":1,"projectID":"project","missionID":"mission",
-        "revision":5,"refused":"content-changed"})).await;
+    assert!(stale.header.contains("field=objective"));
+    assert!(!stale.header.contains("digest="));
+    stale.reply(200, content("objective", objective)).await;
     let refresh = http.accept().await;
-    assert_eq!(refresh.body, json!({"source":"mission","missionID":"mission","header":true}));
-    let row = header(5, objective).to_string();
-    refresh.reply(200, json!({"available":true,"version":1,"source":"mission","projectID":"project",
-        "missionID":"mission","header":true,"revision":5,"discardedEvents":0,"controlUnavailable":false,
-        "notificationUnavailable":false,"cleanupUnavailable":false,
-        "page":{"digest":content_digest(&format!("[{row}]")),"total":1,
-            "pieces":[{"index":0,"offset":0,"characters":row.encode_utf16().count(),"text":row}]}})).await;
-    for _ in 0..2 {
+    assert!(
+        refresh
+            .header
+            .starts_with("GET /api/workspaces/fixture/missions/v3/mission/map ")
+    );
+    let map = answer("project", "mission", 5, json!({
+        "title":"Selected Mission","template":"debug","profiles":{"coordinator":{"agent":"build"}},
+        "texts":{"objective":objective.len(),"notes":notes.len()},
+    }), json!([]));
+    refresh.reply(200, serde_json::from_str(&map).unwrap()).await;
+    for (field, text) in [("objective", objective), ("notes", notes)] {
         let request = http.accept().await;
-        let (field, text) = if request.header.contains("field=objective") {
-            ("objective", objective)
-        } else {
-            assert!(request.header.contains("field=notes"));
-            ("notes", notes)
-        };
-        assert!(
-            request
-                .header
-                .contains(&format!("digest={}", content_digest(text)))
-        );
-        request.reply(200, json!({"available":true,"version":1,"projectID":"project",
-            "missionID":"mission","revision":5,"content":{"kind":"mission","field":field,
-                "digest":content_digest(text),"offset":0,"characters":text.len(),"text":text,"next":null}})).await;
+        assert!(request.header.contains(&format!("field={field}")));
+        request.reply(200, content(field, text)).await;
     }
     settle(&mut panel).await;
     panel.briefs.submit(&panel.backend, &panel.wake);
@@ -256,7 +248,7 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
     assert_eq!(records[0]["objective"], objective);
     assert_eq!(records[0]["notes"], notes);
     assert_eq!(records[0]["template"], "debug");
-    assert_eq!(records[0]["taskMode"], "independent");
+    assert_eq!(records[0]["taskMode"], "native");
     assert_eq!(records[0]["profiles"]["coordinator"]["agent"], "build");
     write
         .reply(503, json!({"error":"lost acknowledgement"}))

@@ -89,7 +89,7 @@ impl Panel {
         revision: u64,
     ) -> impl Iterator<Item = &MissionQuestion> {
         self.cached_task_questions(mission, revision)
-            .filter(|q| self.observation.request_pending(&q.request))
+            .filter(|q| !self.settled_requests.contains(&q.request))
     }
 }
 
@@ -104,7 +104,7 @@ fn is_live(task: &Task) -> bool {
 mod tests {
     use super::*;
     use crate::{files::test_http::Http, platform::reads::Reads};
-    use codenomad_client::missions::{Activity, Actor, Window};
+    use codenomad_client::missions::MissionMap;
     use rune::{Env, Runtime, edit::TextEdit};
     use serde_json::json;
     use std::sync::Arc;
@@ -127,39 +127,25 @@ mod tests {
             })).unwrap()
             };
             panel.selected = Some("mission".into());
-            panel.detail.snapshot = Some(super::super::detail::Snapshot {
+            panel.detail.snapshot = Some(super::super::detail::Snapshot::new(MissionMap {
                 header: serde_json::from_value(json!({
-                    "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/fixture",
-                        "excerpt":"Fixture","template":"wayfinder","status":"active","coordinatorSessionId":"coord",
-                        "revision":1,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
-                    "collections":{},"tasks":{"page":{"order":"","offset":0,"end":2,"total":2,"counts":{},"reports":0},
-                        "pins":[],"reportPins":[],"version":""}
-                })).unwrap(),
-                tasks: Rc::new(super::super::task_rows::TaskRows::new(vec![
+                    "root":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
+                        "excerpt":"Fixture","template":"wayfinder","status":"active",
+                        "coordinatorSessionId":"coord","revision":1}
+                }))
+                .unwrap(),
+                tasks: vec![
                     task("choose", "decision", None),
                     task("worker", "research", Some("worker-session")),
-                ])),
-                reports: Default::default(), end: 2,
-            });
+                ],
+                reports: Vec::new(),
+                through: 1.0,
+            }));
             let question = RequestIdentity {
                 session_id: "worker-session".into(),
                 id: "permission-exact".into(),
                 form: false,
             };
-            panel.observation.fixture_page(Activity {
-                revision: 1,
-                observed_at: 1.0,
-                window: Window {
-                    order: "order".into(),
-                    offset: 0,
-                    end: 1,
-                    total: 1,
-                },
-                actors: vec![Actor {
-                    session_id: "worker-session".into(),
-                    title: "Worker".into(),
-                }],
-            });
             panel.fixture_native_questions(
                 "mission",
                 1,

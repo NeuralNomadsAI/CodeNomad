@@ -4,10 +4,46 @@ mod pause_activity;
 mod selection_refresh;
 
 use super::{row_activity::task_marks_wanted, *};
-use crate::missions::child_activity;
-use codenomad_client::missions::{Status, TaskMark, TaskStatus};
+use crate::missions::{
+    child_activity,
+    detail::Snapshot,
+    test_map::{answer, step},
+};
+use codenomad_client::missions::{MissionMap, Status, TaskMark, TaskStatus};
 use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
-use std::time::Duration;
+use serde_json::{Value, json};
+
+pub(super) fn mark(
+    id: &str,
+    key: &str,
+    status: TaskStatus,
+    updated_at: f64,
+    actor: Option<&str>,
+) -> TaskMark {
+    TaskMark {
+        id: id.into(),
+        key: key.into(),
+        status,
+        updated_at,
+        actor_session_id: actor.map(str::to_owned),
+    }
+}
+
+/// The detail one map read of these facts leaves.
+pub(super) fn snapshot(header: Value, tasks: Vec<Value>, reports: Vec<Value>) -> Snapshot {
+    Snapshot::new(MissionMap {
+        header: serde_json::from_value(header).unwrap(),
+        tasks: tasks
+            .into_iter()
+            .map(|task| serde_json::from_value(task).unwrap())
+            .collect(),
+        reports: reports
+            .into_iter()
+            .map(|report| serde_json::from_value(report).unwrap())
+            .collect(),
+        through: 0.0,
+    })
+}
 
 pub(super) fn panel() -> Panel {
     let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
@@ -63,12 +99,7 @@ fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
     let first = question("first");
     let last = question("last");
     let marks = child_activity::Marks {
-        tasks: vec![
-            serde_json::from_value(serde_json::json!({
-                "id":"task","key":"worker-task","status":"ready","updatedAt":1
-            }))
-            .unwrap(),
-        ],
+        tasks: vec![mark("task", "worker-task", TaskStatus::Ready, 1.0, None)],
         ..Default::default()
     };
     panel.row_activities.insert(
@@ -105,7 +136,6 @@ fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
 fn completed_mission_chevron_follows_its_children_independent_of_selection_and_fold() {
     use ActorState::{Form, Permission, Running, Unknown};
     use SessionBadgeKind::{Idle, Working};
-    use serde_json::json;
 
     let mut state = panel();
     let completed = |updated_at, revision| Summary {
@@ -126,29 +156,20 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
             revision: row.revision,
             through: row.updated_at,
             tasks: vec![
-                serde_json::from_value(json!({
-                    "id": "worker", "key": "worker", "status": status, "updatedAt": 18,
-                    "actorSessionId": "ses_worker"
-                }))
-                .unwrap(),
-                serde_json::from_value(json!({
-                    "id": "result", "key": "result", "status": "completed", "updatedAt": 19
-                }))
-                .unwrap(),
+                mark("worker", "worker", status, 18.0, Some("ses_worker")),
+                mark("result", "result", TaskStatus::Completed, 19.0, None),
             ],
-            unseen_tail: false,
-            tail_covered_at: None,
-            partial: false,
         })
     };
+    use TaskStatus::{Blocked, Completed, NeedsInput, Ready};
     for (status, worker, expected) in [
-        ("ready", Permission, Some(SessionBadgeKind::Permission)),
-        ("blocked", Form, Some(SessionBadgeKind::Permission)),
-        ("ready", Running, Some(Working)),
-        ("blocked", Running, Some(Working)),
-        ("needs-input", Unknown, Some(Idle)),
-        ("completed", Permission, Some(SessionBadgeKind::Permission)),
-        ("completed", Running, Some(Working)),
+        (Ready, Permission, Some(SessionBadgeKind::Permission)),
+        (Blocked, Form, Some(SessionBadgeKind::Permission)),
+        (Ready, Running, Some(Working)),
+        (Blocked, Running, Some(Working)),
+        (NeedsInput, Unknown, Some(Idle)),
+        (Completed, Permission, Some(SessionBadgeKind::Permission)),
+        (Completed, Running, Some(Working)),
     ] {
         state.row_activities.insert(
             row.id.clone(),
@@ -176,7 +197,7 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
                 assert_eq!(
                     state.child_activity(&row),
                     expected,
-                    "{status}/{worker:?}, selected={:?}, expanded={expanded}",
+                    "{status:?}/{worker:?}, selected={:?}, expanded={expanded}",
                     state.selected,
                 );
             }
@@ -215,87 +236,25 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
 }
 
 #[test]
-fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
-    use crate::files::test_http::Http;
-    use codenomad_client::missions::content_digest;
-    use serde_json::json;
+fn a_completed_unselected_row_reads_its_steps_once_without_loading_its_detail() {
+    use crate::files::test_http::{Http, wait};
 
-    for (first_page_unseen, watermark_evicted) in [(false, false), (true, false), (false, true)] {
+    for watermark_evicted in [false, true] {
         crate::platform::block_on(async {
             let http = Http::new().await;
             let mut state = panel();
             state.backend = http.backend.clone();
             let mut row = summary("m", "Backlog #27");
             row.status = Status::Completed;
-            row.task_count = Some(51);
+            row.task_count = Some(2);
             row.revision = 3;
             row.updated_at = 21.0;
-            state.summaries = vec![Summary {
-                status: row.status,
-                task_count: row.task_count,
-                revision: row.revision,
-                updated_at: row.updated_at,
-                ..summary("m", "Backlog #27")
-            }];
+            state.summaries = vec![row];
             state.task_seen.seed(10.0);
             if watermark_evicted {
                 state.mark_children_read("m", 20);
-                state.row_activities.insert(
-                    row.id.clone(),
-                    (
-                        row.revision,
-                        0,
-                        RowObservation {
-                            detail_marks: Some(child_activity::Marks {
-                                revision: 4,
-                                through: 20.0,
-                                partial: true,
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    ),
-                );
             }
             state.visible = true;
-            let server = tokio::spawn(async move {
-                let order = "a".repeat(43);
-                let offsets: &[u64] = if watermark_evicted {
-                    &[0, 0, 50]
-                } else if first_page_unseen {
-                    &[0]
-                } else {
-                    &[0, 50]
-                };
-                for &offset in offsets {
-                    let request = http.accept().await;
-                    let mut selector =
-                        json!({"source":"task-marks","missionID":"m","window":{"offset":offset}});
-                    if offset > 0 {
-                        selector["window"]["order"] = json!(order);
-                    }
-                    assert_eq!(request.body, selector);
-                    let end = (offset + 50).min(51);
-                    let rows: Vec<_> = (offset..end)
-                    .map(|i| {
-                        json!({"id":format!("task-{i}"),"key":format!("task-{i}"),
-                         "status":if i == 50 || first_page_unseen && i == 0 {"completed"} else {"failed"},
-                        "updatedAt":if i < 50 {20} else {19}})
-                        .to_string()
-                    })
-                    .collect();
-                    let pieces: Vec<_> = rows.iter().enumerate().map(|(index, text)| {
-                    json!({"index":index,"offset":0,"characters":text.encode_utf16().count(),"text":text})
-                }).collect();
-                    request.reply(200, json!({
-                    "available":true,"version":1,"projectID":"project","source":"task-marks",
-                     "missionID":"m","revision":4,"taskMarksThrough":20,"discardedEvents":0,
-                    "controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-                    "window":{"order":order,"offset":offset,"end":end,"total":51},
-                    "page":{"total":rows.len(),"digest":content_digest(&format!("[{}]", rows.join(","))),"pieces":pieces},
-                })).await;
-                }
-            });
             state.sync_row_activities();
             if watermark_evicted {
                 for index in 0..128 {
@@ -306,29 +265,42 @@ fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
                 }
                 assert_eq!(state.task_seen.through("m"), Some(10));
             }
-            tokio::time::timeout(Duration::from_secs(3), async {
-                while state.child_activity(&row) != Some(SessionBadgeKind::Idle) {
+            let request = http.accept().await;
+            assert!(
+                request
+                    .header
+                    .starts_with("GET /api/workspaces/owned/missions/v3/m/map ")
+            );
+            let plan = json!([
+                step("done", "completed", json!({"updatedAt": 20})),
+                step("failed", "failed", json!({"updatedAt": 19})),
+            ]);
+            let map = answer("project", "m", 3, json!({"status": "completed"}), plan);
+            request
+                .reply(200, serde_json::from_str(&map).unwrap())
+                .await;
+            wait(async {
+                while state.row_chevron_flights.contains_key("m") {
                     let completion = state.row_activity_in.recv().await.unwrap();
                     assert!(state.row_activity_out.try_send(completion).is_ok());
                     state.poll();
                 }
             })
-            .await
-            .unwrap();
-            tokio::time::timeout(Duration::from_secs(3), server)
-                .await
-                .unwrap()
-                .unwrap();
+            .await;
             assert_eq!(state.selected, None);
             assert!(!state.is_mission_expanded("m"));
             assert!(state.detail.snapshot.is_none());
-            assert_eq!(state.child_activity(&row), Some(SessionBadgeKind::Idle));
+            assert_eq!(
+                state.child_activity(&state.summaries[0]),
+                Some(SessionBadgeKind::Idle)
+            );
+            http.quiet().await;
         });
     }
 }
 
 #[test]
-fn a_failed_tail_reread_keeps_a_known_unread_task() {
+fn a_failed_reread_keeps_a_known_unread_task() {
     let mut state = panel();
     let row = Summary {
         status: Status::Completed,
@@ -339,7 +311,6 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
     let revision = row.revision;
     state.summaries = vec![row];
     state.task_seen.seed(10.0);
-    state.mark_children_read("known", 20);
     state.visible = true;
     let epoch = state.row_activity_epoch;
     state.row_activities.insert(
@@ -350,27 +321,13 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
             RowObservation {
                 marks: Some(Arc::new(child_activity::Marks {
                     through: 21.0,
-                    tasks: vec![TaskMark {
-                        id: "task".into(),
-                        key: "task".into(),
-                        status: TaskStatus::Completed,
-                        updated_at: 21.0,
-                        actor_session_id: None,
-                    }],
-                    tail_covered_at: Some(20.0),
+                    tasks: vec![mark("task", "task", TaskStatus::Completed, 21.0, None)],
                     ..Default::default()
                 })),
                 ..Default::default()
             },
         ),
     );
-    for index in 0..128 {
-        state.record_task_seen(Acknowledgement::Through {
-            mission: format!("mission-{index}"),
-            at: 20,
-        });
-    }
-    assert_eq!(state.task_seen.through("known"), Some(10));
     assert_eq!(
         state.child_activity(&state.summaries[0]),
         Some(SessionBadgeKind::Idle)
@@ -380,11 +337,10 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
     state
         .row_chevron_flights
         .insert(id.clone(), (epoch, cancel));
-    // The row observer returned without marks when the task-marks read failed.
     assert!(
         state
             .row_activity_out
-            .try_send((id, revision, epoch, Ok(RowObservation::default()),))
+            .try_send((id, revision, epoch, Err("refused".into())))
             .is_ok()
     );
     state.poll();
@@ -395,30 +351,20 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
     assert!(state.row_chevron_flights.is_empty());
 
     // Both read scopes can still prove an unread task at the same revision.
-    use super::super::{detail::Snapshot, task_rows::TaskRows};
-    use serde_json::json;
     state.selected = Some("known".into());
-    state.detail.snapshot = Some(Snapshot {
-        header: serde_json::from_value(json!({
-            "root": {
-                "version": 1, "id": "known", "projectID": "project", "projectCanonical": "/fixture",
-                "excerpt": "Fixture", "template": "custom", "status": "completed", "coordinatorSessionId": "ses_fixture",
-                "revision": 0, "createdAt": 1, "updatedAt": 21, "historyTruncated": false, "bodies": {}
-            },
-            "collections": {},
-            "tasks": {
-                "page": {"order": "", "offset": 0, "end": 1, "total": 2, "counts": {"completed": 2}, "reports": 0},
-                "pins": [], "reportPins": [], "version": ""
-            }
-        })).unwrap(),
-        tasks: std::rc::Rc::new(TaskRows::new(vec![serde_json::from_value(json!({
+    state.detail.snapshot = Some(snapshot(
+        json!({"root": {
+            "id": "known", "projectID": "project", "projectCanonical": "/fixture",
+            "excerpt": "Fixture", "template": "custom", "status": "completed",
+            "coordinatorSessionId": "ses_fixture", "revision": 0
+        }}),
+        vec![json!({
             "id": "another", "key": "another", "title": "Another", "role": "developer",
-            "status": "completed", "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 21,
+            "status": "completed", "blockedBy": [], "order": 0, "updatedAt": 21,
             "dependents": 0, "reportCount": 0, "outstandingExecution": false
-        })).unwrap()])),
-        reports: HashMap::new(),
-        end: 1,
-    });
+        })],
+        vec![],
+    ));
     state.record_task_seen(Acknowledgement::Task {
         mission: "known".into(),
         task: "task".into(),
@@ -469,8 +415,6 @@ fn an_overlapping_event_fences_the_first_row_read_and_owes_revalidation() {
 #[test]
 fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
     use crate::files::test_http::Http;
-    use codenomad_client::missions::content_digest;
-    use serde_json::{Value, json};
     use std::{
         sync::{Arc, Mutex},
         time::Duration,
@@ -482,20 +426,15 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let requests = seen.clone();
         let server = tokio::spawn(async move {
-            let order = "a".repeat(43);
-            let page = |rows: Vec<Value>| {
-                let rows: Vec<_> = rows.into_iter().map(|value| value.to_string()).collect();
-                let pieces: Vec<_> = rows.iter().enumerate().map(|(index, text)| {
-                    json!({"index":index,"offset":0,"characters":text.encode_utf16().count(),"text":text})
-                }).collect();
-                json!({"total": rows.len(), "digest": content_digest(&format!("[{}]", rows.join(","))), "pieces":pieces})
-            };
             loop {
                 let request = http.accept().await;
-                if request
+                let path = request
                     .header
-                    .starts_with("GET /api/workspaces/owned/missions/v3/summaries ")
-                {
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned();
+                if path == "/api/workspaces/owned/missions/v3/summaries" {
                     let missions: Vec<_> = (0..6)
                         .map(|i| {
                             json!({
@@ -511,48 +450,21 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                     request.reply(200, list).await;
                     continue;
                 }
-                let Some(source) = request.body["source"].as_str() else {
-                    assert!(
-                        request
-                            .header
-                            .starts_with("GET /api/workspaces/owned/missions/calendars ")
-                    );
+                let Some(mission) = path
+                    .strip_prefix("/api/workspaces/owned/missions/v3/")
+                    .and_then(|rest| rest.strip_suffix("/map"))
+                else {
+                    assert_eq!(path, "/api/workspaces/owned/missions/calendars");
                     request.reply(404, json!({})).await;
                     continue;
                 };
-                let mut response = json!({
-                    "available":true,"version":1,"projectID":"project","source":source,
-                    "discardedEvents":0,"controlUnavailable":false,
-                    "notificationUnavailable":false,"cleanupUnavailable":false
-                });
-                let key = match source {
-                    "activity" => {
-                        let mission = request.body["missionID"].as_str().unwrap();
-                        let i = mission.strip_prefix("m-").unwrap();
-                        let session = format!("ses_{i}");
-                        response["missionID"] = json!(mission);
-                        response["revision"] = json!(3);
-                        response["phase"] = json!("observed");
-                        response["observedAt"] = json!(1);
-                        response["page"] = page(vec![json!({
-                            "context":{
-                                "id":mission,"projectID":"project","revision":3,
-                                "status":"active","runState":"running","coordinatorSessionId":session,
-                                "actors":[{"sessionId":session,"title":"Coordinator",
-                                    "location":{"directory":"/fixture"},"reportOwed":false,"callOpen":false}],
-                                "actorPage":{"order":order,"offset":0,"end":1,"total":1},
-                                "discardedEvents":0,"controlUnavailable":false,
-                                "notificationUnavailable":false,"cleanupUnavailable":false
-                            },
-                            "coverage":"unknown","requests":{"state":"unknown","items":[]},
-                            "activity":{"actors":[],"family":{"state":"unknown","members":[]}}
-                        })]);
-                        mission.to_owned()
-                    }
-                    _ => panic!("unexpected Mission selector: {}", request.body),
-                };
-                requests.lock().unwrap().push(key);
-                request.reply(200, response).await;
+                let i = mission.strip_prefix("m-").unwrap();
+                let session = json!({"sessionID": format!("ses_{i}")});
+                let map = answer("project", mission, 3, session, json!([]));
+                requests.lock().unwrap().push(mission.to_owned());
+                request
+                    .reply(200, serde_json::from_str(&map).unwrap())
+                    .await;
             }
         });
         let mut state = Panel::new(
@@ -584,8 +496,7 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                 .iter()
                 .all(|row| state.row_activities[&row.id].2.activity_read)
         );
-        // The same seven reads (one directory list, six exact observations) used to be
-        // followed by another six observations after unrelated workspace activity.
+        // Seven reads (one directory list, six maps): unrelated workspace activity adds none.
         let settled = state.now;
         state.activity_changed(settled + 0.1, Some("ses_unrelated"));
         state.refresh_when_due(settled + 6.0, &mut tx);

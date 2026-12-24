@@ -59,9 +59,6 @@ pub(crate) struct Reader {
     pending_copy: Option<(BodyKey, Option<String>)>,
     ready_copy: Option<String>,
     return_focus: Option<String>,
-    pending_lookup: Option<(String, String)>,
-    lookup_missing: Option<String>,
-    lookup_failed: Option<String>,
     focus_close_pending: bool,
     navigation_epoch: u64,
     playbooks: Option<PlaybookDetails>,
@@ -86,7 +83,6 @@ impl Reader {
 
     pub(super) fn show_graph(&mut self, graph: bool) {
         self.graph = graph;
-        self.cancel_pending_lookup();
     }
 
     pub(super) fn is_graph_open(&self) -> bool {
@@ -130,51 +126,6 @@ impl Reader {
         self.navigation_epoch
     }
 
-    pub(super) fn request_task_lookup(&mut self, mission_id: String, task_key: String) {
-        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-        self.pending_lookup = Some((mission_id, task_key));
-    }
-
-    pub(super) fn pending_lookup(&self) -> Option<(&str, &str)> {
-        self.pending_lookup
-            .as_ref()
-            .map(|(mid, key)| (mid.as_str(), key.as_str()))
-    }
-
-    pub(super) fn lookup_missing(&self) -> Option<&str> {
-        self.lookup_missing.as_deref()
-    }
-
-    pub(super) fn lookup_failed(&self) -> Option<&str> {
-        self.lookup_failed.as_deref()
-    }
-
-    pub(super) fn resolve_lookup(&mut self, mission_id: String, task_id: String, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-        self.open_task(mission_id, task_id, task_key);
-        self.focus_close_pending = true;
-    }
-
-    pub(super) fn fail_lookup(&mut self, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_failed = None;
-        self.lookup_missing = Some(task_key);
-    }
-
-    pub(super) fn fail_lookup_error(&mut self, task_key: String) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = Some(task_key);
-    }
-
-    pub(super) fn clear_lookup_error(&mut self) {
-        self.lookup_failed = None;
-    }
-
     pub(crate) fn open_playbook(&mut self, template: Template) {
         let next = ReaderTarget::Playbook { template };
         if self.target.as_ref() != Some(&next) {
@@ -184,9 +135,6 @@ impl Reader {
             self.disclosures.clear();
             self.pending_copy = None;
             self.ready_copy = None;
-            self.pending_lookup = None;
-            self.lookup_missing = None;
-            self.lookup_failed = None;
             self.target = Some(next);
         }
     }
@@ -208,7 +156,6 @@ impl Reader {
     pub(crate) fn open_overview(&mut self, mission_id: String) {
         self.playbook_flight = None;
         let next = ReaderTarget::Overview { mission_id };
-        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
@@ -227,7 +174,6 @@ impl Reader {
             task_id,
             task_key,
         };
-        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
@@ -258,7 +204,7 @@ impl Reader {
     }
 
     pub(crate) fn close(&mut self) {
-        if self.target.is_some() || self.pending_lookup.is_some() {
+        if self.target.is_some() {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         }
         self.cache.cancel_all_flights();
@@ -268,9 +214,6 @@ impl Reader {
         self.disclosures.clear();
         self.pending_copy = None;
         self.ready_copy = None;
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
         self.focus_close_pending = false;
         self.cache.evict_unused(&HashSet::new());
         self.coordinator_goal.clear();
@@ -313,39 +256,25 @@ impl Reader {
 
     pub(crate) fn invalidate(&mut self) {
         self.cache.invalidate_all();
-        self.lookup_missing = None;
-        self.lookup_failed = None;
         self.playbook_flight = None;
         self.playbook_failed = false;
         self.coordinator_goal.invalidate();
     }
 
-    pub(super) fn cancel_pending_lookup(&mut self) {
-        self.pending_lookup = None;
-        self.lookup_missing = None;
-        self.lookup_failed = None;
-    }
-
     pub(crate) fn follow_selection(&mut self, selected: Option<&str>) {
-        let Some(target) = &self.target else {
-            self.cancel_pending_lookup();
-            return;
-        };
-        let Some(current_mission) = target.mission_id() else {
+        let Some(current_mission) = self.target.as_ref().and_then(ReaderTarget::mission_id) else {
             return;
         };
         match selected {
             None => self.close(),
             Some(id) if id != current_mission => self.open_overview(id.to_owned()),
-            Some(_) => self.cancel_pending_lookup(),
+            Some(_) => {}
         }
     }
 
     /// Re-selecting the mission row while a task of that same mission is open in the reader
-    /// switches the reader back to that mission's overview (`MissionControl.tsx` `followReader`),
-    /// and always revokes any pending off-page task lookup from an earlier click.
+    /// switches the reader back to that mission's overview (`MissionControl.tsx` `followReader`).
     pub(super) fn follow_mission_selection(&mut self, id: &str) {
-        self.cancel_pending_lookup();
         if matches!(&self.target, Some(ReaderTarget::Task { .. })) {
             self.open_overview(id.to_owned());
         }
@@ -507,9 +436,9 @@ impl Reader {
 
         let revision = snapshot.header.root.revision;
         let demands = self.collect_demands(&target, project_id, snapshot);
-        let active_digests: HashMap<BodyKey, (String, u64)> = demands
+        let demanded: HashMap<BodyKey, u64> = demands
             .iter()
-            .map(|(k, d, _)| (k.clone(), (d.digest.clone(), d.characters)))
+            .map(|(k, d, _)| (k.clone(), d.characters))
             .collect();
         changed |= self.cache.drive(backend, revision, demands, reads, wake);
 
@@ -519,12 +448,9 @@ impl Reader {
                 .as_deref()
                 .is_some_and(|exp| body_view.body.is_some_and(|b| b.digest != exp));
             let still_valid = !superseded_by_body
-                && active_digests
+                && demanded
                     .get(&copy_key)
-                    .is_some_and(|(digest, chars)| {
-                        *chars <= MAX_WHOLE_BODY_UNITS
-                            && exp_digest.as_deref().is_none_or(|exp| exp == digest)
-                    });
+                    .is_some_and(|chars| *chars <= MAX_WHOLE_BODY_UNITS);
             if !still_valid {
                 self.pending_copy = None;
                 changed = true;
@@ -566,10 +492,8 @@ impl Reader {
                 return;
             };
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-            let wants_copy = pending_copy.is_some_and(|(copy_key, exp_digest)| {
-                copy_key == &key
-                    && desc.characters <= MAX_WHOLE_BODY_UNITS
-                    && exp_digest.as_deref().is_none_or(|exp| exp == desc.digest)
+            let wants_copy = pending_copy.is_some_and(|(copy_key, _)| {
+                copy_key == &key && desc.characters <= MAX_WHOLE_BODY_UNITS
             });
             let need = if wants_copy {
                 desc.characters
@@ -577,7 +501,7 @@ impl Reader {
                 let page = self.page(section);
                 self.cache.need_for_paged(&key, desc, page)
             };
-            out.push((key, desc.clone(), need));
+            out.push((key, *desc, need));
         };
         let push_whole = |out: &mut Vec<(BodyKey, BodyDescriptor, u64)>,
                           selector: ContentSelector,
@@ -586,7 +510,7 @@ impl Reader {
                 return;
             };
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-            out.push((key, desc.clone(), desc.characters.min(MAX_WHOLE_BODY_UNITS)));
+            out.push((key, *desc, desc.characters.min(MAX_WHOLE_BODY_UNITS)));
         };
 
         match target {
@@ -638,7 +562,7 @@ impl Reader {
                             task.body("brief"),
                         );
                     }
-                    if let Some(report) = current_task_report(snapshot, task) {
+                    if let Some(report) = current_task_report(task) {
                         if let Some(desc) = report.body("summary") {
                             push_paged(
                                 &mut out,
@@ -683,19 +607,14 @@ impl Reader {
                         }
                     }
                     if self.is_disclosure_open("task-all-history") {
-                        let oversized = task
-                            .body("reports")
-                            .is_some_and(|b| b.characters > MAX_WHOLE_BODY_UNITS);
-                        if !oversized {
-                            let desc = task.body("reports").cloned().unwrap_or(BodyDescriptor {
-                                characters: MAX_WHOLE_BODY_UNITS,
-                                digest: String::new(),
-                            });
-                            push_whole(
-                                &mut out,
-                                ContentSelector::task(task.key.clone(), "reports"),
-                                Some(&desc),
-                            );
+                        // No step announces the history's length: the first slice tells it.
+                        let selector = ContentSelector::task(task.key.clone(), "reports");
+                        let characters = self
+                            .body_view(project_id, mission_id, &selector)
+                            .body
+                            .map_or(MAX_WHOLE_BODY_UNITS, |body| body.characters);
+                        if characters <= MAX_WHOLE_BODY_UNITS {
+                            push_whole(&mut out, selector, Some(&BodyDescriptor { characters }));
                         }
                     }
                     for report in task_history_reports(snapshot, task) {

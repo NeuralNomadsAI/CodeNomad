@@ -11,7 +11,6 @@ use std::sync::{
 #[test]
 fn runtime_renders_overview_navigates_to_task_and_closes() {
     crate::platform::block_on(async {
-        let objective_digest = content_digest("Mission objective markdown");
         let brief_requests = Arc::new(AtomicUsize::new(0));
         let artifact_requests = Arc::new(AtomicUsize::new(0));
         let brief_c = brief_requests.clone();
@@ -125,11 +124,10 @@ fn runtime_renders_overview_navigates_to_task_and_closes() {
             "msn_1",
             5,
             json!({
-                "objective": { "characters": 26, "digest": objective_digest },
+                "objective": { "characters": 26 },
             }),
             vec![task_a, task_b],
             vec![rep_a, rep_b],
-            None,
         ));
         panel.selected = Some("msn_1".into());
         panel.reader.open_overview("msn_1".into());
@@ -293,7 +291,7 @@ fn pagination_controls_and_hidden_panel_keep_reader_alive() {
         panel.detail.snapshot = Some(header_with(
             "msn_1",
             2,
-            json!({ "objective": { "characters": total_units, "digest": digest } }),
+            json!({ "objective": { "characters": total_units } }),
             vec![],
         ));
         panel.selected = Some("msn_1".into());

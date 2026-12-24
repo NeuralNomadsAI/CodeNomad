@@ -18,7 +18,6 @@ use self::row_activity::{RowInvalidation, RowObservation};
 pub(super) use self::tree::{VisibleMissionRow, project_mission_tree};
 use super::{
     detail::{CancelToken, Detail},
-    observation::Observation,
     reader::Reader,
     task_seen::Acknowledgement,
 };
@@ -28,11 +27,11 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{ActorState, DirectoryPage, Summary},
+    missions::{ActorState, DirectoryPage, RequestIdentity, Summary},
 };
 use rune::edit::TextEdit;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -126,10 +125,10 @@ pub(crate) struct Panel {
     pub(super) selected_task: Option<SelectedTask>,
     pub(super) follow_conversation: bool,
     pending_conversation: Option<PendingConversation>,
-    selected_task_lookup_failed: Option<(String, String)>,
     navigation_epoch: u64,
     pub(super) detail: Detail,
-    pub(super) observation: Observation,
+    /// Requests answered here, possibly since the last reads that list them.
+    pub(super) settled_requests: VecDeque<RequestIdentity>,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
     pub(super) one_time: super::one_time::OneTimeController,
@@ -202,10 +201,9 @@ impl Panel {
             selected_task: None,
             follow_conversation: false,
             pending_conversation: None,
-            selected_task_lookup_failed: None,
             navigation_epoch: 0,
             detail: Detail::default(),
-            observation: Observation::default(),
+            settled_requests: VecDeque::new(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
             one_time: super::one_time::OneTimeController::default(),
@@ -252,7 +250,6 @@ impl Panel {
         if include_detail {
             self.cached_session_activity.clear();
             self.detail.mark_cancel();
-            self.observation.mark_cancel();
             self.reader.mark_cancel_goal();
         }
         for (_, cancel) in self
@@ -278,10 +275,8 @@ impl Panel {
         self.mark_panel_flights(true, true);
         self.cancel_probe();
         self.cancel_summary_read();
-        self.observation.cancel();
         self.cancel_row_activities();
         self.detail.cancel();
-        self.detail.clear_lookup_cache();
         self.reader.invalidate();
         self.calendars.reset_for_rebind();
         self.one_time.reset_for_rebind();
@@ -359,13 +354,11 @@ impl Panel {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         let back = self.reader.take_return_focus();
         self.reader.close();
-        self.detail.cancel_lookup();
         self.reader_suspended = false;
         if !self.visible {
             self.refresh_due = None;
             self.passive_refresh = PassiveRefresh::None;
             self.detail.cancel();
-            self.observation.cancel();
         }
         back
     }
@@ -377,7 +370,6 @@ impl Panel {
         self.refresh_due = None;
         self.passive_refresh = PassiveRefresh::None;
         self.detail.cancel();
-        self.observation.cancel();
         self.reader.suspend();
         self.calendars.cancel();
         self.one_time.cancel_reads();
@@ -417,22 +409,6 @@ impl Panel {
         self.lane.loaded = true;
     }
 
-    #[cfg(test)]
-    pub(crate) fn fixture_ready_with_lookup(
-        &mut self,
-        header: codenomad_client::missions::MapHeader,
-        task_id: &str,
-        task_key: &str,
-    ) {
-        self.supported = Some(true);
-        self.probe_attempted = true;
-        self.visible = true;
-        self.project = Some(header.root.project_id().to_owned());
-        self.selected = Some(header.root.id.clone());
-        self.detail
-            .fixture_snapshot_and_lookup(header, task_id.to_owned(), task_key.to_owned());
-    }
-
     pub(crate) fn take_reader_copy(&mut self) -> Option<String> {
         self.reader.take_ready_copy()
     }
@@ -469,7 +445,6 @@ impl Panel {
                 self.refresh_due = None;
                 self.passive_refresh = PassiveRefresh::None;
                 self.detail.cancel();
-                self.observation.cancel();
             }
             self.cancel_row_activities();
             self.calendars.cancel();

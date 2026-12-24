@@ -1,5 +1,5 @@
 use super::super::{
-    tests::{find_key, page, panel, summary},
+    tests::{find_key, page, panel, snapshot, summary},
     *,
 };
 
@@ -122,11 +122,9 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
 
 #[test]
 fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back() {
-    use crate::missions::{detail::Snapshot, panel as view, task_rows::TaskRows};
-    use codenomad_client::missions::{MapHeader, Task};
+    use crate::missions::panel as view;
     use rune::{Env, Runtime};
     use serde_json::json;
-    use std::rc::Rc;
 
     let mut parent = summary("msn-root", "Parent Mission");
     parent.task_count = Some(2);
@@ -139,44 +137,27 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
     state.select("msn-root");
     state.expanded_missions.insert("msn-root".into());
 
-    let order = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let descriptor = json!({"characters": 2, "digest": order, "total": 0, "array": true});
-    let header: MapHeader = serde_json::from_value(json!({
+    let header = json!({
         "root": {
             "id": "msn-root", "title": "Parent Mission", "excerpt": "Parent",
             "status": "active", "runState": "running", "revision": 1,
             "projectID": "project", "projectCanonical": "/repo",
-            "coordinatorSessionId": "ses_root", "version": 1,
-            "template": "custom", "createdAt": 1.0, "updatedAt": 2.0,
-            "historyTruncated": false, "bodies": {}
-        },
-        "tasks": {
-            "page": {"order": order, "offset": 0, "end": 2, "total": 2, "counts": {"ready": 2}, "reports": 0},
-            "pins": [], "reportPins": [], "version": order
-        },
-        "collections": {"actors": descriptor, "history": descriptor, "reports": descriptor}
-    }))
-    .unwrap();
-    let sub_task: Task = serde_json::from_value(json!({
+            "coordinatorSessionId": "ses_root", "template": "custom"
+        }
+    });
+    let sub_task = json!({
         "id": "tsk-sub", "key": "sub-node", "kind": "mission", "childMissionID": "msn-sub",
         "title": "Child Sub-Mission", "role": "worker", "status": "ready",
-        "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 2,
+        "blockedBy": [], "order": 0, "updatedAt": 2,
         "dependents": 0, "reportCount": 0, "outstandingExecution": false
-    }))
-    .unwrap();
-    let dag_sub_task: Task = serde_json::from_value(json!({
+    });
+    let dag_sub_task = json!({
         "id": "tsk-dag", "key": "dag-sub", "kind": "mission", "childMissionID": "msn-sub",
         "title": "Dependent Sub-Mission", "role": "worker", "status": "ready",
-        "blockedBy": ["other"], "order": 1, "createdAt": 1, "updatedAt": 2,
+        "blockedBy": ["other"], "order": 1, "updatedAt": 2,
         "dependents": 0, "reportCount": 0, "outstandingExecution": false
-    }))
-    .unwrap();
-    state.detail.snapshot = Some(Snapshot {
-        header,
-        tasks: Rc::new(TaskRows::new(vec![sub_task, dag_sub_task])),
-        reports: HashMap::new(),
-        end: 2,
     });
+    state.detail.snapshot = Some(snapshot(header, vec![sub_task, dag_sub_task], vec![]));
 
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
@@ -235,10 +216,7 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
 
 #[test]
 fn clicking_off_page_child_mission_node_selects_expands_and_refreshes() {
-    use crate::missions::{detail::Snapshot, task_rows::TaskRows};
-    use codenomad_client::missions::{MapHeader, Task};
     use serde_json::json;
-    use std::rc::Rc;
 
     let mut parent = summary("msn-root", "Parent Mission");
     parent.task_count = Some(1);
@@ -248,37 +226,21 @@ fn clicking_off_page_child_mission_node_selects_expands_and_refreshes() {
     state.select("msn-root");
     state.expanded_missions.insert("msn-root".into());
 
-    let order = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let descriptor = json!({"characters": 2, "digest": order, "total": 0, "array": true});
-    let header: MapHeader = serde_json::from_value(json!({
+    let header = json!({
         "root": {
             "id": "msn-root", "title": "Parent Mission", "excerpt": "Parent",
             "status": "active", "runState": "running", "revision": 1,
             "projectID": "project", "projectCanonical": "/repo",
-            "coordinatorSessionId": "ses_root", "version": 1,
-            "template": "custom", "createdAt": 1.0, "updatedAt": 2.0,
-            "historyTruncated": false, "bodies": {}
-        },
-        "tasks": {
-            "page": {"order": order, "offset": 0, "end": 1, "total": 1, "counts": {"ready": 1}, "reports": 0},
-            "pins": [], "reportPins": [], "version": order
-        },
-        "collections": {"actors": descriptor, "history": descriptor, "reports": descriptor}
-    }))
-    .unwrap();
-    let sub_task: Task = serde_json::from_value(json!({
+            "coordinatorSessionId": "ses_root", "template": "custom"
+        }
+    });
+    let sub_task = json!({
         "id": "tsk-off", "key": "off-node", "kind": "mission", "childMissionID": "msn-offpage",
         "title": "Off-page Child", "role": "worker", "status": "ready",
-        "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 2,
+        "blockedBy": [], "order": 0, "updatedAt": 2,
         "dependents": 0, "reportCount": 0, "outstandingExecution": false
-    }))
-    .unwrap();
-    state.detail.snapshot = Some(Snapshot {
-        header,
-        tasks: Rc::new(TaskRows::new(vec![sub_task])),
-        reports: HashMap::new(),
-        end: 1,
     });
+    state.detail.snapshot = Some(snapshot(header, vec![sub_task], vec![]));
 
     assert!(!state.busy());
     state.select_task("msn-root", "tsk-off", "off-node");

@@ -208,9 +208,9 @@ fn running_task_keeps_progress_as_current_without_counting_a_completion() {
         &[],
         0,
     );
-    let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![report], None);
+    let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![report]);
     let task = snap.tasks.find_by_key("live").unwrap();
-    assert!(current_task_report(&snap, task).is_some());
+    assert!(current_task_report(task).is_some());
     let (completed, blockers) = super::reports::overview_progress(&snap);
     assert!(completed.is_empty() && blockers.is_empty());
 }
@@ -261,8 +261,8 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
             &[],
             0,
         );
-        let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![rep], None);
-        assert!(current_task_report(&snap, snap.tasks.find_by_key("task-old").unwrap()).is_none());
+        let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![rep]);
+        assert!(current_task_report(snap.tasks.find_by_key("task-old").unwrap()).is_none());
         assert_eq!(
             task_history_reports(&snap, snap.tasks.find_by_key("task-old").unwrap()).len(),
             1
@@ -329,14 +329,16 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
 }
 
 #[test]
-fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad_continuation() {
+fn body_cache_promotes_newer_revision_rereads_on_advance_and_rejects_bad_continuation() {
     crate::platform::block_on(async {
         let digest_a = content_digest("Stable digest");
         let digest_b = content_digest("Newer rev text");
         let mode = Arc::new(AtomicUsize::new(0));
         let calls = Arc::new(AtomicUsize::new(0));
+        let rereads = Arc::new(AtomicUsize::new(0));
         let mode_c = mode.clone();
         let calls_c = calls.clone();
+        let rereads_c = rereads.clone();
         let da = digest_a.clone();
         let db = digest_b.clone();
         let mock = MockHttp::spawn_query(move |params| {
@@ -347,7 +349,7 @@ fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad
                 .unwrap_or(0);
             match mode_c.load(Ordering::SeqCst) {
                 0 => {
-                    // Server already advanced to digest_b at rev 6 while header expected digest_a at rev 5.
+                    // Server already advanced to rev 6 while the header is at rev 5.
                     slice_reply(
                         6,
                         "mission",
@@ -361,14 +363,15 @@ fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad
                     )
                 }
                 1 => {
-                    // Same digest_a served at older rev 4 when header says rev 7 with digest_a.
+                    // The same text, first from before the header's rev 7, then at it.
+                    let older = rereads_c.fetch_add(1, Ordering::SeqCst) == 0;
                     slice_reply(
-                        4,
+                        if older { 6 } else { 7 },
                         "mission",
-                        "notes",
+                        "objective",
                         json!({}),
-                        &da,
-                        "Stable digest",
+                        &db,
+                        "Newer rev text",
                         0,
                         6000,
                         false,
@@ -438,11 +441,11 @@ fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad
         let mut reader = Reader::default();
         reader.open_overview("msn_1".into());
 
-        // Case (a): newer revision with different digest is promoted and settles without loop.
+        // Case (a): a newer revision is promoted and settles without loop.
         let snap_a = header_with(
             "msn_1",
             5,
-            json!({ "objective": { "characters": 14, "digest": digest_a } }),
+            json!({ "objective": { "characters": 14 } }),
             vec![],
         );
         let obj_sel = ContentSelector::mission("objective");
@@ -458,34 +461,30 @@ fn body_cache_promotes_newer_revision_stays_fresh_on_same_digest_and_rejects_bad
         reader.poll(&backend, Some("project"), Some(&snap_a), &reads, &wake);
         assert_eq!(calls.load(Ordering::SeqCst), calls_after_a);
 
-        // Case (b): same digest at lower revision stays fresh without re-fetching.
+        // Case (b): an advanced revision re-reads the shown text; an older answer restarts.
         mode.store(1, Ordering::SeqCst);
         let snap_b = header_with(
             "msn_1",
             7,
-            json!({ "notes": { "characters": 13, "digest": digest_a } }),
+            json!({ "objective": { "characters": 14 } }),
             vec![],
         );
-        let notes_sel = ContentSelector::mission("notes");
         wait_until(&wake_rx, || {
             reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &notes_sel)
-                .body
-                .is_some_and(|b| b.text == "Stable digest")
-                .then_some(())
+            let body = reader.body_view("project", "msn_1", &obj_sel).body;
+            assert_eq!(body.map(|b| b.text.as_str()), Some("Newer rev text"));
+            body.is_some_and(|b| b.revision == 7).then_some(())
         })
         .await;
-        let calls_after_b = calls.load(Ordering::SeqCst);
         reader.poll(&backend, Some("project"), Some(&snap_b), &reads, &wake);
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_b);
+        assert_eq!(calls.load(Ordering::SeqCst), calls_after_a + 2);
 
         // Case (c): continuation with inconsistent `characters` fails closed and parks.
         mode.store(2, Ordering::SeqCst);
         let snap_c = header_with(
             "msn_1",
             8,
-            json!({ "summary": { "characters": 10000, "digest": digest_a } }),
+            json!({ "summary": { "characters": 10000 } }),
             vec![],
         );
         let sum_sel = ContentSelector::mission("summary");
@@ -561,7 +560,7 @@ fn async_copy_delivers_bound_digest_cancels_on_change_and_refuses_oversized() {
         let snap = header_with(
             "msn_1",
             3,
-            json!({ "objective": { "characters": total, "digest": digest_a } }),
+            json!({ "objective": { "characters": total } }),
             vec![],
         );
         let sel = ContentSelector::mission("objective");
@@ -603,13 +602,13 @@ fn async_copy_delivers_bound_digest_cancels_on_change_and_refuses_oversized() {
         assert_eq!(delivered, full);
 
         // Queue a copy on a second multi-slice body (`notes`) while only slice 1 is loaded,
-        // then advance the snapshot digest before slice 2 finishes: copy must cancel, not deliver.
+        // then advance the revision to a changed text: copy must cancel, not deliver.
         let notes_sel = ContentSelector::mission("notes");
         let notes_key = ("project".into(), "msn_1".into(), notes_sel.clone());
         let snap_notes = header_with(
             "msn_1",
             3,
-            json!({ "notes": { "characters": total, "digest": digest_a } }),
+            json!({ "notes": { "characters": total } }),
             vec![],
         );
         wait_until(&wake_rx, || {
@@ -628,12 +627,24 @@ fn async_copy_delivers_bound_digest_cancels_on_change_and_refuses_oversized() {
             "notes body is only partially loaded"
         );
         switch_digest.store(true, Ordering::SeqCst);
-        let snap_changed = header_with(
-            "msn_1",
-            4,
-            json!({ "notes": { "characters": 19, "digest": digest_b } }),
-            vec![],
-        );
+        let snap_changed =
+            header_with("msn_1", 4, json!({ "notes": { "characters": 19 } }), vec![]);
+        wait_until(&wake_rx, || {
+            reader.poll(
+                &backend,
+                Some("project"),
+                Some(&snap_changed),
+                &reads,
+                &wake,
+            );
+            assert!(reader.take_ready_copy().is_none());
+            reader
+                .body_view("project", "msn_1", &notes_sel)
+                .body
+                .is_some_and(|b| b.text == "Changed digest body")
+                .then_some(())
+        })
+        .await;
         reader.poll(
             &backend,
             Some("project"),
@@ -679,205 +690,92 @@ fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
         assert!(panel.has_reader());
         http.quiet().await;
         panel.poll();
-        let mut bodies = Vec::new();
-        for _ in 0..2 {
-            let req = wait(http.accept()).await;
-            assert!(
-                req.header.contains("/missions/panel"),
-                "returning from suspended tab must revalidate detail/activity, got: {}",
-                req.header
-            );
-            bodies.push(req.body.clone());
-            let _ = req.try_reply(503, json!({})).await;
-        }
+        let req = wait(http.accept()).await;
         assert!(
-            bodies.contains(&json!({"source": "mission", "missionID": "msn_1", "header": true})),
-            "revalidation must request the open mission header, got: {bodies:?}"
+            req.header
+                .starts_with("GET /api/workspaces/project/missions/v3/msn_1/map "),
+            "returning from suspended tab must revalidate the open Mission, got: {}",
+            req.header
         );
-        assert!(
-            bodies.contains(&json!({"source": "activity", "missionID": "msn_1", "actorOffset": 0})),
-            "revalidation must also refresh observed actors for the open reader, got: {bodies:?}"
-        );
+        let _ = req.try_reply(503, json!({})).await;
     });
 }
 
 #[test]
-fn overview_progress_fallback_and_offpage_task_lookup() {
-    crate::platform::block_on(async {
-        const OFFPAGE_TASKS: &str = r#"{"taskPage":{"order":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","offset":0,"end":0,"total":60,"reports":2,"counts":{"completed":60}},"tasks":[{"id":"tsk_far","key":"task-far","title":"Offpage Task","role":"specialist","status":"completed","blockedBy":[],"order":55,"createdAt":1,"updatedAt":1,"dependents":0,"reportCount":1,"outstandingExecution":false,"bodies":{"brief":{"characters":12,"digest":"mPPnWrHj4vEFmX9TRzV2jvYMian4OZjG3wx189MckAU"}},"report":{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2}}],"reports":[{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2,"bodies":{"summary":{"characters":24,"digest":"mwKfd7N-_i81PRfQA3tUMgTlcMxZN6otlkuGGAlVLFo"},"evidence":{"characters":20,"digest":"miBWWG3jJlR9rjbI4TGbcmpBlZ8cwEvRfQCGUzUiU-Y"},"next":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc"}}}]}"#;
-        const OFFPAGE_DIGEST: &str = "Ef_gOvbQNxC9Ft1k1PBB0ll16tmt2zrK-4Zg5L9e0QY";
-        let lookup_hits = Arc::new(AtomicUsize::new(0));
-        let lookup_c = lookup_hits.clone();
-        let mock = MockHttp::spawn(move |header, body| {
-            let params = query_params(&header);
-            if header.contains("/missions/panel") && body["source"] == "tasks" {
-                assert_eq!(body["task"]["keys"], json!(["task-far"]));
-                lookup_c.fetch_add(1, Ordering::SeqCst);
-                (
-                    200,
-                    json!({
-                        "available": true,
-                        "version": 1,
-                        "source": "tasks",
-                        "projectID": "project",
-                        "missionID": "msn_1",
-                        "revision": 5,
-                        "discardedEvents": 0,
-                        "controlUnavailable": false,
-                        "notificationUnavailable": false,
-                        "cleanupUnavailable": false,
-                        "page": {
-                            "digest": OFFPAGE_DIGEST,
-                            "total": 1,
-                            "pieces": [{
-                                "index": 0,
-                                "offset": 0,
-                                "characters": OFFPAGE_TASKS.encode_utf16().count(),
-                                "text": OFFPAGE_TASKS
-                            }]
-                        }
-                    }),
+fn overview_falls_back_to_recorded_results_and_disables_links_to_absent_steps() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut panel = Panel::new(
+        backend,
+        Some("project".into()),
+        Reads::default(),
+        noop_wake(),
+    );
+    let (done_task, done_rep) = task_and_report(
+        "tsk_done",
+        "task-done",
+        "Completed Work",
+        "completed",
+        "completed",
+        &["task-gone"],
+        0,
+    );
+    let (blocked_task, blocked_rep) = task_and_report(
+        "tsk_blk",
+        "task-blk",
+        "Blocked Work",
+        "needs-input",
+        "blocked",
+        &[],
+        1,
+    );
+    // No summary and no briefing -> Overview falls back to recorded results & obstacles.
+    panel.detail.observe("msn_1", 5);
+    panel.detail.snapshot = Some(header_with_reports(
+        "msn_1",
+        5,
+        json!({}),
+        vec![done_task, blocked_task],
+        vec![done_rep, blocked_rep],
+    ));
+    panel.selected = Some("msn_1".into());
+    panel.reader.open_overview("msn_1".into());
+
+    let mut rt = Runtime::new(
+        panel,
+        |p, _| {
+            crate::strings::with_locale("en", || {
+                super::view::view(
+                    p,
+                    |p: &mut Panel| Some(p),
+                    |p: &mut Panel, _| {
+                        let _ = p.close_reader();
+                    },
                 )
-            } else if params.get("kind").map(String::as_str) == Some("report") {
-                let field = params.get("field").map(String::as_str).unwrap_or_default();
-                let (text, is_json) = match field {
-                    "summary" => ("Offpage resolved summary", false),
-                    "evidence" => ("[\"verified offpage\"]", true),
-                    "next" => ("[]", true),
-                    _ => ("{}", true),
-                };
-                let digest = content_digest(text);
-                slice_reply(
-                    5,
-                    "report",
-                    field,
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &digest,
-                    text,
-                    0,
-                    60_000,
-                    is_json,
-                )
-            } else {
-                (404, json!({}))
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
+            })
+        },
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
 
-        let (wake_tx, wake_rx) = bounded(64);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-far"],
-            0,
-        );
-        let (blocked_task, blocked_rep) = task_and_report(
-            "tsk_blk",
-            "task-blk",
-            "Blocked Work",
-            "needs-input",
-            "blocked",
-            &[],
-            1,
-        );
-        // No summary and no briefing -> Overview falls back to recorded results & obstacles.
-        // total_override = 60 (> loaded 2) so off-page task link `task-far` is active.
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task, blocked_task],
-            vec![done_rep, blocked_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        panel.reader.open_overview("msn_1".into());
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let overview_tree = rt.accessibility_json().to_string();
+    assert!(overview_tree.contains("Completed Work"));
+    assert!(overview_tree.contains("Blocked Work"));
 
-        let mut rt = Runtime::new(
-            panel,
-            |p, _| {
-                crate::strings::with_locale("en", || {
-                    super::view::view(
-                        p,
-                        |p: &mut Panel| Some(p),
-                        |p: &mut Panel, _| {
-                            let _ = p.close_reader();
-                        },
-                    )
-                })
-            },
-            (960.0, 720.0),
-            Env::new(false, 1.0),
-        );
-
-        for _ in 0..4 {
-            rt.frame(1.0 / 60.0);
-        }
-        let overview_tree = rt.accessibility_json().to_string();
-        assert!(overview_tree.contains("Completed Work"));
-        assert!(overview_tree.contains("Blocked Work"));
-
-        // Open Completed Work, then follow its off-page dependency link `task-far`.
-        let (x, y) = rt
-            .find("mission-reader-progress-recorded-task-done")
-            .expect("recorded progress task link");
+    for key in [
+        "mission-reader-progress-recorded-task-done",
+        "mission-reader-dep-task-gone",
+    ] {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not shown"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        let (x, y) = rt
-            .find("mission-reader-dep-task-far")
-            .expect("off-page dependency link");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        for _ in 0..4 {
-            rt.frame(1.0 / 60.0);
-        }
-
-        let offpage_summary = ContentSelector::report("rep_tsk_far", "summary");
-        wait_until(&wake_rx, || {
-            rt.update(|p, _| {
-                p.poll();
-            });
-            for _ in 0..4 {
-                rt.frame(1.0 / 60.0);
-            }
-            assert_eq!(
-                rt.state.reader.lookup_failed(),
-                None,
-                "off-page lookup failed unexpectedly"
-            );
-            assert_eq!(
-                rt.state.reader.lookup_missing(),
-                None,
-                "off-page lookup reported missing unexpectedly"
-            );
-            assert_ne!(
-                rt.state
-                    .reader
-                    .body_view("project", "msn_1", &offpage_summary)
-                    .status,
-                BodyStatus::Error,
-                "off-page summary fetch parked in Error"
-            );
-            let tree = rt.accessibility_json().to_string();
-            (tree.contains("Offpage Task") && tree.contains("Offpage resolved summary"))
-                .then_some(())
-        })
-        .await;
-        assert_eq!(lookup_hits.load(Ordering::SeqCst), 1);
-        assert!(rt.state.reader.is_task_open("msn_1", "tsk_far"));
-    });
+        assert!(rt.state.reader.is_task_open("msn_1", "tsk_done"));
+    }
 }
 
 #[test]

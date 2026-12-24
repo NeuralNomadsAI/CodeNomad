@@ -1,11 +1,7 @@
 use super::graph::{
     GraphNodeState, RailLayout, build_rail_layout, classify_row_state, omitted_text,
 };
-#[cfg(test)]
-use super::observation::Observation;
 use crate::strings::{locale, t};
-#[cfg(test)]
-use codenomad_client::missions::MapHeader;
 use codenomad_client::{history::valid_id, missions::Task};
 use rune::{El, Tx};
 use rune_theme_codenomad::{catalogue, layout, missions as mtheme};
@@ -30,19 +26,6 @@ pub(super) fn task_conversation_with_actors(
     Some(id.to_owned())
 }
 
-#[cfg(test)]
-pub(super) fn task_conversation(
-    header: &MapHeader,
-    observation: &Observation,
-    task: &Task,
-) -> Option<String> {
-    task_conversation_with_actors(
-        header.root.coordinator_session_id(),
-        &observation.current_actors(),
-        task,
-    )
-}
-
 pub(super) type TaskSelect<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
 
 pub(super) struct TaskMarks<S> {
@@ -62,19 +45,30 @@ pub(super) fn role_label(role: &str) -> Cow<'static, str> {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct TaskRows {
     rows: Vec<Rc<Task>>,
     keys: HashMap<String, usize>,
     ids: HashMap<String, usize>,
-    // Only the tree and its rail see unverified rows from the previous window.
-    display: Option<Vec<Rc<Task>>>,
     rail: Rc<RailLayout>,
 }
 
 impl TaskRows {
-    pub fn len(&self) -> u64 {
-        self.rows.len() as u64
+    /// The steps of the whole plan, in its order.
+    pub fn new(tasks: Vec<Task>) -> Self {
+        let rows: Vec<Rc<Task>> = tasks.into_iter().map(Rc::new).collect();
+        let mut keys = HashMap::new();
+        let mut ids = HashMap::new();
+        for (i, task) in rows.iter().enumerate() {
+            keys.insert(task.key.clone(), i);
+            ids.insert(task.id.clone(), i);
+        }
+        let rail = Rc::new(build_rail_layout(&rows, &keys));
+        Self {
+            rows,
+            keys,
+            ids,
+            rail,
+        }
     }
 
     #[cfg(test)]
@@ -82,12 +76,8 @@ impl TaskRows {
         &self.rail
     }
 
-    pub fn contains(&self, key: &str) -> bool {
-        self.keys.contains_key(key)
-    }
-
     pub fn find_by_id_or_key(&self, id: &str, key: &str) -> Option<&Task> {
-        // A later run can reuse the key while the selected ID is off page or gone.
+        // A later run can reuse the key while the selected ID is gone.
         if id.is_empty() {
             return self.find_by_key(key);
         }
@@ -102,91 +92,8 @@ impl TaskRows {
         self.rows.iter().map(Rc::as_ref)
     }
 
-    pub fn displayed(&self) -> &[Rc<Task>] {
-        self.display.as_deref().unwrap_or(&self.rows)
-    }
-
-    #[cfg(test)]
-    pub fn new(tasks: Vec<Task>) -> Self {
-        Self::refreshed(tasks, None, 0)
-    }
-
-    pub fn refreshed(mut tasks: Vec<Task>, previous: Option<&Self>, total: u64) -> Self {
-        tasks.sort_unstable_by_key(|task| task.order);
-        let display = previous
-            .filter(|_| (tasks.len() as u64) < total)
-            .map(|old| {
-                old.displayed()
-                    .iter()
-                    .filter(|task| task.order < total)
-                    .cloned()
-                    .collect()
-            });
-        let mut own = Self {
-            rows: tasks.into_iter().map(Rc::new).collect(),
-            keys: HashMap::new(),
-            ids: HashMap::new(),
-            display,
-            rail: Rc::new(RailLayout::default()),
-        };
-        own.index();
-        own
-    }
-
-    fn index(&mut self) {
-        self.keys.clear();
-        self.ids.clear();
-        for (i, task) in self.rows.iter().enumerate() {
-            self.keys.insert(task.key.clone(), i);
-            self.ids.insert(task.id.clone(), i);
-        }
-        if let Some(display) = &mut self.display {
-            display.retain(|task| {
-                !self.keys.contains_key(&task.key)
-                    && !self.ids.contains_key(&task.id)
-                    && self
-                        .rows
-                        .binary_search_by_key(&task.order, |row| row.order)
-                        .is_err()
-            });
-            if !display.is_empty() {
-                display.extend(self.rows.iter().cloned());
-                display.sort_unstable_by_key(|task| task.order);
-                let keys = display
-                    .iter()
-                    .enumerate()
-                    .map(|(i, task)| (task.key.clone(), i))
-                    .collect();
-                self.rail = Rc::new(build_rail_layout(display, &keys));
-                return;
-            }
-            self.display = None;
-        }
-        self.rail = Rc::new(build_rail_layout(&self.rows, &self.keys));
-    }
-
-    pub fn extend(&mut self, tasks: Vec<Task>, offset: u64, end: u64) -> bool {
-        for task in &tasks {
-            if [self.keys.get(&task.key), self.ids.get(&task.id)]
-                .into_iter()
-                .flatten()
-                .any(|&i| self.rows[i].order != task.order)
-                || self
-                    .rows
-                    .binary_search_by_key(&task.order, |old| old.order)
-                    .ok()
-                    .is_some_and(|i| self.rows[i].id != task.id || self.rows[i].key != task.key)
-            {
-                return false;
-            }
-        }
-        self.rows
-            .retain(|task| !(offset..end).contains(&task.order));
-        self.rows.extend(tasks.into_iter().map(Rc::new));
-        self.rows.sort_unstable_by_key(|task| task.order);
-        self.rows.dedup_by_key(|task| task.order);
-        self.index();
-        true
+    pub fn shown(&self) -> &[Rc<Task>] {
+        &self.rows
     }
 
     #[cfg(test)]
@@ -222,7 +129,7 @@ impl TaskRows {
         let language = locale();
         let rtl = catalogue::direction(language) == "rtl";
         let visible_indices: Vec<usize> = self
-            .displayed()
+            .rows
             .iter()
             .enumerate()
             .filter_map(|(index, task)| {
@@ -243,7 +150,7 @@ impl TaskRows {
                 .role("tree")
                 .label(t("missionsPanel.tasks"));
             for (visible_pos, index) in visible_indices.into_iter().enumerate() {
-                let task = &self.displayed()[index];
+                let task = &self.rows[index];
                 let row_el = crate::strings::with_locale(language, || {
                     self.row(
                         index,
@@ -267,12 +174,12 @@ impl TaskRows {
         layout::transcript_rows(
             indices.len(),
             move |_: &S, i| {
-                let id = &keys.displayed()[key_indices[i]].id;
+                let id = &keys.rows[key_indices[i]].id;
                 Cow::Owned(format!("mission-task-{id}"))
             },
             move |_: &S, i| {
                 let index = indices[i];
-                let task = &rows.displayed()[index];
+                let task = &rows.rows[index];
                 crate::strings::with_locale(language, || {
                     rows.row(
                         index,
@@ -303,7 +210,6 @@ impl TaskRows {
         marks: Option<&TaskMarks<S>>,
         asked: bool,
     ) -> El {
-        let current = self.contains(&task.key);
         let title = title(task);
         let node_state = classify_row_state(task, asked);
         let meta = node_state.meta();
@@ -344,7 +250,7 @@ impl TaskRows {
                 )
             });
         let on_select = on_select.cloned();
-        let row = mtheme::task_row(
+        mtheme::task_row(
             format!("mission-task-{}", task.id),
             format!("mission-task-select-{}", task.id),
             pos_in_set,
@@ -361,8 +267,7 @@ impl TaskRows {
                     cb(s, id.clone(), key.clone(), tx);
                 }
             },
-        );
-        if current { row } else { row.inert() }
+        )
     }
 }
 
@@ -397,16 +302,11 @@ mod tests {
             }))
             .unwrap()
         };
-        let previous = TaskRows::new(vec![make_task("tail", "completed", 13)]);
-        let rows = Rc::new(TaskRows::refreshed(
-            vec![
-                make_task("old", "completed", 10),
-                make_task("new", "completed", 11),
-                make_task("working", "dispatching", 12),
-            ],
-            Some(&previous),
-            14,
-        ));
+        let rows = Rc::new(TaskRows::new(vec![
+            make_task("old", "completed", 10),
+            make_task("new", "completed", 11),
+            make_task("working", "dispatching", 12),
+        ]));
         let mut seen = super::super::TaskSeen::default();
         seen.seed(10.0);
         let mut rt = Runtime::new(
@@ -449,14 +349,6 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("mission-task-seen-old").is_none());
         assert!(rt.find("mission-task-seen-working").is_none());
-        for key in ["mission-task-seen-tail", "mission-task-select-tail"] {
-            let (x, y) = rt.find(key).expect("the unread tail remains visible");
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(0.0);
-            assert!(!rt.state.seen.seen("mission", "tail", 13.0));
-            assert!(!rt.state.selected);
-        }
         let (x, y) = rt.find("mission-task-seen-new").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -534,26 +426,6 @@ mod tests {
 
     #[test]
     fn task_conversation_requires_verified_owned_non_coordinator_actor() {
-        let header: MapHeader = serde_json::from_value(json!({
-            "root": {
-                "id": "msn-1", "title": "Mission", "excerpt": "Obj",
-                "status": "active", "runState": "running", "revision": 2,
-                "projectID": "proj-1", "projectCanonical": "/repo",
-                "coordinatorSessionId": "ses_coord", "version": 1,
-                "template": "custom", "createdAt": 1.0, "updatedAt": 2.0,
-                "historyTruncated": false, "bodies": {}
-            },
-            "tasks": {
-                "page": {"order": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0},
-                "pins": [], "reportPins": [], "version": "1"
-            },
-            "collections": {
-                "actors": {"characters": 2, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "total": 0, "array": true},
-                "history": {"characters": 2, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "total": 0, "array": true},
-                "reports": {"characters": 2, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "total": 0, "array": true}
-            }
-        }))
-        .unwrap();
         let make_task = |id: &str, actor: Option<&str>| -> Task {
             let mut val = json!({
                 "id": id, "key": id, "title": id, "role": "specialist",
@@ -566,31 +438,20 @@ mod tests {
             }
             serde_json::from_value(val).unwrap()
         };
-        let mut obs = Observation::default();
-        obs.fixture_actor("ses_worker");
-        obs.fixture_actor("ses_coord");
+        let actors = HashSet::from(["ses_worker".to_owned(), "ses_coord".to_owned()]);
+        let conversation = |id: &str, actor: Option<&str>| {
+            task_conversation_with_actors("ses_coord", &actors, &make_task(id, actor))
+        };
 
         assert_eq!(
-            task_conversation(&header, &obs, &make_task("t1", Some("ses_worker"))),
+            conversation("t1", Some("ses_worker")),
             Some("ses_worker".into())
         );
         // Never falls back to coordinator or unowned/unobserved/global actors.
-        assert_eq!(
-            task_conversation(&header, &obs, &make_task("t2", Some("ses_coord"))),
-            None
-        );
-        assert_eq!(
-            task_conversation(&header, &obs, &make_task("t3", Some("ses_unobserved"))),
-            None
-        );
-        assert_eq!(
-            task_conversation(&header, &obs, &make_task("t4", Some("global"))),
-            None
-        );
-        assert_eq!(
-            task_conversation(&header, &obs, &make_task("t5", None)),
-            None
-        );
+        assert_eq!(conversation("t2", Some("ses_coord")), None);
+        assert_eq!(conversation("t3", Some("ses_unobserved")), None);
+        assert_eq!(conversation("t4", Some("global")), None);
+        assert_eq!(conversation("t5", None), None);
     }
 
     #[test]

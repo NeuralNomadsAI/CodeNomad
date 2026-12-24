@@ -50,7 +50,7 @@ fn multi_slice_body_pages_and_copies_whole_digest() {
         let snap = header_with(
             "msn_1",
             3,
-            json!({ "objective": { "characters": total_units, "digest": digest } }),
+            json!({ "objective": { "characters": total_units } }),
             vec![],
         );
         let reads = Reads::default();
@@ -134,7 +134,7 @@ fn content_changed_refusal_stops_after_four_restarts_and_recovers_on_retry() {
         let snap = header_with(
             "msn_1",
             4,
-            json!({ "objective": { "characters": total_units, "digest": digest } }),
+            json!({ "objective": { "characters": total_units } }),
             vec![],
         );
         let reads = Reads::default();
@@ -187,7 +187,6 @@ fn content_changed_refusal_stops_after_four_restarts_and_recovers_on_retry() {
 #[test]
 fn unauthorized_content_surfaces_auth_expired_and_parks() {
     crate::platform::block_on(async {
-        let digest = "3".repeat(43);
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_c = calls.clone();
         let backend = spawn_http(move |_| {
@@ -205,7 +204,7 @@ fn unauthorized_content_surfaces_auth_expired_and_parks() {
         let snap = header_with(
             "msn_1",
             1,
-            json!({ "objective": { "characters": 5, "digest": digest } }),
+            json!({ "objective": { "characters": 5 } }),
             vec![],
         );
         let reads = Reads::default();

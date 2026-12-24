@@ -40,11 +40,10 @@ const MAX_QUERY_OFFSET: u64 = 999_999_999_999_999;
 const CONTENT_MAX_BYTES: usize = 512 * 1024;
 const CONTENT_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// The length, in UTF-16 units, of a text the content read can answer.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
 pub struct BodyDescriptor {
     pub characters: u64,
-    pub digest: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -370,7 +369,7 @@ fn valid_field(value: &str, max_len: usize) -> bool {
     !value.is_empty() && utf16_len(value) <= max_len && !value.chars().any(char::is_control)
 }
 
-fn valid_task_key(value: &str) -> bool {
+pub(super) fn valid_task_key(value: &str) -> bool {
     let bytes = value.as_bytes();
     (2..=64).contains(&bytes.len())
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
