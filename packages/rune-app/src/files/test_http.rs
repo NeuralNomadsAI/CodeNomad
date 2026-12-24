@@ -1,6 +1,12 @@
 use super::{Ui, document::store::Store};
 use crate::{backend::Backend, platform::reads::Reads};
-use std::{sync::Arc, time::Duration};
+use std::{
+    future::{Future, poll_fn},
+    pin::Pin,
+    sync::Arc,
+    task::{Poll, ready},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -13,8 +19,12 @@ use tokio::{
 /// there; a genuinely stuck fixture still panics, just later.
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(60);
 
+type Reading = Pin<Box<dyn Future<Output = Option<Request>> + Send>>;
+
 pub struct Http {
     listener: TcpListener,
+    /// Accepted sockets that have not sent a whole request yet.
+    opened: tokio::sync::Mutex<Vec<Reading>>,
     pub backend: Backend,
 }
 pub struct Request {
@@ -96,7 +106,11 @@ impl Http {
                 .unwrap();
         backend.workspace = "owned".into();
         backend.session = "session".into();
-        Self { listener, backend }
+        Self {
+            listener,
+            opened: Default::default(),
+            backend,
+        }
     }
     pub fn attested(server_id: &str, capabilities: &[&str]) -> Self {
         let id = server_id.to_owned();
@@ -146,12 +160,29 @@ impl Http {
         );
         request
     }
+    /// The next whole request. The client can open a socket ahead and leave it idle, so the next
+    /// ones are accepted meanwhile.
     pub async fn accept(&self) -> Request {
-        loop {
-            if let Some(request) = Self::read_request(self.accept_socket().await).await {
-                return request;
+        let mut opened = self.opened.lock().await;
+        wait(poll_fn(|cx| {
+            loop {
+                let mut index = 0;
+                while index < opened.len() {
+                    match opened[index].as_mut().poll(cx) {
+                        Poll::Pending => index += 1,
+                        Poll::Ready(request) => {
+                            drop(opened.remove(index));
+                            if let Some(request) = request {
+                                return Poll::Ready(request);
+                            }
+                        }
+                    }
+                }
+                let (socket, _) = ready!(self.listener.poll_accept(cx)).unwrap();
+                opened.push(Box::pin(Self::read_request(socket)));
             }
-        }
+        }))
+        .await
     }
 
     // Concurrent fixtures must accept the next connection even if a pooled
@@ -172,7 +203,7 @@ impl Http {
     async fn read_request(mut socket: TcpStream) -> Option<Request> {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
-            bytes.push(wait(socket.read_u8()).await.ok()?);
+            bytes.push(socket.read_u8().await.ok()?);
             assert!(bytes.len() <= 32768);
         }
         let header = String::from_utf8(bytes).unwrap();
@@ -186,7 +217,7 @@ impl Http {
             .unwrap_or(0);
         assert!(length <= 4096);
         let mut body = vec![0; length];
-        wait(socket.read_exact(&mut body)).await.ok()?;
+        socket.read_exact(&mut body).await.ok()?;
         let body = if body.is_empty() {
             serde_json::Value::Null
         } else {
@@ -200,7 +231,7 @@ impl Http {
     }
     pub async fn quiet(&self) {
         assert!(
-            tokio::time::timeout(Duration::from_millis(80), self.listener.accept())
+            tokio::time::timeout(Duration::from_millis(80), self.accept())
                 .await
                 .is_err(),
             "unexpected request"
@@ -253,4 +284,20 @@ impl Request {
         }
         self.reply(200, data).await;
     }
+}
+
+#[test]
+fn an_idle_socket_does_not_hold_the_next_request() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let address = http.listener.local_addr().unwrap();
+        let _idle = TcpStream::connect(address).await.unwrap();
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET /next HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(http.accept().await.header.starts_with("GET /next "));
+        http.quiet().await;
+    });
 }
