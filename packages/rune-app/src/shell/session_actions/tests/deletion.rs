@@ -255,6 +255,32 @@ fn debug_shell_confirmed_delete_recovers_draft_without_sse() {
 }
 
 #[test]
+fn shown_conversation_deleted_elsewhere_is_left_and_keeps_its_draft() {
+    let mut s = state_with_sessions("http://127.0.0.1:9/");
+    let l = s.screen.launcher_mut().unwrap();
+    l.sessions.truncate(1);
+    let mut backend = l.connection.clone().unwrap();
+    backend.workspace = l.project.as_ref().unwrap().id.clone();
+    backend.session = "first".into();
+    workspace::bound(&mut s, &backend);
+    s.screen.show_chat();
+    fixture_favorites(&mut s, &[]);
+    s.draft = rune::TextEdit::new("unsent first");
+    let mut tx = rune::Tx::default();
+    let (events, incoming) = codenomad_client::bounded(1);
+    s.incoming = Some(incoming);
+    events
+        .try_send(crate::transport::Event::SessionDeleted)
+        .unwrap();
+    crate::chat::events::poll_chat(&mut s, 8);
+    poll(&mut s, &mut tx);
+    assert_eq!(workspace::active_session(&s), None);
+    assert!(s.screen.launcher().is_some_and(|l| l.sessions.is_empty()));
+    workspace::sync_no_session_draft(&mut s);
+    assert_eq!(s.draft.text, "unsent first");
+}
+
+#[test]
 fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_deleting_neighbors() {
     use std::sync::{
         Arc,

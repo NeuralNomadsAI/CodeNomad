@@ -1,6 +1,6 @@
 use super::{
     FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
-    actions::{apply_deleted_session, apply_renamed_title},
+    actions::{apply_deleted_session, apply_renamed_title, leave_deleted_conversation},
     active_scope, cursor_fingerprint, favorites_retry_delay,
     filters::{
         archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
@@ -372,6 +372,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.session_actions.deleting.remove(&id);
         apply_deleted_session(s, &backend, &id, return_focus, tx);
     }
+    changed |= leave_deleted_conversation(s, tx);
     if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
         s.session_actions.delete_refresh_pending = false;
         if let Some(l) = s.screen.launcher_mut() {
