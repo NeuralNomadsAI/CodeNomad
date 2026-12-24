@@ -1,5 +1,6 @@
 //! Session row actions: favorites, rename modal, archive/restore, and confirmed delete.
 mod actions;
+mod deletion;
 mod dialogs;
 mod filters;
 mod poll;
@@ -206,7 +207,8 @@ enum DeleteOutcome {
     Deleted,
     Failed,
     Unauthorized,
-    Aborted,
+    /// Neither the server nor OpenCode could be asked what became of it.
+    Unknown,
 }
 
 #[derive(Default)]
@@ -234,16 +236,11 @@ pub(crate) struct Host {
     )>,
     archiving: HashSet<String>,
     archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
-    deleting: HashSet<String>,
-    deleting_subtrees: HashMap<String, Vec<String>>,
+    deletions: Vec<deletion::Deletion>,
+    /// Bulk deletions confirmed so far, and what failed in those still under way.
+    batches: u64,
+    batch_failures: HashMap<u64, usize>,
     delete_refresh_pending: bool,
-    delete_writes: Vec<(
-        String,
-        Option<String>,
-        bool,
-        Backend,
-        Receiver<DeleteOutcome>,
-    )>,
     /// The shown conversation OpenCode says was deleted, until `poll` leaves it.
     deleted_elsewhere: Option<String>,
     rename: Option<Box<RenameDialog>>,
@@ -273,6 +270,13 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    /// The requested deletions, for the caches of lists that leave them out.
+    pub(crate) fn deleting_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.deletions.iter().map(|d| d.id.clone()).collect();
+        ids.sort_unstable();
+        ids
+    }
+
     pub(crate) fn note_deleted_elsewhere(&mut self, session_id: &str) {
         self.deleted_elsewhere = Some(session_id.to_owned());
     }
@@ -318,10 +322,8 @@ impl Host {
         self.favorite_writes.clear();
         self.archiving.clear();
         self.archive_writes.clear();
-        self.deleting.clear();
-        self.deleting_subtrees.clear();
+        // Deletions under way outlive the scope, each with the project it belongs to.
         self.delete_refresh_pending = false;
-        self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
         self.expanded = restored.expanded;
