@@ -216,6 +216,10 @@ pub fn view(
         ))
         .child(footer)
         .children(
+            crate::launcher::opencode_update::above_conversation(s)
+                .map(|notice| theme_composer::notice_slot("composer-opencode-update-slot", notice)),
+        )
+        .children(
             // A history that can never be read says why above the transcript: no retry here.
             ((retry || (s.history_error && s.phase != Phase::Failed))
                 && crate::timeline::history_unreadable(s).is_none())

@@ -305,3 +305,55 @@ fn scroll_capture_debounces_active_scroll_and_flushes_on_boundary() {
         assert_eq!(saved_scroll(&rt.state), 510);
     });
 }
+
+#[test]
+fn a_restored_tab_refused_for_an_outdated_opencode_can_try_again() {
+    let http = Http::attested("restore-server", &[]);
+    crate::platform::block_on(async {
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let (wake, woken) = crate::files::test_http::wake_channel();
+        let l = s.screen.launcher_mut().unwrap();
+        l.wake = wake;
+        l.connection = Some(http.backend.clone());
+        l.server_id = Some("restore-server".into());
+        let mut ui = Ui::new();
+        ui.hydrate(saved_tab(None, None, false));
+        ui.mark_ready();
+        s.workspace = Some(ui);
+
+        resume(&mut s, &mut rune::Tx::default());
+        let first = http.accept().await;
+        assert!(
+            first.header.starts_with("POST /api/workspaces "),
+            "{}",
+            first.header
+        );
+        first
+            .reply(
+                426,
+                serde_json::json!({"error": "opencode_update_required",
+                    "actualVersion": "2.4.2", "minimumVersion": "2.6.7"}),
+            )
+            .await;
+        let timeout = std::time::Duration::from_secs(3);
+        crate::files::test_http::wait_woken(&woken, timeout, "the refusal", || {
+            let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+            !s.screen.launcher().unwrap().pending
+        });
+
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let (x, y) = rt.find("launcher-opencode-retry").expect("Retry");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.04);
+        let second = http.accept().await;
+        assert!(
+            second.header.starts_with("POST /api/workspaces "),
+            "{}",
+            second.header
+        );
+    });
+}

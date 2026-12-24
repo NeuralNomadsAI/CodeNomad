@@ -1,9 +1,14 @@
-//! A folder that does not open because OpenCode must be updated first.
+//! A folder that does not open, or does not come back, because OpenCode must be updated first.
 use super::Launcher;
-use crate::{State, settings, strings};
+use crate::{Phase, State, settings, strings};
 use codenomad_client::catalog::CreationRefused;
-use rune::{El, col};
-use rune_theme_codenomad::{Space, feedback::inline_error, layout::Layout, settings as chrome};
+use rune::{El, Tx, col};
+use rune_theme_codenomad::{
+    Space,
+    feedback::inline_error,
+    layout::{self, Layout},
+    settings as chrome,
+};
 use std::{error::Error, fmt, rc::Rc};
 
 /// `Launcher::error` while the OpenCode update is what the folder needs.
@@ -12,12 +17,16 @@ const KEY: &str = "rune.opencode_update_required";
 type BoxError = Box<dyn Error + Send + Sync>;
 
 /// A failed job's label, with the installed and minimum OpenCode releases that caused it.
-#[derive(Debug)]
-struct Outdated(&'static str, (String, String));
+#[derive(Clone, Debug)]
+pub(super) struct Outdated {
+    label: &'static str,
+    installed: String,
+    minimum: String,
+}
 
 impl fmt::Display for Outdated {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.label)
     }
 }
 impl Error for Outdated {}
@@ -28,17 +37,25 @@ pub(super) fn job_error(label: &'static str, error: BoxError) -> BoxError {
         .downcast_ref::<CreationRefused>()
         .and_then(|refused| refused.opencode_update.clone())
     {
-        Some(versions) => Box::new(Outdated(label, versions)),
+        Some((installed, minimum)) => Box::new(Outdated {
+            label,
+            installed,
+            minimum,
+        }),
         None => label.into(),
     }
 }
 
 /// Makes the update the launcher's failure when the job failed for that reason.
 pub(super) fn record(l: &mut Launcher, error: &BoxError) {
-    if let Some(Outdated(_, versions)) = error.downcast_ref() {
-        l.opencode_update = Some(versions.clone());
+    if let Some(outdated) = error.downcast_ref::<Outdated>() {
+        l.opencode_update = Some(outdated.clone());
         l.error = Some(KEY);
     }
+}
+
+fn refused(l: &Launcher) -> Option<&Outdated> {
+    l.opencode_update.as_ref().filter(|_| l.error == Some(KEY))
 }
 
 /// What the notification of a failed job says.
@@ -51,36 +68,71 @@ pub(super) fn announcement(s: &State, key: &'static str) -> String {
 
 /// The launcher's failure as a sentence.
 fn message(l: &Launcher, key: &'static str) -> String {
-    match &l.opencode_update {
-        Some((installed, minimum)) if l.error == Some(KEY) => {
-            rune_theme_codenomad::catalogue::format(
-                strings::locale(),
-                KEY,
-                &[("version", installed), ("minimum", minimum)],
-            )
-        }
-        _ => strings::t(key).into(),
+    match refused(l) {
+        Some(outdated) => rune_theme_codenomad::catalogue::format(
+            strings::locale(),
+            KEY,
+            &[
+                ("version", &outdated.installed),
+                ("minimum", &outdated.minimum),
+            ],
+        ),
+        None => strings::t(key).into(),
     }
 }
 
-/// The launcher's failure, with the way to the update when that is what it needs.
+/// The launcher's failure, with the way out when an update is what it needs.
 pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
     let key = l.error?;
     let failure = inline_error(message(l, key));
-    if key != KEY {
+    let Some(outdated) = refused(l) else {
         return Some(failure);
-    }
+    };
+    let restoring = outdated.label == "rune.restore_error";
     let settings = chrome::primary_action(
         strings::t("app.launchError.openAdvancedSettings"),
         false,
         crate::screen::action(scope, settings::open_opencode),
     )
     .key("launcher-opencode-update");
+    let retry = chrome::secondary_action_tx(
+        strings::t("sessionList.loadError.retry"),
+        l.pending,
+        crate::screen::action_tx(scope, move |s, tx| retry(s, restoring, tx)),
+    )
+    .key("launcher-opencode-retry");
     Some(
         col()
             .full_width()
             .separate(Space::Xs)
             .child(failure)
-            .child(settings),
+            .child(layout::action_row().children([settings, retry])),
     )
+}
+
+/// The same notice above a conversation that stayed on screen while its folder was refused.
+pub(crate) fn above_conversation(s: &State) -> Option<El> {
+    let failed = s.phase == Phase::Failed;
+    #[cfg(target_arch = "wasm32")]
+    let failed = failed || s.phase == Phase::RestoreFailed;
+    let l = s
+        .screen
+        .launcher()
+        .filter(|l| failed && refused(l).is_some())?;
+    failure(l, &s.input_scope)
+}
+
+/// Tries again what was refused, once OpenCode has been updated.
+fn retry(s: &mut State, restoring: bool, tx: &mut Tx) {
+    if !s.screen.is_launcher() {
+        crate::retry_connection(s, tx);
+    } else if restoring {
+        // The restore runs again only for a tab without a failure on screen.
+        if let Some(l) = s.screen.launcher_mut() {
+            l.error = None;
+        }
+        crate::workspace::resume(s, tx);
+    } else {
+        super::open(s, tx);
+    }
 }

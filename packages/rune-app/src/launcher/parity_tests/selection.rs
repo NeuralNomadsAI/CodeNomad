@@ -61,6 +61,25 @@ fn a_folder_refused_for_an_outdated_opencode_offers_the_update() {
 }
 
 #[test]
+fn the_update_notice_shows_above_a_conversation_kept_on_screen() {
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    let refused = codenomad_client::catalog::CreationRefused {
+        opencode_update: Some(("2.4.2".into(), "2.6.7".into())),
+    };
+    launcher::opencode_update::record(
+        s.screen.launcher_mut().unwrap(),
+        &launcher::opencode_update::job_error("rune.restore_error", Box::new(refused)),
+    );
+    s.phase = crate::Phase::Failed;
+    let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    assert!(rt.find("launcher-opencode-update").is_some());
+    assert!(rt.find("launcher-opencode-retry").is_some());
+}
+
+#[test]
 fn selection_retry_repeats_failed_title_search() {
     platform::block_on(async {
         let http = Http::new().await;

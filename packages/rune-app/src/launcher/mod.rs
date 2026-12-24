@@ -27,7 +27,7 @@ pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
 mod menus;
-mod opencode_update;
+pub(crate) mod opencode_update;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 mod pairing_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -261,7 +261,7 @@ pub struct Launcher {
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
-    opencode_update: Option<(String, String)>,
+    opencode_update: Option<opencode_update::Outdated>,
     pub creation_uncertain: bool,
     pub creation_uncertain_linked: Option<String>,
     pub openings: crate::workspace::opening::Openings,
