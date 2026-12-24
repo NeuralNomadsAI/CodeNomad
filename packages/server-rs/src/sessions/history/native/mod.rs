@@ -342,9 +342,10 @@ pub(super) async fn prepare(
         log_fallback_once(generation, label, "session_id_mismatch");
         return None;
     }
-    if let Err(cause) =
-        proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, deadline).await
-    {
+    // Without a plugin to answer instead, an error is worse than waiting as long as the request allows.
+    let plugin = crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, &placement.endpoint);
+    let wait = if plugin { deadline.min(Instant::now() + proof::WINDOW_WAIT) } else { deadline };
+    if let Err(cause) = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }

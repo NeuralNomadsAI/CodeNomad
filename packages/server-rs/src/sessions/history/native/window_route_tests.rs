@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -44,6 +44,7 @@ CREATE TABLE space(
 ";
 
 mod images_conversation;
+mod proof_flight;
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -84,6 +85,10 @@ struct MockState {
     creating: tokio::sync::Notify,
     /// The daemon writes another database than the candidate.
     writes_elsewhere: AtomicBool,
+    /// How long OpenCode takes to answer a write, in milliseconds.
+    write_takes: AtomicU64,
+    /// Writes of another server still to land right after ours.
+    overtaking: AtomicUsize,
     /// An OpenCode older than the route.
     route_missing: AtomicBool,
 }
@@ -137,29 +142,32 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
         return Json(json!({ "data": data })).into_response();
     }
     if method == Method::POST && path == "/api/experimental/space/write" {
-        let revision = state.proof_writes.fetch_add(1, Relaxed) as i64 + 1;
+        let mut revision = state.proof_writes.fetch_add(1, Relaxed) as i64 + 1;
         if state.route_missing.load(Relaxed) {
             return Status::NOT_FOUND.into_response();
         }
         let body = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
         let change = serde_json::from_slice::<Value>(&body).unwrap()["changes"][0].clone();
-        if !state.writes_elsewhere.load(Relaxed) {
+        let answered = revision;
+        let store = |value: Option<&str>, revision: i64| {
             Connection::open(&state.db)
                 .unwrap()
                 .execute(
                     "INSERT OR REPLACE INTO space VALUES(?1, ?2, ?3, ?4)",
-                    rusqlite::params![
-                        change["space"].as_str(),
-                        change["key"].as_str(),
-                        change["value"].as_str(),
-                        revision
-                    ],
+                    rusqlite::params![change["space"].as_str(), change["key"].as_str(), value, revision],
                 )
                 .unwrap();
+        };
+        if !state.writes_elsewhere.load(Relaxed) {
+            store(change["value"].as_str(), revision);
+            if state.overtaking.try_update(Relaxed, Relaxed, |left| left.checked_sub(1)).is_ok() {
+                revision = state.proof_writes.fetch_add(1, Relaxed) as i64 + 1;
+                store(Some("another server's"), revision);
+            }
         }
         // Long enough for a second first read to arrive: unless it waits, its write replaces this one.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        return Json(json!({ "spaces": [{ "space": change["space"], "revision": revision }] })).into_response();
+        tokio::time::sleep(Duration::from_millis(state.write_takes.load(Relaxed))).await;
+        return Json(json!({ "spaces": [{ "space": change["space"], "revision": answered }] })).into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
         state.plugin_polls.fetch_add(1, Relaxed);
@@ -252,6 +260,8 @@ impl RouteHarness {
             created: Mutex::new(Vec::new()),
             creating: tokio::sync::Notify::new(),
             writes_elsewhere: AtomicBool::new(false),
+            write_takes: AtomicU64::new(300),
+            overtaking: AtomicUsize::new(0),
             route_missing: AtomicBool::new(false),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -627,11 +637,13 @@ async fn only_the_database_the_daemon_writes_is_read_and_it_is_proven_once() {
     h.state.writes_elsewhere.store(true, Relaxed);
     assert_eq!(window().await, "from-plugin-fallback");
 
-    // Refusals are retried, concurrent first reads share one write, later reads make none.
+    // Refusals are retried, concurrent first reads share one write, later reads make none. However long
+    // that write takes, a read that stops waiting is the plugin's and a later one finds the proof done.
     h.state.writes_elsewhere.store(false, Relaxed);
-    let (first, second) = tokio::join!(window(), preview());
-    assert_eq!((first, second), (json!("hello native"), json!("hello native")));
-    assert_eq!(window().await, "hello native");
+    tokio::join!(window(), preview());
+    let native = json!("hello native");
+    let proven = async { while window().await != native || preview().await != native {} };
+    tokio::time::timeout(Duration::from_secs(60), proven).await.expect("a later read finds the proof");
     assert_eq!(h.state.proof_writes.load(Relaxed), 2);
 }
 
