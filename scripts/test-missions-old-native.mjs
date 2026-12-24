@@ -91,10 +91,12 @@ await withCodenomadRs({
   // The user switched the plugin off there: its calendar must not start.
   const off = folder("off", true)
   seed(await project(off), "msn_off", { when: [{ kind: "cron", expression: "0 4 * * *", zone: "UTC" }] })
-  // A calendar that never launched: only its automation names the project.
+  // A calendar that never launched, made from a folder inside its project: only its automation names it.
+  const inside = path.join(calendar, "inside")
+  mkdirSync(inside)
   const owner = await project(calendar)
-  const sessionID = `ses_cn_schedule_calendar_${stableToken(`${owner.id}\0${owner.canonical}`)}`
-  await native("POST", "/api/session", undefined, { id: sessionID, title: "Calendar", location: { directory: calendar } })
+  const sessionID = `ses_cn_schedule_calendar_${stableToken(`${owner.id}\0${inside}`)}`
+  await native("POST", "/api/session", undefined, { id: sessionID, title: "Calendar", location: { directory: inside } })
   const rule = (await native("POST", "/api/experimental/automation", undefined, { sessionID, name: "Nightly",
     trigger: { type: "cron", cron: "0 4 * * *", tz: "UTC" }, action: { type: "code", code: "return" } }))
   const ruleID = (rule.data ?? rule).id
@@ -104,7 +106,7 @@ await withCodenomadRs({
     db.prepare(`UPDATE "${table}" SET action = ? WHERE id = ?`).run(
       JSON.stringify({ type: "code", code: calendarCode, args: { calendar: "cal_nightly", title: "Nightly", objective: "Old" } }), ruleID)
   })
-  for (const directory of [closed, plain, gone, off, calendar]) await native("DELETE", "/api/debug/location", directory)
+  for (const directory of [closed, plain, gone, off, inside, calendar]) await native("DELETE", "/api/debug/location", directory)
   rmSync(gone, { recursive: true, force: true })
 
   let backend = await fixture.startBackend()
@@ -122,9 +124,14 @@ await withCodenomadRs({
     const db = new DatabaseSync(record, { readOnly: true })
     try { return Object.fromEntries(db.prepare("SELECT title, status FROM mission").all().map(row => [row.title, row.status])) } finally { db.close() }
   }
+  const moved = sql => {
+    const db = new DatabaseSync(record, { readOnly: true })
+    try { return db.prepare(sql).get().value } finally { db.close() }
+  }
   const first = missions()
   assert.deepEqual(Object.keys(first).sort(), ["Nightly", "msn_closed", "msn_gone", "msn_off", "msn_open", "msn_plain"], log())
   assert.equal(first.Nightly, "idle", "The calendar waits for its next launch")
+  assert.equal(moved("SELECT directory AS value FROM mission WHERE title = 'Nightly'"), calendar)
   assert.equal(first.msn_gone, "paused", "Nothing starts in a folder that is gone")
   assert.equal(first.msn_off, "paused", "Nor where the plugin was switched off")
   assert(log().includes(gone), "The log names the folder that is gone")

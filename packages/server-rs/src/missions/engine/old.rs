@@ -92,10 +92,13 @@ fn rows(database: &Path) -> rusqlite::Result<(Old, Option<i64>)> {
     let first = marks.iter().filter_map(|mark| mark.1).min();
     let projects = match db.table_exists(None::<&str>, "project")? {
         true => {
-            let mut find = db.prepare("SELECT id FROM project")?;
-            find.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?
+            let mut find = db.prepare("SELECT id, worktree FROM project")?;
+            // The plugin names a folder as the system does.
+            let folder = |path: String| if cfg!(windows) { path.replace('/', "\\") } else { path };
+            let projects = find.query_map([], |row| Ok((row.get(0)?, folder(row.get(1)?))))?;
+            projects.collect::<rusqlite::Result<_>>()?
         }
-        false => vec![],
+        false => Default::default(),
     };
     let marks = marks.into_iter().map(|mark| mark.0).collect();
     Ok((Old { rows, marks, projects, ..Default::default() }, first))

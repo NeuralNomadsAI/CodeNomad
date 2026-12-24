@@ -23,8 +23,8 @@ pub struct Old {
     pub marks: HashSet<String>,
     /// The automations of OpenCode.
     pub rules: Vec<Value>,
-    /// Every project ID of OpenCode.
-    pub projects: Vec<String>,
+    /// The projects of OpenCode, by ID, and their folder.
+    pub projects: BTreeMap<String, String>,
 }
 
 /// What a project of 1.x kept, by Mission or by calendar.
@@ -77,6 +77,9 @@ impl Old {
             else {
                 continue;
             };
+            // Its folder can be inside the one of its project. The `global` project has none.
+            let own = self.projects.get(id).filter(|_| id != GLOBAL);
+            let home = own.map_or(home, String::as_str);
             if !projects.values().any(|project| project.owns(id, home)) {
                 let project = projects.entry(token(id, home)).or_default();
                 (project.id, project.home) = (id.to_owned(), home.to_owned());
@@ -99,7 +102,7 @@ impl Old {
             || (project.id == GLOBAL
                 && self
                     .projects
-                    .iter()
+                    .keys()
                     .any(|id| marked(id, "_recovered_global")))
     }
 }

@@ -121,17 +121,17 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             }
         }
         if let Some(engine) = &mut engine {
-            if !waits(&old_held)
-                && !app.data.join(old::DONE).exists()
-                && let Some(endpoint) = app.native.endpoint()
-                && let Err(message) = old::late(&app, &endpoint, engine).await
-            {
-                if old_held.as_ref().is_none_or(|(last, _)| *last != message) {
-                    log_file::warn("missions", &format!("The Missions of CodeNomad 1.x wait: {message}"));
-                }
-                old_held = Some((message, Instant::now() + RETRY));
-            }
             if switched_on(&app) {
+                if !waits(&old_held)
+                    && !app.data.join(old::DONE).exists()
+                    && let Some(endpoint) = app.native.endpoint()
+                    && let Err(message) = old::late(&app, &endpoint, engine).await
+                {
+                    if old_held.as_ref().is_none_or(|(last, _)| *last != message) {
+                        log_file::warn("missions", &format!("The Missions of CodeNomad 1.x wait: {message}"));
+                    }
+                    old_held = Some((message, Instant::now() + RETRY));
+                }
                 engine.tick(&app).await;
             } else {
                 engine.links.clear();

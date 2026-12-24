@@ -93,9 +93,17 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let mut rules = BTreeMap::new();
     survey(app, endpoint, homes(&documents, &live), &mut rules).await?;
     // Those of CodeNomad 1.x that the plugin does not run: there is nothing to pause.
-    let old = old::read(app, endpoint, &database, &documents).await?;
-    let old_homes = homes(&old.documents, &old.live);
-    survey(app, endpoint, old_homes.clone(), &mut rules).await?;
+    let mut old = old::read(app, endpoint, &database, &documents).await?;
+    let mut old_homes = homes(&old.documents, &old.live);
+    for home in old_homes.clone() {
+        // A folder that nobody opened for long must not hold the others.
+        if let Err(why) = survey(app, endpoint, [home.clone()].into(), &mut rules).await {
+            log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} arrive paused: {why}"));
+            let here = old.documents.iter().filter(|doc| text(doc, "projectCanonical") == home);
+            here.for_each(|doc| drop(old.live.remove(text(doc, "id"))));
+            old_homes.remove(&home);
+        }
+    }
     let (data, trial, going) = (app.data.clone(), [&documents[..], &old.documents].concat(), live.clone());
     blocking(move || convert(&data, &trial, &going)).await?;
 
@@ -186,7 +194,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         if converted.contains(&id) {
             continue;
         }
-        if old.live.contains(&id) {
+        if old.live.contains(&id) && !off.contains(text(&doc, "projectCanonical")) {
             for session in at_work(&doc) {
                 let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
             }

@@ -142,6 +142,21 @@ fn a_calendar_without_a_mission_comes_with_its_dates_and_launches() {
         (&json!("idle"), &json!("UTC"))
     );
     assert_eq!(docs[0]["runs"][0]["startedAt"], 50);
+
+    // Made from a folder inside a project that the plugin converted since, and whose Mission the user removed.
+    let mut inside = old.rules[0].clone();
+    let folder = format!("{HOME}/sub");
+    let carrier = format!("{:x}", Sha256::digest(format!("prj\0{folder}")))[..24].to_owned();
+    inside["directory"] = json!(folder);
+    inside["sessionID"] = json!(format!("ses_cn_schedule_calendar_{carrier}"));
+    let mut old = Old {
+        rules: vec![inside],
+        projects: [("prj".into(), HOME.into())].into(),
+        ..Default::default()
+    };
+    assert_eq!(old.convert(NOW)[0]["projectCanonical"], HOME);
+    old.marks.insert(format!("{}/_migrated", token("prj")));
+    assert!(old.convert(NOW).is_empty());
 }
 
 #[test]
@@ -152,7 +167,7 @@ fn what_the_plugin_converted_stays_out() {
             mission("prj", "msn_a", "paused", once.clone()),
             mission("global", "msn_b", "paused", once),
         ],
-        projects: vec!["prj".into()],
+        projects: [("prj".into(), HOME.into())].into(),
         ..Default::default()
     };
     assert_eq!(old.convert(NOW).len(), 2);
