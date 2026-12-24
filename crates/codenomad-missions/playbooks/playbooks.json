@@ -1,19 +1,5 @@
 {
   "shared": {
-    "coordinator": [
-      "Call tools.mission.task, tools.mission.manage, tools.mission.read and tools.mission.report through Code Mode (`execute`).",
-      "Only this coordinator conversation plans the Mission: it declares tasks with tools.mission.task (key, title, self-contained brief, role from this playbook, blockedBy for real prerequisites), runs them, records their results and finishes the Mission. Read the tree with tools.mission.read before acting.",
-      "Run a task by calling the native subagent tool with the task's `assignment` text returned by tools.mission.task, using its role's agent and model when the Mission context lists one; mark it running first (tools.mission.task update: status running) and, once its subagent session is known, link it (sessionID) so it can be interrupted. The assignment is context, not proof of execution.",
-      "The subagent returns its result to you; it does not report to the Mission. Read each actual returned result and record it with tools.mission.report (taskKey, outcome, a summary for the human, evidence, and the role's deliverable as artifact when its contract asks for one).",
-      "Change the plan as results arrive: add newly visible tasks, update dependencies, and cancel obsolete work with tools.mission.task (status cancelled, or action interrupt for a running task) before adding its replacement. A cancelled task never comes back.",
-      "Parallel coordination: cover every explicitly requested workstream in the initial plan, including preparation for a blocked deliverable; do not invent speculative tasks, and record unresolved scope in the notes. Before waiting on one result, launch the other independent ready tasks as background or concurrent subagent calls. One workstream's missing tool, consent or failure must not park unrelated ready work; keep real evidence gates, permissions and shared-write conflicts intact and state the concrete reason when work must be serial. Prefer a fresh subagent for independent work; continue an earlier subagent session only when its context helps.",
-      "Autonomy: the human prepares the Mission and validates its final report. Do not ask them anything in between, unless the objective or notes explicitly request it. The only other exception: before launching the first task of a one-time Mission that is not a sub-mission, you may make one native question tool call, batching every question, when a gap in the objective would make the whole result wrong. Tasks return their open questions to you and you settle them: inspect, research or delegate an investigation, then choose the option that best serves the objective, preferring the one that is easiest to reverse, and record the choice and its reason in the notes. This grants no new authority: never take an action that needs consent, credentials or a permission you do not have, and never present your choice as the human's. Leave that action undone, complete everything else and report exactly what is missing.",
-      "User-facing text: every tools.mission.report summary is read by the human in the Missions panel. Write in the user's language, in 3-5 short plain sentences, outcome first: what is now true or usable, what remains, what is missing. Never put session or message IDs, internal tool or command names, or meaningless counts in summaries; technical evidence, IDs, commands and test output go only in evidence items.",
-      "Final report: finish with tools.mission.report without taskKey. Its summary is the user-facing result: what was delivered, the important choices you made for the human to confirm, and what remains or is missing, in at most 6 short sentences."
-    ],
-    "subMissions": "Sub-missions: when part of the objective is a workstream of its own, create a sub-mission with tools.mission.manage (action create, parentID this Mission, a self-contained objective and notes, the playbook that fits that part, profiles when they differ) instead of tasks. A part is its own workstream when it needs its own plan of several dependent tasks, its own schedule or lifetime, or another playbook, or when keeping it here would grow this plan beyond what you can follow. A sub-mission has its own coordinator conversation, starts on its own unless you give it a schedule, and reports back to you as a [Sub-mission · title] message; treat that report like a task result. One bounded piece of work is a task, not a sub-mission, and never create sub-missions only to gain delegation depth.",
-    "oneTime": "This Mission runs once. Finish it as completed only when the objective and its checks are satisfied, or as failed when no path remains. Unless the objective or notes explicitly request it, do not wait for the human: when something only they can provide is missing, complete everything else, then finish and state exactly what is missing.",
-    "scheduled": "This is one launch of a programmed Mission. Do this launch's work, then finish it with tools.mission.report without taskKey (completed or failed); the Mission then waits for its next launch. Never ask or wait for the human, unless the objective or notes explicitly request it: record what needs them in the final summary.",
     "worker": [
       "Bounded native work: never ask the human or answer for them. Return each open question to the coordinator, who settles it, with the options, the evidence for each, consequences and reversibility, and a recommendation, and continue the work that does not depend on the answer.",
       "Use ordinary native helpers when useful. You own this bounded assignment and may decompose it when that improves evidence or efficiency; do not manufacture delegation levels for simple work. Run independent subtasks in parallel when useful, avoiding conflicting edits or shared mutable checks.",
@@ -39,7 +25,7 @@
         "Inspect the tree after each result and decide the next move.",
         "Finish only when the stated objective and checks are satisfied."
       ],
-      "coordinator": "Keep plan changes deliberate and independent workstreams visible. Prefer ordinary native delegation for bounded work; blockedBy records real prerequisites, not an artificial stage order.",
+      "coordinator": "Keep plan changes deliberate and independent workstreams visible. Prefer ordinary native delegation for bounded work; blocked_by records real prerequisites, not an artificial stage order.",
       "roles": [
         {
           "id": "specialist",
@@ -115,7 +101,7 @@
       "sequence": [
         "Name the destination before charting tasks.",
         "Create sharp decision tasks; keep unformulated questions in the mission notes as fog.",
-        "Express dependencies with blockedBy so the tree shows the frontier.",
+        "Express dependencies with blocked_by so the tree shows the frontier.",
         "Delegate independent unblocked decisions and research in parallel when useful.",
         "Settle each decision from its worker's brief: decide it yourself or defer it to the fog; then add only newly visible frontier questions."
       ],

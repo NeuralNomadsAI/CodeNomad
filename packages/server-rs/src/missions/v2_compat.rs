@@ -45,8 +45,7 @@ use sha2::{Digest, Sha256};
 pub(super) use calendar_schedules::rebuild_schedules_from_launch_when;
 pub(super) use projection::{map_node_status, normalize_template, task_key};
 
-/// Generated from the engine's playbooks.json by `crates/codenomad-missions/playbooks/export.ts`.
-pub(super) const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
+pub(super) static PLAYBOOKS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(codenomad_missions::playbooks);
 const PANEL_PAGE_LIMIT: usize = 50;
 /// Piece text per panel-page response; with envelope and piece metadata this stays under 64 KiB.
 const PAGE_SLICE_BYTES: usize = 48 * 1024;
@@ -86,7 +85,7 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     {
         return Err(error(Status::BAD_REQUEST, "Invalid playbook request"));
     }
-    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], NATIVE_PLAYBOOKS).into_response())
+    Ok(Json(&*PLAYBOOKS).into_response())
 }
 
 fn ensure_owned(opened: &OpenedWorkspace, doc: &Value) -> Result<(), Error> {

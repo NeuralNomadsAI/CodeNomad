@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "אספקת מוצר",
   "missions.control.template.delivery.description": "מתאמת תפקידי ניתוח מוצר, ארכיטקטורה, מימוש ואיכות.",
   "missions.control.template.wayfinder": "מסע חקר",
-  "missions.control.template.wayfinder.description": "ממפה אי־ודאויות ופועלת דרך החלטות תחומות עם שאלות לאדם.",
+  "missions.control.template.wayfinder.description": "ממפה אי־ודאויות ופועלת דרך החלטות תחומות.",
   "missions.control.title": "בקרת משימה",
   "missions.control.unavailable.diagnostics": "אבחון שרת",
   "missions.control.unavailable.host": "הגשר המקומי למשימות אינו זמין.",

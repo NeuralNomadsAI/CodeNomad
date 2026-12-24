@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "产品交付",
   "missions.control.template.delivery.description": "协调产品分析、架构、实现和质量角色。",
   "missions.control.template.wayfinder": "探索",
-  "missions.control.template.wayfinder.description": "梳理不确定性，通过人工提问逐步完成有界决策。",
+  "missions.control.template.wayfinder.description": "梳理不确定性，逐步完成有界决策。",
   "missions.control.title": "任务控制台",
   "missions.control.unavailable.diagnostics": "服务器诊断",
   "missions.control.unavailable.host": "本地任务桥接不可用。",

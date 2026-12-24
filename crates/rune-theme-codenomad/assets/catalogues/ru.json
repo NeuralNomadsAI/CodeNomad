@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "Реализация продукта",
   "missions.control.template.delivery.description": "Координация ролей продуктового анализа, архитектуры, реализации и качества.",
   "missions.control.template.wayfinder": "Исследование",
-  "missions.control.template.wayfinder.description": "Карта неопределённостей и ограниченные решения с вопросами человеку.",
+  "missions.control.template.wayfinder.description": "Карта неопределённостей и ограниченные решения.",
   "missions.control.title": "Центр миссии",
   "missions.control.unavailable.diagnostics": "Диагностика сервера",
   "missions.control.unavailable.host": "Локальный мост миссий недоступен.",

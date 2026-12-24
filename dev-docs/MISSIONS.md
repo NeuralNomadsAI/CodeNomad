@@ -5,7 +5,7 @@ The CodeNomad server runs Missions: its [engine](MISSIONS_ENGINE.md) records and
 ## Playbooks
 - `missions/one_time_view/` shares one form for creation and editing. A Mission detail header carries editable metadata at its revision; the controller reads full objective and notes through the bounded content reader. Changing the parent uses the same cycle-checked store operation as the `update` tool of agents.
 - `crates/codenomad-missions/playbooks/playbooks.json` is the single source of the five playbooks (`custom`, `debug`, `wayfinder`, `delivery`, `compare`): sequence, coordinator contract, roles (purpose, instructions, deliverable, and an `objective` override such as the Compare judge's neutral one), plus shared rules. `crates/codenomad-missions/src/playbook.rs` writes what a coordinator and its subagents receive from the sequence, contract, roles and the `worker` and `safety` rules, and adds its own tool rules.
-- `packages/server-rs/contracts/mission-playbooks-native.json`, served at `GET /api/missions/playbooks` to the Playbook view, is generated from it by `playbooks.ts` (`bun crates/codenomad-missions/playbooks/export.ts`; `playbooks.test.ts` fails when it is stale). `GET /api/missions/v3/playbooks` derives its summaries from the same file.
+- `GET /api/missions/playbooks` gives the Playbook view what the same functions write (`playbook::playbooks`), with placeholders for what belongs to one Mission. `GET /api/missions/v3/playbooks` gives the summaries.
 - Every Mission coordinator conversation, sub-Missions included, is a root OpenCode session: a child session would count as a subagent and, at OpenCode's default depth, could not delegate. The tree lives in the documents (`parentID`).
 
 ## Server routes

@@ -17,10 +17,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// The playbook summaries, derived from the same contract the Playbook view reads.
+/// The summaries of the playbooks the Playbook view reads.
 static V3_PLAYBOOKS_JSON: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let contract: Value = serde_json::from_str(super::v2_compat::NATIVE_PLAYBOOKS).unwrap_or_default();
-    let playbooks: Vec<Value> = contract["playbooks"]
+    let playbooks: Vec<Value> = super::v2_compat::PLAYBOOKS["playbooks"]
         .as_array()
         .map(|list| {
             list.iter()

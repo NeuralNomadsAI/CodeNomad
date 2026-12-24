@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "Livraison produit",
   "missions.control.template.delivery.description": "Coordonne les rôles d’analyse produit, d’architecture, de mise en œuvre et de qualité.",
   "missions.control.template.wayfinder": "Exploration",
-  "missions.control.template.wayfinder.description": "Cartographie les incertitudes et traite des décisions délimitées avec des questions humaines.",
+  "missions.control.template.wayfinder.description": "Cartographie les incertitudes et traite des décisions délimitées.",
   "missions.control.title": "Centre de mission",
   "missions.control.unavailable.diagnostics": "Diagnostic serveur",
   "missions.control.unavailable.host": "Le pont local Missions est indisponible.",

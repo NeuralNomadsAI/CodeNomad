@@ -1509,7 +1509,7 @@
   "missions.control.template.delivery": "Ürün teslimi",
   "missions.control.template.delivery.description": "Ürün analizi, mimari, uygulama ve kalite rollerini koordine eder.",
   "missions.control.template.wayfinder": "Keşif",
-  "missions.control.template.wayfinder.description": "Belirsizlikleri haritalandırır ve insana sorular yönelterek sınırları belirli kararları ele alır.",
+  "missions.control.template.wayfinder.description": "Belirsizlikleri haritalandırır ve sınırları belirli kararları ele alır.",
   "missions.control.title": "Görev Kontrolü",
   "missions.control.unavailable.diagnostics": "Sunucu tanılaması",
   "missions.control.unavailable.host": "Yerel Görevler köprüsü kullanılamıyor.",
