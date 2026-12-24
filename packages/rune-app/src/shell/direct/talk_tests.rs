@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     composer::{
-        live_voice::{self, LivePhase, Owner},
+        live_voice::{self, LivePhase, LiveStopReason, Owner},
         speech::{Shortcut, try_shortcut},
     },
     platform::speech::{
@@ -346,6 +346,39 @@ fn nothing_is_read_over_unsent_text_while_windows_types() {
     assert!(!playing(&mut rt));
     rt.update(|s, _| *s.shell.direct.active_draft_mut() = TextEdit::new(""));
     assert!(playing(&mut rt));
+}
+
+#[test]
+fn a_press_without_a_microphone_says_so() {
+    let _mic = mock_capture(false, None);
+    let _speaker = mock_playback(true);
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let click = |rt: &mut Runtime<State>, key: &str| {
+        settle(rt);
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing `{key}`"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    rt.update(|s, _| s.shell.direct.opened = true);
+    click(&mut rt, "direct-call");
+    assert!(matches!(
+        rt.state.direct_call.phase(),
+        LivePhase::Ended(_, LiveStopReason::MicrophoneUnavailable)
+    ));
+    rt.update(|s, _| {
+        s.shell.direct.view = View::Thread(THREAD.into());
+        s.shell
+            .direct
+            .details
+            .insert(THREAD.into(), thread(&["before"]));
+    });
+    click(&mut rt, "direct-talk");
+    assert!(rt.state.shell.direct.talk.is_none());
+    assert_eq!(
+        rt.state.shell.direct.send_error,
+        Some((THREAD.into(), "voice.microphone.unavailable"))
+    );
 }
 
 #[test]

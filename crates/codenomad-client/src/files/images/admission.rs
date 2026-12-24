@@ -64,7 +64,8 @@ pub fn transcript_dimensions(width: usize, height: usize) -> bool {
         && width.saturating_mul(height) <= MAX_TRANSCRIPT_PIXELS
 }
 
-pub(crate) fn transcript_raster(bytes: &[u8]) -> bool {
+/// Whether the transcript decodes these encoded bytes: their size and dimensions are bounded.
+pub fn transcript_raster(bytes: &[u8]) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     if bytes.get(4..12) == Some(b"ftypavif") {
         return native_avif(bytes, transcript_dimensions);

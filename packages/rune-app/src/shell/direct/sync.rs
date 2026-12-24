@@ -42,6 +42,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
+    changed |= super::files::poll(s);
+    changed |= super::images::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {
@@ -135,9 +137,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         });
                     if matched_draft
                         && let Some(pending) = s.shell.direct.pending_retry_client_id.remove(&tid)
-                        && let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
                     {
-                        super::clear_sent(draft, &pending);
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
+                            super::clear_sent(draft, &pending);
+                        }
+                        s.shell
+                            .direct
+                            .files
+                            .clear_sent(&tid, &pending.client_message_id);
                     }
                 }
                 if delivered {
@@ -190,6 +197,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .direct
                         .pending_choice_client_id
                         .retain(|_, cid| cid != &flight.client_message_id);
+                    // The server holds another payload under this ID.
+                    s.shell.direct.files.forget_sent(&flight.client_message_id);
                     if active_backend(s).is_some() {
                         if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
                             s.shell.direct.thread_dirty = Some(tid.clone());

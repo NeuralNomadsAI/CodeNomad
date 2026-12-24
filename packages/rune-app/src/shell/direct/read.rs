@@ -9,6 +9,7 @@ use codenomad_client::{
     runtime::Instant,
     settings::speech::{SpeechPlaybackMode, SpeechTtsFormat},
 };
+use rune_theme_codenomad::markdown;
 
 use crate::{
     backend::Backend,
@@ -137,7 +138,7 @@ fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
 
 impl Reading {
     pub(super) fn add(&mut self, message: &DirectMessage) {
-        let mut text = message.text.clone();
+        let mut text = markdown::plain_text(&message.text, true);
         for choice in &message.choices {
             text.push('\n');
             text.push_str(&choice.label);

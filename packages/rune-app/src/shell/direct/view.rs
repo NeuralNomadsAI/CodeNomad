@@ -1,14 +1,14 @@
 //! Direct channel ("Fil direct") trigger buttons, native window view, and overlay panel.
 use super::{
-    View, active_backend, back_to_inbox, call, forms, latest_unanswered_agent_message, open_thread,
-    request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, talk,
+    View, active_backend, back_to_inbox, call, card, files, images,
+    latest_unanswered_agent_message, open_thread, prompt, request_reload, submit_draft_reply, talk,
     unread_count, window,
 };
 use crate::{State, screen, strings::t};
-use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    layout,
+    layout::Layout,
+    markdown,
     shell::direct as theme,
     window_control::{CloseKind, close_button},
 };
@@ -46,6 +46,8 @@ pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
     let was_open = s.shell.direct.opened;
     if !was_open {
         s.shell.direct.opened = true;
+        // Closing leaves the viewer behind; other ways back open a thread, which drops it.
+        s.shell.direct.images.pictures.dismiss_overlays();
         let has_backend = active_backend(s).is_some();
         if has_backend && (!s.shell.direct.list_loaded || s.shell.direct.list_error) {
             s.shell.direct.list_dirty = true;
@@ -99,7 +101,7 @@ fn anchor_key(s: &State) -> &'static str {
     crate::shell::tab_strip_menu::anchor_or(s, theme::ANCHOR)
 }
 
-pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
+pub(crate) fn layers(s: &State, reduced_motion: bool, output: &mut Vec<El>) {
     if !s.shell.direct.opened {
         call::dock(s, output);
         return;
@@ -111,12 +113,15 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
     match &s.shell.direct.view {
         View::Inbox => render_inbox_overlay(s, &scope, rtl, output),
-        View::Thread(thread_id) => render_thread_overlay(s, thread_id, &scope, rtl, output),
+        View::Thread(thread_id) => {
+            render_thread_overlay(s, thread_id, &scope, rtl, output);
+            output.extend(images::viewer(s, reduced_motion));
+        }
     }
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn render_native_window(s: &State) -> El {
+pub(super) fn render_native_window(s: &State, reduced_motion: bool) -> El {
     let scope = s.input_scope.clone();
     let (content, on_escape) = match &s.shell.direct.view {
         View::Inbox => {
@@ -162,7 +167,16 @@ pub(super) fn render_native_window(s: &State) -> El {
             )
         }
     };
-    theme::native_frame(content, on_escape)
+    let frame = theme::native_frame(content, on_escape);
+    let viewer = matches!(s.shell.direct.view, View::Thread(_))
+        .then(|| images::viewer(s, reduced_motion))
+        .flatten();
+    // Beside the frame, so that the viewer's Escape does not leave the thread.
+    rune::col()
+        .full_width()
+        .full_height()
+        .child(frame)
+        .children(viewer)
 }
 
 /// Escape in a thread: the microphone's words or reading first.
@@ -265,8 +279,8 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
                 let preview = thread
                     .last_message
                     .as_ref()
-                    .map(|m| m.text.as_str())
-                    .unwrap_or("");
+                    .map(|m| one_line(&m.readable_text()))
+                    .unwrap_or_default();
                 let time = format_hhmm(thread.updated_at);
                 let unread_aria = (thread.unread_count > 0).then(|| {
                     crate::shell::tab_strip_menu::unread_label(thread.unread_count, "direct.unread")
@@ -277,7 +291,7 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
                         id: &thread.id,
                         title: thread_display_title(&thread.title, thread.label.as_deref()),
                         label: thread.label.as_deref(),
-                        preview,
+                        preview: &preview,
                         time: &time,
                         unread_count: thread.unread_count,
                         needs_reply: thread.needs_reply,
@@ -293,6 +307,12 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
             })
             .collect()
     }
+}
+
+/// A message's words on the inbox row's single line.
+fn one_line(source: &str) -> String {
+    let words = markdown::plain_text(source, true);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 struct ThreadHeaderInfo<'a> {
@@ -384,7 +404,7 @@ fn build_thread_parts<'a>(
             thread
                 .messages
                 .iter()
-                .map(|msg| build_message_card(s, msg, agent_author, active_ask_id, sending, scope))
+                .map(|msg| card::message(s, msg, agent_author, active_ask_id, sending, scope))
                 .collect()
         }
     } else if s.shell.direct.thread_error.as_deref() == Some(thread_id) {
@@ -412,27 +432,10 @@ fn build_thread_parts<'a>(
         .drafts
         .get(thread_id)
         .unwrap_or(&s.shell.direct.empty_draft);
-    let send_disabled = sending || draft_ref.text.trim().is_empty();
-    let input = layout::hinted_field(draft_ref, t("direct.reply.placeholder"))
-        .label(t("direct.reply.placeholder"))
-        .on_edit({
-            let scope = scope.clone();
-            move |s: &mut State| {
-                if s.current_scope(&scope) {
-                    s.shell.direct.active_draft_mut()
-                } else {
-                    &mut s.rejected_edit
-                }
-            }
-        })
-        .on_submit({
-            let scope = scope.clone();
-            move |s: &mut State, tx| {
-                if s.current_scope(&scope) {
-                    submit_draft_reply(s, tx);
-                }
-            }
-        });
+    let pending = &s.shell.direct.files;
+    let send_disabled = sending
+        || pending.is_reading(thread_id)
+        || (draft_ref.text.trim().is_empty() && pending.field(thread_id).is_empty());
     let send_err = s
         .shell
         .direct
@@ -440,12 +443,17 @@ fn build_thread_parts<'a>(
         .as_ref()
         .filter(|(tid, _)| tid == thread_id)
         .map(|(_, key)| t(key));
+    let takes_files = files::supported(s);
     let footer = theme::reply_footer(
-        input,
+        prompt::input(draft_ref, takes_files, scope),
+        t("direct.reply.placeholder"),
+        draft_ref.focused,
         t("direct.reply.send"),
         send_disabled,
-        send_err,
+        pending.notice(thread_id).or(send_err),
         screen::action_tx(scope, submit_draft_reply),
+        files::chips(s, thread_id, scope),
+        takes_files.then(|| files::button(s, thread_id, scope)),
         talk::button(s, scope),
         s.shell.direct.talk.as_ref().and_then(|talk| talk.status()),
     );
@@ -524,111 +532,6 @@ fn render_thread_overlay(
     ));
 }
 
-fn build_message_card(
-    s: &State,
-    msg: &DirectMessage,
-    agent_author: &str,
-    active_ask_id: Option<&str>,
-    sending: bool,
-    scope: &std::rc::Rc<()>,
-) -> El {
-    let from_user = msg.sender == Sender::User;
-    let author = if from_user {
-        t("messageItem.speaker.you")
-    } else {
-        agent_author
-    };
-    let card = msg.form.as_ref();
-    let kind_badge = if from_user {
-        None
-    } else if let Some(settled) = card.and_then(forms::settled_badge) {
-        Some(settled)
-    } else {
-        match msg.kind {
-            MessageKind::Question => Some(t("direct.badge.question")),
-            MessageKind::Decision => Some(t("direct.badge.decision")),
-            _ => None,
-        }
-    };
-    let source_badge = msg.source_ref.as_ref().map(format_source_ref);
-    let time = format_hhmm(msg.created_at);
-    let delivery = msg.delivery.as_ref().and_then(|d| match d.status {
-        DeliveryStatus::Failed => Some((theme::DeliveryTone::Failed, t("direct.delivery.failed"))),
-        DeliveryStatus::Pending | DeliveryStatus::Delivered => None,
-    });
-    let is_failed = msg
-        .delivery
-        .as_ref()
-        .is_some_and(|d| d.status == DeliveryStatus::Failed);
-    let (retry_label, on_retry): (Option<&str>, Option<Box<dyn Fn(&mut State, &mut Tx)>>) =
-        if from_user && is_failed {
-            let tid = msg.thread_id.clone();
-            let retry_msg = msg.clone();
-            let scope = scope.clone();
-            (
-                Some(t("direct.retry")),
-                Some(Box::new(move |s: &mut State, tx: &mut Tx| {
-                    if s.current_scope(&scope) {
-                        retry_failed_message(s, tid.clone(), retry_msg.clone(), tx);
-                    }
-                })),
-            )
-        } else {
-            (None, None)
-        };
-
-    let choices = if !from_user && active_ask_id == Some(msg.id.as_str()) {
-        msg.choices
-            .iter()
-            .map(|c| {
-                let tid = msg.thread_id.clone();
-                let mid = msg.id.clone();
-                let cid = c.id.clone();
-                let clabel = c.label.clone();
-                let sref = msg.source_ref.clone();
-                let scope = scope.clone();
-                theme::ChoiceAction {
-                    id: c.id.clone(),
-                    label: c.label.clone(),
-                    disabled: sending,
-                    invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
-                        if s.current_scope(&scope) {
-                            submit_choice_reply(
-                                s,
-                                tid.clone(),
-                                mid.clone(),
-                                cid.clone(),
-                                clabel.clone(),
-                                sref.clone(),
-                                tx,
-                            );
-                        }
-                    }),
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let answered = card.and_then(forms::answered_text);
-    theme::message_card(theme::MessageCard {
-        id: &msg.id,
-        from_user,
-        author,
-        kind_badge,
-        source_badge,
-        body: answered.as_deref().unwrap_or(&msg.text),
-        form: card.and_then(|card| forms::view(s, &msg.thread_id, card, scope)),
-        time: &time,
-        delivery,
-        retry_label,
-        retry_disabled: sending,
-        on_retry,
-        choices,
-    })
-}
-
 fn thread_agent_author<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
     label
         .map(str::trim)
@@ -640,16 +543,7 @@ fn thread_agent_author<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
         .unwrap_or_else(|| t("missions.control.execution.agent"))
 }
 
-fn format_source_ref(source: &SourceRef) -> String {
-    let short_id: String = source.id.chars().take(12).collect();
-    if source.kind == "mission-run" {
-        format!("{} · {short_id}", t("direct.source.missionRun"))
-    } else {
-        format!("{} · {short_id}", source.kind)
-    }
-}
-
-fn format_hhmm(epoch_ms: u64) -> String {
+pub(super) fn format_hhmm(epoch_ms: u64) -> String {
     let mins = (epoch_ms / 60_000) % (24 * 60);
     format!("{:02}:{:02}", mins / 60, mins % 60)
 }

@@ -101,7 +101,7 @@ impl PictureSource {
         }
     }
 
-    pub(super) fn retained_bytes(&self) -> usize {
+    pub fn retained_bytes(&self) -> usize {
         match self {
             Self::Inline(value) | Self::Http(value) => value.len(),
             Self::Attachment(reference) => reference.message.len() + reference.sha256.len(),

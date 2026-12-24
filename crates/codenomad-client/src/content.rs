@@ -25,7 +25,7 @@ pub(crate) use apply::{
 };
 pub use decode::decode;
 pub(crate) use decode::{decode_bounded, notice_gap};
-pub use media::{Picture, PictureSource};
+pub use media::{Picture, PictureSource, is_image};
 pub use merge::{merge_page, merge_page_if_needed, merge_page_needed};
 pub use reasoning::{Reasoning, ReasoningEvent, apply_window as apply_reasoning};
 use size::resident_json;
@@ -41,7 +41,9 @@ pub(crate) use tool_live::Fit as ToolFit;
 pub use tool_live::install as install_tool;
 pub use usage::{FAMILY_LIMIT, Family, FamilyChange, FamilyMember, FamilySnapshot, Usage};
 pub use user::{File, Reference, Skill};
-pub(crate) use user::{decode_payload as decode_user_payload, digest as attachment_digest};
+pub(crate) use user::{
+    decode_payload as decode_user_payload, digest as attachment_digest, file as decode_user_file,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemContext {

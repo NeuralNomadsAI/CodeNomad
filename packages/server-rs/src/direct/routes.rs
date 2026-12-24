@@ -3,7 +3,7 @@
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode as Status, header},
     middleware::{self, Next},
     response::Response,
@@ -16,8 +16,8 @@ use super::{
     delivery, forms,
     model::{
         Choice, DirectThread, MAX_CLIENT_MESSAGE_ID_CHARS, MAX_LABEL_CHARS, MAX_TEXT_CHARS, MAX_TITLE_CHARS,
-        MessageKind, SourceRef, now_ms, sanitize_line, sanitize_text, valid_message_id, valid_mission_id,
-        valid_thread_id, valid_token, validate_choices, validate_source_ref,
+        MessageKind, ReplyFile, SourceRef, describe_file, now_ms, sanitize_line, sanitize_text, valid_message_id,
+        valid_mission_id, valid_thread_id, valid_token, validate_choices, validate_source_ref,
     },
     store::{PublishInput, PublishOutcome, ReplyInput, StoreError},
 };
@@ -34,7 +34,11 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/direct/threads", get(list_threads).fallback(unavailable))
         .route("/api/direct/threads/{id}", get(get_thread).fallback(unavailable))
-        .route("/api/direct/threads/{id}/replies", post(post_reply).fallback(unavailable))
+        .route(
+            "/api/direct/threads/{id}/replies",
+            // Attached files travel in the body, under the composer's prompt bound.
+            post(post_reply).layer(DefaultBodyLimit::max(crate::opencode::prompt::BODY_LIMIT)).fallback(unavailable),
+        )
         .route("/api/direct/threads/{id}/read", post(post_read).fallback(unavailable))
         .route("/api/direct/threads/{id}/forms/{form}/reply", post(post_form_reply).fallback(unavailable))
         .route("/api/direct/threads/{id}/forms/{form}", delete(delete_form).fallback(unavailable))
@@ -115,6 +119,8 @@ struct ReplyBody {
     client_message_id: String,
     text: String,
     #[serde(default)]
+    files: Vec<ReplyFile>,
+    #[serde(default)]
     in_reply_to: Option<String>,
     #[serde(default)]
     choice_id: Option<String>,
@@ -144,21 +150,27 @@ pub async fn submit_user_reply(
     principal: &Principal,
     input: ReplyInput,
 ) -> Result<SubmitReplyOutcome, Error> {
-    submit_reply(app, principal, input, false).await
+    submit_reply(app, principal, input, Vec::new(), false).await
 }
 
 async fn submit_reply(
     app: &Shared,
     principal: &Principal,
     input: ReplyInput,
+    files: Vec<ReplyFile>,
     spoken: bool,
 ) -> Result<SubmitReplyOutcome, Error> {
+    let attached = files
+        .iter()
+        .map(describe_file)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?;
     let lock = app.direct.reply_lock(&input.thread_id, &input.client_message_id);
     let guard = lock.lock_owned().await;
     principal.live()?;
 
     let ts = now_ms();
-    let prepared = app.direct.prepare_user_reply(input, ts).map_err(map_store_error)?;
+    let prepared = app.direct.prepare_user_reply(input, attached, ts).map_err(map_store_error)?;
 
     if prepared.already_delivered {
         principal.live()?;
@@ -180,6 +192,7 @@ async fn submit_reply(
             &task_principal,
             &task_thread,
             &task_msg,
+            files,
             task_choice_label.as_deref(),
             spoken,
             needs_reconcile,
@@ -218,17 +231,14 @@ async fn post_reply(
     if !valid_thread_id(&id) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
     }
-    if bytes.len() > MAX_BODY_BYTES {
-        return Err(fastify::error(
-            Status::PAYLOAD_TOO_LARGE,
-            "FST_ERR_CTP_BODY_TOO_LARGE",
-            "Request body is too large",
-        ));
-    }
     let raw = match fastify::body(&headers, &bytes)? {
         Some(fastify::Body::Json(value)) => value,
         _ => return Err(crate::error(Status::BAD_REQUEST, "JSON request body is required")),
     };
+    // Up to 32 MiB, not to be held through the delivery.
+    drop(bytes);
+    // The composer's limits on the number and size of attached files.
+    crate::opencode::prompt::budget(&raw)?;
     let parsed: ReplyBody =
         serde_json::from_value(raw).map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid reply payload"))?;
 
@@ -236,7 +246,11 @@ async fn post_reply(
     if !valid_token(&client_message_id, MAX_CLIENT_MESSAGE_ID_CHARS) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid clientMessageId"));
     }
-    let text = sanitize_text(&parsed.text, MAX_TEXT_CHARS).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?;
+    let text = if parsed.text.trim().is_empty() && !parsed.files.is_empty() {
+        String::new()
+    } else {
+        sanitize_text(&parsed.text, MAX_TEXT_CHARS).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?
+    };
     let in_reply_to = match parsed.in_reply_to {
         Some(mid) => {
             let trimmed = mid.trim().to_owned();
@@ -258,6 +272,7 @@ async fn post_reply(
         &app,
         &principal,
         ReplyInput { thread_id: id, text, in_reply_to, choice_id, source_ref, client_message_id, device_id },
+        parsed.files,
         query.spoken,
     )
     .await?;

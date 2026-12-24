@@ -9,48 +9,57 @@ use crate::{
 };
 use rune::Tx;
 
+pub(crate) const PASTED_IMAGE: &str = "clipboard.png";
+
+/// The files among `paths`, one past the limit so that the excess is reported.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn path_offers(paths: &[std::path::PathBuf]) -> impl Iterator<Item = Offer> + '_ {
+    paths.iter().take(MAX_FILES + 1).filter_map(|path| {
+        path.file_name()?;
+        Some(platform_picker::document_offer(
+            rune::file_dialog::FileHandle::from_path(path),
+        ))
+    })
+}
+
+/// What a paste attaches: its files, else its image when it has no text. `None` leaves it to the
+/// field; an error is that of the image.
+pub(crate) fn pasted(
+    content: &rune::clipboard::ClipboardContent,
+) -> Option<Result<Vec<Offer>, Error>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if !content.files().is_empty() {
+        return Some(Ok(path_offers(content.files()).collect()));
+    }
+    if !content.text().trim().is_empty() {
+        return None;
+    }
+    let image = content.image()?;
+    Some(if image.png().len() > MAX_FILE {
+        Err(Error::TooLarge)
+    } else {
+        Ok(vec![Offer {
+            name: PASTED_IMAGE.into(),
+            mime: "image/png".into(),
+            source: Source::Png(image.clone()),
+        }])
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn drop_files(s: &mut State, paths: &[std::path::PathBuf]) {
-    device::enqueue(
-        s,
-        paths.iter().take(MAX_FILES + 1).filter_map(|path| {
-            path.file_name()?;
-            Some(platform_picker::document_offer(
-                rune::file_dialog::FileHandle::from_path(path),
-            ))
-        }),
-    );
+    device::enqueue(s, path_offers(paths));
 }
 
 pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    if !content.files().is_empty() {
-        drop_files(s, content.files());
-        return true;
-    }
-    if !content.text().trim().is_empty() {
-        return false;
-    }
-    let Some(image) = content.image() else {
-        return false;
-    };
-    if !device::available(s) {
-        return true;
-    }
-    let name = "clipboard.png";
-    if image.png().len() > MAX_FILE {
-        s.composer
+    match pasted(content) {
+        None => return false,
+        Some(Ok(offers)) => device::enqueue(s, offers),
+        Some(Err(error)) if device::available(s) => s
+            .composer
             .device
-            .set_notice(device::notice(name, Error::TooLarge));
-    } else {
-        device::enqueue(
-            s,
-            [Offer {
-                name: name.into(),
-                mime: "image/png".into(),
-                source: Source::Png(image.clone()),
-            }],
-        );
+            .set_notice(device::notice(PASTED_IMAGE, error)),
+        Some(Err(_)) => {}
     }
     true
 }

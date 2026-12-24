@@ -7,6 +7,9 @@ use crate::{
 use rune::{El, Icon, icon, row, text};
 pub use rune_kit::image_zoom::{CLOSE_KEY as PREVIEW_CLOSE_KEY, ImageZoom, StageZoom};
 
+/// The height of a picture in a card, which leaves the cards around it in view.
+pub const CARD_PICTURE_MAX_HEIGHT: f32 = 200.0;
+
 pub fn picture(
     image: Option<&rune::Image>,
     label: &str,
@@ -32,10 +35,12 @@ pub fn picture_with_placeholder(
         mime,
         error,
         thumbnail,
+        None,
         None::<(&str, String, fn(&mut ()))>,
     )
 }
 
+/// `max_height` lowers the picture's height bound, its ratio kept.
 #[allow(clippy::too_many_arguments)]
 pub fn picture_with_enlarge<S: 'static>(
     image: Option<&rune::Image>,
@@ -44,6 +49,7 @@ pub fn picture_with_enlarge<S: 'static>(
     mime: &str,
     error: Option<&str>,
     thumbnail: bool,
+    max_height: Option<f32>,
     enlarge: Option<(&str, String, impl Fn(&mut S) + 'static)>,
 ) -> El {
     let max_edge = thumbnail.then(|| tokens(layout::dark()).length(Length::Icon).px());
@@ -64,6 +70,10 @@ pub fn picture_with_enlarge<S: 'static>(
                 Some(edge) => view.max_w(edge).max_h(edge),
                 None => view,
             })
+    })
+    .map(|view| match max_height {
+        Some(height) => view.max_h(height),
+        None => view,
     });
     rune::col()
         .full_width()
