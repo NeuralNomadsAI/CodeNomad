@@ -2,10 +2,10 @@
 
 use super::{
     super::{
-        Backend, Instant, Reply, State, Tx, bounded,
+        Backend, Instant, Launcher, Reply, State, Tx, bounded,
         selection::{Answer, ColdSelection, PendingSelection, SelectionReplyParts},
     },
-    select::{choose_destination, read_placement_again},
+    select::{choose_destination, read_placement_again, select_again},
 };
 use crate::catalog::{Project, SessionMissing, unanswered};
 use std::time::Duration;
@@ -55,14 +55,36 @@ pub(super) async fn open_first(
     Ok(Reply::Selected(occurrence, missing, None, dismiss))
 }
 
+impl Launcher {
+    /// Whether the chosen conversation waits for OpenCode to answer, with no job held.
+    pub(in crate::launcher) fn awaits_selection(&self) -> bool {
+        self.pending_selection
+            .as_ref()
+            .is_some_and(PendingSelection::awaited)
+    }
+}
+
 /// Shows `id` as opening and asks for it again until OpenCode answers. No job is held meanwhile,
-/// so the rest of the application stays usable.
+/// so the rest of the application stays usable. A `stale` connection is asked again at once.
 pub(in crate::launcher) fn await_answer(
     s: &mut State,
     id: String,
     step: Option<usize>,
     parts: SelectionReplyParts,
+    stale: bool,
+    tx: &mut Tx,
 ) {
+    if stale {
+        select_again(
+            s,
+            id,
+            parts.ticket,
+            parts.close_mission_reader,
+            parts.mission_navigation,
+            tx,
+        );
+        return;
+    }
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
