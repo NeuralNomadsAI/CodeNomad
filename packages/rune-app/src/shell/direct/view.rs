@@ -543,7 +543,10 @@ fn thread_agent_author<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
         .unwrap_or_else(|| t("missions.control.execution.agent"))
 }
 
+/// The local time of day of a message or thread.
 pub(super) fn format_hhmm(epoch_ms: u64) -> String {
-    let mins = (epoch_ms / 60_000) % (24 * 60);
-    format!("{:02}:{:02}", mins / 60, mins % 60)
+    crate::shell::notifications::local_civil(epoch_ms as i64)
+        .map_or_else(String::new, |(.., hour, minute)| {
+            format!("{hour:02}:{minute:02}")
+        })
 }

@@ -921,3 +921,13 @@ fn round2_read_error_latch_backend_reset_unfocused_escape_stale_read_unbound_and
         assert!(s.shell.direct.thread_in_flight.is_none());
     });
 }
+
+// Only a machine outside UTC can tell a UTC clock from the local one.
+#[test]
+fn direct_shows_local_time() {
+    let (.., hour, minute) = codenomad_host_process::local_clock(1_700_000_000).unwrap();
+    assert_eq!(
+        super::view::format_hhmm(1_700_000_000_000),
+        format!("{hour:02}:{minute:02}")
+    );
+}
