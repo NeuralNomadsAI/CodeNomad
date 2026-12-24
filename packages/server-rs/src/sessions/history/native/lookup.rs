@@ -75,6 +75,8 @@ pub(super) async fn proven_by(
             return None;
         }
     };
+    // Where no plugin can answer, the read waits as long as its request allows.
+    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
     let wait = if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
     if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
