@@ -24,7 +24,7 @@
     },
     "crates/codenomad-desktop-webview/page": {
       "name": "@codenomad/page-automation",
-      "version": "2.0.7",
+      "version": "2.1.0",
       "devDependencies": {
         "@types/node": "24.19.2",
         "dom-accessibility-api": "0.7.1",
