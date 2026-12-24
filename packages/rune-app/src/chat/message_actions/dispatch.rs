@@ -265,6 +265,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             {
                 let changed_boundary = owner.boundary != boundary;
                 owner.confirm_boundary(boundary);
+                drop_undone_preview(s);
+                let owner = &mut s.transcript_display.messages;
                 // Detached pages do not receive a tail sync. RevertChanged can
                 // already have started a replacement, or it may have arrived first.
                 if s.history_detached
@@ -313,4 +315,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         });
     }
     changed
+}
+
+/// A preview of which the confirmed undo leaves nothing is no row at all: it goes, and the last
+/// messages are asked for.
+fn drop_undone_preview(s: &mut State) {
+    let messages = &s.transcript_display.messages;
+    if s.messages.is_empty() || !messages.visible(&s.messages).is_empty() {
+        return;
+    }
+    let backend = messages.backend().cloned();
+    let Some(reader) = s.reader.as_mut().filter(|reader| reader.provisional()) else {
+        return;
+    };
+    (s.messages, s.can_older) = reader.drop_preview();
+    reader.anchor_in_place(crate::chat::reading::Bookmark::Latest);
+    reader.want_last_messages();
+    if let Some(backend) = backend {
+        reader.read_last_messages(&backend, &s.wake);
+    }
+    s.transcript_display.note_session_candidates_changed();
+    crate::timeline::structure_changed(s);
 }

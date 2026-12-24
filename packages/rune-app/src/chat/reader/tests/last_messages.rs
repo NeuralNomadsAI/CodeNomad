@@ -360,3 +360,44 @@ fn a_signed_out_server_leaves_no_loading_state() {
     state.screen = crate::Screen::Launcher(Box::new(launcher));
     assert!(!crate::chat::view::awaiting_first_window(&state));
 }
+
+/// Undone elsewhere: the rows come cut before the boundary, which is confirmed afterwards.
+#[test]
+fn the_last_messages_cut_at_an_undo_stay_visible_once_it_is_confirmed() {
+    const UNDONE: &str = r#"{"data":{"id":"ses","revert":{"messageID":"a1"}}}"#;
+    let (state, _lane, _) = given_up_on(Bookmark::Latest, UNDONE, &[TAIL]);
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1000.0, 700.0),
+        rune::Env::new(false, 1.0),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rt.state.messages.is_empty()
+        || rt.state.transcript_display.messages.boundary() != Some("a1")
+    {
+        assert!(Instant::now() < deadline, "no rows or no boundary");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.update_if(|s, tx| poll_chat(s, 8) | crate::chat::message_actions::poll(s, tx));
+    }
+    let visible = rt
+        .state
+        .transcript_display
+        .messages
+        .visible(&rt.state.messages);
+    assert_eq!(visible.len(), 1, "the screen is empty");
+}
+
+/// A cleanup clears an installed window, and the next one is refused.
+#[test]
+fn a_cleanup_whose_window_is_refused_leaves_the_last_messages() {
+    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    state.reader.as_mut().unwrap().installed = true;
+    let cleaned = serde_json::json!({"id": "cleaned", "type": "user", "text": "before"});
+    state.messages = vec![crate::history::decode_message(&cleaned).unwrap().into()];
+    send(&mut state, &lane, Event::HistoryInvalidated);
+    assert!(state.messages.is_empty());
+    fail(&mut state, &lane);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    assert_eq!(shown(&state), ["u1", "a1"]);
+}

@@ -375,6 +375,11 @@ impl Reader {
         prior
     }
 
+    /// The rows are cleared: until a read installs a window again, a preview may take their place.
+    pub(in crate::chat) fn forget_window(&mut self) {
+        self.installed = false;
+    }
+
     pub(in crate::chat) fn has_confirmed_fallback(&self) -> bool {
         self.tail_fallback.is_some()
     }

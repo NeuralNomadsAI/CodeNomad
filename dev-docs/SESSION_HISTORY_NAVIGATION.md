@@ -435,7 +435,11 @@ display: it stays provisional, so what a provisional row forbids stays forbidden
 while the window read goes on. Confirmed rows set aside for a preview come back
 instead. A revert made elsewhere drops the preview, whose rows may hold what was
 undone. The empty conversation screen needs a window, or a preview, known to be
-empty.
+empty. A cleanup clears an installed window, so the last messages may replace it
+while the next one is refused. A current copy, the last messages and a prefetched
+page are cut at a staged undo, so they are admitted as a window: the undo row need
+not be among their rows. A copy kept through a lost connection is not: when a
+confirmed undo leaves none of its rows, it goes and the last messages are read.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
