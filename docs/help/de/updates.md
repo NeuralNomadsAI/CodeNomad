@@ -35,7 +35,7 @@ Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster de
 
 CodeNomad 2.1 braucht kein Plugin in OpenCode. Es entfernt einmalig das Plugin, das frühere Versionen installiert haben, und verschiebt Ihre Missionen auf den CodeNomad-Server.
 
-Beenden Sie jedes noch laufende CodeNomad 2.0.x, auch Server: Bis dahin werden die Missionen nicht verschoben und das Plugin bleibt. Wenn Sie zu 2.0.x zurückkehren, erscheinen die Missionen so, wie sie beim Update waren. Siehe [Missionen](missions.md#lifetime).
+Beenden Sie jedes noch laufende CodeNomad 2.0.x, auch Server: Bis dahin werden die Missionen nicht verschoben und das Plugin bleibt. Wenn Sie zu 2.0.x zurückkehren, zeigt es die Missionen so, wie sie beim Update waren, und pausiert: Setzen Sie die gewünschten fort. Was sie in 2.1 getan haben, wird nicht zurückübertragen. Siehe [Missionen](missions.md#lifetime).
 
 ## Eigenständigen Server aktualisieren {#standalone-update}
 

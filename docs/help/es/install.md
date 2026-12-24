@@ -68,4 +68,4 @@ Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-acc
 
 ## Actualizar desde CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 importa tus pestañas y configuración existentes sin borrar datos de usuario y traslada automáticamente tus Misiones al servidor CodeNomad. En Windows, el instalador 2.0 reemplaza limpiamente una instalación 1.x y sus accesos directos; elimina manualmente cualquier archivo portable 1.x cuando 2.0 esté funcionando.
+CodeNomad 2 importa tus pestañas y configuración existentes sin borrar datos de usuario. A partir de la 2.1, tus Misiones se trasladan automáticamente al servidor CodeNomad. En Windows, el instalador reemplaza limpiamente una instalación 1.x y sus accesos directos; elimina manualmente cualquier archivo portable 1.x cuando CodeNomad 2 esté funcionando.

@@ -68,4 +68,4 @@ Pour les ports, les adresses d’écoute et TLS, consultez l’[accès direct](r
 
 ## Passer de CodeNomad 1.x à 2.0 {#upgrade-v1}
 
-CodeNomad 2.0 reprend vos onglets et votre configuration sans supprimer vos données et déplace automatiquement vos Missions vers le serveur CodeNomad. Sur Windows, le programme d’installation 2.0 remplace proprement une installation 1.x existante et ses raccourcis ; supprimez manuellement une éventuelle archive portable 1.x une fois CodeNomad 2.0 lancé.
+CodeNomad 2 reprend vos onglets et votre configuration sans supprimer vos données. À partir de la 2.1, vos Missions sont automatiquement déplacées vers le serveur CodeNomad. Sur Windows, le programme d’installation remplace proprement une installation 1.x existante et ses raccourcis ; supprimez manuellement une éventuelle archive portable 1.x une fois CodeNomad 2 lancé.

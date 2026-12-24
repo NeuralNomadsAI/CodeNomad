@@ -68,4 +68,4 @@ For ports, bindings and TLS, use [direct access](remote-access.md). To pair a de
 
 ## Upgrading from CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, and moves your Missions to the CodeNomad server automatically. On Windows, the 2.0 installer replaces an existing 1.x installation and its shortcuts cleanly; delete any standalone portable 1.x archive manually once 2.0 is running.
+CodeNomad 2 imports your existing desktop tabs and configuration without deleting user data. From 2.1, your Missions move to the CodeNomad server automatically. On Windows, the installer replaces an existing 1.x installation and its shortcuts cleanly; delete any standalone portable 1.x archive manually once CodeNomad 2 is running.

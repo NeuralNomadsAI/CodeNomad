@@ -35,7 +35,7 @@ Masaüstü kurulumu pencere durumunu kaydeder, profil pencerelerini kapatır ve 
 
 CodeNomad 2.1, OpenCode'da eklenti gerektirmez. Önceki sürümlerin kurduğu eklentiyi kaldırır ve Görevlerinizi CodeNomad sunucusuna taşır; bu bir kez yapılır.
 
-Sunucular dahil, hâlâ çalışan tüm CodeNomad 2.0.x uygulamalarını durdurun: o zamana kadar Görevler taşınmaz ve eklenti kalır. 2.0.x sürümüne dönerseniz Görevler güncelleme anındaki hâliyle geri gelir. Bkz. [Görevler](missions.md#lifetime).
+Sunucular dahil, hâlâ çalışan tüm CodeNomad 2.0.x uygulamalarını durdurun: o zamana kadar Görevler taşınmaz ve eklenti kalır. 2.0.x sürümüne dönerseniz Görevler güncelleme anındaki hâliyle ve duraklatılmış olarak görünür: istediklerinizi sürdürün. 2.1'de yaptıkları geri aktarılmaz. Bkz. [Görevler](missions.md#lifetime).
 
 ## Bağımsız bir sunucuyu güncelleme {#standalone-update}
 

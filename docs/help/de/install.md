@@ -68,4 +68,4 @@ Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum K
 
 ## Upgrade von CodeNomad 1.x {#upgrade-v1}
 
-CodeNomad 2.0 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen und verschiebt Ihre Missionen automatisch auf den CodeNomad-Server. Unter Windows ersetzt der 2.0-Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald 2.0 läuft.
+CodeNomad 2 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen. Ab 2.1 werden Ihre Missionen automatisch auf den CodeNomad-Server verschoben. Unter Windows ersetzt der Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald CodeNomad 2 läuft.

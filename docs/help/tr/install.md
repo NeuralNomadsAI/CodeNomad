@@ -68,4 +68,4 @@ Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-acces
 
 ## CodeNomad 1.x sürümünden yükseltme {#upgrade-v1}
 
-CodeNomad 2.0, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır ve Görevlerinizi otomatik olarak CodeNomad sunucusuna taşır. Windows’ta 2.0 yükleyicisi mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa 2.0 çalıştıktan sonra elle silin.
+CodeNomad 2, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır. 2.1 sürümünden itibaren Görevleriniz otomatik olarak CodeNomad sunucusuna taşınır. Windows’ta yükleyici mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa CodeNomad 2 çalıştıktan sonra elle silin.

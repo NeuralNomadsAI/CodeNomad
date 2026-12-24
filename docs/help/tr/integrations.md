@@ -76,7 +76,7 @@ Vurgu renkli durum satırından **Blender içine kur**, **Blender güncelle** ve
 
 Satırın **…** menüsü bağlantı durumuyla başlar, örneğin **Blender: 1 açık belge** veya **Blender kapalı**. Ardından **Belgeler**, **Uygulamaya kur…**, **Uygulamayı güncelle…** veya **Uygulamaya yeniden kur…** ([aşağıya bakın](#application-installation)), paketin güncelleme denetimi, **Genel kapsamından kaldır** veya **Proje kapsamından kaldır** ve **Plugin denetimlerini yenile** sunar. Bağlantıyı kesmek onay olmadan tek tıklamadır ve yalnızca bu konuşmayı etkiler: uygulama açık kalır, bölümü kurulu kalır ve diğer konuşmalar bağlantılarını korur.
 
-Katalogdan kurulum, uygulama bölümünün kurulumu/güncellenmesi ve kaldırma onay gerektirir. Önce **İptal** odaklanır; onay eylemi 600 ms sonra kullanılabilir olur. Etkinleştirme, eklenti güncellemeleri, bağlama ve bağlantıyı kesme doğrudan çalışır.
+Katalogdan kurulum, uygulama bölümünün kurulumu/güncellenmesi ve kaldırma onay gerektirir; onay eylemi 600 ms sonra kullanılabilir olur. Kurulum ve güncellemede önce **İptal** odaklanır. Etkinleştirme, eklenti güncellemeleri, bağlama ve bağlantıyı kesme doğrudan çalışır.
 
 Kaldırma uyarısı eklentiyi ve tam kapsamı adlandırır. **Kapat** odaklanır; **Genel/Proje kapsamından kaldır** 600 ms sonra kullanılabilir ve açık bir işlem gerektirir. Kullanan konuşmalarda kullanılabilirliği ve bağlantıları kesebilir; Genel kapsam diğer projeleri de etkileyebilir. Yalnızca onaylanan bildirim ve yukarıda açıklanan etkinleştirme kuralları kaldırılır; önbellek, uygulama dosyaları ve kayıtlı bağlantı ipuçları korunur. Yapılandırma değişirse yeniden seçim ve onay gerekir.
 

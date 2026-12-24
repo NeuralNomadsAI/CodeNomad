@@ -76,7 +76,7 @@ Use the accent-coloured state line to **Install in Blender**, **Update Blender**
 
 The row's **…** menu starts with the connection state, for example **Blender: 1 open document** or **Blender closed**. It then offers **Documentation**, **Install in application…**, **Update application…** or **Reinstall in application…** ([see below](#application-installation)), the package update check, **Remove from Global** or **Remove from Project**, and **Refresh plugin controls**. Detaching takes one click without confirmation and affects only this conversation: the application stays open, its part stays installed and other conversations keep theirs.
 
-Catalogue installation, application-part installation/update and removal require confirmation. **Cancel** is focused first; the confirming action becomes available after 600 ms. Activation, plugin updates, attaching and detaching run directly.
+Catalogue installation, application-part installation/update and removal require confirmation; the confirming action becomes available after 600 ms. Installation and update focus **Cancel** first. Activation, plugin updates, attaching and detaching run directly.
 
 Removing any plugin opens a warning naming the plugin and exact scope. **Close** is initially focused; **Remove from Global/Project** becomes available after 600 ms and needs an explicit click or keyboard action. Removal can interrupt availability and connections in conversations using the plugin; Global can also affect other projects. CodeNomad removes only the confirmed declaration and the activation rules described above, preserving the package cache, application files and saved attachment hints. Changed configuration requires a fresh selection and confirmation.
 

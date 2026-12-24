@@ -35,7 +35,7 @@ La instalación de escritorio guarda el estado de las ventanas, cierra las del p
 
 CodeNomad 2.1 no necesita ningún plugin en OpenCode. Elimina una sola vez el que instalaban las versiones anteriores y traslada tus Misiones al servidor CodeNomad.
 
-Detén todos los CodeNomad 2.0.x que sigan en marcha, servidores incluidos: hasta entonces, las Misiones no se trasladan y el plugin permanece. Si vuelves a 2.0.x, las Misiones reaparecen tal como estaban al actualizar. Consulta [Misiones](missions.md#lifetime).
+Detén todos los CodeNomad 2.0.x que sigan en marcha, servidores incluidos: hasta entonces, las Misiones no se trasladan y el plugin permanece. Si vuelves a 2.0.x, esa versión muestra las Misiones tal como estaban al actualizar, en pausa: reanuda las que quieras. Lo que hicieron en 2.1 no se traslada de vuelta. Consulta [Misiones](missions.md#lifetime).
 
 ## Actualizar un servidor independiente {#standalone-update}
 
