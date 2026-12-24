@@ -74,15 +74,15 @@ await withCodenomadRs({
       event.type === "session.renamed" && event.data.sessionID === session.id).map(event => event.data.title)
     const routed = id => renames(received.filter(event =>
       event.type === "instance.event" && event.instanceId === id).map(event => event.event))
-    await wait(() => renames(native).length >= titles.length && routed(fast.id).length >= titles.length,
-      "independent subscriber and fast recipient receive all renames")
+    // Events do not wait for Git: the slow workspace receives them while its inventory is still held.
+    await wait(() => renames(native).length >= titles.length &&
+      [fast.id, slow.id].every(id => routed(id).length >= titles.length),
+      "independent subscriber and both recipients receive all renames")
     assert.deepEqual(renames(native), titles)
     assert.deepEqual(routed(fast.id), titles)
-    assert.deepEqual(routed(slow.id), [])
+    assert.deepEqual(routed(slow.id), titles)
     release.resolve()
     holding = false
-    await wait(() => routed(slow.id).length >= titles.length, "slow recipient drains after release")
-    assert.deepEqual(routed(slow.id), titles)
 
     for (const mode of ["abort", "return", "throw"]) {
       const controller = new AbortController()
