@@ -13,14 +13,11 @@ function withServer(run) {
   try {
     const bin = path.join(root, "codenomad-rs")
     const pub = path.join(root, "public")
-    const plugins = path.join(root, "plugins", "codenomad")
     mkdirSync(pub, { recursive: true })
-    mkdirSync(plugins, { recursive: true })
     writeFileSync(bin, "binary-payload")
     writeFileSync(path.join(pub, "index.html"), "<!doctype html>")
-    writeFileSync(path.join(plugins, "plugin.mjs"), "export default {}")
 
-    run({ serverExe: bin, publicDir: pub, pluginsDir: path.join(root, "plugins") }, root)
+    run({ serverExe: bin, publicDir: pub }, root)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -73,7 +70,6 @@ for (const ext of ["tar.gz", "zip"]) {
     }, /app\.js/],
     ["test bundle", ({ publicDir }) => writeFileSync(path.join(publicDir, "bundle-manifest.json"),
       JSON.stringify({ testSupport: true })), /test-support/],
-    ["missing plugin", ({ pluginsDir }) => rmSync(path.join(pluginsDir, "codenomad", "plugin.mjs")), /plugin\.mjs/],
     ["same-size Brotli corruption", ({ publicDir }) => {
       const raw = Buffer.alloc(1024)
       const br = brotliCompressSync(raw)

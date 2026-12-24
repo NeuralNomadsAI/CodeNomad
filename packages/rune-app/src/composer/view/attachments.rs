@@ -9,6 +9,27 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
+/// The chip label and glyph of a file of this device.
+pub(crate) fn device_chip(
+    locale: &'static str,
+    name: &str,
+    mime: &str,
+    bytes: usize,
+) -> (String, workspace_tree::ActionGlyph) {
+    let byte_count = bytes.to_string();
+    let label = catalogue::format(
+        locale,
+        "promptInput.attachFiles.deviceDetail",
+        &[("name", name), ("bytes", byte_count.as_str())],
+    );
+    let glyph = if mime.starts_with("image/") {
+        &tree_icons::IMAGE
+    } else {
+        workspace_tree::entry_icon(name, None)
+    };
+    (label, glyph)
+}
+
 pub(super) fn section(s: &State, scope: &Rc<()>, locale: &'static str) -> Option<El> {
     let pasted = std::cell::OnceCell::new();
     let mut attachments = s
@@ -81,25 +102,12 @@ pub(super) fn section(s: &State, scope: &Rc<()>, locale: &'static str) -> Option
                 bytes,
                 token,
             } => {
-                let byte_count = bytes.len().to_string();
-                let detail = catalogue::format(
-                    locale,
-                    "promptInput.attachFiles.deviceDetail",
-                    &[("name", name.as_str()), ("bytes", byte_count.as_str())],
-                );
+                let (detail, glyph) = device_chip(locale, name, mime, bytes.len());
                 let label = match token {
                     Some(token) if token != name => format!("{detail} ({token})"),
                     _ => detail,
                 };
-                (
-                    label,
-                    Some(if mime.starts_with("image/") {
-                        &tree_icons::IMAGE
-                    } else {
-                        workspace_tree::entry_icon(name, None)
-                    }),
-                    None,
-                )
+                (label, Some(glyph), None)
             }
         };
         let captured = item.clone();

@@ -42,7 +42,6 @@ pub(super) struct Panel {
     behavior: super::behavior::General,
     memory_help: super::ExternalLink,
     memory_editor: super::memory::editor::Editor,
-    transcript_picker: Option<super::TranscriptRow>,
     announced_transcript_error: Option<&'static str>,
     catalog: Catalog,
     missions: super::missions::Missions,

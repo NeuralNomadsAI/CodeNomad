@@ -103,6 +103,9 @@ impl<'de> Visitor<'de> for BoundedValueSeed<'_> {
 }
 
 pub(super) fn parse_bounded_value(raw: &str, remaining_budget: &mut usize) -> Result<Value, BoundedJsonError> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     let mut de = serde_json::Deserializer::from_str(raw);
     match (BoundedValueSeed { remaining: remaining_budget }).deserialize(&mut de) {
         Ok(v) => de.end().map(|()| v).map_err(|_| BoundedJsonError::Syntax),
@@ -195,10 +198,8 @@ pub(super) fn select_side(
             ValueRef::Null => 0,
             _ => return Err(ReadError::Fallback("window_bytes_col")),
         };
-        if single_pass {
-            if row_bytes > MESSAGE_LIMIT {
-                return Ok(ScanStatus::BlockedUnsupported);
-            }
+        // An oversized row is returned as a stand-in, so it takes nothing from the window.
+        if single_pass && row_bytes <= MESSAGE_LIMIT {
             match scan_bytes.checked_add(row_bytes) {
                 Some(total) if total <= WINDOW_BYTES as i64 => *scan_bytes = total,
                 _ => return Ok(ScanStatus::BlockedUnsupported),

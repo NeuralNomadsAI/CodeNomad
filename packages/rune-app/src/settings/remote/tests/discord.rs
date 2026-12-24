@@ -62,7 +62,7 @@ fn discord_configure_token_wipes_field_and_shows_masked_bot() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "discord initial status", |s| {
             s.remote.discord.status_loaded()
         })
@@ -138,7 +138,7 @@ fn discord_pairing_code_create_cancel_and_sse_refresh() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "discord configured", |s| {
             s.remote.discord.status_loaded()
         })
@@ -294,7 +294,7 @@ fn discord_thread_link_send_test_sse_reconcile_and_unlink() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "discord threads loaded", |s| {
             s.remote.discord.status_loaded()
         })
@@ -408,7 +408,7 @@ fn discord_unpair_remove_and_refused_hidden() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "discord loaded", |s| {
             s.remote.discord.status_loaded()
         })
@@ -453,7 +453,7 @@ fn discord_unpair_remove_and_refused_hidden() {
             _ => (404, "application/json", "{}".into()),
         })
         .await;
-        let mut remote_rt = new_runtime(&remote_server.base);
+        let mut remote_rt = chat_runtime(&remote_server.base);
         pump(&mut remote_rt, "discord hidden on 403", |s| {
             s.remote.discord.is_hidden()
         })

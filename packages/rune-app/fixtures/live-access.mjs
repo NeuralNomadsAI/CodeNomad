@@ -368,7 +368,7 @@ async function purgeCrashResidues(profile){
   }
 }
 
-export async function withNative(run,{profile,pruning=true,denyAllTools=false}={}){
+export async function withNative(run,{profile,denyAllTools=false}={}){
   const cli=resolveLocalExecutable(requirePrivateCli(),'OpenCode binary')
   assertNoSystemOpenCodeConfig()
   const fresh=!profile
@@ -388,7 +388,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
   }
   const lease=path.join(profile,'running.lock')
   const lock=await acquireProfileLock(lease)
-  let daemon,model,plugin,password,executable,config,runtime,attested,nativeRelay,trackedSupervisorPid=null,trackedDaemonPid=null,aborted=false,executionFinished=false,pruningActive=false
+  let daemon,model,password,executable,config,runtime,attested,nativeRelay,trackedSupervisorPid=null,trackedDaemonPid=null,aborted=false,executionFinished=false
   const checkActive=()=>{if(aborted)throw Error('Private fixture interrupted during startup')}
   const owned=name=>{
     const expected=path.join(profile,name)
@@ -396,8 +396,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
     return expected
   }
   const isDaemonStopped=()=>
-    !pruningActive
-    &&(!daemon?.child.pid||daemon.child.exitCode!==null||daemon.child.signalCode!==null)
+    (!daemon?.child.pid||daemon.child.exitCode!==null||daemon.child.signalCode!==null)
     &&(trackedSupervisorPid==null||!pidAlive(trackedSupervisorPid))
     &&(trackedDaemonPid==null||!pidAlive(trackedDaemonPid))
   let cleaned,leaseRemoved=false
@@ -413,7 +412,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       try{
         try{await nativeRelay?.close()}finally{
           try{await daemon?.stop()}finally{
-            try{await attested?.close()}finally{await plugin?.close()}
+            await attested?.close()
           }
         }
       }finally{
@@ -487,28 +486,6 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       await mkdir(programData,{recursive:true})
       await ensurePrivateGitRepo(project,profile,runtimeEnv)
       checkActive()
-      if(pruning){
-        pruningActive=true
-        try{
-          const {preparePruning}=await import('../../../scripts/perf/pruning.mjs')
-          plugin=await preparePruning(profile,config,runtimeEnv,{
-            async onBuilderSpawn({supervisorPid,childPid,closed}){
-              assert(Number.isSafeInteger(supervisorPid)&&supervisorPid>0,'Builder supervisor PID unavailable')
-              trackedSupervisorPid=supervisorPid
-              await lock.setSupervisorPid(supervisorPid)
-              void Promise.resolve(childPid).then(pid=>{
-                if(pruningActive&&Number.isSafeInteger(pid)&&pid>0){trackedDaemonPid=pid;void lock.setDaemonPid(pid)}
-              },()=>{})
-              void closed.finally(()=>{
-                if(trackedSupervisorPid===supervisorPid)trackedSupervisorPid=null
-              })
-            },
-          })
-          trackedSupervisorPid=null;trackedDaemonPid=null
-          await lock.setSupervisorPid(null);await lock.setDaemonPid(null)
-        }finally{pruningActive=false}
-      }
-      checkActive()
       daemon=launchFixture(executable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,fixtureRoot:profile,env,redact:[password],gate:true})
       try{
         assert(Number.isSafeInteger(daemon.child.pid)&&daemon.child.pid>0,'Daemon supervisor PID unavailable')
@@ -531,7 +508,6 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       nativeRelay=await createAttestedRelay(origin,pid,{requireClientAttestation:true,injectAuthorization:authorization})
       const {read,send}=attested
       checkActive()
-      await plugin?.activate({project,url:origin,authorization,send},()=>assert.equal(daemon.child.exitCode,null))
       checkActive()
       return await run({profile,project,origin:`${origin}/`,relay:nativeRelay.origin,relayPassword:RELAY_PLACEHOLDER_PASSWORD,allowRelayClient:nativeRelay.allowClientPid,password,read,send,env,runtimeEnv,pid})
     } finally {

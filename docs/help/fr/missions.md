@@ -60,8 +60,6 @@ Définissez les valeurs par défaut pour **Toutes les missions** ou pour un scé
 
 **Comparer deux modèles** exige des modèles différents pour A et B ; changer seulement Réflexion ne suffit pas. Le juge aveugle utilise le modèle du coordinateur sauf choix différent. Employer A ou B comme juge peut biaiser la comparaison.
 
-[Planifier une mission](missions.md#native-scheduling) exige de choisir explicitement un agent et un modèle pour le coordinateur et chaque rôle du scénario.
-
 ### Démarrer automatiquement {#automatic-start}
 
 **Démarrer automatiquement** se trouve hors de Programmation et reste décoché par défaut. Laissez-le décoché pour créer une Mission en pause, puis utilisez ▶ **Démarrer** dans l’en-tête. Cochez-le pour demander le démarrage après confirmation de la création, avec les contrôles habituels et la préparation automatique de la programmation.

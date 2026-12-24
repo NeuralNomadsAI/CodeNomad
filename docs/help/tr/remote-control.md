@@ -109,7 +109,6 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
-| Otomasyon köprüsü | `/api/opencode-plugin/` için ana makinenin geri döngü dinleyicisini kullanın. |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
 
 ## Aktarma ve gizlilik {#relay-privacy}
@@ -130,7 +129,7 @@ Yerel Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri ar
 
 **Her CodeNomad ana bilgisayarı için ayrı bir Telegram botu** kullanın ve başka Telegram botları veya aktarıcılarıyla paylaşmayın: Telegram her bot belirteci için yalnızca tek bir etkin `getUpdates` tüketicisine izin verir ve ayrı bir bot kullanmak yönlendirme çakışmalarını önler.
 
-1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Uzaktan erişim → Telegram** bölümünü açın.
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Telegram** bölümünü açın.
 2. `/newbot` ile ayrı bir bot oluşturmak için **BotFather’ı aç** seçeneğini seçin (veya mevcut ayrı bir bot kullanın), belirteci **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** seçeneğini seçin. CodeNomad belirteci kaydetmeden önce Telegram ile doğrular (Windows’ta Windows DPAPI, macOS’ta oturum açma Anahtar Zinciri veya Linux’ta yalnızca sahibe açık `0600` dosya izinleriyle korunur) ve giriş alanını hemen temizler.
 3. **Eşleştirme kodu oluştur** seçeneğini seçin, ardından QR kodunu tarayın, **Telegram’da aç** seçeneğini seçin veya oluşturulan `/pair <CODE>` komutunu kişisel bir Telegram hesabından botunuza gönderin. Her kod **on dakika** sonra sona erer, **on deneme** hakkı tanır ve **bir kez** başarılı olur.
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her ajanı kendi adlandırılmış özel konusunda yalıtmak için **Özel Telegram konusu oluştur** seçeneğini açık tutun ve **Konuyu bağla** seçeneğini seçin. Teslimatı doğrulamak için **Test gönder** ve Telegram’da doğrudan konuya gitmek için **Konuyu aç** düğmelerini kullanın; bağlanıp çalıştığında köprü **Hazır** durumunu gösterir.
@@ -144,7 +143,7 @@ Bir ajanın sorusunu Telegram üzerinden düğmeleriyle veya mesaj yazarak yanı
 
 Yerleşik Discord köprüsü, herkese açık bir webhook uç noktası olmadan Discord Gateway v10 üzerinden CodeNomad ile eşleştirilmiş Discord özel mesajları veya özel kanalları arasında Direct konularını çift yönlü yansıtır.
 
-1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Uzaktan erişim → Discord** bölümünü açın.
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Discord** bölümünü açın.
 2. Ayrı bir Discord botu oluşturmak için **Discord Developer Portal’ı aç** seçeneğini kullanın, belirteci **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** düğmesine basın. CodeNomad belirteci kaydetmeden önce Discord ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanı hemen temizler.
 3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `!pair <CODE>` komutunu kopyalayın ve botla özel mesajda veya özel kanalda gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçip **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.
@@ -156,7 +155,7 @@ Bir ajanın sorusunu Discord üzerinden düğmeleriyle veya mesaj yazarak yanıt
 
 Yerleşik Slack köprüsü, herkese açık bir webhook veya açık bağlantı noktası olmadan Socket Mode üzerinden CodeNomad ile eşleştirilmiş Slack özel mesajları arasında Direct konularını çift yönlü yansıtır.
 
-1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Uzaktan erişim → Slack** bölümünü açın.
+1. Ana bilgisayarda veya eşleştirilmiş bir cihazda **Ayarlar → Sohbet → Slack** bölümünü açın.
 2. Socket Mode etkin bir Slack uygulaması oluşturmak için **Slack Apps’i aç** seçeneğini kullanın, **Bot belirteci (xoxb-)** ve **Uygulama düzeyi belirteci (xapp-)** alanlarını doldurun ve **Doğrula ve kaydet** düğmesine basın. CodeNomad her iki belirteci kaydetmeden önce Slack ile doğrular (Windows DPAPI, macOS oturum anahtarlığı veya Linux’ta `0600` dosya izinleri) ve alanları hemen temizler.
 3. **Eşleştirme kodu oluştur** seçeneğini kullanın, **Komutu kopyala** ile `pair <CODE>` komutunu kopyalayın ve Slack uygulamasına özel mesaj olarak gönderin. Her kod **on dakika** sonra sona erer, **on denemeye** izin verir ve **bir kez** geçerlidir.
 4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin, her aracıyı kendi Slack ileti dizisinde ayırmak için **Özel Slack ileti dizisi oluştur** anahtarını açık bırakın ve **Konuyu bağla** düğmesine basın. Teslimi doğrulamak için **Test gönder** kullanın; köprü bağlanıp çalıştığında **Hazır** durumunu gösterir.

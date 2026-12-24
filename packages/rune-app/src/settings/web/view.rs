@@ -54,7 +54,7 @@ pub(in crate::settings) fn view(
     let mut layers = Vec::new();
     let stacked = chrome::is_stacked(width);
     let body = chrome::with_stacked(stacked, || {
-        sections::body(s, prefs, system_more, cx, width, touch, &mut layers)
+        sections::body(s, prefs, system_more, cx, touch, &mut layers)
     });
     let body = home_auth_banner(prefs, body);
     push_dialogs(panel, prefs, &mut layers);

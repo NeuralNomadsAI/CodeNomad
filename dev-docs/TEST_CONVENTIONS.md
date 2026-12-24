@@ -92,7 +92,7 @@ and Playwright Chromium installed, run the matching command from the root:
 
 ```sh
 bun test --timeout 60000 ./packages/server-rs/src/previews/runtime.test.mjs
-bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-programs.test.ts
+bun test --timeout 60000 ./crates/codenomad-desktop-webview/page/native-programs.test.ts
 ```
 
 - The [preview runtime suite](../packages/server-rs/src/previews/runtime.test.mjs)
@@ -111,7 +111,7 @@ bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-
   signals shifts the investigation to delivery of the incoming document's
   `load` and the wrapper's wait. The wrapper snapshot is taken after failure
   and can include a late result.
-- The [page program suite](../packages/opencode-plugins/src/automation/page/native-programs.test.ts)
+- The [page program suite](../crates/codenomad-desktop-webview/page/native-programs.test.ts)
   runs the shipped automation programs on an offline Chromium page. The
   `cdp` and `webkit` labels identify the program under test. `domTest` skips
   a case when the Chromium executable is absent. Check the executed count

@@ -64,7 +64,6 @@ impl Pictures {
         self.preview.is_some() && self.zoom.poll(now, tx)
     }
 
-    #[cfg(test)]
     pub(super) fn enlarge(&mut self, lookup: &str, anchor: &str, name: &str) -> bool {
         let Some(entry) = self.images.get(lookup) else {
             self.drop_unused_full_res();

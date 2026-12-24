@@ -109,7 +109,6 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Páginas de SideCar y WebSockets (`/sidecars/`) | El túnel bloquea ambos. Un navegador emparejado por HTTPS directo puede usarlos si el host activa [**Abrir SideCars por HTTPS**](browser-sidecars.md#register-sidecar) en **Configuración → SideCars**. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
-| Puente de automatización | Usa el listener de bucle local del host para `/api/opencode-plugin/`. |
 | Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
 
 ## Relé y privacidad {#relay-privacy}
@@ -130,7 +129,7 @@ El puente nativo de Telegram refleja hilos de Direct en ambos sentidos entre Cod
 
 Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o retransmisor de Telegram: Telegram solo permite un consumidor `getUpdates` activo por token de bot y mantener este bot independiente evita conflictos de enrutamiento.
 
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Telegram**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Chat → Telegram**.
 2. Elija **Abrir BotFather** para crear un bot dedicado con `/newbot` (o reutilice un bot dedicado existente), pegue el token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo (protegido mediante Windows DPAPI en Windows, el Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
 3. Elija **Crear código de vinculación** y luego escanee el código QR, elija **Abrir en Telegram** o envíe el comando `/pair <CODE>` generado a su bot desde una cuenta personal de Telegram. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, elija un **Hilo Direct**, mantenga activado **Crear tema dedicado de Telegram** para aislar cada agente en su propio tema privado con nombre y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la recepción y **Abrir tema** para abrir directamente ese tema en Telegram; el puente muestra **Listo** una vez vinculado y activo.
@@ -144,7 +143,7 @@ Responda a la pregunta de un agente desde Telegram con sus botones o escribiendo
 
 El puente nativo de Discord refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos o canales privados de Discord vinculados mediante Discord Gateway v10 sin ningún webhook público.
 
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Discord**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Chat → Discord**.
 2. Elija **Abrir Discord Developer Portal** para crear un bot dedicado de Discord, pegue su token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Discord antes de guardarlo (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia el campo de inmediato.
 3. Elija **Crear código de vinculación**, copie el comando `!pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo o canal privado con el bot. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct** y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
@@ -156,7 +155,7 @@ Responda a la pregunta de un agente desde Discord con sus botones o escribiendo 
 
 El puente nativo de Slack refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos de Slack vinculados mediante Socket Mode sin ningún webhook público ni puerto expuesto.
 
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Slack**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Chat → Slack**.
 2. Elija **Abrir Slack Apps** para crear una app de Slack con Socket Mode activado, pegue su **Token del bot (xoxb-)** y su **Token de aplicación (xapp-)** y elija **Verificar y guardar**. CodeNomad verifica ambos tokens con Slack antes de guardarlos (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia ambos campos de inmediato.
 3. Elija **Crear código de vinculación**, copie el comando `pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo a la app de Slack. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct**, mantenga activado **Crear hilo dedicado de Slack** para aislar cada agente en su propio hilo de Slack y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.

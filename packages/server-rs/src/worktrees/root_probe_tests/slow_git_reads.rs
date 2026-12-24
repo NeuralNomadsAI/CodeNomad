@@ -428,6 +428,62 @@ async fn proxy_session_rename_and_delete_reach_a_plain_subfolder_only() {
 }
 
 #[tokio::test]
+async fn proxy_session_row_writes_never_wait_for_hung_git() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("slow-git-row-writes", true, true).await;
+    let linked = h.linked.clone().unwrap();
+    let foreign = h.ws.path.parent().unwrap().join("foreign");
+    std::fs::create_dir(&foreign).unwrap();
+    git_fixture(&foreign, &["init", "--quiet"]).await;
+    let _hang = crate::git_exec::block_git_for_test().await;
+
+    let request = |folder: &std::path::Path, method: &Method, query: &str, body: &'static str| {
+        // The fixture answers `session.get` with this folder.
+        *h.fixture.move_linked_on_recheck.lock().unwrap() = Some((folder.to_path_buf(), 1));
+        h.trace.lock().unwrap().clear();
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("{}/api/session/ses_linked{query}", h.ws.proxy_path))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        req.extensions_mut().insert(Principal(CancellationToken::new()));
+        crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req)
+    };
+    let sent = |method: &Method| {
+        let line = format!("native {method} /api/session/ses_linked");
+        h.trace.lock().unwrap().contains(&line)
+    };
+
+    // A bulk deletion also names the folder it confirmed.
+    for (folder, named, admitted) in
+        [(&linked, false, true), (&linked, true, true), (&h.ws.path, false, true), (&foreign, false, false)]
+    {
+        let mut query = String::new();
+        if named {
+            query.push_str("?directory=");
+            query.extend(url::form_urlencoded::byte_serialize(folder.to_string_lossy().as_bytes()));
+        }
+        for (method, body) in
+            [(Method::DELETE, ""), (Method::PATCH, r#"{"title":"Renamed"}"#), (Method::PATCH, r#"{"archived":true}"#)]
+        {
+            let response = tokio::time::timeout(FAST_BUDGET, request(folder, &method, &query, body))
+                .await
+                .expect("a write of the row alone must not wait for Git");
+            let status = response.map_or_else(|refused| refused.0, |answer| answer.status());
+            let expected = if admitted { Status::NO_CONTENT } else { Status::FORBIDDEN };
+            assert_eq!(status, expected, "{method} {body} {folder:?}");
+            assert_eq!(sent(&method), admitted, "{method} {body} {folder:?}");
+        }
+    }
+
+    // Permissions change what the conversation may run: naming them keeps Git's proof.
+    let permissions = request(&linked, &Method::PATCH, "", r#"{"title":"Renamed","permissions":[]}"#);
+    assert!(tokio::time::timeout(FAST_BUDGET, permissions).await.is_err(), "a permissions change waits for Git");
+    assert!(!sent(&Method::PATCH));
+}
+
+#[tokio::test]
 async fn a_failing_post_read_proof_is_attempted_once_however_many_reads_arrive() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("read-proof-backoff", true, true).await;

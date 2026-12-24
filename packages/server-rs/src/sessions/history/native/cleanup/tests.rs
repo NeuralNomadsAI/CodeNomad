@@ -1,8 +1,8 @@
 //! A wrong revision, part position or trim boundary removes the wrong history, so these expected
 //! values are what the plugin's functions answer on `fixture.sql`.
-use super::{Plan, Selection, Source, Target, plan, preview, trim};
+use super::{Plan, Selection, Source, Target, list, plan, preview, trim};
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const ANSWER: &str = "3a5a2239ceb5a64e0d619eb9441a17b6ba32a173271bbf9775daf8efcb2eb5b1";
 const SPLIT: &str = "c1044101135bbc675432897fbac5a5aea8e7d6de3f23f3f363e2d5b69d2772d1";
@@ -71,6 +71,66 @@ fn previews_and_plans_are_the_plugins() {
     assert_eq!(planned("split", ANSWER, Selection::All), Err("conflict"));
     assert_eq!(planned("answer", ANSWER, Selection::Indexes(&[0])), Err("not_deletable"));
     assert_eq!(planned("split", SPLIT, Selection::Indexes(&[1, 1])), Err("not_deletable"));
+}
+
+/// Undone answers are cleaned too; a running tool, an oversized answer and a reply still arriving
+/// are skipped.
+#[test]
+fn a_prune_s_list_is_the_plugins() {
+    let conn = database();
+    conn.execute_batch(
+        r#"UPDATE session_v2 SET revert='{"messageID":"split"}' WHERE id='s';
+        INSERT INTO session_message VALUES
+          ('plain','s','assistant',6,1,1,'{"time":{"completed":2},"content":[{"type":"text","text":"x"}]}'),
+          ('streaming','s','assistant',7,1,1,'{"time":{},"content":[{"type":"reasoning","text":"so far"}]}');"#,
+    )
+    .unwrap();
+    let huge =
+        format!(r#"{{"time":{{"completed":2}},"content":[{{"type":"reasoning","text":"{}"}}]}}"#, "x".repeat(16 << 20));
+    conn.execute("INSERT INTO session_message VALUES('huge','s','assistant',5,1,1,?1)", [huge]).unwrap();
+    let candidate = |id: &str, revision: &str, count: u64| json!({ "messageID": id, "revision": revision, "toolCount": count, "reasoningCount": count });
+    assert_eq!(
+        list::page(&source(&conn), &session("s"), None).unwrap(),
+        json!({
+            "status": "page", "scanned": 6, "tools": 4, "reasoning": 4, "skipped": 3, "hits": [],
+            "candidates": [candidate("answer", ANSWER, 2), candidate("split", SPLIT, 1)], "cursor": null,
+            "sessions": [{ "sessionID": "s", "directory": "/repo", "scanned": 6, "tools": 4, "reasoning": 4,
+                "skipped": 3 }]
+        })
+    );
+}
+
+/// A missed page would leave answers uncleaned without a word.
+#[test]
+fn a_prune_s_list_goes_on_over_pages_up_to_where_it_began() {
+    let conn = database();
+    let insert = |from: u32, to: u32| {
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT ?1 UNION ALL SELECT i+1 FROM n WHERE i<?2) \
+             INSERT INTO session_message SELECT 'long'||i,'t','assistant',1000+i,1,1, \
+             '{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"x\"}]}' FROM n",
+            [from, to],
+        )
+        .unwrap();
+    };
+    insert(1, 1500);
+    let (mut found, mut pages, mut cursor) = (Vec::new(), 0, None::<String>);
+    loop {
+        let page = list::page(&source(&conn), &session("t"), cursor.as_deref()).unwrap();
+        // What the client reads of one reply.
+        assert!(page.to_string().len() < 256 * 1024);
+        let candidates = page["candidates"].as_array().unwrap();
+        assert!(candidates.len() <= 1024);
+        found.extend(candidates.iter().map(|candidate| candidate["messageID"].clone()));
+        pages += 1;
+        if pages == 1 {
+            insert(1501, 1501);
+        }
+        let Value::String(next) = &page["cursor"] else { break };
+        cursor = Some(next.clone());
+    }
+    assert!(pages > 1);
+    assert_eq!(found, (1..=1500).map(|i| json!(format!("long{i}"))).collect::<Vec<_>>());
 }
 
 /// Neither would be hashed as the browser hashes it, and nothing would show it.

@@ -1,4 +1,4 @@
-//! Fixed brokers for the bundled plugin's chronological and ranked history reads.
+//! Chronological and ranked history reads.
 mod chronological;
 pub(super) mod cursor;
 mod ranked;
@@ -110,7 +110,6 @@ pub(super) async fn handle(
     let root = display(&workspace.path);
     let run = async {
         let Ok(endpoint) = app.native.acquire(deadline).await else { return Ok(blocked()) };
-        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let endpoint_retire = endpoint.clone();
         let scope = Scope { app: &app, workspace, endpoint, root, deadline, inventory: Mutex::new(None) };
         let work = async {
@@ -292,7 +291,7 @@ impl Scope<'_> {
     }
     /// Matches TS `session-history.ts:67-72` & `session-history-ranked.ts:73-75`: for any non-root
     /// worktree target, resolve native `GET /api/location` and confirm it echoes the exact owned
-    /// directory with no `workspaceID` before preparing plugins or calling the history RPC.
+    /// directory with no `workspaceID` before reading it.
     /// Returns the location it asked for, `None` for the root, which needs no check.
     async fn verify_native_location(&self, directory: &str) -> Result<Option<Value>, Option<Error>> {
         if self.workspace.location["directory"].as_str() == Some(directory) {
@@ -337,7 +336,7 @@ impl Scope<'_> {
         let answer = location_of(self.app, &self.endpoint, directory, left).await?;
         self.current().then_some(answer)
     }
-    /// The project the plugin would read for `directory`: the searched session's, or the one of
+    /// The project read for `directory`: the searched session's, or the one of
     /// the location OpenCode resolves under this very name. `location` is that answer, if already read.
     async fn project(
         &self,
@@ -389,44 +388,14 @@ impl Scope<'_> {
         source: Option<(&str, &Value)>,
         extra_fences: &[Arc<AtomicBool>],
         location: Option<Value>,
-    ) -> Option<Call> {
-        let project = self.project(&owned.directory, source, location);
+    ) -> Option<Value> {
         let (directory, deadline) = (&owned.directory, self.deadline);
-        let native =
-            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline, false).await;
-        let mut output = match native {
-            Some(output) => output,
-            None => {
-                let ready = self.deadline.min(Instant::now() + Duration::from_secs(5));
-                let still_valid = || {
-                    self.current()
-                        && owned.fences.iter().all(|f| f.load(Relaxed))
-                        && extra_fences.iter().all(|f| f.load(Relaxed))
-                };
-                history::prepare(self.app, &self.endpoint, &owned.directory, ready, still_valid).await?;
-                if extra_fences.iter().any(|f| !f.load(Relaxed))
-                    || !self.session_current(source).await
-                    || !self.owned_current(owned).await
-                {
-                    return None;
-                }
-                let left = self.remaining();
-                let (status, bytes) =
-                    history::rpc_with_timeout(self.app, &self.endpoint, &owned.directory, method, input, left)
-                        .await
-                        .ok()?;
-                let value: Value = serde_json::from_slice(&bytes).ok()?;
-                if status == Status::BAD_REQUEST
-                    && crate::opencode::native_rpc_absent(&value, status)
-                    && value["type"] == "rpc.method_not_found"
-                {
-                    return Some(Call::Unsupported);
-                }
-                if !status.is_success() {
-                    return None;
-                }
-                value.get("output")?.clone()
-            }
+        let mut output = if input["purpose"] == "prune" {
+            let token = input["cursor"].as_str().map(str::to_owned);
+            history::cleanup::list(self.app, &self.endpoint, source?.1, token, deadline).await?
+        } else {
+            let project = self.project(directory, source, location);
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline).await?
         };
         if extra_fences.iter().any(|f| !f.load(Relaxed)) || !self.current() || !self.session_current(source).await {
             return None;
@@ -453,7 +422,7 @@ impl Scope<'_> {
         // `restart_required` or `blocked`) immediately while the connection and deletion fences
         // hold, even if `worktree.updated` removed the queried location from inventory mid-RPC.
         if (action == "ranked" && output["status"] != "ranked") || self.owned_current(owned).await {
-            Some(Call::Result(output))
+            Some(output)
         } else {
             None
         }
@@ -545,11 +514,6 @@ async fn location_of(app: &crate::App, endpoint: &Endpoint, directory: &str, lef
     }
     let raw = crate::opencode::read_json(response, 128 * 1024).await.ok()?;
     Some(raw.get("data").unwrap_or(&raw).clone())
-}
-
-enum Call {
-    Result(Value),
-    Unsupported,
 }
 
 fn list(value: &Value) -> &[Value] {

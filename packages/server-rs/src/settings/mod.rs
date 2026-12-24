@@ -13,6 +13,7 @@ mod publish;
 mod remote_project_history;
 pub(crate) mod remote_servers;
 mod routes;
+pub(crate) mod sound_providers;
 mod store;
 
 use std::sync::Mutex;

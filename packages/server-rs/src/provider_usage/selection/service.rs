@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -30,7 +30,6 @@ const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
 /// How long a step check reuses an account's reading.
 const READING_TTL: Duration = Duration::from_secs(60);
 const MAX_READINGS: usize = 64;
-const MAX_HOOKED: usize = 64;
 
 /// The last answer about an account and the last time it was asked, kept apart: a call that is
 /// pending or cancelled leaves the answer readable.
@@ -49,18 +48,9 @@ pub(in crate::provider_usage) struct ConnectionInner {
     held: HashMap<String, String>,
     /// The account this service asked OpenCode to activate, until that switch is reported.
     requested: HashMap<String, String>,
-    /// Conversations the plugin's hook asked about, until their pause is reported or their turn ends.
-    pub(in crate::provider_usage) hooked: HashSet<String>,
 }
 
 impl ConnectionInner {
-    pub(in crate::provider_usage) fn hook_asked(&mut self, session_id: &str) {
-        if self.hooked.len() >= MAX_HOOKED {
-            self.hooked.clear();
-        }
-        self.hooked.insert(session_id.to_owned());
-    }
-
     /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
     /// A reading under the margin ends that: the account is then left like any other.
     pub(in crate::provider_usage) fn holds(
@@ -328,7 +318,6 @@ impl AccountService {
         {
             let mut inner = state.inner.lock().unwrap();
             inner.marks.turn_ended(session_id);
-            inner.hooked.remove(session_id);
         }
         // Before the failure dedupe below, which keeps only the first report of a refusal.
         if matches!(kind, "session.retry.scheduled" | "session.execution.failed") {

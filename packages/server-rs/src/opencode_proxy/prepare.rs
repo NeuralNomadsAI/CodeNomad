@@ -88,6 +88,7 @@ pub(super) async fn prepare_relay(
         inbox_or_background,
         instruction_entry,
         allow_subfolder: _,
+        row_only,
     } = *req;
     let AdmittedSession {
         actual,
@@ -341,20 +342,22 @@ pub(super) async fn prepare_relay(
             return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
         }
         if head.method != Method::GET {
-            let exact_root = tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-                _ = app.native.wait_retired(&endpoint) => {
-                    return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-                }
-                _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
-                result = tokio::time::timeout_at(
-                    proof_budget.deadline,
-                    Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
-                ) => {
-                    result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
-                },
-            };
+            // Git's proof of the opened folder guards writes into it; a row's own folder is proved above.
+            let exact_root = row_only
+                || tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => {
+                        return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+                    }
+                    _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
+                    result = tokio::time::timeout_at(
+                        proof_budget.deadline,
+                        Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
+                    ) => {
+                        result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
+                    },
+                };
             if !exact_root {
                 return Ok(PreparedRelay::Response(unavailable()));
             }
@@ -442,6 +445,7 @@ pub(super) async fn prepare_relay(
         session_list,
         target: &mut target,
         initial_checkout_root: initial_checkout_root.as_deref(),
+        row_only,
     }))
     .await?
     {

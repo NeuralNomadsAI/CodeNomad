@@ -8,7 +8,7 @@ async fn managed_fixture() -> Option<Prefix> {
     std::fs::create_dir_all(prefix.binary().parent().unwrap()).unwrap();
     std::fs::write(
         prefix.package().join("package.json"),
-        json!({"name": package::CLI, "version": "2.5.1",
+        json!({"name": package::CLI, "version": "2.7.1",
             "bin": {"opencode2": layout::DECLARED_BIN, "opencode": layout::DECLARED_BIN}})
         .to_string(),
     )
@@ -36,13 +36,13 @@ async fn regression_daemon_d6_failed_probe_cannot_stage_a_downgrade() {
     let Some(prefix) = managed_fixture().await else { return };
     let (registry, requests) = serve(b"{}".to_vec()).await;
     std::fs::write(".npmrc", format!("@opencode:registry={registry}/\n")).unwrap();
-    assert_eq!(installed(&prefix).version.as_deref(), Some("2.5.1"));
+    assert_eq!(installed(&prefix).version.as_deref(), Some("2.7.1"));
     assert!(matches!(probe_version(&prefix.binary().to_string_lossy(), Duration::from_secs(5)).await, Probed::Failed));
-    let error = install("2.4.2").await.unwrap_err();
+    let error = install("2.6.7").await.unwrap_err();
     let hits = requests.lock().unwrap().len();
     assert_eq!(hits, 0, "staging reached the synthetic registry after failed probe: {}", error.message);
     // The empty registry rejects the download, but a same-version repair must reach it.
-    install("2.5.1").await.unwrap_err();
+    install("2.7.1").await.unwrap_err();
     assert_eq!(requests.lock().unwrap().len(), 1);
 }
 

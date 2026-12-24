@@ -1,5 +1,5 @@
 //! Step 3 (Direct thread link + dedicated Slack thread + test delivery) inside
-//! Settings -> Remote Access -> Slack.
+//! Settings -> Chat -> Slack.
 use super::{
     Action, Preferences, Remote, SlackBridge, bridge::on_backend, bridge_state,
     channels_view::channel_display_name, is_bridge_ready,

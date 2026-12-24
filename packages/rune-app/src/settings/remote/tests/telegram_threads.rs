@@ -106,7 +106,7 @@ fn telegram_test_sent_clears_when_sse_changes_bound_topic_or_default_chat() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "initial bound topic A", |s| {
             s.remote.telegram.status_loaded()
         })

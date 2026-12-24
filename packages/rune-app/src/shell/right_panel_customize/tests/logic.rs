@@ -363,7 +363,6 @@ fn scope_change_resets_confirmation_and_pending_missions_flights() {
         confirm_disable_missions: true,
         missions_activation: Some(state::MissionsActivationFlight {
             backend: backend.clone(),
-            enabled: false,
             rx,
         }),
         queued_missions_activation: Some((backend.clone(), "/repo".into(), true)),

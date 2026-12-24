@@ -12,6 +12,8 @@ pub(crate) mod desktop_updates;
 pub(crate) mod meta;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod session_switch_ux_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod unanswered_selection_tests;
 #[cfg(all(test, target_os = "windows"))]
 pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,7 +58,9 @@ pub(crate) use sessions::bind as bind_for_test;
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
 
 pub(crate) fn selection_pending(s: &State) -> bool {
-    s.screen.launcher().is_some_and(|launcher| launcher.pending)
+    s.screen
+        .launcher()
+        .is_some_and(|launcher| launcher.pending || launcher.awaits_selection())
 }
 #[cfg(test)]
 mod tests;
@@ -73,6 +77,8 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
 pub(crate) use connection::browse_local;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::retry_local_server;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use connection::start_connection;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -189,6 +195,8 @@ pub struct Launcher {
     pub visits: Visits,
     pub connection: Option<Backend>,
     pub(crate) authentication_required: bool,
+    /// The local server is gone; Retry attaches again.
+    server_unavailable: bool,
     pub(crate) password_required: bool,
     #[cfg(not(target_arch = "wasm32"))]
     access_request: access_request::AccessRequest,
@@ -267,6 +275,8 @@ pub struct Launcher {
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
+    /// Folders a replaced local server dropped, by workspace ID: true until opened again.
+    lost_projects: std::collections::HashMap<String, bool>,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -358,10 +368,10 @@ impl Launcher {
         Self::with_boot(std::sync::Arc::new(|| {}), None)
     }
     pub fn blocks_prompt(&self) -> bool {
-        self.pending && !self.listing
+        self.pending && !self.listing || self.awaits_selection()
     }
     pub(crate) fn can_select_session(&self) -> bool {
-        !self.pending || self.pending_selection.is_some()
+        !self.pending || self.pending_selection.is_some() && !self.awaits_selection()
     }
     fn is_rebinding_failed(&self) -> bool {
         self.pending_selection
@@ -377,8 +387,11 @@ impl Launcher {
     }
     fn cancel_pending_selection(&mut self) -> Option<selection::PendingSelection> {
         let pending = self.pending_selection.take()?;
-        self.result = None;
-        self.pending = false;
+        // An awaited one holds no job: the job under way belongs to something else.
+        if !pending.awaited() {
+            self.result = None;
+            self.pending = false;
+        }
         self.adopt_recovered_for = None;
         Some(pending)
     }
@@ -442,6 +455,7 @@ impl Launcher {
             mission_navigation: None,
             rebinding_failed: false,
             target: String::new(),
+            answer: None,
         });
         self.pending_connection_generation = self.connection_generation;
         self.pending = true;
@@ -488,6 +502,10 @@ impl Launcher {
             && (self.catalogue_watch.is_none()
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
+    }
+    /// Whether a replaced server dropped this workspace.
+    pub(crate) fn lost_project(&self, id: &str) -> bool {
+        self.lost_projects.contains_key(id)
     }
     pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
@@ -608,6 +626,7 @@ impl Launcher {
             visits: Visits::default(),
             connection: None,
             authentication_required: false,
+            server_unavailable: false,
             password_required: false,
             #[cfg(not(target_arch = "wasm32"))]
             access_request: Default::default(),
@@ -678,6 +697,7 @@ impl Launcher {
             rebind_after_send: None,
             adopt_recovered_for: None,
             resume_after_job: false,
+            lost_projects: Default::default(),
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,

@@ -226,6 +226,7 @@ impl Backend {
         if !valid_id(id) || id.starts_with("ses_cn_schedule_") {
             return Err("invalid session".into());
         }
+        let mark = self.client.sse_hub().begin_undo_read();
         let response = self
             .client
             .get(format!(
@@ -310,6 +311,9 @@ impl Backend {
             .as_str()
             .filter(|id| valid_id(id))
             .map(str::to_owned);
+        self.client
+            .sse_hub()
+            .note_read_undo(&project.id, id, revert_boundary.as_deref(), mark);
         Ok((
             backend,
             info,

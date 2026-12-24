@@ -80,6 +80,7 @@ pub(super) async fn admit_location_and_session(
         inbox_or_background,
         instruction_entry,
         allow_subfolder,
+        row_only,
         ..
     } = req;
     let send_input = *send_input;
@@ -91,9 +92,11 @@ pub(super) async fn admit_location_and_session(
     let instruction_entry = *instruction_entry;
     let allow_subfolder = *allow_subfolder;
     let session = session.as_deref();
-    // Location reads are proved like conversation reads; the session list and writes keep the Git proof.
-    let location_read =
-        matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD) && route.as_str() != "/api/session";
+    // Location reads and writes of a conversation's row alone are proved like conversation reads; the
+    // session list and other writes keep the Git proof.
+    let location_read = *row_only
+        || matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD)
+            && route.as_str() != "/api/session";
     // Renaming, archiving and deleting a conversation address its own row.
     let session_row_write = session.is_some()
         && matches!(head.method, axum::http::Method::PATCH | axum::http::Method::DELETE)
@@ -148,9 +151,10 @@ pub(super) async fn admit_location_and_session(
         }
     };
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
-    // A conversation listed from a plain subfolder takes the same proof as a message sent to it.
+    // Changing more than the row of a plain subfolder's conversation takes the same proof as a message sent to it.
     let allow_subfolder = allow_subfolder
         || (session_row_write
+            && !location_read
             && crate::worktrees::plain_subfolder(app, workspace, native_directory.unwrap_or_default()).await);
     let bound_directory = session::bound_directory(cx, native_directory)?;
     let directory = if send_input || inbox_or_background || instruction_entry {

@@ -762,11 +762,11 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     drop(rt_cfg);
 
     // 3. Unsupported HostSupport result on a warm window stays on the current section (no silent
-    // jump to General) and invalidates deferred_open.
+    // jump to General) and invalidates deferred_open. Shortcuts asks the server nothing, so the
+    // only /api/meta to answer is HostSupport's.
     let http_unsup = Http::attested("srv-home", &["config-files"]);
-    let (mut rt_unsup, ready_unsup) =
-        setup_window(Section::Conversation, http_unsup.backend.clone());
-    assert_eq!(rt_unsup.state.section, Section::Conversation);
+    let (mut rt_unsup, ready_unsup) = setup_window(Section::Shortcuts, http_unsup.backend.clone());
+    assert_eq!(rt_unsup.state.section, Section::Shortcuts);
     rt_unsup.state.shared.borrow_mut().open_section = Some(Section::Servers);
     settle_host_meta(
         &mut rt_unsup,
@@ -780,7 +780,7 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
             "capabilities": []
         }),
     );
-    assert_eq!(rt_unsup.state.section, Section::Conversation);
+    assert_eq!(rt_unsup.state.section, Section::Shortcuts);
     assert!(rt_unsup.state.deferred_open.is_none());
     drop(rt_unsup);
 

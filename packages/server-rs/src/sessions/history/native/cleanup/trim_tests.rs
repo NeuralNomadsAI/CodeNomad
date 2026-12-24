@@ -1,8 +1,9 @@
 //! A trim removes whole exchanges for good: these rows, digests and receipts are what the
 //! plugin's `trimTransaction` writes on `fixture.sql`.
 use super::{
-    Source, Target,
+    Selection, Source, Target,
     gate::Marker,
+    list, prune,
     trim::{self, Request, history, walk, write},
 };
 use rusqlite::{Connection, params};
@@ -104,6 +105,18 @@ fn a_trim_writes_what_the_plugin_writes() {
     let source = Source { conn: &conn, split: true, blobs_dir: None, cancelled: &never };
     let preview = trim::preview(&source, &TARGET).unwrap();
     assert_eq!((&preview["revision"], &preview["count"]), (&json!(AFTER), &json!(0)));
+    // A cleanup lists the technical parts only now, once history is gone: both must still go through.
+    conn.execute_batch(
+        "UPDATE session_message SET data='{\"content\":[]}' WHERE id LIKE 'body%';
+         INSERT INTO session_message VALUES('new','t','assistant',210,1,1,
+           '{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"x\"}]}');",
+    )
+    .unwrap();
+    let source = Source { conn: &conn, split: true, blobs_dir: None, cancelled: &never };
+    let listed = list::page(&source, &TARGET, None).unwrap()["candidates"].clone();
+    let revision = listed[0]["revision"].as_str().unwrap();
+    let request = prune::Request { message: "new", revision, selection: Selection::All, counts: (Some(0), Some(1)) };
+    assert_eq!(prune::message(&mut conn, &marker(), &TARGET, None, &request)["status"], "pruned");
 }
 
 #[test]

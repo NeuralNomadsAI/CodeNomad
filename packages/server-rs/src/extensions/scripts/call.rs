@@ -112,25 +112,14 @@ pub(super) async fn call(
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
         let deadline = Instant::now() + CALL_TIMEOUT;
         let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
-        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let session = p.session_id.as_deref();
-        let plugin = |method: &'static str, session: Option<&str>, input: Value, limit: usize| {
+        let image = |method: &'static str, session: &str, input: Value| {
             let (app, workspace, endpoint, session) =
-                (app.clone(), workspace.clone(), endpoint.clone(), session.map(str::to_owned));
+                (app.clone(), workspace.clone(), endpoint.clone(), session.to_owned());
             async move {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                crate::sessions::pruning::panel_method(
-                    &app,
-                    &workspace,
-                    &endpoint,
-                    session.as_deref(),
-                    method,
-                    &input,
-                    limit,
-                    remaining,
-                )
-                .await
-                .map_err(|()| UNAVAILABLE)
+                crate::sessions::pruning::panel_method(&app, &workspace, &endpoint, &session, method, &input, deadline)
+                    .await
+                    .map_err(|()| UNAVAILABLE)
             }
         };
         let conversation = |mode: &'static str| {
@@ -150,17 +139,11 @@ pub(super) async fn call(
                 if let Some(cursor) = p.input.as_str() {
                     input["cursor"] = json!(cursor);
                 }
-                plugin("images", Some(session), input, 1024 * 1024).await?
+                image("images", session, input).await?
             }
             "images.read" => {
                 let session = session.ok_or(INVALID)?;
-                plugin(
-                    "imageRead",
-                    Some(session),
-                    json!({"sessionID": session, "target": p.input["target"]}),
-                    12 * 1024 * 1024,
-                )
-                .await?
+                image("imageRead", session, json!({"sessionID": session, "target": p.input["target"]})).await?
             }
             "images.status" => {
                 tokio::time::timeout_at(deadline, images_status(&app, &workspace, &endpoint, session, deadline))
@@ -173,19 +156,14 @@ pub(super) async fn call(
                     .map_err(|_| UNAVAILABLE)??
             }
             // The paths a prefill cites its images by: each target is checked again by the
-            // plugin, and one it refuses leaves `null`.
+            // reader, and one it refuses leaves `null`.
             "composer.references" => {
                 let session = session.ok_or(INVALID)?;
                 let targets = p.input.as_array().filter(|targets| (1..=16).contains(&targets.len())).ok_or(INVALID)?;
                 let mut paths = Vec::with_capacity(targets.len());
                 for target in targets {
-                    let found = plugin(
-                        "imageReference",
-                        Some(session),
-                        json!({"sessionID": session, "target": target}),
-                        16 * 1024,
-                    )
-                    .await?;
+                    let found =
+                        image("imageReference", session, json!({"sessionID": session, "target": target})).await?;
                     paths.push(found["path"].as_str().filter(|_| found["status"] == "path").map(str::to_owned));
                 }
                 json!({"paths": paths})

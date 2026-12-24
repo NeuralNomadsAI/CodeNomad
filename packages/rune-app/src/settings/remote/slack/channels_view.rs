@@ -1,5 +1,5 @@
 //! Pairing challenge (`pair <CODE>`) and paired Slack DMs management inside
-//! Settings -> Remote Access -> Slack.
+//! Settings -> Chat -> Slack.
 use super::{Action, Confirm, Preferences, Remote, SlackBridge, bridge::on_backend};
 use crate::strings::t;
 use codenomad_client::slack::{PairedChannel, SlackStatus};

@@ -13,6 +13,10 @@ const TAIL: &str = r#"{"data":[{"id":"a1","type":"assistant","time":{"created":2
 /// The same, the reply still being written.
 const OPEN_TAIL: &str = r#"{"data":[{"id":"a1","type":"assistant","time":{"created":2},"content":[{"type":"text","text":"ans"}]},{"id":"u1","type":"user","text":"question","time":{"created":1}}],"cursor":{}}"#;
 const EMPTY_TAIL: &str = r#"{"data":[],"cursor":{}}"#;
+const UNREADABLE: &str =
+    r#"{"status":"blocked","reason":"unavailable","cause":"unsupported_opencode"}"#;
+/// A message too large to serve: refused for good, the history still readable.
+const OVERSIZED: &str = r#"{"status":"blocked","reason":"unsupported_storage"}"#;
 
 /// A conversation whose window just gave up, on a server which holds its last two messages.
 fn given_up(bookmark: Bookmark) -> (State, ReadingLane, Arc<AtomicUsize>) {
@@ -25,7 +29,7 @@ fn given_up_on(
     session: &'static str,
     tails: &'static [&'static str],
 ) -> (State, ReadingLane, Arc<AtomicUsize>) {
-    let (mut state, lane, reads) = waiting_on(bookmark, session, tails);
+    let (mut state, lane, reads) = waiting_on(bookmark, session, tails, UNREADABLE);
     fail(&mut state, &lane);
     (state, lane, reads)
 }
@@ -35,6 +39,7 @@ fn waiting_on(
     bookmark: Bookmark,
     session: &'static str,
     tails: &'static [&'static str],
+    window: &'static str,
 ) -> (State, ReadingLane, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
@@ -55,7 +60,7 @@ fn waiting_on(
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 tails[counted.fetch_add(1, SeqCst).min(tails.len() - 1)]
             } else if request.contains("/session-history/window") {
-                r#"{"status":"blocked","reason":"unavailable","cause":"unsupported_opencode"}"#
+                window
             } else {
                 session
             };
@@ -231,6 +236,32 @@ fn an_unreadable_history_refuses_undo_and_redo() {
     assert!(!can_run(&state, BuiltinKind::Redo));
 }
 
+/// The preview stays for good, and the cleanup which shortens the conversation is needed there.
+#[test]
+fn a_window_refused_for_an_oversized_message_still_offers_cleanup_and_redo() {
+    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL], OVERSIZED);
+    let backend = state.transcript_display.messages.backend().unwrap().clone();
+    // The palette needs a conversation of an open project.
+    crate::gallery::shell::fixture(&mut state);
+    state.messages.clear();
+    state.phase = Phase::Loading;
+    state.composer.picker.bind(backend.clone());
+    fail(&mut state, &lane);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    let target = serde_json::json!({"type": "latest"});
+    assert!(crate::platform::block_on(backend.page(target)).is_err());
+    state
+        .transcript_display
+        .messages
+        .fixture_set_boundary(Some("u9"));
+    assert!(state.reader.as_ref().unwrap().provisional());
+    // Undo picks among rows of the window; redo and cleanup are proven by the server.
+    assert_eq!(
+        crate::shell::command_palette::history_writes(&state),
+        [false, true, true]
+    );
+}
+
 #[test]
 fn a_prompt_sent_while_the_last_messages_are_read_comes_after_them() {
     let (mut state, lane, _) = given_up(Bookmark::Latest);
@@ -323,7 +354,7 @@ fn a_reading_never_shortens_a_reply() {
 
 #[test]
 fn a_conversation_never_seen_gets_its_last_messages_once_opencode_answers() {
-    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL], UNREADABLE);
     state.phase = Phase::Reconnecting;
     state.stream_offline = true;
     assert!(crate::chat::view::awaiting_first_window(&state));
@@ -352,7 +383,7 @@ fn a_lost_read_of_the_last_messages_is_made_once_more() {
 
 #[test]
 fn a_signed_out_server_leaves_no_loading_state() {
-    let (mut state, _lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    let (mut state, _lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL], UNREADABLE);
     state.phase = Phase::Reconnecting;
     assert!(crate::chat::view::awaiting_first_window(&state));
     let mut launcher = crate::launcher::Launcher::fixture();
@@ -391,7 +422,7 @@ fn the_last_messages_cut_at_an_undo_stay_visible_once_it_is_confirmed() {
 /// A cleanup clears an installed window, and the next one is refused.
 #[test]
 fn a_cleanup_whose_window_is_refused_leaves_the_last_messages() {
-    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL], UNREADABLE);
     state.reader.as_mut().unwrap().installed = true;
     let cleaned = serde_json::json!({"id": "cleaned", "type": "user", "text": "before"});
     state.messages = vec![crate::history::decode_message(&cleaned).unwrap().into()];

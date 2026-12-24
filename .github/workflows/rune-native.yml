@@ -8,7 +8,6 @@ on:
       - 'Cargo.*'
       - 'packages/rune-app/**'
       - 'packages/server-rs/**'
-      - 'packages/opencode-plugins/**'
       - 'packages/desktop-speech/**'
       - 'crates/**'
       - 'docs/help/*.js'
@@ -35,8 +34,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 jobs:
-  plugins:
-    name: Bundled plugins (${{ matrix.os }})
+  scripts:
+    name: Structure and repository scripts (${{ matrix.os }})
     # Team pull requests are verified once after merge, by the push run on dev.
     if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
     runs-on: ${{ matrix.os }}
@@ -54,15 +53,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-opencode-bun
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Typecheck and build bundled OpenCode plugins
+      - name: Typecheck page scripts, check structure and run repository script tests
         run: |
           bun run typecheck
-          bun run --cwd packages/opencode-plugins build
-      - name: Run OpenCode plugin unit tests and runtime dependency checks
-        run: |
           bun run check:structure
-          bun run test:plugins --path-ignore-patterns='**/automation/page/native-programs.test.ts'
-          bun test --timeout 60000 ./scripts/check-structure.test.mjs ./scripts/test-runtime-globs.cjs ./.github/scripts/
+          bun test --timeout 60000 ./scripts/check-structure.test.mjs ./.github/scripts/
 
   headless:
     name: Headless Rune (${{ matrix.os }})
@@ -128,7 +123,7 @@ jobs:
       - name: Run Chromium preview and automation tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' }}
         run: |
-          for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./packages/opencode-plugins/src/automation/page/native-programs.test.ts; do
+          for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./crates/codenomad-desktop-webview/page/native-programs.test.ts; do
             if [[ -f "$suite" ]]; then bun test --timeout 60000 "$suite"; fi
           done
       - name: Check Rust formatting, lints and style policy

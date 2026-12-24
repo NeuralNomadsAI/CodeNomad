@@ -65,6 +65,7 @@ pub(super) struct MutationContext<'a> {
     pub session_list: bool,
     pub target: &'a mut reqwest::Url,
     pub initial_checkout_root: Option<&'a Path>,
+    pub row_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +136,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         session_list,
         target,
         initial_checkout_root,
+        row_only,
     } = ctx;
     let flags = MutationRoute::classify(route, &head.method, recheck.session);
     let body::ParsedBody {
@@ -174,7 +176,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     if send_input && !shell && recheck.session.is_some() {
         let now = tokio::time::Instant::now();
         let left = recheck.proof_budget.deadline.saturating_duration_since(now);
-        let until = now + crate::bundled_plugins::readiness::WAIT.min(left / 4);
+        let until = now + crate::tool_link::WAIT.min(left / 4);
         crate::tool_link::before_send(recheck.app, recheck.directory, until).await;
     }
     let mutation = Box::pin(fence::enter_mutation_fence(fence::FenceContext {
@@ -244,7 +246,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && !send_input
         && let Some(session) = recheck.session
     {
-        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs)).await?;
+        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs, row_only))
+            .await?;
     }
     Ok(MutationOutcome::Ready(PreparedMutation {
         fork: flags.fork,

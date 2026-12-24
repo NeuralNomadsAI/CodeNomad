@@ -189,7 +189,13 @@ impl State {
     }
 
     pub(crate) fn on_voice_call(&self) -> bool {
-        self.composer.live_voice.is_running() || self.direct_call.is_running()
+        self.composer.live_voice.is_running()
+            || self.direct_call.is_running()
+            || shell::direct::is_talking(self)
+    }
+
+    pub(crate) fn stop_talking(&mut self) {
+        shell::direct::stop_talking(self);
     }
 
     pub(crate) fn close_timeline_search(&mut self) {
@@ -613,6 +619,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
     changed |= shell::direct::poll(s, tx);
+    changed |= shell::direct::poll_zoom(s, now, tx);
     if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
         let opened = if backend.client.relayed() {
             launcher::open_remote_sidecar(s, sidecar, backend, tx)

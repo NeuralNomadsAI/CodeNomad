@@ -149,12 +149,13 @@ impl Actions {
     pub(crate) fn report_session_prune_error(
         &mut self,
         scope: &Rc<()>,
+        title: &'static str,
         message: String,
         return_focus: Option<String>,
     ) {
         self.push_error(ActionError {
             scope: Rc::downgrade(scope),
-            title: "commands.removeSessionTechnicalParts.failed.title",
+            title,
             message: ErrorMessage::Text(message),
             return_focus: return_focus.map(ReturnFocus::Control),
         });
@@ -297,26 +298,21 @@ impl Actions {
     #[cfg(test)]
     pub(crate) fn fixture_confirmation(&mut self, scope: &Rc<()>, preview: Option<PrunePreview>) {
         self.confirmation = preview.map(|preview| {
-            (
-                Rc::downgrade(scope),
-                PruneConfirmation::Single(preview),
-                None,
-            )
+            let confirmation = PruneConfirmation {
+                anchor: preview.message_id().to_owned(),
+                previews: vec![preview],
+            };
+            (Rc::downgrade(scope), confirmation, None)
         });
     }
 
     #[cfg(test)]
     pub(crate) fn fixture_turn_confirmation(&mut self, scope: &Rc<()>) {
-        self.confirmation = Some((
-            Rc::downgrade(scope),
-            PruneConfirmation::Turn {
-                anchor: "msg_1".into(),
-                tools: 1,
-                reasoning: 0,
-                targets: Vec::new(),
-            },
-            None,
-        ));
+        let confirmation = PruneConfirmation {
+            anchor: "msg_1".into(),
+            previews: Vec::new(),
+        };
+        self.confirmation = Some((Rc::downgrade(scope), confirmation, None));
     }
 
     #[cfg(test)]
@@ -344,7 +340,9 @@ impl Actions {
 }
 
 pub(super) fn available(s: &State) -> bool {
-    s.phase == Phase::Ready && settled(s)
+    s.phase == Phase::Ready
+        && settled(s)
+        && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
 }
 
 /// Forking copies completed messages, which OpenCode allows while the session runs (as Tauri
@@ -353,11 +351,21 @@ pub(super) fn available(s: &State) -> bool {
 pub(in crate::chat) fn can_fork(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && settled(s)
+        && shown_rows_actionable(s)
         && crate::launcher::can_change_session(s)
 }
 
 pub(in crate::chat) fn can_revert(s: &State) -> bool {
-    matches!(s.phase, Phase::Ready | Phase::Streaming) && settled(s) && !s.composer.device.busy()
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && settled(s)
+        && shown_rows_actionable(s)
+        && !s.composer.device.busy()
+}
+
+fn shown_rows_actionable(s: &State) -> bool {
+    s.reader
+        .as_ref()
+        .is_none_or(|reader| !reader.blocks_message_actions())
 }
 
 fn settled(s: &State) -> bool {
@@ -367,7 +375,6 @@ fn settled(s: &State) -> bool {
         && s.composer.unconfirmed_id().is_none()
         && !crate::git::placement_unconfirmed(s)
         && crate::chat::input_ready(s)
-        && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.messages.pending()
 }
 

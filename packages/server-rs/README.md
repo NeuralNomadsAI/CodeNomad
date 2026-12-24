@@ -21,7 +21,7 @@ Use `pair --invite --name <label> [--days N]` to create a one-use tunnel invitat
 
 `serve` prints its local and remote addresses and, with `--generate-token`, a bootstrap token. With `CODENOMAD_NATIVE_PARENT=1`, `src/host/native_parent.rs` exchanges native requests with the desktop parent; `codenomad:shutdown` drains the server and returns `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`. `--log-level` and `--log-destination` control the Rust log file (`src/host/log_file.rs`).
 
-Use `codenomad-rs upgrade [stable|preview|alpha]` on a portable server archive. It replaces the executable, `public/` and `plugins/` in the executable's directory. `upgrade --check` can run while the server is up; stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`src/host/upgrade/mod.rs`); set `TAURI_UPDATER_PUBKEY` to the intended feed's base64-encoded minisign public key before compiling a source build. The updater requires `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
+Use `codenomad-rs upgrade [stable|preview|alpha]` on a portable server archive. It replaces the executable and `public/` in the executable's directory. `upgrade --check` can run while the server is up; stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`src/host/upgrade/mod.rs`); set `TAURI_UPDATER_PUBKEY` to the intended feed's base64-encoded minisign public key before compiling a source build. The updater requires `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
 
 For a [signed user-service installation](install/README.md), use the service update procedure, which admits a signed release alongside the existing ones. Never replace files in a service-managed release directory in place: the active release and rollback target must remain unchanged.
 
@@ -41,7 +41,7 @@ Set a nonempty `CNRS_SERVER_PASSWORD` before starting the positional form, `code
 
 ```
 Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback──▶ OpenCode daemon
-   local: cookie session                    │  /instance relay, native reads, RPC to bundled plugins
+   local: cookie session                    │  /instance relay, database reads, agent tools
    remote: paired device over HTTPS         └─ event stream ◀── daemon /api/event
 ```
 
@@ -63,16 +63,16 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
-| `src/tool_link.rs`, `src/agent_tools.rs` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool), [`codenomad.direct`](../../dev-docs/DIRECT_CHANNEL.md#the-tool-without-the-plugin) and [`codenomad.session_search`](../../dev-docs/SESSION_HISTORY_QUERIES.md#the-tool-without-the-plugin) |
+| `src/tool_link.rs`, `src/agent_tools.rs` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool), [`codenomad.direct`](../../dev-docs/DIRECT_CHANNEL.md#the-agent-tool) and [`codenomad.session_search`](../../dev-docs/SESSION_HISTORY_QUERIES.md#agent-search-tool) |
 | `src/extensions/` | Panel extensions |
-| `src/bundled_plugins/` | Bundled plugin provisioning, readiness and lifecycle |
+| `src/opencode_folder.rs`, `older_install.rs` | OpenCode's configuration folder; removal of the plugin entries an older CodeNomad installed |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
 | `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy on loopback and opted-in direct HTTPS |
 | [`src/usage/`](src/usage/) | Settings › Stats: service totals, the display cache in `state.yaml` and [filtered project and tool usage](../../dev-docs/SETTINGS.md#reading-project-stats-without-changing-the-saved-period) |
-| `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
+| `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped RPC to the user's OpenCode plugins |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
-| `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. `engine/` runs the [Rust engine](../../dev-docs/MISSIONS_ENGINE.md). |
-| `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics |
+| `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; `engine/` runs the [Rust engine](../../dev-docs/MISSIONS_ENGINE.md). |
+| `src/automation/` | `inspect`, `act` and `screenshot` tools and the `automation-bridges/` registration by which servers see each other; browser and window requests forwarded to the desktop host; the server's own diagnostics |
 | `src/shared/` | Cross-domain helpers |
 | `contracts/`, `tests/fixtures/` | Checked-in schemas and request/response cases |
 | `install/` | User-service install, signed updates and rollback for Windows and Linux ([README](install/README.md)) |

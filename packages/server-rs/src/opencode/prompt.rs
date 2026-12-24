@@ -42,10 +42,21 @@ fn invalid_data() -> Error {
 fn invalid_file() -> Error {
     error(Status::BAD_REQUEST, "Prompt file does not belong to workspace")
 }
+/// The `;base64` marker in a data URI's metadata, in any case.
+pub(crate) static BASE64_MARKER: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i);base64(?:;|$)").unwrap());
+
+/// A data URI's metadata and payload; the `data:` prefix matches in any case.
+pub(crate) fn data_uri(uri: &str) -> Option<(&str, &str)> {
+    if !uri.get(..5)?.eq_ignore_ascii_case("data:") {
+        return None;
+    }
+    uri[5..].split_once(',')
+}
+
 fn inline_size(uri: &str) -> Option<usize> {
-    let (metadata, payload) = uri.get(5..)?.split_once(',')?;
-    static BASE64: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i);base64(?:;|$)").unwrap());
-    if BASE64.is_match(metadata) {
+    let (metadata, payload) = data_uri(uri)?;
+    if BASE64_MARKER.is_match(metadata) {
         let plain = payload.trim_end_matches('=');
         let padding = payload.len() - plain.len();
         if payload.len() % 4 != 0

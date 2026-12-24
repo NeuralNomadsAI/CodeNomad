@@ -100,6 +100,6 @@ Open **Status → Permissions** and expand **Always Allow rules** to inspect the
 1. Check the connection indicator and reconnect to the same backend/project.
 2. Let recovery reconcile pending native requests; known requests and drafts are retained if coverage is incomplete.
 
-Transient recovery failures retry in the background without creating notifications. If the bundled OpenCode plugin cannot list waiting requests, one notice per backend appears in the browser tab until recovery succeeds.
+Transient recovery failures retry in the background without creating notifications.
 
-An incomplete response is not an authoritative empty queue, and a missing-plugin notice is not permission to repeat a prompt, answer or approval. Configuration reload can cancel native Forms/permissions; do not use it as a routine request-refresh button. See [Troubleshooting](troubleshooting.md) and [OpenCode setup](opencode.md).
+An incomplete response is not an authoritative empty queue. Configuration reload can cancel native Forms/permissions; do not use it as a routine request-refresh button. See [Troubleshooting](troubleshooting.md) and [OpenCode setup](opencode.md).

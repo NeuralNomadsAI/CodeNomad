@@ -149,6 +149,9 @@ impl Folder {
     }
 }
 
+/// What a send waits for a cold folder to list the tools.
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
+
 /// Before a send that starts a turn: links its folder and waits until `until` for OpenCode to list the tools. Nothing
 /// waits for a linked folder, for one that cannot be linked, or when no tool is served. The send goes out either way.
 pub(crate) async fn before_send(app: &App, directory: &str, until: Instant) {

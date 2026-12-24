@@ -83,7 +83,7 @@ Give the proxy a certificate trusted by clients for `code.example.test`. Configu
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
-Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
+Use host loopback for Remote Control management (`/api/remote-control/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
 
 The `/api/sidecars` registration APIs are available to local clients and paired devices. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. For server management, see [Save a remote server](#saved-servers).
 

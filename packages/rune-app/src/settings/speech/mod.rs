@@ -1,30 +1,26 @@
-//! Preferences → Voice: prompt voice input toggle, playback settings, and API credentials.
+//! Preferences → Voice, and the Voice group of Preferences → Providers.
 mod capabilities;
 mod conversation;
 mod device;
-mod drafts;
 mod probes;
 mod shared;
+mod sound;
 #[cfg(test)]
 mod tests;
 mod view;
+mod voice;
 
 pub(super) use capabilities::CapState;
 pub(crate) use conversation::{
     engine_change_epoch, has_local_live_voice_consent, read_local_conversation_engine,
     remember_local_live_voice_consent,
 };
-pub(super) use drafts::{Direction, TextField};
 pub(super) use probes::{TestInputPhase, TestPlaybackPhase};
 pub(super) use shared::{ServerContext, ServerEffects, Shared};
 
-use super::preferences::{Owner, Preferences};
+use super::preferences::Preferences;
 use capabilities::{CapFlight, CapKey};
-use codenomad_client::settings::speech::{
-    SpeechCapabilities, SpeechSettings, build_speech_patch, normalize_speech_settings,
-    normalize_voice_conversation_config,
-};
-use drafts::{Drafts, SubmittedDraft};
+use codenomad_client::settings::speech::SpeechCapabilities;
 use rune::Waker;
 use serde_json::Value;
 
@@ -45,22 +41,30 @@ pub(super) enum Picker {
     // Constructed on desktop native builds; matched cross-platform.
     #[allow(dead_code)]
     DeviceEngine,
+    PlaybackProvider,
     PlaybackMode,
     TtsFormat,
     ConversationEngine,
+    SoundConnect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InfoTip {
     PromptVoiceInput,
     PlaybackMode,
-    TestPlayback,
-    SharedApiKey,
-    SharedBaseUrl,
-    SttApiKey,
-    SttBaseUrl,
-    TtsApiKey,
-    TtsBaseUrl,
+}
+
+/// Where the last save came from, to show its failure there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Card {
+    Dictation,
+    Playback,
+    /// The playback voice field.
+    PlaybackVoice,
+    Conversation,
+    /// Playback mode and output format.
+    Options,
+    Sound,
 }
 
 #[derive(Default)]
@@ -75,11 +79,14 @@ pub(super) struct Speech {
     cap_drop_gen: Option<u64>,
     cap_reload_epoch: u64,
     seen_saved_generation: u64,
-    submitted: Option<SubmittedDraft>,
-    pub(super) credentials_open: bool,
+    saved_from: Option<Card>,
+    /// The card whose chosen provider this device switches to once it is saved.
+    device_follows_save: Option<Card>,
+
     pub(super) open_picker: Option<Picker>,
     pub(super) info_open: Option<InfoTip>,
-    pub(super) drafts: Drafts,
+    pub(super) voice: voice::VoiceDraft,
+    pub(super) sound: sound::Sound,
     pub(super) device: device::DeviceSpeech,
     pub(super) conversation: conversation::VoiceConversation,
     pub(super) test_input: TestInputPhase,
@@ -104,19 +111,14 @@ impl Speech {
         self.device.close();
         self.stop_test_input();
         self.stop_test_playback();
-    }
-
-    fn clear_auth_credentials(&mut self) {
-        self.submitted = None;
-        self.drafts.clear_secrets();
-        self.conversation.clear_secrets();
+        self.sound.leave();
+        self.device_follows_save = None;
     }
 
     #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn suspend_for_auth(&mut self) {
         self.close();
         self.owner = None;
-        self.clear_auth_credentials();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -142,46 +144,62 @@ impl Speech {
         self.info_open.take().is_some()
     }
 
-    #[cfg(test)]
-    pub(super) fn cancel_drafts(&mut self, prefs: &mut Preferences) {
-        prefs.speech.clear_error();
-        self.submitted = None;
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let voice = self.capabilities_voice().map(str::to_owned);
-        self.drafts.reset(&saved, voice.as_deref());
-    }
-
-    pub(super) fn pending_patch(&self, saved: &SpeechSettings) -> Option<Value> {
-        build_speech_patch(
-            saved,
-            &self.drafts.to_speech_draft(),
-            self.separate_supported(),
-            self.capabilities_voice(),
-        )
-    }
-
-    pub(super) fn save(&mut self, prefs: &mut Preferences) {
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let Some(patch) = self.pending_patch(&saved) else {
-            return;
-        };
+    pub(super) fn save(&mut self, prefs: &mut Preferences, from: Card, patch: Value) -> bool {
         let Some(wake) = self
             .wake
             .clone()
             .or_else(|| prefs.window_wake.clone())
             .or_else(|| prefs.main_wake.clone())
         else {
+            return false;
+        };
+        // An earlier save left unconfirmed must not be completed by this one.
+        self.device_follows_save = None;
+        let started = prefs.start_speech_save(patch, &wake);
+        if started {
+            self.saved_from = Some(from);
+        }
+        started
+    }
+
+    fn save_failed(&self, prefs: &Preferences, card: Card) -> bool {
+        prefs.speech.failed && self.saved_from == Some(card)
+    }
+
+    /// The playback voice follows the provider in use, on a current answer only. The conversation
+    /// engine is this device's, so its voice follows it at once.
+    fn sync_voices(&mut self) {
+        if let Some(caps) = &self.cached_caps {
+            self.conversation.sync_voice(caps);
+        }
+        if self.cap_failed() || self.cap_flight.is_some() {
+            return;
+        }
+        let Some(caps) = self.cached_caps.as_ref() else {
             return;
         };
-        let submitted = self.drafts.capture_submitted(&patch);
-        if prefs.start_speech_save(patch, &wake) {
-            self.submitted = Some(submitted);
+        let playback = caps
+            .tts_provider
+            .as_deref()
+            .and_then(|id| caps.sound_provider(id));
+        match playback {
+            Some(provider) => self.voice.sync(
+                &provider.id,
+                provider.tts_voice.as_deref().unwrap_or_default(),
+            ),
+            None => self.voice = Default::default(),
         }
     }
 
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
         self.wake = Some(wake.clone());
-        prefs.show_speech(active);
+        let sound = self.sound.shown && self.sound.open;
+        if !sound {
+            self.sound.leave();
+        }
+        // Both pages read the same providers.
+        let reading = active || sound;
+        prefs.show_speech(reading);
         let prev_engine = self.device.engine;
         let mut changed = self.device.poll(wake, active);
         if self.device.engine != prev_engine && !matches!(self.test_input, TestInputPhase::Idle) {
@@ -197,33 +215,37 @@ impl Speech {
         if owner != self.owner.as_deref() {
             match owner {
                 None => {
-                    // Auth expired or temporarily offline: clear secrets, submitted key copies,
-                    // and implicit URL pins, and cancel in-flight reads/tests, while keeping
-                    // explicitly edited non-secret drafts for same-server sign-in recovery.
+                    // Auth expired or temporarily offline: clear typed keys and cancel in-flight
+                    // reads and tests, keeping other typed values for same-server sign-in.
                     self.owner = None;
                     self.cancel_cap_flight();
                     self.cap_seen_key = None;
                     self.stop_test_input();
                     self.stop_test_playback();
-                    self.clear_auth_credentials();
+                    self.sound.leave();
+                    self.open_picker = None;
+                    self.device_follows_save = None;
                     changed = true;
                 }
                 Some(new_owner) if self.binding_epoch == Some(epoch) => {
-                    // Same verified server re-authenticated: keep explicitly edited non-secret
-                    // drafts while ensuring stale credential state is cleared.
+                    // Same verified server re-authenticated.
                     self.owner = Some(new_owner.to_owned());
                     self.cancel_cap_flight();
                     self.cap_seen_key = None;
-                    self.clear_auth_credentials();
+                    self.sound.leave();
+                    self.open_picker = None;
+                    self.device_follows_save = None;
                     changed = true;
                 }
                 Some(new_owner) => {
-                    let open = self.credentials_open;
                     let device = self.device.clone();
+                    let mut sound = sound::Sound::default();
+                    (sound.shown, sound.open) = (self.sound.shown, self.sound.open);
                     *self = Self {
                         owner: Some(new_owner.to_owned()),
                         binding_epoch: Some(epoch),
-                        credentials_open: open,
+
+                        sound,
                         seen_saved_generation: prefs.speech.saved_generation(),
                         device,
                         wake: Some(wake.clone()),
@@ -243,42 +265,45 @@ impl Speech {
             self.stop_test_playback();
             changed = true;
         }
-        let writes_changed = prefs.poll_speech_writes();
-        changed |= writes_changed;
+        changed |= prefs.poll_speech_writes();
 
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let vc_saved = normalize_voice_conversation_config(prefs.saved(Owner::Server));
         let saved_gen = prefs.speech.saved_generation();
         if saved_gen != self.seen_saved_generation {
             self.seen_saved_generation = saved_gen;
-            if let Some(submitted) = self.submitted.take() {
-                self.drafts.reconcile_confirmed_save(&submitted, &saved);
-            } else {
-                self.drafts.sync_unedited(&saved, None);
+            if std::mem::take(&mut self.sound.submitted) {
+                self.sound.form = None;
             }
-            self.conversation.sync_config(&vc_saved, true);
+            match self.device_follows_save.take() {
+                Some(Card::Playback) => crate::platform::speech::system_voice::choose(false),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Card::Dictation) => {
+                    self.select_device_engine(device::DeviceEngine::Api, wake);
+                }
+                _ => {}
+            }
             if self.cap_state != CapState::Unsupported {
                 self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
                 self.cap_seen_key = None;
             }
             changed = true;
-        } else {
-            if prefs.speech.failed && !prefs.speech.saving() && !prefs.speech.needs_reconciliation()
-            {
-                self.submitted = None;
-                self.conversation.note_save_failed();
-            }
-            let voice = self.capabilities_voice().map(str::to_owned);
-            self.drafts.sync_unedited(&saved, voice.as_deref());
-            self.conversation.sync_config(&vc_saved, false);
+        } else if prefs.speech.failed
+            && !prefs.speech.saving()
+            && !prefs.speech.needs_reconciliation()
+        {
+            self.sound.submitted = false;
+            self.device_follows_save = None;
         }
 
         let caps_snapshot = self.cached_caps.clone();
         changed |= self
             .conversation
-            .poll(prefs, caps_snapshot.as_ref(), wake, active);
+            .poll(prefs, caps_snapshot.as_ref(), wake, reading);
 
-        changed |= self.poll_capabilities(prefs, &saved, wake, active);
+        changed |= self.poll_capabilities(prefs, wake, reading);
+        self.sync_voices();
+        if let Some(caps) = &self.cached_caps {
+            self.sound.sync(&caps.sound_providers);
+        }
 
         changed
     }

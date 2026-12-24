@@ -59,7 +59,10 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let mut layers = Vec::new();
         let initial_connecting = s.is_initial_connecting(&prefs);
         let (key, status, controls) = {
-            let status = if initial_connecting {
+            let status = if s.section == Section::Conversation && !prefs.can_reopen_home_auth() {
+                // The bridges page carries its own loading, error and empty states.
+                rune::el()
+            } else if initial_connecting {
                 rune_theme_codenomad::loading::status(t("rune.loading"))
             } else if prefs.can_reopen_home_auth() {
                 let mut notice = col()
@@ -81,7 +84,6 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 )
             } else if let Some(error) = match s.section {
                 Section::General => prefs.general_error(),
-                Section::Conversation => prefs.transcript_error(),
                 _ => None,
             }
             .or_else(|| {
@@ -93,10 +95,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     .child(layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
-                        |s: &mut Window| match s.section {
-                            Section::Conversation => s.shared.borrow_mut().retry_transcript(),
-                            _ => s.shared.borrow_mut().retry_general(),
-                        },
+                        |s: &mut Window| s.shared.borrow_mut().retry_general(),
                     ))
             } else if prefs.saved(Owner::Config).is_none() {
                 rune_theme_codenomad::loading::status(t("rune.loading"))

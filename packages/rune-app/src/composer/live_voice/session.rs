@@ -137,10 +137,12 @@ pub(crate) fn connect(
     live.open_call(backend, engine, start, &wake);
 }
 
-/// Stops dictation and spoken replies before a call claims the microphone and the speaker.
+/// Stops dictation, spoken replies and a thread's voice before a call claims the microphone and
+/// the speaker.
 pub(crate) fn silence_other_voices(s: &mut State) {
     s.composer.voice.cancel_dictation();
     crate::chat::speech::stop(s);
+    s.stop_talking();
 }
 
 #[cfg(test)]

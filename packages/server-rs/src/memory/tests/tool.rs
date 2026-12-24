@@ -143,34 +143,6 @@ async fn the_tool_acts_only_for_the_named_conversation_and_a_cancelled_write_is_
     assert!(tool_link::places(&app, &endpoint, &stop).await.contains(&directory));
 }
 
-/// The plugin's path to the same write: nothing is journaled once its request is dropped.
-#[tokio::test]
-async fn an_abandoned_bridge_write_is_not_done() {
-    let _git = crate::git::test_git_serial().await;
-    let base = temp("native-tool-bridge");
-    let project = base.join("project");
-    fs::create_dir(&project).unwrap();
-    let (address, _sockets) = opencode(&project, &base).await;
-    let app = memory_app(&base, crate::opencode::Native::test_connection(address));
-    open_memory_project(&app, project);
-    let held = lock::acquire(&base.join("memory"), None).await.unwrap();
-    let command = json!({ "action": "save", "scope": "global",
-        "content": { "title": "Abandoned", "type": "fact", "text": "Text." } });
-    tokio::select! {
-        _ = crate::memory::bridge(&app, "memory-input", "ses_memory", Some(command)) => panic!("the lock is held"),
-        _ = wait_for_memory_lock_candidate(&base) => {}
-    }
-    let left = async {
-        let waiting = |entry: fs::DirEntry| entry.file_name().to_string_lossy().starts_with("memory.lock.");
-        while fs::read_dir(&base).unwrap().flatten().any(waiting) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(5), left).await.expect("the write leaves the queue");
-    held.release().await.unwrap();
-    assert!(Store::new(&base).list(&Namespace::Global, None).await.unwrap().is_empty());
-}
-
 /// A lost socket: Missions must not count on its tools, the next one comes at once, and calls keep their order.
 #[tokio::test]
 async fn a_lost_link_comes_back_while_a_call_runs_and_the_next_call_waits_for_it() {

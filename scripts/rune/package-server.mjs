@@ -1,4 +1,4 @@
-// Package standalone `codenomad-rs` + `public/` + `plugins/` into a `.tar.gz` (Unix) or `.zip` (Windows).
+// Package standalone `codenomad-rs` + `public/` into a `.tar.gz` (Unix) or `.zip` (Windows).
 // Uses Node built-ins and the platform `tar` for Unix archives.
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -39,17 +39,18 @@ function copyTreeWithoutSymlinks(srcDir, stage, relative, files) {
   }
 }
 
-export function packageStandaloneServer({ serverExe, publicDir, pluginsDir, outPath }) {
-  if (!serverExe || !publicDir || !pluginsDir || !outPath) {
-    throw new Error("Usage: package-server.mjs --server-exe <path> --public-dir <dir> --plugins-dir <dir> --out <archive>")
+// The updaters up to 2.0.7 and the install scripts they shipped with refuse an archive without this file.
+const PLACEHOLDER = "plugins/codenomad/plugin.mjs"
+
+export function packageStandaloneServer({ serverExe, publicDir, outPath }) {
+  if (!serverExe || !publicDir || !outPath) {
+    throw new Error("Usage: package-server.mjs --server-exe <path> --public-dir <dir> --out <archive>")
   }
   const exeInfo = lstatSync(serverExe)
   if (!exeInfo.isFile() || exeInfo.isSymbolicLink()) {
     throw new Error(`Server binary must be a regular file: ${serverExe}`)
   }
-  for (const dir of [publicDir, pluginsDir]) {
-    if (!lstatSync(dir).isDirectory()) throw new Error(`Expected a directory: ${dir}`)
-  }
+  if (!lstatSync(publicDir).isDirectory()) throw new Error(`Expected a directory: ${publicDir}`)
 
   const isZip = outPath.toLowerCase().endsWith(".zip")
   const isTarGz = outPath.toLowerCase().endsWith(".tar.gz")
@@ -69,7 +70,9 @@ export function packageStandaloneServer({ serverExe, publicDir, pluginsDir, outP
     }
     const files = [binName]
     copyTreeWithoutSymlinks(publicDir, stage, "public", files)
-    copyTreeWithoutSymlinks(pluginsDir, stage, "plugins", files)
+    mkdirSync(path.dirname(path.join(stage, PLACEHOLDER)), { recursive: true })
+    writeFileSync(path.join(stage, PLACEHOLDER), "// CodeNomad ships no OpenCode plugin.\n")
+    files.push(PLACEHOLDER)
     assertServerPayload(stage, files, true)
 
     mkdirSync(path.dirname(absOut), { recursive: true })
@@ -79,7 +82,9 @@ export function packageStandaloneServer({ serverExe, publicDir, pluginsDir, outP
       writeFileSync(tmp, bytes)
     } else {
       // GNU tar reads a drive letter in the archive name as `host:file`: name it from its folder.
-      execFileSync("tar", ["-czf", `./${path.basename(tmp)}`, "-C", path.resolve(stage), binName, "public", "plugins"], {
+      // bsdtar would add macOS metadata entries to the archive.
+      const bare = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : []
+      execFileSync("tar", [...bare, "-czf", `./${path.basename(tmp)}`, "-C", path.resolve(stage), binName, "public", "plugins"], {
         cwd: path.dirname(absOut),
         windowsHide: true,
       })
@@ -101,14 +106,12 @@ function runCli(argv) {
     options: {
       "server-exe": { type: "string" },
       "public-dir": { type: "string" },
-      "plugins-dir": { type: "string" },
       out: { type: "string" },
     },
   })
   const result = packageStandaloneServer({
     serverExe: values["server-exe"],
     publicDir: values["public-dir"],
-    pluginsDir: values["plugins-dir"],
     outPath: values.out,
   })
   console.log(`Packaged ${path.basename(result.outPath)} (${result.size} bytes, sha256:${result.sha256})`)

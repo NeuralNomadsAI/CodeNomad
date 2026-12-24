@@ -137,6 +137,11 @@ impl Message {
         matches!(self.role.as_str(), "user" | "shell")
     }
 
+    /// The row holds less than the stored text: shortened, or too large to be sent.
+    pub fn text_is_partial(&self) -> bool {
+        self.truncated_user_digest().is_some() || self.parts.contains(&Part::TooLarge)
+    }
+
     pub fn truncated_user_digest(&self) -> Option<[u8; 32]> {
         match self.parts.last() {
             Some(Part::Text(text)) => text.user_digest,

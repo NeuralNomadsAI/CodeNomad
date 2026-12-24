@@ -161,6 +161,8 @@ pub(crate) fn bind_search(
     message: String,
     tx: &mut Tx,
 ) {
+    // This choice replaces a conversation still waiting to open.
+    super::super::selection::cancel_opening(s, tx);
     bind_at(s, b, title, None, slug, Some(message), false, None, tx);
 }
 
@@ -197,6 +199,15 @@ fn bind_at(
             .backend()
             .is_some_and(|old| old.same_checkout(&b)),
     });
+    // The transcript on screen is of this session, in a folder a replaced server dropped.
+    let reopened = transition.same_session
+        && !transition.changed_placement
+        && s.screen
+            .launcher()
+            .zip(s.transcript_display.scope())
+            .is_some_and(|(l, (_, workspace, session))| {
+                session == b.session && l.lost_project(workspace)
+            });
     let pending_adopt = s
         .screen
         .launcher_mut()
@@ -274,12 +285,18 @@ fn bind_at(
         transition.same_checkout,
     );
     let timeline_rebind = crate::timeline::rebind_state(s);
-    s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    if reopened {
+        s.transcript_display
+            .bind_reopened(&b.base, &b.workspace, &b.session);
+    } else {
+        s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    }
     s.transcript_display.messages.seed_backend(b.clone());
     crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
-    // Seed the new reader's reading position only within the same conversation occurrence.
-    if transition.reset_reader {
+    // Seed the new reader's reading position only within the same conversation occurrence, which
+    // includes its folder opened again after a replaced server.
+    if transition.reset_reader && !reopened {
         s.reader = None;
     }
     if transition.reset_session_surface {
@@ -434,9 +451,17 @@ fn hydrate_cold_preview(
             .is_some_and(|scope| s.session_snapshots.vouches(scope));
     // Binding is nothing better than the rows already on screen for this conversation: they stay
     // when no copy can be read for the bound scope, unless another placement is proven.
+    let boundary = cold.as_ref().and_then(|cold| cold.revert_boundary.clone());
+    // The list read before the click and the session agree on the undo: the copy ends before it.
+    let undone = boundary.is_some() && cold.as_ref().is_some_and(|cold| cold.undo == boundary);
     let cached_snapshot = cached_snapshot.or_else(|| {
-        let shown = cold.as_mut()?.shown.take()?;
-        (may_restore && !moved).then_some((shown, true))
+        let mut shown = cold.as_mut()?.shown.take()?;
+        // Last messages painted before the session was read may hold what is undone.
+        if !shown.hydrated && boundary.as_deref().is_some_and(|id| !shown.cut_at_undo(id)) {
+            return None;
+        }
+        // That undo is then why the placement differs.
+        (may_restore && (!moved || undone)).then_some((shown, true))
     });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
@@ -462,7 +487,7 @@ fn hydrate_cold_preview(
                     reader.mark_unhydrated_cached_preview(cold.fence.clone())
                 }
             {
-                cut = vouched && !lost;
+                cut = undone || vouched && !lost;
                 let hydrated = snapshot.hydrated;
                 let bookmark = snapshot.bookmark;
                 let skip = disk_skip;
@@ -504,10 +529,12 @@ fn hydrate_cold_preview(
             {
                 let (response, fence) = fast_tail.into_parts();
                 reader_mut.prefetch_fast_tail(response, fence, cold.revert_boundary);
-                if let Some((rows, has_older)) = reader_mut.take_fast_tail(bound_for_tail, |rows| {
-                    rows.iter()
-                        .any(|row| (hooks.row_has_visible_content)(s, row))
-                }) {
+                if let Some((rows, has_older)) =
+                    reader_mut.take_fast_tail(bound_for_tail, &s.wake, |rows| {
+                        rows.iter()
+                            .any(|row| (hooks.row_has_visible_content)(s, row))
+                    })
+                {
                     cut = true;
                     s.messages = rows;
                     s.can_older = has_older;

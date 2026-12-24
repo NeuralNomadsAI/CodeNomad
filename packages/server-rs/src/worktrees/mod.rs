@@ -484,8 +484,8 @@ pub(crate) async fn owns_location(app: &App, w: &Workspace, directory: &str, rea
     }
 }
 
-/// `read` answers a conversation read from the filesystem and the last known catalogue
-/// without awaiting Git. Writes and cleanup pass `false` and keep the fresh proof.
+/// `read` answers a conversation read, or a write of its row alone, from the filesystem and the last
+/// known catalogue without awaiting Git. Other writes and cleanup pass `false` and keep the fresh proof.
 pub(crate) async fn placement_for(
     app: &App,
     w: &Workspace,

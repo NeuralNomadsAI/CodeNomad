@@ -7,22 +7,5 @@
   "cycles": {
     "packages/rune-app/src": [],
     "packages/server-rs/src": []
-  },
-  "missionsGlobals": [
-    "runtime-hub.ts:codenomad.missions.cadence.v1",
-    "runtime-hub.ts:codenomad.missions.continuation-receipts.v1",
-    "runtime-hub.ts:codenomad.missions.due-callers.v1",
-    "runtime-hub.ts:codenomad.missions.lifecycle.v2",
-    "runtime-hub.ts:codenomad.missions.opening-acknowledgements.v1",
-    "runtime-hub.ts:codenomad.missions.opening-dispatches.v2",
-    "runtime-hub.ts:codenomad.missions.opening-paths.v1",
-    "runtime-hub.ts:codenomad.missions.pending-execution-events.v1",
-    "runtime-hub.ts:codenomad.missions.pending-usage.v1",
-    "runtime-hub.ts:codenomad.missions.project-locks.v1",
-    "runtime-hub.ts:codenomad.missions.queue-id.v1",
-    "runtime-hub.ts:codenomad.missions.registration-batches.v2",
-    "runtime-hub.ts:codenomad.missions.registration-moves.v1",
-    "runtime-hub.ts:codenomad.missions.reservations.v1",
-    "runtime-hub.ts:codenomad.missions.wake-paths.v1"
-  ]
+  }
 }

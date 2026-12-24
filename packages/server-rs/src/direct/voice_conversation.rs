@@ -251,7 +251,8 @@ async fn send(app: &Shared, principal: &Principal, session: Option<&str>, text: 
         }
     }
     if let Some(directory) = record["location"]["directory"].as_str() {
-        delivery::await_codenomad_tools(app, &endpoint, principal, directory).await;
+        let until = tokio::time::Instant::now() + crate::tool_link::WAIT;
+        crate::tool_link::before_send(app, directory, until).await;
     }
     let mut attempted = false;
     let sent = delivery::send_guarded(app, &endpoint, principal, id, Method::POST, "prompt", &payload, || {

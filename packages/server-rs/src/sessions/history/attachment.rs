@@ -1,6 +1,6 @@
 //! `GET /api/workspaces/:id/session-attachment/:session/:message/:index/:sha`:
-//! bounded user-file attachment download, read natively with session-pruning plugin fallback.
-use super::{Placement, Recheck, native, rpc};
+//! bounded user-file attachment download, read from the database.
+use super::{Placement, Recheck, native};
 use crate::{Error, Shared, auth::Principal, error, sessions::user_files};
 use axum::{
     Extension,
@@ -43,32 +43,6 @@ fn valid_attachment_output(output: &Value) -> bool {
     }
 }
 
-/// The `sessionAttachment` answer: read natively, else by the plugin, which only then is waited for.
-async fn ask(
-    app: &Shared,
-    placement: &Placement,
-    id: &str,
-    session: &str,
-    input: &Value,
-    deadline: Instant,
-) -> Result<Option<Value>, Error> {
-    if let Some(output) = native::attachment(app, placement, input.clone(), deadline).await {
-        return Ok(Some(output));
-    }
-    let directory = match placement.ready(app, id, session).await {
-        Ok(directory) => directory,
-        Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
-        Err(_) => return Ok(None),
-    };
-    let Ok((status, body)) = rpc(app, &placement.endpoint, directory, "sessionAttachment", input).await else {
-        return Ok(None);
-    };
-    if !status.is_success() {
-        return Ok(None);
-    }
-    Ok(serde_json::from_slice::<Value>(&body).ok().and_then(|mut reply| reply.get_mut("output").map(Value::take)))
-}
-
 pub async fn attachment(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -100,8 +74,8 @@ pub async fn attachment(
                 return Err(error(Status::CONFLICT, "Session location changed"));
             }
             let mut input = json!({"sessionID":session,"messageID":message,"fileIndex":index,"sha256":sha});
-            let output = ask(&app, &placement, &id, &session, &input, deadline)
-                .await?
+            let output = native::attachment(&app, &placement, input.clone(), deadline)
+                .await
                 .filter(valid_attachment_output)
                 .ok_or_else(missing)?;
             match placement.current(&app, &id, &session).await {
@@ -121,8 +95,7 @@ pub async fn attachment(
             // The base64 is not held through the second read.
             drop(output);
             input["confirm"] = true.into();
-            let confirmed =
-                ask(&app, &placement, &id, &session, &input, deadline).await?.filter(valid_attachment_output);
+            let confirmed = native::attachment(&app, &placement, input, deadline).await.filter(valid_attachment_output);
             if confirmed.is_none_or(|reply| reply["status"] != "current") {
                 return Err(missing());
             }

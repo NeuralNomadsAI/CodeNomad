@@ -27,7 +27,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::tab_strip_menu::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
-        shell::direct::layers(s, &mut layer);
+        shell::direct::layers(s, cx.is_reduced_motion(), &mut layer);
         layer.extend(shell::command_palette::overlay(s));
         layer.extend(chat::message_actions::error_overlay(s));
         #[cfg(any(

@@ -109,7 +109,6 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
-| Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
 ## Relay and privacy {#relay-privacy}
@@ -130,7 +129,7 @@ The native Telegram bridge mirrors Direct channel threads bidirectionally betwee
 
 Use **one dedicated Telegram bot per CodeNomad host**, separate from any other Telegram bot or relay: Telegram allows only one active `getUpdates` consumer per bot token, and keeping the Direct channel bot distinct avoids routing conflicts.
 
-1. On the host or a paired device, open **Settings → Remote Access → Telegram**.
+1. On the host or a paired device, open **Settings → Chat → Telegram**.
 2. Choose **Open BotFather** to create a dedicated bot with `/newbot` (or reuse an existing dedicated bot), paste the token into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it (protected by Windows DPAPI on Windows, the user login Keychain on macOS, or owner-only `0600` file permissions on Linux) and clears the input immediately.
 3. Choose **Create pairing code**, then scan the QR code, choose **Open in Telegram**, or send the generated `/pair <CODE>` command to your bot from a personal Telegram account. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
 4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Telegram topic** turned on to isolate each agent in its own named private Telegram topic, and choose **Link thread**. Use **Send test** to verify delivery and **Open topic** to jump straight to that topic in Telegram; the bridge shows **Ready** once linked and running.
@@ -144,7 +143,7 @@ Answer an agent's question from Telegram with its buttons or by typing a message
 
 The native Discord bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Discord DMs or private channels through Discord Gateway v10 without any public webhook endpoint.
 
-1. On the host or a paired device, open **Settings → Remote Access → Discord**.
+1. On the host or a paired device, open **Settings → Chat → Discord**.
 2. Choose **Open Discord Developer Portal** to create a dedicated Discord bot, paste its token into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Discord before saving it (Windows DPAPI, macOS user login Keychain, or `0600` file permissions on Linux) and clears the input immediately.
 3. Choose **Create pairing code**, copy the generated `!pair <CODE>` command with **Copy command**, and send it in a DM or private channel with the bot. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
 4. Under **Linked Direct threads**, pick a **Direct thread** and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.
@@ -156,7 +155,7 @@ Answer an agent's question from Discord with its buttons or by typing a message;
 
 The native Slack bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Slack direct messages over Socket Mode without any public webhook endpoint or exposed port.
 
-1. On the host or a paired device, open **Settings → Remote Access → Slack**.
+1. On the host or a paired device, open **Settings → Chat → Slack**.
 2. Choose **Open Slack Apps** to create a Slack app with Socket Mode enabled, paste its **Bot token (xoxb-)** and **App-level token (xapp-)**, and choose **Verify and save**. CodeNomad verifies both tokens with Slack before saving them (Windows DPAPI, macOS user login Keychain, or `0600` file permissions on Linux) and clears both inputs immediately.
 3. Choose **Create pairing code**, copy the generated `pair <CODE>` command with **Copy command**, and send it in a DM with the Slack app. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
 4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Slack thread** turned on to isolate each agent in its own Slack thread, and choose **Link thread**. Use **Send test** to verify delivery; the bridge shows **Ready** once linked and running.

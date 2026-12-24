@@ -25,10 +25,6 @@ Los servidores que requieren OAuth muestran **Inicio de sesión requerido**. Cua
 
 ## Activar plugins con ámbito Global o Proyecto {#plugins}
 
-Los plugins gestionados por CodeNomad quedan fuera de la lista ordinaria y de sus controles de activación, actualización y eliminación.
-
-En **Los plugins de CodeNomad requieren atención**, abre **i** para ver los detalles. Un plugin desactivado ofrece **Reactivar**; comprueba antes el ámbito de configuración mostrado.
-
 1. [Añade el plugin](#plugin-sources) o decláralo en la configuración de OpenCode; después abre **Estado → Plugins**.
 2. Pasa el puntero o enfoca su nombre para inspeccionar el origen, los fallos de ejecución y los detalles del destino de configuración.
 3. Cambia deliberadamente **Global** o **Proyecto**. Espera la escritura y usa **Actualizar controles de plugins** si el estado no está claro.
@@ -51,7 +47,7 @@ Para quitar un plugin, abre el menú junto a su nombre y elige **Quitar de Globa
 
 El código del plugin se ejecuta con tus permisos dentro de OpenCode. Una entrada de **Proyecto** se ejecuta cada vez que esa carpeta se abre en OpenCode, y los paquetes con partes para la aplicación de escritorio de OpenCode solo las cargan desde **Global**; la información emergente lo indica cuando ese paquete se declara en otro sitio. Aquí se rechazan las rutas locales, las variables de configuración y los ID de plugin: declara los plugins locales en el archivo de configuración. Se rechaza un paquete ya declarado en una configuración que se aplica a esta Location, sea cual sea su versión, rango o forma.
 
-La versión del paquete instalado aparece junto al nombre del plugin. En los plugins Git, los detalles incluyen el commit; si la versión no está disponible, aparece el commit de siete caracteres junto al nombre. Pasa el puntero o el foco por el nombre para ver los detalles, **Actualización disponible** y, si la instalación falló, el error con su referencia en el registro de OpenCode.
+La versión del paquete instalado aparece junto al nombre del plugin. En los plugins Git aparece ahí el commit de siete caracteres, y los detalles incluyen el commit. Pasa el puntero o el foco por el nombre para ver los detalles, **Actualización disponible** y, si la instalación falló, el error con su referencia en el registro de OpenCode.
 
 ## Adjuntar habilidades {#skills}
 

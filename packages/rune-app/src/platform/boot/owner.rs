@@ -82,7 +82,13 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                         detached.identity.clone(),
                     );
                 }
-                let guard = LocalHost::detached(state_directory, detached.data_dir);
+                let guard = LocalHost::detached(
+                    state_directory,
+                    config,
+                    detached.data_dir,
+                    detached.start_id,
+                    wake.clone(),
+                );
                 if out.send_blocking(Ok((detached.backend, guard))).is_ok() {
                     wake();
                 }
@@ -124,8 +130,9 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 stopping: stopping.clone(),
                 commands: Some(commands),
                 state_directory,
+                signals: Arc::default(),
                 #[cfg(not(mobile))]
-                detached_data_dir: None,
+                reattach: None,
             };
             if out.send_blocking(Ok((backend, guard))).is_ok() {
                 wake();

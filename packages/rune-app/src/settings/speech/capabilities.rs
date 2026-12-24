@@ -6,10 +6,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
-    settings::speech::{
-        SpeechCapabilities, SpeechCapabilitiesOutcome, SpeechSettings, js_trim,
-        read_speech_capabilities,
-    },
+    settings::speech::{SpeechCapabilities, SpeechCapabilitiesOutcome, read_speech_capabilities},
 };
 use rune::Waker;
 
@@ -53,21 +50,6 @@ impl Speech {
         self.cached_caps.as_ref()
     }
 
-    pub(in crate::settings) fn separate_supported(&self) -> bool {
-        // Keep `separateProviders` editable when capabilities are absent/unsupported (404/501)
-        // so `config.server.speech` stays configurable; preserve last valid capabilities on error.
-        self.cached_caps
-            .as_ref()
-            .is_none_or(|caps| caps.supports_separate_providers)
-    }
-
-    pub(in crate::settings) fn capabilities_voice(&self) -> Option<&str> {
-        self.loaded_capabilities()
-            .filter(|_| !self.cap_error && self.cap_flight.is_none())
-            .map(|c| c.tts_voice.as_str())
-            .filter(|v| !js_trim(v).is_empty())
-    }
-
     pub(in crate::settings) fn request_retry(&mut self, prefs: &mut Preferences) {
         if !prefs.speech.saving() && !prefs.speech.needs_reconciliation() {
             prefs.speech.clear_error();
@@ -86,7 +68,6 @@ impl Speech {
     pub(super) fn poll_capabilities(
         &mut self,
         prefs: &Preferences,
-        saved: &SpeechSettings,
         wake: &Waker,
         active: bool,
     ) -> bool {
@@ -175,8 +156,6 @@ impl Speech {
                         };
                     }
                 }
-                let voice = self.capabilities_voice().map(str::to_owned);
-                self.drafts.sync_unedited(saved, voice.as_deref());
             } else {
                 self.cap_seen_key = None;
                 if self.cap_state == CapState::Loading {
@@ -203,6 +182,8 @@ impl Speech {
             }
             self.cap_flight = Some((key, cancel, inbox));
             platform::spawn(async move {
+                // The first answer is slow, and kept: ask before the view does.
+                platform::speech::system_voice::available();
                 if let Some(outcome) =
                     platform::reads::cancellable(&cancelled, read_speech_capabilities(&backend))
                         .await

@@ -4,7 +4,7 @@ La autenticación de proveedores pertenece al servicio OpenCode conectado, no al
 
 ## Conectar un proveedor de modelos o búsqueda {#connect}
 
-1. Abre un espacio de trabajo y después **Configuración → Proveedores**. **Modelos** empieza expandido; expande **Búsqueda web** para los proveedores de búsqueda. **Imágenes** reúne los ajustes de imágenes.
+1. Abre un espacio de trabajo y después **Configuración → Proveedores**. **Modelos** empieza expandido; expande **Búsqueda web** para los proveedores de búsqueda. **Imágenes** reúne los ajustes de imágenes. **Voz**, los [proveedores de voz](#voice).
 2. En ese grupo, elige **Seleccionar proveedor** y después **Conectar**. Para un proveedor de modelos que ya aparece en la lista, usa **Añadir cuenta** (+) en su fila, también para su primera conexión.
 3. Para un proveedor de modelos, completa el **Método de autenticación** nativo ofrecido: clave API, OAuth o comando. Para OAuth, usa **Abrir página de autorización** y envía un código de autorización solo cuando se solicite. Los proveedores de búsqueda se conectan con una clave API.
 4. Comprueba la fila del proveedor configurado al terminar.
@@ -36,9 +36,9 @@ Con varias credenciales guardadas en una integración compatible, **Seleccionar 
 
 Antes de un mensaje o comando personalizado y tras un rechazo por cuota, CodeNomad solo deja una cuenta agotada. Al final de cada paso de un turno también cambia cuando una ventana de la cuenta actual llega al 95 % de uso, a una cuenta por debajo del 95 %. Si no hay ninguna, agota la cuenta actual y después toma la siguiente con cuota disponible. Una cuenta que elijas tú con un 95 % o más se mantiene hasta agotarse. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console, Claude y Google pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada. Mientras haya tres o más conversaciones trabajando con ese proveedor, el margen es del 90 % en lugar del 95 %.
 
-Cuando ninguna cuenta apta tiene cuota disponible, CodeNomad lee la hora de restablecimiento de la ventana agotada desde la lectura de uso del proveedor (tanto integrados como plugins) o desde la respuesta de error: si el restablecimiento ocurre en menos de 26 horas, programa el reintento nativo de OpenCode para esa hora (manteniendo el turno intacto hasta que lo detengas); de lo contrario detiene los reintentos repetidos. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
+Cuando un turno se detiene por un rechazo de cuota y el restablecimiento está anunciado en menos de 26 horas, CodeNomad reinicia la conversación una vez a esa hora. En un proveedor que admite **Seleccionar cuenta automáticamente**, la opción debe estar activada; cualquier otro proveedor, integrado o de plugin, no necesita ningún ajuste. La hora procede de la lectura de uso del proveedor o de su error. Hasta entonces, un aviso en la conversación muestra esa hora, y **Cancelar** anula el reinicio. CodeNomad nunca reinicia una conversación de subagente o de Mission, un turno que hayas detenido, una conversación en la que haya ocurrido algo desde entonces ni una cuyo modelo haya cambiado. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
-Con **Seleccionar cuenta automáticamente** activado, CodeNomad también cambia de cuenta durante la pausa de OpenCode antes de un nuevo intento. La pausa mantiene su duración: para usar la cuenta nueva de inmediato, detén el turno y vuelve a enviar. Cuando un turno falla por un rechazo de cuota, cambia de cuenta y reinicia la conversación una vez, sin mensaje visible. Si todas las cuentas están agotadas y una se restablece en menos de 26 horas, la reinicia a esa hora. Hasta entonces, un aviso en la conversación muestra esa hora, y **Cancelar** anula el reinicio. Nunca reinicia una conversación de subagente o de Mission, un turno que hayas detenido ni una conversación en la que haya ocurrido algo desde entonces.
+Con **Seleccionar cuenta automáticamente** activado, CodeNomad también cambia de cuenta durante la pausa de OpenCode antes de un nuevo intento. La pausa mantiene su duración: para usar la cuenta nueva de inmediato, detén el turno y vuelve a enviar. Cuando un turno falla por un rechazo de cuota, cambia de cuenta y reinicia la conversación una vez, sin mensaje visible.
 
 Cuando se agota la cuota, la cabecera de la sesión muestra **Cuota agotada** y una cuenta atrás. Sobre el cuadro de texto aparecen la hora local del próximo reintento automático y el proveedor, si se conoce. El aviso desaparece al terminar la espera y no se guarda en el historial.
 
@@ -111,6 +111,10 @@ Mantén tokens/cookies fuera del historial de shell, capturas e informes.
 Los cambios se guardan automáticamente. **Predeterminado / heredado** usa la configuración heredada o la elección nativa guardada; un valor de Proyecto prevalece sobre Global. **Desactivado** desactiva la búsqueda en el ámbito seleccionado; **Proveedor automático** solicita la selección automática nativa del proveedor. **Desconectar** elimina una clave de búsqueda guardada; una conexión proporcionada por una variable de entorno se etiqueta como de solo lectura y no tiene **Desconectar**.
 
 Las credenciales de búsqueda siguen siendo globales al servicio aunque la elección de proveedor tenga ámbito de Proyecto. Guardar una clave no la selecciona como búsqueda predeterminada. Para detalles de configuración nativa, consulta la [documentación de OpenCode](https://opencode.ai/v2/docs/) y la [configuración de OpenCode](opencode.md).
+
+## Proveedores de voz {#voice}
+
+En **Configuración → Proveedores**, expande **Voz**. Muestra **OpenAI**, **Gemini** y los servicios compatibles con la API de voz de OpenAI que añadas, cada uno con el estado de su clave, lo que sabe hacer y sus acciones. Añadir y editar abren un cuadro de diálogo; borrar una clave o quitar un servicio pide confirmación. Son ajustes del servidor CodeNomad, disponibles sin proyecto abierto, y [Voz](voice.md#configure) elige entre ellos.
 
 ## Generación y almacenamiento de imágenes {#images}
 

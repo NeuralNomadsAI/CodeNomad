@@ -27,6 +27,8 @@ mod drafts;
 mod elsewhere;
 #[cfg(test)]
 pub(crate) use elsewhere::fixture_drafts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use elsewhere::local_project_ids;
 pub(crate) use elsewhere::{forget_deleted_in, project_binding};
 mod idle_markers;
 #[cfg(test)]
@@ -50,7 +52,7 @@ mod session_targets;
 #[cfg(test)]
 use session_targets::can_open_session_target;
 pub(crate) use session_targets::{
-    SessionTarget, open_session_target, visit_loaded_session_targets,
+    SessionTarget, directory_backend, open_session_target, visit_loaded_session_targets,
 };
 mod snapshot;
 mod snapshot_fallback;

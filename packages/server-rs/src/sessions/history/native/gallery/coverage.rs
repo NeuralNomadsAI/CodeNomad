@@ -225,7 +225,7 @@ impl Reader<'_> {
                 continue;
             };
             let state = text(row, 5)?;
-            let stem = text(row, 6)?.map(|stem| self.paths.norm(stem)).transpose()?;
+            let stem = text(row, 6)?.and_then(|stem| self.paths.norm(stem).ok());
             let body = text(row, 7)?.unwrap_or("");
             let saved = SAVED.captures(body);
             let named = match &saved {
@@ -237,9 +237,9 @@ impl Reader<'_> {
                 && let Some(named) = named.map(|found| found.as_str())
                 && let Some(stem) = &stem
                 && self.paths.is_absolute(named)
-                && self.paths.stem_of(named)? == *stem
+                && self.paths.stem_of(named).ok().as_ref() == Some(stem)
             {
-                file = Some(self.paths.normalize(named)?);
+                file = self.paths.normalize(named).ok();
             }
             coverage.notices.push(Notice {
                 seq,

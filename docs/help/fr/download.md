@@ -22,7 +22,7 @@ Les versions de bureau embarquent l’application native, le backend `codenomad-
 
 ## Serveur Rust autonome {#standalone-server}
 
-Pour installer CodeNomad sans interface graphique, téléchargez l’archive correspondant à votre plateforme. Chaque archive contient `codenomad-rs`, son interface web et ses plugins.
+Pour installer CodeNomad sans interface graphique, téléchargez l’archive correspondant à votre plateforme. Chaque archive contient `codenomad-rs`, et son interface web.
 
 | Plateforme | Téléchargement |
 | --- | --- |

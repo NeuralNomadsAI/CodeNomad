@@ -1,121 +1,10 @@
 use super::{SettingsPicker, SettingsSelect, blend, stacked_controls};
 use crate::{
-    Space,
-    layout::{self, Layout},
+    layout,
     segmented::{CustomSegment, CustomSegmented, SegmentedActivation, SegmentedAvailability},
     tokens,
 };
-use rune::{El, col, el, row, text};
-
-pub fn preset_columns(viewport_width: f32) -> usize {
-    // BA79: match Solid `@container chat-settings (min-width: 42rem)` (672 px) where all 5 preset
-    // tiles sit on a single row, falling back to 2 columns in narrow containers.
-    if viewport_width <= 0.0 || viewport_width >= 672.0 {
-        5
-    } else {
-        2
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn preset_buttons<S: 'static>(
-    label: &str,
-    options: &[(&str, &str)],
-    selected: Option<usize>,
-    active_tag: &str,
-    disabled_tag: &str,
-    disabled: bool,
-    columns: usize,
-    choose: impl Fn(&mut S, usize) + Clone + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let accent = t.color("accent-primary");
-    let border_base = t.color("border-base");
-    let control_bg = t.color("surface-control");
-    let selected_fill = blend(accent, control_bg, if dark { 0.16 } else { 0.12 });
-    let selected_border = blend(accent, border_base, 0.72);
-    let label_font = rune::TextStyle::new(
-        t.number("font-size-sm").px(),
-        t.number("font-weight-medium").px(),
-    )
-    .lh(16.0);
-    let subtitle_size = t.number("font-size-xs").px();
-    let subtitle_font = rune::TextStyle::new(subtitle_size, t.number("font-weight-regular").px())
-        .lh(subtitle_size * t.number("line-height-normal").px());
-    crate::selection_controls::RadioGroup::new("transcript-presets", label)
-        .roving(false)
-        .container(
-            col()
-                .full_width()
-                .equal_columns(columns.max(1))
-                .separate(Space::Sm),
-        )
-        .items(options.iter().enumerate().map(|(index, &option)| {
-            let (option, subtitle) = option;
-            let active = selected == Some(index);
-            let choose = choose.clone();
-            let fill = if active { selected_fill } else { control_bg };
-            let border_color = if active { selected_border } else { border_base };
-            let mut card = row()
-                .full_width()
-                .min_w(0.0)
-                .min_h(64.0)
-                .fill(fill)
-                .border(1.0, border_color)
-                .children(active.then(|| el().w(3.0).full_height().fill(accent).a11y_hidden()))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .pad(Space::Sm)
-                        .separate(Space::Xs)
-                        .items_start()
-                        .justify_start()
-                        .child(
-                            text(option)
-                                .font(label_font)
-                                .color(t.color("text-primary"))
-                                .wrap()
-                                .a11y_hidden(),
-                        )
-                        .child(
-                            text(subtitle)
-                                .font(subtitle_font)
-                                .color(t.color("text-muted"))
-                                .wrap_anywhere()
-                                .a11y_hidden(),
-                        ),
-                )
-                .focus_ring(2.0, 2.0, kit.c.border_focus);
-            if !disabled {
-                card = card.hover(t.color("surface-hover"));
-            }
-            #[cfg(target_arch = "wasm32")]
-            let desc = [
-                Some(subtitle),
-                active.then_some(active_tag),
-                disabled.then_some(disabled_tag),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
-            #[cfg(not(target_arch = "wasm32"))]
-            let _ = (active_tag, disabled_tag);
-            #[cfg(not(target_arch = "wasm32"))]
-            let desc = subtitle;
-            let key = format!("transcript-preset-{index}");
-            crate::selection_controls::Radio::custom(key.clone(), option, active, card)
-                .key(key)
-                .description(desc)
-                .disabled(disabled)
-                .on_select(move |s: &mut S| choose(s, index))
-        }))
-        .build()
-}
+use rune::{El, row, text};
 
 pub fn segments<S: 'static>(
     label: &str,
@@ -205,12 +94,7 @@ pub fn theme_segments<S: 'static>(
 pub(super) const PICKER_WIDTH: f32 = 320.0;
 const WIDE_PICKER_WIDTH: f32 = 360.0;
 pub(super) const LANGUAGE_PICKER_WIDTH: f32 = 180.0;
-const COMPACT_PICKER_WIDTH: f32 = 136.0;
 const PALETTE_PICKER_WIDTH: f32 = 160.0;
-
-pub(super) fn table_width(compact: bool) -> f32 {
-    if compact { COMPACT_PICKER_WIDTH } else { 200.0 }
-}
 
 /// Segments whose selection commits a change. Navigation only moves focus.
 #[cfg(test)]
@@ -284,10 +168,6 @@ pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSele
 
 pub fn wide_stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     wide_picker(key, label, options).step_closed(true)
-}
-
-pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> SettingsSelect {
-    sized_picker(key, label, options, table_width(compact))
 }
 
 pub fn build_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {

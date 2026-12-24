@@ -109,7 +109,6 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
-| Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
 
 ## Relais et confidentialité {#relay-privacy}
@@ -130,7 +129,7 @@ Le pont Telegram natif relie les fils du Fil direct dans les deux sens entre Cod
 
 Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul consommateur `getUpdates` actif par jeton de bot, et garder ce bot séparé évite tout conflit de routage.
 
-1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Accès distant → Telegram**.
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Telegram**.
 2. Choisissez **Ouvrir BotFather** pour créer un bot dédié avec `/newbot` (ou réutilisez un bot dédié existant), collez le jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer (protégé par Windows DPAPI sous Windows, par le Trousseau de session sous macOS ou par des permissions fichier `0600` réservées au propriétaire sous Linux) et efface immédiatement le champ.
 3. Choisissez **Créer un code d'appairage**, puis scannez le code QR, choisissez **Ouvrir dans Telegram**, ou envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel. Chaque code expire après **dix minutes**, autorise **dix tentatives** et ne réussit qu’**une seule fois**.
 4. Dans **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un sujet Telegram dédié** activé pour isoler chaque agent dans son propre sujet privé nommé, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la réception et **Ouvrir le sujet** pour ouvrir directement ce sujet dans Telegram ; le pont affiche **Prêt** une fois relié et actif.
@@ -144,7 +143,7 @@ Répondez à la question d’un agent depuis Telegram avec ses boutons ou en éc
 
 Le pont natif Discord reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés ou salons privés Discord appairés via Discord Gateway v10, sans aucun point de terminaison webhook public.
 
-1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Accès distant → Discord**.
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Discord**.
 2. Choisissez **Ouvrir le portail développeur Discord** pour créer un bot Discord dédié, collez son jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Discord avant de l’enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement le champ.
 3. Choisissez **Créer un code d'appairage**, copiez la commande `!pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé ou dans un salon privé avec le bot. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
 4. Sous **Fils directs reliés**, choisissez un **Fil direct**, puis **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
@@ -156,7 +155,7 @@ Répondez à la question d’un agent depuis Discord avec ses boutons ou en écr
 
 Le pont natif Slack reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés Slack appairés via Socket Mode, sans aucun webhook public ni port exposé.
 
-1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Accès distant → Slack**.
+1. Sur l’hôte ou un appareil appairé, ouvrez **Paramètres → Chat → Slack**.
 2. Choisissez **Ouvrir Slack Apps** pour créer une application Slack avec Socket Mode activé, collez son **Jeton du bot (xoxb-)** et son **Jeton d'application (xapp-)**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie les deux jetons auprès de Slack avant de les enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement les deux champs.
 3. Choisissez **Créer un code d'appairage**, copiez la commande `pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé à l’application Slack. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
 4. Sous **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un fil Slack dédié** activé pour isoler chaque agent dans son propre fil Slack, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.

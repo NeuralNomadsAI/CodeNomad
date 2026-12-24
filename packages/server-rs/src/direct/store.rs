@@ -10,7 +10,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use super::model::{
     Choice, DeliveryState, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, FormCard, FormStatus,
-    MAX_MESSAGES_PER_THREAD, MAX_STORE_BYTES, MAX_THREADS, MessageKind, PersistedStore, Sender, SourceRef,
+    MAX_MESSAGES_PER_THREAD, MAX_STORE_BYTES, MAX_THREADS, MessageFile, MessageKind, PersistedStore, Sender, SourceRef,
     ThreadTarget, new_id, new_opencode_message_id,
 };
 use crate::{fs_util::private_io, shared::panic_guard::Lock};
@@ -278,6 +278,7 @@ impl DirectState {
             sender: Sender::Agent,
             kind: input.kind,
             text: input.text,
+            files: Vec::new(),
             choices: input.choices,
             in_reply_to: None,
             choice_id: None,
@@ -307,7 +308,12 @@ impl DirectState {
 
     /// Records (or looks up) a human reply under its `client_message_id` and persists it as
     /// `Pending` with a stable OpenCode `msg_...` ID BEFORE any upstream POST is attempted.
-    pub fn prepare_user_reply(&self, input: ReplyInput, now_ms: u64) -> Result<PreparedReply, StoreError> {
+    pub fn prepare_user_reply(
+        &self,
+        input: ReplyInput,
+        files: Vec<MessageFile>,
+        now_ms: u64,
+    ) -> Result<PreparedReply, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let inner = self.load_locked(&mut slot)?;
         let idx = inner
@@ -325,6 +331,7 @@ impl DirectState {
             .cloned()
         {
             if existing.text != input.text
+                || existing.files != files
                 || existing.in_reply_to != input.in_reply_to
                 || existing.choice_id != input.choice_id
                 || existing.source_ref != input.source_ref
@@ -379,6 +386,7 @@ impl DirectState {
             sender: Sender::User,
             kind: MessageKind::Reply,
             text: input.text,
+            files,
             choices: Vec::new(),
             in_reply_to: input.in_reply_to,
             choice_id: input.choice_id,

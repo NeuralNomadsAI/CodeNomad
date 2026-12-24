@@ -528,7 +528,7 @@ fn schedule_only_edit_omits_unchanged_metadata_fields() {
     });
     assert_eq!(
         debug_ed.build_request().unwrap_err(),
-        "missions.recurrence.profilesRequired"
+        "missions.control.mutation.error"
     );
 }
 

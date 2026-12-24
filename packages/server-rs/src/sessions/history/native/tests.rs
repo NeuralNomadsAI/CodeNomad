@@ -392,7 +392,7 @@ fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
         .unwrap();
     assert!(matches!(read_outline_in_tx(&db_seq, &req, None, false, &|| false), Err(ReadError::Fallback(_))));
 
-    // Split JSON rejected by serde_json (lone UTF-16 surrogate in parsed text) but valid in SQLite -> Fallback (not blocked).
+    // A lone UTF-16 surrogate, which serde_json alone refuses, is read.
     let db_surr = mk(true);
     db_surr
         .execute(
@@ -400,10 +400,7 @@ fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
             [r#"{"content":[{"type":"text","text":"\uD800"}]}"#],
         )
         .unwrap();
-    assert_eq!(
-        read_outline_in_tx(&db_surr, &req, None, true, &|| false).unwrap_err(),
-        ReadError::Fallback("serde_json_mismatch")
-    );
+    assert!(read_outline_in_tx(&db_surr, &req, None, true, &|| false).is_ok());
 }
 
 #[test]

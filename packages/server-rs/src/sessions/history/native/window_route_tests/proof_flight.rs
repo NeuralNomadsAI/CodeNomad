@@ -93,11 +93,11 @@ async fn windows_waiting_for_a_proof_hold_no_navigation_slot() {
             tokio::task::yield_now().await;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
-        tokio::time::timeout(Duration::from_secs(3), window("ses_plugin")).await
+        tokio::time::timeout(Duration::from_secs(3), window("ses_unwitnessed")).await
     };
     let (first, second, other) = tokio::join!(window("ses_1"), window("ses_1"), other);
     let other = other.expect("a slot is free");
-    assert_eq!(other["messages"][0]["text"], "from-plugin-fallback", "{other}");
+    assert_eq!(other["status"], "blocked", "{other}");
     assert_eq!(first["messages"][0]["text"], "hello native", "{first}");
     assert_eq!(second["messages"][0]["text"], "hello native", "{second}");
 }
@@ -130,9 +130,9 @@ async fn a_server_writing_at_the_same_moment_costs_one_more_write() {
 }
 
 #[tokio::test]
-async fn without_a_plugin_a_window_waits_for_a_proof_slower_than_three_seconds() {
+async fn a_window_waits_for_a_proof_slower_than_three_seconds() {
     let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
-    let h = harness("proof-without-plugin").await;
+    let h = harness("proof-slow-window").await;
     h.state.write_takes.store(3500, Relaxed);
     let body = json!({ "sessionID": "ses_1", "target": { "kind": "latest" } });
     let reply = h.client.post(format!("{}/window", h.base)).json(&body).send().await.unwrap();

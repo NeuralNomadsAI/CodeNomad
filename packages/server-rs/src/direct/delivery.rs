@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use axum::http::{Method, StatusCode as Status, header};
 use serde_json::{Value, json};
 
-use super::model::{DirectMessage, DirectThread, format_session_prompt};
+use super::model::{DirectMessage, DirectThread, ReplyFile, format_session_prompt};
 use crate::{
     App, Error, Shared,
     auth::Principal,
@@ -18,7 +18,8 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(4);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The native message returns its attached files inline; the client's prompt recovery reads it under the same bound.
+const MAX_MESSAGE_BYTES: usize = 2 * crate::opencode::prompt::BODY_LIMIT;
 const MAX_ERROR_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,36 +335,18 @@ async fn put_session_environment(
     Ok(())
 }
 
-/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them, those of the plugin on
-/// the history path's readiness check and those of this server on its link, at most `readiness::WAIT` for both, and
-/// lets the caller send either way.
-pub(super) async fn await_codenomad_tools(
-    app: &Shared,
-    endpoint: &Arc<opencode_wire::Endpoint>,
-    principal: &Principal,
-    dir: &str,
-) {
-    let deadline = tokio::time::Instant::now() + crate::bundled_plugins::readiness::WAIT;
-    let plugin = tokio::time::timeout_at(deadline, async {
-        app.prepare_extensions(endpoint).await;
-        if crate::bundled_plugins::lifecycle::provisioning_active(endpoint)
-            && !crate::bundled_plugins::lifecycle::check_cached_ready(app, endpoint, dir).await
-        {
-            crate::sessions::prepare_location(app, endpoint, dir, deadline, || principal.live().is_ok()).await;
-        }
-    });
-    let _ = tokio::join!(plugin, crate::tool_link::before_send(app, dir, deadline));
-}
-
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
 /// Pins one daemon `Endpoint` across ownership check, fail-closed reconciliation, pre-send
 /// environment/permission gates, and `POST /api/session/{id}/prompt`.
+#[allow(clippy::too_many_arguments)]
 pub async fn deliver_reply(
     app: &Shared,
     principal: &Principal,
     thread: &DirectThread,
     reply: &DirectMessage,
+    files: Vec<ReplyFile>,
     choice_label: Option<&str>,
+    spoken: bool,
     needs_reconcile: bool,
 ) -> Result<DeliveryOutcome, String> {
     let opencode_message_id = reply
@@ -389,14 +372,27 @@ pub async fn deliver_reply(
     }
     // Before `send_guarded`: the wait must not hold the cleanup and worktree fences.
     if let Some(dir) = record["location"]["directory"].as_str() {
-        await_codenomad_tools(app, &endpoint, principal, dir).await;
+        let until = tokio::time::Instant::now() + crate::tool_link::WAIT;
+        crate::tool_link::before_send(app, dir, until).await;
     }
 
-    let payload = json!({
+    let mut payload = json!({
         "id": opencode_message_id,
-        "text": format_session_prompt(thread, reply, choice_label),
+        "text": format_session_prompt(thread, reply, choice_label, spoken),
         "delivery": "steer",
     });
+    if !files.is_empty() {
+        // Under the stored names; the contents move into the payload without a copy.
+        payload["files"] = files
+            .into_iter()
+            .zip(&reply.files)
+            .map(|(file, kept)| {
+                let mut native = json!({ "name": kept.name });
+                native["uri"] = file.uri.into();
+                native
+            })
+            .collect();
+    }
     send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
         app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
             eprintln!("direct delivery attempt persistence failed: {err:?}");

@@ -8,6 +8,7 @@ use std::{
 
 mod cold_progressive;
 mod reconnect;
+mod reopen;
 mod selection;
 mod warm_disk_and_prefetch;
 mod warm_preview;
@@ -26,6 +27,8 @@ struct Gates {
     moved: Arc<Mutex<std::collections::HashSet<String>>>,
     reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
+    /// The server was replaced: it lists no folder and opens one under a new ID.
+    restarted: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -194,6 +197,17 @@ async fn ux_fixture(
                             .send_open("", format!("data: {frame}\n\n").as_bytes())
                             .await;
                     }
+                    return;
+                }
+                if path.ends_with("/instance/api/session") {
+                    let reverted = gates.reverted.lock().unwrap().clone();
+                    let rows: Vec<_> = reverted
+                        .iter()
+                        .map(|(id, boundary)| session_record_with_revert(id, Some(boundary)))
+                        .collect();
+                    request
+                        .reply(200, json!({"data": rows, "cursor": {}}))
+                        .await;
                     return;
                 }
                 if path.ends_with("/session-history/window")
@@ -453,7 +467,18 @@ async fn ux_fixture(
                         .await;
                     return;
                 }
-                let value = if path == "/api/meta" {
+                let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
+                let value = if path == "/api/workspaces" && restarted {
+                    if request.header.starts_with("POST") {
+                        json!({
+                            "id": "reopened",
+                            "location": { "directory": "/private" },
+                            "requestId": request.body["requestId"],
+                        })
+                    } else {
+                        json!([])
+                    }
+                } else if path == "/api/meta" {
                     json!({
                         "apiContract": 1,
                         "serverId": "ux-switch-fixture",

@@ -134,7 +134,6 @@ fn late_patch_after_reconnect_cannot_publish_stale_worktree_or_unlock_writes() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         let patch_req = http.accept().await;
@@ -179,7 +178,6 @@ fn late_patch_after_reconnect_cannot_publish_stale_worktree_or_unlock_writes() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
 
@@ -313,7 +311,6 @@ fn failed_reconciliation_does_not_auto_retry_until_refresh_and_mcp_uses_neutral_
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         http.accept()

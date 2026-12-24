@@ -111,8 +111,6 @@ export function createFixtureContext(flags, files) {
     autoExpandActiveSubsessions: undefined,
     followUpBehavior: undefined,
     transcriptSettings: {},
-    failEverythingOnce: false,
-    failConfigReadOnce: false,
     appearancePreferences: {mode:'light',light:{scheme:{id:'light'}}},
     stateWrites: [],
     notificationRouting: undefined,

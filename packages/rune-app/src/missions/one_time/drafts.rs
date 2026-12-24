@@ -384,19 +384,6 @@ impl EditDraft {
                 {
                     req.schedule_enabled = Some(form.start_on_creation);
                 }
-                // Preserve inherited choices on schedules created with partial profiles.
-                let explicit = cfg.launch.is_none()
-                    || self.initial_profiles.as_ref().is_some_and(|p| {
-                        p.validate_explicit_for_template(self.initial_template)
-                            .is_ok()
-                    });
-                if explicit
-                    && !profiles
-                        .as_ref()
-                        .is_some_and(|p| p.validate_explicit_for_template(form.template).is_ok())
-                {
-                    return Err("missions.recurrence.profilesRequired");
-                }
             } else if cfg.launch.is_some() {
                 req.launch = Some(None);
             }

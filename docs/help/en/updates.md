@@ -35,10 +35,10 @@ Desktop installation saves window state, closes all windows of the profile, and 
 
 1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.
 2. Stop the running `codenomad-rs` process using its normal process or service control.
-3. Replace the `codenomad-rs` binary and both sibling directories, `public/` and `plugins/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
+3. Replace the `codenomad-rs` binary and its sibling directory, `public/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
 4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
-For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
+For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary and web bundle in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 

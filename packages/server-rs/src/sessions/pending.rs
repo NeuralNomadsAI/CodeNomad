@@ -1,7 +1,6 @@
 //! Pending questions and permissions of a workspace, from OpenCode's list routes.
 mod candidate;
 mod native;
-mod plugin;
 #[cfg(test)]
 mod tests;
 
@@ -16,8 +15,6 @@ use std::{path::Path, sync::atomic::Ordering::Relaxed, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 use candidate::{Batch, Candidate};
-pub use plugin::CODENOMAD_PLUGIN;
-pub(super) use plugin::{PluginPollMode, await_plugin_with_mode, plugin_absent, poll_plugin_until_mode};
 
 use crate::{
     App, Error, Shared, Workspace, error, unavailable,

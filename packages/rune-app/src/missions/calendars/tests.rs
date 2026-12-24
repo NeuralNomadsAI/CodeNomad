@@ -275,11 +275,16 @@ fn editor_validates_launch_when_and_opaque_replacement() {
             .is_some()
     );
 
-    // Clearing explicit profiles on a calendar that had them fails locally with profilesRequired.
+    // Clearing the profiles goes back to the native defaults, which Compare cannot use.
     opaque_ed.profiles = None;
     assert_eq!(
+        opaque_ed.build_request().unwrap().configuration.profiles,
+        Some(Default::default())
+    );
+    opaque_ed.template = codenomad_client::missions::Template::Compare;
+    assert_eq!(
         opaque_ed.build_request().unwrap_err(),
-        "missions.recurrence.profilesRequired"
+        "missions.compare.compare-models-required"
     );
 }
 

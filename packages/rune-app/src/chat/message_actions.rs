@@ -31,7 +31,6 @@ pub(crate) use menu::error_overlay;
 pub(super) use menu::{
     actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus, restore,
 };
-use pruning::delete_parts_with_anchor;
 pub(crate) use pruning::refresh_after_session_prune;
 pub(in crate::chat) use pruning::{
     can_delete_parts, delete_parts_with_focus, has_backend, reasoning_target, show_delete_parts,
@@ -41,6 +40,12 @@ pub(crate) use revert::{read_revert, undo_last};
 use state::available;
 pub(crate) use state::has_authoritative_history;
 pub(in crate::chat) use state::{can_fork, can_revert};
+
+/// Whether the message menu offers its writes, fork and edit.
+#[cfg(test)]
+pub(crate) fn writes(s: &State) -> [bool; 3] {
+    [available(s), can_fork(s), can_revert(s)]
+}
 
 /// Entering Shell consumes `!` and can leave the text unchanged.
 pub(super) type DraftSnapshot = Box<dyn Fn(&State) -> bool>;
@@ -52,14 +57,10 @@ pub(super) fn empty_draft_snapshot() -> DraftSnapshot {
     })
 }
 
-pub(super) enum PruneConfirmation {
-    Single(PrunePreview),
-    Turn {
-        anchor: String,
-        tools: usize,
-        reasoning: usize,
-        targets: Vec<PrunePartTarget>,
-    },
+/// What the cleanup of the response ending at `anchor` removes, once confirmed.
+pub(super) struct PruneConfirmation {
+    anchor: String,
+    previews: Vec<PrunePreview>,
 }
 
 #[derive(Clone)]
@@ -136,17 +137,14 @@ enum Intent {
     Edit(Row),
     Restore,
     PreviewPrune(String),
-    Prune(PrunePreview),
-    PruneParts {
-        anchor: Option<String>,
-        targets: Vec<PrunePartTarget>,
-    },
+    Prune(PruneConfirmation),
+    PruneParts(Vec<PrunePartTarget>),
 }
 
 enum Outcome {
     Edit { id: String, text: String },
     Restore,
-    PreviewPrune(PrunePreview),
+    PreviewPrune(PruneConfirmation),
     Pruned,
 }
 

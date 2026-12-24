@@ -35,6 +35,30 @@ pub(crate) fn on_menu(
     }
 }
 
+/// A Direct thread's links open web and mail addresses only: a file link would resolve in the
+/// main window's session rather than the thread's.
+pub(crate) fn on_open_external(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
+    use rune_theme_codenomad::markdown::{LinkClick, link_click};
+    move |s, href, tx| {
+        if s.current_scope(&scope) && link_click(tx) != LinkClick::Other {
+            open_external(href, tx);
+        }
+    }
+}
+
+/// Their menu, which leaves the transcript's selection alone.
+pub(crate) fn on_menu_external(
+    scope: Rc<()>,
+    locale: &'static str,
+) -> impl Fn(&mut State, &str, (f32, f32), &mut Tx) {
+    let look = rune_theme_codenomad::layout::popup_menu_look();
+    move |s, href, press, tx| {
+        if s.current_scope(&scope) {
+            menu(href, press, &scope, locale, look.clone(), tx);
+        }
+    }
+}
+
 pub(crate) fn help(href: &str) -> Option<String> {
     help_for_origin(href, crate::platform::web_origin().as_deref())
 }

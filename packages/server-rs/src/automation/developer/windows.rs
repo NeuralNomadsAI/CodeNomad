@@ -58,7 +58,6 @@ impl Windows {
         let window = Arc::new(Attachment { run, computer, channel: Channel::default() });
         state.windows.push(window.clone());
         // A server without its own window offers the desktop tools from its first attached one.
-        crate::shared::plugin_lease_sync().notify_one();
         Some(window)
     }
 

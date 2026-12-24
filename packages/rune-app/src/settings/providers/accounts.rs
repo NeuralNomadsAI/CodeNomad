@@ -18,6 +18,7 @@ pub(super) fn card<S: 'static>(
     catalog: &Catalog,
     provider: &ListedProvider,
     disabled: bool,
+    last: bool,
     layers: &mut Vec<El>,
     access: fn(&mut S) -> &mut Catalog,
 ) -> El {
@@ -51,7 +52,7 @@ pub(super) fn card<S: 'static>(
         .separate(Space::Sm)
         .child(chrome::provider_card_header(
             &provider.name,
-            info_btn,
+            Some(info_btn),
             manage_btn,
         ));
 
@@ -63,7 +64,7 @@ pub(super) fn card<S: 'static>(
         body = body.child(accounts_controls(catalog, provider, busy, layers, access));
     }
 
-    chrome::card(body).key(format!("provider-{}", provider_id))
+    chrome::listed_card(body, last).key(format!("provider-{}", provider_id))
 }
 
 fn accounts_controls<S: 'static>(

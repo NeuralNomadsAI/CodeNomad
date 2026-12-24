@@ -6,7 +6,7 @@ pub(crate) const REFERENCE: &str = "reference-v1";
 pub(super) const FILE_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const FILE_COUNT: usize = 128;
 
-pub(super) fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 

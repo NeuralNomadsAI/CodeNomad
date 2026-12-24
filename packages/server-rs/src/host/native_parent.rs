@@ -48,13 +48,6 @@ async fn exchange(method: &str, params: Value, deadline: Duration) -> Result<Val
     exchange_until(method, params, jiff::Timestamp::now().as_millisecond() + deadline.as_millis() as i64).await
 }
 
-pub async fn request_until(method: &str, params: Value, deadline: i64) -> Result<Value, String> {
-    if !available() {
-        return Err("Native control is unavailable in this host".into());
-    }
-    exchange_until(method, params, deadline).await
-}
-
 async fn exchange_until(method: &str, params: Value, deadline: i64) -> Result<Value, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = oneshot::channel();

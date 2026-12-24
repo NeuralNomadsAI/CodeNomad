@@ -350,13 +350,13 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
     assert.equal(path.dirname(bin), temp)
     assert(search.includes(await realpath(tools)))
     for (const name of forges) assert.equal((await stat(path.join(bin, name + suffix))).nlink, 1)
-    const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
     const evalArgs = typeof globalThis.Bun !== "undefined" ? ["-e"] : ["--input-type=module", "-e"]
     const evalEnv = typeof globalThis.Bun !== "undefined" ? { ...env, BUN_BE_BUN: "1" } : env
     const child = spawnSync(process.execPath, [...evalArgs, `
-      import { runProcess } from ${JSON.stringify(transport.href)};
-      const results = await Promise.all(${JSON.stringify(forges)}.map(name => runProcess(name, ["api"])));
-      console.log(JSON.stringify(results.map(({ code, stderr }) => [code, stderr.trim()])));
+      import { execFile } from "node:child_process";
+      const run = name => new Promise(resolve => execFile(name, ["api"], { windowsHide: true }, (error, _, stderr) => resolve([error?.code, stderr.trim()])));
+      const results = await Promise.all(${JSON.stringify(forges)}.map(run));
+      console.log(JSON.stringify(results));
     `], { cwd: root, env: evalEnv, windowsHide: true, encoding: "utf8", timeout: 5_000 })
     assert.equal(child.status, 0, child.error?.message ?? child.stderr)
     assert.deepEqual(JSON.parse(child.stdout), forges.map(() => [1, "Forge CLI access is unavailable in private fixtures"]))

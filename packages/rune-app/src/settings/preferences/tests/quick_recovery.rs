@@ -152,6 +152,48 @@ fn audit_prefs_failed_config_refresh_leaves_advanced_toggle_recoverable() {
 }
 
 #[test]
+fn message_content_shows_a_failed_save_with_retry() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        prefs.set_transcript(None, "everything");
+        let write = poll_next_request(&mut prefs, &listener).await;
+        write.reply(503, json!({})).await;
+        let read = poll_next_request(&mut prefs, &listener).await;
+        read.reply(200, json!({"settings":{}})).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_error() == Some("settings.preferenceSaveFailed")
+        })
+        .await;
+
+        let mut root = crate::init();
+        root.phase = crate::Phase::Ready;
+        *root.settings.shared.borrow_mut() = prefs;
+        let shared = root.settings.shared.clone();
+        let mut rt = rune::Runtime::new(
+            root,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (960.0, 760.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let click = |rt: &mut rune::Runtime<crate::State>, key: &str| {
+            let (x, y) = rt.find(key).expect(key);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        };
+        click(&mut rt, transcript_filters::TRIGGER);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("Could not save the preference."), "{tree}");
+        click(&mut rt, "filters-retry");
+        shared.borrow_mut().poll();
+        let reread = request(&listener).await;
+        assert!(reread.first.starts_with("GET /api/storage/config/ui"));
+    });
+}
+
+#[test]
 fn message_content_recovers_from_a_transient_outage_on_reconnect_and_reopen() {
     platform::block_on(async {
         let (listener, prefs) = fixture().await;

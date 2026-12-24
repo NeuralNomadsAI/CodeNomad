@@ -3,12 +3,12 @@
  * never receive it. `engine.cases.json` holds the TS engine's outputs that its Rust port in the
  * Tauri host must match. */
 import { writeFileSync } from "node:fs"
-import { engineCases } from "../packages/opencode-plugins/src/automation/page/engine-cases"
-import { nativeDeveloperPrograms } from "../packages/opencode-plugins/src/automation/developer-programs"
-import { nativeFunctionRegistry } from "../packages/opencode-plugins/src/automation/page/functions"
-import { DIAGNOSTICS } from "../packages/opencode-plugins/src/automation/page/diagnostic-events"
+import { engineCases } from "../crates/codenomad-desktop-webview/page/engine-cases"
+import { nativeDeveloperPrograms } from "../crates/codenomad-desktop-webview/page/developer-programs"
+import { nativeFunctionRegistry } from "../crates/codenomad-desktop-webview/page/functions"
+import { DIAGNOSTICS } from "../crates/codenomad-desktop-webview/page/diagnostic-events"
 const write = (file: string, value: unknown) =>
-  writeFileSync(new URL(`../packages/opencode-plugins/src/automation/page/${file}`, import.meta.url), JSON.stringify(value, null, 2) + "\n")
+  writeFileSync(new URL(`../crates/codenomad-desktop-webview/page/${file}`, import.meta.url), JSON.stringify(value, null, 2) + "\n")
 write("functions.generated.json", nativeFunctionRegistry())
 write("functions.application.generated.json", nativeFunctionRegistry(true))
 write("developer.generated.json", nativeDeveloperPrograms())

@@ -172,6 +172,24 @@ pub(super) fn is_workspace_location_mutation(route: &str, method: &Method) -> bo
     is_mcp_toggle(route, method) || is_plugin_package_action(route, method)
 }
 
+/// `/api/session/{id}`: the conversation's own row.
+pub(super) fn is_session_row(route: &str) -> bool {
+    route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'))
+}
+
+/// Whether a request on a conversation's row changes nothing but that row: a deletion, a rename or
+/// an archive. It writes nothing in the folder, so it proves that folder as a read does, without Git.
+/// A `PATCH` naming anything else changes what the conversation may run and keeps the write proof.
+pub(super) fn changes_only_the_row(method: &Method, body: &[u8]) -> bool {
+    match *method {
+        Method::DELETE => true,
+        Method::PATCH => serde_json::from_slice::<serde_json::Map<String, Value>>(body).is_ok_and(|fields| {
+            !fields.is_empty() && fields.keys().all(|key| matches!(key.as_str(), "title" | "archived"))
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn is_background_shell_route(route: &str, method: &Method) -> bool {
     match *method {
         Method::GET => {

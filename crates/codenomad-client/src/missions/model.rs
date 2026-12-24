@@ -56,14 +56,6 @@ impl ExecutionProfile {
         }
         Ok(())
     }
-
-    pub fn is_explicit(&self) -> bool {
-        self.agent.as_deref().is_some_and(execution_id)
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|model| execution_id(&model.provider_id) && execution_id(&model.id))
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -100,29 +92,6 @@ impl Profiles {
             match (a, b) {
                 (Some(left), Some(right)) if !left.same_model(right) => {}
                 _ => return Err("compare playbook requires two distinct models".into()),
-            }
-        }
-        Ok(())
-    }
-
-    /// Calendar-backed Missions require explicit agent + model for the coordinator
-    /// and every role of the selected playbook (matching `launch-policy.ts`).
-    pub fn validate_explicit_for_template(&self, template: Template) -> Result<()> {
-        self.validate_for_template(template)?;
-        if !self
-            .coordinator
-            .as_ref()
-            .is_some_and(ExecutionProfile::is_explicit)
-        {
-            return Err("calendar Mission requires an explicit coordinator profile".into());
-        }
-        let roles = self
-            .roles
-            .as_ref()
-            .ok_or("calendar Mission requires explicit role profiles")?;
-        for role in template.allowed_roles() {
-            if !roles.get(*role).is_some_and(ExecutionProfile::is_explicit) {
-                return Err("calendar Mission requires explicit profile for every role".into());
             }
         }
         Ok(())

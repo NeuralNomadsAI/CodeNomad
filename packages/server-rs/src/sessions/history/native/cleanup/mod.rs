@@ -7,6 +7,7 @@ mod audit;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod list;
 mod prune;
 #[cfg(test)]
 mod prune_tests;
@@ -26,7 +27,7 @@ use super::{
     window_rows::{bytes_expr, parts_sql},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Statement, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -160,34 +161,67 @@ fn with_answer<T>(
     message_id: &str,
     then: impl FnOnce(Result<&Js<'_>, Unreadable>) -> T,
 ) -> Result<T, ReadError> {
-    let bytes = if source.split { bytes_expr(true) } else { "octet_length(raw.data)".into() };
-    let sql = format!(
-        "SELECT CASE WHEN octet_length(raw.data) <= {MESSAGE_LIMIT} THEN raw.data END, {bytes} \
-         FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id \
-         WHERE raw.id=?1 AND raw.session_id=?2 AND raw.type='assistant' AND s.directory=?3 AND s.project_id=?4 \
-         AND s.workspace_id IS NULL"
-    );
+    with_stored(source, &mut source.answers()?, target, message_id, |stored| {
+        let (mut message, bytes) = match stored {
+            Ok(found) => found,
+            Err(unreadable) => return Ok(then(Err(unreadable))),
+        };
+        Ok(match inline_media(source, &mut message, bytes)? {
+            None => then(Ok(&message)),
+            Some(unreadable) => then(Err(unreadable)),
+        })
+    })
+}
+
+/// The statements of [`with_stored`], prepared once for all the answers of one read.
+struct Answers<'c> {
+    row: Statement<'c>,
+    parts: Option<Statement<'c>>,
+}
+
+impl<'c> Source<'c> {
+    fn answers(&self) -> Result<Answers<'c>, ReadError> {
+        let bytes = if self.split { bytes_expr(true) } else { "octet_length(raw.data)".into() };
+        let sql = format!(
+            "SELECT CASE WHEN octet_length(raw.data) <= {MESSAGE_LIMIT} THEN raw.data END, {bytes} \
+             FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id \
+             WHERE raw.id=?1 AND raw.session_id=?2 AND raw.type='assistant' AND s.directory=?3 AND s.project_id=?4 \
+             AND s.workspace_id IS NULL"
+        );
+        let row = self.conn.prepare(&sql).map_err(|_| self.failed("cleanup_row_query"))?;
+        let parts = if self.split {
+            Some(self.conn.prepare(&parts_sql()).map_err(|_| self.failed("cleanup_parts_prepare"))?)
+        } else {
+            None
+        };
+        Ok(Answers { row, parts })
+    }
+}
+
+/// Gives `then` an answer of the session as it is stored, with its stored size.
+fn with_stored<T>(
+    source: &Source<'_>,
+    answers: &mut Answers<'_>,
+    target: &Target<'_>,
+    message_id: &str,
+    then: impl FnOnce(Result<(Js<'_>, i64), Unreadable>) -> Result<T, ReadError>,
+) -> Result<T, ReadError> {
     let directory = storage_directory(target.directory);
-    let row = source
-        .conn
-        .query_row(&sql, params![message_id, target.session, directory, target.project], |row| {
+    let row = answers
+        .row
+        .query_row(params![message_id, target.session, directory, target.project], |row| {
             Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?))
         })
         .optional()
         .map_err(|_| source.failed("cleanup_row_query"))?;
     let Some((Some(data), bytes)) = row else {
-        return Ok(then(Err(Unreadable::Missing)));
+        return then(Err(Unreadable::Missing));
     };
     if bytes > MESSAGE_LIMIT {
-        return Ok(then(Err(Unreadable::Missing)));
+        return then(Err(Unreadable::Missing));
     }
-    let mut parts = if source.split {
-        Some(source.conn.prepare(&parts_sql()).map_err(|_| source.failed("cleanup_parts_prepare"))?)
-    } else {
-        None
-    };
     let stored = Stored::read(
-        parts.as_mut(),
+        answers.parts.as_mut(),
         target.session,
         "assistant",
         message_id,
@@ -196,20 +230,14 @@ fn with_answer<T>(
         source.cancelled,
     )?;
     let Some(stored) = &stored else {
-        return Ok(then(Err(Unreadable::Missing)));
+        return then(Err(Unreadable::Missing));
     };
     // The stored text is within `MESSAGE_LIMIT`, which bounds the parsed value: like the plugin,
     // cleanup refuses no message below it.
-    let Some(mut message) = stored.value_within(source.conn, usize::MAX)? else {
-        return Ok(then(Err(Unreadable::Missing)));
+    let Some(message) = stored.value_within(source.conn, usize::MAX)? else {
+        return then(Err(Unreadable::Missing));
     };
-    if message.masked_key() {
-        return Err(ReadError::Fallback("cleanup_surrogate_key"));
-    }
-    Ok(match inline_media(source, &mut message, bytes)? {
-        None => then(Ok(&message)),
-        Some(unreadable) => then(Err(unreadable)),
-    })
+    then(Ok((message, bytes)))
 }
 
 /// The content of an answer that `previewContent` accepts.
@@ -357,6 +385,9 @@ fn unavailable<'a>(item: &Js<'_>, mime: &str) -> Js<'a> {
 /// `projectStoredMedia` for an answer: each media reference of a tool becomes what native reads
 /// put there, within `MESSAGE_LIMIT`, which is checked before any blob is loaded.
 fn inline_media(source: &Source<'_>, message: &mut Js<'_>, stored: i64) -> Result<Option<Unreadable>, ReadError> {
+    if message.masked_key() {
+        return Err(ReadError::Fallback("cleanup_surrogate_key"));
+    }
     let limit = MESSAGE_LIMIT as usize;
     let mut bytes = written_len(message).max(usize::try_from(stored).unwrap_or(usize::MAX));
     let references: Vec<(String, String)> = tool_items(message).filter_map(|item| file_ref(item)).collect();

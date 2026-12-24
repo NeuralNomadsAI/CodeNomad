@@ -58,14 +58,15 @@ async fn decision(h: &Harness, error: Value) -> Value {
         &h.session_record("ses_test"),
         &json!({"error":error}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await
 }
 
 async fn retry_delay(h: &Harness, error: Value) -> u64 {
     let d = decision(h, error).await;
-    assert_eq!(d["decision"], "retry");
+    // A restart on another account is at once; a wait for a reset is the server's own.
+    assert_eq!(d["decision"], if d["delayMs"] == 250 { "retry" } else { "wait" });
     d["delayMs"].as_u64().unwrap()
 }
 

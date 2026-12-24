@@ -2,10 +2,11 @@
 use super::{
     super::{
         database,
-        lookup::{proven_by, read_proven},
+        lookup::{proven, read_proven_or_cause},
+        project::ReadError,
         witness::SessionWitness,
     },
-    Selection, Source, Target, gate, preview, prune, trim,
+    Selection, Source, Target, gate, list, preview, prune, trim,
 };
 use crate::opencode::Endpoint;
 use rusqlite::Connection;
@@ -59,21 +60,50 @@ pub(crate) async fn read(
     message: Option<String>,
     deadline: Instant,
 ) -> Option<Value> {
+    proven_read(app, endpoint, session, deadline, move |source, target| match &message {
+        Some(message) => preview(source, target, message),
+        None => trim::preview(source, target),
+    })
+    .await
+}
+
+/// The plugin's `history` page of `purpose: "prune"` for `session`, after `token`. `None` when the
+/// database could not be read in time.
+pub(crate) async fn list(
+    app: &crate::App,
+    endpoint: &Arc<Endpoint>,
+    session: &Value,
+    token: Option<String>,
+    deadline: Instant,
+) -> Option<Value> {
+    proven_read(app, endpoint, session, deadline, move |source, target| list::page(source, target, token.as_deref()))
+        .await
+}
+
+async fn proven_read(
+    app: &crate::App,
+    endpoint: &Arc<Endpoint>,
+    session: &Value,
+    deadline: Instant,
+    read: impl FnOnce(&Source<'_>, &Target<'_>) -> Result<Value, ReadError> + Send + 'static,
+) -> Option<Value> {
     let witness = SessionWitness::from_placement_source(session)?;
     if database(app, endpoint).await.is_err() {
         return Some(prune::blocked("unsupported_storage"));
     }
-    let proven = proven_by(app, endpoint, "cleanup", deadline, false).await?;
+    let proven = proven(app, endpoint, "cleanup", deadline).await?;
     let blobs_dir = proven.blobs_dir.clone();
-    read_proven(app, endpoint, proven, "cleanup", move |conn, split, cancelled| {
+    let done = read_proven_or_cause(app, endpoint, proven, "cleanup", move |conn, split, cancelled| {
         let source = Source { conn, split, blobs_dir: blobs_dir.as_deref(), cancelled };
         let target = Target { session: &witness.id, directory: &witness.directory, project: &witness.project_id };
-        match &message {
-            Some(message) => preview(&source, &target, message),
-            None => trim::preview(&source, &target),
-        }
+        read(&source, &target)
     })
-    .await
+    .await;
+    match done {
+        Ok(reply) => Some(reply),
+        Err("unsupported_storage" | "unexpected_base_schema") => Some(prune::blocked("unsupported_storage")),
+        Err(_) => None,
+    }
 }
 
 /// Makes `write` in `owner`'s session while it is `wanted`, tells of what it removed, and gives the

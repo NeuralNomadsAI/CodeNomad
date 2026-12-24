@@ -29,7 +29,7 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 ## Sesiones de navegador y revocación {#sessions}
 
-La aplicación de escritorio abre y renueva su sesión en su propio servidor local sin preguntar, aunque haya una contraseña del servidor establecida. Los borradores permanecen abiertos. Comprueba el resultado de una acción antes de reintentarla.
+La aplicación de escritorio abre y renueva su sesión en su propio servidor local sin preguntar, aunque haya una contraseña del servidor establecida. Los borradores permanecen abiertos. Comprueba el resultado de una acción antes de reintentarla. Si ese servidor se detiene de forma inesperada, la ventana lo vuelve a iniciar y retoma la conversación.
 
 El inicio de sesión local crea una sesión opaca en memoria en el servidor y una cookie `codenomad_session` (o el nombre configurado) con `HttpOnly`, `SameSite=Lax` y `Path=/`. La cookie aparte del dispositivo emparejado también lleva `Secure`. La cookie local dura siete días incluso si reinicias el navegador; reiniciar el servidor invalida las sesiones en memoria. Si se te solicita, vuelve a iniciar sesión en la misma página en lugar de reenviar operaciones que fallaron.
 
