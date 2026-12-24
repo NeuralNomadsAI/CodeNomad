@@ -257,9 +257,8 @@ async function runCase(fixture, report, metrics, attempts, gates) {
   for (const location of activeOnly ? [] : [workspace.location, ...trees.map(tree => ({ directory: tree.registeredDirectory }))]) {
     await wait(async () => {
       const { data } = await client.plugin.list({ location }, { signal })
-      return ["codenomad", "codenomad.missions"].every(id =>
-        data.some(plugin => plugin.id === id && plugin.state.status === "active"))
-    }, "Missions and history plugins are active")
+      return data.some(plugin => plugin.id === "codenomad" && plugin.state.status === "active")
+    }, "the history plugin is active")
   }
 
   const historySessions = activeOnly ? [] : await seedHistory(client, [workspace.location.directory, trees[0].registeredDirectory], signal)
@@ -696,7 +695,9 @@ for (const count of counts) {
   console.error(`Native scale: ${count} roots, ${rounds} prompt waves, ${subscribers} subscribers`)
   try {
     await withCodenomadRs({
-      cli, plugins: activeOnly ? undefined : "codenomad,missions", missionsRead: !activeOnly, httpConnections,
+      cli, plugins: activeOnly ? undefined : "codenomad", missionsRead: !activeOnly, httpConnections,
+      // The Missions summaries read below needs the engine's record.
+      serverEnv: activeOnly ? undefined : { CODENOMAD_MISSIONS_ENGINE: "server" },
       routeTrace: activeOnly || process.env.CNRS_SCALE_RELAY_TRACE === "1",
       prepare: async () => ({ update: "disable", snapshots: false }),
       respond(request, _kind, response) {

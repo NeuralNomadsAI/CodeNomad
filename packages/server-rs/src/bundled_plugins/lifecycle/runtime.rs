@@ -1,5 +1,5 @@
 use super::super::provision;
-use super::{CONNECTED, LEASE_IO, SERIAL, STATE, provisioning, retire, status, sync, sync_schedule, write_status};
+use super::{CONNECTED, LEASE_IO, SERIAL, STATE, provisioning, status, sync, sync_schedule, write_status};
 use crate::Shared;
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -15,10 +15,7 @@ pub fn start(
     app: &Shared,
     stop: CancellationToken,
 ) -> Result<Option<tokio::task::JoinHandle<Result<(), String>>>, String> {
-    let mut features = provision::selected()?;
-    if crate::mission_files::present(app) {
-        features.retain(|feature| *feature != retire::MISSIONS);
-    }
+    let features = provision::selected()?;
     if features.is_empty() {
         return Ok(None);
     }

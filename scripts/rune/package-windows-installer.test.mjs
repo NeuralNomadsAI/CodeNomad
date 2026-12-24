@@ -93,7 +93,7 @@ function buildSyntheticPe(dllNames, { delayDllNames = [], subsystem = 2 } = {}) 
   return buf
 }
 
-async function createFakeSource(root, { includePublic = true, includeProvider = false, dlls = ["KERNEL32.dll", "ucrtbase.dll"] } = {}) {
+async function createFakeSource(root, { includePublic = true, dlls = ["KERNEL32.dll", "ucrtbase.dll"] } = {}) {
   const fromDir = path.join(root, "from")
   await mkdir(fromDir, { recursive: true })
   const pe = buildSyntheticPe(dlls)
@@ -107,11 +107,6 @@ async function createFakeSource(root, { includePublic = true, includeProvider = 
     await mkdir(path.join(pluginsDir, feature), { recursive: true })
     await writeFile(path.join(pluginsDir, feature, "plugin.mjs"), `export const feature = "${feature}";\n`)
   }
-  if (includeProvider) {
-    await mkdir(path.join(pluginsDir, "missions"), { recursive: true })
-    await writeFile(path.join(pluginsDir, "missions", "provider.mjs"), "export const provider = true;\n")
-  }
-
   if (includePublic) {
     const publicDir = path.join(fromDir, "public")
     await mkdir(path.join(publicDir, "snippets"), { recursive: true })
@@ -184,7 +179,7 @@ test("PE import inspector accepts +crt-static binaries and rejects dynamic/debug
 test("stages deterministic payload.zip with root layout, POSIX paths and reproducible bytes", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cn-pkg-test-"))
   try {
-    const fromDir = await createFakeSource(root, { includePublic: true, includeProvider: true })
+    const fromDir = await createFakeSource(root, { includePublic: true })
     const outA = path.join(root, "out-a", "payload.zip")
     const outB = path.join(root, "out-b", "payload.zip")
 
@@ -212,7 +207,6 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         "CodeNomad.exe",
         "codenomad-rs.exe",
         "plugins/codenomad/plugin.mjs",
-        "plugins/missions/provider.mjs",
         "public/app.js",
         "public/app_bg.wasm",
         "public/boot.js",

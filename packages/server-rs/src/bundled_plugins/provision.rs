@@ -3,11 +3,10 @@
 //!
 //! Always the reference set under `serve`, like the reference; the positional
 //! launch opts in with `CNRS_PROVISION_PLUGINS` (`1` = the reference set, see
-//! `selected`, or a comma list). Payloads (`codenomad/plugin.mjs`, optional
-//! Missions `missions/provider.mjs`) come from `../Resources/plugins` in a
-//! macOS `.app` bundle, else the packaged TypeScript build's `dist/plugins/`
-//! beside the binary, else `plugins/` (positional launch: `CNRS_PLUGIN_ASSETS`
-//! first). `lifecycle` runs it on every daemon connection.
+//! `selected`, or a comma list). The payload (`codenomad/plugin.mjs`) comes from
+//! `../Resources/plugins` in a macOS `.app` bundle, else the packaged TypeScript
+//! build's `dist/plugins/` beside the binary, else `plugins/` (positional launch:
+//! `CNRS_PLUGIN_ASSETS` first). `lifecycle` runs it on every daemon connection.
 //! The discovery root is the one the connected daemon reports through
 //! `GET /api/config`, never this process's environment. Payloads are
 //! content-addressed (`<sha256>.mjs`) in the sibling `.codenomad/<root-hash>/`
@@ -28,8 +27,8 @@ use std::{
 mod storage;
 use storage::Discovery;
 
-/// In provisioning order: the unified desktop plugin, then Missions.
-pub const FEATURES: [&str; 2] = ["codenomad", "missions"];
+/// In provisioning order.
+pub const FEATURES: [&str; 1] = ["codenomad"];
 const RETIRED_FEATURES: [&str; 3] = ["session-pruning", "automation", "memory"];
 const MAX_BUNDLE: u64 = 32 * 1024 * 1024;
 const MAX_PRESENCE_DIRS: usize = 8;
@@ -96,10 +95,6 @@ fn marker(feature: &str) -> String {
 
 fn entry_name(feature: &str) -> String {
     if feature == "codenomad" { "codenomad.ts".to_owned() } else { format!("codenomad-{feature}.ts") }
-}
-
-fn export_name(feature: &str) -> &'static str {
-    if feature == "missions" { "missionsPlugin" } else { "desktopPlugin" }
 }
 
 struct Storage {
@@ -208,7 +203,6 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
 pub struct Installed {
     pub feature: &'static str,
     pub sha256: String,
-    pub provider: Option<String>,
     pub entry: PathBuf,
     pub lease: PathBuf,
     shim_source: String,
@@ -303,30 +297,12 @@ fn read_regular_shim(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(content))
 }
 
-/// The two generated shims require sibling storage. Prefer retained Missions storage
-/// (including its carrier provider), then the desktop namespace, then the default.
+/// Retained storage outside the discovery root, else the default namespace.
 fn storage_directory(feature: &str, paths: &Paths, storage: Option<&Storage>, root: &Discovery) -> io::Result<PathBuf> {
-    let retained = match storage {
-        Some(s) if root.reusable(&s.directory)? => Some(s),
-        _ => None,
-    };
-    let peer = match feature {
-        "codenomad" => Some("missions"),
-        "missions" if retained.is_none() => Some("codenomad"),
-        _ => None,
-    };
-    if let Some(peer) = peer {
-        let entry = paths.config.join("plugins").join(entry_name(peer));
-        crate::bench::checked_fixture_path(&entry)?;
-        if let Some(bytes) = artifact::read_regular_nofollow(&entry, 256 * 1024)
-            && let Ok(source) = std::str::from_utf8(&bytes)
-            && let Ok(Some(peer)) = parse_entry(peer, source)
-            && root.reusable(&peer.directory)?
-        {
-            return Ok(peer.directory.with_file_name(feature));
-        }
-    }
-    Ok(retained.map_or_else(|| paths.data.join(feature), |s| s.directory.clone()))
+    Ok(match storage {
+        Some(s) if root.reusable(&s.directory)? => s.directory.clone(),
+        _ => paths.data.join(feature),
+    })
 }
 
 /// Retire only managed shims after the unified entry is available. A failed
@@ -355,20 +331,46 @@ pub fn retire_shims(paths: &Paths, features: &[&str]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-pub fn install(
-    feature: &'static str,
-    bundle: &[u8],
-    provider: Option<&[u8]>,
-    paths: &Paths,
-    lease_content: &str,
-) -> io::Result<Installed> {
-    install_checked(feature, bundle, provider, paths, lease_content, || true, &mut Vec::new())
+pub fn install(feature: &'static str, bundle: &[u8], paths: &Paths, lease_content: &str) -> io::Result<Installed> {
+    install_checked(feature, bundle, paths, lease_content, || true, &mut Vec::new())
+}
+
+/// What an older CodeNomad installed for the Missions plugin, which imports the bundle stored for `codenomad`.
+#[cfg(test)]
+pub fn old_missions_plugin(paths: &Paths, bundle: &[u8], provider: Option<&[u8]>) -> io::Result<PathBuf> {
+    let hash = artifact::sha256_hex(bundle);
+    let plugin = paths.data.join("codenomad").join(format!("{hash}.mjs"));
+    let directory = paths.data.join("missions");
+    let presence = directory.join("presence");
+    let entry = paths.config.join("plugins").join(entry_name("missions"));
+    fs::create_dir_all(&presence)?;
+    fs::create_dir_all(plugin.parent().expect("bundle folder"))?;
+    fs::create_dir_all(entry.parent().expect("entry folder"))?;
+    fs::write(&plugin, bundle)?;
+    let artifacts = match provider {
+        Some(bytes) => {
+            let sha256 = artifact::sha256_hex(bytes);
+            let file = directory.join(format!("{sha256}.provider.mjs"));
+            fs::write(&file, bytes)?;
+            let artifacts = json!({"provider":{"file":file,"sha256":sha256},"runtime":{"file":plugin,"sha256":hash}});
+            format!(", {artifacts}")
+        }
+        None => String::new(),
+    };
+    let url = reqwest::Url::from_file_path(&plugin).expect("absolute plugin path");
+    let source = format!(
+        "{}import {{ missionsPlugin }} from {}\nexport default missionsPlugin({}{artifacts})\n",
+        marker("missions"),
+        json!(url.as_str()),
+        json!(presence)
+    );
+    fs::write(&entry, source)?;
+    Ok(entry)
 }
 
 pub fn install_checked(
     feature: &'static str,
     bundle: &[u8],
-    provider: Option<&[u8]>,
     paths: &Paths,
     lease_content: &str,
     still_current: impl Fn() -> bool,
@@ -377,9 +379,6 @@ pub fn install_checked(
     let fail = |m: String| io::Error::other(m);
     if !still_current() {
         return Err(fail("OpenCode connection replaced before plugin installation".into()));
-    }
-    if provider.is_some() && feature != "missions" {
-        return Err(fail("Local carrier provider requires Missions".into()));
     }
     let marker = marker(feature);
     let hash = artifact::sha256_hex(bundle);
@@ -402,14 +401,10 @@ pub fn install_checked(
     }
     let root = Discovery::new(&paths.config)?;
     let directory = storage_directory(feature, paths, storage.as_ref(), &root)?;
-    let bundle_dir = if feature == "missions" { directory.with_file_name("codenomad") } else { directory.clone() };
     let leases = directory.join("presence");
     root.outside(&directory)?;
     root.outside(&leases)?;
-    if directory != bundle_dir {
-        root.outside(&bundle_dir)?;
-    }
-    let plugin = bundle_dir.join(format!("{hash}.mjs"));
+    let plugin = directory.join(format!("{hash}.mjs"));
     let url = reqwest::Url::from_file_path(&plugin).map_err(|_| fail("Plugin path has no file URL".into()))?;
     let mut seen = HashSet::new();
     let presence: Vec<String> = std::iter::once(leases.clone())
@@ -420,52 +415,23 @@ pub fn install_checked(
     if presence.len() > MAX_PRESENCE_DIRS {
         return Err(io::Error::other("Too many managed CodeNomad plugin presence directories"));
     }
-    let provider_hash = provider.map(artifact::sha256_hex);
-    let provider_file = provider_hash.as_ref().map(|h| directory.join(format!("{h}.provider.mjs")));
     let presence_arg = if presence.len() == 1 { json!(presence[0]) } else { json!(presence) };
-    let artifacts = provider_hash.as_ref().map(|h| {
-        json!({"provider":{"file":provider_file.as_ref().unwrap(),"sha256":h},"runtime":{"file":plugin,"sha256":hash}})
-    });
-    let export = export_name(feature);
     let source = format!(
-        "{marker}import {{ {export} }} from {}\nexport default {export}({}{})\n",
+        "{marker}import {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
         json!(url.as_str()),
-        presence_arg,
-        artifacts.map(|a| format!(", {a}")).unwrap_or_default()
+        presence_arg
     );
     fs::create_dir_all(&leases)?;
-    fs::create_dir_all(&bundle_dir)?;
     fs::create_dir_all(entry.parent().expect("entry has a parent"))?;
     let storage_id = root.feature_identity(&directory)?;
     // Immutable, content-addressed payloads keep running instances independent of upgrades.
     let mut runtime_id = artifact::install(&plugin, bundle, &hash)?;
-    let mut provider_id = match (provider, &provider_file, &provider_hash) {
-        (Some(bytes), Some(file), Some(h)) => Some(artifact::install(file, bytes, h)?),
-        _ => None,
-    };
-    let assert_payloads = |runtime_id: &mut _, provider_id: &mut Option<_>| -> io::Result<()> {
-        artifact::assert_unchanged(&plugin, runtime_id, bundle, &hash)?;
-        if let (Some(id), Some(file), Some(bytes), Some(h)) =
-            (provider_id.as_mut(), &provider_file, provider, &provider_hash)
-        {
-            artifact::assert_unchanged(file, id, bytes, h)?;
-        }
-        Ok(())
-    };
-    assert_payloads(&mut runtime_id, &mut provider_id)?;
+    artifact::assert_unchanged(&plugin, &mut runtime_id, bundle, &hash)?;
     if !still_current() {
         return Err(fail("OpenCode connection replaced before writing plugin lease".into()));
     }
     let lease = leases.join(format!("{}.lease", uuid::Uuid::new_v4()));
-    let installed = Installed {
-        feature,
-        sha256: hash.clone(),
-        provider: provider_hash.clone(),
-        entry,
-        lease,
-        shim_source: source.clone(),
-        storage_id,
-    };
+    let installed = Installed { feature, sha256: hash.clone(), entry, lease, shim_source: source.clone(), storage_id };
     installed.check_presence(false)?;
     artifact::write_replacing(&installed.lease, lease_content.as_bytes())?;
     let published = (|| {
@@ -473,7 +439,7 @@ pub fn install_checked(
             if !still_current() {
                 return Err(fail("OpenCode connection replaced before writing plugin entry".into()));
             }
-            assert_payloads(&mut runtime_id, &mut provider_id)?;
+            artifact::assert_unchanged(&plugin, &mut runtime_id, bundle, &hash)?;
             artifact::write_replacing(&installed.entry, source.as_bytes())?;
         }
         if feature == "codenomad" {
@@ -539,7 +505,7 @@ pub fn lease_request(field: &str, requested: bool) -> String {
     if requested { format!("{{\"version\":1,{}:true}}", json!(field)) } else { String::new() }
 }
 
-/// The default set: unified `codenomad` (gating memory/automation in its lease) and `missions`.
+/// The default set: unified `codenomad` (gating memory/automation in its lease).
 /// A comma list selects features explicitly.
 pub fn selected() -> Result<Vec<&'static str>, String> {
     let Some(value) = crate::config::provision_plugins() else { return Ok(vec![]) };
@@ -589,22 +555,9 @@ fn plugin_folder(folder: &Path) -> PathBuf {
     })
 }
 
-pub fn payloads(feature: &str) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {
-    let root = assets()?;
-    let read = |dir: &str, name: &str| {
-        artifact::read_bounded(&root.join(dir).join(name), MAX_BUNDLE)?
-            .ok_or_else(|| io::Error::other(format!("Bundled plugin payload missing: {dir}/{name}")))
-    };
-    let provider = if feature == "missions" {
-        match fs::symlink_metadata(root.join("missions").join("provider.mjs")) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-            Ok(_) => Some(read("missions", "provider.mjs")?),
-        }
-    } else {
-        None
-    };
-    Ok((read("codenomad", "plugin.mjs")?, provider))
+pub fn payload() -> io::Result<Vec<u8>> {
+    artifact::read_bounded(&assets()?.join("codenomad").join("plugin.mjs"), MAX_BUNDLE)?
+        .ok_or_else(|| io::Error::other("Bundled plugin payload missing: codenomad/plugin.mjs"))
 }
 
 /// `resolveDesktopPluginPaths` on the current connection: `config.get` only.

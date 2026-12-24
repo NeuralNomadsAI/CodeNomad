@@ -36,7 +36,7 @@ fn namespace_is_a_hashed_sibling_of_the_discovery_root() {
 fn install_update_and_rollback_keep_payloads_and_move_the_shim() {
     let dir = scratch();
     let p = paths(&dir);
-    let first = install("codenomad", A, None, &p, "").unwrap();
+    let first = install("codenomad", A, &p, "").unwrap();
     assert_eq!(first.entry, p.config.join("plugins").join("codenomad.ts"));
     let payload_a = p.data.join("codenomad").join(format!("{}.mjs", artifact::sha256_hex(A)));
     assert_eq!(fs::read(&payload_a).unwrap(), A);
@@ -55,15 +55,15 @@ fn install_update_and_rollback_keep_payloads_and_move_the_shim() {
     // Same bytes: shim untouched, a second backend lease.
     let modified = fs::metadata(&first.entry).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(30));
-    let again = install("codenomad", A, None, &p, "").unwrap();
+    let again = install("codenomad", A, &p, "").unwrap();
     assert_eq!(fs::metadata(&first.entry).unwrap().modified().unwrap(), modified);
     assert_ne!(again.lease, first.lease);
     // Update: new payload, old one retained for running copies.
-    let next = install("codenomad", B, None, &p, "").unwrap();
+    let next = install("codenomad", B, &p, "").unwrap();
     assert!(payload_a.is_file());
     assert!(fs::read_to_string(&next.entry).unwrap().contains(&artifact::sha256_hex(B)));
     // Rollback: back to the first payload, nothing removed.
-    install("codenomad", A, None, &p, "").unwrap();
+    install("codenomad", A, &p, "").unwrap();
     assert_eq!(fs::read_to_string(&first.entry).unwrap(), shim);
     dispose(&[first.clone(), again, next]);
     assert!(!first.lease.exists());
@@ -79,21 +79,21 @@ fn damaged_payloads_are_replaced_and_foreign_entries_refused() {
     fs::create_dir_all(&folder).unwrap();
     let payload = folder.join(format!("{}.mjs", artifact::sha256_hex(A)));
     fs::write(&payload, &A[..10]).unwrap();
-    install("codenomad", A, None, &p, "").unwrap();
+    install("codenomad", A, &p, "").unwrap();
     assert_eq!(fs::read(&payload).unwrap(), A);
     fs::write(&payload, [A, b"x"].concat()).unwrap();
-    install("codenomad", A, None, &p, "").unwrap();
+    install("codenomad", A, &p, "").unwrap();
     assert_eq!(fs::read(&payload).unwrap(), A);
     // A directory at the payload name is refused and never removed.
     let b_payload = folder.join(format!("{}.mjs", artifact::sha256_hex(B)));
     fs::create_dir_all(b_payload.join("keep")).unwrap();
-    let error = install("codenomad", B, None, &p, "").unwrap_err().to_string();
+    let error = install("codenomad", B, &p, "").unwrap_err().to_string();
     assert!(error.contains("never removes"), "{error}");
     assert!(b_payload.join("keep").is_dir());
     // A user's own entry is never replaced.
-    let entry = p.config.join("plugins").join("codenomad-missions.ts");
+    let entry = p.config.join("plugins").join("codenomad.ts");
     fs::write(&entry, "export default {}\n").unwrap();
-    let error = install("missions", A, Some(b"provider"), &p, "").unwrap_err().to_string();
+    let error = install("codenomad", A, &p, "").unwrap_err().to_string();
     assert!(error.contains("not managed by CodeNomad"), "{error}");
     assert_eq!(fs::read_to_string(&entry).unwrap(), "export default {}\n");
     fs::remove_dir_all(dir).unwrap();
@@ -110,7 +110,7 @@ fn a_link_at_the_payload_name_is_replaced_not_followed() {
     fs::write(&target, b"outside").unwrap();
     let payload = folder.join(format!("{}.mjs", artifact::sha256_hex(A)));
     std::os::unix::fs::symlink(&target, &payload).unwrap();
-    install("codenomad", A, None, &p, "").unwrap();
+    install("codenomad", A, &p, "").unwrap();
     assert!(!fs::symlink_metadata(&payload).unwrap().file_type().is_symlink());
     assert_eq!(fs::read(&target).unwrap(), b"outside");
     fs::remove_dir_all(dir).unwrap();
@@ -126,62 +126,53 @@ fn ts_comparison_fixture() {
     fs::create_dir_all(&root).unwrap();
     let p = namespace(root.to_str().unwrap()).unwrap();
     for feature in FEATURES {
-        let (bundle, provider) = payloads(feature).unwrap();
-        install(feature, &bundle, provider.as_deref(), &p, "").map(|i| dispose(&[i])).unwrap();
+        install(feature, &payload().unwrap(), &p, "").map(|i| dispose(&[i])).unwrap();
     }
     println!("{}", root.display());
 }
 
 #[test]
-fn codenomad_and_missions_share_one_bundle_and_missions_retains_outside_storage() {
+fn old_missions_shims_are_recognised_and_retired() {
     let dir = scratch();
     let p = paths(&dir);
-    let desktop = install("codenomad", A, None, &p, "").unwrap();
-    let missions = install("missions", A, Some(b"provider"), &p, "").unwrap();
-    let desktop_shim = fs::read_to_string(&desktop.entry).unwrap();
-    let missions_shim = fs::read_to_string(&missions.entry).unwrap();
-
+    let desktop = install("codenomad", A, &p, "").unwrap();
     let shared_bundle = p.data.join("codenomad").join(format!("{}.mjs", artifact::sha256_hex(A)));
     let shared_url = reqwest::Url::from_file_path(&shared_bundle).unwrap();
-    assert!(desktop_shim.contains(&format!("import {{ desktopPlugin }} from {}", json!(shared_url.as_str()))));
-    assert!(missions_shim.contains(&format!("import {{ missionsPlugin }} from {}", json!(shared_url.as_str()))));
-
     let missions_folder = p.data.join("missions");
-    let artifacts = json!({
-        "provider": {
-            "file": missions_folder.join(format!("{}.provider.mjs", artifact::sha256_hex(b"provider"))),
-            "sha256": artifact::sha256_hex(b"provider"),
-        },
-        "runtime": {
-            "file": shared_bundle,
-            "sha256": artifact::sha256_hex(A),
-        },
-    });
-    assert!(missions_shim.ends_with(&format!(", {artifacts})\n")), "{missions_shim}");
-    assert!(parse_entry("missions", &missions_shim).unwrap().is_some());
-    assert!(parse_entry("codenomad", &desktop_shim).unwrap().is_some());
-    assert!(desktop.lease.starts_with(p.data.join("codenomad").join("presence")));
-    assert!(missions.lease.starts_with(missions_folder.join("presence")));
 
-    // Older outside-root storage (legacy `desktopPlugin` import from `<elsewhere>/missions/<sha>.mjs`)
-    // is retained on upgrade and its presence kept, first ours.
-    let elsewhere = dir.join("older").join("missions");
+    for provider in [Some(b"provider".as_slice()), None] {
+        let entry = old_missions_plugin(&p, A, provider).unwrap();
+        assert!(parse_entry("missions", &fs::read_to_string(&entry).unwrap()).unwrap().is_some());
+        retire_shims(&p, &["missions"]).unwrap();
+        assert!(!entry.exists());
+    }
+    assert!(desktop.entry.is_file() && shared_bundle.is_file());
+    let runtime_only = json!({"runtime":{"file":shared_bundle,"sha256":artifact::sha256_hex(A)}});
+    let runtime_shim = format!(
+        "{}import {{ missionsPlugin }} from {}\nexport default missionsPlugin({}, {runtime_only})\n",
+        marker("missions"),
+        json!(shared_url.as_str()),
+        json!(missions_folder.join("presence"))
+    );
+    assert!(parse_entry("missions", &runtime_shim).unwrap().is_some());
+
+    // Older outside-root storage is retained on upgrade and its presence kept, first ours.
+    let elsewhere = dir.join("older").join("codenomad");
     fs::create_dir_all(elsewhere.join("presence")).unwrap();
     let old = elsewhere.join(format!("{}.mjs", artifact::sha256_hex(A)));
     fs::write(&old, A).unwrap();
     let legacy = format!(
         "{}import {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
-        marker("missions"),
+        marker("codenomad"),
         json!(reqwest::Url::from_file_path(&old).unwrap().as_str()),
         json!(elsewhere.join("presence"))
     );
-    fs::write(&missions.entry, &legacy).unwrap();
-    let kept = install("missions", B, Some(b"provider"), &p, "").unwrap();
+    fs::write(&desktop.entry, &legacy).unwrap();
+    let kept = install("codenomad", B, &p, "").unwrap();
     assert!(kept.lease.starts_with(elsewhere.join("presence")));
     let kept_shim = fs::read_to_string(&kept.entry).unwrap();
-    assert!(kept_shim.contains("import { missionsPlugin }"));
     assert!(kept_shim.contains(&json!(elsewhere.join("presence")).to_string()));
-    assert!(parse_entry("missions", &kept_shim).unwrap().is_some());
+    assert!(parse_entry("codenomad", &kept_shim).unwrap().is_some());
 
     // Invalid generated shapes fail closed.
     assert!(parse_entry("missions", &format!("{}import x\n", marker("missions"))).is_err());
@@ -210,7 +201,7 @@ fn codenomad_and_missions_share_one_bundle_and_missions_retains_outside_storage(
         )
         .is_err()
     );
-    dispose(&[desktop, missions, kept]);
+    dispose(&[desktop, kept]);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -237,7 +228,7 @@ fn installing_codenomad_retires_legacy_managed_shims_and_preserves_foreign_files
         fs::write(plugins.join(format!("codenomad-{legacy}.ts")), shim).unwrap();
     }
 
-    let installed = install("codenomad", A, None, &p, &lease_request("automation", true)).unwrap();
+    let installed = install("codenomad", A, &p, &lease_request("automation", true)).unwrap();
     assert!(plugins.join("codenomad.ts").is_file());
     for legacy in ["session-pruning", "automation", "memory"] {
         assert!(!plugins.join(format!("codenomad-{legacy}.ts")).exists(), "legacy {legacy} shim should be retired");
@@ -254,7 +245,7 @@ fn installing_codenomad_retires_legacy_managed_shims_and_preserves_foreign_files
     };
     fs::write(&legacy_auto, format!("export {{ default }} from {}\n", json!(server))).unwrap();
     assert!(legacy_automation(&fs::read_to_string(&legacy_auto).unwrap()));
-    let installed = install("codenomad", A, None, &p, "").unwrap();
+    let installed = install("codenomad", A, &p, "").unwrap();
     assert!(!legacy_auto.exists());
     dispose(&[installed]);
 
@@ -267,7 +258,7 @@ fn installing_codenomad_retires_legacy_managed_shims_and_preserves_foreign_files
     fs::write(&foreign_memory, "// Managed by CodeNomad: memory lifecycle v1\n// user modified\n").unwrap();
     assert!(!legacy_automation("export { default } from \"https://x/server/dist/opencode/automation-plugin.js\""));
 
-    let installed = install("codenomad", A, None, &p, "").unwrap();
+    let installed = install("codenomad", A, &p, "").unwrap();
     assert_eq!(fs::read_to_string(&foreign_pruning).unwrap(), "export default { id: 'user-pruning' }\n");
     assert_eq!(
         fs::read_to_string(&foreign_auto).unwrap(),
@@ -321,34 +312,10 @@ fn macos_bundle_plugins_resolve_from_resources_before_exe_dir_fallbacks() {
 }
 
 #[test]
-fn missions_provisions_without_optional_provider_and_parses_runtime_only_artifacts() {
-    let dir = scratch();
-    let p = paths(&dir);
-    let installed = install("missions", A, None, &p, "").unwrap();
-    assert!(installed.provider.is_none());
-    let shim = fs::read_to_string(&installed.entry).unwrap();
-    assert!(!shim.contains(".provider.mjs"), "{shim}");
-    assert!(parse_entry("missions", &shim).unwrap().is_some());
-
-    let shared_bundle = p.data.join("codenomad").join(format!("{}.mjs", artifact::sha256_hex(A)));
-    let folder = p.data.join("missions");
-    let runtime_only = json!({"runtime":{"file":shared_bundle,"sha256":artifact::sha256_hex(A)}});
-    let runtime_shim = format!(
-        "{}import {{ missionsPlugin }} from {}\nexport default missionsPlugin({}, {runtime_only})\n",
-        marker("missions"),
-        json!(reqwest::Url::from_file_path(&shared_bundle).unwrap().as_str()),
-        json!(folder.join("presence"))
-    );
-    assert!(parse_entry("missions", &runtime_shim).unwrap().is_some());
-    dispose(&[installed]);
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn check_ready_marker_verifies_bundle_sha256_attestation_and_nudge_preserves_shim() {
     let dir = scratch();
     let p = paths(&dir);
-    let installed = install("codenomad", A, None, &p, "").unwrap();
+    let installed = install("codenomad", A, &p, "").unwrap();
     let expected = installed.sha256.clone();
     let other = artifact::sha256_hex(b"other bundle");
 

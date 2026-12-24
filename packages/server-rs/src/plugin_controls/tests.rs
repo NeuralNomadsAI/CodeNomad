@@ -384,16 +384,15 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
     let paths = crate::bundled_plugins::provision::namespace(config.to_str().unwrap()).unwrap();
     let bundle = b"// CodeNomad plugin IDs: [\"codenomad\",\"codenomad.missions\"]\nexport const desktopPlugin = () => ({})\nexport const missionsPlugin = () => ({})\n";
 
-    let desktop = crate::bundled_plugins::provision::install("codenomad", bundle, None, &paths, "").unwrap();
-    let missions =
-        crate::bundled_plugins::provision::install("missions", bundle, Some(b"provider"), &paths, "").unwrap();
+    let desktop = crate::bundled_plugins::provision::install("codenomad", bundle, &paths, "").unwrap();
+    let missions = crate::bundled_plugins::provision::old_missions_plugin(&paths, bundle, Some(b"provider")).unwrap();
 
     let style = Style::host();
     let found = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
     assert_eq!(found.len(), 2);
 
     let desktop_entry = desktop.entry.to_string_lossy().into_owned();
-    let missions_entry = missions.entry.to_string_lossy().into_owned();
+    let missions_entry = missions.to_string_lossy().into_owned();
     let desktop_matches = managed_desktop_plugins_for_source(&found, &desktop_entry, style);
     let missions_matches = managed_desktop_plugins_for_source(&found, &missions_entry, style);
     assert_eq!(desktop_matches.len(), 1);
@@ -408,7 +407,7 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
 
     // Reject a bundle whose header omits the shim's plugin ID.
     let bad_bundle = b"// CodeNomad plugin IDs: [\"codenomad\"]\nexport const missionsPlugin = () => ({})\n";
-    let bad_missions = crate::bundled_plugins::provision::install("missions", bad_bundle, None, &paths, "").unwrap();
+    crate::bundled_plugins::provision::old_missions_plugin(&paths, bad_bundle, None).unwrap();
     let found_after = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
     let missions_after = managed_desktop_plugins_for_source(&found_after, &missions_entry, style);
     assert_eq!(missions_after.len(), 1);
@@ -418,7 +417,7 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
     let shared_url = reqwest::Url::from_file_path(&desktop_found.plugin).unwrap();
     let missions_presence = paths.data.join("missions").join("presence");
     std::fs::write(
-        &missions.entry,
+        &missions,
         format!(
             "// Managed by CodeNomad: missions lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
             json!(shared_url.as_str()),
@@ -430,7 +429,7 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
     assert_eq!(rejected.len(), 1);
     assert_eq!(rejected[0].entry, desktop_entry);
 
-    crate::bundled_plugins::provision::dispose(&[desktop, missions, bad_missions]);
+    crate::bundled_plugins::provision::dispose(&[desktop]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

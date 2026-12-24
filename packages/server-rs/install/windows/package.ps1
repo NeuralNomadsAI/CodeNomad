@@ -1,7 +1,7 @@
 # package.ps1 -Version <v> -Binary <codenomad-rs.exe> -Plugins <plugins folder> -Out <parent> -Tool <cnrs-release.exe> -Key <release.key>
 #   -Serial <n> [-NextKey <next release.pub>]
 # Builds <parent>\codenomad-rs-<v>\: the binary (its --version must be <v>), the bundled
-# plugin payload (codenomad\plugin.mjs, optional missions\provider.mjs), VERSION,
+# plugin payload (codenomad\plugin.mjs), VERSION,
 # MANIFEST (serial, announced next key), SHA256SUMS and SHA256SUMS.minisig.
 param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Binary, [Parameter(Mandatory)][string]$Plugins,
   [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$Key,
@@ -14,10 +14,6 @@ Remove-Item -Recurse -Force "$dest.tmp" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$dest.tmp\plugins\codenomad" | Out-Null
 Copy-Item $Binary "$dest.tmp\codenomad-rs.exe"
 Copy-Item "$Plugins\codenomad\plugin.mjs" "$dest.tmp\plugins\codenomad\"
-if (Test-Path "$Plugins\missions\provider.mjs") {
-  New-Item -ItemType Directory -Force "$dest.tmp\plugins\missions" | Out-Null
-  Copy-Item "$Plugins\missions\provider.mjs" "$dest.tmp\plugins\missions\"
-}
 [IO.File]::WriteAllText("$dest.tmp\VERSION", "$Version`n")
 & $Tool manifest "$dest.tmp" $Serial @(if ($NextKey) { $NextKey }) | Out-Null
 if ($LASTEXITCODE) { throw "invalid serial or next key" }
