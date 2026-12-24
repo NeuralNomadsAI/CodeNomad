@@ -53,7 +53,7 @@ pub(super) fn approval_blocks_switch(l: &launcher::Launcher) -> bool {
     }
 }
 
-pub(super) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
+pub(in crate::launcher) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
     l.saved_server.is_some()
         && (approval_active(l)
             || l.connection.is_none()

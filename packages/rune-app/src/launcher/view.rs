@@ -20,6 +20,7 @@ mod sources;
 mod tests;
 
 pub use recent_menu::overlays;
+pub(super) use remote::needs_inline_panel;
 pub(crate) use sources::host_display;
 pub(super) use sources::{saved_servers_supported, still_saved};
 

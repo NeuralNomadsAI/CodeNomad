@@ -4,7 +4,7 @@
 use super::Launcher;
 use crate::{Phase, State, backend::Backend, platform, settings, strings};
 use codenomad_client::{
-    Receiver, TryRecvError, bounded, catalog::CreationRefused,
+    Receiver, Sender, TryRecvError, bounded, catalog::CreationRefused,
     settings::servers::RemoteAdmissionError,
 };
 use rune::{El, Tx, col, text};
@@ -24,12 +24,15 @@ const KEY: &str = "rune.opencode_update_required";
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
-/// A failed job's label, with the installed and minimum OpenCode releases that caused it.
+/// A status read on its way: dropping it stops the request.
+type Read = (Sender<()>, Receiver<settings::Service>);
+
+/// A failed job's label, with the OpenCode refusal that caused it.
 #[derive(Clone, Debug)]
 pub(super) struct Outdated {
     label: &'static str,
     installed: String,
-    minimum: String,
+    minimum: Option<String>,
 }
 
 impl fmt::Display for Outdated {
@@ -55,7 +58,7 @@ pub(super) struct Refusal {
     service: settings::Service,
     /// The running service was read too old, and no retry has followed that yet.
     behind: bool,
-    read: Option<Receiver<settings::Service>>,
+    read: Option<Read>,
     restart: Option<settings::Restart>,
     restart_failed: bool,
     /// Settings at the last step: whether they were open, and their ended OpenCode actions.
@@ -96,48 +99,74 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
     } else {
         Refused::Folder(l.folder.text.clone())
     };
-    l.opencode_update = Some(Refusal {
-        refused,
-        service: settings::Service::Outdated {
-            version: Some(outdated.installed.clone()),
-            minimum: outdated.minimum.clone(),
+    l.error = Some(KEY);
+    // A Restart still out keeps the notice as it is: only its answer changes it.
+    if let Some(last) = l.opencode_update.as_mut().filter(|r| r.restart.is_some()) {
+        last.refused = refused;
+        return;
+    }
+    let version = outdated.installed.clone();
+    let service = match outdated.minimum.clone() {
+        Some(minimum) => settings::Service::Outdated {
+            version,
+            minimum,
             running: false,
         },
+        None => settings::Service::Unusable {
+            said: "settings.opencode.setup.update_required",
+            running: false,
+        },
+    };
+    l.opencode_update = Some(Refusal {
+        refused,
+        service,
         behind: false,
-        read: l
-            .connection
-            .clone()
-            .map(|backend| read(backend, l.wake.clone())),
+        read: None,
         restart: None,
         restart_failed: false,
         settings: None,
     });
-    l.error = Some(KEY);
 }
 
-fn read(backend: Backend, wake: rune::Waker) -> Receiver<settings::Service> {
+fn read(backend: Backend, wake: rune::Waker) -> Read {
     let (out, input) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
     platform::spawn(async move {
-        if let Some(service) = settings::read_service(&backend).await
+        let request = settings::read_service(&backend);
+        if let Some(Some(service)) = platform::reads::cancellable(&cancelled, request).await
             && out.send(service).await.is_ok()
         {
             wake();
         }
     });
-    input
+    (cancel, input)
 }
 
-/// Reads the service again while a refusal shows. A newer read replaces one still out.
+/// Whether the notice is on screen: a saved server's card shows it only in its inline panel.
+fn shown(s: &State) -> bool {
+    if !s.screen.is_launcher() {
+        return failed_screen(s);
+    }
+    s.screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_none() || super::view::needs_inline_panel(l))
+}
+
+/// Reads the service for the refusal on screen. A newer read replaces one still out.
 pub(crate) fn reread(s: &mut State) {
+    if !shown(s) {
+        return;
+    }
     let Some(l) = s.screen.launcher_mut().filter(|l| l.error == Some(KEY)) else {
         return;
     };
     let (backend, wake) = (l.connection.clone(), l.wake.clone());
-    if let (Some(backend), Some(refusal)) = (backend, l.opencode_update.as_mut()) {
+    if let (Some(backend), Some(refusal)) = (backend, l.opencode_update.as_mut())
+        && refusal.restart.is_none()
+    {
         refusal.read = Some(read(backend, wake));
     }
 }
-
 /// Takes in the status read and the Restart's answer.
 fn receive(s: &mut State) -> bool {
     let Some(refusal) = s
@@ -148,7 +177,7 @@ fn receive(s: &mut State) -> bool {
         return false;
     };
     let mut changed = false;
-    match refusal.read.as_ref().map(Receiver::try_recv) {
+    match refusal.read.as_ref().map(|(_, input)| input.try_recv()) {
         Some(Ok(service)) => {
             refusal.read = None;
             refusal.saw(service);
@@ -175,7 +204,12 @@ fn receive(s: &mut State) -> bool {
             refusal.saw(service);
             s.settings.shared.borrow_mut().refusal_restart_unconfirmed = false;
         }
-        settings::Restarted::Done(None) => reread(s),
+        // The server answered, and reports an error.
+        settings::Restarted::Done(None) => {
+            s.settings.shared.borrow_mut().refusal_restart_unconfirmed = false;
+            refusal.restart_failed = true;
+            reread(s);
+        }
         settings::Restarted::Relay(RemoteAdmissionError::Unauthorized) => {
             if let Some(backend) = s.screen.launcher().and_then(|l| l.connection.clone()) {
                 settings::authentication_required(s, &backend);
@@ -228,7 +262,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let free = !s.status_permissions.writing()
         && crate::workspace::input_ready(s)
         && !s.temporary.in_flight()
-        && (s.screen.is_launcher() || failed_screen(s) && !s.composer.pending());
+        && shown(s)
+        && (s.screen.is_launcher() || !s.composer.pending());
     let Some(l) = s.screen.launcher_mut() else {
         return changed;
     };
@@ -270,13 +305,9 @@ fn message(l: &Launcher, key: &'static str) -> String {
     let format = |name, params: &[(&str, &str)]| catalogue::format(strings::locale(), name, params);
     match &refusal.service {
         settings::Service::Outdated {
-            version: Some(version),
-            minimum,
-            ..
+            version, minimum, ..
         } => format(KEY, &[("version", version), ("minimum", minimum)]),
-        settings::Service::Outdated { version: None, .. } => {
-            strings::t("settings.opencode.setup.missing").into()
-        }
+        settings::Service::Unusable { said, .. } => strings::t(said).into(),
         settings::Service::Restart { version, .. }
         | settings::Service::Stopped(version)
         | settings::Service::Ready(version) => {
@@ -299,7 +330,9 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
             .role("status")
     };
     let state = match refusal.service {
-        settings::Service::Outdated { .. } => inline_error(message(l, key)),
+        settings::Service::Outdated { .. } | settings::Service::Unusable { .. } => {
+            inline_error(message(l, key))
+        }
         _ => line(message(l, key)),
     };
     let mut notice = col()
@@ -336,7 +369,9 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
             )
             .key("launcher-opencode-restart"),
         ],
-        settings::Service::Outdated { .. } | settings::Service::Restart { .. } => vec![
+        settings::Service::Outdated { .. }
+        | settings::Service::Unusable { .. }
+        | settings::Service::Restart { .. } => vec![
             chrome::primary_action(
                 strings::t("app.launchError.openAdvancedSettings"),
                 false,
@@ -368,6 +403,8 @@ fn restart(s: &mut State) {
     if refusal.restart.is_some() {
         return;
     }
+    // A read still out describes the service from before the Restart.
+    refusal.read = None;
     refusal.restart = Some(settings::Restart::start(backend, wake));
     refusal.restart_failed = false;
     s.settings.shared.borrow_mut().refusal_restart_unconfirmed = true;

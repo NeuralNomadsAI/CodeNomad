@@ -664,6 +664,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         agent.mark_scope_missing();
                     }
                 }
+                super::opencode_update::reread(s);
                 #[cfg(target_arch = "wasm32")]
                 if !crate::platform::pairing::required(s) {
                     crate::platform::pairing::observe(s);
@@ -674,9 +675,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
     false
 }
 
-/// A project with no conversation to bind is ready: nothing is left to connect.
+/// A project with no conversation to bind is ready; a conversation still on screen keeps its phase.
 fn show_empty(s: &mut State) {
-    s.phase = Phase::Ready;
+    if s.screen.is_launcher() {
+        s.phase = Phase::Ready;
+    }
     crate::files::project_opened(s);
     crate::workspace::restore_files_mode(s);
 }

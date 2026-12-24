@@ -145,7 +145,7 @@ fn a_temporary_tab_is_tried_again_once() {
 }
 
 #[test]
-fn a_failed_restart_keeps_its_error_whatever_is_read_meanwhile() {
+fn only_the_restart_answer_changes_the_notice_and_its_failure_stays() {
     let http = Http::attested("update-server", &[]);
     platform::block_on(async {
         let mut w = Window::new(http);
@@ -153,16 +153,36 @@ fn a_failed_restart_keeps_its_error_whatever_is_read_meanwhile() {
         w.read("restart").await;
         w.rt.click("launcher-opencode-restart");
         let restart = w.expect("POST /api/opencode/service ").await;
-        // A restart passes through "nothing runs", possibly for long.
-        for _ in 0..6 {
-            w.look("stopped").await;
-        }
+        // Neither the window coming back nor Settings reads a service that is restarting.
+        w.rt.update(|s, tx| shell::notifications::focus_changed(s, true, tx));
+        w.rt.update(|s, _| s.settings.shared.borrow_mut().opencode_actions += 1);
+        w.step();
+        w.http.quiet().await;
+        assert!(w.shows("launcher-opencode-restart") && !w.shows("launcher-opencode-retry"));
         restart.reply(500, json!({})).await;
         w.until("the failure", |rt| {
             rt.a11y_json().contains("launcher-opencode-failed")
         });
         w.read("stopped").await;
         assert!(w.shows("launcher-opencode-failed") && w.shows("launcher-opencode-retry"));
+    });
+}
+
+#[test]
+fn a_restart_answered_with_a_service_error_is_said() {
+    let http = Http::attested("update-server", &[]);
+    platform::block_on(async {
+        let mut w = Window::new(http);
+        w.open_refused("/repo").await;
+        w.read("restart").await;
+        w.rt.click("launcher-opencode-restart");
+        let restart = w.expect("POST /api/opencode/service ").await;
+        restart.reply(200, status("error")).await;
+        w.until("the failure", |rt| {
+            rt.a11y_json().contains("launcher-opencode-failed")
+        });
+        let shared = w.rt.state.settings.shared.borrow();
+        assert!(!shared.refusal_restart_unconfirmed);
     });
 }
 
@@ -219,7 +239,7 @@ fn a_retry_that_cannot_start_leaves_the_notice() {
     // Without a server, no temporary folder can be asked for.
     l.connection = None;
     let refused = CreationRefused {
-        opencode_update: Some(("2.4.2".into(), "2.6.7".into())),
+        opencode_update: Some(("2.4.2".into(), Some("2.6.7".into()))),
     };
     record(l, &job_error("rune.open_error", Box::new(refused)), true);
     let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));

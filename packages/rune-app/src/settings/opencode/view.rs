@@ -28,7 +28,9 @@ pub(in crate::settings) fn view<S: 'static>(
     // Between an update and the restart, "not supported" speaks of the old running service: the
     // restart sentence below says it.
     let restart_pending = !status.failed
-        && extras.is_some_and(|e| e.service_state.as_deref() == Some("restart_required"));
+        && extras.is_some_and(|e| {
+            e.raw_state == "ready" && e.service_state.as_deref() == Some("restart_required")
+        });
     let header_status = status
         .value
         .as_ref()

@@ -193,12 +193,14 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
 /// The shared service as last read, for a folder refused because of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Service {
-    /// No recent enough release to use: the installed one, or a running one that lacks the contract.
+    /// The installed release is below the minimum.
     Outdated {
-        version: Option<String>,
+        version: String,
         minimum: String,
         running: bool,
     },
+    /// Refused for what two releases cannot tell: an existing text says it.
+    Unusable { said: &'static str, running: bool },
     /// A recent enough release is installed: the running service is behind.
     Restart { version: String, restartable: bool },
     /// Recent enough and nothing runs: opening a folder starts it.
@@ -212,7 +214,9 @@ impl Service {
     pub(crate) fn is_behind(&self) -> bool {
         matches!(
             self,
-            Self::Restart { .. } | Self::Outdated { running: true, .. }
+            Self::Restart { .. }
+                | Self::Outdated { running: true, .. }
+                | Self::Unusable { running: true, .. }
         )
     }
 
@@ -231,12 +235,23 @@ impl Service {
                 restartable: extras.can_restart,
             },
             Some("stopped") | None if ready => Self::Stopped(installed.unwrap_or_default()),
-            service => Self::Outdated {
-                // An installed release that is recent enough leaves the running one to blame.
-                version: status.running.clone().filter(|_| ready).or(installed),
-                minimum: status.minimum.clone().unwrap_or_default(),
-                running: matches!(service, Some("restart_required" | "incompatible")),
-            },
+            service => {
+                let running = matches!(service, Some("restart_required" | "incompatible"));
+                let said = match extras.raw_state.as_str() {
+                    "update_required" => {
+                        return Some(Self::Outdated {
+                            version: installed.unwrap_or_default(),
+                            minimum: status.minimum.clone().unwrap_or_default(),
+                            running,
+                        });
+                    }
+                    "missing" => "settings.opencode.setup.missing",
+                    "error" => "settings.opencode.setup.error",
+                    // Recent enough, and the running service lacks what CodeNomad needs.
+                    _ => "settings.opencode.setup.update_required",
+                };
+                Self::Unusable { said, running }
+            }
         })
     }
 }
@@ -380,6 +395,23 @@ mod tests {
         );
         assert_eq!(of("ready", "ready"), Some(Service::Ready("2.4.2".into())));
         assert_eq!(of("ready", "error"), None);
+        for (state, service, said) in [
+            ("ready", "incompatible", "update_required"),
+            ("error", "", "error"),
+            ("missing", "", "missing"),
+        ] {
+            assert_eq!(
+                of(state, service),
+                Some(Service::Unusable {
+                    said: match said {
+                        "error" => "settings.opencode.setup.error",
+                        "missing" => "settings.opencode.setup.missing",
+                        _ => "settings.opencode.setup.update_required",
+                    },
+                    running: service == "incompatible",
+                })
+            );
+        }
     }
     #[test]
     fn a_failed_release_lookup_keeps_the_offered_update() {
