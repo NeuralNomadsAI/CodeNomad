@@ -76,42 +76,25 @@ pub(in crate::chat) fn delete_parts_with_focus(
     return_focus: Option<String>,
     targets: Vec<PrunePartTarget>,
 ) {
-    delete_parts_with_anchor(s, None, return_focus.map(ReturnFocus::Control), targets);
-}
-
-pub(super) fn delete_parts_with_anchor(
-    s: &mut State,
-    anchor: Option<String>,
-    return_focus: Option<ReturnFocus>,
-    targets: Vec<PrunePartTarget>,
-) {
     if targets.is_empty() {
         return;
     }
+    let return_focus = return_focus.map(ReturnFocus::Control);
     if targets
         .iter()
         .any(|target| !local_identity_unique(s, target))
     {
         let scope = s.input_scope.clone();
-        let (title, message) = if anchor.is_some() {
-            (
-                "messageItem.actions.deleteTechnicalParts.failedTitle",
-                "messageItem.actions.deleteTechnicalParts.failedMessage",
-            )
-        } else {
-            (
-                "messagePart.actions.deleteFailedTitle",
-                "messagePart.actions.deleteFailedMessage",
-            )
-        };
-        s.transcript_display
-            .messages
-            .set_error(&scope, title, message, return_focus);
+        s.transcript_display.messages.set_error(
+            &scope,
+            "messagePart.actions.deleteFailedTitle",
+            "messagePart.actions.deleteFailedMessage",
+            return_focus,
+        );
         return;
     }
-    start(s, Intent::PruneParts { anchor, targets }, return_focus);
+    start(s, Intent::PruneParts(targets), return_focus);
 }
-
 pub(crate) fn refresh_after_session_prune(s: &mut State) {
     s.transcript_display.messages.refresh();
     super::super::reader::refresh_after_message_action(s);

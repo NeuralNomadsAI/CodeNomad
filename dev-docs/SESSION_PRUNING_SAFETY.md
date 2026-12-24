@@ -99,25 +99,23 @@ checks for technical parts. The [action](../packages/rune-app/src/chat/message_a
 requires an idle session and settled history. The [native execution claim](#native-ownership)
 protects the write if another turn starts after confirmation.
 
-1. **Preview and confirmation**: Single-message Prune calls
-   `POST /api/workspaces/:id/session-pruning/preview` and requires
-   `liveMutation: true` and a valid `revision`. In the
-   [single-message fixture](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
-   the preview for `answer` lists a tool at index 5 and reasoning at index 2.
-   The [client](../crates/codenomad-client/src/message_actions/prune.rs) sorts
-   these into `indexes: [2, 5]`. The dialog shows the counts. Multi-message
-   turns confirm local counts first, then resolve each message through
-   `prune_selected_parts` ([SESSION_PRUNING_RPC.md](SESSION_PRUNING_RPC.md)). Scope
-   changes drop pending confirmations and stale outcomes.
-2. **Indexes and revision**: Confirming sends `POST .../session-pruning/prune` only
-   when connection, workspace, session and directory match the preview. Selected-part
-   and turn deletes capture the preview `revision` before reading the native message
-   and require exact index-kind parity. The submitted `revision` and sorted `indexes`
-   bind directly to `planPrune` under the
-   [transactional check](#identity-transaction-and-replay)
-   ([planner.ts](../packages/opencode-plugins/src/opencode/session-pruning/planner.ts));
-   the client requires a `pruned` reply matching `messageID`, `removedCount` and a
-   valid `revision`.
+1. **Preview and confirmation**: A response is the reply and the replies before it,
+   back to the last text. The
+   [client](../crates/codenomad-client/src/message_actions/response.rs) lists them
+   from a history window read without `Message content`'s filter, then reads each
+   one as stored: what is hidden or unloaded is cleaned too. Each reply with
+   technical parts gets a `POST /api/workspaces/:id/session-pruning/preview`, which
+   requires `liveMutation: true` and a valid `revision` and whose parts must match
+   the stored content. The dialog shows the sum of their counts. Scope changes drop
+   pending confirmations and stale outcomes.
+2. **Indexes and revision**: Confirming sends one `POST .../session-pruning/prune`
+   per preview, oldest first, only when connection, workspace, session and directory
+   match it. Selected-part deletes capture the preview `revision` before reading the
+   native message and require exact index-kind parity
+   ([SESSION_PRUNING_RPC.md](SESSION_PRUNING_RPC.md)). The submitted `revision` and
+   sorted `indexes` bind to the plan under the
+   [transactional check](#identity-transaction-and-replay); the client requires a
+   `pruned` reply matching `messageID`, `removedCount` and a valid `revision`.
 3. **Rejection**: Ambiguous local parts fail before HTTP
    ([pruning.rs](../packages/rune-app/src/chat/message_actions/pruning.rs)). Drift
    between preview and message read aborts before `prune`; stale revisions, invalid
