@@ -1,12 +1,14 @@
-//! `inspect`, `act` and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
+//! `inspect`, `act` (restart included) and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
 //! (`developer-bridge.ts`), its words and its results. Each request of the plugin's bridge is answered here.
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{Target, pins::SESSIONS};
@@ -14,15 +16,18 @@ use crate::{Shared, automation::actions};
 
 const RANKS: [&str; 4] = ["visible", "open", "elsewhere", "unknown"];
 const BAD_TARGET: &str = "Use a window identifier returned by inspect({targets:true})";
+/// The plugin's `REQUEST_TIMEOUT_MS` and `RECONNECT_INTERVAL_MS`.
+const RESTART_WAIT: Duration = Duration::from_secs(95);
+const RETRY: Duration = Duration::from_millis(250);
 const STALE: &str = "stale-inspection: A newer inspection selected the window";
 const COLLAPSED: &str = "A line ending in (+N hidden) collapses that element: inspect its ref to expand it. (+N more) \
                          stands for omitted siblings: inspect their parent's ref, or use query to find them.";
 
-/// The definitions the plugin registers.
-#[cfg_attr(not(test), expect(dead_code, reason = "listed once `act` restarts too"))]
-pub(crate) fn definitions() -> Value {
+/// The definitions the plugin registers. The three are listed together: acting and capturing need an inspection.
+pub(crate) fn definitions() -> [Value; 3] {
     let source = include_str!("../../../../opencode-plugins/src/opencode/automation/tools.json");
-    serde_json::from_str(source).expect("shipped definitions")
+    let mut source: Value = serde_json::from_str(source).expect("shipped definitions");
+    ["inspect", "act", "screenshot"].map(|name| source[name].take())
 }
 
 /// The window each conversation inspected, with the receipt to act on it.
@@ -61,6 +66,10 @@ impl Selections {
     fn get(&self, session: &str) -> Option<Inspected> {
         let state = self.lock();
         state.inspected.iter().find(|(id, _)| id == session).map(|(_, inspected)| inspected.clone())
+    }
+
+    fn forget(&self, session: &str) {
+        self.lock().inspected.retain(|(id, _)| id != session);
     }
 
     fn choose<'a>(&'a self, session: &'a str) -> Choice<'a> {
@@ -115,6 +124,7 @@ impl Drop for Choice<'_> {
 pub(crate) async fn call(app: &Shared, session: &str, name: &str, input: &Value) -> Result<Value, String> {
     match name {
         "inspect" => inspect(app, session, input).await,
+        "act" if input["action"] == "restart" => restart(app, session).await,
         "act" => on_inspected(app, session, actions::developer(input)?).await,
         "screenshot" => on_inspected(app, session, json!({ "action": "screenshot" })).await,
         _ => Err("Unknown tool".into()),
@@ -157,6 +167,73 @@ async fn on_inspected(app: &Shared, session: &str, command: Value) -> Result<Val
     )?;
     let body = json!({ "mode": "developer-execute", "sessionID": session, "command": command, "pin": pin });
     Ok(content(&execute(app, body).await?))
+}
+
+/// `restartDesktop`: the inspected application is relaunched once, then its successor is inspected.
+async fn restart(app: &Shared, session: &str) -> Result<Value, String> {
+    let selections = &app.automation_selections;
+    let Some(Inspected { target, pin: Some(pin) }) = selections.get(session) else {
+        return Err("inspect-required: Run codenomad.inspect before restarting CodeNomad".into());
+    };
+    let choice = selections.choose(session);
+    selections.forget(session);
+    let mut command = json!(target);
+    command["restartId"] = json!(Uuid::new_v4());
+    let body = json!({ "mode": "developer-restart", "sessionID": session, "command": command, "pin": pin });
+    let (status, answer) = bridge(app, body).await;
+    // Only the successor confirms, even when its predecessor acknowledged.
+    if status == Status::OK || status == Status::BAD_GATEWAY && answer["code"] == "restart-outcome-unknown" {
+        return successor(app, session, command, &choice).await;
+    }
+    // A refused restart can consume the receipt: the window is kept for a fresh inspection.
+    if status == Status::CONFLICT && answer["error"].as_str().is_some_and(|error| !error.is_empty()) {
+        choice.publish(Inspected { target, pin: None });
+    }
+    Err(failure("Native restart failed", status, &answer))
+}
+
+/// `waitForRestart`: asks for the relaunched window until it is inspected, or its fate is known.
+async fn successor(app: &Shared, session: &str, command: Value, choice: &Choice<'_>) -> Result<Value, String> {
+    let done = |words: &str| -> Result<Value, String> { Ok(text(words.to_owned())) };
+    let superseded = "CodeNomad restarted; the original inspection was not restored. Inspect again.";
+    let order = choice.order();
+    let deadline = Instant::now() + RESTART_WAIT;
+    let mut restarted = false;
+    while Instant::now() < deadline {
+        let mut body =
+            json!({ "mode": "developer-reconnect", "sessionID": session, "command": command, "order": order });
+        if !choice.newest() {
+            body["purpose"] = json!("confirm");
+        }
+        let (status, mut answer) = bridge(app, body).await;
+        // `Reconnect::read` holds the window it names to what `isRestartSuccessor` asks.
+        let target = serde_json::from_value::<Target>(answer["developerTarget"].take()).ok();
+        if let Some(target) = target.filter(|_| status == Status::OK) {
+            restarted = true;
+            if answer["windowState"] == "superseded" || !choice.newest() {
+                return done(superseded);
+            }
+            if answer["windowState"] == "missing" {
+                return done("CodeNomad restarted, but the inspected window was not restored.");
+            }
+            let result = &answer["result"];
+            let pin = result["pin"].as_str().filter(|pin| !pin.is_empty()).map(str::to_owned);
+            let incarnate = command["windowInstance"].is_null() || target.window.window_instance.is_some();
+            if answer["windowState"] == "inspected"
+                && pin.is_some()
+                && incarnate
+                && target.window.matches(&result["context"])
+            {
+                return if choice.publish(Inspected { target, pin }) { Ok(content(result)) } else { done(superseded) };
+            }
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+    if restarted {
+        done("CodeNomad restarted, but the inspected window could not be inspected again.")
+    } else {
+        Err("CodeNomad restart could not be confirmed. Inspect again before retrying.".into())
+    }
 }
 
 /// A new inspection: of the named window, else of the last one inspected, else of the best one for this conversation.
@@ -213,14 +290,19 @@ async fn execute(app: &Shared, body: Value) -> Result<Value, String> {
     if status == Status::OK {
         return Ok(body["result"].take());
     }
+    Err(failure("Native automation failed", status, &body))
+}
+
+/// The words of an answer that is not a success.
+fn failure(what: &str, status: Status, body: &Value) -> String {
     let message = body["error"]
         .as_str()
         .filter(|message| !message.is_empty())
-        .map_or_else(|| format!("Native automation failed ({})", status.as_u16()), str::to_owned);
-    Err(match body["code"].as_str() {
+        .map_or_else(|| format!("{what} ({})", status.as_u16()), str::to_owned);
+    match body["code"].as_str() {
         Some(code) => format!("{code}: {message}"),
         None => message,
-    })
+    }
 }
 
 async fn available(app: &Shared, session: &str, target: &Target) -> Result<(), String> {

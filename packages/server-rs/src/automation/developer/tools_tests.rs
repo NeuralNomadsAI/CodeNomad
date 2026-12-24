@@ -1,7 +1,7 @@
-//! `inspect`, `act` and `screenshot` as a tool call reaches them: the real bridge and pins, before a fake application.
+//! `inspect`, `act` (restart included) and `screenshot` as a tool call reaches them: the real bridge and pins, before a fake application.
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use axum::{Json, Router, extract::Request, http::StatusCode, response::IntoResponse};
@@ -13,11 +13,15 @@ use crate::{Shared, host::native_parent::tests::REQUEST};
 const MAIN: &str = "rune:fixture/run/main/m1";
 const SETTINGS: &str = "rune:fixture/run/settings/s1";
 
-/// An application with two windows; `ses_shown` is on screen in the main one.
+/// An application with two windows; `ses_shown` is on screen in the main one. The status of a window echoes the run
+/// and incarnation asked for, and a relaunch names each after the previous one.
 fn application(method: &str, params: &Value) -> Result<Value, String> {
-    let window = if params["windowId"] == "settings" { ("settings", "s1") } else { ("main", "m1") };
+    let id = if params["windowId"] == "settings" { "settings" } else { "main" };
+    let run = params["runId"].as_str().unwrap_or("run");
+    let instance = params["windowInstance"].as_str().unwrap_or(if id == "settings" { "s1" } else { "m1" });
+    let window = (id, instance);
     let status = json!({
-        "state": "ready", "nativeIdentity": "rune:fixture", "runId": "run",
+        "state": "ready", "nativeIdentity": "rune:fixture", "runId": run,
         "windowId": window.0, "windowInstance": window.1,
     });
     Ok(match method {
@@ -26,6 +30,11 @@ fn application(method: &str, params: &Value) -> Result<Value, String> {
             { "windowId": "settings", "windowInstance": "s1", "focused": true, "state": "open", "title": "Settings" },
         ] }),
         "developer.status" => json!({ "status": status }),
+        "developer.restartScope" => params.clone(),
+        "developer.reconnect" => json!({ "logs": [], "status": {
+            "state": "ready", "nativeIdentity": "rune:fixture", "runId": format!("{run}+"),
+            "windowId": window.0, "windowInstance": format!("{instance}+"), "restartId": params["restartId"],
+        } }),
         "developer.execute" => {
             let mut context = json!({ "windowId": window.0, "windowInstance": window.1 });
             if window.0 == "main" {
@@ -34,7 +43,7 @@ fn application(method: &str, params: &Value) -> Result<Value, String> {
                 context["tabId"] = json!("t1");
             }
             match params["command"]["action"].as_str().unwrap() {
-                "context" => json!({ "context": context }),
+                "context" => json!({ "context": context, "document": window.0 }),
                 "inspect" => {
                     let part = params["command"]["ref"].as_str().unwrap_or(window.0);
                     let diagnostics =
@@ -222,6 +231,84 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
     std::fs::remove_dir_all(&base).unwrap();
 }
 
+const SHOWN: &str = "ses_shown";
+const UNCONFIRMED: &str = "CodeNomad restarted; the original inspection was not restored. Inspect again.";
+
+#[tokio::test]
+async fn a_restart_ends_on_the_successor_of_the_inspected_window_or_says_why_not() {
+    let base = std::env::temp_dir().join(format!("cn-automation-restart-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = std::fs::canonicalize(&base).unwrap();
+    let state = Arc::new(Mutex::new("ready"));
+    let relaunched = state.clone();
+    let polled = Arc::new(tokio::sync::Notify::new());
+    let asked = polled.clone();
+    let host = move |method: &str, params: &Value| {
+        let mut answer = application(method, params)?;
+        if method == "developer.reconnect" {
+            let state = *relaunched.lock().unwrap();
+            answer["status"]["state"] = json!(state);
+            if state == "starting" {
+                asked.notify_one();
+            }
+        }
+        Ok(answer)
+    };
+    REQUEST
+        .scope(Box::new(host), async {
+            let app = server(&base).await;
+            let restart = json!({ "action": "restart" });
+            let blind = call(&app, SHOWN, "act", restart.clone()).await;
+            assert_eq!(words(&blind), "inspect-required: Run codenomad.inspect before restarting CodeNomad");
+
+            // Refused: the window is kept, without its receipt.
+            call(&app, SHOWN, "inspect", json!({ "target": SETTINGS })).await;
+            let refused = call(&app, SHOWN, "act", restart.clone()).await;
+            assert_eq!(words(&refused), "Select the main Rune window before restarting CodeNomad");
+            let shot = call(&app, SHOWN, "screenshot", json!({})).await;
+            assert!(words(&shot).starts_with("inspect-required: The backend did not return"), "{shot}");
+
+            call(&app, SHOWN, "inspect", json!({ "target": MAIN })).await;
+            let restarted = call(&app, SHOWN, "act", restart.clone()).await;
+            assert!(words(&restarted).starts_with("CodeNomad window main · tab t1"), "{restarted}");
+            let successor = app.automation_selections.get(SHOWN).unwrap();
+            assert_eq!(successor.target.selector(), "rune:fixture/run+/main/m1+");
+            let shot = call(&app, SHOWN, "screenshot", json!({})).await;
+            assert_eq!(shot["content"][1]["data"], "main");
+
+            *state.lock().unwrap() = "missing";
+            let missing = call(&app, SHOWN, "act", restart.clone()).await;
+            assert_eq!(words(&missing), "CodeNomad restarted, but the inspected window was not restored.");
+            let after = call(&app, SHOWN, "screenshot", json!({})).await;
+            assert!(words(&after).starts_with("inspect-required: Run codenomad.inspect before acting"), "{after}");
+
+            // A newer inspection while the successor starts takes the conversation.
+            *state.lock().unwrap() = "starting";
+            let app = server(&base).await;
+            call(&app, SHOWN, "inspect", json!({})).await;
+            let newer = async {
+                polled.notified().await;
+                call(&app, SHOWN, "inspect", json!({})).await
+            };
+            let (restarted, _) = tokio::join!(call(&app, SHOWN, "act", restart.clone()), newer);
+            assert_eq!(words(&restarted), UNCONFIRMED);
+        })
+        .await;
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[tokio::test]
+async fn the_three_tools_are_listed_together_once_a_window_can_be_driven() {
+    let base = std::env::temp_dir().join(format!("cn-automation-listed-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let app = server(&base).await;
+    app.automation_pins.attach_window_for_test();
+    let tools = crate::agent_tools::wanted(&app).await.0;
+    let names: Vec<_> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert!(names.ends_with(&["inspect", "act", "screenshot"]), "{names:?}");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
 #[tokio::test]
 async fn a_cancelled_choice_is_forgotten_and_the_oldest_inspections_too() {
     let selections = super::Selections::default();
@@ -245,8 +332,8 @@ async fn a_cancelled_choice_is_forgotten_and_the_oldest_inspections_too() {
 
 #[test]
 fn the_definitions_are_those_the_plugin_registers() {
-    let definitions = super::definitions();
-    assert_eq!(definitions["inspect"]["name"], "inspect");
-    assert_eq!(definitions["act"]["inputSchema"]["required"], json!(["action"]));
-    assert_eq!(definitions["screenshot"]["inputSchema"]["additionalProperties"], false);
+    let [inspect, act, screenshot] = super::definitions();
+    assert_eq!(inspect["name"], "inspect");
+    assert_eq!(act["inputSchema"]["required"], json!(["action"]));
+    assert_eq!(screenshot["inputSchema"]["additionalProperties"], false);
 }

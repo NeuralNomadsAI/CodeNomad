@@ -63,13 +63,17 @@ pub async fn run(app: Shared, stop: CancellationToken) {
 
 /// The tools the settings have this server give, whether Missions link their folders too, and whether another server
 /// runs.
-async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
+pub(crate) async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
     let app = app.clone();
     // Settings and the bridge registry are files.
     let read = tokio::task::spawn_blocking(move || {
         let mut tools = vec![crate::direct::tool_definition(), crate::sessions::search_tool_definition()];
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
+        }
+        // While a preview can be driven, as the plugin that gives them.
+        if crate::automation::preview_available(&app) {
+            tools.extend(crate::automation::tool_definitions());
         }
         let missions = app.missions.get().is_some() && crate::mission_files::switched_on(&app);
         (tools, missions, !crate::automation::alone())
@@ -93,7 +97,7 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
         return tool_link::refusal("OpenCode did not say which conversation calls");
     };
     let input = &params["arguments"];
-    // Answered with their own content, image included. Not listed yet: they come once `act` restarts too.
+    // Answered with their own content, image included.
     if let Some(name @ ("inspect" | "act" | "screenshot")) = params["name"].as_str() {
         return match crate::automation::tool_call(&app, session, name, input).await {
             Ok(content) => json!({ "content": content }),
