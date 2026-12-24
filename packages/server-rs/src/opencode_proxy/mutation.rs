@@ -14,7 +14,7 @@ use axum::{body::Body, http::Method, response::Response};
 use serde_json::Value;
 
 pub(super) use super::account_validation::{VerifiedAccountLocation, verify_account_location_live};
-use super::guards::{foreign, is_account_mutation, is_workspace_location_mutation};
+use super::guards::{foreign, is_account_mutation, is_session_deletion, is_workspace_location_mutation};
 use crate::opencode::{controls, upstream_error};
 use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, not_found};
@@ -244,7 +244,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && !send_input
         && let Some(session) = recheck.session
     {
-        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs)).await?;
+        let deletion = is_session_deletion(recheck.session, route, &head.method);
+        Box::pin(finalize::verify_non_input_mutation_under_fence(recheck, session, extra_mutation_dirs, deletion))
+            .await?;
     }
     Ok(MutationOutcome::Ready(PreparedMutation {
         fork: flags.fork,
