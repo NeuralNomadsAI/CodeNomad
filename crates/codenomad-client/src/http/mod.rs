@@ -370,17 +370,9 @@ impl Http {
     }
 
     fn request(&self, method: reqwest::Method, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        self.wrap(
-            self.scoped_request(&self.0, method, url)
-                .timeout(REQUEST_TIMEOUT),
-        )
-    }
-    /// A write that lasts as long as OpenCode works: the answer ends it, or the loss of the
-    /// connection (natively, TCP keepalive finds a server gone silent).
-    pub(crate) fn post_unbounded(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        self.wrap(self.scoped_request(&self.0, reqwest::Method::POST, url))
-    }
-    fn wrap(&self, request: reqwest::RequestBuilder) -> RequestBuilder {
+        let request = self
+            .scoped_request(&self.0, method, url)
+            .timeout(REQUEST_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
         {
             request.fetch_credentials_same_origin()

@@ -100,6 +100,11 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
     if path.starts_with("/api/rpc/") {
         state.rpc_calls.fetch_add(1, Relaxed);
     }
+    // A fork OpenCode is still copying.
+    if method == Method::POST && path == "/api/session/ses_1/fork" {
+        state.creating.notify_one();
+        std::future::pending::<()>().await;
+    }
     if method == Method::POST && path == "/api/worktree/refresh" {
         return Status::NO_CONTENT.into_response();
     }

@@ -118,6 +118,8 @@ pub struct SessionPlacementTracker {
     global_fallback_rev: u64,
     in_flight: HashMap<String, usize>,
     in_flight_any: usize,
+    /// Conversations OpenCode is deleting.
+    deleting: HashMap<String, usize>,
 }
 
 /// RAII guard fencing brokered session moves/deletes through `/api/session/active` publication
@@ -125,16 +127,18 @@ pub struct SessionPlacementTracker {
 pub struct PlacementMutationGuard<'a> {
     app: &'a App,
     session_id: Option<String>,
+    deletion: bool,
 }
 
 impl Drop for PlacementMutationGuard<'_> {
     fn drop(&mut self) {
         let mut tracker = self.app.session_placement.lock().unwrap();
         if let Some(ref sid) = self.session_id {
-            if let Some(count) = tracker.in_flight.get_mut(sid.as_str()) {
+            let held = if self.deletion { &mut tracker.deleting } else { &mut tracker.in_flight };
+            if let Some(count) = held.get_mut(sid.as_str()) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    tracker.in_flight.remove(sid.as_str());
+                    held.remove(sid.as_str());
                 }
             }
         } else {
@@ -370,7 +374,20 @@ impl App {
         PlacementMutationGuard::bump_locked(&mut tracker, session_id);
         drop(tracker);
         self.session_placement_changed.notify_waiters();
-        PlacementMutationGuard { app: self, session_id: session_id.map(str::to_owned) }
+        PlacementMutationGuard { app: self, session_id: session_id.map(str::to_owned), deletion: false }
+    }
+    /// A deletion may last: `/api/session/active` leaves its conversation out and answers for the
+    /// others, and anything read before it began counts as changed.
+    pub fn begin_session_deletion(&self, session_id: &str) -> PlacementMutationGuard<'_> {
+        let mut tracker = self.session_placement.lock().unwrap();
+        *tracker.deleting.entry(session_id.to_owned()).or_insert(0) += 1;
+        PlacementMutationGuard::bump_locked(&mut tracker, Some(session_id));
+        drop(tracker);
+        self.session_placement_changed.notify_waiters();
+        PlacementMutationGuard { app: self, session_id: Some(session_id.to_owned()), deletion: true }
+    }
+    pub fn session_being_deleted(&self, session_id: &str) -> bool {
+        self.session_placement.lock().unwrap().deleting.contains_key(session_id)
     }
     pub fn session_placement_snapshot(&self) -> u64 {
         self.session_placement.lock().unwrap().rev

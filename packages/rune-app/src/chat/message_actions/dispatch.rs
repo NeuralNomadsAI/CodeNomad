@@ -37,7 +37,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
             Vec::new(),
             Vec::new(),
         ),
-
         Intent::PreviewPrune(id) => (
             "messageItem.actions.deleteTechnicalParts.failedTitle",
             "messageItem.actions.deleteTechnicalParts.failedMessage",
@@ -113,7 +112,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
                     backend.clear_message_revert().await?;
                     Outcome::Restore
                 }
-
                 Intent::PreviewPrune(id) => {
                     Outcome::PreviewPrune(backend.preview_message_prune(&id).await?)
                 }
@@ -199,7 +197,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.revision += 1;
                         (s.composer.chat_hooks().clear_undo_prefill)(s);
                     }
-
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),

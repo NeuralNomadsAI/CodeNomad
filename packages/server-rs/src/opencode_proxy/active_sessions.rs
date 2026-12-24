@@ -126,6 +126,9 @@ pub(super) async fn handle_active_sessions(
     ids.sort();
     let (prefix_cursor_guard, had_unresolved) = apply_after_cursor(&ctx, active_after.as_deref(), active, &mut ids)?;
 
+    // A conversation being deleted has no status, and costs the others none.
+    ids.retain(|sid| !ctx.app.session_being_deleted(sid));
+
     // 2. Classify sessions via bounded catalogue batching, per-ID fallback, and foreign recheck.
     let mut scan = scan::classify_active_sessions(&ctx, &ids, had_unresolved).await?;
 

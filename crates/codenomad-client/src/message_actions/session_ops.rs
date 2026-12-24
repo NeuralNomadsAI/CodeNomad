@@ -1,6 +1,5 @@
 use super::{
-    Backend, COMPACT_DEADLINE, DEADLINE, LIST_LIMIT, RECORD_LIMIT, Result, read_json_limited,
-    valid_id,
+    Backend, COMPACT_DEADLINE, DEADLINE, RECORD_LIMIT, Result, read_json_limited, valid_id,
 };
 use crate::{Receiver, backend::HistoryFence, catalog::require_success};
 use serde_json::{Value, json};

@@ -495,18 +495,21 @@ click; otherwise it stays in the session list.
 `POST /api/workspaces/:id/session-history/fork` with the `messageID`
 ([route](../packages/server-rs/src/sessions/history/navigation/fork.rs)): the
 server reads the following message in OpenCode's database, whatever its
-distance from the tail. Where it cannot, the client scans
+distance from the tail, and answers with its machine's time, which is OpenCode's.
+Where it cannot read, the client scans
 `GET .../message?limit=200&order=desc` backward, for at most 64 pages and 15 s.
-It then lists the copies of that boundary and sends `POST .../fork`
-(`{"before":"<next>"}`, or `{}` for the tail row) with no deadline, and requires
-`data.fork.boundary` to match (`before` the next row, `through` the chosen tail).
+It then sends `POST .../fork` (`{"before":"<next>"}`, or `{}` for the tail row)
+with a one-hour deadline, and requires `data.fork.boundary` to match (`before`
+the next row, `through` the chosen tail).
 
 An answer lost on the way (connection, gateway, OpenCode replaced) is settled by
 reading: the same route without `messageID` says whether the server is still
-waiting on a fork of this conversation, and a copy of the boundary that was not
-listed before the `POST` is adopted. The fork has failed when the server waits no
-more and no such copy exists. A lost server ends the `POST` (natively, TCP
-keepalive finds one gone silent), closing the source's project ends it with a
+waiting on a fork of this conversation, and a copy of the boundary whose
+`time.created` is at or after the server's time is adopted. Two windows forking
+the same point at the same moment may open each other's identical copy. The fork
+has failed when the server waits no more and no such copy exists, or at once
+against a server that gives no time. A lost server ends the `POST` (natively,
+TCP keepalive finds one gone silent), closing the source's project ends it with a
 refusal that is not shown, and closing the application drops it.
 
 On the server a fork or a session deletion may take up to 30 minutes
@@ -514,12 +517,14 @@ On the server a fork or a session deletion may take up to 30 minutes
 through [the relay to a registered server](../packages/server-rs/src/previews/backend/relay.rs).
 Once sent, it is kept that long after its caller leaves, holds its session
 admission and releases the checkout ones, so a worktree deletion never waits on
-it.
+it. Stopping the server does not wait for it either. While a conversation is
+being deleted, `GET /api/session/active` leaves it out and answers for the
+others.
 
-OpenCode has one database connection and the copy's transaction holds it: until
-it ends, its other requests that read or write the database wait, and a
-conversation not yet loaded can be slow to open.
-
+OpenCode has one database connection and a copy's or a deletion's transaction
+holds it: until it ends, its other requests that read or write the database
+wait, a conversation not yet loaded can be slow to open and conversation
+statuses can be unavailable.
 **Check the sidebar before and after reopening the project.** A fork
 appears at the root on both reads. In `session.forked`, `data.parentID`
 names the source copied through the chosen boundary. The

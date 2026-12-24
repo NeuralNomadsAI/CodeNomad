@@ -31,7 +31,18 @@ async fn the_message_after_a_far_one_is_read_from_the_database() {
         ("live", json!({ "status": "unfinished" })),
         ("absent", json!({ "status": "missing" })),
     ] {
-        assert_eq!(ask(json!({ "sessionID": "ses_1", "messageID": message })).await, expected, "{message}");
+        let mut answer = ask(json!({ "sessionID": "ses_1", "messageID": message })).await;
+        // OpenCode's clock: what tells the copy asked for next from an older one.
+        assert!(answer.as_object_mut().unwrap().remove("time").unwrap().as_u64() > Some(0));
+        assert_eq!(answer, expected, "{message}");
     }
     assert_eq!(ask(json!({ "sessionID": "ses_1" })).await, json!({ "forking": false }));
+    let proxy = h.app.any_workspace().unwrap().proxy_path;
+    let mut fork =
+        axum::http::Request::post(format!("{proxy}/api/session/ses_1/fork")).body(axum::body::Body::empty()).unwrap();
+    fork.extensions_mut().insert(crate::auth_types::Principal(CancellationToken::new()));
+    let copying = tokio::spawn(crate::opencode_proxy::relay(State(h.app.clone()), fork));
+    tokio::time::timeout(Duration::from_secs(10), h.state.creating.notified()).await.unwrap();
+    assert_eq!(ask(json!({ "sessionID": "ses_1" })).await, json!({ "forking": true }));
+    copying.abort();
 }

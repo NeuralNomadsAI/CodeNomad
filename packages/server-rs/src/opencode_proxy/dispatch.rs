@@ -290,7 +290,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             {
                 Some(app.begin_session_placement_mutation(None))
             } else if method == "DELETE" && session.as_deref().is_some_and(|s| route == format!("/api/session/{s}")) {
-                Some(app.begin_session_placement_mutation(session.as_deref()))
+                session.as_deref().map(|session| app.begin_session_deletion(session))
             } else {
                 None
             };

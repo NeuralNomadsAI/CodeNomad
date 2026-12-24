@@ -1,8 +1,11 @@
 //! Forking a conversation after a message. OpenCode copies every message before it answers, so the
-//! fork has no deadline, and a lost answer is settled by reading the conversations.
+//! fork has a long deadline, and a lost answer is settled by reading the conversations.
 use super::{Backend, DEADLINE, LIST_LIMIT, RECORD_LIMIT, Result, read_json_limited, valid_id};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
+
+/// For OpenCode to copy or delete a conversation, past the server's own bound.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// Between two looks at the conversations once the answer to a fork is lost.
 const SETTLE_PAUSE: Duration = Duration::from_secs(2);
@@ -15,7 +18,10 @@ impl Backend {
             return Err("invalid message action target".into());
         }
         let url = self.action_session()?;
-        let successor = match self.following_message(message).await? {
+        let found = self.ask_fork(Some(message)).await;
+        // The server's clock, which is OpenCode's: the copy is created after it.
+        let since = found.as_ref().and_then(|found| found["time"].as_u64());
+        let successor = match following_message(found)? {
             Some(successor) => successor,
             None => self.paged_following_message(message).await?,
         };
@@ -25,10 +31,10 @@ impl Backend {
         let body = successor
             .as_ref()
             .map_or_else(|| json!({}), |id| json!({"before":id}));
-        let earlier = self.copies(kind, boundary).await?;
         let sent = self
             .client
-            .post_unbounded(format!("{url}/fork"))
+            .post(format!("{url}/fork"))
+            .timeout(WRITE_TIMEOUT)
             .json(&body)
             .send();
         let reply = match sent.await {
@@ -44,7 +50,8 @@ impl Backend {
             _ => None,
         };
         let Some(reply) = reply else {
-            return self.adopt_copy(kind, boundary, &earlier).await;
+            let since = since.ok_or("fork failed")?;
+            return self.adopt_copy(kind, boundary, since).await;
         };
         let fork = &reply["data"];
         let id = fork["id"]
@@ -62,6 +69,7 @@ impl Backend {
                     "{}workspaces/{}/instance/api/session/{id}",
                     self.base, self.workspace
                 ))
+                .timeout(WRITE_TIMEOUT)
                 .send()
                 .await?
                 .error_for_status()?;
@@ -93,24 +101,7 @@ impl Backend {
             .ok()
     }
 
-    /// The message after `message`, `Some(None)` when it is the last, as the server reads it in
-    /// OpenCode's database. `None` where it cannot.
-    async fn following_message(&self, message: &str) -> Result<Option<Option<String>>> {
-        let Some(found) = self.ask_fork(Some(message)).await else {
-            return Ok(None);
-        };
-        match found["status"].as_str() {
-            Some("found") if found["next"].is_null() => Ok(Some(None)),
-            Some("found") => {
-                let next = found["next"].as_str().filter(|id| valid_id(id));
-                Ok(Some(Some(next.ok_or("invalid fork message id")?.into())))
-            }
-            Some("missing" | "unfinished") => Err("fork selection no longer available".into()),
-            _ => Ok(None),
-        }
-    }
-
-    /// [`Self::following_message`] through OpenCode's message list, from the newest backwards.
+    /// [`following_message`] through OpenCode's message list, from the newest backwards.
     async fn paged_following_message(&self, message: &str) -> Result<Option<String>> {
         let url = self.action_session()?;
         let deadline = crate::runtime::Instant::now() + DEADLINE;
@@ -160,8 +151,9 @@ impl Backend {
         }
     }
 
-    /// The newest conversations that copy this one up to this boundary.
-    async fn copies(&self, kind: &str, boundary: &str) -> Result<HashSet<String>> {
+    /// A conversation created at `since` or later that copies this one up to this boundary, among
+    /// the most recently updated.
+    async fn copy_since(&self, kind: &str, boundary: &str, since: u64) -> Result<Option<String>> {
         let mut request = self
             .client
             .get(format!(
@@ -182,19 +174,14 @@ impl Backend {
                 row["fork"]["sessionID"] == self.session
                     && row["fork"]["boundary"]["type"] == kind
                     && row["fork"]["boundary"]["messageID"] == boundary
+                    && row["time"]["created"].as_u64() >= Some(since)
             })
-            .filter_map(|row| row["id"].as_str().filter(|id| valid_id(id)))
-            .map(Into::into)
-            .collect())
+            .find_map(|row| row["id"].as_str().filter(|id| valid_id(id)))
+            .map(Into::into))
     }
 
-    /// The answer was lost, not necessarily the fork: a copy that was not there before it is ours.
-    async fn adopt_copy(
-        &self,
-        kind: &str,
-        boundary: &str,
-        earlier: &HashSet<String>,
-    ) -> Result<String> {
+    /// The answer was lost, not necessarily the fork: a copy created since then is ours.
+    async fn adopt_copy(&self, kind: &str, boundary: &str, since: u64) -> Result<String> {
         let mut blind = 0;
         loop {
             // Asked first: a copy made after this answer shows in the list read below.
@@ -202,15 +189,13 @@ impl Backend {
                 .ask_fork(None)
                 .await
                 .and_then(|answer| answer["forking"].as_bool());
-            let copies = self.copies(kind, boundary).await;
-            if let Ok(copies) = &copies
-                && let Some(id) = copies.difference(earlier).next()
-            {
+            let copy = self.copy_since(kind, boundary, since).await;
+            if let Ok(Some(id)) = &copy {
                 return Ok(id.clone());
             }
             match forking {
                 Some(true) => blind = 0,
-                Some(false) if copies.is_ok() => break,
+                Some(false) if copy.is_ok() => break,
                 _ => blind += 1,
             }
             if blind >= SETTLE_BLIND {
@@ -219,5 +204,22 @@ impl Backend {
             crate::runtime::sleep(SETTLE_PAUSE).await;
         }
         Err("fork failed".into())
+    }
+}
+
+/// The message the server read after the selected one, `Some(None)` when that one is the last.
+/// `None` where the server cannot say.
+fn following_message(found: Option<Value>) -> Result<Option<Option<String>>> {
+    let Some(found) = found else {
+        return Ok(None);
+    };
+    match found["status"].as_str() {
+        Some("found") if found["next"].is_null() => Ok(Some(None)),
+        Some("found") => {
+            let next = found["next"].as_str().filter(|id| valid_id(id));
+            Ok(Some(Some(next.ok_or("invalid fork message id")?.into())))
+        }
+        Some("missing" | "unfinished") => Err("fork selection no longer available".into()),
+        _ => Ok(None),
     }
 }

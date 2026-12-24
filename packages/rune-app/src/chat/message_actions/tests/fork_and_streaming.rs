@@ -126,7 +126,7 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
     });
 }
 
-/// The requests up to the fork itself: what follows the message, then the copies that exist.
+/// The requests up to the fork itself: what follows the message, then the fork.
 async fn sent_fork(http: &Http, next: Option<&str>) -> crate::files::test_http::Request {
     let lookup = http.accept().await;
     assert!(
@@ -139,15 +139,8 @@ async fn sent_fork(http: &Http, next: Option<&str>) -> crate::files::test_http::
         json!({"sessionID":"session","messageID":"prompt"})
     );
     lookup
-        .reply(200, json!({"status":"found","next":next}))
+        .reply(200, json!({"status":"found","next":next,"time":100}))
         .await;
-    let earlier = http.accept().await;
-    assert!(
-        earlier
-            .header
-            .starts_with("GET /workspaces/owned/instance/api/session?limit=200&order=desc ")
-    );
-    earlier.reply(200, json!({"data":[]})).await;
     let fork = http.accept().await;
     assert!(
         fork.header
@@ -156,8 +149,8 @@ async fn sent_fork(http: &Http, next: Option<&str>) -> crate::files::test_http::
     fork
 }
 
-fn copy_of_prompt(id: &str) -> serde_json::Value {
-    json!({"id":id,"fork":{"sessionID":"session","boundary":{"type":"through","messageID":"prompt"}}})
+fn copy_of_prompt(id: &str, created: u64) -> serde_json::Value {
+    json!({"id":id,"time":{"created":created},"fork":{"sessionID":"session","boundary":{"type":"through","messageID":"prompt"}}})
 }
 
 #[test]
@@ -190,17 +183,17 @@ fn a_lost_answer_is_settled_by_the_copy_it_made() {
         let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
         let lookup = http.accept().await;
         lookup
-            .reply(200, json!({"status":"found","next":null}))
-            .await;
-        let earlier = http.accept().await;
-        earlier
-            .reply(200, json!({"data":[copy_of_prompt("older")]}))
+            .reply(200, json!({"status":"found","next":null,"time":100}))
             .await;
         // The connection closes with no answer while OpenCode goes on copying.
         drop(http.accept().await);
+        // A copy made before this click, touched since, is not this one.
         for (forking, listed) in [
-            (true, vec![copy_of_prompt("older")]),
-            (false, vec![copy_of_prompt("copy"), copy_of_prompt("older")]),
+            (true, vec![copy_of_prompt("older", 99)]),
+            (
+                false,
+                vec![copy_of_prompt("older", 99), copy_of_prompt("copy", 100)],
+            ),
         ] {
             let ask = http.accept().await;
             assert_eq!(ask.body, json!({"sessionID":"session"}));
@@ -208,6 +201,20 @@ fn a_lost_answer_is_settled_by_the_copy_it_made() {
             http.accept().await.reply(200, json!({"data":listed})).await;
         }
         assert_eq!(attempt.await.unwrap().unwrap(), "copy");
+        http.quiet().await;
+
+        // A server that gives no time cannot tell its copy from another: nothing is adopted.
+        let backend = http.backend.clone();
+        let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
+        let lookup = http.accept().await;
+        lookup
+            .reply(200, json!({"status":"found","next":null}))
+            .await;
+        drop(http.accept().await);
+        assert_eq!(
+            attempt.await.unwrap().unwrap_err().to_string(),
+            "fork failed"
+        );
         http.quiet().await;
     });
 }
@@ -263,7 +270,6 @@ fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
                 json!({"data":[{"id":"hidden","type":"system"},{"id":"prompt","type":"user"}]}),
             )
             .await;
-            http.accept().await.reply(200, json!({"data":[]})).await;
             let fork = http.accept().await;
             assert!(
                 fork.header
@@ -318,7 +324,6 @@ fn an_append_racing_the_tail_fork_deletes_only_the_created_copy() {
         latest
             .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
             .await;
-        http.accept().await.reply(200, json!({"data":[]})).await;
         let fork = http.accept().await;
         assert!(
             fork.header

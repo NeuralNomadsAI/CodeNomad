@@ -127,7 +127,6 @@ struct Job {
     pruning_turns: Vec<String>,
     pruning_parts: Vec<PrunePartTarget>,
     return_focus: Option<ReturnFocus>,
-
     /// The composer draft when a revert was clicked: the reverted prompt replaces it, but not
     /// text typed while the revert was in flight.
     draft_at_start: DraftSnapshot,
