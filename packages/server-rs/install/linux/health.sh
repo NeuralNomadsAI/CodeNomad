@@ -41,7 +41,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   [ -f "$status" ] && jq -e --argjson pid "$pid" '.state=="provisioned" and .pid==$pid and (.features|length)==.expected' "$status" >/dev/null \
     || { reason="bundled plugins not provisioned"; continue; }
   jq -cn --arg version "$(linked_version current)" --arg serverVersion "$(jq -r .serverVersion <<<"$meta")" --arg serverId "$server" --argjson pid "$pid" \
-    --argjson plugins "$(jq -c '[.features[]|{feature,sha256,provider,ready}]' "$status")" --argjson connections "$(jq .connections "$status")" \
+    --argjson plugins "$(jq -c '[.features[]|{feature,sha256,ready}]' "$status")" --argjson connections "$(jq .connections "$status")" \
     --arg remoteUrl "$(jq -r '.remoteUrl // ""' <<<"$meta")" --arg tlsFingerprint "$(jq -r '.tlsFingerprint // ""' <<<"$meta")" \
     '{healthy:true,$version,$serverVersion,$serverId,$pid,$remoteUrl,$tlsFingerprint,$connections,$plugins}'
   exit 0

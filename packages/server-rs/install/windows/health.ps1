@@ -55,7 +55,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
   $field = { param($name) $p = $meta.PSObject.Properties[$name]; if ($p) { "$($p.Value)" } else { '' } }
   [ordered]@{ healthy = $true; version = $version; serverVersion = $meta.serverVersion; serverId = $meta.serverId; pid = $id; connections = $status.connections
     remoteUrl = & $field 'remoteUrl'; tlsFingerprint = & $field 'tlsFingerprint'
-    plugins = @($status.features | ForEach-Object { [ordered]@{ feature = $_.feature; sha256 = $_.sha256; provider = $_.provider; ready = $_.ready } }) } |
+    plugins = @($status.features | ForEach-Object { [ordered]@{ feature = $_.feature; sha256 = $_.sha256; ready = $_.ready } }) } |
     ConvertTo-Json -Compress -Depth 5
   exit 0
 }

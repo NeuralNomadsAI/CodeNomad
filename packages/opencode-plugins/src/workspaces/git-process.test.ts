@@ -38,8 +38,7 @@ test("branch observations read the selected checkout despite an inherited GIT_DI
   }
 })
 
-// The native Missions plugin ships this module through a bundled ESM module
-// (scripts/build-missions-plugin.mjs). Free `require` inside the eval worker
+// This module ships inside a bundled ESM module. Free `require` inside the eval worker
 // source can be rewritten by bundlers, so every Git call would fail.
 test("bundled Git worker still runs Git after ESM bundling", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "git-process-bundle-")))

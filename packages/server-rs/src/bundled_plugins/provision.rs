@@ -513,7 +513,8 @@ pub fn selected() -> Result<Vec<&'static str>, String> {
         return Ok(FEATURES.to_vec());
     }
     let mut chosen: Vec<&'static str> = Vec::new();
-    for name in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    // The configuration of an older installation can still name the Missions plugin.
+    for name in value.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "missions") {
         let feature = FEATURES.iter().copied().find(|f| *f == name).ok_or(format!("Unknown bundled plugin: {name}"))?;
         if !chosen.contains(&feature) {
             chosen.push(feature);
