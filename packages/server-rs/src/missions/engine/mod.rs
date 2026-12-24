@@ -61,6 +61,9 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     // What was last cleared of an older CodeNomad: with or without its Missions, in which OpenCode, and where.
     let mut retired: Option<(bool, Option<Arc<Endpoint>>, Vec<PathBuf>)> = None;
     let mut retire_at = Instant::now();
+    let mut look_at = Instant::now();
+    // Why the older plugin was last left in place.
+    let mut kept: Option<String> = None;
     let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
         // The plugin goes on until something connects this server to OpenCode.
@@ -89,38 +92,42 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
         }
         // Another server can have moved them, and an older CodeNomad can have installed its plugin again.
         let (holds, endpoint) = (present(&app), app.native.endpoint());
-        let cleared = match &retired {
-            Some((missions, last, folders))
-                if *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr) =>
-            {
-                !older_install::returned(folders.clone(), holds).await
+        // An older CodeNomad started again installs its plugin again.
+        if let Some((missions, _, folders)) = &retired
+            && Instant::now() >= look_at
+        {
+            look_at = Instant::now() + RETRY;
+            if older_install::returned(folders.clone(), *missions).await {
+                retired = None;
             }
-            _ => false,
-        };
+        }
+        let cleared = retired.as_ref().is_some_and(|(missions, last, _)| {
+            *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr)
+        });
         if crate::config::server_missions() && !cleared && Instant::now() >= retire_at {
-            // An older CodeNomad still running would lose, mid-session, what its plugin gives it.
-            if crate::automation::older_runs(&app).await {
-                retire_at = Instant::now() + RETRY;
-            } else {
-                let mut left = older_install::leave_local(&app, holds).await;
-                if let Some(endpoint) = &endpoint {
-                    left = match (left, older_install::leave(&app, endpoint, holds).await) {
-                        (Ok(mut folders), Ok(folder)) => {
-                            folders.push(folder);
-                            Ok(folders)
-                        }
-                        (Err(err), _) | (_, Err(err)) => Err(err),
-                    };
-                }
-                match left {
-                    Ok(folders) => retired = Some((holds, endpoint, folders)),
-                    Err(err) => {
-                        log_file::warn(
-                            "missions",
-                            &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"),
-                        );
-                        retire_at = Instant::now() + RETRY;
+            let mut left = older_install::leave_local(&app, holds).await;
+            if let Some(endpoint) = &endpoint {
+                left = match (left, older_install::leave(&app, endpoint, holds).await) {
+                    (Ok(mut folders), Ok(folder)) => {
+                        folders.push(folder);
+                        folders.sort();
+                        folders.dedup();
+                        Ok(folders)
                     }
+                    (Err(err), _) | (_, Err(err)) => Err(err),
+                };
+            }
+            match left {
+                Ok(folders) => {
+                    (retired, kept) = (Some((holds, endpoint, folders)), None);
+                    look_at = Instant::now() + RETRY;
+                }
+                Err(err) => {
+                    if kept.as_ref() != Some(&err) {
+                        log_file::warn("missions", &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"));
+                    }
+                    kept = Some(err);
+                    retire_at = Instant::now() + RETRY;
                 }
             }
         }

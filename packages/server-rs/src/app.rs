@@ -308,7 +308,7 @@ impl App {
             history_placements: Default::default(),
             file_watches: Lock::new(watches),
             file_reader: Semaphore::new(1),
-            mission_reads: crate::config::serve() || crate::bench::missions_read(),
+            mission_reads: crate::config::answers_missions() || crate::bench::missions_read(),
             missions: Default::default(),
             missions_held: Default::default(),
             #[cfg(test)]

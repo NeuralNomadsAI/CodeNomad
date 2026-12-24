@@ -14,7 +14,7 @@ A served server writes the agents and skills of enabled extensions in the global
 configuration folder of the connected OpenCode; see
 [panel extensions](PANEL_EXTENSIONS.md). A fixture or development launch does so
 only with `CNRS_WRITE_OPENCODE_FILES`, and `CNRS_OPENCODE_PROFILE_ROOT` confines
-its folder (`packages/server-rs/src/config.rs`,
+its folder (`CNRS_PLUGIN_PROFILE_ROOT` for a service installed by 2.0.7) (`packages/server-rs/src/config.rs`,
 `packages/server-rs/src/opencode_folder.rs`).
 
 While no older CodeNomad runs, a server that creates the Missions record removes,

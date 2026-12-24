@@ -14,9 +14,19 @@ const ENTRIES: [&str; 4] = ["codenomad", "session-pruning", "automation", "memor
 const MISSIONS: &str = "missions";
 const RECORD: &str = "plugin-provision.json";
 
+/// An older CodeNomad still running would lose, mid-session, what its plugin gives it: until it is closed, the Missions
+/// do not move and its plugin stays.
+pub async fn refuse_beside_older(app: &Shared) -> Result<(), String> {
+    match crate::automation::older_runs(app).await {
+        true => Err("an older CodeNomad is still running, close it".into()),
+        false => Ok(()),
+    }
+}
+
 /// In the configuration folder the connected OpenCode reports, which it returns.
 pub async fn leave(app: &Shared, endpoint: &opencode::Endpoint, missions: bool) -> Result<PathBuf, String> {
     let folder = opencode_folder::of(app, endpoint).await?;
+    refuse_beside_older(app).await?;
     blocking(move || remove(&folder, missions).map(|()| folder)).await
 }
 
@@ -25,6 +35,7 @@ pub async fn leave_local(app: &Shared, missions: bool) -> Result<Vec<PathBuf>, S
     let record = app.data.join(RECORD);
     // The scripts of 2.0.7 go on reading it: see `answer_2_0_7_health`.
     let keep = crate::config::service_of_2_0_7();
+    refuse_beside_older(app).await?;
     blocking(move || {
         let folders: Vec<PathBuf> = recorded(&record).into_iter().chain([default_folder()]).collect();
         clean(&record, &folders, missions, keep).map(|()| folders)

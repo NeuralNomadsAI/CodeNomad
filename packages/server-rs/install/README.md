@@ -12,7 +12,7 @@ Rerun the installer after editing the service environment. It reapplies unconfir
 
 ## A service installed by 2.0.7
 
-Its environment holds `CNRS_PROVISION_PLUGINS` instead: the backend then counts as installed, and writes at start the `host.data/plugin-provision.json` that the 2.0.7 `health.sh` and `health.ps1` read, so that `update` with those scripts succeeds. Rerunning `install` from the current release replaces that environment.
+Its environment holds `CNRS_PROVISION_PLUGINS` instead: the backend then counts as installed, confines its OpenCode files with `CNRS_PLUGIN_PROFILE_ROOT`, and writes at start the `host.data/plugin-provision.json` that the 2.0.7 `health.sh` and `health.ps1` read, so that `update` with those scripts succeeds. Rerunning `install` from the current release replaces that environment.
 
 ## Release serial and key rotation
 

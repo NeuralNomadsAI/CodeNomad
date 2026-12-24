@@ -344,9 +344,10 @@ async fn an_older_server_holds_the_move_and_a_current_one_does_not() {
     let mut other = command.stdout(std::process::Stdio::null()).spawn().unwrap();
     let (pid, started) = (other.id(), crate::shared::now_ms());
     let file = bridges.join(format!("{started}-{pid}-abcdefghijkl.json"));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/api/opencode-plugin/automation", listener.local_addr().unwrap());
     // As CodeNomad 2.0.7 writes it.
-    let mut registration = json!({ "version": 1, "url": "http://127.0.0.1:1/api/opencode-plugin/automation",
-        "token": "t", "pid": pid, "startedAt": started });
+    let mut registration = json!({ "version": 1, "url": url, "token": "t", "pid": pid, "startedAt": started });
     std::fs::write(&file, registration.to_string()).unwrap();
     let held = server.run().await;
     let moved_nothing = server.nothing_moved();

@@ -149,6 +149,10 @@ pub fn writes_opencode_files() -> bool {
 pub fn server_missions() -> bool {
     (installed() && !cfg!(debug_assertions)) || env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
 }
+/// Whether this server answers for Missions: an installed one, or one asked to run them.
+pub fn answers_missions() -> bool {
+    installed() || server_missions()
+}
 /// `serve`, or a service of `install/`, which starts the server positionally: with the environment those scripts
 /// write, or the one those of 2.0.7 wrote.
 fn installed() -> bool {
@@ -180,7 +184,9 @@ pub fn automation_bridges() -> Option<std::path::PathBuf> {
 }
 /// Confines the OpenCode configuration folder of a test bench.
 pub fn opencode_profile_root() -> Option<OsString> {
-    env::var_os("CNRS_OPENCODE_PROFILE_ROOT").filter(|_| !serve())
+    // A service of 2.0.7 names its own with the variable of that version.
+    let older = || env::var_os("CNRS_PLUGIN_PROFILE_ROOT").filter(|_| service_of_2_0_7());
+    env::var_os("CNRS_OPENCODE_PROFILE_ROOT").or_else(older).filter(|_| !serve())
 }
 
 #[cfg(test)]

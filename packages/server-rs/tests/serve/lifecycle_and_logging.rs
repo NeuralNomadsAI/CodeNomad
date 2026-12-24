@@ -89,13 +89,23 @@ async fn shutdown_cancels_pending_snapshot() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// The update scripts of a service installed by 2.0.7 roll the release back unless this file names the running server.
+/// A service installed by 2.0.7 is the application's server: it answers for Missions, and its update scripts roll the
+/// release back unless the status file names the running one.
 #[tokio::test]
-async fn a_service_installed_by_2_0_7_answers_its_update_scripts() {
+async fn a_service_installed_by_2_0_7_is_updated_in_place() {
     let root = scratch("service-2-0-7");
     fs::create_dir_all(&root).unwrap();
     let identity = root.join("host.json");
-    let (native_url, proof) = owned_mock(&root, axum::Router::new()).await;
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(root.join("host.data")).unwrap();
+    // Already moved: a debug build takes nothing over by itself.
+    drop(codenomad_missions::Store::open(&root.join("host.data/missions.sqlite")).unwrap());
+    let directory = dunce::canonicalize(&project).unwrap();
+    let location = serde_json::json!({ "directory": directory, "project": { "id": "prj", "canonical": directory } });
+    let stub =
+        axum::Router::new().route("/api/location", axum::routing::get(move || async move { axum::Json(location) }));
+    let (native_url, proof) = owned_mock(&root, stub).await;
     // The positional launch of its unit, with the variable its installer wrote.
     let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
     let mut server =
@@ -108,12 +118,28 @@ async fn a_service_installed_by_2_0_7_answers_its_update_scripts() {
                 .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
                 .env("CNRS_FIXTURE_STDIN_STOP", "1");
         });
-    server.line().await;
+    let url = server.line().await;
     let status = fs::read(root.join("host.data/plugin-provision.json")).expect("the file those scripts read");
     let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
     assert_eq!(status["state"], "provisioned");
     assert_eq!(status["pid"], server.pid);
     assert_eq!(status["features"].as_array().map(Vec::len), status["expected"].as_u64().map(|n| n as usize));
+
+    let client = client();
+    let login = serde_json::json!({ "username": "codenomad", "password": "fixture-only" });
+    let login = client.post(format!("{url}/api/auth/login")).json(&login).send().await.unwrap();
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let get = |path: String| client.get(format!("{url}{path}")).header("cookie", &cookie).send();
+    let meta: serde_json::Value = get("/api/meta".into()).await.unwrap().json().await.unwrap();
+    assert!(meta["capabilities"].as_array().unwrap().contains(&"missions".into()), "{meta}");
+    let body = serde_json::json!({ "path": project });
+    let open = client.post(format!("{url}/api/workspaces")).header("cookie", &cookie).json(&body);
+    let workspace: serde_json::Value = open.send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let id = workspace["id"].as_str().unwrap();
+    let missions = get(format!("/api/workspaces/{id}/missions/v3")).await.unwrap();
+    let (status, answer) = (missions.status(), missions.text().await.unwrap());
+    assert_eq!(status, 200, "{answer}");
+
     server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
     let _ = fs::remove_dir_all(root);
