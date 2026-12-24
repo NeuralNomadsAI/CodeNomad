@@ -86,9 +86,9 @@ pub(crate) struct Reader {
     pub(crate) pending_placement: bool,
     cold_initial: bool,
     first_draw: Option<rune::Live<[f32; 4]>>,
-    /// The demand under which the saved copy was dropped: nothing is recorded until the rows of
-    /// a later one are installed.
-    pub(crate) copy_dropped: Option<u64>,
+    /// The history changed under the reader: until the conversation is opened again, only where it
+    /// is read gets recorded.
+    pub(crate) history_changed: bool,
     pub(crate) snapshot_scope: Option<
         Box<(
             super::session_cache::Scope,
@@ -194,7 +194,7 @@ impl Reader {
                 pending_placement: false,
                 cold_initial: false,
                 first_draw: None,
-                copy_dropped: None,
+                history_changed: false,
                 snapshot_scope: None,
                 cached_context_avail: None,
                 selection_suspended: false,
@@ -242,28 +242,6 @@ impl Reader {
     pub(crate) fn revoke(&self) {
         self.revoked
             .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// The history changed under the reader: its saved copy goes, its scope stays.
-    pub(crate) fn drop_copy(&mut self) {
-        self.copy_dropped = Some(self.generation);
-    }
-
-    /// Rows of a read asked since are on screen: they may be saved, under the identity the
-    /// history has now.
-    pub(crate) fn record_again(&mut self) {
-        if self.copy_dropped.is_none_or(|at| self.generation <= at) {
-            return;
-        }
-        self.copy_dropped = None;
-        if let Some((scope, fence)) = self.snapshot_scope.as_deref_mut() {
-            if let Some(stamp) = fence.history_stamp() {
-                scope.placement = stamp;
-            }
-            if fence.placement_current() {
-                *fence = fence.renewed();
-            }
-        }
     }
 
     pub(crate) fn set_requested_filter(&mut self, filter: Option<String>) {

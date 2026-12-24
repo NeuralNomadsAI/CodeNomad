@@ -255,7 +255,7 @@ impl Cache {
             if !fence.matches_backend_connection(candidate) || !fence.content_current() {
                 return None;
             }
-        } else if entry.workspace.is_some() {
+        } else if entry.workspace.is_some() && !entry.scope.placement.is_empty() {
             return None;
         }
         let expected_filter = candidate.window_filter();
@@ -293,9 +293,10 @@ impl Cache {
         scope: &Scope,
         filter_header: Option<&str>,
     ) -> Option<(Snapshot, bool)> {
-        let index = self.entries.iter().position(|entry| {
-            scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
-        })?;
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| scope.finds(&entry.scope))?;
         let entry = self.entries.remove(index)?;
         if entry
             .fence
@@ -328,9 +329,7 @@ impl Cache {
 
     /// Whether the reader is elsewhere than the position kept: nothing else is worth a write.
     pub(super) fn moved(&self, scope: &Scope, to: &crate::chat::reading::Bookmark) -> bool {
-        let kept = self.entries.iter().find(|entry| {
-            scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
-        });
+        let kept = self.entries.iter().find(|entry| scope.finds(&entry.scope));
         match kept.and_then(|entry| entry.disk.as_ref().or(entry.warm.as_ref())) {
             Some(snapshot) => !snapshot.bookmark.near(to),
             None => *to != crate::chat::reading::Bookmark::Latest,
@@ -348,9 +347,10 @@ impl Cache {
     ) {
         let older = matches!(bookmark, crate::chat::reading::Bookmark::Message { .. });
         let alone = || position_only(bookmark.clone());
-        let index = self.entries.iter().position(|entry| {
-            scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
-        });
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| scope.finds(&entry.scope));
         let Some(index) = index else {
             if older {
                 self.insert(Entry {
@@ -400,12 +400,58 @@ impl Cache {
             self.disk.changed();
         }
     }
+    /// Keeps where a conversation was read and nothing of it: no row, identity or fence comes in.
+    pub(super) fn keep_position_only(
+        &mut self,
+        scope: &Scope,
+        workspace: &str,
+        bookmark: crate::chat::reading::Bookmark,
+    ) {
+        self.entries
+            .retain(|entry| !entry.scope.same_session(scope));
+        if matches!(bookmark, crate::chat::reading::Bookmark::Message { .. }) {
+            self.insert(Entry {
+                scope: Scope {
+                    placement: String::new(),
+                    ..scope.clone()
+                },
+                workspace: Some(workspace.into()),
+                fence: None,
+                warm: None,
+                disk: Some(position_only(bookmark)),
+                warm_bytes: 0,
+                bytes: size_of::<Entry>(),
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.disk.changed();
+    }
+
+    /// The history of a conversation changed: its copies go, where it was read stays.
+    pub(crate) fn drop_rows(&mut self, workspace: &str, session: &str) {
+        let places: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.scope.session == session
+                    && entry.workspace.as_deref().is_none_or(|id| id == workspace)
+            })
+            .filter_map(|entry| {
+                let copy = entry.disk.as_ref().or(entry.warm.as_ref())?;
+                Some((entry.scope.clone(), copy.bookmark.clone()))
+            })
+            .collect();
+        self.remove_session(workspace, session);
+        for (scope, bookmark) in places {
+            self.keep_position_only(&scope, workspace, bookmark);
+        }
+    }
+
     /// `true` when a copy from another placement was dropped.
     pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|entry| {
-            !scope.same_session(&entry.scope) || entry.scope.placement == scope.placement
-        });
+        self.entries
+            .retain(|entry| !scope.same_session(&entry.scope) || scope.finds(&entry.scope));
         let dropped = self.entries.len() != before;
         if dropped {
             self.trim_storage();

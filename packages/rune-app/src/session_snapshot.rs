@@ -45,6 +45,7 @@ pub(crate) struct Scope {
     pub(crate) server: String,
     pub(crate) root: String,
     pub(crate) session: String,
+    /// The identity of the history; empty for a position kept without any row.
     pub(crate) placement: String,
 }
 
@@ -56,7 +57,7 @@ impl Scope {
             session: backend.session.clone(),
             placement: placement.into(),
         };
-        scope.valid().then_some(scope)
+        (scope.valid() && !scope.placement.is_empty()).then_some(scope)
     }
 
     pub(crate) fn valid(&self) -> bool {
@@ -65,8 +66,14 @@ impl Scope {
             && self.root.len() <= 16 * 1024
             && codenomad_client::absolute_server_path(&self.root)
             && valid_row_id(&self.session)
-            && self.placement.len() == 64
-            && self.placement.bytes().all(|b| b.is_ascii_hexdigit())
+            && (self.placement.is_empty()
+                || self.placement.len() == 64
+                    && self.placement.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+
+    /// Whether what is kept under `kept` belongs to this history: a position alone fits any.
+    pub(crate) fn finds(&self, kept: &Scope) -> bool {
+        self.same_session(kept) && (kept.placement.is_empty() || kept.placement == self.placement)
     }
 
     pub(crate) fn same_session(&self, other: &Self) -> bool {

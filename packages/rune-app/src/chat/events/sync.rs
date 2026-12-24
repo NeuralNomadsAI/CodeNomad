@@ -68,7 +68,7 @@ pub(super) fn handle_sync(
         && !s.messages.is_empty()
         && s.reader
             .as_ref()
-            .is_some_and(|reader| reader.is_resuming() && !reader.provisional())
+            .is_some_and(|r| r.is_resuming() && !r.provisional() && !r.history_changed)
     {
         let authoritative_first = s.messages.iter().find(|r| !s.composer.is_optimistic(&r.id));
         let authoritative_last = s
@@ -123,9 +123,6 @@ pub(super) fn handle_sync(
             );
         }
         reader.install(page.newer.is_some());
-        if reader_version.is_some() {
-            reader.record_again();
-        }
         reader.note_filter_installed();
         reader.sync_activity(stale_activity, page.running);
     }

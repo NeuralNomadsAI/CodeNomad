@@ -150,6 +150,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                 _ => Bookmark::Latest,
             };
             if !scope.valid()
+                || scope.placement.is_empty() && !rows.is_empty()
                 || rows.is_empty() && bookmark == Bookmark::Latest
                 || rows.len() > MAX_ROWS
             {

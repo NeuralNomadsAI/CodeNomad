@@ -438,8 +438,15 @@ async fn ux_fixture(
                     {
                         newer = json!("not a cursor");
                     }
+                    // As the server does, which reads nothing past a staged undo.
+                    let target = &request.body["target"];
+                    let undone_anchor = revert.is_some()
+                        && target["kind"] == "around"
+                        && !rows.iter().any(|row| row["id"] == target["messageID"]);
                     let value = if outline {
                         json!({"status": "outline", "rows": []})
+                    } else if undone_anchor {
+                        json!({"status": "blocked", "reason": "anchor_missing"})
                     } else if gates.blocked.load(std::sync::atomic::Ordering::SeqCst) {
                         json!({"status": "blocked", "reason": "unavailable",
                             "cause": "unsupported_opencode"})

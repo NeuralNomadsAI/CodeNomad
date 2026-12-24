@@ -128,6 +128,7 @@ struct Place {
     bookmark: crate::chat::reading::Bookmark,
     /// The rows can be saved too, not only the position.
     with_rows: bool,
+    history_changed: bool,
 }
 
 /// What can be recorded of the screen now. It copies no row: an owed position asks on every frame.
@@ -135,10 +136,11 @@ fn recordable(s: &State) -> Option<Place> {
     if s.history_error {
         return None;
     }
-    let reader = s.reader.as_ref().filter(|r| r.copy_dropped.is_none())?;
+    let reader = s.reader.as_ref()?;
     let (scope, fence) = reader.snapshot_scope.as_deref()?;
     let (_, workspace, session) = s.transcript_display.scope()?;
-    let with_rows = matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+    let with_rows = !reader.history_changed
+        && matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
         && reader.has_visible_window()
         && !reader.provisional()
         && fence.is_current();
@@ -162,6 +164,7 @@ fn recordable(s: &State) -> Option<Place> {
         workspace: workspace.into(),
         bookmark,
         with_rows,
+        history_changed: reader.history_changed,
     })
 }
 
@@ -222,6 +225,11 @@ fn shown_filter(s: &State) -> Option<String> {
 }
 
 fn record(s: &mut State, place: Place) {
+    if place.history_changed {
+        s.session_snapshots
+            .keep_position_only(&place.scope, &place.workspace, place.bookmark);
+        return;
+    }
     if !place.with_rows {
         s.session_snapshots.keep_position(
             &place.scope,
@@ -260,10 +268,11 @@ fn record(s: &mut State, place: Place) {
 }
 pub(super) fn invalidate_current(s: &mut State) {
     if let Some(reader) = &mut s.reader {
-        reader.drop_copy();
+        reader.history_changed = true;
+        reader.clear_sync_undo();
     }
     if let Some((_, workspace, session)) = s.transcript_display.scope() {
-        s.session_snapshots.remove_session(workspace, session);
+        s.session_snapshots.drop_rows(workspace, session);
     }
 }
 
