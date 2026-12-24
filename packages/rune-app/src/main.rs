@@ -64,6 +64,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     pairing: platform::pairing::Recovery,
     transcript_display: Box<transcript_state::Display>,
+    forks: chat::message_actions::Forks,
     rail_excerpts: Box<timeline::ExcerptCache>,
     saved_outlines: Box<workspace::outlines::Cache>,
     rail_filter_revision: u64,
@@ -260,6 +261,7 @@ fn init() -> State {
         #[cfg(target_arch = "wasm32")]
         pairing: Default::default(),
         transcript_display: Default::default(),
+        forks: Default::default(),
         rail_excerpts: Default::default(),
         saved_outlines: Default::default(),
         rail_filter_revision: 0,

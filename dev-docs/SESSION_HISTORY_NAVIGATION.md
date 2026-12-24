@@ -483,22 +483,48 @@ return immediately without interruption or retry
 
 Choose **Fork after this message** on a saved prompt. The fork should
 include that prompt even if the next native message is hidden in the UI.
-[Dispatch](../packages/rune-app/src/chat/message_actions/dispatch.rs)
-cancels a pending search destination and reserves a navigation ticket.
+OpenCode copies every message in one transaction before it answers, so a fork of
+a long conversation takes long.
+[The forks in flight](../packages/rune-app/src/chat/message_actions/forks.rs)
+belong to the application, not to the displayed conversation: the button shows
+the copy running and ignores another click, everything else stays usable, and the
+copy opens only if its source is still displayed and nothing navigated since the
+click; otherwise it stays in the session list.
 
-[The fork client](../crates/codenomad-client/src/message_actions/session_ops.rs)
-picks the boundary by scanning `GET .../message?limit=200&order=desc` backward,
-tracking the immediate native successor and rejecting incomplete assistant targets. In
-[the fork fixtures](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
-forking after `prompt` when a `system` row `hidden` follows it
-(`fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes`) sends
-`POST .../fork` with `{"before":"hidden"}` and requires `data.fork.boundary`
-`{"type":"before","messageID":"hidden"}`. When `prompt` is the tail row, it
-sends `{}` and requires `{"type":"through","messageID":"prompt"}`. On a match,
-[session selection](../packages/rune-app/src/launcher/sessions/select.rs) opens
-the new session while the ticket stays current and no selection or search jump
-is pending; otherwise the fork stays in the session list.
+[The fork client](../crates/codenomad-client/src/message_actions/fork.rs) asks
+`POST /api/workspaces/:id/session-history/fork` with the `messageID`
+([route](../packages/server-rs/src/sessions/history/navigation/fork.rs)): the
+server reads the following message in OpenCode's database, whatever its
+distance from the tail, and answers with its machine's time, which is OpenCode's.
+Where it cannot read, the client scans
+`GET .../message?limit=200&order=desc` backward, for at most 64 pages and 15 s.
+It then sends `POST .../fork` (`{"before":"<next>"}`, or `{}` for the tail row)
+with a one-hour deadline, and requires `data.fork.boundary` to match (`before`
+the next row, `through` the chosen tail).
 
+An answer lost on the way (connection, gateway, OpenCode replaced) is settled by
+reading: the same route without `messageID` says whether the server is still
+waiting on a fork of this conversation, and a copy of the boundary whose
+`time.created` is at or after the server's time is adopted. Two windows forking
+the same point at the same moment may open each other's identical copy. The fork
+has failed when the server waits no more and no such copy exists, or at once
+against a server that gives no time. A lost server ends the `POST` (natively,
+TCP keepalive finds one gone silent), closing the source's project ends it with a
+refusal that is not shown, and closing the application drops it.
+
+On the server a fork or a session deletion may take up to 30 minutes
+([`long_write.rs`](../packages/server-rs/src/sessions/long_write.rs)), including
+through [the relay to a registered server](../packages/server-rs/src/previews/backend/relay.rs).
+Once sent, it is kept that long after its caller leaves, holds its session
+admission and releases the checkout ones, so a worktree deletion never waits on
+it. Stopping the server does not wait for it either. While a conversation is
+being deleted, `GET /api/session/active` leaves it out and answers for the
+others.
+
+OpenCode has one database connection and a copy's or a deletion's transaction
+holds it: until it ends, its other requests that read or write the database
+wait, a conversation not yet loaded can be slow to open and conversation
+statuses can be unavailable.
 **Check the sidebar before and after reopening the project.** A fork
 appears at the root on both reads. In `session.forked`, `data.parentID`
 names the source copied through the chosen boundary. The

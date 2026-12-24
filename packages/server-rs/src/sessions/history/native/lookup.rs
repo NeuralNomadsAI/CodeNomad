@@ -13,7 +13,7 @@ use super::{
     user_files::read_stored_user_file,
     witness::{SessionWitness, verify_session_row},
 };
-use rusqlite::types::ValueRef;
+use rusqlite::{OptionalExtension, types::ValueRef};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -103,6 +103,47 @@ pub(crate) async fn attachment(
     read_proven(app, &placement.endpoint, database, "attachment", move |conn, _, cancelled| {
         let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
         read_stored_user_file(conn, blobs_dir.as_deref(), &input, boundary.as_deref(), cancelled)
+    })
+    .await
+}
+
+/// What forking the session `placement` witnessed after `message` needs: the message that follows
+/// it, which OpenCode copies up to, without reading any message. `None` leaves the client to page.
+pub(crate) async fn fork_boundary(
+    app: &crate::App,
+    placement: &crate::sessions::history::Placement,
+    message: String,
+    deadline: Instant,
+) -> Option<Value> {
+    let witness = SessionWitness::from_placement_source(placement.source())?;
+    let database = proven_by(app, &placement.endpoint, "forkBoundary", deadline, false).await?;
+    read_proven(app, &placement.endpoint, database, "forkBoundary", move |conn, _, cancelled| {
+        verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
+        let failed = |_| {
+            if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("fork_boundary_query") }
+        };
+        let target = conn
+            .query_row(
+                "SELECT seq, type='assistant' AND json_extract(data, '$.time.completed') IS NULL \
+                 FROM session_message WHERE session_id=?1 AND id=?2",
+                [&witness.id, &message],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .optional()
+            .map_err(failed)?;
+        let Some((seq, unfinished)) = target else { return Ok(json!({ "status": "missing" })) };
+        if unfinished {
+            return Ok(json!({ "status": "unfinished" }));
+        }
+        let next = conn
+            .query_row(
+                "SELECT id FROM session_message WHERE session_id=?1 AND seq>?2 ORDER BY seq LIMIT 1",
+                rusqlite::params![witness.id, seq],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        Ok(json!({ "status": "found", "next": next }))
     })
     .await
 }
