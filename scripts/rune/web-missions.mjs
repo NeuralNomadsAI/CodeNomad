@@ -176,6 +176,13 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     await next.waitFor({state:'attached'})
     await scrollTail(next.or(last),2)
     assert.equal(await next.count(),1,'Every step of the plan appears once')
+    // Reading the open Mission again keeps the place and the selection.
+    const again=page.waitForResponse(response=>response.url().endsWith('/missions/v3/gamma/map'))
+    await press(refresh)
+    await again
+    await page.waitForTimeout(500)
+    assert.deepEqual(await visibility(next.or(last)),[1,1],'A new read must not move the list')
+    await tree.getByRole('treeitem',{name:'Gamma',exact:true,selected:true}).waitFor({state:'attached'})
     await checkLifecycle(page,messages,lifecycle.calls)
     await page.waitForFunction(folder=>{
       const raw=sessionStorage.getItem('codenomad.rune.alpha.client-state.v1')
