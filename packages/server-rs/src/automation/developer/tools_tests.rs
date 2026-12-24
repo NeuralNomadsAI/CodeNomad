@@ -149,7 +149,7 @@ fn words(result: &Value) -> &str {
 async fn a_conversation_inspects_and_captures_the_window_it_chose() {
     let base = std::env::temp_dir().join(format!("cn-automation-tools-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&base).unwrap();
-    let base = std::fs::canonicalize(&base).unwrap();
+    let base = crate::fs_util::paths::canonicalize(&base).unwrap();
     REQUEST
         .scope(Box::new(application), async {
             let app = server(&base).await;
@@ -238,7 +238,7 @@ const UNCONFIRMED: &str = "CodeNomad restarted; the original inspection was not 
 async fn a_restart_ends_on_the_successor_of_the_inspected_window_or_says_why_not() {
     let base = std::env::temp_dir().join(format!("cn-automation-restart-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&base).unwrap();
-    let base = std::fs::canonicalize(&base).unwrap();
+    let base = crate::fs_util::paths::canonicalize(&base).unwrap();
     let state = Arc::new(Mutex::new("ready"));
     let relaunched = state.clone();
     let polled = Arc::new(tokio::sync::Notify::new());
