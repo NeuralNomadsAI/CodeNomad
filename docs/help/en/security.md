@@ -18,7 +18,7 @@ Prefer a protected environment/service secret over embedding a password in comma
 ## Bootstrap a persistent password {#bootstrap}
 
 1. Start locally without a runtime password override. To bootstrap on loopback without a certificate setup first, use `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. On the backend machine, open `/auth/token` at the printed **Local Connection URL**, and submit the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
+2. On the backend machine, open `<Local Connection URL>/auth/token#<token>` in a browser. Use the printed **Local Connection URL** and replace `<token>` with the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. The token is valid for 60 seconds. Do not share that output.
 3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password (this machine only)**.
 4. Choose **Set password**, fill **New password** and **Confirm password** with at least eight characters, then choose **Save password**.
 5. On the next launch, omit `--generate-token` and use the saved password on the loopback HTTP listener. For remote HTTPS, configure [trusted TLS and device pairing](remote-access.md).

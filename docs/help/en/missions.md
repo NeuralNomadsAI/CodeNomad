@@ -14,19 +14,13 @@ Paired clients use the same form and controls.
 
 Choose **Create mission** to open the form. It replaces the tree until you choose **Create** or **Cancel**. A confirmed creation selects the Mission; a refused creation leaves the form editable.
 
-Ask an agent in any project conversation, including a subagent or scheduled run, to prepare a separate one-time or scheduled Mission. Its conversation stays unchanged; a new coordinator is the default. Keep the owning CodeNomad backend available. Explicitly requesting **Start automatically** authorizes that new Mission's first start; recovery reads the original result. Agents can also list, save, pause, resume and delete the scheduled Missions of this project, including those you created in the editor. An unconfirmed action keeps its original request for read-only status recovery.
+You can also ask an agent in any project conversation to create a Mission. Unlike one created in the form, it starts at once, unless it has a schedule: ask the agent to leave it unstarted if you want to check it first. A new conversation coordinates it, or the current one if you ask for it.
+
+Agents can also list, read, change, start, pause, resume, stop and delete the project's Missions, including those you created in the form. They have these tools while a CodeNomad server is running.
 
 ### Configuration {#saved-briefs}
 
-Agents can read every Mission in the project, including yours, from any owned conversation. Read-only project views cover tasks, results, cleanup, scheduled passages and source choices; browsing never starts or retries work.
-
-Agents can also diagnose scheduling, prepare its settings while preserving explicit OFF, and resume a confirmed partial edit with its original request.
-
-For one-time Missions, agents can start, resume, pause gracefully, interrupt immediately, stop, edit, delete, resume coordination after failure or request a missing report. This includes Missions you created, with the same admission and revision checks as the panel. Deletion follows your managed-session deletion preference unless explicitly overridden. Unconfirmed controls and cleanup keep their original identity; agents read the saved status before explicitly continuing a confirmed partial action.
-
-**Configuration** optionally loads a saved objective, notes, playbook and agents/models choices. Its name supplies the editable title. Check the filled fields before creating.
-
-Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
+**Choose a configuration** optionally loads a saved objective, notes, playbook and agents/models choices. Its name supplies the editable title. Check the filled fields before creating.
 
 **Save configuration**, in the footer beside **Cancel** and **Create**, names and saves a reusable configuration. It includes **Start automatically**; scheduling is chosen separately. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
 
@@ -105,8 +99,6 @@ You can ask an agent to prepare the schedule using its current root conversation
 
 A saved policy that the editor cannot represent stays under **Stored scheduling policy** until you explicitly replace it. A saved Mission that had an end date, a launch limit or a token budget comes back paused, and its notes say which limits no longer apply.
 
-In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before choosing **Start**, change a selection or use its × button to remove it.
-
 A remote branch check reads the repository you entered directly, without a local fetch. Several commits between checks produce one passage.
 
 ## Follow the tree and read results {#tracking}
@@ -136,13 +128,13 @@ The flag shows the Mission's state; its chevron carries its tasks' attention sta
 | Accent icon alone | Prepared Mission or a task that has not started. |
 | Neutral | Reviewed completion or stopped schedule; read the status text. |
 
-Select a green Mission or task, click or sweep green task icons, or use **Mark as read** on the chevron's context menu. For **Successful run to review**, explicitly select the recurring row in the active window or use **Mark as read**. Its icon returns to waiting while scheduling remains active, otherwise neutral. New results arriving on an already selected row stay unread.
+Select a green Mission or task, click or sweep green task icons, or use **Mark as read** on the chevron's context menu. For a successful scheduled run, select its row in the active window or use **Mark as read**. Its icon returns to waiting while scheduling remains active, otherwise neutral. New results arriving on an already selected row stay unread.
 
 Retiring a task keeps its history.
 
 ### Questions and decisions {#questions}
 
-The coordinator is instructed to settle questions itself and record its choices. It may ask you once before the first task of a one-time mission, then only if your objective or **Notes** request it. Answer through the interruption dock. Select a decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. [Playbooks](playbooks.md) explains those workflows.
+The coordinator is instructed to settle questions itself and to state its important choices at the end. It asks you only if your objective or **Notes** request it. Answer through the interruption dock. Select a decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done**. [Playbooks](playbooks.md) explains those workflows.
 
 ### Progress and summary {#briefings}
 

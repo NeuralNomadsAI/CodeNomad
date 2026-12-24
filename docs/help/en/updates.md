@@ -31,6 +31,12 @@ In-app installation verifies the payload signature and checks SHA-256 when prese
 
 Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The shared OpenCode daemon keeps running while CodeNomad's backend-dependent features wait for the app to return.
 
+## Update from CodeNomad 2.0.x {#from-2-0}
+
+CodeNomad 2.1 needs no plugin in OpenCode. It removes the one that earlier versions installed and moves your Missions to the CodeNomad server, once.
+
+Stop every CodeNomad 2.0.x that is still running, servers included: until then, the Missions do not move and the plugin stays. If you go back to 2.0.x, it shows the Missions as they were at the update, paused: resume the ones you want. What they did in 2.1 is not carried back. See [Missions](missions.md#lifetime).
+
 ## Update a standalone server {#standalone-update}
 
 1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.

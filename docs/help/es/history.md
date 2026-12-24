@@ -2,6 +2,8 @@
 
 El historial almacenado, lo que muestra actualmente la transcripción y el contexto compactado del modelo son cosas distintas. Elige navegar o filtrar antes de eliminar nada.
 
+Para leer el historial y limpiarlo, CodeNomad tiene que ejecutarse en el mismo sistema que OpenCode. Si OpenCode se ejecuta en WSL o en otro equipo, ejecuta CodeNomad allí también.
+
 ## Buscar en todo el historial {#full-history-search}
 
 1. Abre **Buscar en el historial del chat** en la cabecera de la conversación o usa su atajo configurado (por defecto **Ctrl/Cmd+F**).
@@ -93,6 +95,6 @@ La limpieza automática y **Depurar sesiones** solo eliminan sesiones verificada
 
 Al eliminar una sesión se cierra su vista previa web. Las vistas previas de otros servidores permanecen abiertas, incluso si dos sesiones tienen el mismo identificador.
 
-Si una conversación desaparece durante la limpieza, encontrarás el texto sin enviar y sus adjuntos en el cuadro de nueva conversación del proyecto. Usa **Cambiar de borrador** para abrir un borrador guardado sin sobrescribir el actual. También puedes recuperarlos al volver a abrir el proyecto.
+Si una conversación desaparece durante la limpieza, encontrarás el texto sin enviar y sus adjuntos en el cuadro de nueva conversación del proyecto. También puedes recuperarlos al volver a abrir el proyecto.
 
 La eliminación borra conversaciones, no commits de Git, y no revierte efectos sobre el sistema de archivos o sistemas externos. Si la limpieza solo tiene éxito parcial, las sesiones ya eliminadas siguen eliminadas. Revisa la lista restante y los errores antes de reintentar. Consulta [Conversaciones](conversations.md) para bifurcaciones/deshacer y [Proyectos](projects.md) para eliminar carpetas temporales o worktrees.

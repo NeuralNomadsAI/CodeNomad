@@ -123,7 +123,7 @@ Config Files requires a connection to a running OpenCode service. If a save repo
 
 | Option | Effect and caution |
 | --- | --- |
-| Auto-cleanup blank sessions | Creating a session cleans up blank sessions in the current project. Tabs on other servers keep their visit history. Leave off to retain blank sessions. |
+| Auto-cleanup blank sessions | On by default: creating a session deletes the blank sessions of the current project. Tabs on other servers keep their visit history. Turn it off to keep blank sessions. |
 | Keep subagent idle markers | Retains unseen idle markers until viewed rather than hiding them after five seconds. |
 | Focus existing window on second launch | Native desktop only; changes second-launch window behavior, not tab creation. |
 | Provider credit balance | Shows supplemental balances in Usage; it does not buy credits or switch accounts. |

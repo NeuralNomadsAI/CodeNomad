@@ -40,7 +40,7 @@ Ce sont des instructions. Ce qu’un agent peut réellement faire dépend des au
 
 ### Questions qui vous sont posées {#questions}
 
-Le coordinateur tranche lui-même les questions et consigne ses choix dans les notes. Avant la première tâche d’une mission ponctuelle, il peut vous poser un seul groupe de questions. Ensuite, il ne vous interroge que si votre objectif ou vos **Notes** le demandent. Les tâches ne vous interrogent jamais.
+Le coordinateur tranche lui-même les questions et indique ses choix importants à la fin. Il ne vous interroge que si votre objectif ou vos **Notes** le demandent. Les tâches ne vous interrogent jamais.
 
 Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou la tâche en rouge : seule cette réponse compte comme la vôtre. Une réponse tapée dans le chat est un message ordinaire.
 

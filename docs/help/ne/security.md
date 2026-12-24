@@ -18,7 +18,7 @@ command argument वा shell history मा password राख्नुभन�
 ## स्थायी password bootstrap {#bootstrap}
 
 1. runtime password override बिना स्थानीय start गर्नुहोस्। पहिले certificate setup नगरी loopback bootstrap का लागि `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` प्रयोग गर्नुहोस्।
-2. backend machine मा छापिएको **Local Connection URL** को `/auth/token` खोलेर `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान बुझाउनुहोस्। त्यो output नबाँड्नुहोस्।
+2. backend machine मा ब्राउजरबाट `<Local Connection URL>/auth/token#<token>` खोल्नुहोस्। छापिएको **Local Connection URL** प्रयोग गर्नुहोस् र `<token>` को सट्टा `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान राख्नुहोस्। token 60 सेकेन्डसम्म मान्य हुन्छ। त्यो output नबाँड्नुहोस्।
 3. **सेटिङहरू → रिमोट पहुँच → प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत) → सर्भर पासवर्ड (यो कम्प्युटरमा मात्र)** खोल्नुहोस्।
 4. **पासवर्ड सेट गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** मा कम्तीमा आठ character भरेर **पासवर्ड बचत गर्नुहोस्**।
 5. अर्को पटक `--generate-token` छोड्नुहोस् र लुपब्याक HTTP मा पासवर्ड प्रयोग गर्नुहोस्। रिमोट HTTPS का लागि [TLS र जोडी](remote-access.md) मिलाउनुहोस्।

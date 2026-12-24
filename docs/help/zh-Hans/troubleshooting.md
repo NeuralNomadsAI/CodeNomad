@@ -79,7 +79,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 - 添加的插件失败或显示**未确认** — 检查 OpenCode 主机上的软件包名称、版本和注册表访问。用插件提示中的错误编号搜索 OpenCode 日志。停用的插件也会显示**未确认**。
 - 已安装扩展缺失 — 在面板自定义中启用它。
-- **完整时间线暂不可用** — 在 OpenCode 日志中查看 `codenomad-session-pruning` 的加载错误。
+- **完整时间线暂不可用** — 选择**重试**。
 
 参阅[提供商](providers.md)、[集成](integrations.md)和[扩展](extensions.md)。
 

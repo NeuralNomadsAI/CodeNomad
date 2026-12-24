@@ -14,19 +14,13 @@ Los clientes emparejados usan el mismo formulario y los mismos controles.
 
 Elige **Crear misión** para abrir el formulario. Sustituye al árbol hasta que elijas **Crear** o **Cancelar**. Al confirmarse la creación, se selecciona la misión; si se rechaza, el formulario sigue editable.
 
-Pide a un agente en cualquier conversación del proyecto, incluido un subagente o una ejecución programada, que prepare una Misión separada, puntual o programada. Su conversación permanece igual; por defecto se crea una nueva conversación del coordinador. Mantén disponible el backend de CodeNomad responsable. **Iniciar automáticamente** autoriza el primer inicio de esa nueva Misión; la recuperación lee el resultado original. Los agentes también pueden listar, guardar, pausar, reanudar y eliminar las Misiones programadas del proyecto, incluidas las creadas en el editor. Una acción no confirmada conserva su solicitud original para consultar el estado en modo de solo lectura.
+También puedes pedir a un agente, en cualquier conversación del proyecto, que cree una misión. A diferencia de una creada en el formulario, empieza enseguida, salvo que tenga una programación: pide al agente que no la inicie si quieres revisarla antes. La coordina una conversación nueva, o la actual si lo pides.
+
+Los agentes también pueden listar, leer, cambiar, iniciar, pausar, reanudar, detener y eliminar las misiones del proyecto, incluidas las que creaste en el formulario. Tienen estas herramientas mientras haya un servidor CodeNomad en marcha.
 
 ### Configuración {#saved-briefs}
 
-Los agentes pueden consultar todas las Misiones del proyecto, incluidas las tuyas, desde cualquier conversación propia. Las vistas de solo lectura incluyen tareas, resultados, limpieza, ejecuciones programadas y selección de fuentes; consultar nunca inicia ni reintenta trabajo.
-
-También pueden diagnosticar la programación, preparar sus ajustes conservando un OFF explícito y reanudar una edición parcial confirmada con la solicitud original.
-
-En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemente, interrumpir de inmediato, detener, editar, eliminar, recuperar la coordinación tras un fallo o pedir un informe pendiente. Esto incluye las Missions que usted creó, con las mismas comprobaciones de admisión y revisión del panel. La eliminación sigue su preferencia para las sesiones administradas salvo indicación expresa. Las acciones y limpiezas sin confirmar conservan su identidad original; los agentes leen el estado guardado antes de continuar explícitamente una acción parcial confirmada.
-
-**Configuración** carga opcionalmente objetivo, notas, guion y perfiles guardados. Su nombre proporciona el título editable. Revisa los campos.
-
-Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
+**Elige una configuración** carga opcionalmente objetivo, notas, guion y agentes y modelos guardados. Su nombre proporciona el título editable. Revisa los campos rellenados antes de crear.
 
 **Guardar configuración**, abajo junto a **Cancelar** y **Crear**, asigna un nombre y guarda una configuración reutilizable. Incluye **Iniciar automáticamente**; la programación se elige aparte. Usa el engranaje de misiones para abrir **Configuración** y elige **Misiones** para ver la biblioteca de configuraciones. Eliminar una configuración conserva las misiones y conversaciones existentes.
 
@@ -105,8 +99,6 @@ Puedes pedir a un agente que prepare la programación con su conversación raíz
 
 Una política guardada que el editor no puede representar se conserva en **Política de programación guardada** hasta que la reemplaces explícitamente. Una misión guardada que tenía una fecha de fin, un límite de lanzamientos o un presupuesto de tokens vuelve en pausa, y sus notas indican qué límites ya no se aplican.
 
-Para una misión inmediata, elige **Añadir conversación** en **Conversaciones seguidas** y selecciona una conversación. Antes de elegir **Iniciar**, cambia la selección o quítala con ×.
-
 La comprobación de una rama remota lee directamente el repositorio que indicaste, sin hacer un fetch local. Varios commits entre comprobaciones producen una sola ejecución.
 
 ## Árbol y resultados {#tracking}
@@ -136,13 +128,13 @@ La bandera muestra el estado de la misión; el chevrón indica si sus tareas req
 | Solo el icono de acento | Misión preparada o tarea sin iniciar. |
 | Neutro | Resultado revisado o programación detenida. Consulta el texto de estado. |
 
-Seleccionar o pulsar/barrer iconos verdes confirma resultados; el menú del chevrón ofrece **Marcar como leído**. Para **Ejecución correcta por revisar**, selecciona explícitamente la fila recurrente en la ventana activa o usa **Marcar como leído**. El icono vuelve a espera si la programación sigue activa; en caso contrario, a neutro. Los resultados nuevos que llegan a una fila ya seleccionada permanecen sin leer.
+Seleccionar o pulsar/barrer iconos verdes confirma resultados; el menú del chevrón ofrece **Marcar como leído**. Tras una ejecución programada correcta, selecciona su fila en la ventana activa o usa **Marcar como leído**. El icono vuelve a espera si la programación sigue activa; en caso contrario, a neutro. Los resultados nuevos que llegan a una fila ya seleccionada permanecen sin leer.
 
 Las tareas retiradas conservan historial.
 
 ### Preguntas y decisiones {#questions}
 
-Se pide al coordinador que resuelva las preguntas por sí mismo y anote sus elecciones. Puede preguntarte una vez antes de la primera tarea de una misión única y, después, solo si tu objetivo o tus **Notas** lo piden. Responde en el panel de interrupciones. Selecciona una tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Consulta los [Guiones](playbooks.md).
+Se pide al coordinador que resuelva las preguntas por sí mismo y que indique al final sus elecciones importantes. Solo te pregunta si tu objetivo o tus **Notas** lo piden. Responde en el panel de interrupciones. Selecciona una tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha**. Consulta los [Guiones](playbooks.md).
 
 ### Progreso y resumen {#briefings}
 

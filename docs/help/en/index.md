@@ -8,7 +8,7 @@ The native Rust OpenCode client for developers: a desktop, browser and mobile wo
 
 ## Hand long work to Missions {#missions}
 
-Describe the work once. The mission's coordinator plans it as a task tree, delegates bounded tasks to native OpenCode conversations and reports results with their evidence. Run once, at chosen times or intervals, or after a verified project change. A new Mission is paused by default; enable **Start automatically** to start it after creation. See [Missions](missions.md) and [Playbooks](playbooks.md).
+Describe the work once. The mission's coordinator plans it as a task tree, delegates bounded tasks to native OpenCode conversations and reports results with their evidence. Run once, at chosen times or intervals, or after a verified project change. A Mission you create in the form is paused by default; enable **Start automatically** to start it after creation. One created by an agent starts at once, unless it has a schedule. See [Missions](missions.md) and [Playbooks](playbooks.md).
 
 ## Keep working from your phone {#phone-access}
 

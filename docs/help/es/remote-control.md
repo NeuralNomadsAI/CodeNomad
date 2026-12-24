@@ -108,7 +108,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
 | Páginas de SideCar y WebSockets (`/sidecars/`) | El túnel bloquea ambos. Un navegador emparejado por HTTPS directo puede usarlos si el host activa [**Abrir SideCars por HTTPS**](browser-sidecars.md#register-sidecar) en **Configuración → SideCars**. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
-| Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
+| Contenido de vistas previas web | Disponible para los dispositivos emparejados mientras **Vistas previas web** esté activado. Consulta [Abrir el navegador de una sesión](browser-sidecars.md#session-browser). |
 | Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
 
 ## Relé y privacidad {#relay-privacy}
