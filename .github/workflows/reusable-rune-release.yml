@@ -1966,7 +1966,9 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts/sign-rune-macos.sh
+          sparse-checkout: |
+            .github/scripts/sign-rune-macos.sh
+            scripts/rune
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -2094,7 +2096,9 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts/sign-rune-macos.sh
+          sparse-checkout: |
+            .github/scripts/sign-rune-macos.sh
+            scripts/rune
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
