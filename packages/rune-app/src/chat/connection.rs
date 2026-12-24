@@ -26,7 +26,7 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
             .launcher()
             .is_some_and(|l| l.connection.is_some() && !l.authentication_required)
     {
-        launcher::reopen_missing(s);
+        launcher::reopen_missing(s, false);
         return;
     }
     if !s.composer.pending() && launcher::saved_server::reconnect(s) {

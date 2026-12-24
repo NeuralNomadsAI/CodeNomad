@@ -451,7 +451,7 @@ pub(super) fn apply_connected_with_meta(
         {
             // A restarted server gives each folder a new ID: open it again, as Retry does.
             if server_replaced {
-                super::reopen_missing(s);
+                super::reopen_missing(s, true);
                 return;
             }
             if let Some(agent) = s.agent.as_mut() {

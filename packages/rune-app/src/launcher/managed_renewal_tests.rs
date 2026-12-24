@@ -897,7 +897,7 @@ fn a_replaced_local_server_opens_the_conversation_again_without_retry() {
         })
         .await;
         // The job that opens the folder again is running and the conversation stays on screen.
-        assert!(!crate::shell::launcher_replaces_project(&rt.state));
+        assert!(!rt.state.screen.is_launcher());
         assert!(rt.state.screen.launcher().unwrap().pending);
         assert!(rt.state.phase == Phase::Reconnecting);
         server.abort();
