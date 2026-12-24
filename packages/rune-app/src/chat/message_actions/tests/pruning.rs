@@ -385,7 +385,6 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             supports_stt: true,
             supports_tts: true,
             supports_streaming_tts: streaming,
-            base_url: None,
             stt_model: "whisper-1".into(),
             tts_model: "tts-1".into(),
             tts_voice: "alloy".into(),
@@ -395,12 +394,11 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             } else {
                 vec![]
             },
-            supports_separate_providers: false,
-            separate_providers: false,
             stt_configured: true,
             tts_configured: true,
-            stt_base_url: None,
-            tts_base_url: None,
+            sound_providers: Vec::new(),
+            stt_provider: None,
+            tts_provider: None,
             voice_conversation: None,
             desktop_voice_conversation_engine: false,
             desktop_live_voice_consents: Default::default(),

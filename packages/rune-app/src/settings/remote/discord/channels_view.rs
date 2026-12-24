@@ -1,5 +1,5 @@
 //! Pairing challenge (`!pair <CODE>`) and paired Discord channels management inside
-//! Settings -> Remote Access -> Discord.
+//! Settings -> Chat -> Discord.
 use super::{Action, Confirm, DiscordBridge, Preferences, Remote, bridge::on_backend};
 use crate::strings::t;
 use codenomad_client::discord::{DiscordStatus, PairedChannel};

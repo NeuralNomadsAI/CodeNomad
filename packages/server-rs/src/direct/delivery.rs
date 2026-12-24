@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use axum::http::{Method, StatusCode as Status, header};
 use serde_json::{Value, json};
 
-use super::model::{DirectMessage, DirectThread, format_session_prompt};
+use super::model::{DirectMessage, DirectThread, ReplyFile, format_session_prompt};
 use crate::{
     App, Error, Shared,
     auth::Principal,
@@ -18,7 +18,8 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(4);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The native message returns its attached files inline; the client's prompt recovery reads it under the same bound.
+const MAX_MESSAGE_BYTES: usize = 2 * crate::opencode::prompt::BODY_LIMIT;
 const MAX_ERROR_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,12 +338,15 @@ async fn put_session_environment(
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
 /// Pins one daemon `Endpoint` across ownership check, fail-closed reconciliation, pre-send
 /// environment/permission gates, and `POST /api/session/{id}/prompt`.
+#[allow(clippy::too_many_arguments)]
 pub async fn deliver_reply(
     app: &Shared,
     principal: &Principal,
     thread: &DirectThread,
     reply: &DirectMessage,
+    files: Vec<ReplyFile>,
     choice_label: Option<&str>,
+    spoken: bool,
     needs_reconcile: bool,
 ) -> Result<DeliveryOutcome, String> {
     let opencode_message_id = reply
@@ -372,11 +376,23 @@ pub async fn deliver_reply(
         crate::tool_link::before_send(app, dir, until).await;
     }
 
-    let payload = json!({
+    let mut payload = json!({
         "id": opencode_message_id,
-        "text": format_session_prompt(thread, reply, choice_label),
+        "text": format_session_prompt(thread, reply, choice_label, spoken),
         "delivery": "steer",
     });
+    if !files.is_empty() {
+        // Under the stored names; the contents move into the payload without a copy.
+        payload["files"] = files
+            .into_iter()
+            .zip(&reply.files)
+            .map(|(file, kept)| {
+                let mut native = json!({ "name": kept.name });
+                native["uri"] = file.uri.into();
+                native
+            })
+            .collect();
+    }
     send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
         app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
             eprintln!("direct delivery attempt persistence failed: {err:?}");

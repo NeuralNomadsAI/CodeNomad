@@ -202,13 +202,16 @@ impl Window {
 
     pub(super) fn switch_section(&mut self, next: Section) {
         self.general.close();
-        self.transcript_picker.set(None);
         self.advanced_help = None;
         self.notification_info = None;
         self.notification_sweep = Default::default();
         self.recording_shortcut = false;
         self.shortcut_capture = Default::default();
         self.behavior.close();
+        // Remote Access and Chat share this state: leaving either drops what was typed there.
+        if next != self.section {
+            self.remote.close();
+        }
         self.section = next;
         let mut prefs = self.shared.borrow_mut();
         if self.section != Section::OpenCode {
@@ -238,9 +241,6 @@ impl Window {
         prefs.show_sidecars(self.section == Section::SideCars);
         if self.section != Section::SideCars {
             self.sidecars.close();
-        }
-        if self.section != Section::Remote {
-            self.remote.close();
         }
         if self.section != Section::Info {
             self.info.close();

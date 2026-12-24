@@ -222,7 +222,8 @@ pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::Pat
                     }
                     (Status::OK, Json(json!({ "data": { "id": body["id"] } })))
                 }
-            }),
+            })
+            .layer(axum::extract::DefaultBodyLimit::disable()),
         );
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -509,6 +510,54 @@ async fn reconnect_retry_reconciles_recorded_message_without_double_delivery() {
 }
 
 #[tokio::test]
+async fn reply_files_reach_the_session_or_the_reply_is_not_delivered() {
+    let (app, fake, _opened, server) = fixture().await;
+    let published = bridge(&app, "direct-publish", "ses_orion_a", Some(json!({ "text": "Send it" }))).await.unwrap().0;
+    let thread_id = published["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let principal = Principal(CancellationToken::new());
+    let path = format!("/api/direct/threads/{thread_id}/replies");
+    let post = |body: Value| call_route(&app, Method::POST, &path, principal.clone(), None, Some(body));
+    // Above the 64 KiB of a text reply and axum's 2 MiB default.
+    let uri = format!("data:image/png;base64,{}", "A".repeat(4 * 1024 * 1024));
+    let files = json!([{ "name": "shot.png", "uri": uri }]);
+    let body = json!({ "clientMessageId": "with-file", "text": "Look", "files": files });
+
+    fake.fail_next_prompt_before_record.store(true, Ordering::SeqCst);
+    let (status, failed) = post(body.clone()).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(failed["message"]["delivery"]["status"], "failed");
+    assert_eq!(failed["message"]["files"][0]["size"], 3 * 1024 * 1024);
+    let store = fs::read_to_string(app.data.join("direct-threads.json")).unwrap();
+    assert!(store.contains("shot.png") && !store.contains("base64"), "the store keeps no contents");
+
+    // A retry that lost or changed the file is refused.
+    for changed in [json!([]), json!([{ "name": "shot.png", "uri": "data:image/png;base64,AAAA" }])] {
+        let (status, _) = post(json!({ "clientMessageId": "with-file", "text": "Look", "files": changed })).await;
+        assert_eq!(status, Status::CONFLICT);
+    }
+    assert_eq!(fake.prompts.lock().unwrap().len(), 1);
+
+    let (_, sent) = post(body).await;
+    assert_eq!(sent["message"]["delivery"]["status"], "delivered");
+    let prompts = fake.prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[1].body["files"], files);
+
+    // Files alone. OpenCode returns them inline, so the lost-response check reads more than 1 MiB.
+    fake.fail_next_prompt_after_record.store(true, Ordering::SeqCst);
+    let alone = json!({ "clientMessageId": "files-alone", "text": "", "files": files });
+    let (_, lost) = post(alone.clone()).await;
+    let id = lost["message"]["delivery"]["opencodeMessageId"].clone();
+    *fake.reconcile_payload_override.lock().unwrap() =
+        Some(json!({ "data": { "id": id, "type": "user", "files": [{ "data": "A".repeat(4 * 1024 * 1024) }] } }));
+    let (_, found) = post(alone).await;
+    assert_eq!(found["message"]["delivery"]["status"], "delivered");
+    assert_eq!(fake.prompts.lock().unwrap().len(), 3);
+
+    server.abort();
+}
+
+#[tokio::test]
 async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation() {
     let root = crate::shared::test_dir("direct-channel-bounds");
     let state = DirectState::new(&root);
@@ -638,6 +687,7 @@ async fn eviction_at_max_threads_unread_cap_and_byte_budget_preserve_isolation()
                 client_message_id: "compact-reply-1".into(),
                 device_id: None,
             },
+            Vec::new(),
             20_000,
         )
         .unwrap();

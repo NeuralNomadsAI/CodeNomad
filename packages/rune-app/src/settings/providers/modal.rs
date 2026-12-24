@@ -94,21 +94,14 @@ pub(super) fn view<S: 'static>(
     ) {
         match &method {
             AuthMethod::Key { .. } => {
-                let api_key_label = t("settings.providers.apiKey.label");
-                let input = form_controls::build_text_input(
-                    layout::hinted_field(&flow.api_key, t("settings.providers.apiKey.placeholder"))
-                        .label(api_key_label)
-                        .secure()
-                        .autofill(API_KEY_AUTOFILL)
-                        .disabled(prompts_disabled)
-                        .on_edit(move |s: &mut S| access(s).manager.connect_api_key_mut())
-                        .on_submit(move |s: &mut S, _| {
-                            access(s).manager.request_submit_auth();
-                        }),
-                )
-                .literal_direction()
-                .key("provider-auth-apikey");
-                body = body.child(form_controls::labeled_field(api_key_label, input));
+                body = body.child(api_key_field(
+                    &flow.api_key,
+                    "provider-auth-apikey",
+                    t("settings.providers.apiKey.placeholder"),
+                    prompts_disabled,
+                    move |s: &mut S| access(s).manager.connect_api_key_mut(),
+                    move |s: &mut S, _| access(s).manager.request_submit_auth(),
+                ));
             }
             AuthMethod::Command { command, .. } => {
                 let preview = command.join(" ");
@@ -293,6 +286,30 @@ pub(super) fn view<S: 'static>(
     );
     layers.push(dialog);
     layers.extend(modal_pickers);
+}
+
+/// The labelled API key field of a connect dialog.
+pub(in crate::settings) fn api_key_field<S: 'static>(
+    edit: &rune::TextEdit,
+    key: &str,
+    hint: &str,
+    disabled: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_submit: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let label = t("settings.providers.apiKey.label");
+    let input = form_controls::build_text_input(
+        layout::hinted_field(edit, hint)
+            .label(label)
+            .secure()
+            .autofill(API_KEY_AUTOFILL)
+            .disabled(disabled)
+            .on_edit(on_edit)
+            .on_submit(on_submit),
+    )
+    .literal_direction()
+    .key(key);
+    form_controls::labeled_field(label, input)
 }
 
 fn oauth_link_actions<S: 'static>(

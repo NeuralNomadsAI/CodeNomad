@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const ROOT: &str = "/api/direct/threads";
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Server capability: replies take `files`. A server without it refuses a request that has any.
+pub const ATTACHMENTS_CAPABILITY: &str = "direct-attachments";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -99,6 +101,16 @@ pub struct FormCard {
     pub answer: Option<serde_json::Value>,
 }
 
+/// What a message keeps of an attached file. `size` and `sha256` describe the bytes as sent;
+/// OpenCode may re-encode an image, whose session attachment then has another digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -107,6 +119,8 @@ pub struct DirectMessage {
     pub sender: Sender,
     pub kind: MessageKind,
     pub text: String,
+    #[serde(default)]
+    pub files: Vec<MessageFile>,
     #[serde(default)]
     pub choices: Vec<Choice>,
     #[serde(default)]
@@ -124,6 +138,18 @@ pub struct DirectMessage {
     pub delivery: Option<DeliveryState>,
     #[serde(default)]
     pub form: Option<FormCard>,
+}
+
+impl DirectMessage {
+    /// The text, or the file names of a reply made of files alone.
+    pub fn readable_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.text.is_empty() {
+            let names: Vec<_> = self.files.iter().map(|file| file.name.as_str()).collect();
+            names.join(", ").into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,13 +192,21 @@ pub struct DirectThread {
 #[serde(rename_all = "camelCase")]
 pub struct ReplyRequest {
     pub client_message_id: String,
+    /// May be empty when `files` is not.
     pub text: String,
+    /// The composer's prompt files: `name` and a [`crate::prompt::inline_uri`], nothing else.
+    /// The server keeps no contents, so a retry carries them again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::prompt::File>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<SourceRef>,
+    /// The answer will be read aloud. Sent as a query, which older servers ignore.
+    #[serde(skip)]
+    pub spoken: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -279,8 +313,9 @@ pub async fn send_reply(
     if !valid_thread_id(thread_id) {
         return Err(Error::Invalid);
     }
+    let query = if request.spoken { "?spoken=true" } else { "" };
     let url = format!(
-        "{}{ROOT}/{thread_id}/replies",
+        "{}{ROOT}/{thread_id}/replies{query}",
         backend.base.trim_end_matches('/')
     );
     let response = backend

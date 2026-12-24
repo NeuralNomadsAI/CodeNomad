@@ -4,6 +4,7 @@
 #[cfg_attr(test, allow(dead_code))]
 mod android;
 pub(crate) mod capture;
+pub(crate) mod choice;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
 #[cfg_attr(test, allow(dead_code))]
@@ -12,7 +13,8 @@ mod core_audio;
 pub(crate) mod hex;
 pub(crate) mod live_audio;
 pub(crate) mod playback;
-#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod recorded;
+pub(crate) mod system_voice;
 pub(crate) mod wav;
 
 #[cfg(target_os = "android")]
@@ -54,10 +56,36 @@ std::thread_local! {
     static SYSTEM_DICTATION: std::cell::Cell<Option<SystemDictation>> = Default::default();
 }
 
-/// Lasts until the test's thread ends.
+/// Resets a thread-local mock when dropped.
 #[cfg(test)]
-pub(crate) fn mock_system_dictation(engine: SystemDictation) {
+#[must_use]
+pub(crate) struct MockReset(fn());
+
+#[cfg(test)]
+impl Drop for MockReset {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn mock_system_dictation(engine: SystemDictation) -> MockReset {
     SYSTEM_DICTATION.set(Some(engine));
+    MockReset(|| SYSTEM_DICTATION.set(None))
+}
+
+/// Asks the device about its voice and recorded recognizer, off the async workers and before a
+/// view needs the answers: asking is slow.
+pub(crate) async fn probe_engines() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "android")]
+        android::probe();
+        // Windows keeps its own first answer.
+        #[cfg(windows)]
+        system_voice::available();
+    })
+    .await;
 }
 
 /// Sends Windows' voice typing shortcut, see `codenomad_host_process::open_voice_typing`.
@@ -67,6 +95,14 @@ pub(crate) fn open_voice_typing() -> Option<bool> {
     // Tests never send keys.
     #[cfg(not(all(windows, not(test))))]
     Some(false)
+}
+
+/// This app's window in front on Windows, see `codenomad_host_process::foreground_window`.
+pub(crate) fn front_window() -> Option<isize> {
+    #[cfg(all(windows, not(test)))]
+    return codenomad_host_process::foreground_window();
+    #[cfg(not(all(windows, not(test))))]
+    None
 }
 
 /// Authoritative dictation routing decision based on this device's `choice.json` preference.
@@ -85,6 +121,18 @@ pub(crate) enum DictationRoute {
     PreferenceUnavailable,
 }
 
+/// Answers of `DeviceCheck` given before this are asked again.
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+static RECHECK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Asks about the devices again at the next check, so that one just connected is seen.
+pub(crate) fn recheck_devices() {
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    {
+        *RECHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    }
+}
+
 /// Whether a device or its program is there. Asking is slow, so an answer serves five seconds.
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 struct DeviceCheck(std::sync::Mutex<Option<(std::time::Instant, bool)>>);
@@ -99,6 +147,10 @@ impl DeviceCheck {
         let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, available)) = last
             && at.elapsed().as_secs() < 5
+            && RECHECK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none_or(|since| at > since)
         {
             return available;
         }
@@ -409,6 +461,18 @@ pub(crate) fn invalidate_dictation_route_cache(wake: Option<codenomad_client::Wa
 pub(crate) fn update_cached_dictation_route(route: DictationRoute) {
     route_cache::set_known(route);
 }
+
+/// Reads the stored choice now, for a caller that may block: the first cached read of a computer
+/// still answers `PreferenceUnavailable`.
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub(crate) fn refresh_dictation_route() {
+    if !cfg!(target_os = "ios") {
+        route_cache::set_known(probe_dictation_route_blocking());
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn refresh_dictation_route() {}
 
 /// Fresh, uncached authorization check immediately before uploading dictation audio to the API.
 /// Matches `useDeviceDictation.ts`'s `authorizeApi()` privacy guarantee.

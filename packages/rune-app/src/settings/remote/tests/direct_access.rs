@@ -482,6 +482,7 @@ fn direct_access_client_errors_localize_while_server_errors_surface_verbatim() {
         }
         let mut rt = Runtime::new(
             Harness {
+                chat: false,
                 shared,
                 remote: Remote::default(),
                 wake,

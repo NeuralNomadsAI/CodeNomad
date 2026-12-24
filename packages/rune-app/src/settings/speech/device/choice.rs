@@ -187,8 +187,11 @@ pub(super) fn read_choice_preference(path: &Path) -> std::io::Result<ChoicePrefe
             "invalid choice version",
         ));
     }
+    // `system` also named the removed SAPI engine, saved without this mark.
+    let marked = value.get("systemDictation") == Some(&serde_json::Value::Bool(true));
     Ok(ChoicePreference {
-        engine: DeviceEngine::parse(engine_str),
+        engine: DeviceEngine::parse(engine_str)
+            .filter(|engine| marked || *engine != DeviceEngine::System),
         revision: revision.to_owned(),
     })
 }
@@ -211,11 +214,14 @@ pub(super) fn write_choice_preference(
         ));
     }
     let revision = generate_uuid_v4();
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "version": 1,
         "engine": engine.as_str(),
         "revision": revision,
     });
+    if engine == DeviceEngine::System {
+        body["systemDictation"] = true.into();
+    }
     let payload = serde_json::to_vec(&body).map_err(std::io::Error::other)?;
     let file_name = path
         .file_name()

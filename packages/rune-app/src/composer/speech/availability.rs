@@ -5,7 +5,10 @@ use crate::{
     State,
     platform::{
         self,
-        speech::{DictationRoute, SystemDictation},
+        speech::{
+            DictationRoute, SystemDictation,
+            choice::{self, Listener, Voice},
+        },
     },
 };
 
@@ -24,20 +27,24 @@ pub(crate) fn loaded_capabilities(s: &State) -> Option<&SpeechCapabilities> {
 }
 
 pub(super) fn tts_available(s: &State) -> bool {
+    reading_voice(s).is_some()
+}
+
+/// `None` also while the server's capabilities are not known.
+pub(super) fn reading_voice(s: &State) -> Option<Voice> {
     if !platform::speech::playback_available() {
-        return false;
+        return None;
     }
-    let CapState::Loaded(caps) = &s.composer.voice.state else {
-        return false;
+    let caps = match &s.composer.voice.state {
+        CapState::Unsupported => None,
+        CapState::Loaded(caps) => Some(caps.as_ref()),
+        CapState::Idle | CapState::Loading | CapState::Error => return None,
     };
-    if !(caps.available && caps.supports_tts && caps.tts_configured) {
-        return false;
-    }
-    codenomad_client::settings::speech::speech_playback_support(
+    choice::voice(
+        caps,
         crate::settings::speech_playback_mode(s),
         crate::settings::speech_tts_format(s),
-        caps,
-    ) == codenomad_client::settings::speech::SpeechPlaybackSupport::Available
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -50,22 +57,31 @@ fn secure_context() -> bool {
     true
 }
 
-/// The device's own speech input, when the next press uses it: the chosen one, or the stand-in
-/// for a transcription service the server does not have while no engine was chosen.
-pub(super) fn system_engine(s: &State) -> Option<SystemDictation> {
-    let used = match platform::speech::dictation_route() {
-        DictationRoute::System => true,
-        DictationRoute::Unchosen => match &s.composer.voice.state {
-            CapState::Unsupported => true,
-            CapState::Loaded(caps) => !transcribes(caps),
-            CapState::Idle | CapState::Loading | CapState::Error => false,
-        },
-        _ => false,
+/// Who takes the next dictation; `None` also while the server's capabilities are needed and not
+/// known.
+pub(super) fn listener(s: &State) -> Option<Listener> {
+    let server = match &s.composer.voice.state {
+        CapState::Unsupported => Some(false),
+        CapState::Loaded(caps) => Some(transcribes(caps)),
+        CapState::Idle | CapState::Loading | CapState::Error => None,
     };
-    used.then(platform::speech::system_dictation).flatten()
+    choice::listener(
+        platform::speech::dictation_route(),
+        server,
+        platform::speech::system_dictation(),
+    )
 }
 
-fn transcribes(caps: &SpeechCapabilities) -> bool {
+/// The device's own speech input, when the next press uses it.
+pub(super) fn system_engine(s: &State) -> Option<SystemDictation> {
+    match listener(s) {
+        Some(Listener::System(engine)) => Some(engine),
+        _ => None,
+    }
+}
+
+/// The server has a transcription service.
+pub(crate) fn transcribes(caps: &SpeechCapabilities) -> bool {
     caps.available && caps.stt_configured && caps.supports_stt
 }
 
@@ -89,40 +105,12 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
     if s.on_voice_call() {
         return Some("voice.microphone.conversation");
     }
-    match platform::speech::dictation_route() {
-        platform::speech::DictationRoute::HexReady => {
-            return if platform::speech::microphone_available() {
-                None
-            } else {
-                Some("voice.command.device")
-            };
+    match listener(s) {
+        Some(Listener::Hex) => {
+            (!platform::speech::microphone_available()).then_some("voice.command.device")
         }
-        platform::speech::DictationRoute::HexNotReady
-        | platform::speech::DictationRoute::PreferenceUnavailable => {
-            return Some("voice.command.setupDictation");
-        }
-        DictationRoute::System => {
-            return platform::speech::system_dictation()
-                .is_none()
-                .then_some("voice.command.setupDictation");
-        }
-        DictationRoute::Unchosen | DictationRoute::Api => {}
-    }
-    if system_engine(s).is_some() {
-        return None;
-    }
-    match &s.composer.voice.state {
-        CapState::Idle | CapState::Loading => Some(if s.composer.picker.backend().is_some() {
-            "voice.command.loading"
-        } else {
-            "voice.command.setupDictation"
-        }),
-        CapState::Error => Some("voice.command.capabilitiesError"),
-        CapState::Unsupported => Some("voice.command.setupDictation"),
-        CapState::Loaded(caps) => {
-            if !transcribes(caps) {
-                Some("voice.command.setupDictation")
-            } else if !secure_context() {
+        Some(Listener::Server) => {
+            if !secure_context() {
                 Some("voice.command.secureContext")
             } else if !platform::speech::microphone_available() {
                 Some("voice.command.device")
@@ -130,6 +118,25 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
                 None
             }
         }
+        Some(Listener::System(_)) => None,
+        None => Some(nobody_listens(s)),
+    }
+}
+
+/// Why nothing listens: an engine to set up, or the server's capabilities still unknown.
+fn nobody_listens(s: &State) -> &'static str {
+    let server_decides = matches!(
+        platform::speech::dictation_route(),
+        DictationRoute::Unchosen | DictationRoute::Api
+    );
+    match &s.composer.voice.state {
+        CapState::Idle | CapState::Loading
+            if server_decides && s.composer.picker.backend().is_some() =>
+        {
+            "voice.command.loading"
+        }
+        CapState::Error if server_decides => "voice.command.capabilitiesError",
+        _ => "voice.command.setupDictation",
     }
 }
 

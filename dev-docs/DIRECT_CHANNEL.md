@@ -54,7 +54,7 @@ Authenticated local callers and paired remote clients (`auth_types::in_catalog`)
 
 - `GET /api/direct/threads`: returns thread summaries sorted by `needsReply`, unread state, and `updatedAt`.
 - `GET /api/direct/threads/{id}`: returns the thread and its bounded messages.
-- `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional `inReplyTo`, `choiceId`, `sourceRef`).
+- `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional [`files`](#files-in-a-reply), `inReplyTo`, `choiceId`, `sourceRef`).
 - `POST /api/direct/threads/{id}/forms/{formId}/reply` (`{ "answer": { … } }`) and `DELETE /api/direct/threads/{id}/forms/{formId}`: answer or dismiss a [native question](#answering-a-native-question). HTTP 409 means it was already settled.
 - `POST /api/direct/threads/{id}/read`: advances `lastReadMessageId` monotonically and recomputes `unreadCount`.
 
@@ -84,7 +84,7 @@ prompt POST across both requests.
 [`prepare_user_reply`](../packages/server-rs/src/direct/store.rs) persists a
 pending reply with a stable `opencodeMessageId` before dispatch. While the
 reply remains in the thread, the same client ID retrieves that stored reply
-only when `(text, inReplyTo, choiceId, sourceRef)` match; reusing an existing
+only when `(text, files, inReplyTo, choiceId, sourceRef)` match; reusing an existing
 client ID for a different reply payload returns HTTP `409 Conflict`.
 An already delivered reply returns immediately. After a recorded attempt,
 [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs) checks
@@ -116,6 +116,58 @@ or session moves cannot race with delivery; opening or closing the project's
 workspace record mid-delivery keeps delivery alive and sends once. In the
 fixture, moving the session outside the authorized root after the environment
 PUT stops that POST.
+
+## Files in a reply
+
+A reply holds text, files or both:
+
+```json
+{ "clientMessageId": "…", "text": "", "files": [{ "name": "clipboard.png", "uri": "data:image/png;base64,…" }] }
+```
+
+`files` is the composer's [prompt field](../crates/codenomad-client/src/prompt.rs),
+sent on unchanged to `POST /api/session/{sessionId}/prompt`. Any type is
+accepted, under the composer's [attachment limits](PROMPT_DELIVERY.md#which-attachment-limit-applies):
+ten files, 20 MiB of decoded bytes, a 32 MiB request. Names and types hold up to
+255 characters. The server advertises `direct-attachments` in `/api/meta`; an
+app offers files only to a server that lists it
+([`ATTACHMENTS_CAPABILITY`](../crates/codenomad-client/src/direct.rs)). A server
+without it refuses a reply that carries `files`.
+
+The thread keeps `name`, `mime`, `size` and `sha256` per file. Contents live in
+memory for one request, and a **retry sends them again**: an app that no longer
+holds them cannot retry, and a retry with other or no files returns
+`409 Conflict`. The reply stays `failed` until the same files come back.
+
+`sha256` and `size` describe the bytes as sent. OpenCode stores other files
+unchanged and may re-encode an image (by default above 2000 px or 5 MiB of
+base64, and for an opaque PNG above 384 KiB of base64 and 256×256 when JPEG is
+smaller). The [session attachment](../packages/server-rs/src/sessions/history/attachment.rs)
+of message `delivery.opencodeMessageId` at the file's index is addressed by the
+digest of the stored bytes.
+
+A reply made of files alone reads as its file names in Telegram, Discord, Slack,
+the voice call, the app's card and its inbox preview.
+
+In Rune, [`shell/direct/files.rs`](../packages/rune-app/src/shell/direct/files.rs)
+takes files pasted, dropped on the reply field or picked with its paperclip,
+under the composer's limits, chips and refusal notices. They belong to their
+thread like its text draft, and a reply waits for those still being read. A
+thread's files leave its field once the server records the reply carrying them;
+files added meanwhile stay. The app keeps them under the reply's
+`clientMessageId` until delivery, so a failed message offers **Retry** only
+while it holds them. Choices and spoken words are sent without them.
+
+Cards show each file's name and type, and show a sent image as the picture
+itself, at most 200 px high with its ratio kept, opening in the viewer
+([`shell/direct/images.rs`](../packages/rune-app/src/shell/direct/images.rs),
+over its own instance of the transcript's picture cache). The bytes are those the
+app still holds from sending, else those of the message OpenCode stored, read
+once when its card shows, through the open project serving the thread's directory
+(folder or worktree) and matched by message ID, file index and name. OpenCode
+answers that read once it has taken the message from its queue. Without the
+project or the bytes, the card keeps the file row; opening the thread again
+retries. Encoded images are bounded to 48 MiB, other threads' first to go.
 
 ## Answering a native question
 
@@ -154,6 +206,18 @@ which drafts a control edits and prefixes element keys, since the dock and
 Direct can show the same Form together. A settled card shows the chosen
 answers, or its question when the answer is unknown.
 
+## Thread voice
+
+A microphone beside a thread's reply field ([`shell/direct/talk.rs`](../packages/rune-app/src/shell/direct/talk.rs)) takes what the user says to the thread's agent as said and reads the agent's new messages aloud, with no voice model in between. It stands beside the [voice call](#voice-call): only one of the two runs at a time. Starting it also stops dictation, read-aloud and the composer's conversation.
+
+- **Who listens.** The [shared rule](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud). Here **System** is Android's recorded [recognizer](DESKTOP_SPEECH.md#android-recognizer) (Android 13+) or Windows voice typing. It is applied at the tap when the server's transcription support is already known (or not needed), else once the capabilities are read, and the talk keeps that engine. When nothing can listen, Voice settings open.
+- **Listening.** Except with voice typing, one live stream (16 kHz in, 24 kHz out) stays open with echo cancellation. [`listen.rs`](../packages/rune-app/src/shell/direct/listen.rs) cuts it into utterances: adaptive noise floor, 200 ms of voice to start (300 ms while reading), 600 ms of pre-roll, 1.4 s of quiet to end, parts of 45 s. They are transcribed in order, and transcripts without a letter or digit are dropped. Once nobody speaks, nothing is being transcribed and no reply is in flight, the words are sent alone: the field keeps its typed text and its files. When the request fails, the words join the field after what it holds, under the `clientMessageId` they were sent with, so sending them again alone never delivers them twice. A delivery recorded as `failed` stays on its message, with its Retry button.
+- **Windows voice typing.** The talk opens no microphone. The tap, in whichever window shows the thread, notes that window and focuses the reply field; Win+H then follows the composer's [voice typing](DESKTOP_SPEECH.md#windows-voice-typing) rule, and only goes to that window while it is in front. After two seconds without it, the talk ends with an error. Ending the talk first calls the shortcut off. Windows types into the field and the user sends with Enter.
+- **Reading.** [`read.rs`](../packages/rune-app/src/shell/direct/read.rs) reads the agent messages that arrive after the tap, without their Markdown signs, with their choice labels, in pieces of about 300 characters, with the [shared voice](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud) (the server's as buffered WAV); a failed piece drops the rest of its message. Without a live stream, nothing is synthesized when there is no audio output. Audio plays through the live stream so echo cancellation hears it. A sound pauses it at once: words drop the rest of the message being heard, and anything else restarts the piece. Messages not heard yet wait, and no piece starts while speech is being heard or transcribed, or words or a reply are on their way.
+- **Reading with voice typing.** Pieces go to the player. CodeNomad cannot close Win+H before reading, so voice typing may type what a loudspeaker says into the field; no piece starts while the field holds unsent text.
+- **Spoken replies.** While the microphone is on, replies are posted with `?spoken=true`: the server adds a note to the prompt header asking for a short answer to be read aloud. Older servers ignore the query.
+- **End.** A second tap, leaving the thread, closing Direct, a backend change, a device failure or another voice feature. Words transcribed and not sent stay in their thread's draft (a backend change clears drafts). A delivery takes out its own text only, also when the talk wrote words beside it. `Escape` first drops the words not sent yet, then stops the reading.
+
 ## Voice call
 
 A call covers the whole channel and, on a server that reports `directCallConversations` in the speech capabilities, any [ordinary conversation](#ordinary-conversations). Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its thread tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session), and `answer_question_form`, which turns the spoken labels into the values of a [native question](#answering-a-native-question) ([`voice_form.rs`](../packages/server-rs/src/direct/voice_form.rs)) and answers it like Direct does. The client never receives those tool calls, so the call needs no open conversation. Forms with conditions, hidden or external fields stay on screen.
@@ -180,13 +244,15 @@ The user's agreement is separate for this scope: `direct-conversations-<engine>`
 - On desktop (Windows, macOS, Linux), Direct opens centered in a single-column native shared OS window (`packages/rune-app/src/shell/direct/window.rs`, `SharedWindowSpec`, default `440 × 620`, min `320 × 400`) sharing the main window's `State`, non-modal so the main window keeps shortcuts and interaction active while Direct stays open, and closing cleanly when the main window shuts down (`lifecycle.rs`). On web and mobile viewports (`<= 720 px`), Direct renders as an in-app overlay (`FloatingWindow` on desktop web, bottom sheet on mobile).
 - From the inbox, selecting a thread opens the conversation view where Back or `Escape` returns to the inbox. Each thread keeps its draft across view switches and window closes. See [reply identity](#is-the-second-ok-a-retry) and [read receipts](#a-new-message-arrives-before-the-read-receipt).
 - Thread headers display the agent label as plain text in the agent color (`message-assistant-border`, deduplicated when identical to the title). Each message card marks authorship with a colored user/agent icon (`message-user-border` vs `message-assistant-border`, carrying the localized speaker name as its accessible label) before the badges and timestamp, renders a delivery badge only when delivery fails (`direct.delivery.failed`), uses `surface-canvas` for agent messages and `message-user-bg` blended at 50% over `surface-canvas` for user messages, and separates cards with a bottom hairline divider.
+- Message text, a settled question's included, is the transcript's Markdown ([`card.rs`](../packages/rune-app/src/shell/direct/card.rs)): selectable, code blocks with their copy button, images as their alternative text. Only web and mail links open: a file link would resolve in the main window's session rather than the thread's. A header button copies the source of the text shown. Each message is memoized, so a poll or a keystroke parses none of them again.
+- The reply prompt ([`prompt.rs`](../packages/rune-app/src/shell/direct/prompt.rs)) is the composer's field, edge to edge, with its `prompt-send` and `prompt-newline` shortcuts (`promptSubmitOnEnter` applies). It grows with its lines, then scrolls.
 
 ### Is the second OK a retry?
 
 In the [reply fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
 send `OK` to Q1 and lose the HTTP response. While that attempt is unresolved,
-[`submit_draft_reply`](../packages/rune-app/src/shell/direct.rs) reuses its
-`clientMessageId` only for the same thread, trimmed text, `inReplyTo` and
+[`submit_draft_reply`](../packages/rune-app/src/shell/direct/reply.rs) reuses its
+`clientMessageId` only for the same thread, trimmed text, files, `inReplyTo` and
 `sourceRef`. If Q2 arrives, sending `OK` to Q2 gets a fresh ID. A quick
 choice tracks retries by thread, question and choice ID.
 
@@ -197,7 +263,7 @@ uses the recorded delivery status:
 | Status | Draft and retry behavior |
 |---|---|
 | `pending` | Keep the draft, error and retry IDs. |
-| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/view.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
+| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/card.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
 | `delivered` | Retire the matching retry ID. For a draft reply, clear matching text and the thread's send error. A later identical free-form message gets a fresh ID. |
 
 Preserve edits whose trimmed text differs from the submitted text. On

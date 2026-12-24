@@ -1,5 +1,4 @@
 use super::*;
-use crate::settings::speech::{Speech, TextField};
 use crate::settings::view;
 use std::{
     cell::{Cell, RefCell},
@@ -80,18 +79,81 @@ async fn next_request(listener: &TcpListener, rt: &mut rune::Runtime<view::Windo
     .expect("timed out waiting for expected speech HTTP request")
 }
 
-#[test]
-fn speech_reads_lazily_toggles_prompt_voice_input_and_persists_playback_and_credentials() {
-    platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.config.snapshot = Some(json!({
-            "settings": { "locale": "en", "showPromptVoiceInput": true }
-        }));
-        prefs.state.snapshot = Some(json!({}));
-        let (shared, mut rt) = make_window(prefs);
-        rt.frame(0.0);
-        settle_meta(&listener, &mut rt).await;
+/// Opens Voice and answers its two reads.
+async fn open_voice(
+    listener: &TcpListener,
+    rt: &mut rune::Runtime<view::Window>,
+    server: serde_json::Value,
+    capabilities: (u16, serde_json::Value),
+) {
+    click(rt, "settings-voice");
+    tick(rt);
+    answer_reads(listener, rt, server, capabilities).await;
+}
 
+async fn answer_reads(
+    listener: &TcpListener,
+    rt: &mut rune::Runtime<view::Window>,
+    server: serde_json::Value,
+    capabilities: (u16, serde_json::Value),
+) {
+    let (mut got_server, mut got_caps) = (false, false);
+    while !(got_server && got_caps) {
+        let req = next_request(listener, rt).await;
+        match req.first.split_whitespace().nth(1).unwrap() {
+            "/api/storage/config/server?authoritative=1" => {
+                got_server = true;
+                req.reply(200, server.clone()).await;
+            }
+            "/api/speech/capabilities" => {
+                got_caps = true;
+                req.reply(capabilities.0, capabilities.1.clone()).await;
+            }
+            _ => panic!("unexpected request: {}", req.first),
+        }
+    }
+}
+
+fn capabilities(name: &str, key: &str) -> serde_json::Value {
+    json!({
+        "available": true,
+        "configured": true,
+        "supportsStt": true,
+        "supportsTts": true,
+        "supportsStreamingTts": true,
+        "ttsFormats": ["mp3", "wav"],
+        "streamingTtsFormats": ["mp3"],
+        "sttConfigured": true,
+        "ttsConfigured": true,
+        "sttProvider": "openai",
+        "ttsProvider": "openai",
+        "soundProviders": [{
+            "id": "openai", "name": name, "key": key,
+            "sttModel": "gpt-transcribe", "ttsModel": "tts-1", "ttsVoice": "alloy"
+        }]
+    })
+}
+
+async fn voice_fixture() -> (
+    TcpListener,
+    Rc<RefCell<Preferences>>,
+    rune::Runtime<view::Window>,
+) {
+    let (listener, mut prefs) = fixture().await;
+    prefs.config.snapshot = Some(json!({
+        "settings": { "locale": "en", "showPromptVoiceInput": true }
+    }));
+    prefs.state.snapshot = Some(json!({}));
+    let (shared, mut rt) = make_window(prefs);
+    rt.frame(0.0);
+    settle_meta(&listener, &mut rt).await;
+    (listener, shared, rt)
+}
+
+#[test]
+fn speech_reads_lazily_toggles_prompt_voice_input_and_saves_playback_choices_at_once() {
+    platform::block_on(async {
+        let (listener, shared, mut rt) = voice_fixture().await;
         // Neither Owner::Server nor /api/speech/capabilities is fetched while on General.
         assert!(
             timeout(Duration::from_millis(80), listener.accept())
@@ -100,64 +162,13 @@ fn speech_reads_lazily_toggles_prompt_voice_input_and_persists_playback_and_cred
             "speech must not read server config or capabilities before entering Voice"
         );
 
-        click(&mut rt, "settings-voice");
-        tick(&mut rt);
-
-        let mut got_server = false;
-        let mut got_caps = false;
-        while !(got_server && got_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                got_server = true;
-                req.reply(
-                    200,
-                    json!({
-                        "logLevel": "INFO",
-                        "speech": {
-                            "hasApiKey": true,
-                            "baseUrl": "https://old.speech.test/v1",
-                            "sttModel": "whisper-1",
-                            "ttsModel": "tts-1",
-                            "ttsVoice": "alloy",
-                            "playbackMode": "streaming",
-                            "ttsFormat": "mp3",
-                            "separateProviders": false
-                        }
-                    }),
-                )
-                .await;
-            } else if url == "/api/speech/capabilities" {
-                got_caps = true;
-                req.reply(
-                    200,
-                    json!({
-                        "available": true,
-                        "configured": true,
-                        "provider": "openai-compatible",
-                        "supportsStt": true,
-                        "supportsTts": true,
-                        "supportsStreamingTts": true,
-                        "baseUrl": "https://old.speech.test/v1",
-                        "sttModel": "whisper-1",
-                        "ttsModel": "tts-1",
-                        "ttsVoice": "alloy",
-                        "ttsFormats": ["mp3", "wav"],
-                        "streamingTtsFormats": ["mp3"],
-                        "separateProviders": false,
-                        "sttConfigured": true,
-                        "ttsConfigured": true
-                    }),
-                )
-                .await;
-            } else {
-                panic!("unexpected initial Voice request: {}", req.first);
-            }
-        }
+        let server = json!({"speech": {"playbackMode": "streaming", "ttsFormat": "mp3"}});
+        let caps = capabilities("OpenAI", "saved");
+        open_voice(&listener, &mut rt, server, (200, caps.clone())).await;
         wait_until(|| {
             tick(&mut rt);
-            let a11y = rt.accessibility_json().to_string();
-            a11y.contains("Configured") && a11y.contains("old.speech.test")
+            rt.accessibility_json().to_string().contains("OpenAI")
+                && shared.borrow().speech_server_ready()
         })
         .await;
 
@@ -175,133 +186,44 @@ fn speech_reads_lazily_toggles_prompt_voice_input_and_persists_playback_and_cred
                 json!({"settings": {"locale": "en", "showPromptVoiceInput": false}}),
             )
             .await;
-        wait_until(|| {
-            tick(&mut rt);
-            rt.accessibility_json().to_string().contains("\"Off\"")
-        })
-        .await;
-
-        // Change playbackMode -> Buffered, ttsFormat -> WAV, open credentials, clear saved key, enable separateProviders, and Save.
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
-        click(&mut rt, "speech-tts-format-trigger");
-        click_option(&mut rt, "WAV");
-        click(&mut rt, "speech-open-credentials");
-        tick(&mut rt);
-        click(&mut rt, "speech-separate-providers");
-        click(&mut rt, "speech-shared-clear-key");
-        tick(&mut rt);
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("The saved API key will be removed when you save.")
-        );
-
-        click(&mut rt, "speech-save");
-        let patch_req = next_request(&listener, &mut rt).await;
-        assert_eq!(patch_req.first, "PATCH /api/storage/config/server HTTP/1.1");
-        assert_eq!(
-            patch_req.body,
-            json!({
-                "speech": {
-                    "playbackMode": "buffered",
-                    "ttsFormat": "wav",
-                    "separateProviders": true,
-                    "apiKey": null,
-                    "baseUrl": "https://old.speech.test/v1"
-                }
-            })
-        );
-        patch_req
+        let patch = next_request(&listener, &mut rt).await;
+        assert_eq!(patch.first, "PATCH /api/storage/config/server HTTP/1.1");
+        assert_eq!(patch.body, json!({"speech": {"playbackMode": "buffered"}}));
+        patch
             .reply(
                 200,
-                json!({
-                    "logLevel": "INFO",
-                    "speech": {
-                        "hasApiKey": false,
-                        "baseUrl": "https://old.speech.test/v1",
-                        "sttModel": "whisper-1",
-                        "ttsModel": "tts-1",
-                        "ttsVoice": "alloy",
-                        "playbackMode": "buffered",
-                        "ttsFormat": "wav",
-                        "separateProviders": true
-                    }
-                }),
+                json!({"speech": {"playbackMode": "buffered", "ttsFormat": "mp3"}}),
             )
             .await;
-
-        // Confirmed save refreshes /api/speech/capabilities once.
-        let cap_refresh = next_request(&listener, &mut rt).await;
-        assert_eq!(cap_refresh.first, "GET /api/speech/capabilities HTTP/1.1");
-        cap_refresh
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "configured": false,
-                    "provider": "openai-compatible",
-                    "supportsStt": true,
-                    "supportsTts": true,
-                    "supportsStreamingTts": true,
-                    "separateProviders": true,
-                    "sttConfigured": false,
-                    "ttsConfigured": false
-                }),
-            )
-            .await;
+        // A confirmed save reads the providers again.
+        let refresh = next_request(&listener, &mut rt).await;
+        assert_eq!(refresh.first, "GET /api/speech/capabilities HTTP/1.1");
+        refresh.reply(200, caps).await;
         wait_until(|| {
             tick(&mut rt);
-            let a11y = rt.accessibility_json().to_string();
-            a11y.contains("Setup required")
-                && shared.borrow().saved(Owner::Server).is_some_and(|doc| {
-                    doc["logLevel"] == "INFO" && doc["speech"]["hasApiKey"] == false
-                })
+            shared
+                .borrow()
+                .saved(Owner::Server)
+                .is_some_and(|doc| doc["speech"]["playbackMode"] == "buffered")
         })
         .await;
     });
 }
 
 #[test]
-fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_and_cancel_working() {
+fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_working() {
     platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.config.snapshot = Some(json!({ "settings": { "locale": "en" } }));
-        prefs.state.snapshot = Some(json!({}));
-        let (shared, mut rt) = make_window(prefs);
-        rt.frame(0.0);
-        settle_meta(&listener, &mut rt).await;
-
-        click(&mut rt, "settings-voice");
-        tick(&mut rt);
-
-        let mut got_server = false;
-        let mut got_caps = false;
-        while !(got_server && got_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                got_server = true;
-                req.reply(
-                    200,
-                    json!({
-                        "speech": {
-                            "hasApiKey": false,
-                            "playbackMode": "streaming",
-                            "ttsFormat": "mp3",
-                            "separateProviders": false
-                        }
-                    }),
-                )
-                .await;
-            } else if url == "/api/speech/capabilities" {
-                got_caps = true;
-                req.reply(404, json!({"error": "Not Found"})).await;
-            } else {
-                panic!("unexpected request: {}", req.first);
-            }
-        }
-
+        let (listener, shared, mut rt) = voice_fixture().await;
+        let server = json!({"speech": {"playbackMode": "streaming", "ttsFormat": "mp3"}});
+        open_voice(
+            &listener,
+            &mut rt,
+            server,
+            (404, json!({"error": "Not Found"})),
+        )
+        .await;
         wait_until(|| {
             tick(&mut rt);
             rt.accessibility_json().to_string().contains("Unavailable")
@@ -316,45 +238,14 @@ fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_and_can
                 .is_err()
         );
 
-        // Editing and cancelling via cancel_drafts restores clean state without any PATCH.
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
-        tick(&mut rt);
-        rt.update(|s, _| {
-            s.cancel_speech_drafts();
-        });
-        tick(&mut rt);
-        assert!(
-            timeout(Duration::from_millis(80), listener.accept())
-                .await
-                .is_err()
-        );
-
-        // Editing separateProviders + playbackMode still saves cleanly even though capabilities is 404.
-        click(&mut rt, "speech-open-credentials");
-        tick(&mut rt);
-        click(&mut rt, "speech-separate-providers");
-        click(&mut rt, "speech-playback-mode-trigger");
-        click_option(&mut rt, "Buffered");
-        tick(&mut rt);
-        click(&mut rt, "speech-save");
-        let patch_req = next_request(&listener, &mut rt).await;
-        assert_eq!(patch_req.first, "PATCH /api/storage/config/server HTTP/1.1");
-        assert_eq!(
-            patch_req.body,
-            json!({"speech": {"playbackMode": "buffered", "separateProviders": true}})
-        );
-        patch_req
+        let patch = next_request(&listener, &mut rt).await;
+        assert_eq!(patch.body, json!({"speech": {"playbackMode": "buffered"}}));
+        patch
             .reply(
                 200,
-                json!({
-                    "speech": {
-                        "hasApiKey": false,
-                        "playbackMode": "buffered",
-                        "ttsFormat": "mp3",
-                        "separateProviders": true
-                    }
-                }),
+                json!({"speech": {"playbackMode": "buffered", "ttsFormat": "mp3"}}),
             )
             .await;
         wait_until(|| {
@@ -365,8 +256,6 @@ fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_and_can
                 .is_some_and(|doc| doc["speech"]["playbackMode"] == "buffered")
         })
         .await;
-
-        // Unsupported capabilities stays quiet after save even while actively ticking the controller.
         for _ in 0..8 {
             tick(&mut rt);
             assert!(
@@ -380,116 +269,61 @@ fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_and_can
 }
 
 #[test]
-fn speech_save_failure_preserves_draft_and_transport_drop_blocks_writes_and_cancels_reads() {
+fn speech_late_reads_are_dropped_save_failure_shows_and_transport_drop_blocks_writes() {
     platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.config.snapshot = Some(json!({ "settings": { "locale": "en" } }));
-        prefs.state.snapshot = Some(json!({}));
-        let (shared, mut rt) = make_window(prefs);
-        rt.frame(0.0);
-        settle_meta(&listener, &mut rt).await;
-
+        let (listener, shared, mut rt) = voice_fixture().await;
         click(&mut rt, "settings-voice");
         tick(&mut rt);
 
-        // Hold /api/speech/capabilities in flight, switch away to Notifications, then reply: late reply must be ignored.
-        let mut held_cap = None;
+        // Hold /api/speech/capabilities in flight, leave Voice, then reply: it must be ignored.
+        let server = json!({"speech": {"playbackMode": "streaming"}});
+        let mut held = None;
         let mut got_server = false;
-        while !(got_server && held_cap.is_some()) {
+        while !(got_server && held.is_some()) {
             let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                got_server = true;
-                req.reply(200, json!({"speech": {"playbackMode": "streaming"}}))
-                    .await;
-            } else if url == "/api/speech/capabilities" {
-                held_cap = Some(req);
-            } else {
-                panic!("unexpected request: {}", req.first);
+            match req.first.split_whitespace().nth(1).unwrap() {
+                "/api/storage/config/server?authoritative=1" => {
+                    got_server = true;
+                    req.reply(200, server.clone()).await;
+                }
+                "/api/speech/capabilities" => held = Some(req),
+                _ => panic!("unexpected request: {}", req.first),
             }
         }
         click(&mut rt, "settings-notifications");
         tick(&mut rt);
-        held_cap
-            .unwrap()
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "configured": true,
-                    "provider": "stale-provider-name",
-                    "supportsStt": true,
-                    "supportsTts": true,
-                    "supportsStreamingTts": true
-                }),
-            )
+        held.unwrap()
+            .reply(200, capabilities("Stale Voice", "saved"))
             .await;
         tick(&mut rt);
 
-        // Return to Voice: fresh server + capabilities load cleanly with fresh provider.
-        click(&mut rt, "settings-voice");
-        tick(&mut rt);
-        let mut reloaded_server = false;
-        let mut reloaded_caps = false;
-        while !(reloaded_server && reloaded_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                reloaded_server = true;
-                req.reply(200, json!({"speech": {"playbackMode": "streaming"}}))
-                    .await;
-            } else if url == "/api/speech/capabilities" {
-                reloaded_caps = true;
-                req.reply(
-                    200,
-                    json!({
-                        "available": true,
-                        "configured": true,
-                        "provider": "fresh-provider",
-                        "supportsStt": true,
-                        "supportsTts": true,
-                        "supportsStreamingTts": false
-                    }),
-                )
-                .await;
-            } else {
-                panic!("unexpected return request: {}", req.first);
-            }
-        }
+        let mut fresh = capabilities("Fresh Voice", "saved");
+        fresh["supportsStreamingTts"] = json!(false);
+        open_voice(&listener, &mut rt, server.clone(), (200, fresh)).await;
         wait_until(|| {
             tick(&mut rt);
             let a11y = rt.accessibility_json().to_string();
-            a11y.contains("fresh-provider")
-                && !a11y.contains("stale-provider-name")
+            a11y.contains("Fresh Voice")
+                && !a11y.contains("Stale Voice")
                 && a11y.contains("Streaming is unavailable for this provider. Choose Buffered.")
                 && shared.borrow().speech_server_ready()
         })
         .await;
 
-        // Failed PATCH preserves user's Buffered selection and triggers authoritative server reload.
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
-        tick(&mut rt);
-        click(&mut rt, "speech-save");
-        let failed_patch = next_request(&listener, &mut rt).await;
-        assert_eq!(
-            failed_patch.first,
-            "PATCH /api/storage/config/server HTTP/1.1"
-        );
-        failed_patch.reply(500, json!({"error": "boom"})).await;
-
+        let failed = next_request(&listener, &mut rt).await;
+        assert_eq!(failed.first, "PATCH /api/storage/config/server HTTP/1.1");
+        failed.reply(500, json!({"error": "boom"})).await;
         let reconcile = next_request(&listener, &mut rt).await;
         assert_eq!(
             reconcile.first,
             "GET /api/storage/config/server?authoritative=1 HTTP/1.1"
         );
-        reconcile
-            .reply(200, json!({"speech": {"playbackMode": "streaming"}}))
-            .await;
+        reconcile.reply(200, server).await;
         wait_until(|| {
             tick(&mut rt);
-            let a11y = rt.accessibility_json().to_string();
-            a11y.contains("Save failed") && a11y.contains("Buffered")
+            rt.accessibility_json().to_string().contains("Save failed")
         })
         .await;
 
@@ -505,379 +339,42 @@ fn speech_save_failure_preserves_draft_and_transport_drop_blocks_writes_and_canc
 }
 
 #[test]
-fn speech_key_entry_pins_url_across_sse_and_cancels_pending_clear() {
+fn speech_keeps_the_providers_on_a_failed_refresh_and_retries_dictation_toggle() {
     platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.config.snapshot = Some(json!({ "settings": { "locale": "en" } }));
-        prefs.state.snapshot = Some(json!({}));
-        let (shared, mut rt) = make_window(prefs);
-        rt.frame(0.0);
-        settle_meta(&listener, &mut rt).await;
-
-        click(&mut rt, "settings-voice");
-        tick(&mut rt);
-
-        let mut got_server = false;
-        let mut got_caps = false;
-        while !(got_server && got_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                got_server = true;
-                req.reply(
-                    200,
-                    json!({
-                        "speech": {
-                            "hasApiKey": true,
-                            "baseUrl": "https://a.speech.test/v1",
-                            "playbackMode": "streaming",
-                            "ttsFormat": "mp3",
-                            "separateProviders": false
-                        }
-                    }),
-                )
-                .await;
-            } else if url == "/api/speech/capabilities" {
-                got_caps = true;
-                req.reply(
-                    200,
-                    json!({
-                        "available": true,
-                        "configured": true,
-                        "provider": "openai-compatible",
-                        "baseUrl": "https://a.speech.test/v1",
-                        "supportsStt": true,
-                        "supportsTts": true,
-                        "supportsStreamingTts": true,
-                        "separateProviders": false
-                    }),
-                )
-                .await;
-            } else {
-                panic!("unexpected request: {}", req.first);
-            }
-        }
+        let (listener, _shared, mut rt) = voice_fixture().await;
+        let server = json!({"speech": {"playbackMode": "streaming", "ttsFormat": "mp3"}});
+        let caps = capabilities("Kept Voice", "saved");
+        open_voice(&listener, &mut rt, server.clone(), (200, caps.clone())).await;
         wait_until(|| {
             tick(&mut rt);
-            shared.borrow().speech_server_ready()
-                && rt
-                    .accessibility_json()
-                    .to_string()
-                    .contains("a.speech.test")
+            rt.accessibility_json().to_string().contains("Kept Voice")
         })
         .await;
 
-        click(&mut rt, "speech-open-credentials");
-        tick(&mut rt);
-
-        // Clicking Clear, typing a replacement character, then deleting it must cancel clear_key.
-        click(&mut rt, "speech-shared-clear-key");
-        tick(&mut rt);
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("The saved API key will be removed when you save.")
-        );
-        click(&mut rt, "speech-shared-api-key");
-        rt.paste("x");
-        tick(&mut rt);
-        rt.key(rune::KeyEvent {
-            key: rune::Key::Backspace,
-            mods: Default::default(),
-        });
-        tick(&mut rt);
-        assert!(
-            !rt.accessibility_json()
-                .to_string()
-                .contains("The saved API key will be removed when you save.")
-        );
-
-        // Type a key against https://a.speech.test/v1, then simulate an SSE rotating baseUrl to B.
-        rt.paste("sk-for-a");
-        tick(&mut rt);
-        shared.borrow_mut().invalidate_from_sse(Owner::Server);
-        tick(&mut rt);
-        let sse_get = next_request(&listener, &mut rt).await;
-        assert_eq!(
-            sse_get.first,
-            "GET /api/storage/config/server?authoritative=1 HTTP/1.1"
-        );
-        sse_get
-            .reply(
-                200,
-                json!({
-                    "speech": {
-                        "hasApiKey": true,
-                        "baseUrl": "https://b.speech.test/v1",
-                        "playbackMode": "streaming",
-                        "ttsFormat": "mp3",
-                        "separateProviders": false
-                    }
-                }),
-            )
-            .await;
-        wait_until(|| {
-            tick(&mut rt);
-            shared.borrow().speech_server_ready()
-                && shared
-                    .borrow()
-                    .saved(Owner::Server)
-                    .is_some_and(|d| d["speech"]["baseUrl"] == "https://b.speech.test/v1")
-        })
-        .await;
-
-        // Save must pair sk-for-a with its captured URL A, never with B.
-        click(&mut rt, "speech-save");
-        let patch_req = next_request(&listener, &mut rt).await;
-        assert_eq!(patch_req.first, "PATCH /api/storage/config/server HTTP/1.1");
-        assert_eq!(
-            patch_req.body,
-            json!({"speech": {"apiKey": "sk-for-a", "baseUrl": "https://a.speech.test/v1"}})
-        );
-        patch_req
-            .reply(
-                200,
-                json!({
-                    "speech": {
-                        "hasApiKey": true,
-                        "baseUrl": "https://a.speech.test/v1",
-                        "playbackMode": "streaming",
-                        "ttsFormat": "mp3",
-                        "separateProviders": false
-                    }
-                }),
-            )
-            .await;
-        let cap_req = next_request(&listener, &mut rt).await;
-        assert_eq!(cap_req.first, "GET /api/speech/capabilities HTTP/1.1");
-        cap_req
-            .reply(501, json!({"error": "Not Implemented"}))
-            .await;
-        wait_until(|| {
-            tick(&mut rt);
-            rt.accessibility_json().to_string().contains("Unavailable")
-        })
-        .await;
-    });
-}
-
-#[test]
-fn speech_preserves_hidden_draft_and_capabilities_on_error_and_retries_dictation_toggle() {
-    platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.config.snapshot = Some(json!({ "settings": { "locale": "en" } }));
-        prefs.state.snapshot = Some(json!({}));
-        let (shared, mut rt) = make_window(prefs);
-        rt.frame(0.0);
-        settle_meta(&listener, &mut rt).await;
-
-        click(&mut rt, "settings-voice");
-        tick(&mut rt);
-
-        let mut got_server = false;
-        let mut got_caps = false;
-        while !(got_server && got_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                got_server = true;
-                req.reply(
-                    200,
-                    json!({
-                        "speech": {
-                            "hasApiKey": false,
-                            "playbackMode": "streaming",
-                            "ttsFormat": "mp3",
-                            "separateProviders": false
-                        }
-                    }),
-                )
-                .await;
-            } else if url == "/api/speech/capabilities" {
-                got_caps = true;
-                // Legacy server without separateProviders field => supportsSeparateProviders: false.
-                req.reply(
-                    200,
-                    json!({
-                        "available": true,
-                        "configured": true,
-                        "provider": "openai-compatible",
-                        "supportsStt": true,
-                        "supportsTts": true,
-                        "supportsStreamingTts": true
-                    }),
-                )
-                .await;
-            } else {
-                panic!("unexpected request: {}", req.first);
-            }
-        }
-        wait_until(|| {
-            tick(&mut rt);
-            shared.borrow().speech_server_ready()
-                && rt.accessibility_json().to_string().contains("Configured")
-        })
-        .await;
-
-        click(&mut rt, "speech-open-credentials");
-        tick(&mut rt);
-        assert!(
-            rt.find("speech-separate-providers").is_none(),
-            "legacy server without separateProviders hides the switch"
-        );
-
-        // Save ttsFormat -> WAV, then fail the post-save capabilities refresh with 500:
-        // separateProviders switch must stay hidden (last valid capabilities preserved) and Retry appears.
         click(&mut rt, "speech-tts-format-trigger");
         click_option(&mut rt, "WAV");
-        click(&mut rt, "speech-save");
-        let patch_req = next_request(&listener, &mut rt).await;
-        assert_eq!(patch_req.body, json!({"speech": {"ttsFormat": "wav"}}));
-        patch_req
-            .reply(
-                200,
-                json!({
-                    "speech": {
-                        "hasApiKey": false,
-                        "playbackMode": "streaming",
-                        "ttsFormat": "wav",
-                        "separateProviders": false
-                    }
-                }),
-            )
-            .await;
-        let failed_cap = next_request(&listener, &mut rt).await;
-        assert_eq!(failed_cap.first, "GET /api/speech/capabilities HTTP/1.1");
-        failed_cap.reply(500, json!({"error": "temporary"})).await;
+        let patch = next_request(&listener, &mut rt).await;
+        assert_eq!(patch.body, json!({"speech": {"ttsFormat": "wav"}}));
+        let saved = json!({"speech": {"playbackMode": "streaming", "ttsFormat": "wav"}});
+        patch.reply(200, saved.clone()).await;
+        let failed = next_request(&listener, &mut rt).await;
+        assert_eq!(failed.first, "GET /api/speech/capabilities HTTP/1.1");
+        failed.reply(500, json!({"error": "temporary"})).await;
         wait_until(|| {
             tick(&mut rt);
             rt.find("speech-retry").is_some()
         })
         .await;
-        assert!(
-            rt.find("speech-separate-providers").is_none(),
-            "500 refresh error must not wipe cached supportsSeparateProviders: false"
-        );
+        assert!(rt.accessibility_json().to_string().contains("Kept Voice"));
 
-        // Retry recovers capabilities cleanly with separateProviders: true support.
         click(&mut rt, "speech-retry");
         tick(&mut rt);
-        let mut retried_server = false;
-        let mut retried_caps = false;
-        while !(retried_server && retried_caps) {
-            let req = next_request(&listener, &mut rt).await;
-            let url = req.first.split_whitespace().nth(1).unwrap();
-            if url == "/api/storage/config/server?authoritative=1" {
-                retried_server = true;
-                req.reply(
-                    200,
-                    json!({
-                        "speech": {
-                            "hasApiKey": false,
-                            "playbackMode": "streaming",
-                            "ttsFormat": "wav",
-                            "separateProviders": false
-                        }
-                    }),
-                )
-                .await;
-            } else if url == "/api/speech/capabilities" {
-                retried_caps = true;
-                req.reply(
-                    200,
-                    json!({
-                        "available": true,
-                        "configured": true,
-                        "provider": "openai-compatible",
-                        "supportsStt": true,
-                        "supportsTts": true,
-                        "supportsStreamingTts": true,
-                        "separateProviders": false
-                    }),
-                )
-                .await;
-            } else {
-                panic!("unexpected retry request: {}", req.first);
-            }
-        }
+        answer_reads(&listener, &mut rt, saved, (200, caps)).await;
         wait_until(|| {
             tick(&mut rt);
-            shared.borrow().speech_server_ready() && rt.find("speech-separate-providers").is_some()
+            rt.find("speech-retry").is_none()
         })
         .await;
-
-        // Hidden STT model draft survives saving an unrelated playbackMode change with separateProviders off.
-        click(&mut rt, "speech-separate-providers");
-        tick(&mut rt);
-        rt.update(|_, tx| tx.focus("speech-stt-model", true));
-        tick(&mut rt);
-        rt.key(rune::KeyEvent {
-            key: rune::Key::End,
-            mods: Default::default(),
-        });
-        rt.paste("-custom");
-        tick(&mut rt);
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("gpt-transcribe-custom"),
-            "STT model draft should reflect pasted suffix before hiding separateProviders"
-        );
-        click(&mut rt, "speech-separate-providers");
-        tick(&mut rt);
-        click(&mut rt, "speech-playback-mode-trigger");
-        click_option(&mut rt, "Buffered");
-        click(&mut rt, "speech-save");
-        let mode_patch = next_request(&listener, &mut rt).await;
-        assert_eq!(
-            mode_patch.body,
-            json!({"speech": {"playbackMode": "buffered"}})
-        );
-        mode_patch
-            .reply(
-                200,
-                json!({
-                    "speech": {
-                        "hasApiKey": false,
-                        "playbackMode": "buffered",
-                        "ttsFormat": "wav",
-                        "separateProviders": false
-                    }
-                }),
-            )
-            .await;
-        let cap_after = next_request(&listener, &mut rt).await;
-        cap_after
-            .reply(
-                200,
-                json!({
-                    "available": true,
-                    "configured": true,
-                    "provider": "openai-compatible",
-                    "supportsStt": true,
-                    "supportsTts": true,
-                    "supportsStreamingTts": true,
-                    "separateProviders": false
-                }),
-            )
-            .await;
-        wait_until(|| {
-            tick(&mut rt);
-            shared
-                .borrow()
-                .saved(Owner::Server)
-                .is_some_and(|d| d["speech"]["playbackMode"] == "buffered")
-        })
-        .await;
-        // Re-enable separateProviders: hidden STT model edit is still intact!
-        click(&mut rt, "speech-separate-providers");
-        tick(&mut rt);
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("gpt-transcribe-custom")
-        );
-
         // Dictation toggle failure surfaces alert + speech-dictation-retry and retries on UI owner.
         click(&mut rt, "behavior-showPromptVoiceInput");
         let fail_ui = next_request(&listener, &mut rt).await;
@@ -935,37 +432,49 @@ fn speech_preserves_hidden_draft_and_capabilities_on_error_and_retries_dictation
 }
 
 #[test]
-fn audit_prefs_voice_confirmed_readback_settles_a_model_reset() {
+fn sound_group_needs_no_project_and_removes_a_key_on_the_second_press() {
     platform::block_on(async {
-        let (listener, mut prefs) = fixture().await;
-        prefs.fixture_server(json!({"speech":{"sttModel":"whisper-1"}}));
-        let wake: rune::Waker = Arc::new(|| {});
-        let mut sp = Speech::default();
-        sp.poll(&mut prefs, &wake, false);
-        sp.drafts.stt_model.edit = rune::TextEdit::new("");
-        sp.drafts.on_text_change(TextField::SttModel);
-        sp.save(&mut prefs);
-        let patch = request(&listener).await;
-        assert_eq!(patch.body, json!({"speech":{"sttModel":null}}));
-        drop(patch);
-
-        let get = poll_next_request(&mut prefs, &listener).await;
-        assert_eq!(
-            get.first,
-            "GET /api/storage/config/server?authoritative=1 HTTP/1.1"
-        );
-        sp.poll(&mut prefs, &wake, false);
-        get.reply(200, json!({"speech":{}})).await;
+        let (listener, shared, mut rt) = voice_fixture().await;
+        click(&mut rt, "settings-providers");
+        tick(&mut rt);
+        click(&mut rt, "providers-sound");
+        let caps = capabilities("OpenAI", "saved");
+        let server = json!({"soundProviders": {"openai": {"hasApiKey": true}}});
+        answer_reads(&listener, &mut rt, server, (200, caps)).await;
         wait_until(|| {
-            prefs.poll();
-            sp.poll(&mut prefs, &wake, false);
-            prefs.speech_server_ready() && !prefs.speech.has_unconfirmed()
+            tick(&mut rt);
+            rt.find("sound-remove-openai").is_some() && shared.borrow().speech_server_ready()
         })
         .await;
-        let saved = codenomad_client::settings::speech::normalize_speech_settings(
-            prefs.saved(Owner::Server),
+
+        click(&mut rt, "sound-remove-openai");
+        assert!(
+            timeout(Duration::from_millis(80), listener.accept())
+                .await
+                .is_err(),
+            "one press must not clear a key"
         );
-        assert_eq!(sp.pending_patch(&saved), None, "reset is still pending");
+        click(&mut rt, "sound-confirm-openai");
+        let patch = next_request(&listener, &mut rt).await;
+        assert_eq!(patch.first, "PATCH /api/storage/config/server HTTP/1.1");
+        assert_eq!(
+            patch.body,
+            json!({"soundProviders": {"openai": {"apiKey": null}}})
+        );
+        patch
+            .reply(
+                200,
+                json!({"soundProviders": {"openai": {"hasApiKey": false}}}),
+            )
+            .await;
+        let refresh = next_request(&listener, &mut rt).await;
+        assert_eq!(refresh.first, "GET /api/speech/capabilities HTTP/1.1");
+        refresh.reply(200, capabilities("OpenAI", "missing")).await;
+        wait_until(|| {
+            tick(&mut rt);
+            rt.find("sound-remove-openai").is_none()
+        })
+        .await;
     });
 }
 

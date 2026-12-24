@@ -60,7 +60,7 @@ fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial status", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -134,7 +134,7 @@ fn telegram_pairing_code_create_cancel_and_sse_refresh() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram configured", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -268,7 +268,7 @@ fn telegram_toggles_unpair_and_remove_config() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -328,7 +328,7 @@ fn telegram_forbidden_hides_card_on_remote_client() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram hidden on forbidden", |s| {
             s.remote.telegram.is_hidden()
         })
@@ -368,7 +368,7 @@ fn telegram_mutation_error_survives_trailing_refresh_and_clears_on_explicit_refr
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -421,7 +421,7 @@ fn telegram_not_found_hides_card_without_flashing() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         // Before the first status response arrives, the disclosure stays hidden.
         rt.frame(0.02);
         assert!(rt.find("remote-telegram-disclosure").is_none());
@@ -465,7 +465,7 @@ fn telegram_non_token_bad_request_reports_invalid_request_not_token() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -549,7 +549,7 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
             }
         });
 
-        let mut rt = new_runtime(&format!("http://127.0.0.1:{port}/"));
+        let mut rt = chat_runtime(&format!("http://127.0.0.1:{port}/"));
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -562,15 +562,19 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
         rt.update(|s, _| s.remote.close());
         rt.frame(0.02);
         // Reopening while the detached write is still running must keep it busy.
-        rt.update(|s, _| {
-            let prefs = s.shared.borrow();
-            s.remote.poll(&prefs, &s.wake);
-        });
+        rt.update(|s, _| poll_page(s));
         assert!(rt.state.remote.telegram.has_write_in_flight());
         assert!(!rt.state.remote.telegram.status_loaded());
 
-        // Release the write and verify the trailing refresh settles with the post-write status.
+        // Release the write: Remote Access alone must free the server picker, then Chat reads the
+        // post-write status.
         let _ = release_tx.send(());
+        rt.update(|s, _| s.chat = false);
+        pump(&mut rt, "detached write drained on Remote Access", |s| {
+            !s.remote.telegram.has_write_in_flight()
+        })
+        .await;
+        rt.update(|s, _| s.chat = true);
         pump(&mut rt, "detached write settled and refreshed", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -656,7 +660,7 @@ fn telegram_links_single_direct_thread_with_private_topic_tests_and_unlinks() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram paired with threads", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -794,7 +798,7 @@ fn telegram_threads_failure_test_error_and_duplicate_labels_remain_resilient() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(
             &mut rt,
             "status loads even when direct threads fails",
@@ -832,5 +836,61 @@ fn telegram_threads_failure_test_error_and_duplicate_labels_remain_resilient() {
         })
         .await;
         assert!(rt.find("remote-telegram-auto-mirror-ready").is_none());
+    });
+}
+
+#[test]
+fn a_rechecked_server_keeps_its_cards_and_an_unreachable_one_shows_the_error() {
+    platform::block_on(async {
+        const TOKEN: &str = "123456:SYNTHETIC_TEST_TOKEN";
+        let server = MockServer::start(|method, path, _| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/telegram/status") => {
+                (200, "application/json", empty_telegram_status().to_string())
+            }
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+        let error = crate::strings::with_locale("en", || crate::strings::t("rune.connect_error"));
+        let mut rt = chat_runtime(&server.base);
+        pump(&mut rt, "bridges read", |s| {
+            s.remote.telegram.status_loaded()
+                && s.remote.discord.is_hidden()
+                && s.remote.slack.is_hidden()
+        })
+        .await;
+        click(&mut rt, "remote-telegram-disclosure");
+        rt.update(|s, _| s.remote.telegram.set_token_for_test(TOKEN));
+        rt.frame(0.02);
+
+        // The event stream drops: the card and what was typed stay, and nothing is sent.
+        rt.update(|s, _| s.shared.borrow_mut().mark_transport_lost());
+        pump(&mut rt, "server being rechecked", |_| true).await;
+        click(&mut rt, "remote-telegram-token-save");
+        assert_eq!(rt.state.remote.telegram.token_text(), TOKEN);
+        assert!(rt.find("remote-telegram-token-input").is_some());
+        assert!(!find_text(&rt.accessibility_json(), error));
+
+        rt.update(|s, _| s.shared.borrow_mut().clear_transport_lost_for_test());
+        pump(&mut rt, "read again once verified", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert_eq!(rt.state.remote.telegram.token_text(), TOKEN);
+        let log = server.log.lock().unwrap().clone();
+        assert!(!log.iter().any(|(method, _, _)| method != "GET"));
+
+        rt.update(|s, _| {
+            let mut prefs = s.shared.borrow_mut();
+            prefs.mark_transport_lost();
+            prefs.fixture_config_read_failed(true);
+        });
+        pump(&mut rt, "server unreachable", |_| true).await;
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+        assert!(find_text(&rt.accessibility_json(), error));
     });
 }

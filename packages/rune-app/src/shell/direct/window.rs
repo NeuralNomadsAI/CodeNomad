@@ -159,13 +159,14 @@ pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
     }
     let locale = crate::settings::app_locale(s);
     let mount = s.shell.direct.native.mount;
+    let reduced_motion = cx.is_reduced_motion();
     rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
     crate::settings::render(s, cx, |_| {
         let mut root = rune::col()
             .key(format!("direct-window-mount-{mount}"))
             .full_width()
             .full_height()
-            .child(super::view::render_native_window(s));
+            .child(super::view::render_native_window(s, reduced_motion));
         if s.shell.direct.native.title_locale != Some(locale) {
             root = root.child(
                 rune::el()

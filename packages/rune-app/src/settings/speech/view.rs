@@ -1,16 +1,113 @@
-//! View rendering for Preferences → Voice (Dictation, Playback & API credentials, Conversation).
-mod credentials;
+//! View rendering for Preferences → Voice (Dictation, Playback, Conversation).
 mod dictation;
+mod options;
 mod playback;
 #[cfg(test)]
 mod tests;
 
-use super::Speech;
-use crate::settings::preferences::{Owner, Preferences};
-use codenomad_client::settings::speech::normalize_speech_settings;
-use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout};
+use super::{Speech, voice::VoiceDraft};
+use crate::{settings::preferences::Preferences, strings::t};
+use codenomad_client::settings::speech::{SoundProvider, SpeechCapabilities};
+use rune::{El, TextEdit, col};
+use rune_theme_codenomad::{
+    Space, form_controls,
+    layout::{self, Layout},
+    settings as chrome,
+};
 use std::{cell::RefCell, rc::Rc};
+
+/// `(id, label, unavailable)` of the providers able to serve a direction, and of the chosen one
+/// even while it cannot: a selection is shown, never moved. Its id is empty when nothing is chosen.
+/// A name repeated, or taken by a device engine, shows its id.
+fn provider_choices(
+    caps: &SpeechCapabilities,
+    able: fn(&SoundProvider) -> bool,
+    chosen: Option<&str>,
+    reserved: &[&str],
+) -> Vec<(String, String, bool)> {
+    let listed: Vec<&SoundProvider> = caps
+        .sound_providers
+        .iter()
+        .filter(|p| able(p) || chosen == Some(p.id.as_str()))
+        .collect();
+    let mut choices: Vec<_> = listed
+        .iter()
+        .map(|provider| {
+            let name = provider.name.as_str();
+            let repeated = listed.iter().filter(|p| p.name == name).count() > 1;
+            let mut label = if repeated || reserved.contains(&name) {
+                format!("{name} ({})", provider.id)
+            } else {
+                name.to_owned()
+            };
+            let unavailable = !able(provider);
+            if unavailable {
+                label = format!("{label} ({})", t("settings.voice.notConfigured"));
+            }
+            (provider.id.clone(), label, unavailable)
+        })
+        .collect();
+    if chosen.is_none() && !caps.sound_providers.is_empty() {
+        let label = t("settings.voice.notConfigured").to_owned();
+        choices.push((String::new(), label, true));
+    }
+    choices
+}
+
+/// The `+` of each card's first row: Providers → Voice, on its picker.
+fn add_provider<S: 'static>(
+    key: &str,
+    access: fn(&mut S) -> &mut Speech,
+    open_providers: fn(&mut S, &mut rune::Tx),
+) -> El {
+    let label = t("settings.sound.addProvider");
+    chrome::tool_icon_button("plus", label, false, move |s: &mut S, tx| {
+        access(s).sound.open = true;
+        open_providers(s, tx);
+        tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
+    })
+    .key(key)
+}
+
+/// A provider's voice, in the Fonts field: empty is the provider's default, and Save shows once
+/// it is edited.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::settings::speech) fn voice_field<S: 'static>(
+    draft: &VoiceDraft,
+    key: &str,
+    save_key: &str,
+    label: &str,
+    disabled: bool,
+    saving: bool,
+    edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
+    save: impl Fn(&mut S) + Clone + 'static,
+) -> El {
+    let submit = save.clone();
+    let field = form_controls::build_text_input(
+        layout::hinted_literal_field(
+            &draft.edit,
+            t("settings.appearance.fonts.defaultPlaceholder"),
+        )
+        .label(label)
+        .disabled(disabled)
+        .on_edit(edit)
+        .on_submit(move |s: &mut S, _| submit(s)),
+    )
+    .key(key);
+    let button = draft.dirty().then(|| {
+        let action = t(if saving {
+            "settings.speech.save.saving"
+        } else {
+            "settings.speech.save.action"
+        });
+        chrome::trailing_action_row().child(
+            chrome::primary_action(action, disabled, save)
+                .busy(saving)
+                .key(save_key),
+        )
+    });
+    chrome::row_with_notes(chrome::field_row(label, None, field), button)
+}
 
 impl Speech {
     pub fn view<S: 'static>(
@@ -19,38 +116,57 @@ impl Speech {
         active: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
+        open_providers: fn(&mut S, &mut rune::Tx),
     ) -> El {
         let prefs = shared.borrow();
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let saving = prefs.speech.saving();
-        let server_loaded = prefs.saved(Owner::Server).is_some();
-        let server_failed = prefs.speech_server_failed();
-        let server_ready = prefs.speech_server_ready();
-        let config_unavailable = !active || !prefs.locale_ready() || !prefs.can_retry();
-        let fields_disabled = !active || saving || !server_ready;
-
-        let dictation_card =
-            self.view_dictation_card(shared, &prefs, config_unavailable, layers, access);
-        let playback_card = self.view_playback_card(
+        // One retry for the whole page while the server cannot be read.
+        let unreachable = (self.cap_failed() || prefs.speech_server_failed()).then(|| {
+            let retry_shared = shared.clone();
+            rune_theme_codenomad::feedback::retry_row(
+                t("settings.speech.status.error"),
+                chrome::secondary_action(
+                    t("settings.voice.retry"),
+                    !active || prefs.speech.saving() || !prefs.can_retry(),
+                    move |s: &mut S| {
+                        let sp = access(s);
+                        sp.conversation.retry();
+                        sp.request_retry(&mut retry_shared.borrow_mut());
+                    },
+                )
+                .key("speech-retry"),
+            )
+        });
+        let add = |key| add_provider(key, access, open_providers);
+        let dictation_card = self.view_dictation_card(
             shared,
             &prefs,
-            &saved,
             active,
-            saving,
-            server_loaded,
-            server_failed,
-            server_ready,
-            fields_disabled,
+            add("speech-add-dictation"),
             layers,
             access,
         );
-        let conversation_card = self
-            .conversation
-            .view(self, shared, &prefs, active, layers, access);
+        let playback_card = self.view_playback_card(
+            shared,
+            &prefs,
+            active,
+            add("speech-add-playback"),
+            layers,
+            access,
+        );
+        let conversation_card = self.conversation.view(
+            self,
+            shared,
+            &prefs,
+            active,
+            add("speech-add-conversation"),
+            layers,
+            access,
+        );
 
         col()
             .full_width()
             .separate(Space::Sm)
+            .children(unreachable)
             .child(dictation_card)
             .child(playback_card)
             .child(conversation_card)
