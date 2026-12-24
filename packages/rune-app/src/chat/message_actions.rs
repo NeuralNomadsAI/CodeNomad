@@ -13,6 +13,7 @@ use rune::Tx;
 use std::{collections::VecDeque, rc::Weak};
 
 mod dispatch;
+mod forks;
 mod menu;
 mod pruning;
 mod revert;
@@ -25,6 +26,7 @@ pub(in crate::chat) use codenomad_client::message_actions::{
 };
 pub(crate) use dispatch::poll;
 use dispatch::start;
+pub(crate) use forks::Forks;
 pub(crate) use menu::error_overlay;
 pub(super) use menu::{
     actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus, restore,
@@ -39,6 +41,12 @@ pub(crate) use revert::{read_revert, undo_last};
 use state::available;
 pub(crate) use state::has_authoritative_history;
 pub(in crate::chat) use state::{can_fork, can_revert};
+
+/// Whether the message menu offers its writes, fork and edit.
+#[cfg(test)]
+pub(crate) fn writes(s: &State) -> [bool; 3] {
+    [available(s), can_fork(s), can_revert(s)]
+}
 
 /// Entering Shell consumes `!` and can leave the text unchanged.
 pub(super) type DraftSnapshot = Box<dyn Fn(&State) -> bool>;
@@ -125,8 +133,6 @@ struct Job {
     pruning_turns: Vec<String>,
     pruning_parts: Vec<PrunePartTarget>,
     return_focus: Option<ReturnFocus>,
-    /// The navigation ticket at dispatch: a fork opens only if nothing navigated since.
-    navigation: u64,
     /// The composer draft when a revert was clicked: the reverted prompt replaces it, but not
     /// text typed while the revert was in flight.
     draft_at_start: DraftSnapshot,
@@ -135,7 +141,6 @@ struct Job {
 enum Intent {
     Edit(Row),
     Restore,
-    Fork(String),
     PreviewPrune(String),
     Prune(PrunePreview),
     PruneParts {
@@ -147,7 +152,6 @@ enum Intent {
 enum Outcome {
     Edit { id: String, text: String },
     Restore,
-    Fork(String),
     PreviewPrune(PrunePreview),
     Pruned,
 }

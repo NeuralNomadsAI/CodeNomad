@@ -14,7 +14,12 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::{Error, not_found, opencode::upstream_error, worktrees::fence::Entered};
+use crate::{
+    Error, not_found,
+    opencode::upstream_error,
+    sessions::long_write::{LONG_WRITE, LongWrite},
+    worktrees::fence::Entered,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum WriteKind {
@@ -28,6 +33,7 @@ pub(super) struct ObserverGuards {
     pub retired: Pin<Box<dyn Future<Output = ()> + Send>>,
     pub closed: Pin<Box<dyn Future<Output = ()> + Send>>,
     pub kind: WriteKind,
+    pub long: Option<LongWrite>,
 }
 
 #[cfg(test)]
@@ -38,6 +44,7 @@ impl ObserverGuards {
             retired: Box::pin(std::future::pending()),
             closed: Box::pin(std::future::pending()),
             kind: WriteKind::Mutation,
+            long: None,
         }
     }
 }
@@ -64,7 +71,7 @@ impl DispatchGate {
 }
 
 pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send + 'static>(
-    permit: Entered,
+    mut permit: Entered,
     rules: Option<tokio::sync::OwnedMutexGuard<()>>,
     cleanup: Option<crate::sessions::cleanup::MutationGuard>,
     mut guards: ObserverGuards,
@@ -75,9 +82,16 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
     let gate = DispatchGate::new();
     let worker_gate = gate.clone();
     let kind = guards.kind;
+    let long = guards.long.take();
+    let drain = if long.is_some() {
+        permit.release_directories();
+        LONG_WRITE
+    } else {
+        Duration::from_secs(60)
+    };
     let (head, response) = oneshot::channel();
     tokio::spawn(async move {
-        let (_permit, _rules, _cleanup) = (permit, rules, cleanup);
+        let (_permit, _rules, _cleanup, _long) = (permit, rules, cleanup, long);
         let task = async {
             let (parts, body) = match request(detached.clone(), worker_gate).await {
                 Ok(response) => response.into_parts(),
@@ -104,7 +118,7 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
             _ = detached.cancelled() => {
                 // Side generation has no durable result to settle after its window closes.
                 if kind != WriteKind::Generation {
-                    let _ = tokio::time::timeout(Duration::from_secs(60), task).await;
+                    let _ = tokio::time::timeout(drain, task).await;
                 }
             }
         }
@@ -171,6 +185,40 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::long_write::forking;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fork_left_by_its_caller_runs_past_a_minute_and_holds_no_checkout() {
+        use crate::worktrees::fence;
+        let keys = ["/proxy-write-test/long".to_string(), fence::session("ses_long_fork")];
+        let (started, waiting) = oneshot::channel();
+        let (finish, held) = oneshot::channel::<()>();
+        let (finished, done) = oneshot::channel();
+        let guards = ObserverGuards {
+            long: Some(LongWrite::fork("ws", "ses_long_fork")),
+            ..ObserverGuards::principal_only(CancellationToken::new())
+        };
+        let observer = tokio::spawn(forward(fence::enter(&keys).unwrap(), None, None, guards, |_, gate| async move {
+            assert!(gate.try_dispatch());
+            started.send(()).unwrap();
+            held.await.unwrap();
+            finished.send(()).unwrap();
+            Ok(Response::new(Body::empty()))
+        }));
+        waiting.await.unwrap();
+        observer.abort();
+        let _ = observer.await;
+        // Its worktree can be blocked, which refuses nothing to the others; the conversation stays held.
+        assert!(fence::try_block(&keys[..1]).is_some());
+        assert!(fence::try_block(&keys[1..]).is_none());
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(forking("ws", "ses_long_fork"));
+        finish.send(()).unwrap();
+        done.await.unwrap();
+        while forking("ws", "ses_long_fork") {
+            tokio::task::yield_now().await;
+        }
+    }
 
     #[tokio::test]
     async fn dropping_the_observer_keeps_the_deletion_fence_until_native_finishes() {
@@ -282,6 +330,7 @@ mod tests {
                 let _ = close_rx.await;
             }),
             kind: WriteKind::Mutation,
+            long: None,
         };
         let mut req =
             tokio::spawn(forward(fence::enter(&dirs_ws).unwrap(), None, None, guards, |_, gate| async move {
@@ -312,6 +361,7 @@ mod tests {
             }),
             closed: Box::pin(std::future::pending()),
             kind: WriteKind::Mutation,
+            long: None,
         };
         let mut req =
             tokio::spawn(forward(fence::enter(&dirs_ret).unwrap(), None, None, guards, |_, gate| async move {
@@ -349,6 +399,7 @@ mod tests {
             }),
             closed: Box::pin(std::future::pending()),
             kind: WriteKind::Input,
+            long: None,
         };
         let handle =
             tokio::spawn(forward(fence::enter(&dirs_ret).unwrap(), None, None, guards, |_, gate| async move {
@@ -378,6 +429,7 @@ mod tests {
                 let _ = close_rx.await;
             }),
             kind: WriteKind::Input,
+            long: None,
         };
         let handle = tokio::spawn(forward(fence::enter(&dirs_ws).unwrap(), None, None, guards, |_, gate| async move {
             entered.send(()).unwrap();
@@ -405,6 +457,7 @@ mod tests {
             }),
             closed: Box::pin(std::future::pending()),
             kind: WriteKind::Input,
+            long: None,
         };
         let handle_after =
             tokio::spawn(forward(fence::enter(&dirs_after).unwrap(), None, None, guards, |_, gate| async move {

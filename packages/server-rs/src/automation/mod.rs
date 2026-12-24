@@ -214,7 +214,10 @@ async fn probe_owner(app: &Shared, id: &str) -> Option<Claim> {
         Ok(None) | Err((Status::NOT_FOUND, _)) => Claim::Nobody,
         Err(_) => return None,
     };
-    (app.native.current(&endpoint) && !app.session_placement_changed_since(revision, &[id.to_owned()])).then_some(claim)
+    (app.native.current(&endpoint)
+        && !app.session_being_deleted(id)
+        && !app.session_placement_changed_since(revision, &[id.to_owned()]))
+    .then_some(claim)
 }
 
 /// Modes of one OpenCode session owned by an open workspace.

@@ -60,6 +60,8 @@ pub(super) struct ColdSelection {
     pub(super) warm: Option<crate::session_snapshot::Snapshot>,
     pub(super) warm_from_cache: bool,
     pub(super) preview_suppressed: bool,
+    /// Where the list said a staged undo cuts, at the click.
+    pub(super) undo: Option<String>,
     pub(super) candidate: Backend,
     pub(super) fence: codenomad_client::backend::HistoryFence,
     pub(super) retried: bool,
@@ -74,6 +76,7 @@ pub(super) struct ColdHistory {
     pub(super) selection: bool,
     /// The rows the click put on screen, while nothing changed them.
     pub(super) shown: Option<crate::session_snapshot::Snapshot>,
+    pub(super) undo: Option<String>,
 }
 
 pub(crate) type PlacementProof = Option<(codenomad_client::backend::HistoryFence, String)>;
@@ -108,6 +111,8 @@ pub(super) struct PendingSelection {
     pub(super) close_mission_reader: bool,
     pub(super) mission_navigation: Option<MissionNavigation>,
     pub(super) rebinding_failed: bool,
+    /// The conversation it opens.
+    pub(super) target: String,
 }
 
 #[derive(Default)]
@@ -227,6 +232,7 @@ impl ColdSelection {
             fast_tail: self.fast_tail.filter(|_| reusable),
             fence: self.fence,
             selection: true,
+            undo: self.undo,
         })
     }
 }
@@ -253,6 +259,7 @@ pub(super) fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
         fence,
         selection: false,
         shown: None,
+        undo: None,
     })
 }
 
@@ -302,6 +309,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
             warm: None,
             warm_from_cache: false,
             preview_suppressed: false,
+            undo: None,
             candidate,
             fence,
             retried: false,
@@ -309,6 +317,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
         close_mission_reader: false,
         mission_navigation: None,
         rebinding_failed: false,
+        target: id.into(),
     });
 }
 
@@ -340,6 +349,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
         .transcript_display
         .launcher_hooks()
         .row_has_visible_content;
+    let mut undo = None;
     enum Ready {
         Window(crate::history::Page),
         FastTail(codenomad_client::backend::PrefetchedTailPage),
@@ -368,6 +378,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
         {
             return false;
         }
+        undo.clone_from(&cold.undo);
         if let Some(window) = cold.window.as_mut()
             && window.received_display.is_none()
             && window.fence.boundary().is_current()
@@ -406,10 +417,13 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
                 hydrated: true,
                 bookmark: crate::session_snapshot::Bookmark::Latest,
                 filter_header,
+                cut_at: None,
             })
         }
         Ready::FastTail(tail) => {
-            let show = !tail.has_older || tail.rows.iter().any(|row| row_has_visible(s, row));
+            // Too little before a known undo: the wider read at bind fills the area.
+            let show = !tail.short_of_undo(undo.as_deref())
+                && (!tail.has_older || tail.rows.iter().any(|row| row_has_visible(s, row)));
             let rows = show.then(|| tail.rows.clone());
             let has_older = tail.has_older;
             if let Some(cold) = s
@@ -428,12 +442,17 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
                 hydrated: false,
                 bookmark: crate::session_snapshot::Bookmark::Latest,
                 filter_header: None,
+                cut_at: None,
             })
         }
     };
-    let Some(snapshot) = snapshot else {
+    let Some(mut snapshot) = snapshot else {
         return false;
     };
+    // The window is already cut by the server; the last messages are not.
+    if !snapshot.hydrated && undo.is_some_and(|id| !snapshot.cut_at_undo(&id)) {
+        return false;
+    }
     let Some(cold) = s
         .screen
         .launcher_mut()
@@ -472,11 +491,19 @@ pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::
     {
         return;
     }
+    cancel_opening(s, tx);
+}
+
+/// Drops the selection under way, a reconnection of the shown conversation included.
+pub(crate) fn cancel_opening(s: &mut State, tx: &mut rune::Tx) {
     let cancelled = s
         .screen
         .launcher_mut()
         .and_then(Launcher::cancel_pending_selection);
-    if cancelled.is_some() {
+    if let Some(cancelled) = cancelled {
+        if cancelled.rebinding_failed && s.phase == crate::Phase::Reconnecting {
+            s.phase = crate::Phase::Failed;
+        }
         s.renew_scope();
         let hooks = s.transcript_display.launcher_hooks();
         (hooks.restore_reading_position)(s, tx);

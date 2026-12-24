@@ -149,12 +149,13 @@ impl Actions {
     pub(crate) fn report_session_prune_error(
         &mut self,
         scope: &Rc<()>,
+        title: &'static str,
         message: String,
         return_focus: Option<String>,
     ) {
         self.push_error(ActionError {
             scope: Rc::downgrade(scope),
-            title: "commands.removeSessionTechnicalParts.failed.title",
+            title,
             message: ErrorMessage::Text(message),
             return_focus: return_focus.map(ReturnFocus::Control),
         });
@@ -261,7 +262,6 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
-            navigation: 0,
             draft_at_start: super::empty_draft_snapshot(),
         });
     }
@@ -334,7 +334,6 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
-            navigation: 0,
             draft_at_start: super::empty_draft_snapshot(),
         });
     }

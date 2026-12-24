@@ -124,7 +124,7 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
             let taken = reader.as_mut().and_then(|reader| {
-                reader.take_fast_tail(&backend, |rows| {
+                reader.take_fast_tail(&backend, &s.wake, |rows| {
                     rows.iter()
                         .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
                 })

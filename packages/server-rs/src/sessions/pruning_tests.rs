@@ -28,6 +28,8 @@ use crate::{App, Shared, Workspace, auth, bundled_plugins, extensions, files, op
 mod batch_and_history;
 #[path = "pruning_tests/images.rs"]
 mod images;
+#[path = "pruning_tests/list.rs"]
+mod list;
 #[path = "pruning_tests/ownership_and_fences.rs"]
 mod ownership_and_fences;
 #[path = "pruning_tests/preview_and_prune.rs"]

@@ -51,7 +51,7 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET POST",r"^/api/workspaces/temporary$"),
     ("POST",r"^/api/workspaces/temporary/abandon$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:keep|discard)$"),
-    ("POST",r"^/api/workspaces/[^/]+/session-history/(?:outline|outlinePreview|window|query|ranked|prune)$"),
+    ("POST",r"^/api/workspaces/[^/]+/session-history/(?:outline|outlinePreview|window|query|ranked|prune|fork)$"),
     ("POST",r"^/api/workspaces/[^/]+/session-pruning/(?:preview|prune)$"),
     ("GET",r"^/api/workspaces/[^/]+/session-attachment/[^/]+/[^/]+/[0-9]+/[a-f0-9]{64}$"),
     ("GET",r"^/api/workspaces/[^/]+/session-media/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$"),

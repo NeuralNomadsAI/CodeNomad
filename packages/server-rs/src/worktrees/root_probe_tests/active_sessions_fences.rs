@@ -301,7 +301,9 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
     let ses_a_calls = Arc::new(AtomicUsize::new(0));
     let ses_b_calls = Arc::new(AtomicUsize::new(0));
     let slow_page1_tail = Arc::new(AtomicBool::new(false));
+    let hold_ses_b = Arc::new(AtomicBool::new(false));
 
+    let hold_ses_b_srv = hold_ses_b.clone();
     let mode_srv = mode.clone();
     let move_entered_srv = move_entered.clone();
     let move_release_srv = move_release.clone();
@@ -322,6 +324,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         let ses_a_calls = ses_a_calls_srv.clone();
         let ses_b_calls = ses_b_calls_srv.clone();
         let slow_page1_tail = slow_page1_tail_srv.clone();
+        let hold_ses_b = hold_ses_b_srv.clone();
         let app = app_srv.clone();
         let root = root_srv.clone();
         let linked = linked_srv.clone();
@@ -403,6 +406,10 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
                 }
                 (Method::GET, "/api/session/ses_b") => {
                     let n = ses_b_calls.fetch_add(1, Ordering::SeqCst);
+                    if hold_ses_b.swap(false, Ordering::SeqCst) {
+                        move_entered.notify_one();
+                        move_release.notified().await;
+                    }
                     if mode == 2 && n == 1 {
                         // Call 0 is Step 2; call 1 is Step 5c forward pass (after `ses_a` already
                         // passed forward Step 5c). Move `ses_a` out WITHOUT any SSE event!
@@ -448,9 +455,22 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
     });
     h.app.native.replace_test_endpoint(addr);
 
-    // 1. Brokered `DELETE /api/session/ses_a` held mid-flight with SSE withheld fences
-    //    `GET /api/session/active` via `PlacementMutationGuard` so it never publishes `ses_a`
-    //    while the brokered mutation is in flight.
+    // 1. Brokered `DELETE /api/session/ses_a` held mid-flight with SSE withheld: its status is
+    //    left out of `GET /api/session/active`, the others keep theirs.
+    let statuses = || {
+        let app = h.app.clone();
+        let uri = format!("{}/api/session/active", h.ws.proxy_path);
+        async move {
+            let mut req = Request::builder().method(Method::GET).uri(uri).body(Body::empty()).unwrap();
+            req.extensions_mut().insert(Principal(CancellationToken::new()));
+            let res = crate::opencode_proxy::relay(State(app), req).await.unwrap();
+            let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["data"].clone()
+        }
+    };
+    let only_ses_b = json!({"ses_b": {"type": "running"}});
+    mode.store(2, Ordering::SeqCst);
+    ses_b_calls.store(2, Ordering::SeqCst);
     {
         let del_app = h.app.clone();
         let del_path = format!("{}/api/session/ses_a", h.ws.proxy_path);
@@ -461,23 +481,24 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         });
         tokio::time::timeout(Duration::from_secs(3), move_entered.notified()).await.unwrap();
 
-        let mut active_req = Request::builder()
-            .method(Method::GET)
-            .uri(format!("{}/api/session/active", h.ws.proxy_path))
-            .body(Body::empty())
-            .unwrap();
-        active_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let active_err = crate::opencode_proxy::relay(State(h.app.clone()), active_req).await.unwrap_err();
-        assert_eq!(
-            active_err.0,
-            Status::BAD_GATEWAY,
-            "active sessions must fail closed while a brokered session delete is in flight"
-        );
+        assert_eq!(statuses().await, only_ses_b);
 
         move_release.notify_one();
         let del_res = del_task.await.unwrap().unwrap();
         assert_eq!(del_res.status(), Status::NO_CONTENT);
     }
+
+    // 1a. A deletion beginning after a status was read: that status is not published.
+    {
+        ses_a_moved.store(false, Ordering::SeqCst);
+        hold_ses_b.store(true, Ordering::SeqCst);
+        let read = tokio::spawn(statuses());
+        tokio::time::timeout(Duration::from_secs(3), move_entered.notified()).await.unwrap();
+        let _deletion = h.app.begin_session_deletion("ses_a");
+        move_release.notify_one();
+        assert_eq!(read.await.unwrap(), only_ses_b);
+    }
+    mode.store(1, Ordering::SeqCst);
 
     // 1b. Global brokered move guard (`begin_session_placement_mutation(None)`) also fences
     //     `GET /api/session/active` even when SSE is withheld.
