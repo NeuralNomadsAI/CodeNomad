@@ -609,6 +609,8 @@
   "history.technical": "כלול כלים וחשיבה",
   "history.text": "טקסט",
   "history.tool": "כלי",
+  "history.unreadable.otherSystem": "לא ניתן לקרוא את ההיסטוריה: CodeNomad חייב לרוץ באותה מערכת שבה רץ OpenCode.",
+  "history.unreadable.unsupportedOpencode": "לא ניתן לקרוא את ההיסטוריה: יש לעדכן את CodeNomad לגרסת OpenCode הזו.",
   "history.workspace": "כל סביבת העבודה",
   "hotkeys.action.app-tab": "לשונית יישום {index}",
   "hotkeys.action.aside-send": "שליחת שאלת צד",

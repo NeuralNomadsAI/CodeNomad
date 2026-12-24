@@ -609,6 +609,8 @@
   "history.technical": "Включать инструменты и рассуждения",
   "history.text": "Текст",
   "history.tool": "Инструмент",
+  "history.unreadable.otherSystem": "Не удаётся прочитать историю: CodeNomad должен работать в той же системе, что и OpenCode.",
+  "history.unreadable.unsupportedOpencode": "Не удаётся прочитать историю: обновите CodeNomad для этой версии OpenCode.",
   "history.workspace": "Всё рабочее пространство",
   "hotkeys.action.app-tab": "Вкладка приложения {index}",
   "hotkeys.action.aside-send": "Отправить побочный вопрос",

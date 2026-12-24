@@ -39,6 +39,7 @@ impl Backend {
         let response = self.window_response(&target, true).await?;
         let stamp = history_stamp_header(&response).map(str::to_owned);
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
+        self.note_unreadable(&value);
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
         Ok((stamp, page, metadata))
@@ -144,9 +145,25 @@ impl Backend {
             history::WINDOW_BYTES,
         )
         .await?;
+        self.note_unreadable(&value);
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
         Ok((page, metadata))
+    }
+
+    /// Why this workspace's history can never be read, as its last window said.
+    pub fn history_unreadable(&self) -> Option<history::Unreadable> {
+        self.client.history_unreadable(&self.workspace)
+    }
+
+    /// A lost connection may come back to another OpenCode or CodeNomad.
+    pub(crate) fn forget_history_unreadable(&self) {
+        self.client.set_history_unreadable(&self.workspace, None);
+    }
+
+    fn note_unreadable(&self, window: &Value) {
+        let cause = history::Unreadable::of(window);
+        self.client.set_history_unreadable(&self.workspace, cause);
     }
 
     pub(crate) async fn page_raw_tools(

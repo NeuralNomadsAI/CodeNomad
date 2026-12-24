@@ -609,6 +609,8 @@
   "history.technical": "उपकरण र सोच समावेश गर्नुहोस्",
   "history.text": "पाठ",
   "history.tool": "उपकरण",
+  "history.unreadable.otherSystem": "इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।",
+  "history.unreadable.unsupportedOpencode": "इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।",
   "history.workspace": "पूरै कार्यस्थान",
   "hotkeys.action.app-tab": "एप ट्याब {index}",
   "hotkeys.action.aside-send": "छुट्टै प्रश्न पठाउनुहोस्",

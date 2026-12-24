@@ -73,6 +73,28 @@ impl std::fmt::Display for AnchorMissing {
 }
 impl std::error::Error for AnchorMissing {}
 
+/// Why OpenCode's history can never be read here: the `cause` of a blocked window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    OtherSystem,
+    UnsupportedOpencode,
+}
+impl Unreadable {
+    pub(crate) fn of(answer: &serde_json::Value) -> Option<Self> {
+        match answer["cause"].as_str()? {
+            "other_system" => Some(Self::OtherSystem),
+            "unsupported_opencode" => Some(Self::UnsupportedOpencode),
+            _ => None,
+        }
+    }
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::OtherSystem => "history.unreadable.otherSystem",
+            Self::UnsupportedOpencode => "history.unreadable.unsupportedOpencode",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct HistoryUnavailable;
 impl std::fmt::Display for HistoryUnavailable {

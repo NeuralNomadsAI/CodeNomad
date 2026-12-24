@@ -609,6 +609,8 @@
   "history.technical": "包含工具和思考",
   "history.text": "文本",
   "history.tool": "工具",
+  "history.unreadable.otherSystem": "无法读取历史记录：CodeNomad 必须与 OpenCode 运行在同一系统上。",
+  "history.unreadable.unsupportedOpencode": "无法读取历史记录：请更新 CodeNomad 以支持此 OpenCode 版本。",
   "history.workspace": "整个工作区",
   "hotkeys.action.app-tab": "应用标签页 {index}",
   "hotkeys.action.aside-send": "发送附带问题",
