@@ -14,11 +14,14 @@ const ENTRIES: [&str; 4] = ["codenomad", "session-pruning", "automation", "memor
 const MISSIONS: &str = "missions";
 const RECORD: &str = "plugin-provision.json";
 
+/// Why the Missions wait while an older CodeNomad runs.
+pub const OLDER_RUNS: &str = "an older CodeNomad is still running, close it";
+
 /// An older CodeNomad still running would lose, mid-session, what its plugin gives it: until it is closed, the Missions
 /// do not move and its plugin stays.
 pub async fn refuse_beside_older(app: &Shared) -> Result<(), String> {
     match crate::automation::older_runs(app).await {
-        true => Err("an older CodeNomad is still running, close it".into()),
+        true => Err(OLDER_RUNS.into()),
         false => Ok(()),
     }
 }

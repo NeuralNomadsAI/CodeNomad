@@ -29,7 +29,7 @@ pub use detail::{
     EditConfiguration, Header, MapHeader, MissionMap, Report, ReportOutcome, Task, TaskMark,
     TaskStatus,
 };
-pub use directory::{DirectoryChanged, ServerOutdated, is_auth_expired, never_sent};
+pub use directory::{DirectoryChanged, Held, ServerOutdated, is_auth_expired, never_sent};
 pub use launch::{
     CalendarUnsupportedReason, CriteriaStructure, CriterionConnector, CriterionRole,
     LaunchCriterion, LaunchPolicy, MISSION_CALENDAR_LIMIT, MISSION_FILES_CHANGED_MAX,

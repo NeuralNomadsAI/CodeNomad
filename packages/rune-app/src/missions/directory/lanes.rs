@@ -25,6 +25,10 @@ impl Panel {
         self.lane.outdated
     }
 
+    pub(in crate::missions) fn held(&self) -> Option<&codenomad_client::missions::Held> {
+        self.lane.held.as_ref()
+    }
+
     pub(in crate::missions) fn loaded(&self) -> bool {
         self.lane.loaded
     }

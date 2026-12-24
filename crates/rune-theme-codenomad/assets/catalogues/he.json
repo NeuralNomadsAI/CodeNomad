@@ -1367,6 +1367,7 @@
   "missions.control.empty.detail": "צרו משימה או בקשו מהעוזר לתכנן אחת.",
   "missions.control.empty.title": "עדיין אין משימות",
   "missions.control.error.detail": "יש לבדוק את החיבור לסביבת העבודה ולנסות שוב.",
+  "missions.control.error.olderRunning": "יש לסגור את CodeNomad הישן שעדיין פתוח במחשב שמריץ את השרת כדי לראות את המשימות שלו.",
   "missions.control.error.outdatedServer": "יש לעדכן את CodeNomad במחשב שבו פועל השרת כדי לראות את המשימות שלו.",
   "missions.control.error.title": "לא ניתן לרענן את מפת המשימה",
   "missions.control.execution.agent": "סוכן",

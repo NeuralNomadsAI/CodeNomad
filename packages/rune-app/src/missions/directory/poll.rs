@@ -1,6 +1,6 @@
 use super::{Panel, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{one_time, reader::ReaderTarget};
-use codenomad_client::missions::{DirectoryChanged, ServerOutdated};
+use codenomad_client::missions::{DirectoryChanged, Held, ServerOutdated};
 
 impl Panel {
     fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
@@ -38,6 +38,12 @@ impl Panel {
             changed = true;
             let owed = std::mem::take(&mut lane.owed);
             lane.outdated = matches!(&done.page, Err(error) if error.is::<ServerOutdated>());
+            lane.held = done
+                .page
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<Held>())
+                .cloned();
             let outcome = done.page.map(|page| {
                 self.accept(
                     page,
@@ -60,7 +66,15 @@ impl Panel {
                     (self.wake)();
                 }
                 _ if owed => self.start(),
-                _ => self.lane.failed = true,
+                _ => {
+                    self.lane.failed = true;
+                    if self.visible && self.lane.held.is_some() {
+                        // The server tries again by itself and nothing tells when it succeeds.
+                        self.passive_refresh = super::PassiveRefresh::Full;
+                        self.refresh_due.get_or_insert(self.now + 5.0);
+                        (self.wake)();
+                    }
+                }
             }
         }
         if self.reader_suspended && self.reader.is_open() {

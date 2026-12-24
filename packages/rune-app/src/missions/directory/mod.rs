@@ -49,6 +49,8 @@ struct Lane {
     failed: bool,
     /// The last read found a server too old to list Missions.
     outdated: bool,
+    /// Why the server could not answer for the Missions at the last read.
+    held: Option<codenomad_client::missions::Held>,
     owed: bool,
 }
 

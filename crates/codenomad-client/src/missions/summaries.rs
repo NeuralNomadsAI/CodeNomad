@@ -1,6 +1,8 @@
 //! The Missions list of a project, answered whole by `missions/v3/summaries`.
 use super::{
-    directory::{DEADLINE, DirectoryChanged, JS_MAX, ServerOutdated, TRANSFERS, invalid, panel_id},
+    directory::{
+        DEADLINE, DirectoryChanged, Held, JS_MAX, ServerOutdated, TRANSFERS, invalid, panel_id,
+    },
     model::{DirectoryPage, RunState, Status, Summary},
 };
 use crate::{
@@ -81,6 +83,19 @@ impl Backend {
                 return Err(ServerOutdated.into());
             }
             return Err("Mission list unavailable".into());
+        }
+        if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+            let body: Value = read_json_limited(response, 8 * 1024)
+                .await
+                .unwrap_or_default();
+            let Some(reason) = body["error"].as_str() else {
+                return Err("Mission list unavailable".into());
+            };
+            return Err(Held {
+                older: body["code"] == "older-codenomad-running",
+                reason: reason.to_owned(),
+            }
+            .into());
         }
         decode(read_json_typed_limited(response.error_for_status()?, TRANSFERS).await?)
     }

@@ -95,6 +95,48 @@ fn a_refused_read_keeps_the_list_and_a_changing_one_leaves_no_error() {
 }
 
 #[test]
+fn an_older_codenomad_is_named_and_the_list_is_read_again_until_it_answers() {
+    use crate::missions::panel as view;
+    use codenomad_client::missions::Held;
+    use rune::{Env, Runtime};
+
+    let mut state = panel();
+    state.visible = true;
+    answer(
+        &mut state,
+        Err(Held {
+            older: true,
+            reason: "close it".into(),
+        }
+        .into()),
+    );
+    assert!(state.refresh_due.is_some());
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (360.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Close the older CodeNomad still open"));
+    assert!(!tree.contains("mission-inventory-retry"));
+
+    answer(
+        &mut rt.state.0,
+        Ok(page("project", vec![summary("a", "Alpha")])),
+    );
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("Close the older CodeNomad still open"));
+    assert!(rt.find("mission-row-a").is_some());
+}
+
+#[test]
 fn hide_cancels_reads_and_rejects_stale_completions() {
     let mut panel = panel();
     panel.visible = true;

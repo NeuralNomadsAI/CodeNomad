@@ -287,9 +287,20 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             CalloutTone::Warning,
             "alert",
         ));
+    } else if ui.held().is_some_and(|held| held.older) {
+        // Nothing to press: the panel reads again until that CodeNomad is closed.
+        body = body.child(mtheme::callout(
+            t("missions.control.error.olderRunning"),
+            CalloutTone::Warning,
+            "alert",
+        ));
     } else if directory_failed || ui.calendars.failed {
         let retry = scoped.clone();
         let reason = t("missions.control.error.title");
+        // The server's own words, when it gives any.
+        let detail = ui
+            .held()
+            .map_or_else(|| reason.to_string(), |held| held.reason.clone());
         if !ui.loaded() && directory_failed {
             body = body.child(mtheme::callout(reason, CalloutTone::Danger, "alert"));
         }
@@ -309,8 +320,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                     })
                     .key("mission-inventory-retry")
                     .build()
-                    .description(reason)
-                    .help(reason),
+                    .description(detail.clone())
+                    .help(detail),
             ),
         );
     } else if !shown && ui.busy() {

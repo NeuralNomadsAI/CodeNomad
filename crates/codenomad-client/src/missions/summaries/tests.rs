@@ -113,6 +113,15 @@ fn one_get_answers_the_list_and_tells_why_it_could_not() {
         // A current server's own 404, and the relay's.
         ("404 Not Found", json!({"error": "Workspace unavailable"})),
         ("404 Not Found", json!({"error": "unreachable"})),
+        // Missions the server does not hold yet: an older CodeNomad by its code, then any other reason.
+        (
+            "503 Service Unavailable",
+            json!({"error": "close it", "code": "older-codenomad-running"}),
+        ),
+        (
+            "503 Service Unavailable",
+            json!({"error": "OpenCode is loading"}),
+        ),
     ];
     let worker = std::thread::spawn(move || {
         for (status, body) in answers {
@@ -152,6 +161,11 @@ fn one_get_answers_the_list_and_tells_why_it_could_not() {
             for outdated in [true, true, false, false] {
                 let error = backend.mission_summaries().await.unwrap_err();
                 assert_eq!(error.is::<ServerOutdated>(), outdated);
+            }
+            for (older, reason) in [(true, "close it"), (false, "OpenCode is loading")] {
+                let error = backend.mission_summaries().await.unwrap_err();
+                let held = error.downcast_ref::<Held>().unwrap();
+                assert_eq!((held.older, held.reason.as_str()), (older, reason));
             }
         });
     worker.join().unwrap();

@@ -1367,6 +1367,7 @@
   "missions.control.empty.detail": "Bir görev oluşturun veya asistanınızdan planlamasını isteyin.",
   "missions.control.empty.title": "Henüz görev yok",
   "missions.control.error.detail": "Çalışma alanı bağlantısını kontrol edip tekrar deneyin.",
+  "missions.control.error.olderRunning": "Görevlerini görmek için sunucunun çalıştığı bilgisayarda hâlâ açık olan eski CodeNomad uygulamasını kapatın.",
   "missions.control.error.outdatedServer": "Görevlerini görmek için sunucunun çalıştığı bilgisayarda CodeNomad uygulamasını güncelleyin.",
   "missions.control.error.title": "Görev haritası yenilenemedi",
   "missions.control.execution.agent": "Ajan",

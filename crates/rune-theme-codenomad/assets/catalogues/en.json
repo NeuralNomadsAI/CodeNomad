@@ -1367,6 +1367,7 @@
   "missions.control.empty.detail": "Create a mission or ask your assistant to plan one.",
   "missions.control.empty.title": "No missions yet",
   "missions.control.error.detail": "Check the workspace connection, then try again.",
+  "missions.control.error.olderRunning": "Close the older CodeNomad still open on the computer running the server to see its Missions.",
   "missions.control.error.outdatedServer": "Update CodeNomad on the computer running the server to see its Missions.",
   "missions.control.error.title": "The mission map could not be refreshed",
   "missions.control.execution.agent": "Agent",

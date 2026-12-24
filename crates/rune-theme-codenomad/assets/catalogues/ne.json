@@ -1367,6 +1367,7 @@
   "missions.control.empty.detail": "मिसन सिर्जना गर्नुहोस् वा सहायकलाई योजना बनाउन भन्नुहोस्।",
   "missions.control.empty.title": "अहिलेसम्म कुनै मिसन छैन",
   "missions.control.error.detail": "कार्यक्षेत्र जडान जाँचेर फेरि प्रयास गर्नुहोस्।",
+  "missions.control.error.olderRunning": "मिसनहरू हेर्न सर्भर चलिरहेको कम्प्युटरमा अझै खुला रहेको पुरानो CodeNomad बन्द गर्नुहोस्।",
   "missions.control.error.outdatedServer": "मिसनहरू हेर्न सर्भर चलाउने कम्प्युटरमा CodeNomad अद्यावधिक गर्नुहोस्।",
   "missions.control.error.title": "मिसन नक्सा ताजा गर्न सकिएन",
   "missions.control.execution.agent": "एजेन्ट",

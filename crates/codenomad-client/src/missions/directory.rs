@@ -52,6 +52,22 @@ impl std::fmt::Display for ServerOutdated {
 
 impl std::error::Error for ServerOutdated {}
 
+/// The server cannot answer for the Missions for now, for the reason it gives.
+#[derive(Clone, Debug)]
+pub struct Held {
+    /// An older CodeNomad still runs beside the server: closing it ends the wait.
+    pub older: bool,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for Held {}
+
 pub(super) fn invalid<T>() -> Result<T> {
     Err("invalid Mission directory page".into())
 }

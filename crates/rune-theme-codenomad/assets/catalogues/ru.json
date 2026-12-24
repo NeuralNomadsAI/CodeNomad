@@ -1367,6 +1367,7 @@
   "missions.control.empty.detail": "Создайте миссию или попросите помощника спланировать её.",
   "missions.control.empty.title": "Миссий пока нет",
   "missions.control.error.detail": "Проверьте подключение рабочей области и повторите попытку.",
+  "missions.control.error.olderRunning": "Закройте старый CodeNomad, всё ещё открытый на компьютере с сервером, чтобы увидеть его миссии.",
   "missions.control.error.outdatedServer": "Обновите CodeNomad на компьютере, где работает сервер, чтобы увидеть его миссии.",
   "missions.control.error.title": "Не удалось обновить карту миссии",
   "missions.control.execution.agent": "Агент",
