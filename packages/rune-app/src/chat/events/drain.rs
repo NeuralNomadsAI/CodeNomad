@@ -180,6 +180,11 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
             s.can_older = has_older;
             s.messages = rows;
         }
+        // Read already cut at a staged undo, so its row is not among them to prove their order.
+        // Rows which arrived live, appended above, are not cut.
+        if !completing && !preceding {
+            s.transcript_display.messages.admit_preview(&s.messages);
+        }
         s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);

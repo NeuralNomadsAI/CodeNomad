@@ -304,6 +304,7 @@ fn reset_history(s: &mut State, unbind_pictures: bool) {
     }
     if let Some(reader) = &mut s.reader {
         reader.revoke_prefetch();
+        reader.forget_window();
     }
     chat::reader::invalidate(s);
     s.composer.picker.set_attachments_supported(false);

@@ -137,3 +137,124 @@ fn click_during_a_reconnection(higher_up: bool) {
         }
     });
 }
+
+/// Undone elsewhere during an outage, on a message older than the first row of the kept copy.
+#[test]
+fn a_copy_kept_through_an_outage_never_shows_what_was_undone() {
+    copy_older_than_the_undo(false);
+}
+
+/// The same with the copy of an earlier run of the application.
+#[test]
+fn a_copy_read_from_disk_never_shows_what_was_undone() {
+    copy_older_than_the_undo(true);
+}
+
+fn copy_older_than_the_undo(from_disk: bool) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial.clone(), None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        open(&mut rt, start, "ses-warm").await;
+        for _ in 0..3 {
+            frame(&mut rt, start).await;
+        }
+        open(&mut rt, start, "ses-a").await;
+
+        let (_release_window, window_gate) = bounded(1);
+        *gates.window.lock().unwrap() = Some(window_gate);
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        if from_disk {
+            rt.update(|s, _| {
+                let saved = s.session_snapshots.encode_disk_bytes_for_test();
+                s.session_snapshots.clear();
+                s.session_snapshots.load_disk_bytes_for_test(&saved);
+            });
+        } else {
+            let before = initial.history_fence();
+            for status in ["disconnected", "connected"] {
+                let frame = json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
+                frames.send(frame).await.unwrap();
+            }
+            while before.placement_current() {
+                assert!(Instant::now() < deadline, "the connection was not lost");
+                frame(&mut rt, start).await;
+            }
+            backend.attest_server().await.unwrap();
+        }
+        // The click reads the placement, then the undo lands before anything confirms it.
+        let project = rt.state.screen.launcher().unwrap().project.clone().unwrap();
+        let (candidate, _, _, stamp, _) = initial
+            .bind_history_selection_with_revert(&project, "ses-warm", false)
+            .await
+            .unwrap();
+        gates
+            .reverted
+            .lock()
+            .unwrap()
+            .insert("ses-warm".into(), "warm-before".into());
+
+        let bound = Instant::now();
+        rt.update(|s, tx| {
+            let cold = super::super::selection::ColdHistory {
+                stamp: Some(stamp),
+                revert_boundary: None,
+                window: None,
+                fast_tail: None,
+                fence: candidate.history_fence(),
+                selection: true,
+                shown: None,
+            };
+            let title = "ses-warm".into();
+            super::super::sessions::bind_selected(
+                s,
+                candidate,
+                title,
+                None,
+                "root",
+                Some(cold),
+                tx,
+            );
+        });
+        assert!(
+            !rt.state.messages.is_empty()
+                && rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| reader.provisional()),
+            "the kept copy was not shown"
+        );
+        while rt
+            .state
+            .transcript_display
+            .messages
+            .confirmed_revert()
+            .is_none()
+        {
+            assert!(Instant::now() < deadline, "the undo was not read");
+            frame(&mut rt, start).await;
+        }
+        for _ in 0..20 {
+            frame(&mut rt, start).await;
+        }
+        let screen = rt.accessibility_json().to_string();
+        assert!(
+            !screen.contains("warm user turn") && !screen.contains("warm assistant reply"),
+            "undone messages are shown"
+        );
+        assert!(
+            rt.find("history-loading-skeleton").is_some(),
+            "the conversation area is empty"
+        );
+        assert!(
+            gates.count_after("fast-tail", bound) >= 1,
+            "no one asked for the last messages"
+        );
+    });
+}

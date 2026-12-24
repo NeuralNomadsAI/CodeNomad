@@ -348,6 +348,7 @@ impl Reader {
         // The rows are going: the last messages may be read again.
         self.asked_last_messages = false;
         self.retried_last_messages = false;
+        self.read_again = false;
         self.live_rows.clear();
         self.provisional.take().is_some()
     }
@@ -373,6 +374,11 @@ impl Reader {
         let prior = self.tail_fallback.take().unwrap_or_default();
         self.revoke_prefetch();
         prior
+    }
+
+    /// The rows are cleared: until a read installs a window again, a preview may take their place.
+    pub(in crate::chat) fn forget_window(&mut self) {
+        self.installed = false;
     }
 
     pub(in crate::chat) fn has_confirmed_fallback(&self) -> bool {

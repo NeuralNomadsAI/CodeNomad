@@ -407,6 +407,8 @@ fn hydrate_cold_preview(
         .is_none_or(|ui| ui.transcript_cache_readable());
     let mut restored_bookmark: Option<crate::session_snapshot::Bookmark> = None;
     let mut moved = false;
+    // Rows known to be cut at a staged undo: a vouched copy, the last messages, the prefetched page.
+    let mut cut = false;
     let cached_snapshot = if may_restore
         && cold.is_some()
         && let Some(scope) = &cache_scope
@@ -426,6 +428,10 @@ fn hydrate_cold_preview(
             (hooks.tail_start_for_visible_rows)(s, &snapshot.messages, hooks.first_draw_rows)
         }
     });
+    let vouched = cached_snapshot.is_some()
+        && cache_scope
+            .as_ref()
+            .is_some_and(|scope| s.session_snapshots.vouches(scope));
     // Binding is nothing better than the rows already on screen for this conversation: they stay
     // when no copy can be read for the bound scope, unless another placement is proven.
     let cached_snapshot = cached_snapshot.or_else(|| {
@@ -439,6 +445,7 @@ fn hydrate_cold_preview(
             reader.prioritize_first_draw();
         }
         if let Some((snapshot, current)) = cached_snapshot {
+            let lost = !current || !cold.fence.is_current();
             if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
                 // Only a conversation known to be empty says so.
                 if current && reader.mark_cached_empty_preview(cold.fence.clone()) {
@@ -447,7 +454,7 @@ fn hydrate_cold_preview(
                     reader.cached_context_avail = snapshot.avail_tokens;
                 }
             } else if !snapshot.messages.is_empty()
-                && if !current || !cold.fence.is_current() {
+                && if lost {
                     reader.mark_lost_preview(&cold.fence, snapshot.hydrated)
                 } else if snapshot.hydrated {
                     reader.mark_cached_preview(cold.fence.clone())
@@ -455,6 +462,7 @@ fn hydrate_cold_preview(
                     reader.mark_unhydrated_cached_preview(cold.fence.clone())
                 }
             {
+                cut = vouched && !lost;
                 let hydrated = snapshot.hydrated;
                 let bookmark = snapshot.bookmark;
                 let skip = disk_skip;
@@ -500,6 +508,7 @@ fn hydrate_cold_preview(
                     rows.iter()
                         .any(|row| (hooks.row_has_visible_content)(s, row))
                 }) {
+                    cut = true;
                     s.messages = rows;
                     s.can_older = has_older;
                     s.transcript_display
@@ -533,6 +542,7 @@ fn hydrate_cold_preview(
                         (rows, page.older.is_some())
                     }
                 };
+                cut = true;
                 s.messages = rows;
                 s.can_older = can_older;
                 s.transcript_display.note_session_candidates_changed();
@@ -542,6 +552,10 @@ fn hydrate_cold_preview(
             }
         }
         s.reader = reader;
+        // The undo row is not among cut rows, so it cannot prove their order.
+        if cut && !s.messages.is_empty() {
+            s.transcript_display.messages.admit_preview(&s.messages);
+        }
     }
     restored_bookmark
 }
