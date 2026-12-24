@@ -1,5 +1,5 @@
 use super::{
-    Intent, Job, Outcome, PruneConfirmation, ReturnFocus, Window, available, can_fork, can_revert,
+    Intent, Job, Outcome, PruneConfirmation, ReturnFocus, Window, available, can_revert, forks,
     menu, revert::stage_prompt,
 };
 use crate::{State, platform};
@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     let allowed = match &intent {
-        Intent::Fork(_) => can_fork(s),
         Intent::Edit(_) => can_revert(s),
         _ => available(s),
     };
@@ -19,14 +18,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
     if s.transcript_display.messages.backend.is_none() {
         return;
     }
-    // Forking navigates: a notification clicked or a history search opened before it must not
-    // open afterwards, while a click after it still wins (the job keeps the ticket it was given).
-    let navigation = if matches!(&intent, Intent::Fork(_)) {
-        crate::timeline::search::cancel_destination(s);
-        s.notifications.supersede_navigation()
-    } else {
-        s.notifications.navigation_ticket()
-    };
     let owner = &mut s.transcript_display.messages;
     let Some(backend) = owner.backend.clone() else {
         return;
@@ -46,13 +37,7 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
             Vec::new(),
             Vec::new(),
         ),
-        Intent::Fork(_) => (
-            "sessionView.alerts.forkFailed.title",
-            "sessionView.alerts.forkFailed.message",
-            false,
-            Vec::new(),
-            Vec::new(),
-        ),
+
         Intent::PreviewPrune(id) => (
             "messageItem.actions.deleteTechnicalParts.failedTitle",
             "messageItem.actions.deleteTechnicalParts.failedMessage",
@@ -107,7 +92,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
         pruning_turns,
         pruning_parts,
         return_focus,
-        navigation,
         draft_at_start,
     });
     let wake = s.wake.clone();
@@ -129,9 +113,7 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
                     backend.clear_message_revert().await?;
                     Outcome::Restore
                 }
-                Intent::Fork(id) => {
-                    Outcome::Fork(backend.fork_after_message(&id, &cancelled).await?)
-                }
+
                 Intent::PreviewPrune(id) => {
                     Outcome::PreviewPrune(backend.preview_message_prune(&id).await?)
                 }
@@ -152,7 +134,7 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = menu::poll(s, tx) | super::super::speech::poll(s);
+    let mut changed = menu::poll(s, tx) | super::super::speech::poll(s) | forks::poll(s, tx);
     let owner = &mut s.transcript_display.messages;
     if owner
         .confirmation
@@ -217,10 +199,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.revision += 1;
                         (s.composer.chat_hooks().clear_undo_prefill)(s);
                     }
-                    // A newer navigation wins; the fork stays in the session list.
-                    Ok(Outcome::Fork(id)) => {
-                        crate::launcher::choose_after(s, id, job.navigation, tx)
-                    }
+
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),

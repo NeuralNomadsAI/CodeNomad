@@ -21,7 +21,12 @@ use super::{
         auth_status, control_request, settle_reused_connection, transport_failure, verified_destination, verify_forward,
     },
 };
-use crate::{Shared, auth_types::Principal, settings::RECENT_FOLDERS_REVISION};
+use crate::{
+    Shared,
+    auth_types::Principal,
+    sessions::long_write::{LONG_WRITE, is_long_write},
+    settings::RECENT_FOLDERS_REVISION,
+};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
@@ -489,6 +494,9 @@ pub(super) async fn business(
     } else if method == Method::POST && path.starts_with("/api/native-developer/") {
         // A screenshot's upload can use its command's whole time; the window gives up at its end.
         crate::host::native_parent::DEFAULT_DEADLINE
+    } else if workspace_route.is_some_and(|route| is_long_write(method.as_str(), route)) {
+        // The destination answers when OpenCode does.
+        LONG_WRITE
     } else {
         Duration::from_secs(30)
     };

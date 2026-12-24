@@ -43,6 +43,7 @@ CREATE TABLE space(
 );
 ";
 
+mod fork_boundary;
 mod images_conversation;
 mod proof_flight;
 
