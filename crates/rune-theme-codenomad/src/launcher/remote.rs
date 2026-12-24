@@ -99,16 +99,14 @@ pub fn source_row<S: 'static>(
         RowDivider::None,
         false,
     )
-    .key(format!("{key}-row"));
+    .key(format!("{key}-row"))
+    .gap(t.space(Space::Xs).px());
     if let Some(checkbox) = leading {
         shell = shell.pl(pad_x).child(checkbox);
     }
     shell = shell.child(primary_el);
     if let Some(control) = trailing {
-        shell = shell
-            .pr(t.space(Space::Sm).px())
-            .gap(t.space(Space::Xs).px())
-            .child(control);
+        shell = shell.pr(t.space(Space::Sm).px()).child(control);
     }
     shell
 }
