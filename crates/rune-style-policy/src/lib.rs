@@ -448,7 +448,7 @@ impl Policy {
             for nested in items.iter().skip(1) {
                 self.check_attribute_meta(nested);
             }
-        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
+        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "must_use", "doc"]
             .contains(&name.as_str())
             && !is_ident(path, "link")
             && !is_ident(path, "repr")
