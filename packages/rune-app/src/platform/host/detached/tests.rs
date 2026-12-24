@@ -197,27 +197,27 @@ fn a_server_still_unpublished_when_its_window_closes_is_ended() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Silent until the started stand-in runs; `publish` then gets its process id, and the listener
+/// answers one attach.
 #[cfg(unix)]
-#[test]
-fn rejoin_waits_for_the_server_it_started_though_the_window_stops() {
+fn serve_once_started(
+    listener: std::net::TcpListener,
+    dir: &Path,
+    publish: impl Fn(u32) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
     use std::io::{Read, Write};
 
-    let dir = temp_dir("rejoin-stopping");
-    let script = idle_server(&dir);
-    let (listener, port) = loopback();
-    write_record(&dir, port, "start-dead");
-    let stopping = std::sync::Arc::new(AtomicBool::new(false));
-    let (window, data_dir) = (stopping.clone(), dir.clone());
-    let server = std::thread::spawn(move || {
-        // Silent until its process runs; the window then stops, and the server publishes.
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mut published = false;
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut request = [0; 1024];
             let length = stream.read(&mut request).unwrap();
-            if !window.load(Ordering::SeqCst) {
-                if let Some(pid) = pid_of(&data_dir) {
-                    window.store(true, Ordering::SeqCst);
-                    write_record_of(&data_dir, port, "start-new", pid);
+            if !published {
+                if let Some(pid) = pid_of(&dir) {
+                    published = true;
+                    publish(pid);
                 }
             } else if request[..length].starts_with(b"POST /api/auth/token") {
                 stream.write_all(b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=new; HttpOnly\r\nContent-Length: 2\r\n\r\n{}").unwrap();
@@ -230,6 +230,22 @@ fn rejoin_waits_for_the_server_it_started_though_the_window_stops() {
                 break;
             }
         }
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn rejoin_waits_for_the_server_it_started_though_the_window_stops() {
+    let dir = temp_dir("rejoin-stopping");
+    let script = idle_server(&dir);
+    let (listener, port) = loopback();
+    write_record(&dir, port, "start-dead");
+    let stopping = std::sync::Arc::new(AtomicBool::new(false));
+    let (window, data_dir) = (stopping.clone(), dir.clone());
+    // The window stops, and the server publishes.
+    let server = serve_once_started(listener, &dir, move |pid| {
+        window.store(true, Ordering::SeqCst);
+        write_record_of(&data_dir, port, "start-new", pid);
     });
 
     let host = rejoin(&config_for(script, &dir), &stopping).unwrap();
@@ -239,6 +255,32 @@ fn rejoin_waits_for_the_server_it_started_though_the_window_stops() {
     let pid = pid_of(&dir).unwrap();
     assert!(signal("-0", pid));
     signal("-KILL", pid);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_another_one_beat_is_ended() {
+    let dir = temp_dir("rejoin-beaten");
+    let script = idle_server(&dir);
+    let (listener, port) = loopback();
+    write_record(&dir, port, "start-dead");
+    let data_dir = dir.clone();
+    // Another window's server publishes first.
+    let server = serve_once_started(listener, &dir, move |_| {
+        write_record_of(&data_dir, port, "start-other", std::process::id());
+    });
+
+    let host = rejoin(&config_for(script, &dir), &AtomicBool::new(false)).unwrap();
+    assert_eq!(host.start_id, "start-other");
+    server.join().unwrap();
+    let pid = pid_of(&dir).unwrap();
+    // Reaped on another thread.
+    let ended = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        !signal("-0", pid)
+    });
+    assert!(ended, "the beaten server runs on");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
