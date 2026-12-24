@@ -1,5 +1,5 @@
 # install.ps1 -Root <folder> -Release <release> -OpenCode <opencode.exe> -Tools <folder> -PublicKey <release.pub>
-#   [-Port 47911] [-DaemonPort 47913] [-HttpsBind IP:PORT -HttpsName NAME] [-TestMarkers <folder>]
+#   [-Port 47911] [-DaemonPort 47913] [-HttpsBind IP:PORT -HttpsName NAME]
 # Idempotent first install of the per-user background service: a scheduled task
 # of the current user (at logon, no elevation) starts bin\cnrs-supervisor.exe, a
 # Windows-subsystem executable without console. -Tools holds cnrs-release.exe and
@@ -9,7 +9,7 @@
 param(
   [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Release, [Parameter(Mandatory)][string]$OpenCode,
   [string]$Tools = '', [string]$PublicKey = '', [int]$Port = 0, [int]$DaemonPort = 0, 
-  [string]$HttpsBind = '', [string]$HttpsName = '', [string]$TestMarkers = ''
+  [string]$HttpsBind = '', [string]$HttpsName = ''
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 if ($HttpsBind -and !$HttpsName) { throw '-HttpsBind needs -HttpsName' }
@@ -78,7 +78,6 @@ foreach ($key in 'XDG_STATE_HOME', 'OPENCODE_DB') { $daemon.Remove($key) }
 $db = "$oc\data\opencode\opencode.db"
 $migrate = (Test-Path "$oc\native.db") -and !(Test-Path $db)
 if (!$daemon.Contains('OPENCODE_SERVER_PASSWORD')) { $daemon['OPENCODE_SERVER_PASSWORD'] = & $secret }
-if ($TestMarkers) { $daemon['CNRS_TEST_PLUGIN_MARKERS'] = $TestMarkers; New-Item -ItemType Directory -Force $TestMarkers | Out-Null }
 foreach ($dir in "$oc\AppData\Roaming", "$oc\AppData\Local", "$oc\tmp", (Join-Path $L.State 'projects')) { New-Item -ItemType Directory -Force $dir | Out-Null }
 
 $rust = Read-Env $rustFile
