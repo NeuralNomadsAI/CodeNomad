@@ -66,7 +66,9 @@ is why it failed, and refuses the rest after two in a row.
 `cleanup/audited_*.sql` are the triggers and derived objects it accepts,
 generated from the plugin's `search-index.fixture.ts`. `cleanup/prune.rs` removes
 parts with `json_remove`, so kept parts keep their stored spelling, and writes
-the plugin's receipts.
+the plugin's receipts. `cleanup/trim.rs` walks the history before the lock and
+uses that walk only while `PRAGMA data_version` says nothing was committed
+since; its write has 4 s under the lock, under the 5 s OpenCode's writes wait.
 
 `packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
 bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.

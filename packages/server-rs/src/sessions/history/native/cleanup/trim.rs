@@ -1,9 +1,19 @@
-//! The history a trim removes (`trim.ts`): one newest-first walk that digests the exact stored
-//! bodies and finds the oldest message kept.
-use super::{ReadError, Source, Target, hex, storage_directory};
-use rusqlite::{Connection, OptionalExtension, Row, params, types::ValueRef};
+//! A trim (`trim.ts`): one newest-first walk that digests the exact stored bodies and finds the
+//! oldest message kept, then one transaction that removes what is older.
+use super::{
+    super::{media::is_hex64, storage::detect_split_storage},
+    ReadError, Source, Target, audit, gate, hex, prune, storage_directory,
+};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Value as Sql, types::ValueRef};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::{path::Path, time::Duration};
+
+/// How long a trim may hold the lock, its walk included when it has to be made there: under the
+/// 5 s OpenCode's own writes wait. Past it the whole trim rolls back.
+const HELD: Duration = Duration::from_secs(4);
+/// Walks made before the lock before one is made under it.
+const WALKS: usize = 3;
 
 /// Stored bytes of history a trim keeps.
 const KEEP_BYTES: i64 = 64 * 1024 * 1024;
@@ -27,6 +37,184 @@ pub(super) struct Snapshot {
     pub(super) boundary: Option<Boundary>,
     /// SQL condition, on `session_message`, for the rows a trim keeps wherever they are.
     pub(super) protect: String,
+}
+
+/// What the user confirmed from a preview.
+pub(super) struct Request<'a> {
+    pub(super) keep_id: &'a str,
+    pub(super) count: u64,
+    pub(super) revision: &'a str,
+}
+
+/// A walk made before the lock, and the connection's `data_version` before it.
+pub(super) struct Walked {
+    version: i64,
+    snapshot: Result<Snapshot, &'static str>,
+}
+
+/// The plugin's `trimHistory` RPC.
+pub(super) fn history(
+    conn: &mut Connection,
+    marker: &gate::Marker,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    request: &Request<'_>,
+) -> Value {
+    let mut walks = 0;
+    loop {
+        walks += 1;
+        let done = walk(conn, target)
+            .and_then(|walked| write(conn, marker, target, blobs_dir, request, walked, walks == WALKS));
+        match done {
+            Ok(Some(result)) => return result,
+            Ok(None) => {}
+            Err(reason) => return prune::blocked(reason),
+        }
+    }
+}
+
+/// Reads the history before the lock, so that it is not held for that.
+pub(super) fn walk(conn: &Connection, target: &Target<'_>) -> Result<Walked, &'static str> {
+    let version = data_version(conn)?;
+    conn.execute_batch("BEGIN").map_err(gate::reason)?;
+    let snapshot = read(conn, target);
+    conn.execute_batch("ROLLBACK").map_err(gate::reason)?;
+    Ok(Walked { version, snapshot })
+}
+
+/// Changes, on one connection, when any other one commits.
+fn data_version(conn: &Connection) -> Result<i64, &'static str> {
+    conn.query_row("PRAGMA data_version", [], |row| row.get(0)).map_err(gate::reason)
+}
+
+fn read(conn: &Connection, target: &Target<'_>) -> Result<Snapshot, &'static str> {
+    let unsupported = "unsupported_storage";
+    let split = detect_split_storage(conn).map_err(|_| unsupported)?;
+    let never = || false;
+    let source = Source { conn, split, blobs_dir: None, cancelled: &never };
+    snapshot(&source, target.session).map_err(|_| unsupported)
+}
+
+/// `trimTransaction`. `None` when another connection committed since the walk, which can then be
+/// made again: the `last` one is made under the lock instead, as the plugin does.
+pub(super) fn write(
+    conn: &mut Connection,
+    marker: &gate::Marker,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    request: &Request<'_>,
+    walked: Walked,
+    last: bool,
+) -> Result<Option<Value>, &'static str> {
+    let done = gate::timed(conn, marker, target, HELD, |conn| {
+        let key = receipt_key(target.session, request);
+        if let Some(revision) = receipt(conn, &key)? {
+            return Ok(Some((pruned(request, &revision), Vec::new())));
+        }
+        let split = detect_split_storage(conn).map_err(|_| "unsupported_storage")?;
+        if !audit::trim_cascades(conn, split).map_err(gate::reason)? {
+            return Err("unsupported_storage");
+        }
+        // Read under the write lock, it says whether anything was committed since the walk.
+        let current = data_version(conn)? == walked.version;
+        if !current && !last {
+            return Ok(None);
+        }
+        let snapshot = if current { walked.snapshot } else { read(conn, target) }?;
+        remove(conn, target, blobs_dir, request, snapshot, &key).map(Some)
+    });
+    Ok(done.0?.map(|(result, released)| {
+        prune::reclaim(conn, blobs_dir, &released);
+        result
+    }))
+}
+
+fn pruned(request: &Request<'_>, revision: &str) -> Value {
+    json!({
+        "status": "pruned", "messageID": request.keep_id, "removedCount": request.count, "revision": revision
+    })
+}
+
+fn receipt_key(session: &str, request: &Request<'_>) -> String {
+    let named = json!(["trim", session, request.keep_id, request.count, request.revision]).to_string();
+    format!("{}{}", prune::RECEIPTS, hex(Sha256::digest(named.as_bytes()).as_slice()))
+}
+
+/// The digest a trim left behind, when this one already ran.
+fn receipt(conn: &Connection, key: &str) -> Result<Option<String>, &'static str> {
+    let stored: Option<Sql> = conn
+        .query_row("SELECT value FROM kv WHERE key=?1", [key], |row| row.get(0))
+        .optional()
+        .map_err(gate::reason)?;
+    let Some(stored) = stored else { return Ok(None) };
+    let digest = match stored {
+        Sql::Text(text) => serde_json::from_str::<String>(&text).ok().filter(|digest| is_hex64(digest)),
+        _ => None,
+    };
+    digest.map(Some).ok_or("unsupported_storage")
+}
+
+/// Removes what the walk found older than what is kept, and leaves the receipt. Returns the reply
+/// and the blob files it may have freed.
+fn remove(
+    conn: &Connection,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    request: &Request<'_>,
+    snapshot: Snapshot,
+    key: &str,
+) -> Result<(Value, Vec<String>), &'static str> {
+    let unsupported = "unsupported_storage";
+    let boundary = snapshot
+        .boundary
+        .filter(|boundary| {
+            boundary.keep_id == request.keep_id
+                && snapshot.revision == request.revision
+                && snapshot.count == request.count
+        })
+        .ok_or("conflict")?;
+    let removed = format!("session_id=?1 AND seq<?2 AND NOT ({})", snapshot.protect);
+    let assets = conn
+        .query_row("SELECT 1 FROM sqlite_schema WHERE name='session_asset' AND type='table'", [], |_| Ok(()))
+        .optional()
+        .map_err(gate::reason)?;
+    if assets.is_some() {
+        let columns: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('session_asset') WHERE name IN ('session_id','message_id')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(gate::reason)?;
+        if columns != 2 {
+            return Err(unsupported);
+        }
+        let sql = format!(
+            "DELETE FROM session_asset WHERE session_id=?1 AND message_id IN \
+             (SELECT id FROM session_message WHERE {removed})"
+        );
+        conn.execute(&sql, params![target.session, boundary.seq]).map_err(gate::reason)?;
+    }
+    let released = prune::release_removed(conn, blobs_dir, target.session, boundary.seq, &removed)?;
+    let deleted = conn
+        .execute(&format!("DELETE FROM session_message WHERE {removed}"), params![target.session, boundary.seq])
+        .map_err(gate::reason)?;
+    if deleted as u64 != snapshot.count + snapshot.markers {
+        return Err("conflict");
+    }
+    let retained = hex(boundary.retained.finalize().as_slice());
+    let now = jiff::Timestamp::now().as_millisecond();
+    let stored = conn
+        .execute(
+            "INSERT INTO kv(key,value,time_created,time_updated) VALUES(?1,?2,?3,?3)",
+            params![key, Value::from(retained.as_str()).to_string(), now],
+        )
+        .map_err(gate::reason)?;
+    // A trigger's RAISE(IGNORE) would drop the receipt silently; never commit without it.
+    if stored != 1 {
+        return Err(unsupported);
+    }
+    Ok((pruned(request, &retained), released))
 }
 
 /// The reply of the plugin's `previewTrim` RPC.

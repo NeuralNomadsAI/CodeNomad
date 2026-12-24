@@ -194,7 +194,7 @@ pub(super) fn audited(conn: &Connection) -> rusqlite::Result<bool> {
     }
     // A row a write or the audited triggers delete (split parts, FTS5 shadow rows included) must
     // not cascade elsewhere; OpenCode declares no foreign key to them. Keys toward the message and
-    // blob tables are not checked: the plugin lists the allowed ones for a trim only, and a prune
+    // blob tables are checked for a trim only ([`trim_cascades`]), as the plugin does: a prune
     // follows OpenCode's own cascades. Do not refuse them for a prune.
     let cascades = conn
         .query_row(
@@ -208,4 +208,28 @@ pub(super) fn audited(conn: &Connection) -> rusqlite::Result<bool> {
         )
         .optional()?;
     Ok(cascades.is_none())
+}
+
+/// `checkCascades` (`trim.ts`): only these keys may follow a message, media or asset deletion, and
+/// split parts must go with their message.
+pub(super) fn trim_cascades(conn: &Connection, split: bool) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(
+        "SELECT s.name, f.\"table\", f.\"from\", f.\"to\", f.on_delete \
+         FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f WHERE s.type='table' AND lower(f.\"table\") \
+         IN ('session_message','blob_ref','blob','blob_ref_v2','blob_v2','session_asset')",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut parts = false;
+    while let Some(row) = rows.next()? {
+        let key: [Option<String>; 5] = [row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?];
+        match key.each_ref().map(|field| field.as_deref().unwrap_or("")) {
+            ["session_part", "session_message", "message_id", "id", "CASCADE"] => parts = true,
+            ["blob_ref", "blob", "hash", "hash", _]
+            | ["blob_ref_v2", "blob_v2", "blob_id", "id", _]
+            | ["session_asset", "blob_v2", "blob_id", "id", "SET NULL"] => {}
+            _ => return Ok(false),
+        }
+    }
+    let enforced: bool = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    Ok(!split || (parts && enforced))
 }

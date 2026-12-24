@@ -15,6 +15,8 @@ mod prune_tests;
 #[cfg(test)]
 mod tests;
 mod trim;
+#[cfg(test)]
+mod trim_tests;
 
 use super::{
     js::{Js, canonical_object, mask_for_writing, unmask_lone_surrogates},

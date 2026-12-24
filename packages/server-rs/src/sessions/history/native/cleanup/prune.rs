@@ -9,7 +9,7 @@ use super::{
     },
     Selection, Source, Target, file_ref, gate, hex, mask_for_writing, plan, tool_items, unmask_lone_surrogates,
 };
-use rusqlite::{Connection, OptionalExtension, params, types::Value as Sql};
+use rusqlite::{Connection, OptionalExtension, Params, params, types::Value as Sql};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,7 +20,7 @@ use std::{
 
 /// `storageKey("pruning/receipt/")`: the plugin's own rows, so a retry is answered whichever of
 /// the two did the work.
-const RECEIPTS: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/";
+pub(super) const RECEIPTS: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/";
 /// One lock of a batch.
 const SLICE_BYTES: i64 = 16 * 1024 * 1024;
 const SLICE_TIME: Duration = Duration::from_millis(40);
@@ -76,7 +76,8 @@ pub(super) fn batch(
 ) -> Vec<Value> {
     slices(requests.len(), |done| {
         let left = &requests[done..];
-        let (applied, over) = gate::timed(conn, marker, target, |conn| slice(conn, target, blobs_dir, left));
+        let (applied, over) =
+            gate::timed(conn, marker, target, gate::HELD, |conn| slice(conn, target, blobs_dir, left));
         let results = applied.map(|applied| {
             let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
             reclaim(conn, blobs_dir, &released);
@@ -340,57 +341,102 @@ fn release(
     if hashes.is_empty() {
         return Ok(Vec::new());
     }
+    let storage = media(conn, blobs_dir)?;
+    let done: rusqlite::Result<Vec<String>> = (|| {
+        let mut released = Vec::new();
+        if storage.v2_blob && storage.v2_ref {
+            let mut unlinked = HashSet::new();
+            for hash in hashes {
+                unlinked.extend(returned(
+                    conn,
+                    "DELETE FROM blob_ref_v2 WHERE session_id=?1 AND message_id=?2 \
+                     AND blob_id IN (SELECT id FROM blob_v2 WHERE hash=?3) RETURNING blob_id",
+                    [session, message, hash],
+                )?);
+            }
+            released = collect_v2(conn, &unlinked)?;
+        }
+        if storage.blob && storage.ref_table {
+            for hash in hashes {
+                conn.execute(
+                    "DELETE FROM blob_ref WHERE session_id=?1 AND message_id=?2 AND hash=?3",
+                    [session, message, hash],
+                )?;
+                conn.execute(COLLECT, [hash])?;
+            }
+        }
+        Ok(released)
+    })();
+    done.map_err(gate::reason)
+}
+
+/// `releaseTrimmedMedia`: drops the references of the messages `removed` selects (session `?1`,
+/// before `?2`), then the blobs nothing else keeps. Returns the hashes as [`release`] does.
+pub(super) fn release_removed(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    session: &str,
+    before: i64,
+    removed: &str,
+) -> Result<Vec<String>, &'static str> {
+    let storage = media(conn, blobs_dir)?;
+    let refs = |table: &str, column: &str| {
+        format!(
+            "DELETE FROM {table} WHERE session_id=?1 AND message_id IN \
+             (SELECT id FROM session_message WHERE {removed}) RETURNING {column}"
+        )
+    };
+    let done: rusqlite::Result<Vec<String>> = (|| {
+        let mut released = Vec::new();
+        if storage.v2_blob && storage.v2_ref {
+            let unlinked = returned(conn, &refs("blob_ref_v2", "blob_id"), params![session, before])?;
+            released = collect_v2(conn, &unlinked.into_iter().collect())?;
+        }
+        if storage.blob && storage.ref_table {
+            for hash in returned(conn, &refs("blob_ref", "hash"), params![session, before])? {
+                conn.execute(COLLECT, [hash])?;
+            }
+        }
+        Ok(released)
+    })();
+    done.map_err(gate::reason)
+}
+
+/// A legacy blob no reference keeps.
+const COLLECT: &str = "DELETE FROM blob WHERE hash=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?1)";
+
+/// The media tables a write releases from, refused where the plugin refuses them.
+fn media(conn: &Connection, blobs_dir: Option<&Path>) -> Result<BlobStorage, &'static str> {
     let never = || false;
     let storage = BlobStorage::inspect(conn, blobs_dir, &never).map_err(|_| "unsupported_storage")?;
     if storage.v2_unsupported || storage.legacy_unsupported || (storage.v2_blob && storage.blobs_dir.is_none()) {
         return Err("unsupported_storage");
     }
-    let run = |sql: &str, values: &[&str]| -> rusqlite::Result<Vec<String>> {
-        let mut stmt = conn.prepare(sql)?;
-        let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-        let mut returned = Vec::new();
-        while let Some(row) = rows.next()? {
-            returned.push(row.get(0)?);
-        }
-        Ok(returned)
-    };
+    Ok(storage)
+}
+
+/// The first column of every row a `RETURNING` statement gives.
+fn returned(conn: &Connection, sql: &str, values: impl Params) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(sql)?.query_map(values, |row| row.get(0))?.collect()
+}
+
+/// Deletes the blobs of `ids` that no reference keeps, and returns their hashes.
+fn collect_v2(conn: &Connection, ids: &HashSet<String>) -> rusqlite::Result<Vec<String>> {
     let mut released = Vec::new();
-    let done: rusqlite::Result<()> = (|| {
-        if storage.v2_blob && storage.v2_ref {
-            let mut unlinked = HashSet::new();
-            for hash in hashes {
-                unlinked.extend(run(
-                    "DELETE FROM blob_ref_v2 WHERE session_id=?1 AND message_id=?2 \
-                     AND blob_id IN (SELECT id FROM blob_v2 WHERE hash=?3) RETURNING blob_id",
-                    &[session, message, hash],
-                )?);
-            }
-            for id in &unlinked {
-                released.extend(run(
-                    "DELETE FROM blob_v2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref_v2 WHERE blob_id=?1) \
-                     RETURNING hash",
-                    &[id],
-                )?);
-            }
-        }
-        if storage.blob && storage.ref_table {
-            for hash in hashes {
-                run(
-                    "DELETE FROM blob_ref WHERE session_id=?1 AND message_id=?2 AND hash=?3",
-                    &[session, message, hash],
-                )?;
-                run("DELETE FROM blob WHERE hash=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?1)", &[hash])?;
-            }
-        }
-        Ok(())
-    })();
-    done.map_err(gate::reason)?;
+    for id in ids {
+        released.extend(returned(
+            conn,
+            "DELETE FROM blob_v2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref_v2 WHERE blob_id=?1) \
+             RETURNING hash",
+            [id],
+        )?);
+    }
     Ok(released)
 }
 
 /// Deletes the files of blobs a committed write released, each under a brief lock and only while
 /// no row names it, as OpenCode's `BlobStore.reclaim` does. A failure leaves a file behind.
-fn reclaim(conn: &Connection, blobs_dir: Option<&Path>, hashes: &[String]) {
+pub(super) fn reclaim(conn: &Connection, blobs_dir: Option<&Path>, hashes: &[String]) {
     let never = || false;
     if hashes.is_empty() {
         return;

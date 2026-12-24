@@ -23,7 +23,7 @@ use std::{
 const KEY: &str = "write";
 /// Waiting for OpenCode's lock blocks nobody; a longer one means it is busy.
 const BUSY: Duration = Duration::from_secs(1);
-/// How long a write may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
+/// How long a prune may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
 pub(super) const HELD: Duration = Duration::from_secs(1);
 
 /// The value OpenCode stored for one write, and whether that OpenCode is still connected with its
@@ -93,14 +93,16 @@ pub(super) fn locked<T>(
     target: &Target<'_>,
     job: impl FnOnce(&Connection) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    timed(conn, marker, target, job).0
+    timed(conn, marker, target, HELD, job).0
 }
 
-/// [`locked`], and whether the lock was held for [`HELD`] or more. Waiting for it does not count.
+/// [`locked`] with its own `limit`, and whether the lock was held that long or more. Waiting for it
+/// does not count.
 pub(super) fn timed<T>(
     conn: &mut Connection,
     marker: &Marker,
     target: &Target<'_>,
+    limit: Duration,
     job: impl FnOnce(&Connection) -> Result<T, &'static str>,
 ) -> (Result<T, &'static str>, bool) {
     let begun = audit::references().and_then(|_| conn.execute_batch("BEGIN IMMEDIATE"));
@@ -112,7 +114,7 @@ pub(super) fn timed<T>(
     let cut = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cut);
     let over = move || {
-        let over = started.elapsed() >= HELD;
+        let over = started.elapsed() >= limit;
         flag.fetch_or(over, Ordering::Relaxed);
         over
     };
@@ -127,7 +129,7 @@ pub(super) fn timed<T>(
         // Any other failure keeps its reason, however long it took.
         Err(_) if cut.load(Ordering::Relaxed) => Err("maintenance_required"),
         done => done.and_then(|value| {
-            if started.elapsed() >= HELD {
+            if started.elapsed() >= limit {
                 return Err("maintenance_required");
             }
             // Gone or replaced while the job ran.
@@ -141,7 +143,7 @@ pub(super) fn timed<T>(
     if !conn.is_autocommit() {
         let _ = conn.execute_batch("ROLLBACK");
     }
-    (done, started.elapsed() >= HELD)
+    (done, started.elapsed() >= limit)
 }
 
 /// Opens the proven database for a write, never creating it.
