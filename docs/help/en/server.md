@@ -6,9 +6,9 @@ Browser and mobile access do not move execution off the host.
 
 ## Prepare the host {#prerequisites}
 
-1. Extract the complete server archive, or [build from source](support.md#build-from-source) and place `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) beside `codenomad-rs`. No Node.js runtime is required on the host to run `codenomad-rs`.
+1. Extract the complete server archive, or [build from source](support.md#build-from-source) and place `public/` (WebAssembly UI) beside `codenomad-rs`. No Node.js runtime is required on the host to run `codenomad-rs`.
 2. Put Git on the **backend process's PATH**. Git inside WSL alone does not satisfy a Windows backend.
-3. Install or select OpenCode: **2.4.3** is the required minimum (**2.6.7** recommended). See [OpenCode setup](opencode.md).
+3. Install or select OpenCode: **2.6.7** is the required minimum. See [OpenCode setup](opencode.md).
 4. Choose the folder from which to start the server, or pass `--workspace-root` explicitly.
 
 Without Git, conversations remain available only in the explicitly opened physical folder; Git and worktree operations fail. Install Git and restart the backend after a PATH change. A workspace root limits opening/browsing, not agent execution: see [Security](security.md).
@@ -81,7 +81,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Accepted for CLI compatibility; `codenomad-rs` serves its bundled or `--ui-dir` UI directly. |
 
-`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) on a portable server archive. The upgrade replaces the executable, `public/` and `plugins/` in the executable's directory. `--check` can run while the server is up. Stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`TAURI_UPDATER_PUBKEY`); a source or unsigned Preview build without the key exits before checking. The updater requires the detached manifest signature `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
+`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) on a portable server archive. The upgrade replaces the executable and `public/` in the executable's directory. `--check` can run while the server is up. Stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`TAURI_UPDATER_PUBKEY`); a source or unsigned Preview build without the key exits before checking. The updater requires the detached manifest signature `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
 
 ### Additional deployment environment {#deployment-environment}
 
@@ -122,6 +122,6 @@ A reconnect is not permission to repeat a send, delete, answer or other mutation
 
 Use a separate directory for `--config` to isolate CodeNomad data. Different YAML filenames in the same directory share `state.yaml`, `instances/`, `auth.json` and `remote-control-devices.json`. OpenCode storage remains shared. **Settings → Info → Updates → Update feed** controls update offers in the app. The standalone `upgrade` command uses its feed argument, then a valid `CODENOMAD_UPDATE_FEED`, then the installed version label.
 
-To update a portable server manually, stop the running process. Replace the `codenomad-rs` binary and its `public/` and `plugins/` directories together from the same release, or rebuild all three from the same source revision. Start the server again with your intended configuration and flags. The shared OpenCode service keeps running at its current version. For a [signed user-service installation](../../../packages/server-rs/install/README.md), use the service update procedure to install releases side by side. Keep the active release and rollback target unchanged: do not use in-place upgrades or manual replacement in those directories.
+To update a portable server manually, stop the running process. Replace the `codenomad-rs` binary and its `public/` directory together from the same release, or rebuild both from the same source revision. Start the server again with your intended configuration and flags. The shared OpenCode service keeps running at its current version. For a [signed user-service installation](../../../packages/server-rs/install/README.md), use the service update procedure to install releases side by side. Keep the active release and rollback target unchanged: do not use in-place upgrades or manual replacement in those directories.
 
 See [Updates](updates.md) for desktop and Android maintenance, [Build from source](support.md#build-from-source) for source-build commands, and [Providers](providers.md) for provider plan usage.

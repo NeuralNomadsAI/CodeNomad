@@ -96,13 +96,11 @@ publishing counts or excerpts the server excludes contributors with a
 against the local repository/worktree ownership rules, including independent
 clones that share a native project ID. This provenance is stripped from HTTP output.
 
-Content counts and pruning pages examine at most 32 rows. Search and message-only
-counts examine up to 1,024 rows; search stops at 32 matching messages. Once 32
-sessions contribute, the page still counts their rows until the next row
-would add a 33rd session or another page limit is reached. All scans yield to
-the native event loop between rows and end the page after roughly 40 ms of
-processing; a running SQLite statement or JSON parse
-finishes first. JSON is materialized one message at a time, limited to 16 MiB.
+A literal search page examines up to 1,024 rows and stops at 32 matching
+messages. Once 32 sessions contribute, the page still counts their rows until the
+next row would add a 33rd session or another page limit is reached. A page ends
+after roughly 40 ms of processing; a running SQLite statement or JSON parse
+finishes first. JSON is materialized one message at a time, limited to 32 MiB.
 Oversized or unsupported content is counted as skipped and reported to the UI.
 Never add an index, trigger, FTS table or persistent transcript copy.
 
@@ -115,9 +113,7 @@ meets both the rowid ceiling and the continuation bounds.
 Rune publishes incremental literal results and scanned counts for the current
 page, resetting on pagination or a new query. The technical switch changes the
 query; the UI admits search reads only for a valid query.
-Explicit counts use `history` with `purpose: "stats"`. With
-`includeTechnical: false`, the query counts from message metadata without
-decoding JSON. A traversal spans many reads: concurrent
+A traversal spans many reads: concurrent
 edits/deletes/moves can affect later pages, and different locations start at
 different times.
 
@@ -126,7 +122,7 @@ Conversation search is literal and case-insensitive, with one matching excerpt p
 names/arguments/text output/errors and readable native user/system/synthetic/
 skill/shell/compaction text, skipping attachments and opaque continuation state.
 With the technical-content switch off, SQLite reads/parses the stored JSON
-but projects only readable text into JavaScript, retaining original part positions.
+and projects only readable text, retaining original part positions.
 For conversation scope the client combines scan batches until it gets 32 results,
 reaches the end, or uses its 4,096-batch limit. It displays partial results as
 they arrive and keeps the final batch whole (at most 63 hits per display page).

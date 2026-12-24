@@ -109,7 +109,6 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
-| Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
 
 ## Relais et confidentialité {#relay-privacy}

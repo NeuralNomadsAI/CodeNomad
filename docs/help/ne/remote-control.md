@@ -109,7 +109,6 @@ paired device ले समान ownership जाँचअन्तर्गत
 | SideCar पृष्ठ र WebSocket (`/sidecars/`) | टनेलले दुवै रोक्छ। होस्टले **सेटिङहरू → SideCars** मा [**HTTPS मार्फत SideCars खोल्नुहोस्**](browser-sidecars.md#register-sidecar) खोलेमा प्रत्यक्ष HTTPS बाट जोडी बनाइएको ब्राउजरले दुवै चलाउन सक्छ। |
 | SideCar दर्ता (`/api/sidecars`) | जोडा बनेका उपकरण र स्थानीय क्लाइन्टका लागि उपलब्ध। |
 | वेब पूर्वावलोकन सामग्री | [सत्र ब्राउजर खोल्नुहोस्](browser-sidecars.md#session-browser) |
-| स्वचालन पुल | `/api/opencode-plugin/` का लागि होस्टको लुपब्याक लिसनर प्रयोग गर्नुहोस्। |
 | WebSocket upgrade | वेब पूर्वावलोकनका लागि र जोडिएका उपकरणमा [प्रत्यक्ष आवाज कुराकानी](voice.md#conversation) का लागि उपलब्ध। |
 
 ## Relay र गोपनीयता {#relay-privacy}

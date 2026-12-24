@@ -109,7 +109,6 @@ codenomad-rs serve --remote-control
 | SideCar ページと WebSocket（`/sidecars/`） | トンネルは両方をブロックします。ホストの **設定 → SideCar** で [**HTTPS で SideCar を開く**](browser-sidecars.md#register-sidecar) をオンにすると、直接 HTTPS でペアリングしたブラウザーが両方を利用できます。 |
 | SideCar 登録（`/api/sidecars`） | ペアリング済みデバイスとローカルクライアントで利用できます。 |
 | Web プレビューの内容 | [セッションのブラウザーを開く](browser-sidecars.md#session-browser) |
-| 自動操作ブリッジ | `/api/opencode-plugin/` にはホストのループバックリスナーを使います。 |
 | WebSocket アップグレード | Web プレビューで利用可能。ペアリング済み端末では[リアルタイム音声会話](voice.md#conversation)にも利用可能。 |
 
 ## リレーとプライバシー {#relay-privacy}

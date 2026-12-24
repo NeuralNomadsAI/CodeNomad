@@ -12,11 +12,11 @@ Direct threads provide a short, human-facing messaging layer above raw session t
   to find the canonical directory, checkout root and owning workspace when that project is open; when no open project owns the folder, ownership resolves directly from the existing folder and its checkout root within the server's authorized root (`App::scope`) without registering a workspace. A conversation on a network share still needs its project open when the authorized root is unrestricted. `missionId`, `title`
   and `label` are display metadata.
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
-- Agents act through [the server's own tool](#the-tool-without-the-plugin) or the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. A probe attaches to a running OpenCode and never starts one. A plugin that sends `folders: true` may be answered from the session's folder alone, marked `open: false`: it picks a backend that has the project open over it, and reports a conflict when several answer from the folder. Without the flag, such a backend answers that it does not own the session. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
+- Agents act through [`tools.codenomad.direct`](#the-agent-tool). An agent can publish to or read only threads bound to its own canonical `sessionID`. A probe attaches to a running OpenCode and never starts one. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
 
-## The tool without the plugin
+## The agent tool
 
-The server gives `tools.codenomad.direct` itself over `client-mcp`, on the [link it shares with memory](AGENT_MEMORY.md#native-tool), with the plugin's definition ([`tool.json`](../packages/opencode-plugins/src/opencode/direct/tool.json)). [`direct/tool.rs`](../packages/server-rs/src/direct/tool.rs) repeats the plugin's input checks and words and calls the same `bridge`; a publication first passes the check a `direct-probe` answers. A call OpenCode cancels before the message is written writes nothing. A result stays within 512 KiB: a longer read is refused, and a publication answers without the thread's earlier messages. While the plugin serves a folder, OpenCode keeps its registration. No setting turns Direct off.
+The server gives `tools.codenomad.direct` over `client-mcp`, on the [link it shares with memory](AGENT_MEMORY.md#native-tool), with the definition in [`tool.json`](../packages/server-rs/src/direct/tool.json). [`direct/tool.rs`](../packages/server-rs/src/direct/tool.rs) checks the input and calls the `bridge` (`direct-publish`, `direct-read`); a publication first checks that this server takes the conversation. A call OpenCode cancels before the message is written writes nothing. A result stays within 512 KiB: a longer read is refused, and a publication answers without the thread's earlier messages. No setting turns Direct off.
 
 ## Why is a conversation missing from Direct?
 
@@ -96,15 +96,12 @@ An already delivered reply returns immediately. After a recorded attempt,
 | 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
 | Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
 
-Before the send, delivery waits for the bundled `codenomad` plugin in the
-session's Location, through the
-[history readiness check](OPENCODE_COMPATIBILITY.md), so the turn starts with
-`tools.codenomad.*`. The wait is skipped once that Location is proven ready and
-is bounded to five seconds: a plugin that stays absent or not ready never holds
-the reply, which is then sent and marked `delivered`. That turn may run without
-`tools.codenomad.direct`, so no answer comes back to the thread. Telegram,
-Discord and Slack each handle their inbound messages in order, so the next
-message of the same bridge waits behind this one.
+Before the send, delivery waits for OpenCode to list this server's tools on the
+session's folder, at most five seconds
+([agent tools](AGENT_MEMORY.md#native-tool)), so the turn starts with
+`tools.codenomad.*`; the reply is then sent and marked `delivered` either way.
+Telegram, Discord and Slack each handle their inbound messages in order, so the
+next message of the same bridge waits behind this one.
 
 For a fresh attempt, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
 acquires the same session-cleanup (`app.session_cleanup.enter_mutation`) and

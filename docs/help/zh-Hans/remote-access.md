@@ -83,7 +83,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 
-远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者（含已配置的别名），请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。
+远程控制管理（`/api/remote-control/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者（含已配置的别名），请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。
 
 `/api/sidecars` 注册 API 可供本地客户端和已配对设备使用。访问网页预览内容（`/previews/`）需要有效的能力令牌，且主机已开启**网页预览**。有关服务器管理，请参阅[保存远程服务器](#saved-servers)。
 

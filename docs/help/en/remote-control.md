@@ -109,7 +109,6 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
-| Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
 ## Relay and privacy {#relay-privacy}

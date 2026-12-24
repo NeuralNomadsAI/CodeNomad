@@ -109,7 +109,6 @@ codenomad-rs serve --remote-control
 | SideCar 页面和 WebSocket（`/sidecars/`） | 隧道会阻止两者。如果主机在 **设置 → SideCars** 中开启[**通过 HTTPS 打开 SideCars**](browser-sidecars.md#register-sidecar)，通过直连 HTTPS 配对的浏览器即可使用两者。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |
 | 网页预览内容 | [打开会话浏览器](browser-sidecars.md#session-browser) |
-| 自动化桥接 | 通过主机的环回监听器访问 `/api/opencode-plugin/`。 |
 | WebSocket 升级 | 适用于网页预览，以及已配对设备上的[实时语音对话](voice.md#conversation)。 |
 
 ## 中继与隐私 {#relay-privacy}

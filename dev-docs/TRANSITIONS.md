@@ -28,7 +28,7 @@ can release its own busy state even when it has lost permission to edit.
 | [Composer: insert dictated text](DESKTOP_SPEECH.md#where-a-late-dictation-result-goes) | [Switch away and back](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) or [edit in place](../packages/rune-app/src/composer/gesture_tests.rs). Keep the newer draft and attachment when the transcript arrives. |
 | [Navigation: center a search hit](SESSION_HISTORY_NAVIGATION.md#a-search-result-moves-after-a-filter-change) | Cancel after a filter change, then repeat with a manual scroll. The [reading position](../packages/rune-app/src/chat/reading/passage_tests.rs) belongs to the last gesture. |
 | [Files and Git: offer a linked branch](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate one of [two branches at the same commit](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs). Only the surviving link remains valid. |
-| [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. [Recheck placement](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts) before publishing. A continuation must advance or require a restart. |
+| [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. Recheck placement before publishing. A continuation must advance or require a restart. |
 
 For a connection change, distinguish [the tab displaying an attachment](RUNE.md#when-attachment-names-appear-before-their-thumbnails)
 from [the connection granting access](RUNE.md#which-tabs-lose-access-when-a-connection-expires).
@@ -75,7 +75,6 @@ and which one may release the claim. Reverse the order of handoff and cleanup.
 
 | Decision | Counterexample to reproduce |
 |---|---|
-| [Plugin readiness: remove a receipt](OPENCODE_COMPATIBILITY.md#history-works-in-one-checkout-but-fails-in-another) | [Replace a file during cleanup](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts). The departing writer may remove only its own files. |
 | [Desktop: delete a profile](DESKTOP_DATA_PROFILES.md#deleting-a-profile-while-another-launch-opens-it) | Race deletion with window creation. Check [lock ownership](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) before the window appears and again after close. |
 | [Server: deliver queued events](CACHE_REFRESH_CONVENTIONS.md#event-relay-ordering-and-recovery) | Close a workspace with a delivery queued. The remaining workspace must still respect [earlier deliveries](../packages/server-rs/src/events/bridge/tests/lanes_load.rs). Check order and duplicates. |
 

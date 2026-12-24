@@ -533,7 +533,7 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    the check finds `1.3.0` and leaves the `1.2.1` installation intact.
 2. `POST /api/server/update` runs the upgrade in a separate task that holds
    the update lock through a client disconnect. A successful upgrade replaces
-   the binary, web files and plugins, then schedules a restart.
+   the binary and web files, then schedules a restart.
    `POST /api/server/restart` requests a restart on its own. Both return
    `409 update_in_progress` if the update lock is busy. A quick second restart
    request is harmless; a shutdown request (`POST /api/host/shutdown` or a
@@ -543,7 +543,7 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    `POST /api/server/update`, the response reports `restarting: false`).
    `POST /api/server/restart` answers `409 exe_unavailable` and keeps serving
    when the startup executable file is missing. Once accepted, the server
-   schedules shutdown after 250 ms, drains listeners and plugin leases, and
+   schedules shutdown after 250 ms, drains listeners, and
    releases `runtime.json` and `server.lock` immediately before the replacement
    starts. Only a Windows desktop daemon under
    `server-login-launcher.exe --supervise` [exits with code 75](../packages/server-rs/src/main.rs):
@@ -568,8 +568,8 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
 For `502 update_failed` from `POST /api/server/update`, check the server's
 `upgrade` log for `Server update failed` and the paths following
 `rollback incomplete`. The [handler](../packages/server-rs/src/host/upgrade/api.rs)
-schedules a restart only on `Upgraded`. Inspect the executable, `public/`
-and `plugins/` separately before retrying.
+schedules a restart only on `Upgraded`. Inspect the executable and `public/`
+separately before retrying.
 
 The [portable installer](../packages/server-rs/src/host/upgrade/mod.rs)
 records each successful rename and installs the executable last. Compare
@@ -578,7 +578,7 @@ three cases in the [rollback tests](../packages/server-rs/src/host/upgrade/tests
 | Failure | Expected state |
 |---|---|
 | Incomplete archive | Validation precedes the swap. The current executable and any existing `.old` copy remain intact. |
-| A broken `plugins/` link blocks installation after a new `public/` was installed | Undo runs in reverse order. The original executable returns and the newly added `public/` disappears, restoring its initial absence. |
+| A broken `public/` link blocks installation of the new web files | Undo runs in reverse order. The original executable returns and the link stays. |
 | A restore destination is occupied | The saved copy and the occupant both survive. Rollback still attempts the remaining paths and reports each failed move. Preserve those backups. |
 
 For a [managed user service](../packages/server-rs/install/README.md#release-serial-and-key-rotation),

@@ -13,13 +13,13 @@ Rune runs on desktop, in the browser as WebAssembly, and on Android and iOS. It 
 | Embedded native webviews and signed updates | `crates/codenomad-desktop-webview/`, `crates/codenomad-desktop-updater/` |
 | Child processes, Windows setup and notifications | `crates/codenomad-host-process/`, `crates/codenomad-rune-setup/`, `crates/codenomad-windows-install/`, `crates/codenomad-windows-notifications/` |
 | Right-panel scripts and theme style enforcement | `crates/codenomad-panel-script/`, `crates/rune-style-policy/` |
-| Bundled OpenCode plugins and page automation scripts | `packages/opencode-plugins/` |
+| Page automation scripts | `crates/codenomad-desktop-webview/page/` |
 
-On daemon connection in `serve` mode, [`bundled_plugins`](../packages/server-rs/src/bundled_plugins/) provisions the unified `codenomad` plugin (session pruning, agent memory, extension agents and desktop/browser automation via its lease) from a content-addressed bundle. The daemon loads the shim through its native plugin discovery. The server runs Missions itself. See [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
+The server gives OpenCode its agent tools over `client-mcp` (`packages/server-rs/src/agent_tools.rs`), runs Missions, and reads transcripts, history search, outlines, images and attachments from OpenCode's SQLite database on the same system. A served server writes the extensions' [agents and skills](PANEL_EXTENSIONS.md#agents-and-skills-as-opencode-files) in OpenCode's global configuration folder. See [history](SESSION_HISTORY_NAVIGATION.md), [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
 
 ## Shared Service And Locations
 
-`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum is 2.4.3 and the recommendation is 2.6.7; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
+`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum and recommended version is 2.6.7; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
 
 On Windows, a standalone server (`packages/server-rs/src/opencode/login_start_windows.rs`) can register **Launch at startup** for a WSL executable by running `wsl.exe --distribution … --exec … serve --service` for the selected distribution. The daemon acquisition and service-action routes require a host executable.
 
@@ -241,20 +241,17 @@ reads a history page with three references. Selecting `part-1.bin` fetches
 only ordinal `1` through [`session-attachment`](../crates/codenomad-client/src/attachments.rs).
 The [server](../packages/server-rs/src/sessions/history/attachment.rs) reads
 the session, message, file index and digest
-[natively](SESSION_HISTORY_NAVIGATION.md#native-history-reads), or through
-[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts).
+[natively](SESSION_HISTORY_NAVIGATION.md#native-history-reads).
 It verifies the returned bytes and confirms the same reference is current before
 serving `application/octet-stream`. The client bounds the download at 8 MiB.
 
-**Tool image.** Follow the message order in the
-[undo fixture](../packages/server-rs/src/sessions/media/revert_tests.rs):
-`msg_z`, `msg_b`, `msg_a`. Staging Undo at `msg_b` keeps the image on
-`msg_z` available and makes the one on `msg_a` return 404. Removing the
-boundary restores access. [`require_visible`](../packages/server-rs/src/sessions/media.rs)
-uses `outlinePreview` to check sequence order when a boundary exists and
-the requested ID differs from it, read from the database when the
-[native history reads](SESSION_HISTORY_NAVIGATION.md#native-history-reads) can. A change of placement during that
-lookup returns 409.
+**Tool image.** A staged Undo keeps the images of messages before its
+boundary in sequence order available; those after it return 404 until the
+boundary is removed. [`require_visible`](../packages/server-rs/src/sessions/media.rs)
+checks that order with `outlinePreview`, a
+[native history read](SESSION_HISTORY_NAVIGATION.md#native-history-reads), when a
+boundary exists and the requested ID differs from it. A change of placement
+during that lookup returns 409.
 
 History windows and message-list reads opt in with `x-codenomad-media: deferred` (`crates/codenomad-client/src/backend/window.rs`). `packages/server-rs/src/opencode_proxy/defer_media.rs` and `sessions/media.rs` project eligible tool-image data URIs over 32 Ki UTF-16 units into `/api/workspaces/<id>/session-media/<session>/<message>/<part>/<index>/<sha256>` references only when their encoded identities and positions fit the canonical reference. Other reads and live events retain the original tool image source. The media route pins the workspace occurrence and daemon connection across physical placement and undo-boundary checks. It caps the message envelope at 16 MiB and the encoded URI at 8 Mi UTF-16 units, serves signature-verified passive raster with immutable, sandboxed headers, and bounds preparation and writing separately at 30 and 60 seconds.
 
@@ -358,7 +355,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 | Interactive PTY | The server proxy allowlists native `/api/pty` list, get, create, update and delete operations (`packages/server-rs/src/opencode/allowlist.txt`). Attachment routes (`/api/pty/:ptyID/connect-token` and `/api/pty/:ptyID/connect`) are outside the allowlist. Rune's shell UI uses session Shell and Background Shells. |
 | Workspace, files, Git and permission block ownership | `packages/server-rs/src/{workspaces.rs,worktrees/,files/,git/,sessions/permission_mode/}` |
 | Remote Control | `packages/server-rs/src/{remote_control/,auth/}` with OpenTunnel and direct HTTPS |
-| Bundled native tools and execution | `packages/opencode-plugins/src/`; desktop operation handling remains in the server and Rune host |
+| Agent tools | `packages/server-rs/src/{agent_tools.rs,tool_link.rs,automation/,memory/,direct/}`; desktop operations in the server and Rune host |
 
 ## Persistence
 
@@ -366,7 +363,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake (or before self-relaunching, or exiting 75 under the Windows login launcher, after a restart request). OpenCode stays running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards, and removes the automation bridge record before the final shutdown handshake (or before self-relaunching, or exiting 75 under the Windows login launcher, after a restart request). OpenCode stays running.
 
 ## Implementation Map
 

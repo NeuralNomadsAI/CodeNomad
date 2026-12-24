@@ -14,50 +14,44 @@ coalesced queued or steered drains. One terminal event settles that period:
 success, failure or deliberate interruption releases the claim, and shutdown
 preserves it for recovery.
 
-`packages/opencode-plugins/src/opencode/session-pruning/claim-fence.ts` reads
-the durable claim under the SQLite write lock, even after the process stops.
+[`cleanup/gate.rs`](../packages/server-rs/src/sessions/history/native/cleanup/gate.rs)
+reads the durable claim under the SQLite write lock, even after the process stops.
 A non-null claim blocks pruning; a claim writer arriving after the lock waits
-for the transaction. The plugin also rechecks `time_compacting`, staged
+for the transaction. The gate also rechecks `time_compacting`, staged
 `revert`, directory, project and workspace under the same lock.
-
 Pre-commit readers can finish with their captured snapshot. Read-only
 auxiliary [`Session.generate`](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/generate.ts)
 previews history and sends a model request outside the execution claim. A
 prune can commit while that request is still using its captured history.
-Fresh native history observes the committed result. The isolated
-`scripts/test-session-pruning-native.mjs` fixture exercises active-generation
-refusal, the next primary request, fork isolation, pre-compaction content and
-daemon restart.
+Fresh native history observes the committed result.
 
 ## Identity, transaction and replay
 
 1. Require an explicit pruning request and compatible storage, an absolute existing local
-   DB path, native session ownership matching the plugin location, and a fresh random
-   `ctx.storage` challenge, visible through the candidate connection in the same
-   DB's `kv` table (so a same-session backup copy fails).
-2. Use synchronous `node:sqlite`, `busy_timeout=0`, then `BEGIN IMMEDIATE`. Do not
-   await anything while holding the write lock. This avoids blocking a native async
-   transaction that needs the same JS event loop to complete.
+   DB path, native session ownership matching the session's directory and project, and a
+   fresh random value OpenCode stored for this write, read back through the candidate
+   connection (so a same-session backup copy fails).
+2. Use `busy_timeout` of at most one second, then `BEGIN IMMEDIATE`. Keep the job short:
+   OpenCode's own writes wait for it on its main thread.
 3. Recheck identity and claim. Reject unknown schema/query failures, attached
    databases, remote event ownership, retained event rows for the aggregate, and
    trigger definitions outside the audit in
-   `packages/opencode-plugins/src/opencode/session-pruning/derived-triggers.ts`
+   [`cleanup/audit.rs`](../packages/server-rs/src/sessions/history/native/cleanup/audit.rs)
    (OpenCode's `session_search` layouts `compact` and `text`, and the Missions
    journal-head triggers). An installed search layout requires every trigger in
    its audited definition. Reject conflicting derived table or source view
    definitions, added indexes on the derived tables or FTS5 shadow tables, and
    every foreign key referencing a `session_search*` table,
    `codenomad_mission_head_v1` or `session_part`, regardless of its action.
-    The foreign-key comparison is case-insensitive. Definitions must match
-    the audited, comment-free SQL after collapsing SQLite's ASCII token
-    separators outside quotes. Commit only when the receipt insert wrote one row.
-   Never rewrite/replay events to repair them or mutate V1 tables.
-4. For technical content, bound/read the row, check assistant completion, completed/error tool state,
+   The foreign-key comparison is case-insensitive. Definitions must match
+   the audited, comment-free SQL after collapsing SQLite's ASCII token
+   separators outside quotes. Commit only when the receipt insert wrote one row.
+   Never rewrite/replay events to repair them or mutate V1 tables.4. For technical content, bound/read the row, check assistant completion, completed/error tool state,
    known content kinds, selected technical indices and canonical SHA-256 revision.
    Reconstruct ordinal split parts followed by the inline tail. Delete only selected
    split rows and selected inline entries; retained split ordinals and bytes stay intact.
    Update only envelope `$.content`, with CAS against its exact stored row data.
-   The independent whole-exchange option uses `trim.ts`. Count the stored
+   The independent whole-exchange option uses `cleanup/trim.rs`. Count the stored
    message and split-part payload bytes backwards in sequence order through
    64 MiB, retaining the user prompt that begins the crossing exchange.
    The first prompt after the preceding `idle` opens the turn, including
@@ -83,14 +77,9 @@ daemon restart.
    [cleanup result](SESSION_HISTORY_QUERIES.md#cleanup-semantics);
    reconnect reconciles authoritative data.
 
-CodeNomad's write path lives in
-`packages/server-rs/src/sessions/history/native/cleanup/` and holds the rules of
-`packages/opencode-plugins/src/opencode/session-pruning/service.ts` and
-`transaction.ts`; see [session content pruning](SESSION_PRUNING_RPC.md) for how
-it proves the database.
 Use the shared daemon for native writes; keep direct writers and concurrent
-daemon instances away from its database.
-
+daemon instances away from its database. See
+[session content pruning](SESSION_PRUNING_RPC.md) for the server's modules.
 ## Message prune flow
 
 Choose **Remove tools and reasoning from this response** on a completed
@@ -113,9 +102,9 @@ protects the write if another turn starts after confirmation.
    when connection, workspace, session and directory match the preview. Selected-part
    and turn deletes capture the preview `revision` before reading the native message
    and require exact index-kind parity. The submitted `revision` and sorted `indexes`
-   bind directly to `planPrune` under the
+   bind directly to the prune plan under the
    [transactional check](#identity-transaction-and-replay)
-   ([planner.ts](../packages/opencode-plugins/src/opencode/session-pruning/planner.ts));
+   ([cleanup/mod.rs](../packages/server-rs/src/sessions/history/native/cleanup/mod.rs));
    the client requires a `pruned` reply matching `messageID`, `removedCount` and a
    valid `revision`.
 3. **Rejection**: Ambiguous local parts fail before HTTP
@@ -135,24 +124,16 @@ with the [dialog tests](../packages/rune-app/src/chat/message_actions/tests/dial
 ## Why is a media file still on disk after cleanup?
 
 Start with the message's [result and receipt](#identity-transaction-and-replay).
-In the [batch fixture](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts),
-two messages release private media in one transaction. The database accepts
-the receipt for `m_ok` and ignores the insert for `m_fail`. Only `m_ok`
-commits its edit. The second message keeps its media row, reference and file.
-
 Distinguish three cases before interpreting the file:
 
-- **The slice ended early.** The [service](../packages/opencode-plugins/src/opencode/session-pruning/service.ts)
-  advances by the number of returned entries and rechecks authorization
-  for the next slice. Look for the message there.
-- **The write rolled back.** A [savepoint](../packages/opencode-plugins/src/opencode/session-pruning/transaction.ts)
-  isolates a rejected message. If the outer transaction aborts, even earlier
-  edits in that slice roll back. Compare [both outcomes](../packages/opencode-plugins/src/opencode/session-pruning/history.test.ts).
-- **The edit committed.** [Disk cleanup](../packages/opencode-plugins/src/opencode/session-pruning/media-blob.ts)
-  runs after commit. Under a new write lock it checks for any `blob_v2` row
-  with the same hash. A [second session or standalone row](../packages/opencode-plugins/src/opencode/session-pruning/media-blob.test.ts)
-  can keep the file. A busy database or failed unlink can also leave it in place.
-
+- **The slice ended early.** A batch commits in short locks
+  ([prune.rs](../packages/server-rs/src/sessions/history/native/cleanup/prune.rs));
+  look for the message in a later slice.
+- **The write rolled back.** A savepoint isolates a rejected message. If the outer
+  transaction aborts, even earlier edits in that slice roll back.
+- **The edit committed.** Disk cleanup runs after commit and deletes a listed file
+  only when no `blob_v2` row names its hash: a second session or standalone row
+  keeps it. A busy database or failed unlink can also leave it in place.
 For a lost response, follow [batch recovery](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
 Never delete a file manually based on one message's receipt.
 

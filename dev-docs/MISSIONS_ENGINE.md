@@ -112,7 +112,7 @@ The engine has no launch limit, end date or token budget. A Mission that had one
 
 This starts once something connected the server to OpenCode; until then, and until the file has its name, Mission requests answer 503. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
 
-A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions and the log says why. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, a plugin found in OpenCode is removed again (`bundled_plugins/lifecycle/retire.rs`).
+A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions and the log says why. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, a plugin found in OpenCode is removed again (`packages/server-rs/src/older_install.rs`).
 
 Native fixtures and debug builds create no record unless they set `CODENOMAD_MISSIONS_ENGINE=server`, so trying one leaves the installed application's Missions where they are.
 
