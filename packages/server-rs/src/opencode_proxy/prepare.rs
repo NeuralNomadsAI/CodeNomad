@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{
-    check_ordinary_session, directory_identity, foreign, same_directory, same_directory_off_thread,
-    verify_ordinary_session_before,
+    check_ordinary_session, directory_identity, foreign, is_session_deletion, same_directory,
+    same_directory_off_thread, verify_ordinary_session_before,
 };
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
@@ -341,20 +341,22 @@ pub(super) async fn prepare_relay(
             return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
         }
         if head.method != Method::GET {
-            let exact_root = tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-                _ = app.native.wait_retired(&endpoint) => {
-                    return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-                }
-                _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
-                result = tokio::time::timeout_at(
-                    proof_budget.deadline,
-                    Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
-                ) => {
-                    result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
-                },
-            };
+            // Git's proof of the opened folder guards writes into it; a deletion's own folder is proved above.
+            let exact_root = is_session_deletion(session.as_deref(), &route, &head.method)
+                || tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => {
+                        return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+                    }
+                    _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
+                    result = tokio::time::timeout_at(
+                        proof_budget.deadline,
+                        Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
+                    ) => {
+                        result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
+                    },
+                };
             if !exact_root {
                 return Ok(PreparedRelay::Response(unavailable()));
             }

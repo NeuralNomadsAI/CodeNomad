@@ -162,8 +162,10 @@ pub(super) async fn verify_non_input_mutation_under_fence(
     recheck: &InputRecheck<'_>,
     session: &str,
     extra_mutation_dirs: &[ExtraMutationDir],
+    deletion: bool,
 ) -> Result<(), Error> {
-    let verify_under_fence = Box::pin(verify_session_and_dirs_under_fence(recheck, session, extra_mutation_dirs));
+    let verify_under_fence =
+        Box::pin(verify_session_and_dirs_under_fence(recheck, session, extra_mutation_dirs, deletion));
     tokio::select! {
         biased;
         _ = recheck.principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
@@ -187,6 +189,7 @@ async fn verify_session_and_dirs_under_fence(
     recheck: &InputRecheck<'_>,
     session: &str,
     extra_mutation_dirs: &[ExtraMutationDir],
+    deletion: bool,
 ) -> Result<(), Error> {
     let fresh = crate::opencode::session_record_before(recheck.app, recheck.endpoint, session, recheck.proof_budget)
         .await
@@ -204,7 +207,7 @@ async fn verify_session_and_dirs_under_fence(
     {
         return Err(foreign());
     }
-    verify_target_and_extra_checkouts(recheck, fresh_dir, extra_mutation_dirs).await?;
+    verify_target_and_extra_checkouts(recheck, fresh_dir, extra_mutation_dirs, deletion).await?;
     // Final synchronous physical-identity and liveness checks after all `.await`s
     // so no alias or checkout can retarget while probing another location.
     verify_physical_liveness_sync(recheck, extra_mutation_dirs)
@@ -214,6 +217,7 @@ async fn verify_target_and_extra_checkouts(
     recheck: &InputRecheck<'_>,
     fresh_dir: &str,
     extra_mutation_dirs: &[ExtraMutationDir],
+    deletion: bool,
 ) -> Result<(), Error> {
     if let (Some((_, physical, _)), Some(admitted)) = (recheck.initial_identity, recheck.input_checkout) {
         if !Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
@@ -227,7 +231,7 @@ async fn verify_target_and_extra_checkouts(
         {
             return Err(foreign());
         }
-    } else if !Box::pin(crate::worktrees::owns(recheck.app, recheck.workspace, fresh_dir)).await {
+    } else if !Box::pin(crate::worktrees::owns_location(recheck.app, recheck.workspace, fresh_dir, deletion)).await {
         return Err(foreign());
     }
     for (_raw, physical, _initial_id, proof) in extra_mutation_dirs {
