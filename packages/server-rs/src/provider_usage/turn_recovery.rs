@@ -54,8 +54,10 @@ pub(super) fn observe(app: &Shared, endpoint: &Arc<Endpoint>, state: &Arc<Connec
         Refusal::Retrying { quota }
     };
     let accounts = &app.provider_usage.accounts;
-    // Only a stopped turn can concern a provider without accounts to choose from.
-    if (matches!(refusal, Refusal::Retrying { .. }) && !accounts.any_enabled(app))
+    // Only a stopped turn can concern a provider without accounts to choose from. A pause after the user changed
+    // account is looked at all the same: the retry that follows belongs to the account they chose.
+    let changed = || state.inner.lock().unwrap().marks.manual_change_after_step(&session_id, now_ms() as f64);
+    if (matches!(refusal, Refusal::Retrying { .. }) && !accounts.any_enabled(app) && !changed())
         || event["location"].get("workspaceID").is_some()
         || state
             .recoveries

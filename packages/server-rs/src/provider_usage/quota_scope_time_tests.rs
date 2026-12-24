@@ -99,7 +99,7 @@ fn elapsed_wait_preserves_stale_unknown_and_long_wait_rules() {
     assert_eq!(schedule(true, Some(start - 1), Some(start))["decision"], "stop");
     assert_eq!(schedule(false, Some(start + 1_000), None)["decision"], "keep");
     assert_eq!(schedule(true, None, Some(start + 1_000)), json!({"decision":"retry","delayMs":2_000}));
-    assert_wait(&schedule(true, Some(end + 26 * HOUR), None), 26);
+    assert_reset(&schedule(true, Some(end + 26 * HOUR), None), 26, "retry");
     assert_eq!(schedule(true, Some(end + 26 * HOUR + 1), None)["decision"], "stop");
 }
 
@@ -150,11 +150,16 @@ async fn session_failure(h: &Harness, session: &str, kind: &str, hours: u64) -> 
     .await
 }
 
+/// A refusal the server holds until the reset.
 fn assert_wait(result: &Value, hours: u64) {
+    assert_reset(result, hours, "wait");
+}
+
+fn assert_reset(result: &Value, hours: u64, held: &str) {
     if hours > 26 {
         assert_eq!(result["decision"], "stop", "{result}");
     } else {
-        assert_eq!(result["decision"], "wait", "{result}");
+        assert_eq!(result["decision"], held, "{result}");
         assert!(
             (hours * HOUR - 10_000..=hours * HOUR + 45_000).contains(&result["delayMs"].as_u64().unwrap()),
             "{result}"

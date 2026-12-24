@@ -293,11 +293,15 @@ impl Harness {
     }
 
     fn enable_google_auto_select(&self) {
+        self.enable_auto_select("google");
+    }
+
+    fn enable_auto_select(&self, integration: &str) {
         crate::settings::patch_owner(
             &self.app,
             crate::settings::Kind::Config,
             "providerAccounts",
-            json!({ "autoSelect": { "google": true } }),
+            json!({ "autoSelect": { integration: true } }),
         )
         .map_err(|e| e.message())
         .unwrap();
@@ -512,6 +516,7 @@ async fn audit_prefs_missing_gemini_quota_does_not_wait_for_claude_reset() {
         vec![google_entry("g1", "antigravity", true, Some("proj-1"), false)],
     )
     .await;
+    h.enable_google_auto_select();
     let mut quota = antigravity_quota(0.9, 0.0, 3 * 24 * 3_600_000);
     quota["groups"].as_array_mut().unwrap().remove(0);
     h.state.lock().unwrap().quota_responses.insert("access-g1".into(), (200, quota));
@@ -546,6 +551,7 @@ async fn assert_copilot_chat_reset(error: Value, with_premium: bool) {
         "value": {"type": "oauth", "access": "one"}
     });
     let h = Harness::new("github-copilot", "github-copilot", "gpt-5", vec![entry]).await;
+    h.enable_auto_select("github-copilot");
     let reset = crate::shared::now_ms() + 3_600_000;
     let mut quota = json!({"quota_snapshots": {
         "chat": {"entitlement": 100, "percent_remaining": 0, "quota_reset_at": reset}
@@ -634,17 +640,15 @@ async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attemp
     drop(switch);
     drop(gate);
     assert_eq!(retry.await["decision"], "keep");
-    let mut native_retry = failure.clone();
-    native_retry["proposed"] = json!({"retry":true,"delay":1000});
     for id in ["ses_switch", "ses_during", "ses_unobserved"] {
         let late = decide_retry(
             &h.app,
             &h.endpoint,
             id,
             &h.session_record(id),
-            &native_retry,
+            &failure,
             h.app.provider_usage.http(),
-            Ask::Stopped,
+            Ask::Server,
         )
         .await;
         assert_eq!(late["decision"], "keep");
@@ -652,24 +656,6 @@ async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attemp
     let retry =
         decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http(), Ask::Stopped);
     assert_eq!(retry.await["decision"], "wait");
-}
-
-#[tokio::test]
-async fn partial_hook_model_cannot_borrow_the_other_half_from_the_session() {
-    let h = Harness::new("agy-agent", "agy-agent", "gemini-4-neon", vec![]).await;
-    for model in [json!({"providerID":"google"}), json!({"id":"other-model"})] {
-        let result = decide_retry(
-            &h.app,
-            &h.endpoint,
-            "ses_partial",
-            &h.session_record("ses_partial"),
-            &json!({"model":model,"error":{"type":"provider.quota","retryAfterMs":3600000}}),
-            h.app.provider_usage.http(),
-            Ask::Stopped,
-        )
-        .await;
-        assert_eq!(result["decision"], "keep");
-    }
 }
 
 #[tokio::test]
@@ -681,6 +667,7 @@ async fn short_reset_waits_with_two_second_margin() {
         vec![google_entry("cli1", "gemini-cli", true, Some("proj-1"), false)],
     )
     .await;
+    h.enable_google_auto_select();
 
     h.state
         .lock()

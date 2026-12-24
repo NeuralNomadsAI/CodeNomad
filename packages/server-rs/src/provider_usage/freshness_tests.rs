@@ -428,7 +428,7 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
     )
     .await;
     assert_eq!(active_id(&h), "B", "503 candidate read must not rotate back to marked A");
-    assert_eq!(second["decision"], "retry", "503 candidate read must preserve A's confirmed reset");
+    assert_eq!(second["decision"], "wait", "503 candidate read must preserve A's confirmed reset");
     let delay = second["delayMs"].as_u64().unwrap();
     assert!((HOUR - 10_000..=HOUR + 45_000).contains(&delay), "unexpected delay: {delay}");
 

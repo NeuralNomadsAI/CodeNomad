@@ -13,8 +13,8 @@ use super::{
         COPILOT_WINDOWS, Evidence, FailureKind, Limit, QuotaMarks, error_reset, is_limit_error, parse_limit_name,
     },
     selection::{
-        Activation, Leave, ReadState, Rotation, accepts_method, adapter_for_provider, build_credential,
-        native_credentials, native_integration, native_provider, read_credential_quota,
+        Activation, ConnectionState, Leave, ReadState, Rotation, accepts_method, adapter_for_provider,
+        build_credential, native_credentials, native_integration, native_provider, read_credential_quota,
     },
     shared::Http,
 };
@@ -557,7 +557,26 @@ pub(super) async fn decide_retry(
         decision
     };
 
-    tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep())
+    let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
+    // OpenCode tries again after this pause within the same step, without another step-start event.
+    if ask == Ask::Server && decision["decision"] == "keep" {
+        restamp_after_manual_change(&state, session_id, provider_id, model_id, started);
+    }
+    decision
+}
+
+/// A retry that follows the user's account change belongs to the account they chose.
+fn restamp_after_manual_change(
+    state: &ConnectionState,
+    session_id: &str,
+    provider_id: &str,
+    model_id: &str,
+    started: u64,
+) {
+    let mut inner = state.inner.lock().unwrap();
+    if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
+        inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
+    }
 }
 
 pub(super) fn schedule_retry(
