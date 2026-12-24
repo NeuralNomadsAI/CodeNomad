@@ -252,6 +252,24 @@ async fn a_model_picked_while_the_refusal_is_handled_gets_no_restart_and_no_wait
 }
 
 #[tokio::test]
+async fn a_second_refusal_sent_before_the_change_does_not_leave_the_new_account() {
+    let h = accounts([100.0, 20.0, 20.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    let (captured, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    h.state.lock().unwrap().credential_hold = Some((1, captured.clone(), release.clone()));
+    let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+    event(&h, "evt_first", "session.execution.failed", failure.clone());
+    captured.notified().await;
+    // The same conversation sends again and is refused while the first refusal is being dealt with.
+    let step = json!({"sessionID": SESSION, "started": now_ms(), "model": {"providerID": "openai", "id": "model-1"}});
+    event(&h, "evt_step", "session.step.started", step);
+    event(&h, "evt_second", "session.execution.failed", failure);
+    release.notify_one();
+    settled(&h).await;
+    assert_eq!(active(&h), "two");
+}
+
+#[tokio::test]
 async fn the_waits_are_announced_and_cancelling_one_removes_it() {
     let (h, wait) = all_full("evt_shown").await;
     let sub = h.app.events.subscribe();

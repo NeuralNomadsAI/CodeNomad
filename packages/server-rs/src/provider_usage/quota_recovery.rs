@@ -377,12 +377,16 @@ pub(super) async fn decide_retry(
             if inner.epoch != epoch {
                 return keep();
             }
-            inner.marks.retry_started(
-                session_id,
-                now_ms() as f64,
-                Some(provider_id.to_owned()),
-                Some(model_id.to_owned()),
-            );
+            // An ended turn retries nothing: its restart opens its own step, and a request that left
+            // before the change must still count as the old account's.
+            if ask != Ask::Stopped {
+                inner.marks.retry_started(
+                    session_id,
+                    now_ms() as f64,
+                    Some(provider_id.to_owned()),
+                    Some(model_id.to_owned()),
+                );
+            }
             retry_after(ROTATED_RETRY_DELAY_MS)
         };
         let mut confirmed_exhausted = is_explicit_quota;
