@@ -1,9 +1,7 @@
 use super::{
     Reply, Restored, apply_connected_with_meta, choose_destination, connection, disconnected,
     saved_server,
-    sessions::{
-        self, bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
-    },
+    sessions::{self, bind, bind_created, dismiss_origin_panel, retire_session, select_again},
     stream::{spawn_detached_reconcile, spawn_detached_reconcile_with},
 };
 #[cfg(target_arch = "wasm32")]
@@ -439,12 +437,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         s.phase = Phase::Failed;
                     }
                     dismiss_origin_panel(s, dismiss, tx);
-                    let ticket = sel.ticket.or(retry_ticket);
-                    if sel.close_mission_reader {
-                        retry_mission_conversation(s, b.session, ticket, sel.mission_navigation);
-                    } else {
-                        choose_destination(s, b.session, ticket, tx);
-                    }
+                    select_again(
+                        s,
+                        b.session,
+                        sel.ticket.or(retry_ticket),
+                        sel.close_mission_reader,
+                        sel.mission_navigation,
+                        tx,
+                    );
                 } else {
                     if sel.cold.as_ref().is_some_and(|c| !c.placement_current()) {
                         let ticket = sel
@@ -476,11 +476,28 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             } else if let Some((id, step)) = sel.unanswered.take().filter(|(id, _)| {
                 // The conversation on screen keeps what it shows; only another one is awaited.
                 !auth_required
+                    && !selection_blocked
+                    && !stopped_during_pending_overflow
+                    && s.screen
+                        .launcher()
+                        .and_then(|l| l.project.as_ref())
+                        .is_some_and(|p| !stopped_during_pending.contains_key(&p.id))
                     && !sel.rebinding_failed
                     && (s.screen.is_launcher() || selected.as_deref() != Some(id.as_str()))
             }) {
                 dismiss_origin_panel(s, dismiss, tx);
-                sessions::await_answer(s, id, step, sel);
+                if stale_connection {
+                    select_again(
+                        s,
+                        id,
+                        sel.ticket,
+                        sel.close_mission_reader,
+                        sel.mission_navigation,
+                        tx,
+                    );
+                } else {
+                    sessions::await_answer(s, id, step, sel);
+                }
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;

@@ -3,6 +3,7 @@
 use super::{
     Backend,
     cold_selection_occurrence_tests::{fixture_backend, session_backend, workspace_runtime},
+    selection::Answer,
 };
 use crate::{Phase, State, files::test_http};
 use rune::Runtime;
@@ -102,6 +103,73 @@ fn an_unanswered_conversation_stays_chosen_and_opens_once_answered() {
         assert_eq!(rt.state.chat_title, "Title ses-slow");
         assert_eq!(super::pending_selection(&rt.state), None);
     }
+}
+
+fn launcher(rt: &mut Runtime<State>) -> &mut super::Launcher {
+    rt.state.screen.launcher_mut().unwrap()
+}
+
+#[test]
+fn a_workspace_stopped_meanwhile_is_not_waited_for() {
+    let (backend, _live) = server(Arc::new(AtomicU16::new(502)));
+    let (mut rt, woken) = runtime(&backend, &["ses-init", "ses-slow"]);
+    rt.update(|s, tx| super::choose(s, "ses-slow".into(), tx));
+    launcher(&mut rt)
+        .stopped_during_pending
+        .insert("owned".into(), (false, false));
+    until(&mut rt, &woken, job_done);
+    assert!(!launcher(&mut rt).has_pending_selection());
+}
+
+#[test]
+fn a_replaced_connection_is_asked_at_once() {
+    let (backend, _live) = server(Arc::new(AtomicU16::new(502)));
+    let (mut rt, woken) = runtime(&backend, &["ses-init", "ses-slow"]);
+    rt.update(|s, tx| super::choose(s, "ses-slow".into(), tx));
+    launcher(&mut rt).connection_generation += 1;
+    until(&mut rt, &woken, |s| {
+        let l = s.screen.launcher().unwrap();
+        l.pending_connection_generation == l.connection_generation
+    });
+    let l = launcher(&mut rt);
+    assert!(l.pending && !l.awaits_selection(), "a new job, not a pause");
+    assert!(l.has_pending_selection());
+}
+
+#[test]
+fn an_answer_waits_for_what_still_leaves_the_conversation_on_screen() {
+    let status = Arc::new(AtomicU16::new(502));
+    let (backend, _live) = server(status.clone());
+    let (mut rt, woken) = runtime(&backend, &["ses-init", "ses-slow"]);
+    rt.update(|s, tx| super::choose(s, "ses-slow".into(), tx));
+    until(&mut rt, &woken, job_done);
+    rt.state.status_permissions.fixture_writing(true);
+    launcher(&mut rt).rebind_after_send = Some("ses-init".into());
+    status.store(200, SeqCst);
+    until(&mut rt, &woken, |s| {
+        let pending = s.screen.launcher().unwrap().pending_selection.as_ref();
+        matches!(
+            pending.and_then(|p| p.answer.as_ref()),
+            Some(Answer::Awaited(answered, _)) if !answered.is_empty()
+        )
+    });
+    assert_awaited(&rt, "Title ses-slow");
+
+    // Once it has left, the choice opens: the conversation left is not rebound over it.
+    rt.state.status_permissions.fixture_writing(false);
+    until(&mut rt, &woken, |s| shown(s) == Some("ses-slow"));
+}
+
+#[test]
+fn a_server_that_cannot_be_reached_is_not_waited_for() {
+    let nowhere = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let backend = session_backend(&nowhere, "ses-a");
+    let error = crate::platform::block_on(backend.staged_revert()).unwrap_err();
+    assert!(
+        error.to_string().starts_with("error sending request"),
+        "{error}"
+    );
+    assert!(!crate::catalog::unanswered(&error), "{error}");
 }
 
 #[test]

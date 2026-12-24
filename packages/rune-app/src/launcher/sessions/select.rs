@@ -286,13 +286,20 @@ pub(crate) fn choose_mission_conversation(
     }
 }
 
-pub(in crate::launcher) fn retry_mission_conversation(
+/// Selects `id` on the connection that replaced the one the finished job asked.
+pub(in crate::launcher) fn select_again(
     s: &mut State,
     id: String,
     ticket: Option<u64>,
+    close_mission_reader: bool,
     mission_navigation: Option<MissionNavigation>,
+    tx: &mut Tx,
 ) {
-    choose_from_inner(s, vec![(id, None)], None, ticket, true, mission_navigation);
+    if close_mission_reader {
+        choose_from_inner(s, vec![(id, None)], None, ticket, true, mission_navigation);
+    } else {
+        choose_destination(s, id, ticket, tx);
+    }
 }
 
 pub(in crate::launcher) fn reveal_mission_question(

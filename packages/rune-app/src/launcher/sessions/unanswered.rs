@@ -156,14 +156,18 @@ pub(in crate::launcher) fn poll_awaited(s: &mut State, tx: &mut Tx) -> bool {
     let Some(Answer::Awaited(answered, step)) = &pending.answer else {
         return false;
     };
-    let left = pending.ticket != ticket
-        || pending.cold.as_ref().is_none_or(|cold| {
-            l.project
-                .as_ref()
-                .is_none_or(|project| project.id != cold.candidate.workspace)
-        });
+    let other_project = pending.cold.as_ref().is_none_or(|cold| {
+        l.project
+            .as_ref()
+            .is_none_or(|project| project.id != cold.candidate.workspace)
+    });
+    let left = other_project || pending.ticket != ticket;
+    // A send or a permission answer still leaving from the conversation on screen is not cut off.
+    let leaving =
+        l.rebind_after_send.is_some() && (s.composer.pending() || s.status_permissions.writing());
     // A new connection is asked at once: the probe still holds the previous one.
-    let ready = !l.pending
+    let ready = !leaving
+        && !l.pending
         && !l.authentication_required
         && (pending.connection_generation != l.connection_generation
             || answered.try_recv().is_ok());
@@ -174,7 +178,9 @@ pub(in crate::launcher) fn poll_awaited(s: &mut State, tx: &mut Tx) -> bool {
     let Some(pending) = l.pending_selection.take() else {
         return false;
     };
-    if left {
+    if other_project {
+        // The reading position on screen belongs to the new tab.
+    } else if left {
         super::super::selection::restore_aborted_warm_preview(s, pending.has_warm(), tx);
     } else if let Some(cold) = pending.cold {
         let retried = cold.retried;

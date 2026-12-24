@@ -79,7 +79,12 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             return Some(None);
         }
-        if !s.composer.pending() && !l.pending && !s.status_permissions.writing() {
+        // Rebinding the conversation on screen would drop the one still awaited.
+        if !s.composer.pending()
+            && !l.pending
+            && !s.status_permissions.writing()
+            && !l.awaits_selection()
+        {
             return Some(Some(id.clone()));
         }
         None
