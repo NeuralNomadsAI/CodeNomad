@@ -531,6 +531,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= workspace::sync_no_session_draft(s);
     changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
+    // After the agent and `@` replies above.
+    changed |= composer::agents_refresh::poll(s, now, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);
