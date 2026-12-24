@@ -158,12 +158,6 @@ impl Window {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::settings) fn cancel_speech_drafts(&mut self) {
-        let mut prefs = self.shared.borrow_mut();
-        self.speech.cancel_drafts(&mut prefs);
-    }
-
     pub(super) fn new(shared: Rc<RefCell<Preferences>>, token: Rc<Cell<bool>>) -> Self {
         Self {
             shared,

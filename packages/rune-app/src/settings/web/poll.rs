@@ -186,6 +186,7 @@ impl Panel {
             wake,
             self.shown && paired && self.section == Section::Missions,
         );
+        self.speech.sound.shown = self.shown && self.section == Section::Providers;
         let speech = if paired {
             self.speech
                 .poll(prefs, wake, self.shown && self.section == Section::Voice)

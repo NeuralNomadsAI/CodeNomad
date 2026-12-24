@@ -40,19 +40,20 @@ pub(crate) enum Voice {
     Device,
 }
 
-/// The server's voice when it is configured and gives audio in this mode and format, else the
-/// device's.
+/// The server's voice when it is configured, gives audio in this mode and format and this device
+/// has not chosen its own, else the device's.
 pub(crate) fn voice(
     caps: Option<&SpeechCapabilities>,
     mode: SpeechPlaybackMode,
     format: SpeechTtsFormat,
 ) -> Option<Voice> {
-    let server = caps.is_some_and(|caps| {
-        caps.available
-            && caps.supports_tts
-            && caps.tts_configured
-            && speech_playback_support(mode, format, caps) == SpeechPlaybackSupport::Available
-    });
+    let server = !system_voice::chosen()
+        && caps.is_some_and(|caps| {
+            caps.available
+                && caps.supports_tts
+                && caps.tts_configured
+                && speech_playback_support(mode, format, caps) == SpeechPlaybackSupport::Available
+        });
     if server {
         Some(Voice::Server)
     } else {
@@ -137,6 +138,9 @@ mod tests {
             assert_eq!(of(Some(&caps(true)), SpeechTtsFormat::Mp3), fallback);
             assert_eq!(of(Some(&caps(false)), wav), fallback);
             assert_eq!(of(None, wav), fallback);
+            // This device's choice wins over a configured server.
+            system_voice::choose(true);
+            assert_eq!(of(Some(&caps(true)), wav), fallback);
         }
     }
 }

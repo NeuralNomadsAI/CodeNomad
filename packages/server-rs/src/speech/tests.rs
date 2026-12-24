@@ -2,6 +2,7 @@
 //! desktop engine & consent profile stores, transcription fallback/redaction/cancellation,
 //! binary streaming synthesis cancellation, and Remote Control admission.
 mod capabilities_and_desktop;
+mod providers;
 mod remote_control;
 mod synthesize;
 mod transcribe;

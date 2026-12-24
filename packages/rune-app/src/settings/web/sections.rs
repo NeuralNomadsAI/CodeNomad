@@ -171,13 +171,22 @@ pub(super) fn body(
         Section::Providers => {
             let available =
                 prefs.can_retry() && prefs.provider_target.as_ref().is_some_and(Target::online);
-            providers::content(
-                &panel.catalog,
-                available,
-                layers,
-                |s: &mut State| &mut s.settings.web.catalog,
-                may_enter_websearch_key(s).then_some(may_enter_websearch_key),
-            )
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(providers::content(
+                    &panel.catalog,
+                    available,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.catalog,
+                    may_enter_websearch_key(s).then_some(may_enter_websearch_key),
+                ))
+                .child(panel.speech.sound_view(
+                    &s.settings.shared,
+                    panel.shown && panel.section == Section::Providers,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.speech,
+                ))
         }
         Section::Servers => panel.servers.view(
             &s.settings.shared,
@@ -259,6 +268,7 @@ pub(super) fn body(
             panel.shown && panel.section == Section::Voice,
             layers,
             |s: &mut State| &mut s.settings.web.speech,
+            |s: &mut State, _| crate::settings::open_providers(s),
         ),
         Section::Notifications => col()
             .full_width()
