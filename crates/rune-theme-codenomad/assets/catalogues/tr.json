@@ -3341,7 +3341,6 @@
   "settings.speech.testPlayback.stop": "Örneği durdur",
   "settings.speech.ttsFormat.title": "Çıktı formatı",
   "settings.speech.ttsModel.title": "Konuşma modeli",
-  "settings.speech.ttsVoice.title": "Varsayılan ses",
   "settings.title": "Ayarlar",
   "settings.usage.activeDays": "Etkin günler",
   "settings.usage.activity": "Günlük etkinlik",

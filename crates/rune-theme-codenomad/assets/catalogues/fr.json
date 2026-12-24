@@ -3343,7 +3343,6 @@
   "settings.speech.testPlayback.stop": "Arrêter l'extrait",
   "settings.speech.ttsFormat.title": "Format de sortie",
   "settings.speech.ttsModel.title": "Modèle vocal",
-  "settings.speech.ttsVoice.title": "Voix par défaut",
   "settings.title": "Paramètres",
   "settings.usage.activeDays": "Jours actifs",
   "settings.usage.activity": "Activité quotidienne",

@@ -165,7 +165,7 @@ impl Speech {
         if self.save_failed(prefs, Card::Playback) {
             notes.push(inline_error(t("settings.speech.save.error")));
         }
-        let provider_row = chrome::account_picker_row(
+        let provider_row = chrome::aligned_picker_row(
             t("settings.voice.playback.title"),
             provider_picker,
             [add, test],
@@ -177,7 +177,7 @@ impl Speech {
                 &self.voice,
                 "speech-tts-voice",
                 "speech-save",
-                t("settings.speech.ttsVoice.title"),
+                t("settings.voice.conversation.voice"),
                 !ready,
                 saving,
                 move |s: &mut S| &mut access(s).voice.edit,

@@ -3339,7 +3339,6 @@
   "settings.speech.testPlayback.stop": "サンプルを停止",
   "settings.speech.ttsFormat.title": "出力形式",
   "settings.speech.ttsModel.title": "音声モデル",
-  "settings.speech.ttsVoice.title": "既定の音声",
   "settings.title": "設定",
   "settings.usage.activeDays": "活動日数",
   "settings.usage.activity": "日別の活動",

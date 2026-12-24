@@ -8,7 +8,7 @@ Enregistrez un fournisseur vocal dans **Paramètres → Fournisseurs → Voix**,
 
 1. Dans **Fournisseurs**, dépliez **Voix**. Dans la liste, choisissez **OpenAI** (transcrit, lit à voix haute, converse), **Gemini** (converse) ou **Service compatible** (un autre service doté d’une API vocale compatible OpenAI), puis **Connecter**. OpenAI et Gemini demandent la **Clé API** ; un service compatible demande son nom, son URL de base, sa clé et ses modèles. Cliquez sur **Continuer**. Ce groupe ne demande aucun projet ouvert.
 2. Dans **Voix**, dans la liste **Dictée**, choisissez un fournisseur qui transcrit, ou [Hex, Dictée Windows ou Système](#desktop-dictation) quand ils sont proposés.
-3. Dans la liste **Lecture**, choisissez un fournisseur, ou **Système** pour les voix de l’appareil sous Windows et Android, un choix propre à cet appareil. Saisissez au besoin une **Voix par défaut** (vide, le fournisseur garde la sienne) et cliquez sur **Enregistrer**. **Mode de lecture** et **Format de sortie** suivent, sauf quand **Système** lit.
+3. Dans la liste **Lecture**, choisissez un fournisseur, ou **Système** pour les voix de l’appareil sous Windows et Android, un choix propre à cet appareil. Saisissez au besoin une **Voix** (vide, le fournisseur garde la sienne) et cliquez sur **Enregistrer**. **Mode de lecture** et **Format de sortie** suivent, sauf quand **Système** lit.
 
 Les listes s’enregistrent dès le choix. Chacune propose ce qui fonctionne, plus le choix actuel. Le **+** à côté (**Ajouter un fournisseur vocal**) ouvre ce groupe. Un problème s’affiche sous sa ligne.
 
@@ -21,8 +21,8 @@ Le backend peut aussi utiliser `OPENAI_API_KEY`, uniquement avec `OPENAI_BASE_UR
 | URL de base | Racine de l’API d’un service compatible, par exemple `https://api.openai.com/v1`. L’entrée utilise `audio/transcriptions` ; la sortie utilise `realtime` (WebSocket, WAV) pour les modèles `gpt-realtime-*` et `audio/speech` pour les autres modèles TTS. |
 | Modèle de transcription | `gpt-transcribe` par défaut pour OpenAI. Laissez vide sur un service compatible qui ne transcrit pas. |
 | Modèle vocal | `gpt-realtime-2.1-mini` par défaut pour OpenAI. Laissez vide sur un service compatible qui ne lit pas à voix haute. |
-| Modèle de conversation | Obligatoire pour Gemini Live (**Gemini**) et OpenAI Realtime (**OpenAI**). Prérempli tant que le fournisseur n’a pas de clé enregistrée. |
-| Voix par défaut | Identifiant de voix du fournisseur ; `alloy` par défaut. Chaque fournisseur garde la sienne. |
+| Modèle de conversation | Obligatoire pour Gemini Live (**Gemini**) et OpenAI Realtime (**OpenAI**). Prérempli tant qu’aucun n’est enregistré. |
+| Voix (Lecture) | Identifiant de voix du fournisseur ; `alloy` par défaut. Chaque fournisseur garde la sienne. |
 | Flux continu | Valeur par défaut. Commence la lecture à l’arrivée de l’audio, si le fournisseur et le navigateur prennent en charge le format sélectionné. |
 | Mis en mémoire tampon | Attend la réponse audio complète avant lecture. |
 | Format de sortie | `mp3`, `wav`, `opus` ou `aac` ; par défaut `mp3`. La compatibilité varie selon le navigateur/fournisseur. |

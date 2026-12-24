@@ -1,6 +1,6 @@
 use super::{super::Speech, Field, Form, Removal};
 use crate::settings::preferences::Preferences;
-use codenomad_client::settings::speech::{SoundKey, SoundProvider};
+use codenomad_client::settings::speech::{SUGGESTED_OPENAI_LIVE_MODEL, SoundKey, SoundProvider};
 use rune::TextEdit;
 use serde_json::json;
 
@@ -76,6 +76,20 @@ fn connecting_a_service_saves_nothing_without_a_key_then_the_suggested_model_wit
             json!({"soundProviders": {"gemini": {"apiKey": "key", "liveModel": "gemini-live-1"}}})
         )
     );
+}
+
+#[test]
+fn a_key_without_a_conversation_model_is_offered_the_suggested_one() {
+    for key in [SoundKey::Saved, SoundKey::Environment] {
+        let form = Form::edit(&SoundProvider {
+            id: "openai".into(),
+            name: "OpenAI".into(),
+            key,
+            ..Default::default()
+        });
+        let entry = json!({"openai": {"liveModel": SUGGESTED_OPENAI_LIVE_MODEL}});
+        assert_eq!(form.patch(), Some(json!({"soundProviders": entry})));
+    }
 }
 
 #[test]

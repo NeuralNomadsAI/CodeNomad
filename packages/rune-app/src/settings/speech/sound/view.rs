@@ -91,8 +91,10 @@ impl Speech {
                 "settings.providers.empty.noConfiguredProviders",
             )));
         }
-        for provider in listed {
-            body = body.child(self.provider_card(shared, provider, disabled, access));
+        let count = listed.len();
+        for (index, provider) in listed.into_iter().enumerate() {
+            let last = index + 1 == count;
+            body = body.child(self.provider_card(shared, provider, disabled, last, access));
         }
         body
     }
@@ -170,6 +172,7 @@ impl Speech {
         shared: &Rc<RefCell<Preferences>>,
         provider: &SoundProvider,
         disabled: bool,
+        last: bool,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         let id = provider.id.clone();
@@ -232,7 +235,7 @@ impl Speech {
         if let Some(&(_, removal)) = confirm.filter(|(on, _)| *on == id) {
             card = card.child(self.removal(shared, provider, removal, disabled, access));
         }
-        chrome::card(card).key(format!("sound-provider-{id}"))
+        chrome::listed_card(card, last).key(format!("sound-provider-{id}"))
     }
 
     /// Whether the Voice page has this provider chosen for something.

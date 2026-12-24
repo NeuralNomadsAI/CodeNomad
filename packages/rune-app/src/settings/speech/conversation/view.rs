@@ -155,7 +155,7 @@ impl VoiceConversation {
         } else if self.engine_save_failed {
             notes.push(inline_error(t("settings.voice.conversation.saveError")));
         }
-        let engine_row = chrome::account_picker_row(
+        let engine_row = chrome::aligned_picker_row(
             t("settings.voice.conversation.title"),
             engine_picker,
             [add],

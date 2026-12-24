@@ -3339,7 +3339,6 @@
   "settings.speech.testPlayback.stop": "停止示例",
   "settings.speech.ttsFormat.title": "输出格式",
   "settings.speech.ttsModel.title": "语音模型",
-  "settings.speech.ttsVoice.title": "默认语音",
   "settings.title": "设置",
   "settings.usage.activeDays": "活跃天数",
   "settings.usage.activity": "每日活动",

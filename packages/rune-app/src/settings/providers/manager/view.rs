@@ -50,11 +50,13 @@ impl Manager {
                             "settings.providers.empty.noConfiguredProviders",
                         )));
                     } else {
-                        for provider in configured {
+                        let count = configured.len();
+                        for (index, provider) in configured.into_iter().enumerate() {
                             body = body.child(accounts::card(
                                 catalog,
                                 provider,
                                 mgr.location_stale(),
+                                index + 1 == count,
                                 layers,
                                 access,
                             ));

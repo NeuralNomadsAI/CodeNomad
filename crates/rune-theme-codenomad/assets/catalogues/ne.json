@@ -3341,7 +3341,6 @@
   "settings.speech.testPlayback.stop": "नमूना रोक्नुहोस्",
   "settings.speech.ttsFormat.title": "आउटपुट ढाँचा",
   "settings.speech.ttsModel.title": "वाचन मोडेल (TTS)",
-  "settings.speech.ttsVoice.title": "पूर्वनिर्धारित आवाज",
   "settings.title": "सेटिङहरू",
   "settings.usage.activeDays": "सक्रिय दिन",
   "settings.usage.activity": "दैनिक गतिविधि",

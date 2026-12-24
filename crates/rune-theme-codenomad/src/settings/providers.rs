@@ -46,6 +46,22 @@ pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<It
     setting_row_with_info(label, None, controls)
 }
 
+/// [`account_picker_row`] with its buttons before the list when wide, which then spans the same
+/// width as the pickers and fields under it.
+pub fn aligned_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
+    if stacked_controls() {
+        return account_picker_row(label, picker, actions);
+    }
+    let controls = row()
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .children(actions)
+        .child(el().shrink().min_w(0.0).child(picker));
+    setting_row_with_info(label, None, controls)
+}
+
 /// Compact bordered icon button for provider accounts and config-file toolbars.
 pub fn tool_icon_button<S: 'static>(
     icon_kind: &str,

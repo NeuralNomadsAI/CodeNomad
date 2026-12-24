@@ -8,7 +8,7 @@ Register a voice provider in **Settings → Providers → Voice**, then choose i
 
 1. In **Providers**, expand **Voice**. In the list, choose **OpenAI** (transcribes, reads aloud, converses), **Gemini** (converses) or **Compatible service** (another service with an OpenAI-compatible speech API), then **Connect**. OpenAI and Gemini ask for the **API key**; a compatible service asks for its name, base URL, key and models. Select **Continue**. The group needs no open project.
 2. In **Voice**, in the **Dictation** list, choose a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
-3. In the **Playback** list, choose a provider, or **System** for the device's own voices on Windows and Android, a choice kept on this device. Optionally type a **Default voice** (empty keeps the provider's own) and **Save**. **Playback mode** and **Output format** follow, except while **System** reads.
+3. In the **Playback** list, choose a provider, or **System** for the device's own voices on Windows and Android, a choice kept on this device. Optionally type a **Voice** (empty keeps the provider's own) and **Save**. **Playback mode** and **Output format** follow, except while **System** reads.
 
 Selectors save as soon as you choose. Each list offers what works, plus the current choice. The **+** beside it (**Add a voice provider**) opens the group. A problem is written under its row.
 
@@ -21,8 +21,8 @@ The backend can also use `OPENAI_API_KEY`, only with `OPENAI_BASE_URL` (OpenAI's
 | Base URL | API root of a compatible service, such as `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `realtime` (WebSocket, WAV) for `gpt-realtime-*` models and `audio/speech` for other TTS models. |
 | Transcription model | Default `gpt-transcribe` for OpenAI. Leave blank on a compatible service that does not transcribe. |
 | Speech model | Default `gpt-realtime-2.1-mini` for OpenAI. Leave blank on a compatible service that does not read aloud. |
-| Conversation model | Required for Gemini Live (**Gemini**) and OpenAI Realtime (**OpenAI**). Filled in while the provider has no saved key. |
-| Default voice | Provider voice identifier; default `alloy`. Each provider keeps its own. |
+| Conversation model | Required for Gemini Live (**Gemini**) and OpenAI Realtime (**OpenAI**). Filled in while none is saved. |
+| Voice (Playback) | Provider voice identifier; default `alloy`. Each provider keeps its own. |
 | Streaming | Default. Begins playback as audio arrives, when provider and browser support the selected format. |
 | Buffered | Waits for the complete audio response before playing. |
 | Output format | `mp3`, `wav`, `opus` or `aac`; default `mp3`. Compatibility varies by browser/provider. |

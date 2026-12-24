@@ -225,7 +225,7 @@ impl Speech {
             )
         });
 
-        let engine_row = chrome::account_picker_row(
+        let engine_row = chrome::aligned_picker_row(
             t("settings.voice.dictation.title"),
             engine_picker,
             [Some(add), test].into_iter().flatten(),

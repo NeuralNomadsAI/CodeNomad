@@ -8,7 +8,7 @@ Registrieren Sie unter **Einstellungen → Anbieter → Sprache** einen Sprachan
 
 1. Klappen Sie unter **Anbieter** die Gruppe **Sprache** auf. Wählen Sie in der Liste **OpenAI** (transkribiert, liest vor, führt Gespräche), **Gemini** (führt Gespräche) oder **Kompatibler Dienst** (ein anderer Dienst mit OpenAI-kompatibler Sprach-API) und dann **Verbinden**. OpenAI und Gemini fragen nach dem **API-Schlüssel**, ein kompatibler Dienst nach Name, Basis-URL, Schlüssel und Modellen. Wählen Sie **Weiter**. Die Gruppe benötigt kein geöffnetes Projekt.
 2. Wählen Sie unter **Sprache** in der Liste **Diktat** einen Anbieter, der transkribiert, oder [Hex, Windows-Diktat oder System](#desktop-dictation), sofern angeboten.
-3. Wählen Sie in der Liste **Wiedergabe** einen Anbieter oder **System** für die Stimmen des Geräts unter Windows und Android; diese Wahl bleibt auf diesem Gerät. Geben Sie bei Bedarf eine **Standardstimme** ein (leer gilt die des Anbieters) und wählen Sie **Speichern**. Darunter stehen **Wiedergabemodus** und **Ausgabeformat**, außer wenn **System** liest.
+3. Wählen Sie in der Liste **Wiedergabe** einen Anbieter oder **System** für die Stimmen des Geräts unter Windows und Android; diese Wahl bleibt auf diesem Gerät. Geben Sie bei Bedarf eine **Stimme** ein (leer gilt die des Anbieters) und wählen Sie **Speichern**. Darunter stehen **Wiedergabemodus** und **Ausgabeformat**, außer wenn **System** liest.
 
 Auswahllisten speichern sofort. Jede Liste bietet an, was funktioniert, sowie die aktuelle Wahl. Das **+** daneben (**Sprachanbieter hinzufügen**) öffnet die Gruppe. Ein Problem steht unter seiner Zeile.
 
@@ -21,8 +21,8 @@ Das Backend kann außerdem `OPENAI_API_KEY` verwenden, nur mit `OPENAI_BASE_URL`
 | Basis-URL | API-Wurzel eines kompatiblen Dienstes, etwa `https://api.openai.com/v1`. Die Eingabe verwendet `audio/transcriptions`, die Ausgabe `realtime` (WebSocket, WAV) für `gpt-realtime-*`-Modelle und `audio/speech` für andere TTS-Modelle. |
 | Transkriptionsmodell | Standard `gpt-transcribe` bei OpenAI. Bei einem kompatiblen Dienst, der nicht transkribiert, leer lassen. |
 | Sprachmodell (TTS) | Standard `gpt-realtime-2.1-mini` bei OpenAI. Bei einem kompatiblen Dienst, der nicht vorliest, leer lassen. |
-| Gesprächsmodell | Erforderlich für Gemini Live (**Gemini**) und OpenAI Realtime (**OpenAI**). Vorausgefüllt, solange der Anbieter keinen gespeicherten Schlüssel hat. |
-| Standardstimme | Stimmenkennung des Anbieters; Standard `alloy`. Jeder Anbieter behält seine eigene. |
+| Gesprächsmodell | Erforderlich für Gemini Live (**Gemini**) und OpenAI Realtime (**OpenAI**). Vorausgefüllt, solange keines gespeichert ist. |
+| Stimme (Wiedergabe) | Stimmenkennung des Anbieters; Standard `alloy`. Jeder Anbieter behält seine eigene. |
 | Streaming | Standard. Beginnt Wiedergabe beim Eintreffen von Audio, sofern Anbieter/Browser das gewählte Format unterstützen. |
 | Gepuffert | Wartet vor Wiedergabe auf die vollständige Audioantwort. |
 | Ausgabeformat | `mp3`, `wav`, `opus` oder `aac`; Standard `mp3`. Kompatibilität variiert nach Browser/Anbieter. |

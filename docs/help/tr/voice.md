@@ -8,7 +8,7 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 
 1. **Provider'lar** altında **Ses** bölümünü genişletin. Listeden **OpenAI** (yazıya döker, sesli okur, sohbet eder), **Gemini** (sohbet eder) veya **Uyumlu hizmet** (OpenAI uyumlu konuşma API'si olan başka bir hizmet) seçip **Bağlan** düğmesine basın. OpenAI ve Gemini **API anahtarı** ister; uyumlu hizmet ad, temel URL, anahtar ve model ister. **Devam et** düğmesine basın. Bu bölüm açık proje gerektirmez.
 2. **Ses** içinde **Dikte** listesinden yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation) seçin.
-3. **Oynatma** listesinden bir sağlayıcı ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçin; bu seçim bu cihazda kalır. İsterseniz bir **Varsayılan ses** yazıp **Kaydet** düğmesine basın (boşsa sağlayıcının kendi sesi kullanılır). Altında, **Sistem** okurken hariç, **Oynatma modu** ve **Çıktı formatı** bulunur.
+3. **Oynatma** listesinden bir sağlayıcı ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçin; bu seçim bu cihazda kalır. İsterseniz bir **Ses** yazıp **Kaydet** düğmesine basın (boşsa sağlayıcının kendi sesi kullanılır). Altında, **Sistem** okurken hariç, **Oynatma modu** ve **Çıktı formatı** bulunur.
 
 Seçim listeleri seçer seçmez kaydedilir. Her listede çalışan seçenekler ve mevcut seçim bulunur. Yanındaki **+** (**Ses sağlayıcısı ekle**) bu bölümü açar. Bir sorun kendi satırının altında yazılır.
 
@@ -21,8 +21,8 @@ Arka uç `OPENAI_API_KEY` değerini de kullanabilir; yalnızca `OPENAI_BASE_URL`
 | Temel URL | Uyumlu bir hizmetin API kökü, örneğin `https://api.openai.com/v1`. Giriş `audio/transcriptions` kullanır; çıkış `gpt-realtime-*` modellerinde `realtime` (WebSocket, WAV), diğer TTS modellerinde `audio/speech` kullanır. |
 | Transkripsiyon modeli | OpenAI için varsayılan `gpt-transcribe`. Yazıya dökmeyen uyumlu bir hizmette boş bırakın. |
 | Konuşma modeli | OpenAI için varsayılan `gpt-realtime-2.1-mini`. Sesli okumayan uyumlu bir hizmette boş bırakın. |
-| Sohbet modeli | Gemini Live (**Gemini**) ve OpenAI Realtime (**OpenAI**) için zorunlu. Sağlayıcının kayıtlı anahtarı yokken önceden doldurulur. |
-| Varsayılan ses | Sağlayıcının ses kimliği; varsayılan `alloy`. Her sağlayıcı kendi sesini tutar. |
+| Sohbet modeli | Gemini Live (**Gemini**) ve OpenAI Realtime (**OpenAI**) için zorunlu. Kayıtlı bir model yokken önceden doldurulur. |
+| Ses (Oynatma) | Sağlayıcının ses kimliği; varsayılan `alloy`. Her sağlayıcı kendi sesini tutar. |
 | Akış | Varsayılan. Sağlayıcı ve tarayıcı seçilen formatı desteklediğinde, ses geldiğinde oynatmayı başlatır. |
 | Tamponlanmış | Oynatmadan önce sesli yanıtın tamamını bekler. |
 | Çıkış formatı | `mp3`, `wav`, `opus` veya `aac`; varsayılan `mp3`. Uyumluluk tarayıcıya/sağlayıcıya göre değişir. |

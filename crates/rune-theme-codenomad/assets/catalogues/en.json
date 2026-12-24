@@ -3341,7 +3341,6 @@
   "settings.speech.testPlayback.stop": "Stop sample",
   "settings.speech.ttsFormat.title": "Output format",
   "settings.speech.ttsModel.title": "Speech model",
-  "settings.speech.ttsVoice.title": "Default voice",
   "settings.title": "Settings",
   "settings.usage.activeDays": "Active days",
   "settings.usage.activity": "Daily activity",

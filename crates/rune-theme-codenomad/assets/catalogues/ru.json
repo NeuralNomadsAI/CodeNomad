@@ -3345,7 +3345,6 @@
   "settings.speech.testPlayback.stop": "Остановить пример",
   "settings.speech.ttsFormat.title": "Формат вывода",
   "settings.speech.ttsModel.title": "Речевая модель",
-  "settings.speech.ttsVoice.title": "Голос по умолчанию",
   "settings.title": "Настройки",
   "settings.usage.activeDays": "Активные дни",
   "settings.usage.activity": "Ежедневная активность",
