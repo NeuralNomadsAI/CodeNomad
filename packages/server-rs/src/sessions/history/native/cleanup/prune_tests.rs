@@ -279,3 +279,34 @@ fn a_blob_file_goes_only_with_its_last_reference() {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// A file an earlier write could not delete goes with a later one, unless a reference came back.
+#[test]
+fn a_freed_file_left_behind_goes_with_a_later_write() {
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let dir = std::env::temp_dir().join(format!("codenomad-prune-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let [left, back, stuck] = ["1", "2", "3"].map(|letter| letter.repeat(64));
+    let mut conn = database();
+    conn.execute_batch(
+        "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, session_id TEXT, hash TEXT NOT NULL, mime TEXT NOT NULL,
+           bytes INTEGER NOT NULL);
+         CREATE TABLE blob_ref_v2(session_id TEXT NOT NULL, message_id TEXT NOT NULL, blob_id TEXT NOT NULL,
+           seq INTEGER NOT NULL DEFAULT 0);",
+    )
+    .unwrap();
+    conn.execute("INSERT INTO blob_v2 VALUES('b','t',?1,'image/png',1)", [&back]).unwrap();
+    std::fs::write(dir.join(&left), [0]).unwrap();
+    std::fs::write(dir.join(&back), [0]).unwrap();
+    // A directory cannot be deleted as a file.
+    std::fs::create_dir(dir.join(&stuck)).unwrap();
+    for hash in [&left, &back, &stuck] {
+        conn.execute("INSERT INTO kv VALUES('codenomad/freed-blob/' || ?1,'true',1,1)", [hash]).unwrap();
+    }
+    assert_eq!(prune(&mut conn, Some(&dir), "answer", ANSWER, Selection::All)["status"], "pruned");
+    assert_eq!([&left, &back].map(|hash| dir.join(hash).exists()), [false, true]);
+    let listed: String =
+        conn.query_row("SELECT group_concat(key) FROM kv WHERE key LIKE 'codenomad/%'", [], |row| row.get(0)).unwrap();
+    assert_eq!(listed, format!("codenomad/freed-blob/{stuck}"));
+    std::fs::remove_dir_all(&dir).ok();
+}

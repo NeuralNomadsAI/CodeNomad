@@ -22,6 +22,8 @@ use std::{
 /// `storageKey("pruning/receipt/")`: the plugin's own rows, so a retry is answered whichever of
 /// the two did the work.
 pub(super) const RECEIPTS: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/";
+/// The blob files writes have freed and not deleted yet, one `kv` row each, so that none is lost.
+const FREED: &str = "codenomad/freed-blob/";
 /// One lock of a batch.
 const SLICE_BYTES: i64 = 16 * 1024 * 1024;
 const SLICE_TIME: Duration = Duration::from_millis(40);
@@ -38,12 +40,6 @@ pub(super) struct Request<'a> {
     pub(super) selection: Selection<'a>,
     /// Tool and reasoning parts a batch candidate expects.
     pub(super) counts: (Option<usize>, Option<usize>),
-}
-
-/// A committed or refused prune, and the blob files it may have freed.
-pub(super) struct Applied {
-    pub(super) result: Value,
-    released: Vec<String>,
 }
 
 pub(super) fn blocked(reason: &str) -> Value {
@@ -80,9 +76,9 @@ pub(super) fn message(
         return blocked("unavailable");
     }
     match gate::locked(conn, marker, target, |conn| apply(conn, target, blobs_dir, request)) {
-        Ok(applied) => {
-            reclaim(conn, blobs_dir, &applied.released);
-            applied.result
+        Ok(result) => {
+            reclaim(conn, blobs_dir);
+            result
         }
         Err(reason) => blocked(reason),
     }
@@ -101,17 +97,14 @@ pub(super) fn batch(
     {
         return vec![blocked("unavailable"); requests.len()];
     }
-    slices(requests.len(), |done| {
+    let results = slices(requests.len(), |done| {
         let left = &requests[done..];
-        let (applied, over) =
-            gate::timed(conn, marker, target, gate::HELD, |conn| slice(conn, target, blobs_dir, left));
-        let results = applied.map(|applied| {
-            let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
-            reclaim(conn, blobs_dir, &released);
-            applied.into_iter().map(|one| one.result).collect()
-        });
-        (results, over)
-    })
+        gate::timed(conn, marker, target, gate::HELD, |conn| slice(conn, target, blobs_dir, left))
+    });
+    if results.iter().any(|result| result["status"] == "pruned") {
+        reclaim(conn, blobs_dir);
+    }
+    results
 }
 
 /// Takes `total` requests slice by slice. `slice` is given how many are done, and returns the next
@@ -152,7 +145,7 @@ pub(super) fn slice(
     target: &Target<'_>,
     blobs_dir: Option<&Path>,
     requests: &[Request<'_>],
-) -> Result<Vec<Applied>, &'static str> {
+) -> Result<Vec<Value>, &'static str> {
     let bytes = if detect_split_storage(conn).map_err(|_| "unsupported_storage")? {
         bytes_expr(true)
     } else {
@@ -179,7 +172,7 @@ pub(super) fn slice(
             conn.execute_batch("ROLLBACK TO SAVEPOINT prune_item").map_err(gate::reason)?;
         }
         conn.execute_batch("RELEASE SAVEPOINT prune_item").map_err(gate::reason)?;
-        done.push(applied.unwrap_or_else(|reason| Applied { result: blocked(reason), released: Vec::new() }));
+        done.push(applied.unwrap_or_else(blocked));
         if read >= SLICE_BYTES || started.elapsed() >= SLICE_TIME {
             break;
         }
@@ -210,7 +203,7 @@ fn apply(
     target: &Target<'_>,
     blobs_dir: Option<&Path>,
     request: &Request<'_>,
-) -> Result<Applied, &'static str> {
+) -> Result<Value, &'static str> {
     let unsupported = "unsupported_storage";
     let key = receipt_key(target.session, request);
     let receipt: Option<Sql> = conn
@@ -227,10 +220,9 @@ fn apply(
         if stored["messageID"].as_str() != Some(request.message) {
             return Err(unsupported);
         }
-        let result = json!({
+        return Ok(json!({
             "status": "pruned", "messageID": request.message, "revision": revision, "removedCount": removed
-        });
-        return Ok(Applied { result, released: Vec::new() });
+        }));
     }
     verify_base_schema(conn).map_err(|_| unsupported)?;
     let split = detect_split_storage(conn).map_err(|_| unsupported)?;
@@ -270,7 +262,7 @@ fn apply(
     if changed != 1 {
         return Err("conflict");
     }
-    let released = release(conn, blobs_dir, target.session, request.message, &named)?;
+    release(conn, blobs_dir, target.session, request.message, &named)?;
     let result = json!({
         "status": "pruned", "messageID": request.message, "revision": planned.revision,
         "removedCount": planned.indexes.len()
@@ -290,7 +282,7 @@ fn apply(
     if stored != 1 {
         return Err(unsupported);
     }
-    Ok(Applied { result, released })
+    Ok(result)
 }
 
 /// The blobs only the removed parts name (`releaseDroppedMedia`).
@@ -357,20 +349,19 @@ fn remove_parts(conn: &Connection, session: &str, message: &str, indexes: &[usiz
 }
 
 /// Drops the message's references to `hashes`, then the blobs nothing else keeps, as native
-/// `syncRefs` does. Returns the `blob_v2` hashes whose file may go after the commit.
+/// `syncRefs` does.
 fn release(
     conn: &Connection,
     blobs_dir: Option<&Path>,
     session: &str,
     message: &str,
     hashes: &[String],
-) -> Result<Vec<String>, &'static str> {
+) -> Result<(), &'static str> {
     if hashes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let storage = media(conn, blobs_dir)?;
-    let done: rusqlite::Result<Vec<String>> = (|| {
-        let mut released = Vec::new();
+    let done: rusqlite::Result<()> = (|| {
         if storage.v2_blob && storage.v2_ref {
             let mut unlinked = HashSet::new();
             for hash in hashes {
@@ -381,7 +372,7 @@ fn release(
                     [session, message, hash],
                 )?);
             }
-            released = collect_v2(conn, &unlinked)?;
+            collect_v2(conn, &unlinked)?;
         }
         if storage.blob && storage.ref_table {
             for hash in hashes {
@@ -392,20 +383,20 @@ fn release(
                 conn.execute(COLLECT, [hash])?;
             }
         }
-        Ok(released)
+        Ok(())
     })();
     done.map_err(gate::reason)
 }
 
 /// `releaseTrimmedMedia`: drops the references of the messages `removed` selects (session `?1`,
-/// before `?2`), then the blobs nothing else keeps. Returns the hashes as [`release`] does.
+/// before `?2`), then the blobs nothing else keeps.
 pub(super) fn release_removed(
     conn: &Connection,
     blobs_dir: Option<&Path>,
     session: &str,
     before: i64,
     removed: &str,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<(), &'static str> {
     let storage = media(conn, blobs_dir)?;
     let refs = |table: &str, column: &str| {
         format!(
@@ -413,18 +404,17 @@ pub(super) fn release_removed(
              (SELECT id FROM session_message WHERE {removed}) RETURNING {column}"
         )
     };
-    let done: rusqlite::Result<Vec<String>> = (|| {
-        let mut released = Vec::new();
+    let done: rusqlite::Result<()> = (|| {
         if storage.v2_blob && storage.v2_ref {
             let unlinked = returned(conn, &refs("blob_ref_v2", "blob_id"), params![session, before])?;
-            released = collect_v2(conn, &unlinked.into_iter().collect())?;
+            collect_v2(conn, &unlinked.into_iter().collect())?;
         }
         if storage.blob && storage.ref_table {
             for hash in returned(conn, &refs("blob_ref", "hash"), params![session, before])? {
                 conn.execute(COLLECT, [hash])?;
             }
         }
-        Ok(released)
+        Ok(())
     })();
     done.map_err(gate::reason)
 }
@@ -447,48 +437,71 @@ fn returned(conn: &Connection, sql: &str, values: impl Params) -> rusqlite::Resu
     conn.prepare(sql)?.query_map(values, |row| row.get(0))?.collect()
 }
 
-/// Deletes the blobs of `ids` that no reference keeps, and returns their hashes.
-fn collect_v2(conn: &Connection, ids: &HashSet<String>) -> rusqlite::Result<Vec<String>> {
-    let mut released = Vec::new();
+/// Deletes the blobs of `ids` that no reference keeps, and lists their files as [`FREED`].
+fn collect_v2(conn: &Connection, ids: &HashSet<String>) -> rusqlite::Result<()> {
+    let now = jiff::Timestamp::now().as_millisecond();
     for id in ids {
-        released.extend(returned(
+        for hash in returned(
             conn,
             "DELETE FROM blob_v2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref_v2 WHERE blob_id=?1) \
              RETURNING hash",
             [id],
-        )?);
+        )? {
+            conn.execute(
+                "INSERT OR IGNORE INTO kv(key,value,time_created,time_updated) VALUES(?1,'true',?2,?2)",
+                params![format!("{FREED}{hash}"), now],
+            )?;
+        }
     }
-    Ok(released)
+    Ok(())
 }
 
-/// Deletes the files of blobs a committed write released, each under a brief lock and only while
-/// no row names it, as OpenCode's `BlobStore.reclaim` does. A failure leaves a file behind.
-pub(super) fn reclaim(conn: &Connection, blobs_dir: Option<&Path>, hashes: &[String]) {
+/// Deletes the files listed as [`FREED`], by this write or an earlier one, each under a brief lock
+/// and only while no row names it, as OpenCode's `BlobStore.reclaim` does. A file that stays is
+/// listed until a later write.
+pub(super) fn reclaim(conn: &Connection, blobs_dir: Option<&Path>) {
     let never = || false;
-    if hashes.is_empty() {
-        return;
-    }
     let storage =
         BlobStorage::inspect(conn, blobs_dir, &never).ok().filter(|media| media.v2_blob && !media.v2_unsupported);
     let Some(dir) = storage.and_then(|media| media.blobs_dir) else {
         return;
     };
-    for hash in hashes.iter().filter(|hash| super::super::media::is_hex64(hash)).collect::<HashSet<_>>() {
+    // `0` follows `/`: every key under the prefix.
+    let listed = returned(conn, "SELECT key FROM kv WHERE key>?1 AND key<?2", [FREED, "codenomad/freed-blob0"]);
+    let mut done = Vec::new();
+    for key in listed.unwrap_or_default() {
         if conn.execute_batch("BEGIN IMMEDIATE").is_err() {
-            continue;
+            break;
         }
-        let kept = conn.query_row("SELECT 1 FROM blob_v2 WHERE hash=?1", [hash], |_| Ok(())).optional();
-        if matches!(kept, Ok(None)) {
-            let file = dir.join(hash);
-            // Stored blobs are read-only, which Windows does not delete.
-            #[cfg(windows)]
-            if let Ok(metadata) = std::fs::metadata(&file) {
-                let mut permissions = metadata.permissions();
-                permissions.set_readonly(false);
-                let _ = std::fs::set_permissions(&file, permissions);
-            }
-            let _ = std::fs::remove_file(file);
-        }
+        let hash = &key[FREED.len()..];
+        // Checked under the lock: a reference that came back keeps its file.
+        let gone = match conn.query_row("SELECT 1 FROM blob_v2 WHERE hash=?1", [hash], |_| Ok(())).optional() {
+            Ok(Some(())) => true,
+            Ok(None) => !super::super::media::is_hex64(hash) || delete_file(&dir.join(hash)),
+            Err(_) => false,
+        };
         let _ = conn.execute_batch("ROLLBACK");
+        if gone {
+            done.push(key);
+        }
+    }
+    if !done.is_empty() {
+        let _ =
+            conn.execute("DELETE FROM kv WHERE key IN (SELECT value FROM json_each(?1))", [json!(done).to_string()]);
+    }
+}
+
+/// Whether no file is left at `file`.
+fn delete_file(file: &Path) -> bool {
+    // Stored blobs are read-only, which Windows does not delete.
+    #[cfg(windows)]
+    if let Ok(metadata) = std::fs::metadata(file) {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(false);
+        let _ = std::fs::set_permissions(file, permissions);
+    }
+    match std::fs::remove_file(file) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
