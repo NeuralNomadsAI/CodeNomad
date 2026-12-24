@@ -76,6 +76,18 @@ impl std::fmt::Display for SessionMissing {
 }
 impl std::error::Error for SessionMissing {}
 
+/// Whether a read got no answer, as while OpenCode is busy: nothing is known about what was asked.
+pub fn unanswered(error: &crate::history::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+        error.is_timeout()
+            || error.is_request()
+            || matches!(
+                error.status().map(|status| status.as_u16()),
+                Some(408 | 502..=504)
+            )
+    })
+}
+
 #[derive(Debug)]
 pub struct LocationUnavailable;
 impl std::fmt::Display for LocationUnavailable {

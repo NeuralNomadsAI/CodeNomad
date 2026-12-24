@@ -473,6 +473,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         sel.mission_navigation.and_then(|nav| nav.question),
                     );
                 }
+            } else if let Some((id, step)) = sel.unanswered.take().filter(|(id, _)| {
+                // The conversation on screen keeps what it shows; only another one is awaited.
+                !auth_required
+                    && !sel.rebinding_failed
+                    && (s.screen.is_launcher() || selected.as_deref() != Some(id.as_str()))
+            }) {
+                dismiss_origin_panel(s, dismiss, tx);
+                sessions::await_answer(s, id, step, sel);
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;
