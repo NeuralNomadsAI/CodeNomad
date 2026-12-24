@@ -2,10 +2,7 @@ use std::{
     fs,
     net::SocketAddr,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -22,12 +19,10 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{App, Shared, Workspace, auth, bundled_plugins, extensions, files, opencode::Native, sessions, settings};
+use crate::{App, Shared, Workspace, auth, extensions, files, opencode::Native, sessions, settings};
 
 #[path = "pruning_tests/batch_and_history.rs"]
 mod batch_and_history;
-#[path = "pruning_tests/images.rs"]
-mod images;
 #[path = "pruning_tests/ownership_and_fences.rs"]
 mod ownership_and_fences;
 #[path = "pruning_tests/preview_and_prune.rs"]
@@ -47,13 +42,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[derive(Clone)]
-struct RpcCall {
-    method: String,
-    directory: String,
-    input: Value,
 }
 
 struct NativeMock {
@@ -79,12 +67,8 @@ struct NativeMock {
     writes: Vec<(String, String)>,
     pause_write: bool,
     pause_location: bool,
-    rpc_output: Option<Value>,
-    pause_rpc: bool,
-    rpc_started: Arc<Notify>,
-    rpc_finished: Arc<Notify>,
-    rpc_release: Arc<Notify>,
-    calls: Vec<RpcCall>,
+    paused: Arc<Notify>,
+    release: Arc<Notify>,
 }
 
 impl NativeMock {
@@ -115,12 +99,8 @@ impl NativeMock {
             writes: Vec::new(),
             pause_write: false,
             pause_location: false,
-            rpc_output: None,
-            pause_rpc: false,
-            rpc_started: Arc::new(Notify::new()),
-            rpc_finished: Arc::new(Notify::new()),
-            rpc_release: Arc::new(Notify::new()),
-            calls: Vec::new(),
+            paused: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
         }
     }
 }
@@ -155,7 +135,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     if method == Method::GET && path == "/api/location" {
         let paused = {
             let g = mock.lock().unwrap();
-            g.pause_location.then(|| (g.rpc_started.clone(), g.rpc_release.clone()))
+            g.pause_location.then(|| (g.paused.clone(), g.release.clone()))
         };
         if let Some((started, release)) = paused {
             started.notify_one();
@@ -182,13 +162,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     }
     if method == Method::POST && path == "/api/worktree/refresh" {
         return Status::NO_CONTENT.into_response();
-    }
-    if method == Method::GET && path == "/api/plugin" {
-        return Json(json!({
-            "location": { "directory": dir_param },
-            "data": [{ "id": "codenomad", "state": { "status": "active" } }]
-        }))
-        .into_response();
     }
     if method == Method::GET
         && let Some(raw_sid) = path.strip_prefix("/api/session/")
@@ -230,33 +203,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         };
         return raw_response(Status::OK, &ct, payload);
     }
-    if method == Method::POST
-        && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
-    {
-        let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (out, pause, started, release, finished) = {
-            let mut g = mock.lock().unwrap();
-            g.calls.push(RpcCall {
-                method: rpc_method.to_owned(),
-                directory: dir_param,
-                input: parsed["input"].clone(),
-            });
-            (g.rpc_output.clone(), g.pause_rpc, g.rpc_started.clone(), g.rpc_release.clone(), g.rpc_finished.clone())
-        };
-        if pause {
-            struct OnDrop(Arc<Notify>);
-            impl Drop for OnDrop {
-                fn drop(&mut self) {
-                    self.0.notify_one();
-                }
-            }
-            let _finish = OnDrop(finished);
-            started.notify_one();
-            release.notified().await;
-        }
-        let output = out.unwrap_or_else(|| json!({ "status": "blocked", "reason": "maintenance_required" }));
-        return Json(json!({ "output": output })).into_response();
-    }
     (Status::NOT_FOUND, Json(json!({ "error": format!("unhandled {method} {path}") }))).into_response()
 }
 
@@ -269,7 +215,7 @@ async fn space_write(mock: &Arc<Mutex<NativeMock>>, body: &[u8]) -> Response {
         let g = mock.lock().unwrap();
         // Only a proof waits: the news of a committed cleanup is written too.
         let pause = g.pause_write && space == "codenomad.database-proof";
-        (g.db.clone(), pause.then(|| (g.rpc_started.clone(), g.rpc_release.clone())))
+        (g.db.clone(), pause.then(|| (g.paused.clone(), g.release.clone())))
     };
     if let Some((started, release)) = paused {
         started.notify_one();
@@ -304,52 +250,6 @@ CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_upd
 /// An answer with a tool call at 0, a text at 1 and a reasoning at 2.
 const ANSWER: &str = r#"{"time":{"created":1,"completed":2},"content":[{"type":"tool","id":"c","name":"bash","state":{"status":"completed","input":{},"content":[]}},{"type":"text","text":"kept"},{"type":"reasoning","text":"thought"}]}"#;
 
-fn spawn_readiness_follower(
-    lease: PathBuf,
-    enabled: Arc<AtomicBool>,
-    acks: Arc<AtomicUsize>,
-) -> tokio::task::JoinHandle<()> {
-    let incarnation = Uuid::new_v4().to_string();
-    let prepare_dir = PathBuf::from(format!("{}.prepare", lease.display()));
-    let scope_file = lease.with_file_name(format!("{incarnation}.scope"));
-    tokio::spawn(async move {
-        let mut last_touch = tokio::time::Instant::now();
-        loop {
-            if enabled.load(Relaxed) {
-                if last_touch.elapsed() >= Duration::from_secs(1) {
-                    if let Ok(f) = fs::OpenOptions::new().write(true).open(&lease) {
-                        let _ = f.set_modified(std::time::SystemTime::now());
-                    }
-                    last_touch = tokio::time::Instant::now();
-                }
-                if let Ok(entries) = fs::read_dir(&prepare_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                            continue;
-                        }
-                        let ack_path = path.with_extension("ack");
-                        if ack_path.exists() {
-                            continue;
-                        }
-                        if let Ok(raw) = fs::read(&path)
-                            && let Ok(mut req) = serde_json::from_slice::<Value>(&raw)
-                            && let Some(dir) = req["directory"].as_str().map(str::to_owned)
-                        {
-                            let scope = json!({ "version": 1, "directory": dir, "incarnation": incarnation });
-                            let _ = fs::write(&scope_file, scope.to_string());
-                            req["incarnation"] = json!(incarnation);
-                            let _ = fs::write(&ack_path, req.to_string());
-                            acks.fetch_add(1, Relaxed);
-                        }
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-    })
-}
-
 pub(crate) struct Harness {
     dir: TempDir,
     workspace_dir: PathBuf,
@@ -360,8 +260,6 @@ pub(crate) struct Harness {
     base: String,
     client: reqwest::Client,
     db: PathBuf,
-    _readiness: Option<bundled_plugins::lifecycle::TestReadinessGuard>,
-    follower_task: tokio::task::JoinHandle<()>,
     native_task: tokio::task::JoinHandle<()>,
     server_task: tokio::task::JoinHandle<()>,
 }
@@ -371,13 +269,9 @@ impl Harness {
         let dir = TempDir::new("cn-pruning");
         let workspace_dir = dir.0.join("repo");
         let config_dir = dir.0.join("config");
-        let leases_dir = dir.0.join("leases");
         fs::create_dir_all(&workspace_dir).unwrap();
         fs::create_dir_all(&config_dir).unwrap();
-        fs::create_dir_all(&leases_dir).unwrap();
         let workspace_dir = dunce::canonicalize(&workspace_dir).unwrap();
-        let lease_path = leases_dir.join(format!("{}.lease", Uuid::new_v4()));
-        fs::write(&lease_path, "{}").unwrap();
 
         let db = dir.0.join("opencode.db");
         rusqlite::Connection::open(&db).unwrap().execute_batch(SCHEMA).unwrap();
@@ -447,15 +341,6 @@ impl Harness {
         });
         let workspace_id = ws_id.to_string();
 
-        let readiness = bundled_plugins::lifecycle::install_test_readiness_lease(
-            app.native.endpoint().unwrap(),
-            lease_path.clone(),
-        );
-        let follower_enabled = Arc::new(AtomicBool::new(true));
-        let readiness_acks = Arc::new(AtomicUsize::new(0));
-        let follower_task =
-            spawn_readiness_follower(lease_path.clone(), follower_enabled.clone(), readiness_acks.clone());
-
         let router = Router::new()
             .merge(sessions::routes(CancellationToken::new()))
             .merge(extensions::routes())
@@ -475,8 +360,6 @@ impl Harness {
             base: format!("http://{server_addr}"),
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             db,
-            _readiness: Some(readiness),
-            follower_task,
             native_task,
             server_task,
         }
@@ -532,7 +415,6 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        self.follower_task.abort();
         self.server_task.abort();
         self.native_task.abort();
     }

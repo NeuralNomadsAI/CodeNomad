@@ -103,6 +103,9 @@ impl<'de> Visitor<'de> for BoundedValueSeed<'_> {
 }
 
 pub(super) fn parse_bounded_value(raw: &str, remaining_budget: &mut usize) -> Result<Value, BoundedJsonError> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     let mut de = serde_json::Deserializer::from_str(raw);
     match (BoundedValueSeed { remaining: remaining_budget }).deserialize(&mut de) {
         Ok(v) => de.end().map(|()| v).map_err(|_| BoundedJsonError::Syntax),

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::{fs_util::node_path::Style, opencode_settings::Scope};
 
-use super::{discovery::ManagedDesktopPlugin, doc::PluginConfigEntry, order::AppliedSequence};
+use super::{doc::PluginConfigEntry, order::AppliedSequence};
 
 pub(super) use base::{config_documents, configured_local_target, discovery_child, discovery_folders, snapshot_base};
 pub(super) use evaluate::{another_loader, evaluate_documents};
@@ -102,8 +102,6 @@ pub(crate) enum RuntimeState {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct RuntimeEntry {
     pub(crate) key: String,
-    #[serde(rename = "managedBy", skip_serializing_if = "Option::is_none")]
-    pub(crate) managed_by: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) id: Option<String>,
     pub(crate) source: RuntimeSource,
@@ -126,8 +124,6 @@ pub(crate) struct ConfiguredRule {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ConfiguredSource {
     pub(crate) target: String,
-    #[serde(rename = "managedBy", skip_serializing_if = "Option::is_none")]
-    pub(crate) managed_by: Option<&'static str>,
     pub(crate) scope: ConfigScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) path: Option<String>,
@@ -150,8 +146,6 @@ pub(crate) enum ScopeRuleState {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ActivationControl {
     pub(crate) id: String,
-    #[serde(rename = "managedBy", skip_serializing_if = "Option::is_none")]
-    pub(crate) managed_by: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) runtime: Option<RuntimeEntry>,
     pub(crate) builtin: bool,
@@ -203,17 +197,10 @@ pub(super) struct LocalIdentity {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct PackageVersionInfo {
-    pub(super) revision: String,
-    pub(super) version: String,
-}
-
-#[derive(Clone, Debug)]
 pub(super) struct ResolvedTarget {
     pub(super) scope: Scope,
     pub(super) path: String,
     pub(super) io_path: String,
-    pub(super) requested_io_path: String,
     pub(super) exists: bool,
 }
 
@@ -235,8 +222,6 @@ pub(super) struct EvalContext<'a> {
     pub(super) style: Style,
     pub(super) global_dir: &'a str,
     pub(super) targets: &'a [ResolvedTarget],
-    pub(super) managed_plugins: &'a [ManagedDesktopPlugin],
-    pub(super) package_versions: &'a HashMap<String, PackageVersionInfo>,
     pub(super) existing_entrypoints: Option<&'a HashSet<String>>,
     pub(super) discovery_loaders: Option<&'a [Vec<String>]>,
     pub(super) local_identities: &'a HashMap<String, LocalIdentity>,

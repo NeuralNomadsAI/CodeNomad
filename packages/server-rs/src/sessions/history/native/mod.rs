@@ -1,8 +1,8 @@
-//! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
-//! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]), `sessionAttachment` download, image gallery, media undo check and Images conversation ([`lookup`]).
-//! Opens a single read-only transaction and falls back silently to the bundled plugin on any
-//! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
+//! Read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
+//! (`outline`, `outlinePreview`, `window`), and the history searches ([`search`]), `sessionAttachment`
+//! download, image gallery, media undo check and Images conversation ([`lookup`]). Opens a single
+//! read-only transaction and gives no answer on any binding doubt, unknown schema, SQLite busy/I/O
+//! error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
 mod cleanup;
 mod gallery;
@@ -58,7 +58,7 @@ pub(crate) use lookup::SLOT_WAIT;
 pub(super) use lookup::attachment;
 pub(super) use lookup::fork_boundary;
 pub(crate) use lookup::{images, images_conversation, outline_preview};
-use lookup::{proven_by, read_proven};
+use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
 use serde_json::Value;
@@ -113,7 +113,6 @@ impl NativeRequestKind {
 pub(super) struct NativeTicket {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
-    file_id: FileIdentity,
 }
 
 pub(super) struct NativePlan {
@@ -233,7 +232,10 @@ async fn resolve_or_cached_candidate(
     choose_by: Option<Instant>,
     before_proof: impl FnOnce(),
 ) -> Result<(PathBuf, Option<PathBuf>, FileIdentity), &'static str> {
-    let cached = binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key);
+    let cached = match crate::bench::fixture_database() {
+        Some(db_path) => Some(CachedCandidate::Resolved { db_path, blobs_dir: None }),
+        None => binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key),
+    };
     match cached {
         Some(CachedCandidate::LastingFallback(cause)) => return Err(cause),
         Some(CachedCandidate::Resolved { db_path, blobs_dir }) => {
@@ -357,16 +359,14 @@ pub(super) async fn prepare(
         version: placement.endpoint.version.clone(),
         generation,
     };
-    // Without a plugin to answer instead, an error is worse than waiting as long as the request allows.
-    let plugin = crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, &placement.endpoint);
-    let wait = || if plugin { deadline.min(Instant::now() + proof::WINDOW_WAIT) } else { deadline };
     let mut before_proof = Some(before_proof);
     let mut release = || {
         if let Some(release) = before_proof.take() {
             release();
         }
     };
-    let found = resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key, Some(wait()), &mut release).await;
+    let found =
+        resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key, Some(deadline), &mut release).await;
     let (canonical_path, blobs_dir, file_id) = match found {
         Ok(found) => found,
         Err(cause) => {
@@ -389,7 +389,7 @@ pub(super) async fn prepare(
     if proof::waits(&endpoint_key, &canonical_path, &file_id) {
         release();
     }
-    let proven = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, wait()).await;
+    let proven = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, deadline).await;
     if let Err(cause) = proven {
         record_fallback(&endpoint_key, label, cause);
         return None;
@@ -451,11 +451,7 @@ pub(super) async fn execute(
         Ok((payload, db_time_updated)) => NativeOutcome::Ready {
             payload,
             db_time_updated,
-            ticket: NativeTicket {
-                endpoint_key: plan.endpoint_key,
-                canonical_path: plan.canonical_path,
-                file_id: plan.file_id,
-            },
+            ticket: NativeTicket { endpoint_key: plan.endpoint_key, canonical_path: plan.canonical_path },
             mem,
         },
         Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { _mem: mem },
@@ -529,9 +525,9 @@ fn in_snapshot<T>(
 ) -> Result<T, BlockingError> {
     // Confirm the daemon is still running immediately before opening SQLite so we do not open a
     // stopped WAL database and trigger transient `-shm` file creation.
-    if !native_conn.current(endpoint)
-        || !u32::try_from(endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
-    {
+    // A fixture's injected daemon has no process.
+    let alive = || u32::try_from(endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive);
+    if !native_conn.current(endpoint) || !(crate::bench::fixture_database().is_some() || alive()) {
         return Err(BlockingError::Fallback("daemon_not_alive"));
     }
     let conn = open_readonly(path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;

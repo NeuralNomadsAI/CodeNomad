@@ -598,6 +598,9 @@ impl<'de> Visitor<'de> for EnvelopeSeed {
 }
 
 pub(super) fn parse_preview_envelope(raw: &str) -> Result<EnvelopePreview, ()> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     let mut de = serde_json::Deserializer::from_str(raw);
     let env = EnvelopeSeed.deserialize(&mut de).map_err(|_| ())?;
     de.end().map_err(|_| ())?;
@@ -605,6 +608,9 @@ pub(super) fn parse_preview_envelope(raw: &str) -> Result<EnvelopePreview, ()> {
 }
 
 pub(super) fn parse_preview_split_part(raw: &str) -> Result<Option<PartPreview>, ()> {
+    // `JSON.parse`, which wrote these rows, accepts unpaired surrogates.
+    let cleaned = super::js::without_lone_surrogates(raw);
+    let raw = cleaned.as_deref().unwrap_or(raw);
     let mut de = serde_json::Deserializer::from_str(raw);
     let part = PartSeed { capture_id: true }.deserialize(&mut de).map_err(|_| ())?;
     de.end().map_err(|_| ())?;

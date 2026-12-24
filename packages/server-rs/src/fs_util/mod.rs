@@ -6,6 +6,7 @@ pub mod node_path;
 pub mod nofollow;
 pub mod paths;
 pub mod private_io;
+pub mod replace;
 
 use crate::{Error, Workspace, error};
 use axum::http::StatusCode as Status;

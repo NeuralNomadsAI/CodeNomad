@@ -174,7 +174,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     if send_input && !shell && recheck.session.is_some() {
         let now = tokio::time::Instant::now();
         let left = recheck.proof_budget.deadline.saturating_duration_since(now);
-        let until = now + crate::bundled_plugins::readiness::WAIT.min(left / 4);
+        let until = now + crate::tool_link::WAIT.min(left / 4);
         crate::tool_link::before_send(recheck.app, recheck.directory, until).await;
     }
     let mutation = Box::pin(fence::enter_mutation_fence(fence::FenceContext {

@@ -80,8 +80,7 @@ pub struct App {
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
-    /// The published automation bridge token.
-    pub bridge_token: Option<String>,
+    /// The inspection receipts of the automation tools.
     pub automation_pins: crate::automation::Pins,
     /// The window each conversation inspected, for the automation tools this server answers.
     pub(crate) automation_selections: crate::automation::Selections,
@@ -281,7 +280,6 @@ impl App {
             telegram,
             discord,
             slack,
-            bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
@@ -449,9 +447,6 @@ impl App {
     }
     pub fn current_binary(&self) -> PathBuf {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())
-    }
-    pub async fn prepare_extensions(self: &Arc<Self>, endpoint: &Arc<crate::opencode_wire::Endpoint>) {
-        crate::bundled_plugins::lifecycle::prepare(self, endpoint).await;
     }
     pub async fn adopt_configured_opencode_binary(self: &Arc<Self>) {
         crate::opencode::adopt_configured_binary(self).await;

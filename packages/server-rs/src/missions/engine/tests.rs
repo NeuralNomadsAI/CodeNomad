@@ -144,12 +144,14 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     }
     let own = path.strip_prefix(&format!("/api/session/{session}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
-        (Method::GET, "") => {
-            ok(json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
-                "tokens": { "input": 10, "output": 5 } }))
-        }
+        (Method::GET, "") => ok(
+            json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
+                "tokens": { "input": 10, "output": 5 } }),
+        ),
         (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
-        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }])),
+        (Method::GET, "/message") => ok(
+            json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }]),
+        ),
         (Method::GET, "/inbox") => ok(json!([])),
         (Method::GET, "/api/session/active") => ok(json!({})),
         (Method::GET, "/api/experimental/job") => {
@@ -576,13 +578,17 @@ async fn any_conversation_manages_the_missions_of_its_project() {
     f.tick().await;
     let ask = async |tool: &str, input: Value| f.call(SESSION, tool, input).await["structuredContent"].clone();
     let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
-    let created = ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
+    let created =
+        ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
     assert_eq!((&created["status"], &created["playbook"]), (&json!("idle"), &json!("debug")), "{created}");
     let id = created["id"].clone();
     let revision = created["revision"].as_i64().unwrap();
     let old = ask("update", json!({ "mission": id, "revision": revision - 1, "title": "OLD" })).await;
     assert!(old["title"].is_null(), "{old}");
-    for wrong in [json!({ "mission": id, "title": "BLIND" }), json!({ "mission": id, "revision": revision, "template": "custom" })] {
+    for wrong in [
+        json!({ "mission": id, "title": "BLIND" }),
+        json!({ "mission": id, "revision": revision, "template": "custom" }),
+    ] {
         assert_eq!(f.call(SESSION, "update", wrong).await["isError"], true);
     }
     let changed = ask("update", json!({ "mission": id, "revision": revision, "title": "NEW" })).await;
@@ -678,9 +684,15 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let body = json!({ "objective": "O", "start": true, "requestId": "req-early" });
     let early = http(Method::POST, String::new(), body).await.1;
     let read = http(Method::GET, format!("/v3/{}", early["missionID"].as_str().unwrap()), json!({})).await.1;
-    let body = json!({ "requestId": "req-early-stop", "action": "stop", "expectedRevision": read["mission"]["revision"] });
-    let (status, stopped) = http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
-    assert_eq!((status, &stopped["mission"]["coordinatorSessionId"]), (Status::OK, &early["coordinatorSessionId"]), "{stopped}");
+    let body =
+        json!({ "requestId": "req-early-stop", "action": "stop", "expectedRevision": read["mission"]["revision"] });
+    let (status, stopped) =
+        http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
+    assert_eq!(
+        (status, &stopped["mission"]["coordinatorSessionId"]),
+        (Status::OK, &early["coordinatorSessionId"]),
+        "{stopped}"
+    );
 
     f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
     f.stop("", "");
@@ -693,7 +705,10 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let read = async || http(Method::GET, format!("/v3/{id}"), json!({})).await.1["mission"].clone();
     let mission = read().await;
     let node = &mission["nodes"][0];
-    assert_eq!((&node["status"], &node["brief"], &mission["sessionID"]), (&json!("running"), &json!("BRIEF"), &json!(session)));
+    assert_eq!(
+        (&node["status"], &node["brief"], &mission["sessionID"]),
+        (&json!("running"), &json!("BRIEF"), &json!(session))
+    );
     let control = async |action: &str, revision: &Value| {
         let body = json!({ "requestId": format!("req-{action}"), "action": action, "expectedRevision": revision });
         http(Method::POST, format!("/{id}/control"), body).await

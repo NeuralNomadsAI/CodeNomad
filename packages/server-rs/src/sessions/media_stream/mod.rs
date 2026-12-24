@@ -35,7 +35,6 @@ use crate::shared::json_syntax::JsonSyntax;
 pub(super) use crate::shared::json_syntax::validate_json_syntax_while;
 pub(super) use scan::collect_item_patches;
 pub(crate) use scan::{ExtractedToolMedia, extract_tool_media, may_contain_image_uri, project_item};
-pub(super) use validate::json_bounds_within_while;
 pub(crate) use validate::{json_node_count_within, valid_reference_files};
 
 #[derive(Debug)]

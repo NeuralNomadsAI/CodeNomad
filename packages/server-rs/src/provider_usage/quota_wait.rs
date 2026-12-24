@@ -32,7 +32,11 @@ pub(super) struct Wait {
     pub due: u64,
     /// Times the try was put off since then, which spaces the next one.
     pub tries: u32,
+    /// The accounts' integration, else the provider: the notice names it.
     pub integration: String,
+    /// No account to choose from: the provider's Usage reading alone tells when the quota is back.
+    #[serde(default)]
+    pub usage_only: bool,
     /// A conversation on another model by then is left alone.
     pub provider: String,
     pub model: String,

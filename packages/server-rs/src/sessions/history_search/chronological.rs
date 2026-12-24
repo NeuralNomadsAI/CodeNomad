@@ -105,7 +105,7 @@ pub(super) async fn query(scope: &Scope<'_>, mut input: Value, token: Option<&st
     if let Some(page) = &cursor.page {
         input["cursor"] = json!(page);
     }
-    let Some(Call::Result(mut output)) =
+    let Some(mut output) =
         scope.call(&owned, "history", &input, session.as_deref().zip(source.as_ref()), &[], location).await
     else {
         return Ok(blocked());

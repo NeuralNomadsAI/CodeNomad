@@ -84,8 +84,7 @@ pub fn remote_control_api() -> Option<String> {
     env::var("CODENOMAD_REMOTE_CONTROL_API").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
-/// Launched as `serve`: bundled plugins follow the reference (always its set, payloads beside the
-/// binary, any discovery root), never the positional launch's `CNRS_*` switches.
+/// Launched as `serve`: never follows the positional launch's `CNRS_*` switches.
 static SERVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DESKTOP_DAEMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_serve() {
@@ -139,18 +138,14 @@ pub(crate) fn with_desktop_daemon_for_test<R>(build: impl FnOnce() -> R) -> R {
     build()
 }
 
-/// Bundled plugins: `1` (the reference set) or a comma list; payload folder and profile root.
-pub fn provision_plugins() -> Option<String> {
-    if serve() { Some("1".into()) } else { env::var("CNRS_PROVISION_PLUGINS").ok() }
-}
 /// Whether this server writes files of its own in the configuration of the connected OpenCode: a served one. A
 /// fixture or a development launch only when asked, so that trying one never writes into a real OpenCode.
 pub fn writes_opencode_files() -> bool {
-    serve() || env::var_os("CNRS_PROVISION_PLUGINS").is_some()
+    serve() || env::var_os("CNRS_WRITE_OPENCODE_FILES").is_some()
 }
 /// A server without `missions.sqlite` creates it, taking over the Missions an older CodeNomad left in its OpenCode
-/// plugin. A fixture or a debug build asks for it with `CODENOMAD_MISSIONS_ENGINE=server`, so that trying one never
-/// moves the Missions of the installed application.
+/// plugin, and removes what that CodeNomad installed in OpenCode. A fixture or a debug build asks for it with
+/// `CODENOMAD_MISSIONS_ENGINE=server`, so that trying one never touches the installed application.
 pub fn server_missions() -> bool {
     (serve() && !cfg!(debug_assertions)) || env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
 }
@@ -174,11 +169,9 @@ pub fn automation_bridges() -> Option<std::path::PathBuf> {
     };
     Some(base.join("automation-bridges"))
 }
-pub fn plugin_assets() -> Option<OsString> {
-    env::var_os("CNRS_PLUGIN_ASSETS").filter(|_| !serve())
-}
-pub fn plugin_profile_root() -> Option<OsString> {
-    env::var_os("CNRS_PLUGIN_PROFILE_ROOT").filter(|_| !serve())
+/// Confines the OpenCode configuration folder of a test bench.
+pub fn opencode_profile_root() -> Option<OsString> {
+    env::var_os("CNRS_OPENCODE_PROFILE_ROOT").filter(|_| !serve())
 }
 
 #[cfg(test)]

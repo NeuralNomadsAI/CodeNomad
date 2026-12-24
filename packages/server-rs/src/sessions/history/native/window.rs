@@ -1,6 +1,4 @@
-//! Native read-only SQLite `window` reader mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts` for plain
-//! `window`, `windowUserFilesV1` and `windowFilteredV1`.
+//! Native read-only SQLite `window` reader for plain `window`, `windowUserFilesV1` and `windowFilteredV1`.
 use super::{
     media::{LimitCheck, check_limit},
     media_stream::{push_bytes_bounded, reserve_tight},
@@ -24,7 +22,7 @@ pub(super) const WINDOW_BYTES: usize = 24 * 1024 * 1024;
 /// Byte length of the plugin RPC envelope wrapper `{"output":` + `}` used by
 /// `navigation-store.ts` when checking `WINDOW_BYTES` for reference and filtered windows.
 const RPC_OUTPUT_WRAPPER_BYTES: usize = 11;
-/// Matches `rpc_limit` in `history/mod.rs` so plain windows never exceed the plugin HTTP ceiling.
+/// Matches `WINDOW_LIMIT` in `history/navigation.rs`, the memory reserved for a window.
 pub(super) const MAX_PLAIN_WIRE_BYTES: usize = 24 * 1024 * 1024 + 64 * 1024;
 /// Combined cap on `out.capacity() + row bytes / single-message DOM` matching the
 /// 32 MiB + 64 KiB `HistoryWindow` reservation (leaving ~8 MiB for slow streaming responses).

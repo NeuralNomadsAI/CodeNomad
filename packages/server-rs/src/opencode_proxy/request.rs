@@ -247,23 +247,6 @@ pub(super) async fn parse_and_acquire(
             Err(_) => return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() }),
         },
     };
-    // Ensure bundled plugins are prepared for this captured connection before dispatching
-    // (TS `opencode-service.ts:148-166`). Fast-paths when `STATE.prepared` already matches.
-    tokio::select! {
-        biased;
-        _ = principal.0.cancelled() => {
-            return if send_input {
-                Ok(IntakeOutcome::Early(crate::auth_types::unauthorized_before_dispatch()))
-            } else {
-                Err(crate::auth_types::unauthorized())
-            };
-        }
-        _ = app.native.wait_retired(&endpoint) => {
-            return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-        }
-        _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
-        _ = tokio::time::timeout_at(deadline, app.prepare_extensions(&endpoint)) => {}
-    }
     let opened_check = opened.clone();
     let expected_workspace = workspace.path.clone();
     let opened_ok = tokio::select! {

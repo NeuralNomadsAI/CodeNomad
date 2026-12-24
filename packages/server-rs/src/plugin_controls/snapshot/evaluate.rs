@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::{
-    discovery::{ManagedSourceMatch, managed_desktop_plugins_for_source, match_managed_desktop_plugins},
     doc::PluginConfigEntry,
     order::{AppliedEntry, AppliedSequence, control_id_cmp, is_exact_selector, matches_selector, valid_plugin_id},
     spec::plugin_package_identities,
@@ -17,52 +16,12 @@ fn runtime_id_for_configured_target(
     ctx: &EvalContext<'_>,
     document: &ConfigDocumentView,
     target: &str,
-    runtime: &[RuntimeEntry],
-    runtime_by_id: &HashMap<String, RuntimeEntry>,
     direct: &HashMap<String, String>,
 ) -> Option<String> {
     let local_target = configured_local_target(ctx.style, &ctx.location.directory, document.path.as_deref(), target);
     let Some(local_target) = local_target else {
         return direct.get(target).cloned();
     };
-    let installation = match match_managed_desktop_plugins(ctx.managed_plugins, &local_target, ctx.style) {
-        ManagedSourceMatch::Entry(m) => Some(m),
-        ManagedSourceMatch::Plugins(ms) if ms.len() == 1 => Some(ms[0]),
-        _ => None,
-    };
-    if let Some(installation) = installation {
-        // Walk the runtime inventory in native order, honoring only the first entry per plugin ID
-        // (matching TS `runtimeById` insertion-ordered `Map`).
-        let mut seen = HashSet::new();
-        for entry in runtime {
-            let Some(ref id) = entry.id else { continue };
-            if !seen.insert(id.as_str()) {
-                continue;
-            }
-            if entry.managed_by == Some("codenomad")
-                && let RuntimeSource::Local { ref path } = entry.source
-            {
-                let matches_installation = match match_managed_desktop_plugins(ctx.managed_plugins, path, ctx.style) {
-                    ManagedSourceMatch::Entry(m) => m.entry == installation.entry,
-                    ManagedSourceMatch::Plugins(ms) => {
-                        ms.iter().any(|m| m.entry == installation.entry)
-                            && (if ms.len() > 1 || !installation.ids.is_empty() {
-                                installation.ids.iter().any(|mid| mid == id)
-                            } else {
-                                true
-                            })
-                    }
-                    ManagedSourceMatch::None => false,
-                };
-                if matches_installation {
-                    return Some(id.clone());
-                }
-            }
-        }
-        if installation.ids.len() == 1 && !runtime_by_id.contains_key(&installation.ids[0]) {
-            return Some(installation.ids[0].clone());
-        }
-    }
     ctx.local_identities.get(&local_target).map(|ident| ident.id.clone())
 }
 
@@ -125,15 +84,8 @@ pub(in crate::plugin_controls) fn evaluate_documents(
     overlay: Option<&Overlay<'_>>,
 ) -> Evaluated {
     let documents = overlay.map_or_else(|| base.documents.clone(), |ov| apply_overlay(base, ctx, ov));
-    let managed_ids: HashSet<String> = ctx
-        .managed_plugins
-        .iter()
-        .flat_map(|m| m.ids.iter())
-        .filter(|id| base.runtime_by_id.get(*id).is_none_or(|e| e.managed_by == Some("codenomad")))
-        .cloned()
-        .collect();
     let discovery = discovery_folders(ctx.entries, ctx.style);
-    let mut start_ids: HashSet<String> = managed_ids.clone();
+    let mut start_ids: HashSet<String> = HashSet::new();
     for entry in &base.runtime {
         let Some(ref id) = entry.id else { continue };
         let defined_at_start = match &entry.source {
@@ -166,14 +118,7 @@ pub(in crate::plugin_controls) fn evaluate_documents(
         for (entry_index, entry) in document.plugins.iter().enumerate() {
             match entry {
                 PluginConfigEntry::Obj { package, .. } => {
-                    let runtime_id = runtime_id_for_configured_target(
-                        ctx,
-                        document,
-                        package,
-                        &base.runtime,
-                        &base.runtime_by_id,
-                        &base.runtime_source_ids,
-                    );
+                    let runtime_id = runtime_id_for_configured_target(ctx, document, package, &base.runtime_source_ids);
                     applied.push(AppliedEntry {
                         document: document.order,
                         entry_index,
@@ -183,7 +128,6 @@ pub(in crate::plugin_controls) fn evaluate_documents(
                     });
                     sources.push(ConfiguredSource {
                         target: package.clone(),
-                        managed_by: None,
                         scope: document.scope,
                         path: document.path.clone(),
                         entry_index,
@@ -243,14 +187,8 @@ pub(in crate::plugin_controls) fn evaluate_documents(
                         });
                         continue;
                     }
-                    let runtime_source_id = runtime_id_for_configured_target(
-                        ctx,
-                        document,
-                        selector,
-                        &base.runtime,
-                        &base.runtime_by_id,
-                        &base.runtime_source_ids,
-                    );
+                    let runtime_source_id =
+                        runtime_id_for_configured_target(ctx, document, selector, &base.runtime_source_ids);
                     let is_first = (runtime_source_id.is_some() || reported_targets.contains(selector))
                         && !declared_targets.contains(selector);
                     let selects = selector == "*"
@@ -267,7 +205,6 @@ pub(in crate::plugin_controls) fn evaluate_documents(
                         });
                         sources.push(ConfiguredSource {
                             target: selector.to_owned(),
-                            managed_by: None,
                             scope: document.scope,
                             path: document.path.clone(),
                             entry_index,
@@ -310,19 +247,6 @@ pub(in crate::plugin_controls) fn evaluate_documents(
         }
     }
 
-    for source in &mut sources {
-        let native_source = if source.target.starts_with("./") || source.target.starts_with("../") {
-            let base_dir =
-                source.path.as_deref().map(|p| ctx.style.dirname(p)).unwrap_or_else(|| ctx.location.directory.clone());
-            ctx.style.join(&base_dir, &source.target)
-        } else {
-            source.target.clone()
-        };
-        if match_managed_desktop_plugins(ctx.managed_plugins, &native_source, ctx.style).is_match() {
-            source.managed_by = Some("codenomad");
-        }
-    }
-
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut sorted_ids: Vec<String> = Vec::new();
     let mut push_id = |id: &str| {
@@ -332,11 +256,6 @@ pub(in crate::plugin_controls) fn evaluate_documents(
     };
     for entry in &base.runtime {
         if let Some(id) = entry.id.as_deref() {
-            push_id(id);
-        }
-    }
-    for m in ctx.managed_plugins {
-        for id in &m.ids {
             push_id(id);
         }
     }
@@ -352,33 +271,16 @@ pub(in crate::plugin_controls) fn evaluate_documents(
         .map(|id| {
             let matching: Vec<&ConfiguredRule> = rules.iter().filter(|r| matches_selector(&r.selector, &id)).collect();
             let controlling_rule = matching.last().copied().cloned();
-            let runtime_entry = base.runtime_by_id.get(&id).cloned().or_else(|| {
-                base.runtime
-                    .iter()
-                    .find(|entry| {
-                        entry.id.is_none()
-                            && entry.managed_by == Some("codenomad")
-                            && matches!(&entry.source, RuntimeSource::Local { path }
-                                if managed_desktop_plugins_for_source(ctx.managed_plugins, path, ctx.style)
-                                    .iter()
-                                    .any(|m| m.ids.iter().any(|mid| mid == &id)))
-                    })
-                    .cloned()
-            });
-            let managed =
-                runtime_entry.as_ref().is_some_and(|e| e.managed_by == Some("codenomad")) || managed_ids.contains(&id);
+            let runtime_entry = base.runtime_by_id.get(&id).cloned();
             let builtin = runtime_entry.as_ref().is_some_and(|e| matches!(e.source, RuntimeSource::Builtin))
                 || id.starts_with("opencode.");
-            let orphan = (runtime_entry.is_none()
-                && !managed
-                && !builtin
-                && !another_loader(ctx, &sources, &base.runtime, &id, None))
-            .then_some(true);
+            let orphan =
+                (runtime_entry.is_none() && !builtin && !another_loader(ctx, &sources, &base.runtime, &id, None))
+                    .then_some(true);
             let global = state_for_rule(matching.iter().rev().find(|r| r.scope == ConfigScope::Global).copied());
             let project = state_for_rule(matching.iter().rev().find(|r| r.scope == ConfigScope::Project).copied());
             ActivationControl {
                 id,
-                managed_by: managed.then_some("codenomad"),
                 runtime: runtime_entry,
                 builtin,
                 effective: state_for_rule(controlling_rule.as_ref()),

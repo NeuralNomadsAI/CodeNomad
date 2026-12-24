@@ -33,6 +33,7 @@ use crate::{
     error,
     host::log_file,
     mission_files::{FILE, off_reason, present, switched_on},
+    older_install,
     opencode_wire::Endpoint,
     shared::panic_guard::Lock,
     tool_link::{self, Links},
@@ -56,7 +57,8 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let mut open_held: Option<(String, Instant)> = None;
     let mut move_held: Option<(String, Instant)> = None;
     let mut old_held: Option<(String, Instant)> = None;
-    let mut retired = false;
+    // What was last cleared of an older CodeNomad: with or without its Missions, and in which OpenCode.
+    let mut retired: Option<(bool, Option<Arc<Endpoint>>)> = None;
     let mut retire_at = Instant::now();
     let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
@@ -80,16 +82,20 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 move_held = Some((message, Instant::now() + RETRY));
             }
         }
-        // Another server can have moved them, and an older CodeNomad can have installed the plugin again.
-        if !retired
-            && present(&app)
-            && Instant::now() >= retire_at
-            && let Some(endpoint) = app.native.endpoint()
-        {
-            match crate::bundled_plugins::lifecycle::retire_missions(&app, &endpoint).await {
-                Ok(()) => retired = true,
+        // Another server can have moved them, and an older CodeNomad can have installed its plugin again.
+        let (holds, endpoint) = (present(&app), app.native.endpoint());
+        let cleared = retired.as_ref().is_some_and(|(missions, last)| {
+            *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr)
+        });
+        if crate::config::server_missions() && !cleared && Instant::now() >= retire_at {
+            let mut left = older_install::leave_local(&app, holds).await;
+            if let Some(endpoint) = &endpoint {
+                left = left.and(older_install::leave(&app, endpoint, holds).await);
+            }
+            match left {
+                Ok(()) => retired = Some((holds, endpoint)),
                 Err(err) => {
-                    log_file::warn("missions", &format!("The Missions plugin stays in OpenCode: {err}"));
+                    log_file::warn("missions", &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"));
                     retire_at = Instant::now() + RETRY;
                 }
             }
@@ -197,7 +203,14 @@ struct Engine {
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
         let links = link::links(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), guides: HashMap::new(), links }
+        Self {
+            store,
+            principal: Principal(stop),
+            held: HashMap::new(),
+            homes: HashMap::new(),
+            guides: HashMap::new(),
+            links,
+        }
     }
 
     async fn tick(&mut self, app: &Shared) {

@@ -1,5 +1,6 @@
 //! Single reads against the proven database: the searches, one attachment, the image gallery, the
-//! previews that check media against a staged undo and the Images conversation.
+//! previews that check media against a staged undo and the Images conversation. `None` when the
+//! database gives no answer.
 use super::{
     BlockingError, InterruptGuard,
     binding::{EndpointKey, FileIdentity},
@@ -23,8 +24,6 @@ use std::{
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-/// How long a single read waits for a proof before the plugin answers it instead.
-const PROOF_WAIT: Duration = Duration::from_millis(500);
 /// The longest it waits for one of the slots.
 pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(5);
 
@@ -36,27 +35,15 @@ pub(super) struct Proven {
     file_id: FileIdentity,
     /// The request's.
     deadline: Instant,
-    /// Whether the plugin answers what this read does not.
-    plugin: bool,
 }
 
-/// The proof a read that no session witnesses, such as a search across a project, requires.
+/// The proof a read requires before touching the database. A proof still running is waited for as
+/// long as the request allows.
 pub(super) async fn proven(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     label: &'static str,
     deadline: Instant,
-) -> Option<Proven> {
-    proven_by(app, endpoint, label, deadline, true).await
-}
-
-/// [`proven`]; a read that no `plugin` answers instead waits as long as its request allows.
-pub(super) async fn proven_by(
-    app: &crate::App,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    label: &'static str,
-    deadline: Instant,
-    plugin: bool,
 ) -> Option<Proven> {
     let generation = app.native.generation();
     if !app.native.current(endpoint) {
@@ -68,10 +55,7 @@ pub(super) async fn proven_by(
         version: endpoint.version.clone(),
         generation,
     };
-    // Where no plugin can answer, the read waits as long as its request allows.
-    let plugin = plugin && crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint);
-    let wait = || if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
-    let found = resolve_or_cached_candidate(app, endpoint, &endpoint_key, Some(wait()), || {}).await;
+    let found = resolve_or_cached_candidate(app, endpoint, &endpoint_key, Some(deadline), || {}).await;
     let (path, blobs_dir, file_id) = match found {
         Ok(found) => found,
         Err(cause) => {
@@ -79,15 +63,14 @@ pub(super) async fn proven_by(
             return None;
         }
     };
-    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait()).await {
+    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, deadline).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }
-    Some(Proven { generation, path, blobs_dir, file_id, deadline, plugin })
+    Some(Proven { generation, path, blobs_dir, file_id, deadline })
 }
 
-/// The plugin's `sessionAttachment` for the session `placement` witnessed. `None` sends the request
-/// to the plugin.
+/// `sessionAttachment` for the session `placement` witnessed.
 pub(crate) async fn attachment(
     app: &crate::App,
     placement: &crate::sessions::history::Placement,
@@ -116,7 +99,7 @@ pub(crate) async fn fork_boundary(
     deadline: Instant,
 ) -> Option<Value> {
     let witness = SessionWitness::from_placement_source(placement.source())?;
-    let database = proven_by(app, &placement.endpoint, "forkBoundary", deadline, false).await?;
+    let database = proven(app, &placement.endpoint, "forkBoundary", deadline).await?;
     read_proven(app, &placement.endpoint, database, "forkBoundary", move |conn, _, cancelled| {
         verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
         let failed = |_| {
@@ -148,8 +131,7 @@ pub(crate) async fn fork_boundary(
     .await
 }
 
-/// The plugin's `images`, `imageRead` or `imageReference` in `session`, the record OpenCode just gave
-/// for it. `None` sends the request to the plugin.
+/// `images`, `imageRead` or `imageReference` in `session`, the record OpenCode just gave for it.
 pub(crate) async fn images(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -165,7 +147,7 @@ pub(crate) async fn images(
         _ => return None,
     };
     let witness = SessionWitness::from_placement_source(session)?;
-    // An OpenCode workspace is another place than the folder the plugin is asked at.
+    // An OpenCode workspace is another place than the folder asked about.
     if input["sessionID"] != witness.id || witness.workspace_id.is_some() {
         return None;
     }
@@ -194,8 +176,7 @@ pub(crate) async fn images(
     .await
 }
 
-/// The plugin's `outlinePreview` in `session`, the record OpenCode just gave for it. `None` sends the
-/// request to the plugin.
+/// `outlinePreview` in `session`, the record OpenCode just gave for it.
 pub(crate) async fn outline_preview(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -214,8 +195,7 @@ pub(crate) async fn outline_preview(
     .await
 }
 
-/// The plugin's `imagesConversation` lookup (`assets-conversation.ts`) at `directory` in `project`,
-/// OpenCode's own names of the location. `None` on any doubt.
+/// The Images conversation at `directory` in `project`, OpenCode's own names of the location.
 pub(crate) async fn images_conversation(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -225,7 +205,7 @@ pub(crate) async fn images_conversation(
 ) -> Option<Value> {
     /// As many of the location's root sessions as are searched before answering `unknown`.
     const SCAN: usize = 20_000;
-    let database = proven_by(app, endpoint, "imagesConversation", deadline, false).await?;
+    let database = proven(app, endpoint, "imagesConversation", deadline).await?;
     let (directory, project) = (storage_directory(directory), project.to_owned());
     read_proven(app, endpoint, database, "imagesConversation", move |conn, _, cancelled| {
         let failed = |_| {
@@ -254,7 +234,7 @@ pub(crate) async fn images_conversation(
     .await
 }
 
-/// Runs `read` on one snapshot of the proven database. `None` sends the request to the plugin.
+/// Runs `read` on one snapshot of the proven database.
 pub(super) async fn read_proven(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -262,13 +242,10 @@ pub(super) async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
-    // Bounds the memory of concurrent reads. A third one waits rather than go to the plugin at once,
-    // so that it is answered without one.
+    // Bounds the memory of concurrent reads: a third one waits.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let Proven { generation, path, file_id, deadline, plugin, .. } = database;
-    let left = deadline.saturating_duration_since(Instant::now());
-    // The plugin keeps half of what is left.
-    let until = Instant::now() + SLOT_WAIT.min(if plugin { left / 2 } else { left });
+    let Proven { generation, path, file_id, deadline, .. } = database;
+    let until = deadline.min(Instant::now() + SLOT_WAIT);
     let Ok(Ok(slot)) = tokio::time::timeout_at(until, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
         return None;

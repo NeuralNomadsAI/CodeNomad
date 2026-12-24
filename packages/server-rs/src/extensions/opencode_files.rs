@@ -10,13 +10,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
-    bundled_plugins::{artifact, provision},
-    fs_util::{node_path::Style, paths::simplify},
+    fs_util::{node_path::Style, paths::simplify, replace::write_replacing},
+    opencode_folder,
 };
 
 mod canonical;
@@ -64,11 +65,12 @@ async fn retrying<F: Future<Output = Result<(), String>>>(
 
 async fn publish(app: &Shared) -> Result<(), String> {
     let Some(endpoint) = app.native.endpoint() else { return Ok(()) };
-    let paths = provision::discovery_at(app, &endpoint).await?;
+    let config = opencode_folder::of(app, &endpoint).await?;
+    let data = opencode_folder::namespace(&config)?;
     // OpenCode is reached on loopback: a folder missing here belongs to another machine, behind a forwarded port.
-    if !paths.config.is_dir() {
+    if !config.is_dir() {
         // Not tried again: only another connection changes it.
-        eprintln!("extension-files: nothing written, {} is not on this machine", paths.config.display());
+        eprintln!("extension-files: nothing written, {} is not on this machine", config.display());
         return Ok(());
     }
     let entries = crate::opencode_wire::config_entries(app.native.client_for(&endpoint), &endpoint)
@@ -79,7 +81,7 @@ async fn publish(app: &Shared) -> Result<(), String> {
         .into_iter()
         .filter(|entry| {
             let folder = entry["path"].as_str().and_then(|path| Path::new(path).parent());
-            folder.is_some_and(|folder| same(folder, &paths.config))
+            folder.is_some_and(|folder| same(folder, &config))
         })
         .collect();
     let app = app.clone();
@@ -93,9 +95,8 @@ async fn publish(app: &Shared) -> Result<(), String> {
             .filter_map(|(path, source)| Some((path.clone(), canonical(path, source.as_str()?)?)))
             .collect();
         let home = crate::settings::document::home();
-        let users = user_definitions(&paths.config, &home, &documents);
-        let kept =
-            reconcile(&paths.config, &paths.data, &store, want, users, |_| {}).map_err(|error| error.to_string())?;
+        let users = user_definitions(&config, &home, &documents);
+        let kept = reconcile(&config, &data, &store, want, users, |_| {}).map_err(|error| error.to_string())?;
         for path in kept {
             println!("extension-files: {path} is left to the user's own definition");
         }
@@ -197,6 +198,10 @@ fn header_name(file: &Path) -> Option<String> {
     Some(value.trim_matches(['"', '\'']).to_owned())
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Ledger {
     /// Oldest change first: the last one wins a path that several provide.
@@ -230,7 +235,7 @@ fn found(file: &Path, written: Option<&Vec<String>>) -> io::Result<Found> {
         Ok(_) => {
             let Ok(text) = String::from_utf8(fs::read(file)?) else { return Ok(Found::Theirs) };
             // Line endings changed by git leave the file ours.
-            let hash = artifact::sha256_hex(text.replace("\r\n", "\n").as_bytes());
+            let hash = sha256_hex(text.replace("\r\n", "\n").as_bytes());
             Ok(if written.is_some_and(|known| known.contains(&hash)) { Found::Ours(hash) } else { Found::Theirs })
         }
     }
@@ -282,7 +287,7 @@ fn reconcile(
         let content = wanted.get(&path).filter(|_| !users(&path));
         match content {
             Some(content) if found != Found::Theirs => {
-                let hash = artifact::sha256_hex(content.as_bytes());
+                let hash = sha256_hex(content.as_bytes());
                 let mut known = vec![hash.clone()];
                 if found != Found::Ours(hash) {
                     if let Found::Ours(current) = &found {
@@ -301,7 +306,8 @@ fn reconcile(
             }
         }
     }
-    let save = |ledger: &Ledger| artifact::write_replacing(&file, &serde_json::to_vec(ledger)?);
+    let write = |path: &Path, bytes: &[u8]| write_replacing(&crate::bench::checked_fixture_path(path)?, bytes);
+    let save = |ledger: &Ledger| write(&file, &serde_json::to_vec(ledger)?);
     // Before any file changes: after a crash, the old and the new content are both known as ours.
     save(&ledger)?;
     for (path, seen, content) in changes {
@@ -315,8 +321,8 @@ fn reconcile(
         match content {
             Some(content) => {
                 fs::create_dir_all(folder)?;
-                artifact::write_replacing(&target, content.as_bytes())?;
-                ledger.written.insert(path, vec![artifact::sha256_hex(content.as_bytes())]);
+                write(&target, content.as_bytes())?;
+                ledger.written.insert(path, vec![sha256_hex(content.as_bytes())]);
             }
             None => {
                 fs::remove_file(&target)?;

@@ -279,7 +279,7 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
         &h.session_record("ses_test"),
         &json!({ "error": { "type": "provider.quota" } }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(retry["decision"], "retry");
@@ -321,7 +321,7 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
         &h.session_record("ses_test"),
         &json!({ "error": { "type": "provider.quota" } }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(retry["decision"], "retry");
@@ -379,10 +379,10 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
         &h.session_record("ses_a"),
         &json!({ "error": { "type": "provider.quota" } }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(first["decision"], "retry");
+    assert_eq!(first["decision"], "wait");
     assert_eq!(active_id(&h), "A");
 
     let gemini_only = json!({
@@ -424,7 +424,7 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
         &h.session_record("ses_b"),
         &json!({ "error": { "type": "provider.quota" } }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(active_id(&h), "B", "503 candidate read must not rotate back to marked A");

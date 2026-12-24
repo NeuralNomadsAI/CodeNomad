@@ -60,7 +60,7 @@ pub(super) async fn refusal(h: &TestHarness) -> Value {
         &session,
         &json!({"error": {"type": "provider.quota", "status": 429}}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await
 }

@@ -1,6 +1,5 @@
 //! `POST /api/workspaces/:id/session-history/:action`: history navigation through the
-//! native read-only SQLite reader (`outline`, `outlinePreview`, `window`, `windowUserFilesV1`
-//! and `windowFilteredV1`) with session-pruning plugin fallback, schema-checked both ways.
+//! native read-only SQLite reader (`outline`, `outlinePreview`, `window`), schema-checked both ways.
 mod attachment;
 mod native;
 mod navigation;
@@ -15,91 +14,27 @@ pub(super) use native::serve as cleanup;
 pub(crate) use native::{database, storage::open_readonly};
 mod payload;
 mod placement;
-#[cfg(test)]
-mod readiness_tests;
 
 use super::user_files;
 use crate::App;
 pub use attachment::attachment;
-use axum::http::StatusCode as Status;
-use bytes::Bytes;
 pub use navigation::handle;
-use payload::{parse_envelope, raw_str_eq};
+pub(super) use placement::Placement;
 pub use placement::PlacementFlights;
 use placement::Recheck;
-pub(super) use placement::{Placement, prepare};
-use serde_json::{Value, json};
-use std::time::Duration;
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 pub fn pending_valid(value: &Value) -> bool {
     crate::sessions::contracts::valid(crate::sessions::contracts::get("pending", true), value)
 }
 
-pub(super) async fn rpc(
-    app: &App,
-    endpoint: &crate::opencode::Endpoint,
-    directory: &str,
-    method: &str,
-    input: &Value,
-) -> Result<(Status, Bytes), ()> {
-    rpc_with_timeout(app, endpoint, directory, method, input, Duration::from_secs(10)).await
-}
-
-pub(super) async fn rpc_with_timeout(
-    app: &App,
-    endpoint: &crate::opencode::Endpoint,
-    directory: &str,
-    method: &str,
-    input: &Value,
-    timeout: Duration,
-) -> Result<(Status, Bytes), ()> {
-    let (status, mut body) = rpc_with_limit(app, endpoint, directory, method, input, timeout, 24 * 1024 * 1024).await?;
-    body.shrink_to_fit();
-    Ok((status, body.into()))
-}
-
-pub(super) async fn rpc_with_limit(
-    app: &App,
-    endpoint: &crate::opencode::Endpoint,
-    directory: &str,
-    method: &str,
-    input: &Value,
-    timeout: Duration,
-    limit: usize,
-) -> Result<(Status, Vec<u8>), ()> {
-    let response = app
-        .native
-        .client
-        .post(endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)])
-        .json(&json!({"input": input}))
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|_| ())?;
-    let status = response.status();
-    Ok((status, crate::opencode::read_bytes(response, limit).await?))
-}
-
-/// Why nothing will ever answer a history read at `directory`: the database cannot be read and no
-/// plugin is there to read it.
+/// Why the database of this daemon can never answer a history read.
 async fn unanswerable(
     app: &App,
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
-    directory: &str,
     deadline: tokio::time::Instant,
 ) -> Option<&'static str> {
-    let cause = native::unreadable(app, endpoint, deadline).await?;
-    let request = app
-        .native
-        .client_for(endpoint)
-        .get(endpoint.url.join("/api/plugin").ok()?)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
-    let plugin = crate::sessions::pending::CODENOMAD_PLUGIN;
-    let mode = crate::sessions::pending::PluginPollMode::codenomad(endpoint);
-    crate::sessions::pending::plugin_absent(plugin, directory, mode, request).await.then_some(cause)
+    native::unreadable(app, endpoint, deadline).await
 }
 
 async fn project<T: Send + 'static>(
@@ -123,13 +58,13 @@ async fn history_disconnect_releases_a_running_projection_reservation() {
         let _reservation = reservation;
         active.send(()).unwrap();
         while !cancel.is_cancelled() {
-            std::thread::park_timeout(Duration::from_millis(1));
+            std::thread::park_timeout(std::time::Duration::from_millis(1));
         }
     }));
     started.await.unwrap();
     worker.abort();
     let _ = worker.await;
-    let _next = tokio::time::timeout(Duration::from_secs(2), memory.acquire())
+    let _next = tokio::time::timeout(std::time::Duration::from_secs(2), memory.acquire())
         .await
         .expect("cancellation must reach a running projection and release its reservation")
         .unwrap();
@@ -139,6 +74,7 @@ async fn history_disconnect_releases_a_running_projection_reservation() {
 #[test]
 fn parse_window_filter_header_accepts_valid_specs_and_rejects_malformed() {
     use axum::http::{HeaderMap, HeaderValue};
+    use serde_json::json;
     let parse = |raw: &str| {
         let mut headers = HeaderMap::new();
         headers.insert("x-codenomad-window-filter", HeaderValue::from_str(raw).unwrap());
@@ -224,7 +160,6 @@ fn parse_window_filter_header(headers: &axum::http::HeaderMap) -> Option<Value> 
     (!obj.is_empty()).then_some(Value::Object(obj))
 }
 
-const OUTLINE_TOOLS: &str = "outlineLayoutToolsV1";
 pub(crate) const OUTLINE_TOOLS_HEADER: &str = "x-codenomad-outline-tools";
 
 pub(crate) fn wants_outline_tools(headers: &axum::http::HeaderMap) -> bool {
@@ -232,50 +167,16 @@ pub(crate) fn wants_outline_tools(headers: &axum::http::HeaderMap) -> bool {
     versions.next().is_some_and(|v| v == "1") && versions.next().is_none()
 }
 
-fn outline_methods(headers: &axum::http::HeaderMap) -> &'static [&'static str] {
-    if wants_outline_tools(headers) {
-        &[OUTLINE_TOOLS, "outlineLayout", "outline"]
-    } else {
-        &["outlineLayout", "outline"]
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum RpcFailure {
-    MissingMethod,
-    Unavailable,
-}
-
-fn rpc_failure(body: &[u8], current: impl Fn() -> bool + Copy) -> Option<RpcFailure> {
-    let envelope = parse_envelope(body, current)?;
-    if envelope.output.is_some() || !raw_str_eq(envelope.tag, "RpcError") {
-        return None;
-    }
-    if raw_str_eq(envelope.kind, "rpc.method_not_found") {
-        Some(RpcFailure::MissingMethod)
-    } else if raw_str_eq(envelope.kind, "rpc.unavailable") {
-        Some(RpcFailure::Unavailable)
-    } else {
-        None
-    }
-}
-
 #[test]
-fn outline_tools_require_explicit_opt_in_and_declared_missing_methods() {
+fn outline_tools_require_explicit_opt_in() {
     let mut headers = axum::http::HeaderMap::new();
-    let legacy = &["outlineLayout", "outline"];
-    assert_eq!(outline_methods(&headers), legacy);
-    headers.insert("x-codenomad-outline-tools", "2".parse().unwrap());
-    assert_eq!(outline_methods(&headers), legacy);
-    headers.insert("x-codenomad-outline-tools", "1".parse().unwrap());
-    assert_eq!(outline_methods(&headers), &["outlineLayoutToolsV1", "outlineLayout", "outline"]);
-    headers.append("x-codenomad-outline-tools", "1".parse().unwrap());
-    assert_eq!(outline_methods(&headers), legacy);
-    let failure = |body: &[u8]| rpc_failure(body, || true);
-    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.method_not_found"}"#), Some(RpcFailure::MissingMethod));
-    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.unavailable"}"#), Some(RpcFailure::Unavailable));
-    assert_eq!(failure(br#"{"type":"rpc.method_not_found"}"#), None);
-    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.method_not_found","output":{}}"#), None);
+    assert!(!wants_outline_tools(&headers));
+    headers.insert(OUTLINE_TOOLS_HEADER, "2".parse().unwrap());
+    assert!(!wants_outline_tools(&headers));
+    headers.insert(OUTLINE_TOOLS_HEADER, "1".parse().unwrap());
+    assert!(wants_outline_tools(&headers));
+    headers.append(OUTLINE_TOOLS_HEADER, "1".parse().unwrap());
+    assert!(!wants_outline_tools(&headers));
 }
 
 #[test]
@@ -300,7 +201,7 @@ async fn an_outline_reservation_leaves_room_for_a_maximum_deferred_window() {
     let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
     let _outline = reserve_response_memory(ResponsePool::HistoryOutline, 56 * 1024 * 1024).await.unwrap();
     let _window = tokio::time::timeout(
-        Duration::from_secs(1),
+        std::time::Duration::from_secs(1),
         reserve_response_memory(ResponsePool::HistoryWindow, 32 * 1024 * 1024 + 64 * 1024),
     )
     .await

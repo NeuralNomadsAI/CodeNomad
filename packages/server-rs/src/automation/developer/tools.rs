@@ -1,5 +1,5 @@
-//! `inspect`, `act` (restart included) and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
-//! (`developer-bridge.ts`), its words and its results. Each request of the plugin's bridge is answered here.
+//! `inspect`, `act` (restart included) and `screenshot` as this server gives them to OpenCode: the choice of one
+//! window per conversation, the words and the results.
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, MutexGuard},
@@ -17,14 +17,14 @@ use crate::{Shared, automation::actions};
 
 const RANKS: [&str; 4] = ["visible", "open", "elsewhere", "unknown"];
 const BAD_TARGET: &str = "Use a window identifier returned by inspect({targets:true})";
-/// The plugin's `REQUEST_TIMEOUT_MS` and `RECONNECT_INTERVAL_MS`.
+/// How long a restart is awaited, and between tries.
 const RESTART_WAIT: Duration = Duration::from_secs(95);
 const RETRY: Duration = Duration::from_millis(250);
 const STALE: &str = "stale-inspection: A newer inspection selected the window";
 const COLLAPSED: &str = "A line ending in (+N hidden) collapses that element: inspect its ref to expand it. (+N more) \
                          stands for omitted siblings: inspect their parent's ref, or use query to find them.";
 
-/// The definitions the plugin registers. The three are listed together: acting and capturing need an inspection.
+/// The tool definitions. The three are listed together: acting and capturing need an inspection.
 pub(crate) fn definitions() -> [Value; 3] {
     let source = include_str!("tools.json");
     let mut source: Value = serde_json::from_str(source).expect("shipped definitions");
@@ -295,7 +295,7 @@ async fn select(
     Ok(content(&result))
 }
 
-/// One request of the plugin's bridge: the status and the body it would receive.
+/// One request to the bridge: its status and body.
 async fn bridge(app: &Shared, body: Value) -> (Status, Value) {
     let response = super::super::session(app.clone(), body).await;
     let status = response.status();
@@ -380,7 +380,7 @@ async fn best(app: &Shared, session: &str) -> Result<Target, String> {
     Ok(target)
 }
 
-/// `{"targets": [...]}` as `JSON.stringify(value, null, 2)` writes the plugin's rows, `target` first.
+/// `{"targets": [...]}` as `JSON.stringify(value, null, 2)` writes it, `target` first.
 fn listing(windows: &[(String, Value)]) -> String {
     let rows: Vec<String> = windows
         .iter()
@@ -414,7 +414,7 @@ fn content(result: &Value) -> Value {
 }
 
 fn text(text: String) -> Value {
-    // OpenCode hands a script an object for a text that starts like JSON; the plugin hands it a string.
+    // OpenCode hands a script an object for a text that starts like JSON.
     let pad = if text.starts_with(['{', '[']) { " " } else { "" };
     json!([{ "type": "text", "text": format!("{pad}{text}") }])
 }

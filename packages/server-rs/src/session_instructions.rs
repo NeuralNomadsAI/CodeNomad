@@ -1,5 +1,5 @@
-//! The instruction entries this server writes into a conversation, under the keys and with the texts of the plugin, so
-//! that both can write them without doubling anything: OpenCode ignores a value that did not change.
+//! The instruction entries this server writes into a conversation: the memory titles and the preview's guide. OpenCode
+//! ignores a value that did not change.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash as _, Hasher as _},
@@ -23,7 +23,7 @@ const BUDGET: Duration = Duration::from_secs(2);
 /// Conversations written at once as they start working: after a restart, many start together.
 static STARTING: Semaphore = Semaphore::const_new(4);
 
-/// The key and the text of the preview's guide, shared with the plugin.
+/// The key and the text of the preview's guide.
 static GUIDE: LazyLock<(String, String)> = LazyLock::new(|| {
     let source = include_str!("browser-guide.json");
     let guide: Value = serde_json::from_str(source).expect("shipped guide");
@@ -121,14 +121,6 @@ impl Written {
         ClientWrite(self, session)
     }
 
-    /// The plugin is about to write `value`: what this server wrote stays only if it is the same.
-    pub(crate) fn writes(&self, session: &str, value: Option<&str>) {
-        let Some(slot) = self.lock().sessions.get(session).cloned() else { return };
-        if !slot.held.try_lock().is_ok_and(|held| held.memory == Some(value.map(digest))) {
-            slot.changed();
-        }
-    }
-
     fn starting(&self) -> MutexGuard<'_, HashSet<String>> {
         self.starting.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -144,7 +136,7 @@ fn digest(value: &str) -> u64 {
 /// disabled, and of the preview's guide while a preview can be driven. Advisory, within `BUDGET`. `owns` is asked
 /// right before writing.
 ///
-/// The guide is never removed: the plugin takes a removal for the user's wish and does not give it again.
+/// The guide is never removed: a removal is the user's wish, and it is not given again.
 pub(crate) async fn sync<F, Check>(app: &App, endpoint: &Arc<Endpoint>, session: &str, memory_enabled: bool, owns: F)
 where
     F: Fn() -> Check,

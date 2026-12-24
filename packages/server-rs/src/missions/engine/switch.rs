@@ -17,11 +17,11 @@ use tokio::time::Instant;
 use super::{now, old};
 use crate::{
     App, Error, Shared,
-    bundled_plugins::lifecycle,
     fs_util::{node_path::Style, private_io::write_private},
     host::log_file,
     mission_files::{self, FILE},
     missions::v3_rpc,
+    older_install,
     opencode_wire::{Endpoint, read_json},
     plugin_controls::matches_selector,
     sessions::history,
@@ -59,7 +59,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let other = !taken.is_empty() && !owns(&taken, &app.data);
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
-        lifecycle::retire_missions(app, endpoint).await?;
+        older_install::leave(app, endpoint, true).await?;
         mission_files::switch_off(app, &format!("The Missions of this OpenCode run in {taken}"))
             .map_err(|err| err.to_string())?;
         let data = app.data.clone();
@@ -72,7 +72,6 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     }
     let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
     mark.map_err(|err| err.to_string())?;
-    lifecycle::prepare(app, endpoint).await;
     let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
     let known: BTreeMap<String, bool> = match tokio::fs::read(&file).await {
@@ -172,7 +171,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         homes.extend(inner.workspaces.iter().filter_map(|open| open.location["directory"].as_str().map(str::to_owned)));
     }
 
-    lifecycle::retire_missions(app, endpoint).await?;
+    older_install::leave(app, endpoint, true).await?;
     for home in &homes {
         left(app, endpoint, home).await?;
     }

@@ -12,8 +12,8 @@ use std::{
     time::Duration,
 };
 
-use axum::http::{Method, StatusCode as Status};
-use serde_json::{Value, json};
+use axum::http::StatusCode as Status;
+use serde_json::Value;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -28,27 +28,24 @@ pub(crate) use pin::{
 
 use super::{
     discovery::{
-        ManagedDesktopPlugin, declared_entrypoint_of, discovery_entrypoint_of, discovery_loaders,
-        read_managed_desktop_plugins, reporting_entries, resolve_inventory_item,
+        declared_entrypoint_of, discovery_entrypoint_of, discovery_loaders, reporting_entries, resolve_inventory_item,
     },
     doc::{PluginConfigEntry, document_plugins, normalize_plugin_entries},
     snapshot::{
-        ControlLocation, EvalContext, LocalIdentity, PackageVersionInfo, ResolvedTarget, Snapshot, config_documents,
+        ControlLocation, EvalContext, LocalIdentity, ResolvedTarget, Snapshot, config_documents,
         configured_local_target, discovery_child, discovery_folders, evaluate_documents, snapshot_base,
     },
-    spec::{git_plugin_revision, is_hex_revision},
 };
 use crate::{
     App, Workspace,
     fs_util::node_path::Style,
     opencode::Endpoint,
-    opencode_settings::{Scope, assert_current, fail, has_control_chars, native_get},
+    opencode_settings::{Scope, assert_current, fail, native_get},
     subagent_depth::{Fail, document::Document, fs, resolve_targets, rules},
     worktrees::ownership,
 };
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
-const PLUGIN_VERSIONS_RPC_ID: &str = "codenomad.plugin-versions";
 
 pub(super) struct ReadContext {
     pub(super) workspace: Workspace,
@@ -60,8 +57,6 @@ pub(super) struct ReadContext {
     pub(super) style: Style,
     pub(super) global_dir: String,
     pub(super) targets: Vec<ResolvedTarget>,
-    pub(super) managed_plugins: Vec<ManagedDesktopPlugin>,
-    pub(super) package_versions: HashMap<String, PackageVersionInfo>,
     pub(super) existing_entrypoints: Option<HashSet<String>>,
     pub(super) discovery_loaders: Option<Vec<Vec<String>>>,
     pub(super) local_identities: HashMap<String, LocalIdentity>,
@@ -76,8 +71,6 @@ impl ReadContext {
             style: self.style,
             global_dir: &self.global_dir,
             targets: &self.targets,
-            managed_plugins: &self.managed_plugins,
-            package_versions: &self.package_versions,
             existing_entrypoints: self.existing_entrypoints.as_ref(),
             discovery_loaders: self.discovery_loaders.as_deref(),
             local_identities: &self.local_identities,
@@ -137,67 +130,6 @@ async fn native_get_cancellable(
         },
         None => fut.await,
     }
-}
-
-async fn fetch_package_versions(
-    app: &App,
-    endpoint: &Endpoint,
-    location_dir: &str,
-    cancel: Option<&CancellationToken>,
-) -> HashMap<String, PackageVersionInfo> {
-    let mut map = HashMap::new();
-    let Ok(url) = endpoint.url.join(&format!("/api/rpc/{PLUGIN_VERSIONS_RPC_ID}/list")) else { return map };
-    let req = app
-        .native
-        .client
-        .request(Method::POST, url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", location_dir)])
-        .json(&json!({ "input": {} }))
-        .timeout(Duration::from_millis(2500))
-        .send();
-    let response = match cancel {
-        Some(tok) => tokio::select! {
-            biased;
-            _ = tok.cancelled() => return map,
-            res = req => match res { Ok(r) => r, Err(_) => return map },
-        },
-        None => match req.await {
-            Ok(r) => r,
-            Err(_) => return map,
-        },
-    };
-    if !response.status().is_success() {
-        return map;
-    }
-    let Ok(body) = crate::opencode::read_json(response, 1024 * 1024).await else { return map };
-    let Some(items) = body.get("output").and_then(Value::as_array) else { return map };
-    if items.len() > 64 {
-        return map;
-    }
-    for item in items {
-        let Some(obj) = item.as_object().filter(|o| o.len() == 3) else { return HashMap::new() };
-        let Some(target) = obj.get("target").and_then(Value::as_str).filter(|s| {
-            let n = s.encode_utf16().count();
-            (1..=4096).contains(&n)
-        }) else {
-            return HashMap::new();
-        };
-        let Some(revision) = obj.get("revision").and_then(Value::as_str).filter(|s| is_hex_revision(s)) else {
-            return HashMap::new();
-        };
-        let Some(version) = obj.get("version").and_then(Value::as_str).filter(|s| {
-            let n = s.encode_utf16().count();
-            (1..=256).contains(&n) && *s == crate::shared::js_trim(s) && !has_control_chars(s)
-        }) else {
-            return HashMap::new();
-        };
-        map.insert(
-            target.to_owned(),
-            PackageVersionInfo { revision: revision.to_owned(), version: version.to_owned() },
-        );
-    }
-    map
 }
 
 async fn resolve_local_identities(
@@ -330,7 +262,7 @@ async fn acquire_pinned_location(
 }
 
 /// Lightweight target resolution for `POST /plugin-sources` under the write queue: avoids
-/// re-fetching `/api/plugin`, hashing managed bundles, or calling the display versions RPC.
+/// re-fetching `/api/plugin`.
 pub(super) async fn read_targets_context(
     app: &App,
     workspace_id: &str,
@@ -381,7 +313,6 @@ pub(super) async fn read_targets_context(
             scope: if t.project { Scope::Project } else { Scope::Global },
             path: t.path,
             io_path: t.io,
-            requested_io_path: t.requested_io,
             exists: t.exists,
         })
         .collect();
@@ -396,17 +327,6 @@ pub(super) async fn read_context(
     input: &ControlLocation,
     principal: Option<&CancellationToken>,
     cancel: Option<&CancellationToken>,
-) -> Result<ReadContext, Fail> {
-    read_context_with_versions(app, workspace_id, input, principal, cancel, true).await
-}
-
-pub(super) async fn read_context_with_versions(
-    app: &App,
-    workspace_id: &str,
-    input: &ControlLocation,
-    principal: Option<&CancellationToken>,
-    cancel: Option<&CancellationToken>,
-    include_versions: bool,
 ) -> Result<ReadContext, Fail> {
     let (workspace, endpoint, location, location_pin) =
         acquire_pinned_location(app, workspace_id, input, principal, cancel).await?;
@@ -457,25 +377,9 @@ pub(super) async fn read_context_with_versions(
         return Err(fail(Status::UNPROCESSABLE_ENTITY, "OpenCode location directory is invalid"));
     }
 
-    let needs_versions = include_versions
-        && runtime.iter().any(|entry| {
-            entry["source"]["type"] == "package"
-                && entry["source"]["target"]
-                    .as_str()
-                    .is_some_and(|t| git_plugin_revision(t, entry["source"]["version"].as_str()).is_some())
-        });
     let (g_copy, p_copy, e_copy) = (global_dir.clone(), location.directory.clone(), entries.clone());
-    let g_managed = global_dir.clone();
-    let (raw_targets, managed_plugins, package_versions, local_identities) = tokio::join!(
+    let (raw_targets, local_identities) = tokio::join!(
         tokio::task::spawn_blocking(move || resolve_targets(style, &g_copy, &p_copy, &e_copy, false)),
-        tokio::task::spawn_blocking(move || read_managed_desktop_plugins(&g_managed, style)),
-        async {
-            if needs_versions {
-                fetch_package_versions(app, &endpoint, &location.directory, cancel).await
-            } else {
-                HashMap::new()
-            }
-        },
         resolve_local_identities(&entries, &runtime, &location.directory, style),
     );
     let raw_targets = raw_targets.map_err(|_| Fail::Generic)??;
@@ -485,11 +389,9 @@ pub(super) async fn read_context_with_versions(
             scope: if t.project { Scope::Project } else { Scope::Global },
             path: t.path,
             io_path: t.io,
-            requested_io_path: t.requested_io,
             exists: t.exists,
         })
         .collect();
-    let managed_plugins = managed_plugins.unwrap_or_default();
     check_cancelled(cancel)?;
     assert_current(app, &endpoint, &workspace, principal)?;
 
@@ -503,8 +405,6 @@ pub(super) async fn read_context_with_versions(
         style,
         global_dir,
         targets,
-        managed_plugins,
-        package_versions,
         existing_entrypoints: None,
         discovery_loaders: None,
         local_identities,
@@ -555,8 +455,6 @@ async fn verify_discovered_entrypoints(
 
 async fn compute_discovery_loaders(ctx: &ReadContext) -> Option<Vec<Vec<String>>> {
     let folders = discovery_folders(&ctx.entries, ctx.style);
-    let style = ctx.style;
-    let managed = ctx.managed_plugins.clone();
     let runtime_local: Vec<(String, String)> = ctx
         .runtime
         .iter()
@@ -572,7 +470,7 @@ async fn compute_discovery_loaders(ctx: &ReadContext) -> Option<Vec<Vec<String>>
     tokio::task::spawn_blocking(move || {
         let inventory: Vec<_> =
             runtime_local.into_iter().filter_map(|(id, service)| resolve_inventory_item(id, service)).collect();
-        discovery_loaders(&folders, &inventory, &managed, style)
+        discovery_loaders(&folders, &inventory)
     })
     .await
     .ok()
@@ -603,7 +501,7 @@ pub(crate) async fn read_bound(
     let mut ctx = read_context(app, workspace_id, location, principal, cancel).await?;
     let base = snapshot_base(&ctx.eval_ctx())?;
     let mut snapshot = evaluate_documents(&base, &ctx.eval_ctx(), None).snapshot;
-    if snapshot.controls.iter().any(|c| c.runtime.is_none() && c.managed_by.is_none() && !c.builtin) {
+    if snapshot.controls.iter().any(|c| c.runtime.is_none() && !c.builtin) {
         ctx.discovery_loaders = compute_discovery_loaders(&ctx).await;
         assert_current(app, &ctx.endpoint, &ctx.workspace, principal)?;
         snapshot = evaluate_documents(&base, &ctx.eval_ctx(), None).snapshot;
@@ -657,7 +555,7 @@ pub(super) async fn read_for_source_add(
     principal: Option<&CancellationToken>,
     cancel: Option<&CancellationToken>,
 ) -> Result<(Snapshot, Vec<(ResolvedTarget, Document, Vec<PluginConfigEntry>)>), Fail> {
-    let ctx = read_context_with_versions(app, workspace_id, location, principal, cancel, false).await?;
+    let ctx = read_context(app, workspace_id, location, principal, cancel).await?;
     let base = snapshot_base(&ctx.eval_ctx())?;
     let snapshot = evaluate_documents(&base, &ctx.eval_ctx(), None).snapshot;
     let targets = ctx.targets.clone();

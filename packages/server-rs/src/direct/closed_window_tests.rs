@@ -3,10 +3,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -40,10 +37,6 @@ struct FakeState {
     env_puts: Mutex<Vec<String>>,
     env_put_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
     prompt_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
-    plugin_ready: AtomicBool,
-    plugin_failed: AtomicBool,
-    plugin_ready_at_prompts: Mutex<Vec<bool>>,
-    plugin_polls: AtomicUsize,
 }
 
 struct Harness {
@@ -71,7 +64,6 @@ async fn setup_scoped(name: &str, unrestricted: bool, scope: &str) -> Harness {
     let fake = Arc::new(FakeState::default());
 
     let fs_loc = fake.clone();
-    let fs_plug = fake.clone();
     let fs_sess = fake.clone();
     let fs_env = fake.clone();
     let fs_prompt = fake.clone();
@@ -84,21 +76,6 @@ async fn setup_scoped(name: &str, unrestricted: bool, scope: &str) -> Harness {
                 async move {
                     let dir = q.get("location[directory]").cloned().unwrap_or_default();
                     Json(json!({ "data": { "directory": dir } }))
-                }
-            }),
-        )
-        .route(
-            "/api/plugin",
-            get(move |Query(q): Query<HashMap<String, String>>| {
-                let fs_plug = fs_plug.clone();
-                async move {
-                    fs_plug.plugin_polls.fetch_add(1, Ordering::SeqCst);
-                    let dir = q.get("location[directory]").cloned().unwrap_or_default();
-                    let status = if fs_plug.plugin_failed.load(Ordering::SeqCst) { "failed" } else { "active" };
-                    Json(json!({
-                        "location": { "directory": dir },
-                        "data": [{ "id": "codenomad", "state": { "status": status } }]
-                    }))
                 }
             }),
         )
@@ -160,11 +137,6 @@ async fn setup_scoped(name: &str, unrestricted: bool, scope: &str) -> Harness {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| percent_encoding::percent_decode_str(v).decode_utf8().ok())
                         .map(|s| s.into_owned());
-                    fs_prompt
-                        .plugin_ready_at_prompts
-                        .lock()
-                        .unwrap()
-                        .push(fs_prompt.plugin_ready.load(Ordering::SeqCst));
                     fs_prompt.prompts.lock().unwrap().push((id, dir, body.clone()));
                     (Status::OK, Json(json!({ "data": { "id": body["id"] } })))
                 }
@@ -277,18 +249,6 @@ async fn call_workspace_route(app: &Shared, method: Method, uri: &str, body: Opt
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
-async fn call_automation(app: &Shared, body: Value) -> (Status, Value) {
-    let req = Request::post(crate::automation::PATH)
-        .header("content-type", "application/json")
-        .header("x-codenomad-automation-token", app.bridge_token.as_ref().unwrap())
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let resp = crate::automation::handle(axum::extract::State(app.clone()), req).await;
-    let status = resp.status();
-    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
-}
-
 #[tokio::test]
 async fn closed_windows_delivery_works_for_main_worktree_and_subfolders_without_creating_workspaces() {
     let _git = crate::git::test_git_serial().await;
@@ -303,11 +263,8 @@ async fn closed_windows_delivery_works_for_main_worktree_and_subfolders_without_
     assert!(h.app.inner.lock().unwrap().workspaces.is_empty());
 
     for (sid, expected_dir) in [("ses_main", &main), ("ses_wt", &wt), ("ses_sub", &sub), ("ses_wt_sub", &wt_sub)] {
-        // Automation probe + agent publish must succeed with no project open.
-        let (probe_status, probe_body) =
-            call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": sid, "folders": true })).await;
-        assert_eq!(probe_status, Status::OK, "direct-probe for {sid}: {probe_body}");
-        assert_eq!(probe_body["result"]["available"], true);
+        // The tool is reachable and publishes with no project open.
+        assert!(crate::automation::reaches(&h.app, sid).await, "{sid}");
 
         let published =
             bridge(&h.app, "direct-publish", sid, Some(json!({ "title": sid, "kind": "question", "text": "Ready?" })))
@@ -440,17 +397,6 @@ async fn closed_windows_delivery_works_for_main_worktree_and_subfolders_without_
         );
     }
 
-    // Memory and quota probes also succeed with no project open.
-    for mode in ["memory-probe", "quota-probe"] {
-        let (st, body) = call_automation(&h.app, json!({ "mode": mode, "sessionID": "ses_wt", "folders": true })).await;
-        assert_eq!(st, Status::OK, "{mode}: {body}");
-        assert_eq!(body["result"]["available"], true);
-        assert_eq!(body["result"]["open"], false);
-    }
-    // A plugin that does not rank folder answers is told this server does not own the session.
-    let (_, body) = call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": "ses_wt" })).await;
-    assert_eq!(body["owned"], false);
-
     // No workspace record was implicitly registered.
     assert!(h.app.inner.lock().unwrap().workspaces.is_empty());
     let _ = fs::remove_dir_all(&h.root);
@@ -500,11 +446,8 @@ async fn closed_windows_rejects_deleted_folder_and_out_of_scope_session_in_restr
     assert!(h.fake.env_puts.lock().unwrap().is_empty());
     assert!(h.fake.prompts.lock().unwrap().is_empty());
 
-    // Session outside authorized root in restricted mode must be refused on probe, publish, and send_guarded.
-    let (probe_status, probe_body) =
-        call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": "ses_outside", "folders": true })).await;
-    assert_eq!(probe_status, Status::NOT_FOUND);
-    assert_eq!(probe_body["owned"], false);
+    // Session outside authorized root in restricted mode must be refused on reach, publish, and send_guarded.
+    assert!(!crate::automation::reaches(&h.app, "ses_outside").await);
     assert!(bridge(&h.app, "direct-publish", "ses_outside", Some(json!({ "text": "nope" }))).await.is_err());
     let endpoint = h.app.native.endpoint().unwrap();
     assert!(
@@ -640,242 +583,6 @@ async fn project_opening_or_closing_mid_delivery_succeeds_once_and_reopen_leaves
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0]["path"].as_str(), Some(project.to_string_lossy().as_ref()));
 
-    let _ = fs::remove_dir_all(&h.root);
-}
-
-#[tokio::test]
-async fn deliver_reply_waits_for_codenomad_plugin_readiness_before_posting_prompt() {
-    let h = setup("closed-win-plugin-ready", true).await;
-    let (project, wt, _, _) = init_repo_with_worktree(&h.root);
-    let project_str = project.to_string_lossy().into_owned();
-    let wt_str = wt.to_string_lossy().into_owned();
-    h.fake.session_dirs.lock().unwrap().insert("ses_lazy".into(), project_str.clone());
-    h.fake.session_dirs.lock().unwrap().insert("ses_other".into(), wt_str.clone());
-
-    let axum::Json(pub_body) = bridge(
-        &h.app,
-        "direct-publish",
-        "ses_lazy",
-        Some(json!({ "kind": "question", "text": "Ready?", "title": "Lazy Boot" })),
-    )
-    .await
-    .unwrap();
-    let tid = pub_body["result"]["thread"]["id"].as_str().unwrap().to_owned();
-
-    let axum::Json(pub_other) = bridge(
-        &h.app,
-        "direct-publish",
-        "ses_other",
-        Some(json!({ "kind": "question", "text": "Other?", "title": "Other Thread" })),
-    )
-    .await
-    .unwrap();
-    let tid_other = pub_other["result"]["thread"]["id"].as_str().unwrap().to_owned();
-
-    // Install a live test readiness lease for this captured endpoint, simulating a newly
-    // provisioned `codenomad` plugin lease whose OpenCode follower has not yet activated tools.
-    let presence_dir = h.root.join("presence");
-    fs::create_dir_all(&presence_dir).unwrap();
-    let lease_name = format!("{}.lease", uuid::Uuid::new_v4());
-    let lease_path = presence_dir.join(&lease_name);
-    fs::write(&lease_path, r#"{"memory":true,"version":1}"#).unwrap();
-
-    let endpoint = h.app.native.endpoint().unwrap();
-    let _readiness_guard =
-        crate::bundled_plugins::lifecycle::install_test_readiness_lease(endpoint, lease_path.clone());
-
-    // Simulate OpenCode's `followPresence`: wait for `.prepare/<nonce>.json`, delay activation on
-    // `project_str` (150ms), and acknowledge immediately on `wt_str` so we also verify waiting on
-    // one thread never blocks another thread.
-    let prepare_dir = presence_dir.join(format!("{lease_name}.prepare"));
-    let fake_for_responder = h.fake.clone();
-    let presence_for_responder = presence_dir.clone();
-    let challenges_answered = Arc::new(AtomicUsize::new(0));
-    let answered_for_responder = challenges_answered.clone();
-    let slow_dir = project_str.clone();
-    let stop_responder = CancellationToken::new();
-    let stop_flag = stop_responder.clone();
-    let responder = tokio::spawn(async move {
-        let incarnation = uuid::Uuid::new_v4().to_string();
-        let mut seen = std::collections::HashSet::new();
-        while !stop_flag.is_cancelled() {
-            if let Ok(entries) = fs::read_dir(&prepare_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                        continue;
-                    }
-                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                    if !seen.insert(name) {
-                        continue;
-                    }
-                    let Ok(raw) = fs::read_to_string(&path) else { continue };
-                    let Ok(req) = serde_json::from_str::<Value>(&raw) else { continue };
-                    let dir = req["directory"].as_str().unwrap_or_default().to_owned();
-                    let is_slow = dir == slow_dir;
-                    let fake_c = fake_for_responder.clone();
-                    let pres_c = presence_for_responder.clone();
-                    let prep_c = prepare_dir.clone();
-                    let ans_c = answered_for_responder.clone();
-                    let inc_c = incarnation.clone();
-                    tokio::spawn(async move {
-                        if is_slow {
-                            tokio::time::sleep(Duration::from_millis(180)).await;
-                            fake_c.plugin_ready.store(true, Ordering::SeqCst);
-                        }
-                        let inc = if is_slow { inc_c } else { uuid::Uuid::new_v4().to_string() };
-                        let scope = json!({
-                            "version": 1,
-                            "directory": req["directory"],
-                            "incarnation": inc,
-                        });
-                        fs::write(pres_c.join(format!("{inc}.scope")), scope.to_string()).unwrap();
-                        let ack = json!({
-                            "version": 1,
-                            "nonce": req["nonce"],
-                            "lease": req["lease"],
-                            "directory": req["directory"],
-                            "expires": req["expires"],
-                            "incarnation": inc,
-                        });
-                        let ack_path = prep_c.join(format!("{}.ack", req["nonce"].as_str().unwrap()));
-                        fs::write(ack_path, ack.to_string()).unwrap();
-                        ans_c.fetch_add(1, Ordering::SeqCst);
-                    });
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-    });
-
-    let principal = Principal(CancellationToken::new());
-    // Fire first delivery and a concurrent retry with the same `clientMessageId`, plus an
-    // independent thread in parallel: same client ID delivers once after readiness; the other
-    // thread does not wait on the slow thread.
-    let (res1, res_dup, res_other) = tokio::join!(
-        submit_user_reply(
-            &h.app,
-            &principal,
-            ReplyInput {
-                thread_id: tid.clone(),
-                text: "First lazy reply".into(),
-                in_reply_to: None,
-                choice_id: None,
-                source_ref: None,
-                client_message_id: "cid-lazy-1".into(),
-                device_id: Some("telegram:1".into()),
-            },
-        ),
-        async {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            submit_user_reply(
-                &h.app,
-                &principal,
-                ReplyInput {
-                    thread_id: tid.clone(),
-                    text: "First lazy reply".into(),
-                    in_reply_to: None,
-                    choice_id: None,
-                    source_ref: None,
-                    client_message_id: "cid-lazy-1".into(),
-                    device_id: Some("telegram:1".into()),
-                },
-            )
-            .await
-        },
-        async {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            submit_user_reply(
-                &h.app,
-                &principal,
-                ReplyInput {
-                    thread_id: tid_other.clone(),
-                    text: "Other thread reply".into(),
-                    in_reply_to: None,
-                    choice_id: None,
-                    source_ref: None,
-                    client_message_id: "cid-other-1".into(),
-                    device_id: Some("telegram:1".into()),
-                },
-            )
-            .await
-        },
-    );
-    let out1 = res1.unwrap();
-    let out_dup = res_dup.unwrap();
-    let out_other = res_other.unwrap();
-    assert_eq!(out1.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-    assert_eq!(out_dup.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-    assert_eq!(out_other.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-    assert!(out_dup.deduplicated, "concurrent retry with same clientMessageId must deduplicate");
-
-    let prompts = h.fake.prompts.lock().unwrap().clone();
-    let lazy_prompts: Vec<_> = prompts.iter().filter(|(id, _, _)| id == "ses_lazy").collect();
-    assert_eq!(lazy_prompts.len(), 1, "concurrent retry must start exactly one turn");
-    assert_eq!(prompts[0].0, "ses_other", "a cold Location must not hold another thread's reply");
-    // The `ses_lazy` prompt must have arrived AFTER plugin_ready became true.
-    let lazy_idx = prompts.iter().position(|(id, _, _)| id == "ses_lazy").unwrap();
-    assert!(
-        h.fake.plugin_ready_at_prompts.lock().unwrap()[lazy_idx],
-        "prompt must not be posted before codenomad plugin finishes readiness challenge"
-    );
-    assert_eq!(challenges_answered.load(Ordering::SeqCst), 2);
-    let polls_after_first = h.fake.plugin_polls.load(Ordering::SeqCst);
-    assert!(polls_after_first >= 2, "expected /api/plugin readiness poll on cold Locations");
-
-    // Second reply to the already-ready Location uses cached readiness without re-polling or re-challenging.
-    let out2 = submit_user_reply(
-        &h.app,
-        &principal,
-        ReplyInput {
-            thread_id: tid,
-            text: "Second cached reply".into(),
-            in_reply_to: None,
-            choice_id: None,
-            source_ref: None,
-            client_message_id: "cid-lazy-2".into(),
-            device_id: Some("telegram:1".into()),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(out2.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-    assert_eq!(challenges_answered.load(Ordering::SeqCst), 2, "second delivery should reuse cached readiness");
-    assert_eq!(h.fake.plugin_polls.load(Ordering::SeqCst), polls_after_first);
-
-    // If the plugin is unavailable/failed on a fresh Location, delivery still proceeds rather than failing.
-    let dir_failed = h.root.join("no-plugin");
-    fs::create_dir_all(&dir_failed).unwrap();
-    h.fake.session_dirs.lock().unwrap().insert("ses_no_plugin".into(), dir_failed.to_string_lossy().into_owned());
-    let axum::Json(pub_fail) = bridge(
-        &h.app,
-        "direct-publish",
-        "ses_no_plugin",
-        Some(json!({ "kind": "question", "text": "No plugin?", "title": "Fallback" })),
-    )
-    .await
-    .unwrap();
-    let tid_fail = pub_fail["result"]["thread"]["id"].as_str().unwrap().to_owned();
-    h.fake.plugin_failed.store(true, Ordering::SeqCst);
-    let out_fail = submit_user_reply(
-        &h.app,
-        &principal,
-        ReplyInput {
-            thread_id: tid_fail,
-            text: "Still deliver without plugin".into(),
-            in_reply_to: None,
-            choice_id: None,
-            source_ref: None,
-            client_message_id: "cid-no-plugin".into(),
-            device_id: Some("telegram:1".into()),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(out_fail.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-
-    stop_responder.cancel();
-    let _ = responder.await;
     let _ = fs::remove_dir_all(&h.root);
 }
 

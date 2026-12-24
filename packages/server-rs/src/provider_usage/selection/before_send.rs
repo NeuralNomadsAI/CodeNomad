@@ -22,8 +22,7 @@ use crate::{
 
 /// What the choice found. Only the restart at a reset reads it.
 pub(in crate::provider_usage) enum Checked {
-    /// An account can serve, or the active one cannot be read: the plugin reads nothing at its time
-    /// and goes ahead, so a restart does too.
+    /// An account can serve, or the active one cannot be read: a restart goes ahead.
     Ready,
     /// Every account is full; the earliest reset one of them announces, else one that has just passed.
     AllFull(Option<u64>),

@@ -125,7 +125,7 @@ impl Reader<'_> {
         };
         let times = image.times.clone();
         let file = match &image.name {
-            Some(name) => self.paths.resolve(name)?,
+            Some(name) => self.paths.resolve(name).unwrap_or_default(),
             None => None,
         };
         let later = self.coverage(through, through, &Preloaded::new(), None)?;

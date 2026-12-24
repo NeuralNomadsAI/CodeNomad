@@ -396,10 +396,10 @@ async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustio
             "proposed": { "retry": false }
         }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(decision["decision"], "retry");
+    assert_eq!(decision["decision"], "wait");
     let delay = decision["delayMs"].as_u64().unwrap();
     let expected = 2 * 3_600_000 + 15 * 60_000 + 15_000;
     assert!((expected - 5_000..=expected + 35_000).contains(&delay), "unexpected 5h retry delay: {delay}");
@@ -426,7 +426,7 @@ async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustio
             "proposed": { "retry": true, "delay": 4_000 }
         }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(weekly_stop["decision"], "stop");
@@ -465,7 +465,7 @@ async fn google_antigravity_rotates_mid_turn_guards_ping_pong_and_waits_for_earl
             "proposed": { "retry": false }
         }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(decision["decision"], "retry");
@@ -495,10 +495,10 @@ async fn google_antigravity_rotates_mid_turn_guards_ping_pong_and_waits_for_earl
             "proposed": { "retry": true, "delay": 4_000 }
         }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(waiting["decision"], "retry");
+    assert_eq!(waiting["decision"], "wait");
     let delay = waiting["delayMs"].as_u64().unwrap();
     assert!((3_610_000..=3_650_000).contains(&delay), "unexpected earliest-reset delay: {delay}");
 }
@@ -522,10 +522,10 @@ async fn audit_prefs_missing_gemini_quota_does_not_wait_for_claude_reset() {
         &h.session_record("ses_gemini"),
         &json!({"error":{"type":"provider.quota","retryAfterMs":600_000}}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(decision["decision"], "retry");
+    assert_eq!(decision["decision"], "wait");
     assert!((600_000..=645_000).contains(&decision["delayMs"].as_u64().unwrap()));
 }
 
@@ -561,10 +561,10 @@ async fn assert_copilot_chat_reset(error: Value, with_premium: bool) {
         &h.session_record("ses_copilot"),
         &json!({"error": error}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(decision["decision"], "retry");
+    assert_eq!(decision["decision"], "wait");
     let delay = decision["delayMs"].as_u64().unwrap();
     assert!((reset - crate::shared::now_ms() + 15_000..=3_645_000).contains(&delay), "unexpected delay: {delay}");
 }
@@ -602,11 +602,11 @@ async fn audit_prefs_copilot_chat_429_skips_exhausted_candidate_and_waits_for_fi
         &h.session_record("ses_copilot"),
         &json!({"error": {"type": "provider.rate-limit", "status": 429, "message": "Chat quota exhausted"}}),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
     assert_eq!(h.state.lock().unwrap().order[0], "one");
-    assert_eq!(decision["decision"], "retry");
+    assert_eq!(decision["decision"], "wait");
     let delay = decision["delayMs"].as_u64().unwrap();
     assert!((now + 3_615_000 - crate::shared::now_ms()..=3_645_000).contains(&delay), "unexpected delay: {delay}");
 }
@@ -622,7 +622,7 @@ async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attemp
     let step = crate::shared::now_ms() as f64;
     state.inner.lock().unwrap().marks.step_started("ses_switch", step, None, None);
     let retry =
-        decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http(), Ask::Hook);
+        decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http(), Ask::Stopped);
     tokio::pin!(retry);
     tokio::select! {
         biased;
@@ -644,14 +644,14 @@ async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attemp
             &h.session_record(id),
             &native_retry,
             h.app.provider_usage.http(),
-            Ask::Hook,
+            Ask::Stopped,
         )
         .await;
         assert_eq!(late["decision"], "keep");
     }
     let retry =
-        decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http(), Ask::Hook);
-    assert_eq!(retry.await["decision"], "retry");
+        decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http(), Ask::Stopped);
+    assert_eq!(retry.await["decision"], "wait");
 }
 
 #[tokio::test]
@@ -665,7 +665,7 @@ async fn partial_hook_model_cannot_borrow_the_other_half_from_the_session() {
             &h.session_record("ses_partial"),
             &json!({"model":model,"error":{"type":"provider.quota","retryAfterMs":3600000}}),
             h.app.provider_usage.http(),
-            Ask::Hook,
+            Ask::Stopped,
         )
         .await;
         assert_eq!(result["decision"], "keep");
@@ -699,10 +699,10 @@ async fn short_reset_waits_with_two_second_margin() {
             "proposed": { "retry": false }
         }),
         h.app.provider_usage.http(),
-        Ask::Hook,
+        Ask::Stopped,
     )
     .await;
-    assert_eq!(short["decision"], "retry");
+    assert_eq!(short["decision"], "wait");
     let delay = short["delayMs"].as_u64().unwrap();
     assert!((20_000..=30_000).contains(&delay), "unexpected short wait delay: {delay}");
 }

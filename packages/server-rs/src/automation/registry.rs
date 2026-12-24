@@ -1,5 +1,5 @@
-//! `automation-bridges/` (`publishAutomationBridge`): this backend's bridge URL and token,
-//! written atomically and owner-only after pruning registrations of dead publishers.
+//! `automation-bridges/`: one file per running server, written atomically and owner-only after pruning those of dead
+//! ones. Its shape, a loopback URL and a token, is the one every CodeNomad version recognises.
 use std::{
     fs,
     io::{self, Read},
@@ -54,7 +54,10 @@ impl Drop for Record {
     }
 }
 
-pub fn publish(dir: &Path, url: &str, token: &str) -> io::Result<Record> {
+const PATH: &str = "/api/opencode-plugin/automation";
+
+pub fn publish(dir: &Path, port: u16, token: &str) -> io::Result<Record> {
+    let url = format!("http://127.0.0.1:{port}{PATH}");
     fs::create_dir_all(dir)?;
     prune(dir);
     let (started, pid) = (crate::shared::now_ms(), std::process::id());
@@ -90,7 +93,7 @@ fn publisher(path: &Path) -> Option<u64> {
         && positive("startedAt").is_some()
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
-        && url.path() == super::PATH;
+        && url.path() == PATH;
     valid.then(|| positive("pid")).flatten()
 }
 
@@ -149,7 +152,7 @@ mod tests {
         let dir = crate::shared::test_dir("bridges");
         let token = "A".repeat(43);
         let live = std::process::id();
-        let url = |port: u16| format!("http://127.0.0.1:{port}{}", super::super::PATH);
+        let url = |port: u16| format!("http://127.0.0.1:{port}{PATH}");
         let write = |file: &str, body: Value| fs::write(dir.join(file), body.to_string()).unwrap();
         let entry = |pid: u64| json!({ "version": 1, "url": url(1), "token": "t", "pid": pid, "startedAt": 1 });
         write("1-4294967295-dead.json", entry(live.into()));
@@ -160,7 +163,7 @@ mod tests {
             json!({ "version": 1, "url": "http://localhost:1/x", "pid": 4_294_967_295u64 }),
         );
         write("notes.txt", json!({}));
-        let record = publish(&dir, &url(4567), &token).unwrap();
+        let record = publish(&dir, 4567, &token).unwrap();
         let mut names: Vec<String> =
             fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();

@@ -7,7 +7,6 @@ mod auth;
 mod auth_types;
 mod automation;
 mod bench;
-mod bundled_plugins;
 mod config;
 mod diagnostics;
 mod direct;
@@ -24,6 +23,8 @@ mod memory;
 mod meta;
 mod mission_files;
 mod native_browser;
+mod older_install;
+mod opencode_folder;
 #[rustfmt::skip] // Frozen while its contract is redesigned: moved, never reformatted.
 mod missions;
 mod opencode;
@@ -320,13 +321,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     } else {
         bench::stop_on_stdin(shutdown.clone());
     }
-    let (bridge, bridge_record) = match automation::publish(&state, shutdown.clone()).await {
-        Some((task, record)) => (Some(task), Some(record)),
-        None => (None, None),
-    };
-    let plugins_stop = CancellationToken::new();
-    bundled_plugins::lifecycle::init_agents(extensions::scripts::agents_lease(&state));
-    let plugins = bundled_plugins::lifecycle::start(&state, plugins_stop.clone())?;
+    let bridge_record = automation::register(port);
     if config::writes_opencode_files() {
         tokio::spawn(extensions::opencode_files::follow(state.clone(), shutdown.clone()));
     }
@@ -468,10 +463,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     state.wake_lock.clear_all();
     browser_holds.await?;
     agent_tools.await?;
-    // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
-    // to finish within their own contractual deadlines before tearing down plugin leases and
-    // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
-    let (remote, remote_control_ok, bridge_ok, previews_ok, telegram_ok, discord_ok, slack_ok, missions_engine_ok) = tokio::join!(
+    // Wait for local HTTP, HTTPS and Remote Control tunnel/ingress handlers to finish within their own deadlines.
+    let (remote, remote_control_ok, previews_ok, telegram_ok, discord_ok, slack_ok, missions_engine_ok) = tokio::join!(
         async {
             match remote {
                 Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
@@ -479,60 +472,20 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             }
         },
         async { matches!(remote_control_shutdown.await, Ok(true)) },
-        async {
-            match bridge {
-                Some(task) => matches!(task.await, Ok(Ok(()))),
-                None => true,
-            }
-        },
         async { matches!(previews.await, Ok(true)) },
         async { matches!(telegram.await, Ok(true)) },
         async { matches!(discord.await, Ok(true)) },
         async { matches!(slack.await, Ok(true)) },
         async { matches!(missions_engine.await, Ok(true)) }
     );
-    // Drain local, remote, and automation bridge HTTP listeners before tearing down plugin leases
-    // and removing the bridge registration (TS `index.ts:753-767`, `shutdown.ts:130-147`). Each
-    // internal lifecycle shutdown step has its own bounded timeout so awaiting completion never
-    // abandons lease disposal prematurely.
-    plugins_stop.cancel();
-    let (plugins_ok, bridge_removed_ok) = tokio::join!(
-        async {
-            match plugins {
-                Some(task) => matches!(task.await, Ok(Ok(()))),
-                None => true,
-            }
-        },
-        async {
-            const REMOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-            match bridge_record {
-                Some(mut record) => match tokio::time::timeout(
-                    REMOVE_TIMEOUT,
-                    tokio::task::spawn_blocking(move || {
-                        let res = record.remove();
-                        (res, record)
-                    }),
-                )
-                .await
-                {
-                    Ok(Ok((Ok(()), _record))) => true,
-                    Ok(Ok((Err(_), mut record))) => {
-                        // One more cleanup retry after plugin teardown settles, matching TS
-                        // `shutdown.ts:85-103` where the cleanup callback stays reusable.
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                        matches!(
-                            tokio::time::timeout(REMOVE_TIMEOUT, tokio::task::spawn_blocking(move || record.remove()))
-                                .await,
-                            Ok(Ok(Ok(())))
-                        )
-                    }
-                    _ => false,
-                },
-                None => true,
-            }
+    const REMOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+    let bridge_ok = match bridge_record {
+        Some(mut record) => {
+            let removed = tokio::task::spawn_blocking(move || record.remove());
+            matches!(tokio::time::timeout(REMOVE_TIMEOUT, removed).await, Ok(Ok(Ok(()))))
         }
-    );
-    let bridge_ok = bridge_ok && bridge_removed_ok;
+        None => true,
+    };
     host::native_parent::close();
     if !launch.serve {
         served?;
@@ -541,10 +494,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             return Err("Remote Control shutdown incomplete".into());
         }
         if !bridge_ok {
-            return Err("automation bridge shutdown drain timed out".into());
-        }
-        if !plugins_ok {
-            return Err("plugin lease disposal failed".into());
+            return Err("This server's registration could not be removed".into());
         }
         if !previews_ok {
             return Err("Saved-server forwards did not close in time".into());
@@ -582,7 +532,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             && remote.is_ok()
             && remote_control_ok
             && bridge_ok
-            && plugins_ok
             && previews_ok
             && telegram_ok
             && discord_ok

@@ -1,6 +1,6 @@
-//! Refused turns that no plugin hook handled: the account is changed during OpenCode's pause, or
-//! once the turn has failed, and then a root conversation is started again, at once or, with every
-//! account full, at the reset (`quota_wait.rs`).
+//! Refused turns: the account is changed during OpenCode's pause, or once the turn has failed, and then a root
+//! conversation is started again, at once or, with every account full, at the reset (`quota_wait.rs`). A provider
+//! without an account adapter has no account to change: its conversation only waits for the reset.
 use std::sync::{Arc, atomic::Ordering};
 
 use axum::http::Method;
@@ -9,8 +9,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Endpoint,
-    quota_recovery::{Ask, SnapshotReset, decide_retry, is_quota_refusal, schedule_retry},
+    quota_recovery::{Ask, SnapshotReset, decide_retry, extract_reset_from_snapshot, is_quota_refusal, schedule_retry},
     quota_wait::Wait,
+    read_snapshot_for_session,
     selection::{
         Checked, ConnectionState, PendingGuard, adapter_for_provider, before_restart, native_provider, native_session,
         native_session_list, on_rate_refusal,
@@ -47,17 +48,14 @@ pub(super) fn observe(app: &Shared, endpoint: &Arc<Endpoint>, state: &Arc<Connec
         }
         Refusal::Failed
     } else {
-        // The hook was asked about this pause: it has already done what could be done.
-        if state.inner.lock().unwrap().hooked.remove(&session_id) {
-            return;
-        }
         if !quota && data["error"]["type"] != "provider.rate-limit" {
             return;
         }
         Refusal::Retrying { quota }
     };
     let accounts = &app.provider_usage.accounts;
-    if !accounts.any_enabled(app)
+    // Only a stopped turn can concern a provider without accounts to choose from.
+    if (matches!(refusal, Refusal::Retrying { .. }) && !accounts.any_enabled(app))
         || event["location"].get("workspaceID").is_some()
         || state
             .recoveries
@@ -106,9 +104,11 @@ async fn change_account(
     resolve_session_directory(app, directory).await?;
     let provider = session["model"]["providerID"].as_str()?;
     let model = session["model"]["id"].as_str()?;
-    let adapter = adapter_for_provider(&native_provider(app, endpoint, provider, directory).await.ok()?)?;
-    let [integration, provider, model] = [adapter.integration_id, provider, model].map(str::to_owned);
-    let noted = Wait { at: 0, due: 0, tries: 0, integration, provider, model };
+    let adapter = adapter_for_provider(&native_provider(app, endpoint, provider, directory).await.ok()?);
+    let usage_only = adapter.is_none();
+    let integration = adapter.map_or(provider, |adapter| adapter.integration_id);
+    let [integration, provider, model] = [integration, provider, model].map(str::to_owned);
+    let noted = Wait { at: 0, due: 0, tries: 0, integration, usage_only, provider, model };
     let body = json!({ "error": error });
     let http = app.provider_usage.http();
     Some((decide_retry(app, endpoint, session_id, &session, &body, http, ask).await, noted))
@@ -128,7 +128,7 @@ async fn wait_for_reset(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str
 /// returned wait is the next try: at the next reset with every account still full, or shortly when
 /// something could not be checked.
 pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64, since: u64) -> Option<Wait> {
-    if !app.provider_usage.accounts.is_enabled(app, &wait.integration) {
+    if !wait.usage_only && !app.provider_usage.accounts.is_enabled(app, &wait.integration) {
         return None;
     }
     let again = (AGAIN_MS << wait.tries.min(5)).min(AGAIN_MAX_MS);
@@ -140,7 +140,12 @@ pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64
         Ok(_) => return None,
         Err(()) => return later(),
     }
-    match before_restart(app, &endpoint, session_id).await {
+    let checked = if wait.usage_only {
+        quota_back(app, &endpoint, session_id, wait, now).await
+    } else {
+        before_restart(app, &endpoint, session_id).await
+    };
+    match checked {
         Checked::Ready => {
             let settled = restart(app, &endpoint, session_id, true, wait, since).await;
             if settled { None } else { later() }
@@ -156,6 +161,21 @@ pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64
             }
         }
         Checked::GivenUp => None,
+    }
+}
+
+/// The check before the restart of a provider without accounts to choose from: a fresh Usage reading. An unreadable one
+/// restarts, as for an account that cannot be read.
+async fn quota_back(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str, wait: &Wait, now: u64) -> Checked {
+    let Ok(session) = native_session(app, endpoint, session_id).await else { return Checked::Later };
+    let Some(directory) = session["location"]["directory"].as_str() else { return Checked::Later };
+    let until = tokio::time::Instant::now() + app.provider_usage.accounts.preflight_timeout;
+    let (provider, model) = (&wait.provider, Some(wait.model.as_str()));
+    let snapshot = read_snapshot_for_session(app, endpoint, session_id, directory, provider, model, until).await;
+    match snapshot.map(|snapshot| extract_reset_from_snapshot(&snapshot, model, false, now)) {
+        // A spent window whose date has passed is asked again shortly.
+        Some(SnapshotReset { exhausted: true, reset_at }) => Checked::AllFull(Some(reset_at.unwrap_or(now))),
+        _ => Checked::Ready,
     }
 }
 
@@ -233,7 +253,7 @@ async fn restart(
 /// or archived conversation, when the refusal is not the last thing that happened, or when the previous
 /// restart got nowhere. A restart at a reset (`waited`) may follow an immediate one that got nowhere,
 /// not another restart at a reset. `driven` is this server's own answer about Missions; without one, the
-/// mark the plugin leaves on the conversations it creates decides.
+/// mark on the conversations they create decides.
 fn restart_point<'a>(
     session: &Value,
     driven: Option<bool>,
@@ -286,7 +306,7 @@ mod tests {
         let restart = json!({"id": "msg_4", "type": "synthetic", "metadata": {"source": RESTART_SOURCE}});
         let stopped = [idle.clone(), refused("msg_2"), prompt.clone()];
         assert_eq!(restart_point(&root, None, &[], &stopped, false), Some("msg_2"));
-        // A Mission conversation: known by this server's record, else by the plugin's mark.
+        // A Mission conversation: known by this server's record, else by its mark.
         let marked = json!({"id": "ses_1", "metadata": {"codenomad.mission": {"missionID": "msn_1"}}});
         assert_eq!(restart_point(&marked, None, &[], &stopped, false), None);
         assert_eq!(restart_point(&root, Some(true), &[], &stopped, false), None);

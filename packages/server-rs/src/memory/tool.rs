@@ -1,5 +1,4 @@
-//! `tools.codenomad.memory` as this server gives it: the definition the plugin registers, over the same
-//! `service::execute` as the plugin's bridge, with the plugin's words.
+//! `tools.codenomad.memory`, over the same `service::execute` as the Preferences.
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -8,14 +7,13 @@ use super::service::{self, Target};
 use crate::Shared;
 
 const DEFINITION: &str = include_str!("tool.json");
-/// Both and the words below: keep in step with `opencode/memory/desktop-plugin.ts`.
 const MAX_RESULT: usize = 512 * 1024;
 
 pub fn definition() -> Value {
     serde_json::from_str(DEFINITION).expect("the shared tool definition")
 }
 
-/// The JSON the plugin returns, or its error.
+/// The result as JSON, or the words of its error.
 pub async fn call(app: &Shared, session: &str, input: &Value, cancel: CancellationToken) -> Result<String, String> {
     let Some(operation) = operation(input) else {
         return Err("Invalid memory input. Use list; read with query; save with title, type and text; delete with id and revision. Always supply scope.".to_owned());
@@ -51,7 +49,6 @@ fn operation(input: &Value) -> Option<Value> {
     service::parse_operation(&operation).is_some().then_some(operation)
 }
 
-/// The errors as `memory/desktop-plugin.ts` words them.
 fn message(error: MemoryError, mutation: bool) -> String {
     match error.code {
         Code::Full => format!(

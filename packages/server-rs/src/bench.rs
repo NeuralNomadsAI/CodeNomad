@@ -63,6 +63,14 @@ pub(crate) fn fixture_root() -> Option<&'static Path> {
     FIXTURE_ROOT.get().map(PathBuf::as_path)
 }
 
+/// The database a positional fixture launch names for its injected daemon, which has no process to attest.
+pub fn fixture_database() -> Option<PathBuf> {
+    if crate::config::serve() || !native_endpoint_set() {
+        return None;
+    }
+    fixture_opencode_path(Path::new(&env::var_os("OPENCODE_DB")?))
+}
+
 pub fn releases_fixture() -> Option<reqwest::Url> {
     if crate::config::serve() || !native_endpoint_set() {
         return None;

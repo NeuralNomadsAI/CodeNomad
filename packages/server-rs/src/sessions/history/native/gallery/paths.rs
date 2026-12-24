@@ -1,5 +1,5 @@
 //! The lexical rules of Node's `path` that the gallery proof applies to stored file names, in the
-//! daemon's style. The shapes whose rules are not reproduced here go to the plugin.
+//! daemon's style. A name of a shape not reproduced here is left unnamed.
 use super::super::project::ReadError;
 
 const UNUSUAL: ReadError = ReadError::Fallback("gallery_path");
@@ -32,8 +32,23 @@ impl Paths {
         path.split(move |c: char| c == '/' || (windows && c == '\\')).filter(|part| !part.is_empty() && *part != ".")
     }
 
-    /// Whether `path` starts at a drive on Windows, at the root elsewhere.
+    /// The `\\server\share\` a Windows name starts with, and what follows. `\\?\` and `\\.\` name devices.
+    fn share<'a>(&self, path: &'a str) -> Option<(String, &'a str)> {
+        let separator = |c: char| self.separator(c);
+        let rest = path.strip_prefix(separator).filter(|_| self.windows)?.strip_prefix(separator)?;
+        let mut parts = rest.splitn(3, separator);
+        let (server, share) = (parts.next()?, parts.next()?);
+        if matches!(server, "" | "?" | ".") || share.is_empty() {
+            return None;
+        }
+        Some((format!("\\\\{server}\\{share}\\"), parts.next().unwrap_or("")))
+    }
+
+    /// Whether `path` starts at a drive or a share on Windows, at the root elsewhere.
     fn rooted(&self, path: &str) -> bool {
+        if self.share(path).is_some() {
+            return true;
+        }
         if !self.windows {
             return path.starts_with('/');
         }
@@ -52,10 +67,12 @@ impl Paths {
             return Ok(".".into());
         }
         let separator = |c: char| self.separator(c);
-        let (root, rest) = if self.windows && self.rooted(path) {
+        let (root, rest) = if let Some(share) = self.share(path) {
+            share
+        } else if self.windows && self.rooted(path) {
             (format!("{}\\", &path[..2]), &path[3..])
         } else if let Some(rest) = path.strip_prefix(separator) {
-            // A second separator names a share.
+            // A second separator starts a share or a device, and this one is not a share.
             if self.windows && rest.starts_with(separator) {
                 return Err(UNUSUAL);
             }
@@ -174,5 +191,13 @@ mod tests {
     fn a_name_from_the_root_without_a_drive_keeps_no_drive() {
         let paths = Paths::new("D:\\project", true).ok().unwrap();
         assert_eq!(paths.resolve("/tmp/a.png").ok().flatten().as_deref(), Some("\\tmp\\a.png"));
+    }
+
+    #[test]
+    fn a_project_on_a_share_names_its_files() {
+        let paths = Paths::new(r"\\nas\team\project", true).ok().unwrap();
+        let file = paths.resolve("out/../a.png").ok().flatten().unwrap();
+        assert_eq!(file, r"\\nas\team\project\a.png");
+        assert_eq!(paths.inside(&file).as_deref(), Some("a.png"));
     }
 }
