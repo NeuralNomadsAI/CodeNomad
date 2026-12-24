@@ -21,6 +21,10 @@ pub(crate) use qr::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use qr::{qr_scan_available, start_qr_scan};
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use renewal::poll_local_server;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use renewal::retry_local_server;
 pub(super) use renewal::{ManagedRenewal, poll_managed_renewal, start_managed_renewal};
 
 #[cfg(not(target_arch = "wasm32"))]

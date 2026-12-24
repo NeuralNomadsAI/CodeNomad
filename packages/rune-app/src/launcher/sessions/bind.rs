@@ -197,6 +197,15 @@ fn bind_at(
             .backend()
             .is_some_and(|old| old.same_checkout(&b)),
     });
+    // The transcript on screen is of this session, in a folder a replaced server dropped.
+    let reopened = transition.same_session
+        && !transition.changed_placement
+        && s.screen
+            .launcher()
+            .zip(s.transcript_display.scope())
+            .is_some_and(|(l, (_, workspace, session))| {
+                session == b.session && l.lost_project(workspace)
+            });
     let pending_adopt = s
         .screen
         .launcher_mut()
@@ -274,12 +283,18 @@ fn bind_at(
         transition.same_checkout,
     );
     let timeline_rebind = crate::timeline::rebind_state(s);
-    s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    if reopened {
+        s.transcript_display
+            .bind_reopened(&b.base, &b.workspace, &b.session);
+    } else {
+        s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    }
     s.transcript_display.messages.seed_backend(b.clone());
     crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
-    // Seed the new reader's reading position only within the same conversation occurrence.
-    if transition.reset_reader {
+    // Seed the new reader's reading position only within the same conversation occurrence, which
+    // includes its folder opened again after a replaced server.
+    if transition.reset_reader && !reopened {
         s.reader = None;
     }
     if transition.reset_session_surface {

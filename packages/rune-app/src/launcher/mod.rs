@@ -73,6 +73,8 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
 pub(crate) use connection::browse_local;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::retry_local_server;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use connection::start_connection;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -189,6 +191,8 @@ pub struct Launcher {
     pub visits: Visits,
     pub connection: Option<Backend>,
     pub(crate) authentication_required: bool,
+    /// The local server is gone; Retry attaches again.
+    server_unavailable: bool,
     pub(crate) password_required: bool,
     #[cfg(not(target_arch = "wasm32"))]
     access_request: access_request::AccessRequest,
@@ -267,6 +271,8 @@ pub struct Launcher {
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
+    /// Folders a replaced local server dropped, by workspace ID: true until opened again.
+    lost_projects: std::collections::HashMap<String, bool>,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -489,6 +495,10 @@ impl Launcher {
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
     }
+    /// Whether a replaced server dropped this workspace.
+    pub(crate) fn lost_project(&self, id: &str) -> bool {
+        self.lost_projects.contains_key(id)
+    }
     pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -608,6 +618,7 @@ impl Launcher {
             visits: Visits::default(),
             connection: None,
             authentication_required: false,
+            server_unavailable: false,
             password_required: false,
             #[cfg(not(target_arch = "wasm32"))]
             access_request: Default::default(),
@@ -678,6 +689,7 @@ impl Launcher {
             rebind_after_send: None,
             adopt_recovered_for: None,
             resume_after_job: false,
+            lost_projects: Default::default(),
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,
