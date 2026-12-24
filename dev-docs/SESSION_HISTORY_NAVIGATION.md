@@ -65,11 +65,11 @@ too; pruning runs on the plugin.
 - **The server's own `OPENCODE_DB`**: the daemon environment above leaves it
   out, while an OpenCode started outside CodeNomad may carry it. When the server
   process has it, the file it names (same path and `blobs/` rules) is a second
-  candidate: the only one when the usual file is absent; otherwise the proof
-  below is run on the usual file, then on the named one, and the one holding it
-  is kept. Remaining case: the variable set only in the terminal that started
-  OpenCode. No OpenCode route gives its database path, so that database is not
-  read and cleanup is refused.
+  candidate: the only one when the usual file is absent; otherwise one proof
+  below stores one value, looks for it in both files and keeps the one holding
+  it. An empty variable counts as absent. Remaining case: the variable set only
+  in the terminal that started OpenCode. No OpenCode route gives its database
+  path, so that database is not read and cleanup is refused.
 - **Database binding proof** (`proof.rs`):
   1. Once per `(endpoint url, pid, version, generation, canonical path, file
      identity)` (cached in an 8-entry LRU), the daemon stores a fresh random

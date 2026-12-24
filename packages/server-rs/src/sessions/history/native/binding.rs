@@ -356,7 +356,7 @@ pub(super) fn candidates(
     channel: &str,
 ) -> Result<(Candidate, Option<Candidate>), &'static str> {
     let usual = candidate(&env, channel);
-    let Some(own) = own else { return Ok((usual?, None)) };
+    let Some(own) = own.filter(|own| !own.is_empty()) else { return Ok((usual?, None)) };
     env.push(("OPENCODE_DB".into(), own));
     match (usual, candidate(&env, channel).ok()) {
         (Ok(usual), named) => {
