@@ -1,6 +1,6 @@
-import { Schema } from "effect"
 import source from "./playbooks.json"
-import type { MissionTemplateId } from "./schema"
+
+export type MissionTemplateId = "custom" | "debug" | "wayfinder" | "delivery" | "compare"
 
 /** One role of a playbook, as written in `playbooks.json`. */
 export interface PlaybookRole {
@@ -36,32 +36,7 @@ function playbookSource(template: MissionTemplateId): PlaybookSource {
   return BY_ID.get(template) ?? BY_ID.get("custom")!
 }
 
-/** The compact playbook summary exposed through the `playbooks` RPC. */
-export const MissionPlaybookSchema = Schema.Struct({
-  id: Schema.Literals(["custom", "debug", "wayfinder", "delivery", "compare"]),
-  name: Schema.String,
-  summary: Schema.String,
-  roles: Schema.Array(Schema.String),
-  guidance: Schema.Array(Schema.String),
-})
-export type MissionPlaybook = typeof MissionPlaybookSchema.Type
-
-export function getPlaybook(template: MissionTemplateId): MissionPlaybook {
-  const playbook = playbookSource(template)
-  return { id: playbook.id, name: playbook.title, summary: playbook.summary, roles: playbook.roles.map(r => r.id), guidance: playbook.sequence }
-}
-
-export function listPlaybooks(): MissionPlaybook[] {
-  return SOURCES.map(playbook => getPlaybook(playbook.id))
-}
-
-/** One line for the per-turn Mission context; the full contract is in the coordinator brief. */
-export function formatPlaybookHint(template: MissionTemplateId): string {
-  const playbook = playbookSource(template)
-  return `Playbook: ${playbook.title} (roles: ${playbook.roles.map(r => r.id).join(", ")})`
-}
-
-export interface CoordinatorBriefInput {
+interface CoordinatorBriefInput {
   readonly missionID: string
   readonly objective: string
   readonly notes?: string
@@ -69,7 +44,7 @@ export interface CoordinatorBriefInput {
 }
 
 /** The coordinator's instructions for one start or launch. */
-export function renderCoordinatorBrief(template: MissionTemplateId, input: CoordinatorBriefInput): string {
+function renderCoordinatorBrief(template: MissionTemplateId, input: CoordinatorBriefInput): string {
   const playbook = playbookSource(template)
   return [
     `You coordinate CodeNomad mission ${input.missionID} using the ${playbook.title} playbook.`,
@@ -87,7 +62,7 @@ export function renderCoordinatorBrief(template: MissionTemplateId, input: Coord
   ].join("\n")
 }
 
-export interface AssignmentInput {
+interface AssignmentInput {
   readonly missionID: string
   readonly objective: string
   readonly taskKey: string
@@ -100,7 +75,7 @@ export interface AssignmentInput {
  * What a task's subagent receives: its role contract, deliverable, bounded-work policy and safety boundary.
  * A role the playbook does not define gets the Specialist contract under its own name.
  */
-export function renderAssignment(template: MissionTemplateId, role: string, input: AssignmentInput): string {
+function renderAssignment(template: MissionTemplateId, role: string, input: AssignmentInput): string {
   const playbook = playbookSource(template)
   const contract = playbook.roles.find(r => r.id === role) ?? { ...playbookSource("custom").roles[0]!, id: role, title: role }
   return [
@@ -138,8 +113,8 @@ const PLACEHOLDERS = {
 
 /**
  * The playbook details CodeNomad serves at `GET /api/missions/playbooks` (`packages/server-rs/contracts/
- * mission-playbooks-native.json`): each playbook with the exact instructions its coordinator and roles receive,
- * placeholders standing for Mission values.
+ * mission-playbooks-native.json`): each playbook with its coordinator and role prompts, placeholders standing
+ * for Mission values.
  */
 export function exportPlaybookContract(): unknown {
   return {

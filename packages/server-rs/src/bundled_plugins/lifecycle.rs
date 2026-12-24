@@ -102,7 +102,6 @@ fn status(app: &App, state: &State) -> (u64, std::path::PathBuf, Vec<u8>) {
                         "feature": f.feature,
                         "sha256": f.sha256,
                         "activeSha256": i.active_sha256[idx],
-                        "provider": f.provider,
                         "entry": f.entry,
                         "lease": f.lease.file_name().map(|n| n.to_string_lossy().into_owned()),
                         "ready": i.ready[idx],

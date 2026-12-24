@@ -107,7 +107,7 @@ function Set-FakeDaemon($key, $value) {
       }
       Set-Text "$Root/state/host.data/config.yaml" "server:`n  serverId: '$storedId'`n"
       Set-Text "$Root/state/host.data/config.yaml.server-id" $uuid
-      Set-Text "$Root/state/host.data/plugin-provision.json" '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","sha256":"fixture","provider":null,"ready":true}],"connections":1}'
+      Set-Text "$Root/state/host.data/plugin-provision.json" '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","sha256":"fixture","ready":true}],"connections":1}'
       if ($case -ne 'I1') { Set-Text "$Root/state/host.json" "{`"serverId`":`"$uuid`"}" }
       if ($case -in 'I1-custom','I1-stale','I1-missing','I1-terminal','I1-terminal-mismatch') {
         $env:CLI_CONFIG = 'profile.yml'

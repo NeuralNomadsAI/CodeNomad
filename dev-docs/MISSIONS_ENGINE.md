@@ -1,6 +1,6 @@
 # Missions engine
 
-`crates/codenomad-missions` is the Rust engine that runs Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
+`crates/codenomad-missions` is the Rust engine that runs [Missions](MISSIONS.md) from the CodeNomad server. They are recorded in `missions.sqlite`, in the server's data directory, which [takes over](#taking-over-from-the-plugin) those an installed `codenomad.missions` plugin left in OpenCode.
 
 The crate knows neither HTTP nor OpenCode. The server reads sessions and sends messages; the crate records what must survive a crash and decides what is owed next.
 
@@ -44,7 +44,7 @@ The user can still talk to a paused agent: it reads, reports, corrects the plan 
 
 Any conversation of an open project also manages its Missions, because the user asks an agent for them (`engine/manage.rs`): `list`, `create`, `update` and `control` (start, pause, resume, stop, delete). They call the operations of the application, with the project of the calling conversation; a new Mission starts in its directory, or with `here` in the conversation itself. An agent that pauses, stops or deletes the Mission it works for is not interrupted, so it can answer the user.
 
-`playbook.rs` writes the assignment, and the opening text of a coordinator, from the plugin's `playbooks.json`. Its own rules name only the tools above.
+`playbook.rs` writes the assignment, and the opening text of a coordinator, from [`playbooks.json`](MISSIONS.md#playbooks). Its own rules name only the tools above.
 
 ## Sub-Missions
 
@@ -98,7 +98,7 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 ## Taking over from the plugin
 
-A server without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
+An older CodeNomad installs the `codenomad.missions` plugin in OpenCode. A server without `missions.sqlite` moves its Missions once (`engine/switch.rs`), and creates the file even when there are none:
 
 1. It reads the configuration of their projects and converts the documents once, so that what can fail does before anything is paused. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars, with the one of CodeNomad 1.2 and 1.3 that looked after `/goal` Missions every minute.
@@ -106,21 +106,21 @@ A server without `missions.sqlite` moves the Missions of the plugin once (`engin
 
 One old document never holds the others. Of two with the same ID, the one outside the `global` project counts. A Mission the plugin does not find, saved under an earlier ID of its project, arrives paused. One that cannot be read stays where it is, and the log names it. It also makes the plugin refuse to pause any Mission of its project, as does a folder that moved: when it still refuses at the third try, the takeover goes on, and the server interrupts those coordinators and their tasks itself once the plugin has left. Only the copies of these stay as they were in OpenCode's database, and one the plugin would not have found goes on with them.
 
-The plugin converts the Missions of CodeNomad 1.x only when OpenCode opens their project. The server takes those it never converted itself, straight from OpenCode's database (`codenomad_missions::Old`, `engine/old.rs`), whether their folder is open, closed or gone. They go on only when no version after 1.x ran here for more than a day and their folder is there; otherwise they arrive paused. The log names each folder that is gone and each Mission that cannot be read, which stays in that database. A record made without them gets them at the next start, paused. `missions-1x.done`, next to the record, says that this was done, so that a Mission removed since does not come back.
+The plugin converted the Missions of CodeNomad 1.x only when OpenCode opened their project. The server takes those it never converted itself, straight from OpenCode's database (`codenomad_missions::Old`, `engine/old.rs`), whether their folder is open, closed or gone. They go on only when no version after 1.x ran here for more than a day and their folder is there; otherwise they arrive paused. The log names each folder that is gone and each Mission that cannot be read, which stays in that database. A record made without them gets them at the next start, paused. `missions-1x.done`, next to the record, says that this was done, so that a Mission removed since does not come back.
 
 The engine has no launch limit, end date or token budget. A Mission that had one arrives paused, with its parts, and its notes tell the user which limits no longer apply. The conditions of a calendar take a new starting point at their first look.
 
-This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
+This starts once something connected the server to OpenCode; until then, and until the file has its name, Mission requests answer 503. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
 
-A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, the plugin is not installed again. `CODENOMAD_MISSIONS_ENGINE=plugin` leaves the Missions with the plugin; native fixtures and debug builds do too, unless they set `server`.
+A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions and the log says why. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, a plugin found in OpenCode is removed again (`bundled_plugins/lifecycle/retire.rs`).
 
-To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start with `CODENOMAD_MISSIONS_ENGINE=plugin`. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+Native fixtures and debug builds create no record unless they set `CODENOMAD_MISSIONS_ENGINE=server`, so trying one leaves the installed application's Missions where they are.
 
-`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. It builds that plugin from the `v2.0.7` tag. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
 
 ## For the application
 
-`engine/rpc.rs` answers the routes of the application with the methods and shapes of the plugin's RPC contract, so the same views show Missions of both engines. `document.rs` in the crate writes that shape. One server uses one engine: its own as soon as `missions.sqlite` exists, the plugin otherwise. While that file exists but is not open, Mission requests fail rather than reach the plugin.
+`engine/rpc.rs` answers the routes of the application. `document.rs` in the crate writes the Mission they read.
 
 A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
 

@@ -170,19 +170,12 @@ discards after each run. PATH entries must be free of the platform's PATH delimi
 
 ### Missions
 
-Run `bun run test:missions-v3-native <absolute-path-to-private-opencode-binary>`.
-The [native probe](../scripts/test-missions-v3-native.mjs) loads the Mission plugin
-from source in an isolated OpenCode service. It exercises migration of stored rules,
-recursive creation and rollups, schedule and coordinator edits, revision conflicts,
-cascading controls and deletion. For races involving a late reply, a lost receipt
-or a suspended schedule, start with the [transition diagnostics](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics).
-
 Run `bun run test:native:missions-engine <absolute-path-to-private-opencode-binary>` to
 exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`codenomad-rs`)
 against an isolated OpenCode service while killing and restarting the server around turn deliveries. `test:native:missions-calendar` takes the same argument and exercises its calendars.
 
-Run `bun run test:native:missions-switch <absolute-path-to-private-opencode-binary>` after building the plugin
-assets to [move plugin Missions to the server](MISSIONS_ENGINE.md#taking-over-from-the-plugin) while killing it.
+`test:native:missions-switch` takes the same argument and [moves plugin Missions to the server](MISSIONS_ENGINE.md#taking-over-from-the-plugin)
+while killing it. It builds the Missions plugin from the `v2.0.7` tag, which the checkout must have.
 
 ### Workspace and session fixtures
 

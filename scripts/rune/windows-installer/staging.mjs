@@ -5,7 +5,6 @@ import { assertServerPayload, REQUIRED_PLUGIN_FEATURES } from "../package-payloa
 import { assertStaticCrtPe, assertWindowSubsystemPe } from "./pe.mjs"
 
 export const REQUIRED_EXECUTABLES = ["CodeNomad.exe", "codenomad-rs.exe"]
-const OPTIONAL_PLUGIN_FILES = new Map([["missions", new Set(["provider.mjs"])]])
 const FORBIDDEN_EXTENSIONS = new Set([
   ".pdb", ".d", ".ilk", ".exp", ".lib", ".obj", ".o", ".rlib", ".rmeta",
   ".map", ".log", ".tmp", ".bak", ".ts", ".tsx", ".mts", ".cts",
@@ -80,29 +79,20 @@ async function copyPublicTree(sourceDir, destDir, rel = "") {
 async function stagePlugins(pluginsDir, destPluginsDir) {
   await assertPlainDirectory(pluginsDir, "plugins")
   const topEntries = await readdir(pluginsDir, { withFileTypes: true })
-  const requiredFeatures = new Set(REQUIRED_PLUGIN_FEATURES)
-  const allowedFeatures = new Set([...REQUIRED_PLUGIN_FEATURES, ...OPTIONAL_PLUGIN_FILES.keys()])
-  const presentOptional = new Set()
+  const allowedFeatures = new Set(REQUIRED_PLUGIN_FEATURES)
   for (const entry of topEntries) {
     if (entry.isSymbolicLink()) throw new Error(`Symlink not allowed in plugins/: ${entry.name}`)
     if (isForbiddenEntryName(entry.name) || !entry.isDirectory() || !allowedFeatures.has(entry.name)) {
       throw new Error(`Unexpected entry in plugins/: ${entry.name}`)
     }
-    if (!requiredFeatures.has(entry.name)) presentOptional.add(entry.name)
   }
-  const featuresToStage = [
-    ...REQUIRED_PLUGIN_FEATURES,
-    ...[...presentOptional].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-  ]
   const staged = []
-  for (const feature of featuresToStage) {
-    const required = requiredFeatures.has(feature)
+  for (const feature of REQUIRED_PLUGIN_FEATURES) {
     const srcFeatureDir = path.join(pluginsDir, feature)
     await assertPlainDirectory(srcFeatureDir, `plugins/${feature}`)
     const files = (await readdir(srcFeatureDir, { withFileTypes: true })).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     )
-    const optionalSet = OPTIONAL_PLUGIN_FILES.get(feature) ?? new Set()
     const destFeatureDir = path.join(destPluginsDir, feature)
     await mkdir(destFeatureDir, { recursive: true })
     for (const entry of files) {
@@ -112,7 +102,7 @@ async function stagePlugins(pluginsDir, destPluginsDir) {
       if (!entry.isFile() || isForbiddenEntryName(entry.name)) {
         throw new Error(`Forbidden entry in plugins/${feature}: ${entry.name}`)
       }
-      if ((!required || entry.name !== "plugin.mjs") && !optionalSet.has(entry.name)) {
+      if (entry.name !== "plugin.mjs") {
         throw new Error(`Unexpected file in plugins/${feature}: ${entry.name}`)
       }
       const srcFile = path.join(srcFeatureDir, entry.name)

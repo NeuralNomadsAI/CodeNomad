@@ -100,7 +100,9 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         if let Err(why) = survey(app, endpoint, [home.clone()].into(), &mut rules).await {
             log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} arrive paused: {why}"));
             let here = old.documents.iter().filter(|doc| text(doc, "projectCanonical") == home);
-            here.for_each(|doc| drop(old.live.remove(text(doc, "id"))));
+            for doc in here {
+                old.live.remove(text(doc, "id"));
+            }
             old_homes.remove(&home);
         }
     }

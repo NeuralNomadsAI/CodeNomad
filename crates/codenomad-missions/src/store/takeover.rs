@@ -11,7 +11,7 @@ use std::iter::successors;
 /// An agent at work learns it when its Mission goes on.
 const MOVED: &str = "It was already at work, and your Mission tools changed: use tools.missions, the earlier tools.mission are gone. The switch interrupted your subagents and closed any question you had asked: check what each running step really did, report it, then start again what is not done, and ask again what you still need to know.";
 
-/// What the record keeps of a plugin document (`missions-v3/schema.ts`).
+/// What the record keeps of a plugin document.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Document {

@@ -8,7 +8,7 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { probeProcessIdentity } from "./native-fixture-http.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 
-const ids = ["codenomad", "codenomad.missions"]
+const ids = ["codenomad"]
 const head = "Original prompt started. "
 const tail = "Original prompt completed after reload."
 const released = Promise.withResolvers()
@@ -17,7 +17,7 @@ const activePlugins = async (client, location, signal) =>
   (await client.plugin.list({ location }, { signal })).data.filter(plugin => plugin.state.status === "active").map(plugin => plugin.id)
 
 await withCodenomadRs({
-  cli: process.argv[2], plugins: "codenomad,missions",
+  cli: process.argv[2], plugins: "codenomad",
   async prepare({ root }) {
     const plugin = path.join(root, "probe-plugin")
     await mkdir(plugin)
@@ -59,12 +59,12 @@ await withCodenomadRs({
         if (error.code !== "ENOENT") throw error
       }
     }, "Rust provisions the bundled plugins", 30_000)
-    assert.deepEqual(provision.features.map(item => item.feature).sort(), ["codenomad", "missions"])
+    assert.deepEqual(provision.features.map(item => item.feature), ["codenomad"])
     const discovery = fixturePath(root, provision.discovery)
     const presenceRoot = path.join(path.dirname(discovery), ".codenomad")
     const leases = (await readdir(presenceRoot, { recursive: true }))
       .filter(file => /\.lease$/.test(file)).map(file => path.join(presenceRoot, file))
-    assert.equal(leases.length, 2)
+    assert.equal(leases.length, 1)
 
     const other = path.join(root, "pending-resources")
     await mkdir(other)
@@ -155,7 +155,7 @@ await withCodenomadRs({
     await wait(async () => {
       const active = await activePlugins(client, workspace.location, signal)
       return ids.every(id => active.includes(id))
-    }, "all three plugins activate after reload", 30_000)
+    }, "the plugins activate after reload", 30_000)
     await delay(1_500, undefined, { signal })
     const changes = []
     const watcher = watch(discovery, { recursive: true }, (event, file) => changes.push([event, file]))
@@ -163,7 +163,7 @@ await withCodenomadRs({
       const before = await Promise.all(leases.map(async file => (await stat(file)).mtimeMs))
       const setups = await readFile(setupLog(root), "utf8")
       await wait(async () => (await Promise.all(leases.map(async file => (await stat(file)).mtimeMs)))
-        .every((mtime, index) => mtime > before[index]), "all three leases heartbeat")
+        .every((mtime, index) => mtime > before[index]), "the lease heartbeats")
       assert.deepEqual(changes, [], "heartbeats leave the entire discovery tree unchanged")
       assert.equal(await readFile(setupLog(root), "utf8"), setups, "heartbeats preserve loaded plugin instances")
       assert.equal((await client.server.info()).pid, initial.pid)

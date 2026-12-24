@@ -71,7 +71,7 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 _ = stop.cancelled() => return true,
                 moved = switch::run(&app, &endpoint) => moved,
             };
-            // Before the first pause, the plugin still answers for them.
+            // Before the first pause, the plugin still runs them.
             *app.missions_held.lock().unwrap() = moved.as_ref().err().filter(|_| switch::halfway(&app)).cloned();
             if let Err(message) = moved {
                 if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
@@ -80,7 +80,7 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 move_held = Some((message, Instant::now() + RETRY));
             }
         }
-        // Another server can have moved them: this one must not install the plugin again.
+        // Another server can have moved them, and an older CodeNomad can have installed the plugin again.
         if !retired
             && present(&app)
             && Instant::now() >= retire_at
@@ -149,22 +149,19 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     }
 }
 
-/// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
-pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
-    match app.missions.get() {
-        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, &off_reason(app))),
-        Some(record) => Ok(Some(record)),
-        None if present(app) => {
-            Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
-        }
+/// The record of this server's Missions, or why it cannot answer for them.
+pub(super) fn record(app: &App) -> Result<&Record, Error> {
+    let why = match app.missions.get() {
+        Some(record) if switched_on(app) => return Ok(record),
+        Some(_) => off_reason(app),
         None => match &*app.missions_held.lock().unwrap() {
-            Some(reason) => Err(error(
-                Status::SERVICE_UNAVAILABLE,
-                &format!("Missions are paused while they move to the CodeNomad server, which tries again: {reason}"),
-            )),
-            None => Ok(None),
+            Some(reason) => {
+                format!("Missions are paused while they move to the CodeNomad server, which tries again: {reason}")
+            }
+            None => "Missions are not open yet".to_owned(),
         },
-    }
+    };
+    Err(error(Status::SERVICE_UNAVAILABLE, &why))
 }
 
 async fn with<T: Send + 'static>(

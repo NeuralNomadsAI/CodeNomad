@@ -1,5 +1,4 @@
-//! Answers the application for the Missions of this server, with the methods and shapes of the plugin's RPC
-//! contract (`missions-v3/rpc.ts`), so every route and view works with both engines.
+//! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
     Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text,

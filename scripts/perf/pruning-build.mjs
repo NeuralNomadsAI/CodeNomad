@@ -16,7 +16,7 @@ await bundleWithBun({
   boundaryRoots,
   entryPoint: path.join(source, 'codenomad/plugin.ts'),
   outfile: path.join(folder, 'plugin.mjs'),
-  banner: '// CodeNomad plugin IDs: ["codenomad","codenomad.missions"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  banner: '// CodeNomad plugin IDs: ["codenomad"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 })
 await bundleWithBun({
   boundaryRoots,

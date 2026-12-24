@@ -8,7 +8,6 @@ import {
   collectMetrics,
   compareAgainstBaseline,
   countLines,
-  extractMissionsGlobals,
   extractRustCrateDomains,
   isTestOnlyCfgExpr,
   isTestPath,
@@ -29,7 +28,7 @@ describe("check-structure ratchet", () => {
     expect(isTestPath("packages/server-rs/src/files/tests_http.rs")).toBe(true)
     expect(isTestPath("packages/opencode-plugins/src/workspaces/__tests__/probe.ts")).toBe(true)
     expect(isTestPath("packages/rune-app/src/chat/tests/mod.rs")).toBe(true)
-    expect(isTestPath("packages/opencode-plugins/src/missions-v3/autonomy.test.ts")).toBe(true)
+    expect(isTestPath("packages/opencode-plugins/src/memory/model.test.ts")).toBe(true)
     expect(countLines(Buffer.from(""))).toBe(0)
     expect(countLines(Buffer.from("a\nb\n"))).toBe(2)
     expect(countLines(Buffer.from("a\nb"))).toBe(2)
@@ -170,54 +169,6 @@ describe("check-structure ratchet", () => {
     ])
   })
 
-  test("extracts TS Symbol.for globals across template regexes and typed/shorthand/spread SLOT_KEYS", () => {
-    const ts = `
-      const re = /^["'\`]+|["'\`]+$/g
-      const tplRe = \`\${/'/.test(x)}\`
-      const tpl = \`prefix \${Symbol.for("codenomad.missions.in_tpl.v1")}\`
-      // Symbol.for("codenomad.missions.commented.v1")
-      const doc = 'Symbol.for("codenomad.missions.in_string.v1")'
-      const a = Symbol.for ("codenomad.missions.spaced.v1")
-      const b = Symbol.for(\`codenomad.missions.tpl.v1\`)
-    `
-    expect([...extractMissionsGlobals("store.ts", ts)].sort()).toEqual([
-      "store.ts:codenomad.missions.in_tpl.v1",
-      "store.ts:codenomad.missions.spaced.v1",
-      "store.ts:codenomad.missions.tpl.v1",
-    ])
-
-    const hub = `
-      const NOTE = "codenomad.missions.unrelated.v1"
-      const EXTRA = "codenomad.missions.extra.v1"
-      const SLOT_KEYS: Record<string, string> = {
-        "a": "codenomad.missions.slot-a.v1",
-        "b": EXTRA,
-        EXTRA,
-        ...MORE,
-      } as const
-      export const key = (slot: keyof typeof SLOT_KEYS) => Symbol.for(SLOT_KEYS[slot])
-    `
-    expect([...extractMissionsGlobals("runtime-hub.ts", hub)].sort()).toEqual([
-      "runtime-hub.ts:SLOT_KEYS...MORE",
-      "runtime-hub.ts:SLOT_KEYS.EXTRA",
-      "runtime-hub.ts:SLOT_KEYS.b",
-      "runtime-hub.ts:codenomad.missions.slot-a.v1",
-    ])
-
-    const brokenHub = `
-      const SLOT_KEYS = makeSlots()
-      export const key = (slot: string) => Symbol.for(SLOT_KEYS[slot])
-    `
-    expect([...extractMissionsGlobals("runtime-hub.ts", brokenHub)]).toEqual([
-      "runtime-hub.ts:SLOT_KEYS[slot]",
-    ])
-
-    const tsx = `export const View = () => <><span>Don't {Symbol.for("codenomad.missions.in_tsx.v1").description}</span><div>Symbol.for("codenomad.missions.doc.v1")</div></>`
-    expect([...extractMissionsGlobals("view.tsx", tsx)]).toEqual([
-      "view.tsx:codenomad.missions.in_tsx.v1",
-    ])
-  })
-
   test("reports a directed triangle once with source paths, outside the bidirectional baseline", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "cn-structure-"))
     const root = "packages/server-rs/src"
@@ -301,11 +252,6 @@ describe("check-structure ratchet", () => {
         write(dir, "packages/rune-app/src/screen.rs", "use crate::alpha::y;\npub fn s() {}\n"),
         write(dir, "packages/rune-app/src/big.rs", "fn f() {}\n".repeat(MAX_SOURCE_LINES + 10)),
         write(dir, "scripts/profile.mts", "export const x = 1\n".repeat(MAX_SOURCE_LINES + 3)),
-        write(
-          dir,
-          "packages/opencode-plugins/src/missions-v3/store.ts",
-          'const k = Symbol.for("codenomad.missions.existing.v1")\n',
-        ),
       ]
 
       const baseline = collectMetrics(dir, files)
@@ -331,15 +277,10 @@ describe("check-structure ratchet", () => {
         "crates/demo/src/extra_harness.rs",
         "#![cfg(test)]\n" + "fn h() {}\n".repeat(MAX_TEST_LINES + 4),
       )
-      const extraMts = write(
-        dir,
-        "packages/opencode-plugins/src/missions-v3/extra.mts",
-        'const k2 = Symbol.for(`codenomad.missions.extra.v1`)\n',
-      )
       write(dir, "packages/rune-app/src/alpha/a.rs", "use crate::{beta::x, screen, r#type::Foo};\n")
 
       const violations = compareAgainstBaseline(
-        collectMetrics(dir, [...files, extra, extraInnerTest, extraMts]),
+        collectMetrics(dir, [...files, extra, extraInnerTest]),
         baseline,
       )
       expect(violations).toEqual([
@@ -348,7 +289,6 @@ describe("check-structure ratchet", () => {
         `New oversized file: packages/rune-app/src/new_big.rs (${MAX_SOURCE_LINES + 2} lines > ${MAX_SOURCE_LINES})`,
         "New bidirectional cycle in packages/rune-app/src: alpha <-> screen",
         "New bidirectional cycle in packages/rune-app/src: alpha <-> type",
-        "New missions-v3 globalThis singleton: extra.mts:codenomad.missions.extra.v1",
       ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
