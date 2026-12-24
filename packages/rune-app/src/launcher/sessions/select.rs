@@ -504,21 +504,14 @@ fn choose_from_inner(
         .is_none_or(|ui| ui.transcript_cache_readable());
     let filter_header = crate::settings::window_filter_header(s);
     b.set_window_filter(filter_header.clone());
-    let undo = known
-        .as_ref()
-        .and_then(|(candidate, _)| candidate.known_undo());
     let warm_preview = known
         .as_ref()
         .filter(|_| may_restore_warm)
         .and_then(|(candidate, row)| {
             candidate.set_window_filter(filter_header.clone());
             let server = b.client.server_identity()?;
-            let mut copy = s
-                .session_snapshots
-                .peek_warm_session(candidate, server, &p.path, &row.id)?;
-            // Nothing undone is painted.
-            let shown = undo.as_deref().is_none_or(|id| copy.cut_at_undo(id));
-            shown.then_some(copy)
+            s.session_snapshots
+                .peek_warm_session(candidate, server, &p.path, &row.id)
         });
     let ticket = ticket.unwrap_or_else(|| s.notifications.navigation_ticket());
     let Some(l) = s.screen.launcher_mut() else {
@@ -569,7 +562,7 @@ fn choose_from_inner(
                     warm: warm_preview,
                     warm_from_cache,
                     preview_suppressed: false,
-                    undo,
+                    undo: candidate.known_undo(),
                     candidate,
                     fence,
                     retried: false,

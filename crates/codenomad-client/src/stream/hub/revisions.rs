@@ -25,13 +25,28 @@ pub(super) struct LocationRevisions {
     overflow_unhealthy: bool,
     /// The staged undo of each conversation known to have, or to have had, one.
     undo: HashMap<(String, String), (u64, Option<String>)>,
-    /// Counts events and commands: a read which started before one of them yields to it.
+    /// Orders reads, events and commands: what a read says yields to whatever came after it.
     undo_mark: u64,
 }
 
+impl LocationRevisions {
+    fn put_undo(&mut self, key: (String, String), mark: u64, boundary: Option<&str>) {
+        if self.undo.len() >= MAX_TRACKED_LOCATIONS && !self.undo.contains_key(&key) {
+            // Conversations without an undo make room first.
+            self.undo.retain(|_, (_, staged)| staged.is_some());
+        }
+        if self.undo.len() < MAX_TRACKED_LOCATIONS || self.undo.contains_key(&key) {
+            self.undo.insert(key, (mark, boundary.map(str::to_owned)));
+        }
+    }
+}
+
 impl Hub {
-    pub(crate) fn undo_mark(&self) -> u64 {
-        self.location_revisions.lock().unwrap().undo_mark
+    /// Numbers a read of the session before it is sent.
+    pub(crate) fn begin_undo_read(&self) -> u64 {
+        let mut rev = self.location_revisions.lock().unwrap();
+        rev.undo_mark += 1;
+        rev.undo_mark
     }
 
     /// An event or a command of this client says where the undo is staged now.
@@ -39,13 +54,10 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         rev.undo_mark += 1;
         let mark = rev.undo_mark;
-        let key = (workspace.to_owned(), session.to_owned());
-        if rev.undo.len() < MAX_TRACKED_LOCATIONS || rev.undo.contains_key(&key) {
-            rev.undo.insert(key, (mark, boundary.map(str::to_owned)));
-        }
+        rev.put_undo((workspace.to_owned(), session.to_owned()), mark, boundary);
     }
 
-    /// What a read of the session, started at `mark`, says of its undo.
+    /// What the read numbered `mark` says of the session's undo.
     pub(crate) fn note_read_undo(
         &self,
         workspace: &str,
@@ -59,13 +71,9 @@ impl Hub {
         if known.is_some_and(|at| at > mark) {
             return;
         }
-        match boundary {
-            Some(id) if known.is_some() || rev.undo.len() < MAX_TRACKED_LOCATIONS => {
-                rev.undo.insert(key, (mark, Some(id.to_owned())));
-            }
-            _ => {
-                rev.undo.remove(&key);
-            }
+        // "No undo" is kept too, so that an older read cannot bring one back.
+        if boundary.is_some() || known.is_some() {
+            rev.put_undo(key, mark, boundary);
         }
     }
 

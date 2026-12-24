@@ -83,7 +83,7 @@ impl Backend {
             }
             _ => return Err("invalid session inventory scope".into()),
         };
-        let mark = self.client.sse_hub().undo_mark();
+        let mark = self.client.sse_hub().begin_undo_read();
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
         record_page_undo(&self.client, &project.id, &value, mark);

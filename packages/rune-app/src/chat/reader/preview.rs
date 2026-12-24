@@ -77,7 +77,7 @@ impl Reader {
     ) {
         if (self.parked || self.read_again) && !self.asked_last_messages && self.fast_tail.is_none()
         {
-            self.ask_last_messages(backend, wake);
+            self.ask_last_messages(backend, wake, None);
         }
     }
 
@@ -90,14 +90,16 @@ impl Reader {
     ) {
         self.fast_tail = None;
         self.retried_last_messages = false;
-        self.ask_last_messages(backend, wake);
+        self.ask_last_messages(backend, wake, None);
     }
 
-    /// Not for a reader who was at an older message.
+    /// Not for a reader who was at an older message. `behind` is a staged undo already known to
+    /// take most of the fast tail.
     fn ask_last_messages(
         &mut self,
         backend: &crate::backend::Backend,
         wake: &codenomad_client::Wake,
+        behind: Option<String>,
     ) {
         if self.installed
             || self.hidden
@@ -111,12 +113,13 @@ impl Reader {
         let (send, receive) = codenomad_client::bounded(1);
         let (backend, wake, current) = (backend.clone(), wake.clone(), fence.clone());
         crate::platform::spawn(async move {
-            if let Some(Some(tail)) = codenomad_client::runtime::until_closed(
-                &send,
-                backend.prefetch_last_messages(&current),
-            )
-            .await
-            {
+            let read = async {
+                match behind {
+                    Some(boundary) => backend.prefetch_behind_undo(boundary, &current).await,
+                    None => backend.prefetch_last_messages(&current).await,
+                }
+            };
+            if let Some(Some(tail)) = codenomad_client::runtime::until_closed(&send, read).await {
                 let _ = send.try_send(tail);
             }
             // A failed read is seen as closed by the frame this wakes.
@@ -188,7 +191,7 @@ impl Reader {
         if let Some(boundary) = pending.revert_boundary.as_deref()
             && tail.short_of_undo(Some(boundary))
         {
-            self.ask_last_messages(backend, wake);
+            self.ask_last_messages(backend, wake, Some(boundary.to_owned()));
             if self.fast_tail.is_some() {
                 return None;
             }

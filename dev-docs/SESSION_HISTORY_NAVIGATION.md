@@ -396,7 +396,9 @@ A staged undo is known before that read: session lists carry it, and the
 to date from the revert events and from undo and redo here. The copy painted on
 click and the last messages painted during placement are cut there
 ([`cut_at_undo`](../packages/rune-app/src/session_snapshot.rs)), and the cut copy
-stays at bind when the session confirms the same boundary.
+stays at bind when the session confirms the same boundary. A copy without the
+boundary proves nothing, since prompt IDs can be random: unless it was saved under
+a fence which still holds, it is not painted before the session read.
 
 After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
 [`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
@@ -457,8 +459,10 @@ while the next one is refused. A copy saved under a fence which still holds, the
 last messages and a prefetched page are cut at a staged undo, so they are admitted
 as a window: the undo row need not be among their rows. Admission never reopens a
 window closed by a change. A copy read from disk or kept through a lost connection
-is not admitted: when a confirmed undo leaves none of its rows, it goes, and the
-confirmed rows come back or the last messages are read.
+is admitted only when the list and the session agree on the undo it was cut at.
+Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
+confirmed rows come back or the last messages are read. Admission gives no write:
+while the reader is provisional, redo and cleanup are refused like the rest.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`

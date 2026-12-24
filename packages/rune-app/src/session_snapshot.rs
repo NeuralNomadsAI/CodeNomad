@@ -77,13 +77,12 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    /// Cuts the copy at a staged undo; `false` when no row is proven to come before it.
+    /// Cuts the copy at a staged undo; `false` when nothing in it is proven to come before. A
+    /// copy without the boundary proves nothing: prompt IDs can be random, so they order nothing.
     pub(crate) fn cut_at_undo(&mut self, boundary: &str) -> bool {
-        let rows = &self.messages;
-        let keep = codenomad_client::history::before_revert(rows, boundary, |row| row.id.as_str());
-        if keep == rows.len() {
-            return true;
-        }
+        let Some(keep) = self.messages.iter().position(|row| row.id == boundary) else {
+            return false;
+        };
         self.messages.truncate(keep);
         if let Bookmark::Message { id, .. } = &self.bookmark
             && !self.messages.iter().any(|row| row.id == *id)

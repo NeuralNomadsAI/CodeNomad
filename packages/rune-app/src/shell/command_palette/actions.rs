@@ -142,15 +142,22 @@ pub(in crate::shell) fn can_undo(s: &State) -> bool {
         && s.messages.iter().any(|m| m.role == "user")
 }
 
+/// Rows shown before their window give no authority over the history.
+fn past_preview(s: &State) -> bool {
+    s.reader.as_ref().is_none_or(|reader| !reader.provisional())
+}
+
 pub(in crate::shell) fn can_redo(s: &State) -> bool {
-    s.transcript_display.messages.can_restore()
+    past_preview(s)
+        && s.transcript_display.messages.can_restore()
         && crate::timeline::history_unreadable(s).is_none()
         && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy_for(s)
 }
 
 pub(in crate::shell) fn can_prune(s: &State) -> bool {
-    crate::timeline::history_unreadable(s).is_none()
+    past_preview(s)
+        && crate::timeline::history_unreadable(s).is_none()
         && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy_for(s)
         && !super::prune_confirm_open(s)

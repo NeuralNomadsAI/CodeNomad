@@ -181,7 +181,7 @@ impl Backend {
                 }
             }
         };
-        let mark = self.client.sse_hub().undo_mark();
+        let mark = self.client.sse_hub().begin_undo_read();
         let response = request.send().await?;
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(LocationUnavailable.into());

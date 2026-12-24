@@ -439,8 +439,12 @@ fn hydrate_cold_preview(
     let undone = boundary.is_some() && cold.as_ref().is_some_and(|cold| cold.undo == boundary);
     let cached_snapshot = cached_snapshot.or_else(|| {
         let mut shown = cold.as_mut()?.shown.take()?;
-        // Last messages painted before the session was read may hold what is undone.
-        if !shown.hydrated && boundary.as_deref().is_some_and(|id| !shown.cut_at_undo(id)) {
+        // Last messages painted before the session was read may hold what is undone. Those
+        // painted when the list already said so are cut.
+        if !undone
+            && !shown.hydrated
+            && boundary.as_deref().is_some_and(|id| !shown.cut_at_undo(id))
+        {
             return None;
         }
         // That undo is then why the placement differs.

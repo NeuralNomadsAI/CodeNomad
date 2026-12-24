@@ -278,15 +278,27 @@ async fn list_says_undone(backend: &Backend, gates: &Gates, id: &str, boundary: 
 /// Undone elsewhere while the application was closed: the copy on disk still holds it.
 #[test]
 fn a_copy_read_from_disk_is_painted_at_once_cut_at_the_listed_undo() {
-    disk_copy_and_a_listed_undo(false);
+    saved_copy_and_a_listed_undo(true, false);
 }
 
 #[test]
-fn a_copy_saved_under_an_undo_stays_on_screen() {
-    disk_copy_and_a_listed_undo(true);
+fn a_copy_held_in_memory_is_painted_at_once_cut_at_the_listed_undo() {
+    saved_copy_and_a_listed_undo(false, false);
 }
 
-fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
+#[test]
+fn a_copy_held_in_memory_and_saved_under_the_undo_is_painted_at_once() {
+    saved_copy_and_a_listed_undo(false, true);
+}
+
+/// Nothing in it says where the undo is: the session read does.
+#[test]
+fn a_disk_copy_without_the_listed_boundary_waits_for_the_session_read() {
+    saved_copy_and_a_listed_undo(true, true);
+}
+
+/// Shown before its window, a copy never carries an undone message nor allows a write.
+fn saved_copy_and_a_listed_undo(from_disk: bool, saved_under_it: bool) {
     crate::platform::block_on(async {
         let gates = Gates::default();
         let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
@@ -301,11 +313,13 @@ fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
         }
         open(&mut rt, start, "ses-warm").await;
         open(&mut rt, start, "ses-a").await;
-        rt.update(|s, _| {
-            let saved = s.session_snapshots.encode_disk_bytes_for_test();
-            s.session_snapshots.clear();
-            s.session_snapshots.load_disk_bytes_for_test(&saved);
-        });
+        if from_disk {
+            rt.update(|s, _| {
+                let saved = s.session_snapshots.encode_disk_bytes_for_test();
+                s.session_snapshots.clear();
+                s.session_snapshots.load_disk_bytes_for_test(&saved);
+            });
+        }
         list_says_undone(&backend, &gates, "ses-warm", "warm-20").await;
         let (release_placement, placement_gate) = bounded(1);
         let (_hold_window, window_gate) = bounded(1);
@@ -313,9 +327,9 @@ fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
         *gates.placement.lock().unwrap() = Some(placement_gate);
         *gates.window.lock().unwrap() = Some(window_gate);
         *gates.fast_tail.lock().unwrap() = Some(tail_gate);
-        let assert_cut = |rt: &mut Runtime<State>| {
+        let assert_cut = |rt: &mut Runtime<State>, painted: bool| {
             let screen = rt.accessibility_json().to_string();
-            assert!(screen.contains("reply 19"), "the copy is not on screen");
+            assert_eq!(screen.contains("reply 19"), painted, "the copy on screen");
             assert!(
                 ["user turn 20", "reply 21", "user turn 22", "reply 23"]
                     .iter()
@@ -325,7 +339,7 @@ fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
         };
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
         rt.frame(1.0 / 60.0);
-        assert_cut(&mut rt);
+        assert_cut(&mut rt, !(from_disk && saved_under_it));
         drop(release_placement);
         let deadline = Instant::now() + SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm") {
@@ -334,7 +348,15 @@ fn disk_copy_and_a_listed_undo(saved_under_it: bool) {
         }
         for _ in 0..20 {
             frame(&mut rt, start).await;
-            assert_cut(&mut rt);
+            assert_cut(&mut rt, true);
+            assert_eq!(
+                (
+                    crate::chat::message_actions::writes(&rt.state),
+                    crate::shell::command_palette::history_writes(&rt.state),
+                ),
+                ([false; 3], [false; 3]),
+                "a write is offered before the window"
+            );
         }
     });
 }

@@ -367,17 +367,32 @@ fn the_undo_of_a_conversation_follows_lists_and_events() {
         });
         shared.broadcast_frame(&hub, String::new(), data.to_string());
     };
+    let read = |boundary, mark| hub.note_read_undo("workspace", "session", boundary, mark);
     // A list read says where the undo cuts.
-    let mark = hub.undo_mark();
-    hub.note_read_undo("workspace", "session", Some("msg_1"), mark);
+    read(Some("msg_1"), hub.begin_undo_read());
     assert_eq!(backend.known_undo().as_deref(), Some("msg_1"));
+    // A list in flight while the undo is staged then cleared answers last.
+    let slow = hub.begin_undo_read();
     event("session.revert.staged");
     assert_eq!(backend.known_undo().as_deref(), Some("msg_2"));
     event("session.revert.cleared");
+    read(None, hub.begin_undo_read());
+    read(Some("msg_2"), slow);
     assert_eq!(backend.known_undo(), None);
-    // A list asked before the redo answers after it.
-    hub.note_read_undo("workspace", "session", Some("msg_2"), mark);
+    // Two reads in flight, the older answering last.
+    let (older, newer) = (hub.begin_undo_read(), hub.begin_undo_read());
+    read(None, newer);
+    read(Some("msg_1"), older);
     assert_eq!(backend.known_undo(), None);
+    // Conversations without an undo never crowd out a new one.
+    for i in 0..super::MAX_TRACKED_LOCATIONS {
+        hub.note_undo("workspace", &format!("redone-{i}"), None);
+    }
+    hub.note_undo("workspace", "late", Some("msg_3"));
+    assert_eq!(
+        hub.undo_boundary("workspace", "late").as_deref(),
+        Some("msg_3")
+    );
 }
 
 #[test]

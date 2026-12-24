@@ -226,7 +226,7 @@ impl Backend {
         if !valid_id(id) || id.starts_with("ses_cn_schedule_") {
             return Err("invalid session".into());
         }
-        let mark = self.client.sse_hub().undo_mark();
+        let mark = self.client.sse_hub().begin_undo_read();
         let response = self
             .client
             .get(format!(

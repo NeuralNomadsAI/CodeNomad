@@ -102,6 +102,18 @@ impl Backend {
         PrefetchedTailPage::from_native_value(value, limit)
     }
 
+    /// The one wider read of the last messages, when `boundary` is already known to take most of
+    /// the fast tail.
+    pub async fn prefetch_behind_undo(
+        &self,
+        boundary: String,
+        fence: &WindowFence,
+    ) -> Option<PrefetchedTailPage> {
+        let mut tail = self.tail_page(UNDONE_TAIL_LIMIT, fence).await?;
+        tail.revert_boundary = Some(boundary);
+        Some(tail)
+    }
+
     /// The fast tail of a conversation whose window cannot be read: no placement proof says what
     /// is undone, so the session does.
     pub async fn prefetch_last_messages(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
