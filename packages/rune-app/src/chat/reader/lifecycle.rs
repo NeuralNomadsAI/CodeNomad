@@ -175,6 +175,7 @@ impl Reader {
         self.tail_fallback = None;
         self.live_rows = Default::default();
         self.installed = true;
+        self.read_again = false;
         self.unreadable = false;
         self.pending_placement = false;
         self.cold_initial = false;

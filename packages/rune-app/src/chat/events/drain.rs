@@ -181,8 +181,9 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
             s.messages = rows;
         }
         // Read already cut at a staged undo, so its row is not among them to prove their order.
-        if !completing {
-            s.transcript_display.messages.admit_window(&s.messages);
+        // Rows which arrived live, appended above, are not cut.
+        if !completing && !preceding {
+            s.transcript_display.messages.admit_preview(&s.messages);
         }
         s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {

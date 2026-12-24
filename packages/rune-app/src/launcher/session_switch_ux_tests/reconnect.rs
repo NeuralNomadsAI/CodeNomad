@@ -141,6 +141,16 @@ fn click_during_a_reconnection(higher_up: bool) {
 /// Undone elsewhere during an outage, on a message older than the first row of the kept copy.
 #[test]
 fn a_copy_kept_through_an_outage_never_shows_what_was_undone() {
+    copy_older_than_the_undo(false);
+}
+
+/// The same with the copy of an earlier run of the application.
+#[test]
+fn a_copy_read_from_disk_never_shows_what_was_undone() {
+    copy_older_than_the_undo(true);
+}
+
+fn copy_older_than_the_undo(from_disk: bool) {
     crate::platform::block_on(async {
         let gates = Gates::default();
         let (backend, _server, frames) = ux_fixture(gates.clone()).await;
@@ -158,18 +168,25 @@ fn a_copy_kept_through_an_outage_never_shows_what_was_undone() {
 
         let (_release_window, window_gate) = bounded(1);
         *gates.window.lock().unwrap() = Some(window_gate);
-        let before = initial.history_fence();
-        for status in ["disconnected", "connected"] {
-            let frame =
-                json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
-            frames.send(frame).await.unwrap();
-        }
         let deadline = Instant::now() + SETTLE_DEADLINE;
-        while before.placement_current() {
-            assert!(Instant::now() < deadline, "the connection was not lost");
-            frame(&mut rt, start).await;
+        if from_disk {
+            rt.update(|s, _| {
+                let saved = s.session_snapshots.encode_disk_bytes_for_test();
+                s.session_snapshots.clear();
+                s.session_snapshots.load_disk_bytes_for_test(&saved);
+            });
+        } else {
+            let before = initial.history_fence();
+            for status in ["disconnected", "connected"] {
+                let frame = json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
+                frames.send(frame).await.unwrap();
+            }
+            while before.placement_current() {
+                assert!(Instant::now() < deadline, "the connection was not lost");
+                frame(&mut rt, start).await;
+            }
+            backend.attest_server().await.unwrap();
         }
-        backend.attest_server().await.unwrap();
         // The click reads the placement, then the undo lands before anything confirms it.
         let project = rt.state.screen.launcher().unwrap().project.clone().unwrap();
         let (candidate, _, _, stamp, _) = initial

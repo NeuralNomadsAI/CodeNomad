@@ -398,6 +398,21 @@ fn a_cleanup_whose_window_is_refused_leaves_the_last_messages() {
     send(&mut state, &lane, Event::HistoryInvalidated);
     assert!(state.messages.is_empty());
     fail(&mut state, &lane);
-    poll_until(&mut state, |state| !state.messages.is_empty());
-    assert_eq!(shown(&state), ["u1", "a1"]);
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1000.0, 700.0),
+        rune::Env::new(false, 1.0),
+    );
+    let visible = |s: &State| {
+        let rows = s.transcript_display.messages.visible(&s.messages);
+        rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while visible(&rt.state).is_empty() {
+        assert!(Instant::now() < deadline, "the screen is empty");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.update_if(|s, tx| poll_chat(s, 8) | crate::chat::message_actions::poll(s, tx));
+    }
+    assert_eq!(visible(&rt.state), ["u1", "a1"]);
 }

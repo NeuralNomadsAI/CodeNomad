@@ -348,6 +348,7 @@ impl Reader {
         // The rows are going: the last messages may be read again.
         self.asked_last_messages = false;
         self.retried_last_messages = false;
+        self.read_again = false;
         self.live_rows.clear();
         self.provisional.take().is_some()
     }

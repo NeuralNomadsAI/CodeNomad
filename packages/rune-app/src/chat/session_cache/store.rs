@@ -311,6 +311,16 @@ impl Cache {
         snapshot.map(|snapshot| (snapshot, current))
     }
 
+    /// The copy of this scope was saved under a fence which still holds, so it is cut at the undo
+    /// staged now. A copy read from disk has no fence to say where it was cut.
+    pub(crate) fn vouches(&self, scope: &Scope) -> bool {
+        self.entries.iter().any(|entry| {
+            scope.same_session(&entry.scope)
+                && scope.placement == entry.scope.placement
+                && entry.fence.as_ref().is_some_and(|fence| fence.is_current())
+        })
+    }
+
     /// Moves the reading position of a conversation kept here, its rows untouched.
     pub(super) fn keep_position(
         &mut self,
