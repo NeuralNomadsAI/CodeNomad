@@ -45,7 +45,7 @@ use sha2::{Digest, Sha256};
 pub(super) use calendar_schedules::rebuild_schedules_from_launch_when;
 pub(super) use projection::{map_node_status, normalize_template, task_key};
 
-/// Generated from the engine's playbooks.json by `packages/opencode-plugins/scripts/export-mission-playbooks.ts`.
+/// Generated from the engine's playbooks.json by `crates/codenomad-missions/playbooks/export.ts`.
 pub(super) const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 const PANEL_PAGE_LIMIT: usize = 50;
 /// Piece text per panel-page response; with envelope and piece metadata this stays under 64 KiB.

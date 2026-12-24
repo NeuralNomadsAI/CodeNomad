@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
+import { resolveOpencodeBun } from "./opencode-bun.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
@@ -37,7 +37,7 @@ function bun(args, expectedStatus = 0) {
 
 try {
   const bump = "scripts/bump-version.js"
-  for (const file of ["bunfig.toml", bump, "packages/opencode-plugins/scripts/opencode-bun.mjs"]) {
+  for (const file of ["bunfig.toml", bump, "scripts/opencode-bun.mjs"]) {
     mkdirSync(path.dirname(path.join(directory, file)), { recursive: true })
     copyFileSync(path.join(root, file), path.join(directory, file))
   }

@@ -25,7 +25,7 @@ static STARTING: Semaphore = Semaphore::const_new(4);
 
 /// The key and the text of the preview's guide, shared with the plugin.
 static GUIDE: LazyLock<(String, String)> = LazyLock::new(|| {
-    let source = include_str!("../../opencode-plugins/src/opencode/automation/browser-guide.json");
+    let source = include_str!("browser-guide.json");
     let guide: Value = serde_json::from_str(source).expect("shipped guide");
     let part = |name: &str| guide[name].as_str().expect("shipped guide").to_owned();
     (part("key"), ["intro", "availability", "body", "unsupported", "footer"].map(part).join("\n"))

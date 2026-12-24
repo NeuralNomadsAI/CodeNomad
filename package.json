@@ -6,14 +6,14 @@
   "license": "MIT",
   "workspaces": {
     "packages": [
-      "packages/opencode-plugins"
+      "crates/codenomad-desktop-webview/page"
     ]
   },
   "scripts": {
-    "typecheck": "bun run --cwd packages/opencode-plugins typecheck",
+    "typecheck": "bun run --cwd crates/codenomad-desktop-webview/page typecheck",
     "check:structure": "bun scripts/check-structure.mjs",
     "check:dev-docs": "bun scripts/check-dev-docs.mjs",
-    "test:plugins": "bun test --timeout 60000 ./packages/opencode-plugins/src ./packages/opencode-plugins/scripts/native-plugin-build.test.mjs",
+    "test:page": "bun test --timeout 60000 ./crates/codenomad-desktop-webview/page ./crates/codenomad-missions/playbooks",
     "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "bun scripts/build-help.mjs",
     "test:help": "bun test --timeout 120000 ./scripts/test-help.mjs",

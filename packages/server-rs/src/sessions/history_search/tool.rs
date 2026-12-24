@@ -10,7 +10,7 @@ use super::super::history;
 use crate::{Shared, opencode::Endpoint, worktrees::ownership};
 
 const DEFINITION: &str =
-    include_str!("../../../../opencode-plugins/src/opencode/session-pruning/session-search-tool.json");
+    include_str!("tool.json");
 const DEADLINE: Duration = Duration::from_secs(15);
 const READ: Duration = Duration::from_secs(4);
 /// The checks and the words below: keep in step with `session-pruning/history-ranked-service.ts`.

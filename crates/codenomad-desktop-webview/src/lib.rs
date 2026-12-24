@@ -89,11 +89,11 @@ type SnapshotCallback = Box<dyn FnOnce(Result<String, WebViewError>)>;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const WEBKIT_READ_PROGRAM: &str =
-    include_str!("../../../packages/opencode-plugins/src/automation/page/webkit/read.generated.js");
+    include_str!("../page/webkit/read.generated.js");
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const SNAPSHOT_PROGRAM: &str = concat!(
     "(() => { const request = '{\"op\":\"tree\"}';",
-    include_str!("../../../packages/opencode-plugins/src/automation/page/webkit/read.generated.js"),
+    include_str!("../page/webkit/read.generated.js"),
     "})()"
 );

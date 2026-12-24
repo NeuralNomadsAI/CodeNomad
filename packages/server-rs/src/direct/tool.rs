@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use super::model::{valid_mission_id, valid_thread_id, valid_token};
 use crate::Shared;
 
-const DEFINITION: &str = include_str!("../../../opencode-plugins/src/opencode/direct/tool.json");
+const DEFINITION: &str = include_str!("tool.json");
 /// As memory: a longer result would not fit the frame of the link and would close it for every tool.
 const MAX_RESULT: usize = 512 * 1024;
 /// The checks and the words below: keep in step with `opencode/direct/desktop-plugin.ts`.

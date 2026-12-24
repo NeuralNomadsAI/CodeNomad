@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 /// The Playbook view reads the same file.
 static SOURCE: LazyLock<Source> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../packages/opencode-plugins/src/playbooks/playbooks.json"
+        "../playbooks/playbooks.json"
     ))
     .expect("playbooks.json")
 });

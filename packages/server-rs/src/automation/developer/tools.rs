@@ -26,7 +26,7 @@ const COLLAPSED: &str = "A line ending in (+N hidden) collapses that element: in
 
 /// The definitions the plugin registers. The three are listed together: acting and capturing need an inspection.
 pub(crate) fn definitions() -> [Value; 3] {
-    let source = include_str!("../../../../opencode-plugins/src/opencode/automation/tools.json");
+    let source = include_str!("tools.json");
     let mut source: Value = serde_json::from_str(source).expect("shipped definitions");
     ["inspect", "act", "screenshot"].map(|name| source[name].take())
 }
