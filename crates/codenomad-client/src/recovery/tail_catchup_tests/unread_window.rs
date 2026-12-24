@@ -13,9 +13,10 @@ struct Read {
     tails: Arc<AtomicUsize>,
 }
 
-/// Opens a conversation at `target` whose window answers `answer(attempt)`.
+/// Opens a conversation at `target`, `older_page` while its screen keeps one, whose window answers
+/// `answer(attempt)`.
 async fn open(
-    target: demand::Target,
+    (target, older_page): (demand::Target, bool),
     answer: fn(usize) -> (u16, String),
     test: impl AsyncFnOnce(&mut Read),
 ) {
@@ -60,7 +61,7 @@ async fn open(
     let (out, _out) = bounded(256);
     let (cmd_tx, cmd_rx) = bounded(8);
     let (demand_tx, demand_rx) = demand::open();
-    let _generation = demand_tx.publish(Some(target));
+    let _generation = demand_tx.publish_over(Some(target), older_page);
     let (reader_tx, reader_rx) = bounded(32);
     let reading = ReadingLane {
         demand: demand_rx,
@@ -105,7 +106,7 @@ fn a_short_failure_keeps_the_reading_position() {
         ),
     };
     run(open(
-        demand::Target::Around("u1".into()),
+        (demand::Target::Around("u1".into()), false),
         answer,
         async |read| {
             loop {
@@ -129,7 +130,7 @@ fn a_short_failure_keeps_the_reading_position() {
 #[test]
 fn a_history_that_cannot_be_read_is_asked_for_once() {
     run(open(
-        demand::Target::Latest,
+        (demand::Target::Latest, false),
         |_| (200, BLOCKED.to_owned()),
         async |read| {
             while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
@@ -157,29 +158,37 @@ fn a_history_that_cannot_be_read_is_asked_for_once() {
 
 #[test]
 fn an_unreadable_history_still_delivers_what_is_live() {
-    run(open(
-        demand::Target::JumpLatest,
-        |_| (200, BLOCKED.to_owned()),
-        async |read| {
-            while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
-            // A reply already under way has no row here, so its text is lost; the next is not.
-            for (kind, id) in [
-                ("session.text.delta", "a1"),
-                ("session.step.started", "a2"),
-                ("session.text.started", "a2"),
-            ] {
-                let data = json!({"sessionID": "session", "assistantMessageID": id, "ordinal": 0, "delta": "x"});
-                read.sse.write_all(&sse_frame(kind, data)).await.unwrap();
-            }
-            let mut live = Vec::new();
-            while live.len() < 2 {
-                match read.events.recv().await.unwrap().2 {
-                    Event::Message(row) => live.push(row.id),
-                    Event::Text(id, _) => live.push(id),
-                    _ => {}
+    // From the end, then from an older page, which goes with the history.
+    for older_page in [false, true] {
+        run(open(
+            (demand::Target::JumpLatest, older_page),
+            |_| (200, BLOCKED.to_owned()),
+            async |read| {
+                while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
+                // A reply already under way has no row here, so its text is lost; the next is not.
+                for (kind, id) in [
+                    ("session.text.delta", "a1"),
+                    ("session.step.started", "a2"),
+                    ("session.text.started", "a2"),
+                ] {
+                    let data = json!({"sessionID": "session", "assistantMessageID": id, "ordinal": 0, "delta": "x"});
+                    read.sse.write_all(&sse_frame(kind, data)).await.unwrap();
                 }
-            }
-            assert_eq!(live, ["a2", "a2"]);
-        },
-    ));
+                let mut live = Vec::new();
+                let delivered = async {
+                    while live.len() < 2 {
+                        match read.events.recv().await.unwrap().2 {
+                            Event::Message(row) => live.push(row.id),
+                            Event::Text(id, _) => live.push(id),
+                            _ => {}
+                        }
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(10), delivered)
+                    .await
+                    .expect("no live row");
+                assert_eq!(live, ["a2", "a2"]);
+            },
+        ));
+    }
 }
