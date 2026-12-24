@@ -133,7 +133,7 @@ pub(super) fn device_row(
         &device.label,
         None,
         None,
-        l.device_tabs.selected.as_ref() == Some(&id),
+        launcher::device_tabs::source(l) == id,
         None,
         switch_blocked || l.project.is_some(),
         switch_action(scope, l, move |s, tx| {
@@ -205,17 +205,15 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             Some(local_trailing),
             local_disabled,
             switch_action(props.scope, l, move |s, tx| {
-                if s.screen
-                    .launcher()
-                    .is_some_and(|l| l.saved_server.is_some())
-                {
-                    launcher::saved_server::back(s, tx);
-                } else if s
-                    .screen
-                    .launcher()
-                    .is_some_and(|l| l.device_tabs.selected.is_some())
-                {
-                    launcher::saved_server::select_device(s, None, tx);
+                let Some(l) = s.screen.launcher() else { return };
+                // A paired client starts on its own list, so the computer is an explicit choice.
+                let computer = launcher::device_tabs::paired(l).then_some("computer");
+                if l.saved_server.is_some() {
+                    if launcher::saved_server::use_home(s, tx) && computer.is_some() {
+                        launcher::saved_server::select_device(s, computer, tx);
+                    }
+                } else if launcher::device_tabs::source(l) != "computer" {
+                    launcher::saved_server::select_device(s, computer, tx);
                 } else {
                     launcher::browse(s, tx);
                 }

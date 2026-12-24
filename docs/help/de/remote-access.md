@@ -136,7 +136,7 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 In der Tableiste steht ein Serversymbol für ein Remote-Projekt und ein App-Fenster für einen SideCar.
 
-Auf gekoppelten Geräten zeigt **Durchsuchen** standardmäßig die zuletzt verwendeten Tabs des Hostcomputers. Wähle das Smartphone für die in der mobilen App geöffneten Tabs oder die Weltkugel für die im Browser geöffneten Tabs.
+Auf einem gekoppelten Smartphone oder in einem gekoppelten Browser zeigt **Zuletzt verwendete Tabs** zuerst die dort geöffneten Tabs. Um die Tabs des Hostcomputers oder eines anderen Geräts zu sehen, wählen Sie es unter **Durchsuchen** aus.
 
 Unter **Durchsuchen** erscheinen Name und Symbol des ausgewählten Geräts in der Akzentfarbe des Designs. Beim Scrollen bleiben die Felder für Serveradresse und Suche über der jeweiligen Liste. **SideCars** bleibt unten unter der Trennlinie.
 
