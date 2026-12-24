@@ -44,32 +44,20 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
             vec![id.clone()],
             Vec::new(),
         ),
-        Intent::Prune(preview) => (
+        Intent::Prune(confirmed) => (
             "messageItem.actions.deleteTechnicalParts.failedTitle",
             "messageItem.actions.deleteTechnicalParts.failedMessage",
             true,
-            vec![preview.message_id().to_owned()],
+            vec![confirmed.anchor.clone()],
             Vec::new(),
         ),
-        Intent::PruneParts { anchor, targets } => {
-            if let Some(anchor_id) = anchor {
-                (
-                    "messageItem.actions.deleteTechnicalParts.failedTitle",
-                    "messageItem.actions.deleteTechnicalParts.failedMessage",
-                    true,
-                    vec![anchor_id.clone()],
-                    Vec::new(),
-                )
-            } else {
-                (
-                    "messagePart.actions.deleteFailedTitle",
-                    "messagePart.actions.deleteFailedMessage",
-                    true,
-                    Vec::new(),
-                    targets.clone(),
-                )
-            }
-        }
+        Intent::PruneParts(targets) => (
+            "messagePart.actions.deleteFailedTitle",
+            "messagePart.actions.deleteFailedMessage",
+            true,
+            Vec::new(),
+            targets.clone(),
+        ),
         _ => return,
     };
     let (cancel, cancelled) = bounded(1);
@@ -112,14 +100,20 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
                     backend.clear_message_revert().await?;
                     Outcome::Restore
                 }
-                Intent::PreviewPrune(id) => {
-                    Outcome::PreviewPrune(backend.preview_message_prune(&id).await?)
+                Intent::PreviewPrune(anchor) => {
+                    let previews = backend.preview_response_prune(&anchor, &cancelled).await?;
+                    Outcome::PreviewPrune(PruneConfirmation { anchor, previews })
                 }
-                Intent::Prune(preview) => {
-                    backend.prune_message(preview).await?;
+                Intent::Prune(confirmed) => {
+                    for preview in confirmed.previews {
+                        if cancelled.is_closed() {
+                            return Err("pruning cancelled".into());
+                        }
+                        backend.prune_message(preview).await?;
+                    }
                     Outcome::Pruned
                 }
-                Intent::PruneParts { targets, .. } => {
+                Intent::PruneParts(targets) => {
                     backend.prune_selected_parts(&targets, &cancelled).await?;
                     Outcome::Pruned
                 }
@@ -197,10 +191,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.revision += 1;
                         (s.composer.chat_hooks().clear_undo_prefill)(s);
                     }
-                    Ok(Outcome::PreviewPrune(preview)) => {
+                    Ok(Outcome::PreviewPrune(confirmation)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),
-                            PruneConfirmation::Single(preview),
+                            confirmation,
                             job.return_focus,
                         ));
                     }

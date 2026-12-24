@@ -14,7 +14,12 @@ const DEFERRED_MEDIA_VALUE: &str = "deferred";
 const UNDONE_TAIL_LIMIT: usize = 100;
 
 impl Backend {
-    async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
+    async fn window_response(
+        &self,
+        target: &Value,
+        prefetch: bool,
+        filter: Option<String>,
+    ) -> Result<Response> {
         let mut request = self
             .client
             .post(format!(
@@ -27,7 +32,7 @@ impl Backend {
             )
             .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
             .json(&json!({"sessionID":self.session,"target":target}));
-        if let Some(filter) = self.client.window_filter() {
+        if let Some(filter) = filter {
             request = request.header("x-codenomad-window-filter", filter);
         }
         if prefetch {
@@ -38,7 +43,8 @@ impl Backend {
 
     async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
         let target = json!({"kind":"latest"});
-        let response = self.window_response(&target, true).await?;
+        let filter = self.client.window_filter();
+        let response = self.window_response(&target, true, filter).await?;
         let stamp = history_stamp_header(&response).map(str::to_owned);
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
         self.note_unreadable(&value);
@@ -182,7 +188,8 @@ impl Backend {
     pub(crate) async fn read_window(&self, target: Value) -> Result<(Page, WindowMetadata)> {
         // Match the broker's window envelope; other endpoints retain their own limits.
         let value = read_json_limited(
-            self.window_response(&target, false).await?,
+            self.window_response(&target, false, self.client.window_filter())
+                .await?,
             history::WINDOW_BYTES,
         )
         .await?;
@@ -190,6 +197,16 @@ impl Backend {
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
         Ok((page, metadata))
+    }
+
+    /// [`Self::page`] for an action on what is stored: whatever `Message content` hides, only system
+    /// messages are left out. Every reply stays, and a filtered window trims itself to its byte
+    /// budget where an unfiltered one is refused whole.
+    pub(crate) async fn stored_page(&self, target: Value) -> Result<Page> {
+        let filter = Some("system=1".into());
+        let response = self.window_response(&target, false, filter).await?;
+        let value = read_json_limited(response, history::WINDOW_BYTES).await?;
+        history::decode_target(value, &target)
     }
 
     /// Why this workspace's history can never be read, as its last window said.

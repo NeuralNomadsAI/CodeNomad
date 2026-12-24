@@ -76,7 +76,8 @@ fn type_in(rt: &mut Runtime<State>, text: &str) {
     rt.update(|s, _| *s.shell.direct.active_draft_mut() = TextEdit::new(text));
 }
 
-/// The server takes the reply on its way.
+/// The server takes the reply on its way. Until then only `talk::poll` runs: the whole `poll`
+/// could already settle the real request, which fails at once without a server.
 fn answer(rt: &mut Runtime<State>) {
     let (done, replies) = bounded(1);
     done.try_send(Ok(ReplyResponse {
@@ -94,7 +95,7 @@ fn a_failed_spoken_send_puts_the_words_in_the_field() {
         let (mut rt, _guard, _mock) = talking();
         type_in(&mut rt, typed);
         say(&mut rt, "ship it");
-        rt.update_if(poll);
+        rt.update_if(talk::poll);
         // The talk ends before the request does.
         let (_, replies) = bounded(1);
         rt.update(|s, _| {
@@ -116,7 +117,7 @@ fn words_are_sent_as_said_and_leave_the_typed_draft_alone() {
     let (mut rt, _guard, _mock) = talking();
     type_in(&mut rt, "typed");
     say(&mut rt, "ship it");
-    rt.update_if(poll);
+    rt.update_if(talk::poll);
     let (_, request) = &rt.state.shell.direct.test_reply_requests[0];
     assert_eq!((request.text.as_str(), request.spoken), ("ship it", true));
     answer(&mut rt);
@@ -125,9 +126,9 @@ fn words_are_sent_as_said_and_leave_the_typed_draft_alone() {
 
     // Held while a reply is on its way.
     say(&mut rt, "ship it");
-    rt.update_if(poll);
+    rt.update_if(talk::poll);
     say(&mut rt, "and test it");
-    rt.update_if(poll);
+    rt.update_if(talk::poll);
     assert_eq!(rt.state.shell.direct.test_reply_requests.len(), 2);
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     assert_eq!(talk.words, "and test it");
@@ -402,6 +403,9 @@ fn the_call_and_the_thread_voice_never_run_together() {
         rt.pointer_up(x, y);
         settle(rt);
     };
+    // Only the inbox has the call button, and going back to it ends the talk.
+    rt.update(back_to_inbox);
+    rt.update_if(poll);
     click(&mut rt, "direct-call");
     assert!(rt.state.shell.direct.talk.is_none());
 
@@ -412,6 +416,7 @@ fn the_call_and_the_thread_voice_never_run_together() {
     let (_guard, _) = test_mock::install_mock();
     let audio = live_audio::start_live_audio(16_000, 24_000, false, Arc::new(|| {})).unwrap();
     rt.update(|s, _| {
+        s.shell.direct.view = View::Thread(THREAD.into());
         live_voice::connect_test_socket(
             s,
             Owner::Direct,

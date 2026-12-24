@@ -285,6 +285,13 @@ impl Reader {
                         && (!self.installed || !(stream_offline && self.offline_send))))
     }
 
+    /// Whether the rows on screen cannot be forked after or edited from. Both name one message, so
+    /// a window short of the end, or a read of the end that failed or is not settled, holds back a
+    /// send but not them. A window being read again may be out of date.
+    pub(crate) fn blocks_message_actions(&self) -> bool {
+        self.hidden || self.cold_initial || self.resume_pending || (self.parked && !self.installed)
+    }
+
     pub(crate) fn unreadable(&self) -> bool {
         self.unreadable
     }

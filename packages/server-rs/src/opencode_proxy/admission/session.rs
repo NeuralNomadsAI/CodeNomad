@@ -167,7 +167,7 @@ pub(super) async fn session_placement(
     allow_subfolder: bool,
     input_checkout: &Option<DirectoryProof>,
 ) -> Result<Option<VerifiedPlacement>, Error> {
-    let Admission { app, workspace, endpoint, principal, head, list_deadline, message_list, .. } = cx;
+    let Admission { app, workspace, endpoint, principal, list_deadline, message_list, location_read: read, .. } = cx;
     Ok(match actual {
         Some(record)
             if allow_subfolder && input_checkout.is_some() && record["location"].get("workspaceID").is_none() =>
@@ -175,7 +175,6 @@ pub(super) async fn session_placement(
             None
         }
         Some(record) => {
-            let read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
             let placement = if message_list {
                 tokio::select! {
                     biased;

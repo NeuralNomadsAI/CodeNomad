@@ -172,6 +172,13 @@ pub(super) fn is_workspace_location_mutation(route: &str, method: &Method) -> bo
     is_mcp_toggle(route, method) || is_plugin_package_action(route, method)
 }
 
+/// Deleting a conversation writes nothing in its folder: it proves that folder as a read does, without Git.
+pub(super) fn is_session_deletion(session: Option<&str>, route: &str, method: &Method) -> bool {
+    session.is_some()
+        && *method == Method::DELETE
+        && route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'))
+}
+
 pub(super) fn is_background_shell_route(route: &str, method: &Method) -> bool {
     match *method {
         Method::GET => {

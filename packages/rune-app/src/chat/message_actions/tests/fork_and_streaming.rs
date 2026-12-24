@@ -126,6 +126,55 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
     });
 }
 
+/// The window scrolling up leaves: installed, but short of the end of the conversation.
+#[test]
+fn a_window_short_of_the_end_forks_and_edits() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let detached = || {
+            let mut s = state(&http.backend);
+            let (mut reader, lane) = crate::chat::reader::Reader::open();
+            reader.install(true);
+            s.reader = Some(reader);
+            s.history_detached = true;
+            (s, lane)
+        };
+        let (mut s, _lane) = detached();
+        assert_eq!(writes(&s), [false, true, true]);
+        // Rows about to be replaced are not acted on.
+        let reader = s.reader.as_mut().unwrap();
+        reader.resume(crate::chat::reading::Bookmark::Latest);
+        assert_eq!(writes(&s), [false, false, false]);
+
+        let (s, _lane) = detached();
+        let mut rt = runtime(s);
+        activate_inline(&mut rt, "fork-message-prompt");
+        sent_fork(&http, Some("answer"))
+            .await
+            .reply(409, json!({}))
+            .await;
+        received(&mut rt, "fork settled", |s| s.forks.pending() == 0).await;
+
+        let (s, _lane) = detached();
+        let mut rt = runtime(s);
+        activate_inline(&mut rt, "revert-message-prompt");
+        received(&mut rt, "edit dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        http.accept()
+            .await
+            .reply(200, json!({"data":{"messageID":"prompt"}}))
+            .await;
+        received(&mut rt, "prefilled draft", |s| {
+            s.draft.text == "Original **prompt**"
+        })
+        .await;
+        // The window is asked for again, from the end of what the undo leaves.
+        assert!(rt.state.reader.as_ref().unwrap().is_resuming());
+    });
+}
+
 /// The requests up to the fork itself: what follows the message, then the fork.
 async fn sent_fork(http: &Http, next: Option<&str>) -> crate::files::test_http::Request {
     let lookup = http.accept().await;
