@@ -41,12 +41,26 @@ fn input_blocked(s: &State) -> bool {
     s.pending_auto_session.is_some()
 }
 
+/// From an older page, Enter goes to the latest messages and keeps what was typed: nothing is
+/// sent. `/btw` leaves the page as it is.
+fn goes_to_latest(s: &State) -> bool {
+    s.history_detached
+        && if s.composer.shell_mode {
+            s.composer.draft.can_send_shell(&s.draft)
+        } else {
+            btw::parse_btw(&s.draft.text).is_none() && s.composer.draft.can_send(&s.draft)
+        }
+}
+
 pub fn can_send(s: &State) -> bool {
     if input_blocked(s) {
         return false;
     }
     if s.no_session_composer_active() {
         return auto_session::can_send_no_session(s);
+    }
+    if goes_to_latest(s) {
+        return true;
     }
     if !s.composer.shell_mode {
         if let Some(args) = btw::parse_btw(&s.draft.text) {
@@ -281,6 +295,13 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     }
     if s.no_session_composer_active() {
         auto_session::start(s, alternate);
+        return;
+    }
+    if goes_to_latest(s) && !input_blocked(s) {
+        // Asked once: again would start the read over.
+        if s.history_error || !s.reader.as_ref().is_some_and(|r| r.resuming_latest()) {
+            crate::latest(s, tx);
+        }
         return;
     }
     if !s.composer.shell_mode {

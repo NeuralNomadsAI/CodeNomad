@@ -177,7 +177,9 @@ pub fn view(
         s.composer.shell_mode,
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
-    );
+    )
+    // From an older page nothing leaves: the field keeps the caret, a phone its keyboard.
+    .preserve_focus_on_press(s.history_detached);
     let voice_button = match s.composer.voice.mode {
         super::speech::Mode::Off => None,
         super::speech::Mode::Dictation => Some(super::speech::button(s)),

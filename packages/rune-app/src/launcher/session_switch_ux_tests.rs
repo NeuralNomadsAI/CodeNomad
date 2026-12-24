@@ -10,6 +10,7 @@ mod cold_progressive;
 mod reconnect;
 mod reopen;
 mod selection;
+mod send_from_older_page;
 mod warm_disk_and_prefetch;
 mod warm_preview;
 
