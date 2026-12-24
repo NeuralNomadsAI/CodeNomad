@@ -402,6 +402,9 @@ fn the_call_and_the_thread_voice_never_run_together() {
         rt.pointer_up(x, y);
         settle(rt);
     };
+    // Only the inbox has the call button, and going back to it ends the talk.
+    rt.update(back_to_inbox);
+    rt.update_if(poll);
     click(&mut rt, "direct-call");
     assert!(rt.state.shell.direct.talk.is_none());
 
@@ -412,6 +415,7 @@ fn the_call_and_the_thread_voice_never_run_together() {
     let (_guard, _) = test_mock::install_mock();
     let audio = live_audio::start_live_audio(16_000, 24_000, false, Arc::new(|| {})).unwrap();
     rt.update(|s, _| {
+        s.shell.direct.view = View::Thread(THREAD.into());
         live_voice::connect_test_socket(
             s,
             Owner::Direct,

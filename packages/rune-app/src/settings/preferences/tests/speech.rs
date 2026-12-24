@@ -341,13 +341,14 @@ fn speech_late_reads_are_dropped_save_failure_shows_and_transport_drop_blocks_wr
 #[test]
 fn speech_keeps_the_providers_on_a_failed_refresh_and_retries_dictation_toggle() {
     platform::block_on(async {
-        let (listener, _shared, mut rt) = voice_fixture().await;
+        let (listener, shared, mut rt) = voice_fixture().await;
         let server = json!({"speech": {"playbackMode": "streaming", "ttsFormat": "mp3"}});
         let caps = capabilities("Kept Voice", "saved");
         open_voice(&listener, &mut rt, server.clone(), (200, caps.clone())).await;
         wait_until(|| {
             tick(&mut rt);
             rt.accessibility_json().to_string().contains("Kept Voice")
+                && shared.borrow().speech_server_ready()
         })
         .await;
 
