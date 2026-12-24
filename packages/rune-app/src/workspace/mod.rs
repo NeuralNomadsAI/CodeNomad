@@ -51,14 +51,14 @@ pub(crate) use state::file_wrap;
 pub(crate) use state::fixture_drafts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use state::local_project_ids;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use state::mission_event;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::poll_cached_notifications;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use state::profile_policy_changed;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use state::project_ids;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 #[cfg(all(test, not(target_arch = "wasm32")))]

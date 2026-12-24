@@ -1,7 +1,7 @@
 //! A conversation whose local server was replaced: its folder opens again under a new ID.
 use super::reconnect::{frame, open, opened};
 use super::{Gates, SETTLE_DEADLINE, ux_fixture, ux_state};
-use crate::{State, backend::Backend};
+use crate::{State, backend::Backend, catalog::Project, launcher::saved_server};
 use rune::{Env, Runtime, edit::TextEdit};
 use std::{sync::atomic::Ordering, time::Instant};
 
@@ -74,7 +74,29 @@ fn reopened(in_background: bool) {
             .0
             .to_owned();
         if in_background {
-            rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+            // Another tab holds a folder of a saved server, which the local one never lists.
+            rt.update(|s, tx| {
+                crate::workspace::new_tab(s, tx);
+                let project = Project {
+                    id: "remote-folder".into(),
+                    path: "/remote".into(),
+                    temporary: false,
+                };
+                let remote = saved_server::Selection::fixture_connected(
+                    serde_json::from_value(serde_json::json!({
+                        "id": "remote", "name": "LAN", "baseUrl": "https://lan.example",
+                    }))
+                    .unwrap(),
+                    Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+                    "srv-remote".into(),
+                );
+                let launcher = s.screen.launcher_mut().unwrap();
+                launcher.saved_server = Some(remote);
+                launcher.project = Some(project.clone());
+                crate::workspace::opened(s, &project);
+                s.screen.launcher_mut().unwrap().saved_server = None;
+                crate::workspace::new_tab(s, tx);
+            });
             frame(&mut rt, start).await;
         }
 
@@ -91,6 +113,8 @@ fn reopened(in_background: bool) {
                 frame(&mut rt, start).await;
             }
             assert_eq!(folder(&rt), None, "the blank tab was taken over");
+            let launcher = rt.state.screen.launcher().unwrap();
+            assert!(!launcher.lost_project("remote-folder"));
             rt.update(|s, tx| crate::workspace::select(s, &tab, tx));
         }
         while folder(&rt) != Some("reopened") || !opened(&rt, "ses-warm") {

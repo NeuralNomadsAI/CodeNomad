@@ -488,7 +488,7 @@ pub(super) fn apply_connected_with_meta(
         #[cfg(not(target_arch = "wasm32"))]
         {
             if server_replaced {
-                let mut ids = crate::workspace::project_ids(s);
+                let mut ids = crate::workspace::local_project_ids(s);
                 if let Some(l) = s.screen.launcher_mut() {
                     ids.extend(l.project.as_ref().map(|project| project.id.clone()));
                     ids.retain(|id| live_ids.as_ref().is_none_or(|live| !live.contains(id)));

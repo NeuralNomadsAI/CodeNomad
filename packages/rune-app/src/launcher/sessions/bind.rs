@@ -176,13 +176,6 @@ fn bind_at(
     cold: Option<ColdHistory>,
     tx: &mut Tx,
 ) {
-    let reopened = s
-        .screen
-        .launcher()
-        .zip(s.transcript_display.scope())
-        .is_some_and(|(l, (_, workspace, _))| l.lost_project(workspace))
-        && !s.screen.is_launcher()
-        && crate::workspace::active_session(s) == Some(b.session.as_str());
     let transition = classify_bind_transition(BindTransitionInput {
         is_launcher: s.screen.is_launcher(),
         active_matches_session: crate::workspace::active_session(s) == Some(b.session.as_str()),
@@ -204,6 +197,15 @@ fn bind_at(
             .backend()
             .is_some_and(|old| old.same_checkout(&b)),
     });
+    // The transcript on screen is of this session, in a folder a replaced server dropped.
+    let reopened = transition.same_session
+        && !transition.changed_placement
+        && s.screen
+            .launcher()
+            .zip(s.transcript_display.scope())
+            .is_some_and(|(l, (_, workspace, session))| {
+                session == b.session && l.lost_project(workspace)
+            });
     let pending_adopt = s
         .screen
         .launcher_mut()
