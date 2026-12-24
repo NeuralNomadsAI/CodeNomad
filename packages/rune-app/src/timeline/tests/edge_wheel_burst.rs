@@ -127,7 +127,7 @@ fn continuous_notched_wheel_burst_to_top_edge_requests_before() {
         // Continuous notched mouse wheel burst (< 100 ms WHEEL_IDLE between notches).
         rt.wheel_event(rune::WheelEvent::new(0.0, 100000.0).at(hx, hy).notch(true));
         let mut at_edge_notches = 0;
-        for _ in 0..80 {
+        for _ in 0..160 {
             for _ in 0..3 {
                 rt.frame(0.016);
             }
