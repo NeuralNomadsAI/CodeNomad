@@ -70,7 +70,8 @@ pub(super) async fn late(app: &App, endpoint: &Arc<Endpoint>, engine: &Engine) -
         if count > 0 {
             log_file::info("missions", &format!("{count} Missions of CodeNomad 1.x joined the others, paused"));
         }
-        switch::drop_rules(app, endpoint).await?;
+        // Trying this again would bring back a Mission removed since.
+        let _ = switch::drop_rules(app, endpoint).await;
     }
     std::fs::write(app.data.join(DONE), "").map_err(|err| err.to_string())
 }

@@ -12,7 +12,7 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const serverEnv = { CODENOMAD_MISSIONS_ENGINE: "server" }
 const calendarCode = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
-let cut = false, killed = false, reads = 0
+let cut = false, killed = false, reads = 0, refused
 const encoded = [..."codenomad.missions"].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join("")
 
 await withCodenomadRs({
@@ -24,6 +24,10 @@ await withCodenomadRs({
   prepare: () => ({ update: "disable", snapshots: false, automations: true }),
   // The server dies once the plugin has left, before the record is there.
   async onNativeRequest(request, response, url) {
+    if (refused && request.method === "DELETE" && url.pathname.endsWith(refused)) {
+      response.writeHead(500, { "content-type": "application/json" }).end("{}")
+      return false
+    }
     // The private OpenCode reads no project configuration: this is what it answers for one that switches the plugin off.
     const home = url.searchParams.get("location[directory]") ?? ""
     if (url.pathname === "/api/config" && path.basename(home) === "off") {
@@ -115,7 +119,8 @@ await withCodenomadRs({
     { code: "await tools.codenomad.mission_goal_reconcile({}); return null" })
   const automations = async () => (await native("GET", "/api/experimental/automation")).data.map(({ id }) => id)
   const watched = await watch()
-  assert.deepEqual((await automations()).sort(), [nightly, watched].sort())
+  refused = await watch()
+  assert.deepEqual((await automations()).sort(), [nightly, watched, refused].sort())
   for (const directory of [closed, plain, gone, off, inside, calendar]) await native("DELETE", "/api/debug/location", directory)
   rmSync(gone, { recursive: true, force: true })
 
@@ -145,7 +150,7 @@ await withCodenomadRs({
   assert.equal(first.msn_gone, "paused", "Nothing starts in a folder that is gone")
   assert.equal(first.msn_off, "paused", "Nor where the plugin was switched off")
   assert(log().includes(gone), "The log names the folder that is gone")
-  assert.deepEqual(await automations(), [nightly], "Only the automation that calls nothing any more leaves")
+  assert.deepEqual((await automations()).sort(), [nightly, refused].sort(), "The Missions do not wait for one that OpenCode keeps")
   console.log("PASS the Missions of CodeNomad 1.x reach the server across a kill, with their projects closed or gone")
 
   // A record made by a version that left them behind.
@@ -155,14 +160,14 @@ await withCodenomadRs({
     try { rmSync(done, { force: true }); return !existsSync(done) } catch { return false }
   }, "the closed files", 10_000, fixture.signal)
   seed(await project(folder("late", true)), "msn_late")
-  await watch()
+  refused = undefined
   backend = await backend.restart()
   await backend.openWorkspace()
   await wait(() => existsSync(done), "the Missions left behind")
   const second = missions()
   assert.deepEqual(Object.keys(second).sort(), [...Object.keys(first), "msn_late"].sort(), log())
   assert.equal(second.msn_late, "paused", "It does not start by itself")
-  assert.deepEqual(await automations(), [nightly])
+  assert.deepEqual(await automations(), [nightly], "Only the automation of the user stays")
   console.log("PASS those an earlier version left behind join the others, once and paused")
 
   // The user removed one since.

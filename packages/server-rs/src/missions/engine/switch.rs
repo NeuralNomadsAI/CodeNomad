@@ -375,10 +375,13 @@ pub(super) async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<()
     for rule in rules(app, endpoint).await? {
         let runs = |code: &str| rule["action"]["type"] == "code" && rule["action"]["code"] == code;
         if let Some(id) = rule["id"].as_str().filter(|_| runs(TICK_CODE) || runs(WATCH_CODE)) {
-            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await?;
+            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await;
             // The Missions do not wait for the other one: it calls a tool that is gone.
-            if runs(TICK_CODE) && !answer.status().is_success() && answer.status().as_u16() != 404 {
-                return Err(format!("the automation {id} of the plugin stays in OpenCode"));
+            if runs(TICK_CODE) {
+                let status = answer?.status();
+                if !status.is_success() && status.as_u16() != 404 {
+                    return Err(format!("the automation {id} of the plugin stays in OpenCode"));
+                }
             }
         }
     }
