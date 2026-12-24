@@ -116,20 +116,21 @@ pub(super) fn read_outline_held(
     };
 
     let mut headers_stmt = conn.prepare(&headers_sql(split, "session_id=?")).map_err(|_| map_sql("headers_prepare"))?;
-    let inline_sql = format!(
-        "SELECT id,type,seq,CASE WHEN type='assistant' AND octet_length(data)<={MESSAGE_LIMIT} THEN data END AS data \
-         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
-    );
     let msg_sql = if !split {
-        inline_sql.as_str()
+        format!(
+            "SELECT id,type,seq,CASE WHEN type='assistant' AND octet_length(data)<={MESSAGE_LIMIT} THEN data END AS data \
+             FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        )
     } else {
-        "SELECT id,session_id,type,seq,\
-           CASE WHEN type='assistant' THEN data END AS data,\
-           octet_length(data) AS data_bytes,\
-           CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
-         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        format!(
+            "SELECT id,session_id,type,seq,\
+             CASE WHEN type='assistant' AND octet_length(data)<={MESSAGE_LIMIT} THEN data END AS data,\
+             octet_length(data) AS data_bytes,\
+             CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
+             FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        )
     };
-    let mut msg_stmt = conn.prepare(msg_sql).map_err(|_| map_sql("msg_prepare"))?;
+    let mut msg_stmt = conn.prepare(&msg_sql).map_err(|_| map_sql("msg_prepare"))?;
     let mut parts_stmt = if split {
         Some(
             conn.prepare(&format!(
@@ -435,14 +436,11 @@ fn project_row(
         let ValueRef::Text(p_data_b) = prow.get_ref(4).map_err(|_| ReadError::Fallback("parts_col"))? else {
             return Ok(RowProjection::BlockedUnsupported);
         };
-        let pb_len = p_data_b.len() as i64;
-        if pb_len > MESSAGE_LIMIT {
+        // The stand-in needs no part: stop as soon as the message is over the limit.
+        part_bytes_sum = part_bytes_sum.saturating_add(p_data_b.len() as i64);
+        if data_bytes.saturating_add(part_bytes_sum).saturating_add(part_count) > MESSAGE_LIMIT {
             return Ok(oversized_entry(id, seq, kind, mode, kinds_buf, tool_names_by_idx));
         }
-        let Some(next_sum) = part_bytes_sum.checked_add(pb_len) else {
-            return Ok(RowProjection::BlockedUnsupported);
-        };
-        part_bytes_sum = next_sum;
         let Ok(p_data_str) = std::str::from_utf8(p_data_b) else {
             return Ok(RowProjection::BlockedUnsupported);
         };
@@ -461,9 +459,6 @@ fn project_row(
 
     if part_count > 0 && (!parsed.content_is_array || !parsed.all_tail_objects) {
         return Ok(RowProjection::BlockedUnsupported);
-    }
-    if part_count > 0 && data_bytes.saturating_add(part_bytes_sum).saturating_add(part_count) > MESSAGE_LIMIT {
-        return Ok(oversized_entry(id, seq, kind, mode, kinds_buf, tool_names_by_idx));
     }
     if part_count == 0 && parsed.content_is_object {
         return Err(ReadError::Fallback("object_content"));
