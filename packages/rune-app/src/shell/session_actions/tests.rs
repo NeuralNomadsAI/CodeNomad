@@ -8,6 +8,7 @@ mod deletion;
 mod dialogs_and_expansion;
 mod favorites_retries;
 mod favorites_sync;
+mod pending_deletion;
 mod quota_wait;
 
 fn state_with_sessions(base: &str) -> State {
@@ -34,6 +35,42 @@ fn state_with_sessions(base: &str) -> State {
         ];
     }
     s
+}
+
+/// A deletion already under way, as the confirmation records it.
+fn under_way(
+    s: &mut State,
+    id: &str,
+    bulk: bool,
+    backend: &Backend,
+    outcome: codenomad_client::Receiver<super::DeleteOutcome>,
+) {
+    let launcher = s.screen.launcher().unwrap();
+    let project = launcher.project.clone().unwrap();
+    let owner = super::deletion::scope_of(launcher).unwrap();
+    s.session_actions.deletions.push(super::deletion::Deletion {
+        id: id.into(),
+        hidden: vec![id.into()],
+        owner,
+        project,
+        backend: backend.clone(),
+        title: id.into(),
+        batch: bulk.then(|| super::deletion::Batch {
+            number: 1,
+            family: id.into(),
+        }),
+        confirmed: None,
+        stage: super::deletion::Stage::Sent(outcome),
+    });
+}
+
+/// A deletion of the same bulk still waiting behind `family`'s.
+fn waiting(s: &mut State, id: &str, family: &str, backend: &Backend) {
+    let (_, outcome) = codenomad_client::bounded(1);
+    under_way(s, id, true, backend, outcome);
+    let deletion = s.session_actions.deletions.last_mut().unwrap();
+    deletion.stage = super::deletion::Stage::Waiting;
+    deletion.batch.as_mut().unwrap().family = family.into();
 }
 
 fn chat_runtime_with_sidebar(base: &str) -> Runtime<State> {

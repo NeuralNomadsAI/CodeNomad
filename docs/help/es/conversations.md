@@ -159,7 +159,7 @@ Cada fila en ejecución tiene un botón **Detener** que detiene esa tarea sin pe
 
 Deshacer vuelve a poner el texto original en el cuadro de redacción, en lugar del borrador, y antes detiene una respuesta en curso. Usa **Rehacer último mensaje** encima de la conversación para recuperar el historial. Deshacer y eliminar herramientas y razonamientos requieren compatibilidad del servidor.
 
-1. Elige **Bifurcar después de este mensaje** para iniciar una conversación independiente desde ese punto. La copia aparece en el primer nivel de la lista de sesiones. La conversación original queda intacta.
+1. Elige **Bifurcar después de este mensaje** para iniciar una conversación independiente desde ese punto. La copia aparece en el primer nivel de la lista de sesiones. La conversación original queda intacta. Copiar una conversación larga lleva un tiempo: el botón muestra que la copia está en curso y puedes seguir trabajando. La copia se abre cuando está lista si sigues en la original; si no, aparece en la lista de sesiones.
 2. Para deshacer, revisa cuidadosamente **Deshacer cambios hasta aquí (elimina mensajes)**. La paleta ofrece **Deshacer último mensaje** en el turno más reciente si hay un mensaje de usuario que se pueda deshacer, y **Rehacer último mensaje** si hay una operación de deshacer preparada.
 3. Si la ejecución falla, inspecciona **Error de sesión**, el error de la respuesta y los detalles de **Error al enviar** antes de volver a enviar.
 

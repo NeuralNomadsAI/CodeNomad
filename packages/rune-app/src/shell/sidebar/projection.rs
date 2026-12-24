@@ -71,6 +71,7 @@ struct ProjectionKey {
     favorites_version: u64,
     expanded_version: u64,
     status_version: u64,
+    deleting: Vec<String>,
     agent_rev: (u64, u64, u64, u64, u64),
     search: Option<SearchProjectionKey>,
 }
@@ -153,7 +154,7 @@ fn project_node(
     active_chat_id: Option<&str>,
     active_path: &mut HashSet<String>,
 ) -> Option<ProjectedNode> {
-    if !active_path.insert(id.clone()) {
+    if s.being_deleted(&id) || !active_path.insert(id.clone()) {
         return None;
     }
     let archived = inherited_archived || archived_set.contains(&id);
@@ -287,7 +288,7 @@ fn collect_filter_candidates(
     visited: &mut HashSet<String>,
     out: &mut Vec<FilterCandidate>,
 ) {
-    if id.starts_with("ses_cn_schedule_") || !visited.insert(id.clone()) {
+    if id.starts_with("ses_cn_schedule_") || s.being_deleted(&id) || !visited.insert(id.clone()) {
         return;
     }
     let archived = archived_set.contains(&id);
@@ -452,6 +453,7 @@ pub(super) fn visible_rows_with_options(
         favorites_version: session_actions::favorites_version(s),
         expanded_version: session_actions::expanded_version(s),
         status_version: workspace::session_status_version(s),
+        deleting: s.session_actions.deleting_ids(),
         agent_rev: agent_revision(s),
         search: l.show_search.then(|| SearchProjectionKey {
             filter: l.search.text.clone(),
@@ -734,7 +736,7 @@ pub(in crate::shell) fn has_multiple_visible_sessions(s: &State) -> bool {
             let archived = backend
                 .zip(project)
                 .is_some_and(|(backend, project)| backend.is_session_archived(project, id));
-            if !archived {
+            if !archived && !s.being_deleted(id) {
                 if first_visible.is_some() {
                     return true;
                 }

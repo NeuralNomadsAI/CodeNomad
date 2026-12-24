@@ -152,6 +152,7 @@ fn selection_decision_rejects_stale_occurrence_even_for_same_session_id() {
         close_mission_reader: false,
         mission_navigation: None,
         rebinding_failed: false,
+        target: String::new(),
     };
     assert_eq!(pending.decide(2, 7, 3), SelectionAdmit::Current);
     assert_eq!(pending.decide(2, 7, 4), SelectionAdmit::StaleConnection);
