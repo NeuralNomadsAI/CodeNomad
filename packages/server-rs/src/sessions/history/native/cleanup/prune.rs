@@ -51,7 +51,7 @@ pub(super) fn blocked(reason: &str) -> Value {
 
 /// The plugin's `prune` and `pruneAll` RPCs.
 pub(super) fn message(
-    conn: &Connection,
+    conn: &mut Connection,
     marker: &gate::Marker,
     target: &Target<'_>,
     blobs_dir: Option<&Path>,
@@ -68,18 +68,36 @@ pub(super) fn message(
 
 /// `pruneBoundBatchMessages`: one result per request, in order.
 pub(super) fn batch(
-    conn: &Connection,
+    conn: &mut Connection,
     marker: &gate::Marker,
     target: &Target<'_>,
     blobs_dir: Option<&Path>,
     requests: &[Request<'_>],
 ) -> Vec<Value> {
-    let mut results = Vec::with_capacity(requests.len());
-    // Slices in a row that took longer than the lock's limit. Two end the batch.
+    slices(requests.len(), |done| {
+        let left = &requests[done..];
+        let (applied, over) = gate::timed(conn, marker, target, |conn| slice(conn, target, blobs_dir, left));
+        let results = applied.map(|applied| {
+            let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
+            reclaim(conn, blobs_dir, &released);
+            applied.into_iter().map(|one| one.result).collect()
+        });
+        (results, over)
+    })
+}
+
+/// Takes `total` requests slice by slice. `slice` is given how many are done, and returns the next
+/// results and whether it held the lock past its limit.
+pub(super) fn slices(
+    total: usize,
+    mut slice: impl FnMut(usize) -> (Result<Vec<Value>, &'static str>, bool),
+) -> Vec<Value> {
+    let mut results = Vec::with_capacity(total);
+    // Slices in a row that held the lock past its limit. Two end the batch.
     let mut slow = 0;
-    while results.len() < requests.len() {
+    while results.len() < total {
         if slow == 2 {
-            results.resize(requests.len(), blocked("maintenance_required"));
+            results.resize(total, blocked("maintenance_required"));
             break;
         }
         // After a slow one, OpenCode's waiting writes pass first.
@@ -88,19 +106,13 @@ pub(super) fn batch(
         } else if !results.is_empty() {
             std::thread::sleep(BETWEEN_SLICES);
         }
-        let left = &requests[results.len()..];
-        let asked = Instant::now();
-        let done = gate::locked(conn, marker, target, |conn| slice(conn, target, blobs_dir, left));
-        slow = if asked.elapsed() >= gate::HELD { slow + 1 } else { 0 };
+        let (done, over) = slice(results.len());
+        slow = if over { slow + 1 } else { 0 };
         match done {
-            Ok(applied) => {
-                let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
-                results.extend(applied.into_iter().map(|one| one.result));
-                reclaim(conn, blobs_dir, &released);
-            }
+            Ok(done) => results.extend(done),
             // Out of time, so rolled back whole: once more.
-            Err(_) if slow == 1 => {}
-            Err(reason) => results.resize(requests.len(), blocked(reason)),
+            Err("maintenance_required") if slow == 1 => {}
+            Err(reason) => results.resize(total, blocked(reason)),
         }
     }
     results
@@ -131,8 +143,9 @@ pub(super) fn slice(
             .unwrap_or(0);
         let applied = apply(conn, target, blobs_dir, request);
         if let Err(reason) = applied {
-            // Without its transaction, later messages would be written unfenced.
-            if conn.is_autocommit() {
+            // Busy or stopped: not this message's fault, so the slice ends. Without its transaction,
+            // later messages would be written unfenced.
+            if reason == "maintenance_required" || conn.is_autocommit() {
                 return Err(reason);
             }
             conn.execute_batch("ROLLBACK TO SAVEPOINT prune_item").map_err(gate::reason)?;

@@ -4,7 +4,7 @@ use super::{
     super::js::mask_lone_surrogates,
     Selection, Target,
     gate::Marker,
-    prune::{Request, batch, message},
+    prune::{Request, batch, message, slices},
     unmask_lone_surrogates,
 };
 use rusqlite::{Connection, params};
@@ -58,7 +58,7 @@ fn request<'a>(message: &'a str, revision: &'a str, selection: Selection<'a>) ->
     Request { message, revision, selection, counts: (None, None) }
 }
 
-fn prune(conn: &Connection, dir: Option<&Path>, id: &str, revision: &str, selection: Selection<'_>) -> Value {
+fn prune(conn: &mut Connection, dir: Option<&Path>, id: &str, revision: &str, selection: Selection<'_>) -> Value {
     run(|marker, target| message(conn, marker, target, dir, &request(id, revision, selection)))
 }
 
@@ -84,19 +84,19 @@ const TEXT: &str = "{\"type\":\"text\",\"text\":\"é \u{1f600} </script> \u{2028
 #[test]
 fn a_prune_writes_what_the_plugin_writes() {
     let after = "caaf633c78ec462a102bf24096be9dc48f68cd179dcc3c85a69e6faa2501ed3d";
-    let conn = database();
-    assert_eq!(prune(&conn, None, "answer", ANSWER, Selection::All), pruned("answer", after, 4));
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "answer", ANSWER, Selection::All), pruned("answer", after, 4));
     assert_eq!(row(&conn, "answer"), format!("{{\"time\":{{\"created\":1,\"completed\":2}},\"content\":[{TEXT}]}}"));
     let key = "e9fe0705dfb84247417f6ddd99621861f1c3dd7bd89ac0f4ec0fd8c908642202";
     assert_eq!(receipts(&conn), receipt(key, "answer", after, 4));
     assert_eq!((count(&conn, "blob_ref"), count(&conn, "blob")), (0, 0));
     // A retry is answered from the receipt.
-    assert_eq!(prune(&conn, None, "answer", ANSWER, Selection::All), pruned("answer", after, 4));
+    assert_eq!(prune(&mut conn, None, "answer", ANSWER, Selection::All), pruned("answer", after, 4));
     assert_eq!(receipts(&conn).len(), 1);
 
     let after = "79cead2953b4e11f8c02ac0c3f227295e832f4a16194cf73394a25b47494aa9e";
-    let conn = database();
-    assert_eq!(prune(&conn, None, "answer", ANSWER, Selection::Indexes(&[3, 4])), pruned("answer", after, 2));
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "answer", ANSWER, Selection::Indexes(&[3, 4])), pruned("answer", after, 2));
     let kept = "{\"type\":\"reasoning\",\"text\":\"thinking\",\"state\":{\"2\":0,\"10\":1,\"b\":1e+21,\"a\":1.5e-7,\
                 \"é\":true,\"\u{e000}\":null,\"\u{1f600}\":0.000001}},\
                 {\"type\":\"reasoning\",\"text\":\"both\",\"state\":{\"old\":1},\"native\":{\"new\":2}}";
@@ -117,31 +117,115 @@ fn a_split_answer_loses_the_parts_and_positions_asked_for() {
         rows.map(Result::unwrap).collect::<Vec<_>>()
     };
     let after = "05615a775f2571778a3b55d7abe750a03be7c5eebc1779175d833cc383b7d861";
-    let conn = database();
-    assert_eq!(prune(&conn, None, "split", SPLIT, Selection::Indexes(&[1])), pruned("split", after, 1));
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "split", SPLIT, Selection::Indexes(&[1])), pruned("split", after, 1));
     assert_eq!((row(&conn, "split"), parts(&conn)), (tail.to_owned(), vec![0]));
     let key = "6118fe8e86b583b0de2c481c717e4df47019496a79e864aa36243c475638f56a";
     assert_eq!(receipts(&conn), receipt(key, "split", after, 1));
 
     let after = "cec98eeb86d184557573b5feda68544fa707a00bd68efaba95f9778cafbfee62";
-    let conn = database();
-    assert_eq!(prune(&conn, None, "split", SPLIT, Selection::All), pruned("split", after, 2));
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "split", SPLIT, Selection::All), pruned("split", after, 2));
     assert_eq!((row(&conn, "split"), parts(&conn)), (tail.to_owned(), vec![]));
 
     let after = "f1d122f3be2ba5047c574521116d162ad51b22a677ae1b32d8b5af66475322b3";
-    let conn = database();
-    assert_eq!(prune(&conn, None, "split", SPLIT, Selection::Only("reasoning")), pruned("split", after, 1));
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "split", SPLIT, Selection::Only("reasoning")), pruned("split", after, 1));
     let key = "254ebc20034dab1e575a78a17456e3edb1abe3f151e2c9c2b9e0ce3041f1f115";
     assert_eq!(receipts(&conn), receipt(key, "split", after, 1));
+
+    // Without the first part, the second keeps its ordinal.
+    let mut conn = database();
+    assert_eq!(prune(&mut conn, None, "split", SPLIT, Selection::Indexes(&[0]))["status"], "pruned");
+    assert_eq!((row(&conn, "split"), parts(&conn)), (tail.to_owned(), vec![1]));
+}
+
+#[test]
+fn a_kept_part_comes_back_as_it_was_stored() {
+    let mut conn = database();
+    let before = row(&conn, "answer");
+    // A number past plain spelling and half a surrogate pair, both in parts that stay.
+    assert!(before.contains("1e+21") && before.contains("cut \\ud83d\""));
+    assert_eq!(prune(&mut conn, None, "answer", ANSWER, Selection::Indexes(&[2, 4]))["status"], "pruned");
+    let both = ",{\"type\":\"reasoning\",\"text\":\"both\",\"state\":{\"old\":1},\"native\":{\"new\":2}}";
+    let shot = &before[before.find(",{\"type\":\"tool\",\"id\":\"t2\"").unwrap()..before.len() - 2];
+    assert_eq!(row(&conn, "answer"), before.replace(both, "").replace(shot, ""));
+}
+
+/// A prune rewrites the message, which reindexes it: what is kept must stay searchable, once.
+#[test]
+fn a_pruned_answer_stays_searchable() {
+    // The revision of the answer below, the same for both storages.
+    let revision = "4a6fbc45b9b144b63cb806729e7ed65bdff5cb99482efd172d4076cb6dded2dd";
+    let inline = "INSERT INTO session_message VALUES('m','s','assistant',1,1,1,
+        '{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"gone\"},
+          {\"type\":\"text\",\"text\":\"kept\"}]}')";
+    let split = "INSERT INTO session_message VALUES('m','s','assistant',1,1,1,
+          '{\"time\":{\"completed\":2},\"content\":[]}');
+        INSERT INTO session_part VALUES('m','s',0,'reasoning',NULL,1,1,'{\"type\":\"reasoning\",\"text\":\"gone\"}'),
+          ('m','s',1,'text',NULL,1,1,'{\"type\":\"text\",\"text\":\"kept\"}')";
+    for layout in [include_str!("audited_compact.sql"), include_str!("audited_text.sql")] {
+        for answer in [inline, split] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(layout).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, owner_id TEXT);
+                 CREATE TABLE event(aggregate_id TEXT);
+                 CREATE TABLE space(space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL,
+                   PRIMARY KEY(space, key));
+                 INSERT INTO space VALUES('codenomad.database-proof','write','fresh',7);
+                 INSERT INTO session_v2(id, directory, project_id) VALUES('s','/repo','p');
+                 INSERT INTO event_sequence VALUES('s', NULL);",
+            )
+            .unwrap();
+            conn.execute_batch(answer).unwrap();
+            let found = |conn: &Connection| -> (i64, i64) {
+                let count = |sql: &str| conn.query_row(sql, [], |row| row.get(0)).unwrap();
+                (
+                    count("SELECT count(*) FROM session_search WHERE session_search MATCH 'kept'"),
+                    count("SELECT count(*) FROM session_search_document WHERE source_id='m'"),
+                )
+            };
+            assert_eq!(found(&conn), (1, 1));
+            assert_eq!(prune(&mut conn, None, "m", revision, Selection::All)["status"], "pruned");
+            assert_eq!(found(&conn), (1, 1));
+        }
+    }
+}
+
+#[test]
+fn a_slice_out_of_time_is_tried_once_more_and_two_slow_ones_end_the_batch() {
+    let done = || json!({ "status": "pruned" });
+    let ended = |reason: &str| json!({ "status": "blocked", "reason": reason });
+    let outcomes = |mut script: Vec<(Result<Vec<Value>, &'static str>, bool)>| {
+        script.reverse();
+        let results = slices(3, |_| script.pop().expect("no further slice"));
+        assert!(script.is_empty(), "a slice was not asked for");
+        results
+    };
+    let out_of_time = || (Err("maintenance_required"), true);
+    // Retried after time ran out, and counted afresh after a quick slice.
+    assert_eq!(
+        outcomes(vec![out_of_time(), (Ok(vec![done()]), false), out_of_time(), (Ok(vec![done(), done()]), false)]),
+        vec![done(), done(), done()]
+    );
+    // Two slow ones in a row, refused or committed, end it.
+    let maintenance = ended("maintenance_required");
+    assert_eq!(outcomes(vec![out_of_time(), out_of_time()]), vec![maintenance.clone(); 3]);
+    assert_eq!(outcomes(vec![(Ok(vec![done()]), true), (Ok(vec![done()]), true)]), vec![done(), done(), maintenance]);
+    // Any other reason ends it at once, however long the slice took.
+    for reason in ["unavailable", "not_deletable", "unsupported_storage"] {
+        assert_eq!(outcomes(vec![(Err(reason), true)]), vec![ended(reason); 3]);
+    }
 }
 
 #[test]
 fn a_refused_candidate_leaves_its_message_and_not_the_others() {
-    let conn = database();
+    let mut conn = database();
     let (split, answer) = (row(&conn, "split"), row(&conn, "answer"));
     let results = run(|marker, target| {
         let requests = [request("split", ANSWER, Selection::All), request("answer", ANSWER, Selection::All)];
-        batch(&conn, marker, target, None, &requests)
+        batch(&mut conn, marker, target, None, &requests)
     });
     assert_eq!(results[0], json!({ "status": "blocked", "reason": "conflict" }));
     assert_eq!(results[1]["status"], "pruned");
@@ -151,14 +235,14 @@ fn a_refused_candidate_leaves_its_message_and_not_the_others() {
 
 #[test]
 fn a_receipt_that_cannot_be_stored_rolls_the_prune_back() {
-    let conn = database();
+    let mut conn = database();
     conn.execute_batch(
         "DROP TABLE kv; CREATE TABLE kv(key TEXT, value TEXT, time_created INTEGER CHECK(0), time_updated INTEGER)",
     )
     .unwrap();
     let answer = row(&conn, "answer");
     assert_eq!(
-        prune(&conn, None, "answer", ANSWER, Selection::All),
+        prune(&mut conn, None, "answer", ANSWER, Selection::All),
         json!({ "status": "blocked", "reason": "unsupported_storage" })
     );
     assert_eq!((row(&conn, "answer"), count(&conn, "blob_ref")), (answer, 1));
@@ -177,7 +261,7 @@ fn a_blob_file_goes_only_with_its_last_reference() {
         let mut permissions = std::fs::metadata(&file).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&file, permissions).unwrap();
-        let conn = database();
+        let mut conn = database();
         conn.execute_batch(
             "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, session_id TEXT, hash TEXT NOT NULL, mime TEXT NOT NULL,
                bytes INTEGER NOT NULL);
@@ -190,7 +274,7 @@ fn a_blob_file_goes_only_with_its_last_reference() {
         if shared {
             conn.execute("INSERT INTO blob_ref_v2 VALUES(?1,'other','b',0)", params!["s"]).unwrap();
         }
-        assert_eq!(prune(&conn, Some(&dir), "answer", ANSWER, Selection::All)["status"], "pruned");
+        assert_eq!(prune(&mut conn, Some(&dir), "answer", ANSWER, Selection::All)["status"], "pruned");
         assert_eq!((file.exists(), count(&conn, "blob_v2")), (shared, i64::from(shared)));
         std::fs::remove_dir_all(&dir).ok();
     }
