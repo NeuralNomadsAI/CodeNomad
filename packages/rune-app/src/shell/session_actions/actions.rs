@@ -525,15 +525,17 @@ pub(super) fn leave_deleted_conversation(s: &mut State, tx: &mut Tx) -> bool {
     {
         return false;
     }
+    let Some((backend, _, _)) = active_scope(s) else {
+        return false;
+    };
     let Some(id) = s.session_actions.deleted_elsewhere.take() else {
         return false;
     };
     if s.screen.is_launcher() || workspace::active_session(s) != Some(id.as_str()) {
+        // Left meanwhile: the list kept its row only because it was shown.
+        workspace::schedule_catalogue_refresh(s);
         return false;
     }
-    let Some((backend, _, _)) = active_scope(s) else {
-        return false;
-    };
     apply_deleted_session(s, &backend, &id, None, tx);
     true
 }
