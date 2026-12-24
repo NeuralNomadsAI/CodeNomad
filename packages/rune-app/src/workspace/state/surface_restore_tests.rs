@@ -318,7 +318,13 @@ fn a_restored_tab_refused_for_an_outdated_opencode_can_try_again() {
         l.connection = Some(http.backend.clone());
         l.server_id = Some("restore-server".into());
         let mut ui = Ui::new();
-        ui.hydrate(saved_tab(None, None, false));
+        let mut snapshot = saved_tab(None, None, false);
+        // Without a local server, a tab comes back only on the server it names.
+        if let Tab::Workspace(saved) = &mut snapshot.tabs[0] {
+            saved.backend_id = Some("external".into());
+            saved.server_id = Some("restore-server".into());
+        }
+        ui.hydrate(snapshot);
         ui.mark_ready();
         s.workspace = Some(ui);
 
