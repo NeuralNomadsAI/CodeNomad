@@ -367,14 +367,21 @@ async fn ask_rules(app: &App, endpoint: &Arc<Endpoint>, method: Method, path: &s
     request.timeout(READ).send().await.map_err(|_| "OpenCode is not available".to_owned())
 }
 
+/// What the automation of CodeNomad 1.2 and 1.3 that looks after `/goal` Missions runs, every minute and for ever.
+const WATCH_CODE: &str = "await tools.codenomad.mission_goal_reconcile({}); return null";
+
 /// The calendars of the plugin were OpenCode automations that called it.
-async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<(), String> {
+pub(super) async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     for rule in rules(app, endpoint).await? {
-        let ours = rule["action"]["type"] == "code" && rule["action"]["code"] == TICK_CODE;
-        if let Some(id) = rule["id"].as_str().filter(|_| ours) {
-            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await?;
-            if !answer.status().is_success() && answer.status().as_u16() != 404 {
-                return Err(format!("the automation {id} of the plugin stays in OpenCode"));
+        let runs = |code: &str| rule["action"]["type"] == "code" && rule["action"]["code"] == code;
+        if let Some(id) = rule["id"].as_str().filter(|_| runs(TICK_CODE) || runs(WATCH_CODE)) {
+            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await;
+            // The Missions do not wait for the other one: it calls a tool that is gone.
+            if runs(TICK_CODE) {
+                let status = answer?.status();
+                if !status.is_success() && status.as_u16() != 404 {
+                    return Err(format!("the automation {id} of the plugin stays in OpenCode"));
+                }
             }
         }
     }
