@@ -1627,7 +1627,6 @@
   "missions.recovery.error.member": "यो मिसनको एउटा सत्र अहिले अर्को सक्रिय मिसनमा छ। पहिले त्यो मिसन सम्पन्न गर्नुहोस् वा रोक्नुहोस्।",
   "missions.recovery.error.unknown": "गतिविधि प्रमाणित गर्न सकिएन।",
   "missions.recovery.pending": "पुनः सक्रिय गर्न मिल्छ कि भनेर जाँच गर्दै…",
-  "missions.recurrence.profilesRequired": "संयोजक र कार्ययोजनाको प्रत्येक भूमिकाका लागि एजेन्ट र मोडेल छान्नुहोस्।",
   "missions.scheduleList.desired": "चाहिएको अवस्था",
   "missions.scheduleList.launched": "सुरु भएका चरणहरू",
   "missions.scheduleList.nextCheck": "अर्को जाँच",

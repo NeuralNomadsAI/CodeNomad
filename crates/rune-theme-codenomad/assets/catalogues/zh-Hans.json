@@ -1627,7 +1627,6 @@
   "missions.recovery.error.member": "此任务的一个会话现已属于另一个活动任务。请先完成或停止该任务。",
   "missions.recovery.error.unknown": "无法验证活动状态。",
   "missions.recovery.pending": "正在验证是否允许恢复…",
-  "missions.recurrence.profilesRequired": "请为协调员和任务方案中的每个角色选择代理和模型。",
   "missions.scheduleList.desired": "期望状态",
   "missions.scheduleList.launched": "已启动轮次",
   "missions.scheduleList.nextCheck": "下次检查",
