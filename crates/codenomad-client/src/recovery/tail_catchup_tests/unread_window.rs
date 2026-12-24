@@ -157,6 +157,41 @@ fn a_history_that_cannot_be_read_is_asked_for_once() {
 }
 
 #[test]
+fn an_older_page_stays_owed_its_read_while_history_cannot_be_read() {
+    let answer = |attempt: usize| match attempt {
+        1 => (200, BLOCKED.to_owned()),
+        _ => (
+            200,
+            window_body(
+                json!([{"id": "u1", "type": "user", "text": "question"}]),
+                false,
+            ),
+        ),
+    };
+    run(open(
+        (demand::Target::Around("u1".into()), true),
+        answer,
+        async |read| {
+            while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
+            for status in ["disconnected", "connected"] {
+                read.sse.write_all(&status_frame(status)).await.unwrap();
+            }
+            let read_again = async {
+                while !matches!(
+                    read.events.recv().await.unwrap().2,
+                    Event::ReaderSync { .. }
+                        | Event::GuardedReaderSync { .. }
+                        | Event::ReaderNavigation { .. }
+                ) {}
+            };
+            tokio::time::timeout(Duration::from_secs(10), read_again)
+                .await
+                .expect("not read again");
+        },
+    ));
+}
+
+#[test]
 fn an_unreadable_history_still_delivers_what_is_live() {
     // From the end, then from an older page, which goes with the history.
     for older_page in [false, true] {

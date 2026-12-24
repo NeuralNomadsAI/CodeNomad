@@ -54,7 +54,7 @@ impl Reply {
     }
 
     /// A word every 40 ms, under the delays the reader waits for a quiet moment.
-    fn write(&self, session: &'static str, frames: codenomad_client::Sender<Value>) {
+    pub(super) fn write(&self, session: &'static str, frames: codenomad_client::Sender<Value>) {
         *self.text.lock().unwrap() = Some((session, "w0 ".into()));
         let reply = self.clone();
         crate::platform::spawn(async move {
@@ -98,7 +98,7 @@ fn shown(s: &State) -> Vec<String> {
 }
 
 /// The answer is on screen and follows what is written, every word once.
-async fn follows(rt: &mut Runtime<State>, start: Instant, reply: &Reply) {
+pub(super) async fn follows(rt: &mut Runtime<State>, start: Instant, reply: &Reply) {
     let returned = Instant::now();
     pump_until(rt, start, "the answer being written is missing", |s| {
         !shown(s).is_empty()

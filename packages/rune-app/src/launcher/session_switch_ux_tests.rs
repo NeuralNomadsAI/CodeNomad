@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod kept_page;
 mod live_return;
 mod reading_position;
 mod reconnect;
@@ -35,6 +36,8 @@ struct Gates {
     unreadable_around: Arc<std::sync::atomic::AtomicBool>,
     /// The answer of a conversation still being written.
     reply: live_return::Reply,
+    /// This workspace's history can never be read.
+    blocked: Arc<std::sync::atomic::AtomicBool>,
     /// The window around a place reaches the latest message.
     around_to_end: Arc<std::sync::atomic::AtomicBool>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
@@ -436,6 +439,9 @@ async fn ux_fixture(
                     }
                     let value = if outline {
                         json!({"status": "outline", "rows": []})
+                    } else if gates.blocked.load(std::sync::atomic::Ordering::SeqCst) {
+                        json!({"status": "blocked", "reason": "unavailable",
+                            "cause": "unsupported_opencode"})
                     } else {
                         json!({
                             "status": "window",

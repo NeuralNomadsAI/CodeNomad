@@ -221,13 +221,13 @@ impl Reader {
         self.settling = false;
         self.offline_send = false;
         self.unreadable = unreadable;
-        if unreadable {
+        // An older page still on screen stays owed its read, as the client holds live rows for it.
+        if unreadable && !self.gap {
             // A resume left pending would reload, and hold the view, on the next message.
             self.resume_pending = false;
             self.filter_target = None;
             self.pending_placement = false;
             self.cold_initial = false;
-            self.gap = false;
             self.reconnect_sync_pending = false;
         }
         if self.provisional_empty {
@@ -581,14 +581,20 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
                 reader.width_grew_while_deferred = true;
             }
             // Kept rows may have been scrolled further: retry from where the reader is.
-            if let Bookmark::Message { id, .. } = &reader.bookmark
-                && s.messages.iter().any(|row| &row.id == id)
-                && let Some(live @ Bookmark::Message { .. }) = s
+            let shown = |place: &Bookmark| matches!(place, Bookmark::Message { id, .. } if s.messages.iter().any(|row| &row.id == id));
+            if !reader.resume_oldest
+                && !reader.resume_latest
+                && !reader.awaiting_anchor
+                && shown(&reader.bookmark)
+                && let Some(live) = s
                     .transcript_display
                     .reading()
                     .live_bookmark_fresh(history_bounds, reader.gap)
+                && shown(&live)
             {
                 reader.bookmark = live;
+                reader.bookmark_width = width;
+                reader.width_grew_while_deferred = false;
             }
             reader.restart_resume();
         } else {

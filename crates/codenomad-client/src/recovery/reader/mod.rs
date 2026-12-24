@@ -157,13 +157,19 @@ impl Reader {
         self.resident = rows;
     }
 
+    /// The screen keeps an older page which no read has replaced yet. Its read stays owed, live
+    /// rows wait for it, and only asking for the end gives the page up.
+    pub(super) fn owes_older_page(&self) -> bool {
+        self.historical && self.anchored.is_some()
+    }
+
     /// No window will follow: live events must not wait for one, and no read trims or repairs
     /// what they add.
     pub(super) fn live_without_window(&mut self) {
-        // The end was asked for: the older page goes, and the conversation is what arrives.
-        if !matches!(self.anchored, Some(demand::Target::Around(_))) {
-            self.historical = false;
+        if self.owes_older_page() && !self.latest_snapshot_pending() {
+            return;
         }
+        self.historical = false;
         self.anchored = None;
         self.unreadable = true;
         self.owed.clear();
