@@ -15,7 +15,7 @@ Rune runs on desktop, in the browser as WebAssembly, and on Android and iOS. It 
 | Right-panel scripts and theme style enforcement | `crates/codenomad-panel-script/`, `crates/rune-style-policy/` |
 | Bundled OpenCode plugins and page automation scripts | `packages/opencode-plugins/` |
 
-On daemon connection in `serve` mode, [`bundled_plugins`](../packages/server-rs/src/bundled_plugins/) provisions the unified `codenomad` plugin (session pruning, agent memory, extension agents and desktop/browser automation via its lease) and `missions` from one shared content-addressed bundle. The daemon loads the shims through its native plugin discovery. See [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
+On daemon connection in `serve` mode, [`bundled_plugins`](../packages/server-rs/src/bundled_plugins/) provisions the unified `codenomad` plugin (session pruning, agent memory, extension agents and desktop/browser automation via its lease) from a content-addressed bundle. The daemon loads the shim through its native plugin discovery. The server runs Missions itself. See [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
 
 ## Shared Service And Locations
 
@@ -366,7 +366,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake (or before self-relaunching, or exiting 75 under the Windows login launcher, after a restart request). OpenCode and its Mission execution stay running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake (or before self-relaunching, or exiting 75 under the Windows login launcher, after a restart request). OpenCode stays running.
 
 ## Implementation Map
 

@@ -122,12 +122,10 @@ with the text `Run bun run build.`.
   exact ID and title. `list` includes safe headers even for omitted titles.
 
 For a [native child](../scripts/test-memory-instructions-native.mjs), look for
-the child's own instruction entry. Child prompts and
-[Mission prompts](../packages/opencode-plugins/src/missions-v3/runtime-instruction.ts)
-sent through `ctx.session.prompt` use the [prompt hook](#native-child-session-admission).
-[Synthetic continuations](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
-use `ctx.session.synthetic` and bypass that hook; the server writes the entry as
-the conversation starts working.
+the child's own instruction entry. Child prompts
+use the [prompt hook](#native-child-session-admission). Synthetic turns, such as
+those of a Mission, bypass that hook; the server writes the entry as the
+conversation starts working.
 
 ### Optional native instructions capability
 

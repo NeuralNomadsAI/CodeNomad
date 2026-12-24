@@ -76,14 +76,12 @@ and which one may release the claim. Reverse the order of handoff and cleanup.
 | Decision | Counterexample to reproduce |
 |---|---|
 | [Plugin readiness: remove a receipt](OPENCODE_COMPATIBILITY.md#history-works-in-one-checkout-but-fails-in-another) | [Replace a file during cleanup](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts). The departing writer may remove only its own files. |
-| [Missions: advance a schedule](MISSIONS_NATIVE_CONTRACTS.md#git-trigger-racing-with-a-manual-pass-or-rule-edit) | During a [branch read](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts), a manual pass leaves the event pending. A superseded rule loses both dispatch and checkpoint authority. |
 | [Desktop: delete a profile](DESKTOP_DATA_PROFILES.md#deleting-a-profile-while-another-launch-opens-it) | Race deletion with window creation. Check [lock ownership](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) before the window appears and again after close. |
 | [Server: deliver queued events](CACHE_REFRESH_CONVENTIONS.md#event-relay-ordering-and-recovery) | Close a workspace with a delivery queued. The remaining workspace must still respect [earlier deliveries](../packages/server-rs/src/events/bridge/tests/lanes_load.rs). Check order and duplicates. |
 
 For [multi-window drafts](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart),
 compare repair within a generation with an explicit clear that invalidates
-older writers. For [Mission recovery](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics),
-distinguish a stored report, native execution and the parent link.
+older writers.
 
 ## What did the user reach?
 

@@ -206,7 +206,7 @@ CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embed
 | **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
 | **[crates/rune-style-policy](crates/rune-style-policy)** | AST checker for style literals in `packages/rune-app/src/` |
-| **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources (including headless Missions v3) and page automation scripts |
+| **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources, Mission playbooks and page automation scripts |
 
 ### Quick Start
 
