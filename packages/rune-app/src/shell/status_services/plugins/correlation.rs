@@ -38,9 +38,6 @@ impl PluginsPanel {
         control: &ActivationControl,
         entry: Option<&IntegrationView>,
     ) -> bool {
-        if control.managed_by_codenomad {
-            return false;
-        }
         if entry.is_some_and(|entry| entry.family == IntegrationFamily::Native) {
             return true;
         }

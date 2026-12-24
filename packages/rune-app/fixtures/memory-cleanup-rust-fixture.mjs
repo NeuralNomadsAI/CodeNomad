@@ -66,7 +66,6 @@ const native = fixtureEndpoint(async (req,res) => {
     return json({data:{id:input.id,sessionID:session.id}})
   }
   if (url.pathname === '/api/plugin') return json({location:{directory:project},data:[]})
-  if (url.pathname === '/api/rpc/codenomad.missions/scheduleCarrierRead') return json({output:{owned:false}})
   res.writeHead(404).end()
 })
 await new Promise(resolve=>native.listen(0,'127.0.0.1',resolve))
