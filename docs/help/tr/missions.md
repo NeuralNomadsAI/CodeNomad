@@ -60,8 +60,6 @@ Her rol için bir **Ajan** / **Model** / **Düşünme** satırını düzenlemek 
 
 **İki modeli karşılaştır**, A ve B için farklı modeller gerektirir; yalnızca Düşünme farkı yetmez. Hakem ayrıca seçilmezse koordinatörün modelini kullanır. A veya B'nin hakem olması yanlılık yaratabilir.
 
-[Görevi zamanlamak](missions.md#native-scheduling) için koordinatöre ve rehberdeki her role açıkça bir ajan ve model seçin.
-
 ### Otomatik başlat {#automatic-start}
 
 **Otomatik başlat**, Zamanlama dışındadır ve varsayılan olarak kapalıdır. Kapalıyken görev duraklatılmış oluşturulur ve daha sonra ▶ ile başlatılır. Açıkken oluşturma doğrulanınca olağan kontroller ve otomatik zamanlama hazırlığıyla başlatma istenir.

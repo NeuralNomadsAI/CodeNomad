@@ -60,8 +60,6 @@ Legen Sie Vorgaben für **Alle Missionen** oder ein bestimmtes Playbook fest. Je
 
 **Zwei Modelle vergleichen** benötigt unterschiedliche Modelle für A und B. Eine andere Denken-Stufe reicht nicht. Der Gutachter verwendet ohne eigene Auswahl das Koordinatormodell; A oder B als Gutachter kann verzerren.
 
-[Die Zeitplanung einer Mission](missions.md#native-scheduling) erfordert einen explizit gewählten Agenten und ein Modell für den Koordinator und jede Playbook-Rolle.
-
 ### Automatisch starten {#automatic-start}
 
 **Automatisch starten** steht außerhalb der Zeitplanung und ist standardmäßig aus. Ausgeschaltet erstellt es eine pausierte Mission für späteres ▶ Starten. Eingeschaltet fordert es den Start nach bestätigter Erstellung mit den üblichen Prüfungen und automatischer Vorbereitung der Zeitplanung an.

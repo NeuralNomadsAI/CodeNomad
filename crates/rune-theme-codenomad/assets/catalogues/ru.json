@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "Сессия этой миссии теперь принадлежит другой активной миссии. Сначала завершите или остановите ту миссию.",
   "missions.recovery.error.unknown": "Не удалось проверить активность.",
   "missions.recovery.pending": "Проверка возможности восстановления…",
-  "missions.recurrence.profilesRequired": "Выберите агента и модель для координатора и каждой роли плана.",
   "missions.scheduleList.desired": "Желаемое состояние",
   "missions.scheduleList.launched": "Запущенные проходы",
   "missions.scheduleList.nextCheck": "Следующая проверка",

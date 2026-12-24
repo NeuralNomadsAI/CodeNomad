@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "שיחה של משימה זו שייכת כעת למשימה פעילה אחרת. סיימו או עצרו קודם את המשימה ההיא.",
   "missions.recovery.error.unknown": "לא ניתן היה לאמת את הפעילות.",
   "missions.recovery.pending": "בודק אם ניתן לבצע שחזור…",
-  "missions.recurrence.profilesRequired": "יש לבחור סוכן ומודל למתאם ולכל תפקיד בתוכנית העבודה.",
   "missions.scheduleList.desired": "מצב רצוי",
   "missions.scheduleList.launched": "הרצות שהופעלו",
   "missions.scheduleList.nextCheck": "הבדיקה הבאה",
