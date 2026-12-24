@@ -62,9 +62,13 @@ pub fn publish(dir: &Path, port: u16, token: &str) -> io::Result<Record> {
     prune(dir);
     let (started, pid) = (crate::shared::now_ms(), std::process::id());
     let target = dir.join(format!("{started}-{pid}-{}.json", &token[..12]));
-    let body = json!({ "version": 1, "url": url, "token": token, "pid": pid, "startedAt": started });
-    crate::auth::tls::write_private(&target, format!("{body}\n").as_bytes())?;
+    crate::auth::tls::write_private(&target, format!("{}\n", body(&url, token, pid, started)).as_bytes())?;
     Ok(Record { path: target, removed: false })
+}
+
+/// `plugins: false` marks a server that installs no plugin in OpenCode. An older one does not say it.
+fn body(url: &str, token: &str, pid: u32, started: u64) -> Value {
+    json!({ "version": 1, "url": url, "token": token, "pid": pid, "startedAt": started, "plugins": false })
 }
 
 /// `isProcessAlive`: out of range is absent, an unconfirmed probe stays alive.
@@ -83,6 +87,11 @@ fn name(file: &str) -> Option<(u64, u64)> {
 
 /// `readRegistration`: the publisher's PID of a well-formed registration.
 fn publisher(path: &Path) -> Option<u64> {
+    registration(path).map(|(pid, _)| pid)
+}
+
+/// The publisher's PID and the whole document.
+fn registration(path: &Path) -> Option<(u64, Value)> {
     let mut bytes = Vec::new();
     fs::File::open(path).ok()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok().filter(|_| bytes.len() as u64 <= MAX_BYTES)?;
@@ -94,16 +103,27 @@ fn publisher(path: &Path) -> Option<u64> {
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.path() == PATH;
-    valid.then(|| positive("pid")).flatten()
+    let pid = valid.then(|| positive("pid")).flatten()?;
+    Some((pid, value))
 }
 
 /// Whether no other running server advertises a bridge. An unreadable or overfull registry does not say so.
 pub fn alone(dir: &Path) -> bool {
+    !another(dir, |_| true)
+}
+
+/// Whether a running server that works through a plugin in OpenCode advertises a bridge: CodeNomad 2.0.x or 1.x.
+/// An unreadable or overfull registry counts as one.
+pub fn older_runs(dir: &Path) -> bool {
+    another(dir, |registration| registration["plugins"] != false)
+}
+
+fn another(dir: &Path, counts: fn(&Value) -> bool) -> bool {
     const MOST: usize = 64;
     let own = u64::from(std::process::id());
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) => return err.kind() == io::ErrorKind::NotFound,
+        Err(err) => return err.kind() != io::ErrorKind::NotFound,
     };
     let registrations = entries
         .flatten()
@@ -111,10 +131,10 @@ pub fn alone(dir: &Path) -> bool {
     let registrations: Vec<_> = registrations.take(MOST + 1).collect();
     // A process younger than its registration was given the ID of a server that is gone.
     let serving = |pid: u64, since: u64| alive(pid) && !crate::memory::started_after(pid as i64, since);
-    registrations.len() <= MOST
-        && !registrations
-            .iter()
-            .any(|(since, path)| publisher(path).is_some_and(|pid| pid != own && serving(pid, *since)))
+    registrations.len() > MOST
+        || registrations.iter().any(|(since, path)| {
+            registration(path).is_some_and(|(pid, value)| pid != own && counts(&value) && serving(pid, *since))
+        })
 }
 
 fn prune(dir: &Path) {
@@ -196,6 +216,8 @@ mod tests {
         assert!(text.ends_with("}\n"));
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["url"], url(4567));
+        // What tells this server from one that works through a plugin.
+        assert_eq!(value["plugins"], false);
         assert_eq!(
             (value["version"].clone(), value["token"].clone(), value["pid"].clone()),
             (json!(1), json!(token), json!(live))

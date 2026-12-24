@@ -17,6 +17,7 @@ use tokio::time::Instant;
 use super::{now, old};
 use crate::{
     App, Error, Shared,
+    automation::older_runs,
     fs_util::{node_path::Style, private_io::write_private},
     host::log_file,
     mission_files::{self, FILE},
@@ -42,10 +43,15 @@ const LEAVES: Duration = Duration::from_secs(30);
 /// For a plugin that OpenCode is still loading.
 const LOADS: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// An older CodeNomad still works through the plugin: nothing moves, and the plugin stays, until it is closed.
+const OLDER: &str = "an older CodeNomad is still running, close it";
 
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
+    if older_runs(app).await {
+        return Err(OLDER.into());
+    }
     let database = database(app, endpoint).await?;
     let mut options = std::fs::File::options();
     let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
@@ -171,6 +177,10 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         homes.extend(inner.workspaces.iter().filter_map(|open| open.location["directory"].as_str().map(str::to_owned)));
     }
 
+    // Started since: the move takes a while.
+    if older_runs(app).await {
+        return Err(OLDER.into());
+    }
     older_install::leave(app, endpoint, true).await?;
     for home in &homes {
         left(app, endpoint, home).await?;
@@ -251,7 +261,8 @@ fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usi
 pub(super) async fn database(app: &App, endpoint: &Arc<Endpoint>) -> Result<PathBuf, String> {
     match crate::bench::fixture_root() {
         Some(root) => Ok(root.join("fixture.db")),
-        None => history::database(app, endpoint)
+        // Another file would give no Mission, and this server would record that there are none.
+        None => history::proven_database(app, endpoint)
             .await
             .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})")),
     }

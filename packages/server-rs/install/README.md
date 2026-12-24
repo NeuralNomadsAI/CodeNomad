@@ -10,6 +10,10 @@ The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the
 
 Rerun the installer after editing the service environment. It reapplies unconfirmed settings and records launch fingerprints only after a successful health check.
 
+## A service installed by 2.0.7
+
+Its environment holds `CNRS_PROVISION_PLUGINS` instead: the backend then counts as installed, and writes at start the `host.data/plugin-provision.json` that the 2.0.7 `health.sh` and `health.ps1` read, so that `update` with those scripts succeeds. Rerunning `install` from the current release replaces that environment.
+
 ## Release serial and key rotation
 
 Every release carries `MANIFEST` (listed in `SHA256SUMS`, hence signed): `serial <n>` and optionally `next-key <key>`. The install keeps a trust state (`release-trust`: pinned key, highest accepted serial, accepted releases) in its configuration and a copy in its state (`<root>\config` and `<root>\state`; `~/.config/codenomad-rs` and `~/.local/state/codenomad-rs`). The copy with the higher serial wins; each is replaced atomically.

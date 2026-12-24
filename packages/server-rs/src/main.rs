@@ -322,6 +322,11 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
         bench::stop_on_stdin(shutdown.clone());
     }
     let bridge_record = automation::register(port);
+    if config::service_of_2_0_7()
+        && let Err(err) = older_install::answer_2_0_7_health(&state.data)
+    {
+        eprintln!("The update scripts of CodeNomad 2.0.7 cannot check this server: {err}");
+    }
     if config::writes_opencode_files() {
         tokio::spawn(extensions::opencode_files::follow(state.clone(), shutdown.clone()));
     }

@@ -17,7 +17,8 @@ only with `CNRS_WRITE_OPENCODE_FILES`, and `CNRS_OPENCODE_PROFILE_ROOT` confines
 its folder (`packages/server-rs/src/config.rs`,
 `packages/server-rs/src/opencode_folder.rs`).
 
-The server that holds the Missions record removes, once per connection, the
+While no older CodeNomad runs, a server that creates the Missions record removes,
+on each connection and when they come back, the
 plugin entries an older CodeNomad generated under `plugins/`, and the record of
 that installation, in the folder OpenCode reports and, with OpenCode stopped, in
 the recorded and default folders. A file of the user stays

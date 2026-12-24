@@ -14,31 +14,56 @@ const ENTRIES: [&str; 4] = ["codenomad", "session-pruning", "automation", "memor
 const MISSIONS: &str = "missions";
 const RECORD: &str = "plugin-provision.json";
 
-/// In the configuration folder the connected OpenCode reports.
-pub async fn leave(app: &Shared, endpoint: &opencode::Endpoint, missions: bool) -> Result<(), String> {
+/// In the configuration folder the connected OpenCode reports, which it returns.
+pub async fn leave(app: &Shared, endpoint: &opencode::Endpoint, missions: bool) -> Result<PathBuf, String> {
     let folder = opencode_folder::of(app, endpoint).await?;
-    blocking(move || remove(&folder, missions)).await
+    blocking(move || remove(&folder, missions).map(|()| folder)).await
 }
 
 /// In the folders this computer knows, for an OpenCode that is not running: the recorded one and the default one.
-pub async fn leave_local(app: &Shared, missions: bool) -> Result<(), String> {
+pub async fn leave_local(app: &Shared, missions: bool) -> Result<Vec<PathBuf>, String> {
     let record = app.data.join(RECORD);
+    // The scripts of 2.0.7 go on reading it: see `answer_2_0_7_health`.
+    let keep = crate::config::service_of_2_0_7();
     blocking(move || {
-        let recorded = fs::read(&record).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        let recorded = recorded.and_then(|doc| doc["discovery"].as_str().map(PathBuf::from));
-        clean(&record, recorded.into_iter().chain([default_folder()]), missions)
+        let folders: Vec<PathBuf> = recorded(&record).into_iter().chain([default_folder()]).collect();
+        clean(&record, &folders, missions, keep).map(|()| folders)
     })
     .await
 }
 
+/// Whether one of these folders holds an entry again: an older CodeNomad started since installs its own anew.
+pub async fn returned(folders: Vec<PathBuf>, missions: bool) -> bool {
+    let found = move || {
+        let mut folders = folders.iter().filter(|folder| opencode_folder::allowed(folder));
+        folders.any(|folder| entries(folder, missions).next().is_some())
+    };
+    tokio::task::spawn_blocking(found).await.unwrap_or(false)
+}
+
+/// The update scripts of a service installed by CodeNomad 2.0.7 roll a release back unless this file says that this
+/// very process installed its plugins: none here. The folder it names stays, for [`leave_local`].
+pub fn answer_2_0_7_health(data: &Path) -> io::Result<()> {
+    let path = data.join(RECORD);
+    let status = serde_json::json!({ "version": 1, "state": "provisioned", "pid": std::process::id(), "expected": 0,
+        "features": [], "connections": 0, "discovery": recorded(&path) });
+    crate::fs_util::private_io::write_private(&path, status.to_string().as_bytes())
+}
+
+/// The configuration folder the record names.
+fn recorded(record: &Path) -> Option<PathBuf> {
+    let document: Value = serde_json::from_slice(&fs::read(record).ok()?).ok()?;
+    document["discovery"].as_str().map(PathBuf::from)
+}
+
 /// One folder that cannot be cleaned does not keep the others. The record stays until the Missions entry left too:
 /// it names the folder where that entry is.
-fn clean(record: &Path, folders: impl Iterator<Item = PathBuf>, missions: bool) -> io::Result<()> {
+fn clean(record: &Path, folders: &[PathBuf], missions: bool, keep: bool) -> io::Result<()> {
     let mut cleaned = Ok(());
-    for folder in folders.filter(|folder| opencode_folder::allowed(folder)) {
-        cleaned = cleaned.and(remove(&folder, missions));
+    for folder in folders.iter().filter(|folder| opencode_folder::allowed(folder)) {
+        cleaned = cleaned.and(remove(folder, missions));
     }
-    if missions && cleaned.is_ok() {
+    if missions && !keep && cleaned.is_ok() {
         match fs::remove_file(record) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
             _ => {}
@@ -47,7 +72,7 @@ fn clean(record: &Path, folders: impl Iterator<Item = PathBuf>, missions: bool) 
     cleaned
 }
 
-async fn blocking(work: impl FnOnce() -> io::Result<()> + Send + 'static) -> Result<(), String> {
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> io::Result<T> + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(work).await.map_err(|err| err.to_string())?.map_err(|err| err.to_string())
 }
 
@@ -61,21 +86,28 @@ fn default_folder() -> PathBuf {
 
 /// OpenCode unloads a plugin when its entry disappears. The payloads stay, inert.
 fn remove(config: &Path, missions: bool) -> io::Result<()> {
-    for feature in ENTRIES.into_iter().chain(missions.then_some(MISSIONS)) {
-        let name = if feature == "codenomad" { "codenomad.ts".to_owned() } else { format!("codenomad-{feature}.ts") };
-        let path = config.join("plugins").join(name);
-        crate::bench::checked_fixture_path(&path)?;
-        let Some(bytes) = read_regular_nofollow(&path, 256 * 1024) else { continue };
-        let ours = std::str::from_utf8(&bytes)
-            .is_ok_and(|source| generated(feature, source) || (feature == "automation" && legacy_automation(source)));
-        if ours
-            && let Err(err) = fs::remove_file(&path)
-            && err.kind() != io::ErrorKind::NotFound
-        {
-            return Err(err);
+    for path in entries(config, missions) {
+        match fs::remove_file(path?) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
         }
     }
     Ok(())
+}
+
+/// The entries CodeNomad generated in this folder.
+fn entries(config: &Path, missions: bool) -> impl Iterator<Item = io::Result<PathBuf>> {
+    ENTRIES.into_iter().chain(missions.then_some(MISSIONS)).filter_map(|feature| {
+        let name = if feature == "codenomad" { "codenomad.ts".to_owned() } else { format!("codenomad-{feature}.ts") };
+        let path = config.join("plugins").join(name);
+        if let Err(err) = crate::bench::checked_fixture_path(&path) {
+            return Some(Err(err));
+        }
+        let bytes = read_regular_nofollow(&path, 256 * 1024)?;
+        let ours = std::str::from_utf8(&bytes)
+            .is_ok_and(|source| generated(feature, source) || (feature == "automation" && legacy_automation(source)));
+        ours.then_some(Ok(path))
+    })
 }
 
 /// The exact entry the installer wrote.
@@ -104,6 +136,7 @@ fn legacy_automation(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn only_what_codenomad_generated_leaves_and_missions_wait_for_the_move() {
@@ -152,10 +185,22 @@ mod tests {
         let record = root.join(RECORD);
         fs::write(&record, "{}").unwrap();
         fs::write(plugins.join("codenomad.ts"), &ours[0].1).unwrap();
-        clean(&record, [root.clone()].into_iter(), false).unwrap();
+        clean(&record, std::slice::from_ref(&root), false, false).unwrap();
         assert!(record.exists() && !plugins.join("codenomad.ts").exists());
-        clean(&record, [root.clone()].into_iter(), true).unwrap();
+        clean(&record, std::slice::from_ref(&root), true, false).unwrap();
         assert!(!record.exists());
+
+        // The health scripts of 2.0.7 read it after the cleanup too, and it goes on naming the folder.
+        fs::write(&record, json!({ "discovery": &root, "pid": 1 }).to_string()).unwrap();
+        answer_2_0_7_health(&root).unwrap();
+        clean(&record, std::slice::from_ref(&root), true, true).unwrap();
+        let status: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        assert_eq!(
+            (status["state"].as_str(), status["pid"].as_u64()),
+            (Some("provisioned"), Some(std::process::id().into()))
+        );
+        assert_eq!(status["features"].as_array().map(Vec::len), status["expected"].as_u64().map(|n| n as usize));
+        assert_eq!(recorded(&record), Some(root.clone()));
         fs::remove_dir_all(root).unwrap();
     }
 }

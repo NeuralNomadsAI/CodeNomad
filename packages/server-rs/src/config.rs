@@ -138,16 +138,25 @@ pub(crate) fn with_desktop_daemon_for_test<R>(build: impl FnOnce() -> R) -> R {
     build()
 }
 
-/// Whether this server writes files of its own in the configuration of the connected OpenCode: a served one. A
+/// Whether this server writes files of its own in the configuration of the connected OpenCode: an installed one. A
 /// fixture or a development launch only when asked, so that trying one never writes into a real OpenCode.
 pub fn writes_opencode_files() -> bool {
-    serve() || env::var_os("CNRS_WRITE_OPENCODE_FILES").is_some()
+    installed()
 }
 /// A server without `missions.sqlite` creates it, taking over the Missions an older CodeNomad left in its OpenCode
 /// plugin, and removes what that CodeNomad installed in OpenCode. A fixture or a debug build asks for it with
 /// `CODENOMAD_MISSIONS_ENGINE=server`, so that trying one never touches the installed application.
 pub fn server_missions() -> bool {
-    (serve() && !cfg!(debug_assertions)) || env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
+    (installed() && !cfg!(debug_assertions)) || env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
+}
+/// `serve`, or a service of `install/`, which starts the server positionally: with the environment those scripts
+/// write, or the one those of 2.0.7 wrote.
+fn installed() -> bool {
+    serve() || env::var_os("CNRS_WRITE_OPENCODE_FILES").is_some() || service_of_2_0_7()
+}
+/// A service installed by CodeNomad 2.0.7, whose environment and update scripts an update keeps.
+pub fn service_of_2_0_7() -> bool {
+    !serve() && env::var_os("CNRS_PROVISION_PLUGINS").is_some()
 }
 pub fn native_parent() -> bool {
     env::var("CODENOMAD_NATIVE_PARENT").as_deref() == Ok("1")

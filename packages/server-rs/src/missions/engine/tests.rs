@@ -53,6 +53,8 @@ struct Fake {
     ended: Mutex<Vec<String>>,
     /// The tools socket, once OpenCode has listed the tools.
     tools: tokio::sync::Mutex<Option<ToolsSocket>>,
+    /// The database this OpenCode writes, for a move.
+    database: Mutex<PathBuf>,
 }
 
 type ToolsSocket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
@@ -95,6 +97,29 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     let ok = |data: Value| Json(json!({ "data": data })).into_response();
     if path == "/api/experimental/client-mcp" {
         return attach(fake, request).await;
+    }
+    // What a move asks, of an OpenCode without the plugin's Missions.
+    if path == "/api/experimental/space/write" {
+        let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+        let change = serde_json::from_slice::<Value>(&body).unwrap()["changes"][0].clone();
+        let database = rusqlite::Connection::open(&*fake.database.lock().unwrap()).unwrap();
+        database
+            .execute(
+                "INSERT OR REPLACE INTO space VALUES(?1, ?2, ?3, 1)",
+                [&change["space"], &change["key"], &change["value"]].map(|value| value.as_str().unwrap()),
+            )
+            .unwrap();
+        return Json(json!({ "spaces": [{ "space": change["space"], "revision": 1 }] })).into_response();
+    }
+    if path == "/api/config" {
+        let folder = fake.directory.parent().unwrap().join("opencode");
+        return Json(json!([{ "type": "directory", "path": folder }])).into_response();
+    }
+    if path == "/api/plugin" {
+        return ok(json!([]));
+    }
+    if path == "/api/experimental/automation" {
+        return Status::NOT_FOUND.into_response();
     }
     if (&method, path.as_str()) == (&Method::POST, "/api/session") {
         let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
@@ -212,6 +237,23 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
     let root = crate::shared::test_dir(name);
     let directory = root.join("workspace");
     std::fs::create_dir_all(&directory).unwrap();
+    let (fake, address) = open_code(&directory).await;
+    let native = Native::test_connection(address);
+
+    let file = root.join(super::FILE);
+    let mut store = Store::open(&file).unwrap();
+    let new = NewMission { directory: directory.to_str().unwrap().into(), ..new };
+    let mission = store.create(&new, 1).unwrap().id;
+    store.open_pass(&mission, &Trigger { kind: "manual".into(), cause: None }, 2).unwrap();
+    let record = Arc::new(Lock::new(store));
+    let app = app(&root, &directory, native);
+    assert!(app.missions.set(record.clone()).is_ok());
+    let engine = Engine::new(record, CancellationToken::new());
+    Fixture { app, fake, engine, mission, file }
+}
+
+async fn open_code(directory: &Path) -> (Arc<Fake>, std::net::SocketAddr) {
+    let directory = directory.to_path_buf();
     let fake = Arc::new(Fake {
         directory: directory.clone(),
         place: Mutex::new(directory.clone()),
@@ -227,22 +269,97 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
         guide: Default::default(),
         ended: Default::default(),
         tools: Default::default(),
+        database: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native = Native::test_connection(listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
     let router = Router::new().fallback(opencode).with_state(fake.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (fake, address)
+}
 
-    let file = root.join(super::FILE);
-    let mut store = Store::open(&file).unwrap();
-    let new = NewMission { directory: directory.to_str().unwrap().into(), ..new };
-    let mission = store.create(&new, 1).unwrap().id;
-    store.open_pass(&mission, &Trigger { kind: "manual".into(), cause: None }, 2).unwrap();
-    let record = Arc::new(Lock::new(store));
-    let app = app(&root, &directory, native);
-    assert!(app.missions.set(record.clone()).is_ok());
-    let engine = Engine::new(record, CancellationToken::new());
-    Fixture { app, fake, engine, mission, file }
+/// A server without a record beside an OpenCode whose database it expects at `usual`.
+struct Moving {
+    app: Shared,
+    fake: Arc<Fake>,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    usual: PathBuf,
+}
+
+impl Moving {
+    async fn new(name: &str) -> Self {
+        let root = crate::shared::test_dir(name);
+        let directory = root.join("workspace");
+        std::fs::create_dir_all(&directory).unwrap();
+        let (fake, address) = open_code(&directory).await;
+        let native = Native::test_connection_with_identity(address, std::process::id().into(), "1.0.0");
+        let usual = root.join("opencode.db");
+        Self::database(&usual);
+        *fake.database.lock().unwrap() = usual.clone();
+        crate::sessions::history::name_test_database(&native, usual.clone());
+        let endpoint = native.endpoint().unwrap();
+        Self { app: app(&root, &directory, native), fake, endpoint, usual }
+    }
+
+    fn database(path: &Path) {
+        let tables = "CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE space(space TEXT, key TEXT, value TEXT, revision INTEGER, PRIMARY KEY(space, key));";
+        rusqlite::Connection::open(path).unwrap().execute_batch(tables).unwrap();
+    }
+
+    async fn run(&self) -> Result<(), String> {
+        super::switch::run(&self.app, &self.endpoint).await
+    }
+
+    fn nothing_moved(&self) -> bool {
+        let written = [super::FILE, "missions-live.json"].map(|file| self.app.data.join(file).exists());
+        written == [false, false] && !self.usual.with_extension(super::switch::OWNER).exists()
+    }
+}
+
+/// An empty database left where OpenCode usually keeps it would give an empty record, for good.
+#[tokio::test]
+async fn missions_move_only_from_the_database_opencode_writes() {
+    let server = Moving::new("move-unproven").await;
+    let elsewhere = server.usual.with_file_name("elsewhere.db");
+    Moving::database(&elsewhere);
+    *server.fake.database.lock().unwrap() = elsewhere;
+    let refused = server.run().await.unwrap_err();
+    assert!(refused.contains("database_not_proven"), "{refused}");
+    assert!(server.nothing_moved());
+
+    *server.fake.database.lock().unwrap() = server.usual.clone();
+    server.run().await.unwrap();
+    assert!(server.app.data.join(super::FILE).exists());
+}
+
+/// An older CodeNomad still running works through the plugin, and would lose it with its Missions.
+#[tokio::test]
+async fn an_older_server_holds_the_move_and_a_current_one_does_not() {
+    let server = Moving::new("move-older").await;
+    let bridges = server.app.data.join("automation-bridges");
+    std::fs::create_dir_all(&bridges).unwrap();
+    let mut command = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+    command.args(if cfg!(windows) { &["-n", "60", "127.0.0.1"][..] } else { &["60"][..] });
+    let mut other = command.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let (pid, started) = (other.id(), crate::shared::now_ms());
+    let file = bridges.join(format!("{started}-{pid}-abcdefghijkl.json"));
+    // As CodeNomad 2.0.7 writes it.
+    let mut registration = json!({ "version": 1, "url": "http://127.0.0.1:1/api/opencode-plugin/automation",
+        "token": "t", "pid": pid, "startedAt": started });
+    std::fs::write(&file, registration.to_string()).unwrap();
+    let held = server.run().await;
+    let moved_nothing = server.nothing_moved();
+    // The same process as a server of this version.
+    registration["plugins"] = json!(false);
+    std::fs::write(&file, registration.to_string()).unwrap();
+    let went = server.run().await;
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(held.unwrap_err().contains("older CodeNomad"));
+    assert!(moved_nothing);
+    went.unwrap();
+    assert!(server.app.data.join(super::FILE).exists());
 }
 
 fn app(root: &Path, directory: &Path, native: Native) -> Shared {

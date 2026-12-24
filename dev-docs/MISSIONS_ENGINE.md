@@ -98,7 +98,7 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 ## Taking over from the plugin
 
-An older CodeNomad installs the `codenomad.missions` plugin in OpenCode. A server without `missions.sqlite` moves its Missions once (`engine/switch.rs`), and creates the file even when there are none:
+An older CodeNomad installs the `codenomad.missions` plugin in OpenCode. A server without `missions.sqlite` moves its Missions once (`engine/switch.rs`), and creates the file even when there are none. It waits while an older CodeNomad runs, one whose `automation-bridges/` registration does not say `plugins: false`: nothing moves and the plugin stays. It reads only the database [OpenCode has proven it writes](SESSION_HISTORY_QUERIES.md), so that another file never passes for one without Missions.
 
 1. It reads the configuration of their projects and converts the documents once, so that what can fail does before anything is paused. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars, with the one of CodeNomad 1.2 and 1.3 that looked after `/goal` Missions every minute.
@@ -112,9 +112,9 @@ The engine has no launch limit, end date or token budget. A Mission that had one
 
 This starts once something connected the server to OpenCode; until then, and until the file has its name, Mission requests answer 503. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
 
-A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions and the log says why. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, a plugin found in OpenCode is removed again (`packages/server-rs/src/older_install.rs`).
+A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions; after it, they stay paused. Either way, requests answer 503 with the reason and the server tries again every 30 seconds. Once the file exists, a plugin found in OpenCode, which an older CodeNomad installs again when it starts, is removed once no older one runs (`packages/server-rs/src/older_install.rs`).
 
-Native fixtures and debug builds create no record unless they set `CODENOMAD_MISSIONS_ENGINE=server`, so trying one leaves the installed application's Missions where they are.
+`serve` and a service of `install/` create the record. Native fixtures and debug builds create none unless they set `CODENOMAD_MISSIONS_ENGINE=server`, so trying one leaves the installed application's Missions where they are.
 
 `scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. It builds that plugin from the `v2.0.7` tag. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
 

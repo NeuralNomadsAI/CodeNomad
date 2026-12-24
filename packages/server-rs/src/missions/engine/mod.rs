@@ -16,6 +16,7 @@ mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -57,8 +58,8 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let mut open_held: Option<(String, Instant)> = None;
     let mut move_held: Option<(String, Instant)> = None;
     let mut old_held: Option<(String, Instant)> = None;
-    // What was last cleared of an older CodeNomad: with or without its Missions, and in which OpenCode.
-    let mut retired: Option<(bool, Option<Arc<Endpoint>>)> = None;
+    // What was last cleared of an older CodeNomad: with or without its Missions, in which OpenCode, and where.
+    let mut retired: Option<(bool, Option<Arc<Endpoint>>, Vec<PathBuf>)> = None;
     let mut retire_at = Instant::now();
     let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
@@ -74,7 +75,11 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 moved = switch::run(&app, &endpoint) => moved,
             };
             // Before the first pause, the plugin still runs them.
-            *app.missions_held.lock().unwrap() = moved.as_ref().err().filter(|_| switch::halfway(&app)).cloned();
+            let held = |message: &String| match switch::halfway(&app) {
+                true => format!("Missions are paused while they move to the CodeNomad server, which tries again: {message}"),
+                false => format!("Missions stay with the OpenCode plugin while the CodeNomad server tries again: {message}"),
+            };
+            *app.missions_held.lock().unwrap() = moved.as_ref().err().map(held);
             if let Err(message) = moved {
                 if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
                     log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
@@ -84,18 +89,31 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
         }
         // Another server can have moved them, and an older CodeNomad can have installed its plugin again.
         let (holds, endpoint) = (present(&app), app.native.endpoint());
-        let cleared = retired.as_ref().is_some_and(|(missions, last)| {
-            *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr)
-        });
+        let cleared = match &retired {
+            Some((missions, last, folders))
+                if *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr) =>
+            {
+                !older_install::returned(folders.clone(), holds).await
+            }
+            _ => false,
+        };
         if crate::config::server_missions() && !cleared && Instant::now() >= retire_at {
             // An older CodeNomad still running would lose, mid-session, what its plugin gives it.
-            if tokio::task::spawn_blocking(crate::automation::alone).await.unwrap_or(false) {
+            if crate::automation::older_runs(&app).await {
+                retire_at = Instant::now() + RETRY;
+            } else {
                 let mut left = older_install::leave_local(&app, holds).await;
                 if let Some(endpoint) = &endpoint {
-                    left = left.and(older_install::leave(&app, endpoint, holds).await);
+                    left = match (left, older_install::leave(&app, endpoint, holds).await) {
+                        (Ok(mut folders), Ok(folder)) => {
+                            folders.push(folder);
+                            Ok(folders)
+                        }
+                        (Err(err), _) | (_, Err(err)) => Err(err),
+                    };
                 }
                 match left {
-                    Ok(()) => retired = Some((holds, endpoint)),
+                    Ok(folders) => retired = Some((holds, endpoint, folders)),
                     Err(err) => {
                         log_file::warn(
                             "missions",
@@ -104,8 +122,6 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                         retire_at = Instant::now() + RETRY;
                     }
                 }
-            } else {
-                retire_at = Instant::now() + RETRY;
             }
         }
         if engine.is_none() && present(&app) && !waits(&open_held) {
@@ -168,12 +184,7 @@ pub(super) fn record(app: &App) -> Result<&Record, Error> {
     let why = match app.missions.get() {
         Some(record) if switched_on(app) => return Ok(record),
         Some(_) => off_reason(app),
-        None => match &*app.missions_held.lock().unwrap() {
-            Some(reason) => {
-                format!("Missions are paused while they move to the CodeNomad server, which tries again: {reason}")
-            }
-            None => "Missions are not open yet".to_owned(),
-        },
+        None => app.missions_held.lock().unwrap().clone().unwrap_or_else(|| "Missions are not open yet".to_owned()),
     };
     Err(error(Status::SERVICE_UNAVAILABLE, &why))
 }

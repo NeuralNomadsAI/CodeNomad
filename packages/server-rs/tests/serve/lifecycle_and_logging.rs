@@ -89,6 +89,36 @@ async fn shutdown_cancels_pending_snapshot() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// The update scripts of a service installed by 2.0.7 roll the release back unless this file names the running server.
+#[tokio::test]
+async fn a_service_installed_by_2_0_7_answers_its_update_scripts() {
+    let root = scratch("service-2-0-7");
+    fs::create_dir_all(&root).unwrap();
+    let identity = root.join("host.json");
+    let (native_url, proof) = owned_mock(&root, axum::Router::new()).await;
+    // The positional launch of its unit, with the variable its installer wrote.
+    let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
+    let mut server =
+        Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |command| {
+            command
+                .env("CNRS_PROVISION_PLUGINS", "1")
+                .env("CNRS_SERVER_PASSWORD", "fixture-only")
+                .env("CNRS_FIXTURE_URL", native_url)
+                .env("CNRS_FIXTURE_PROOF", proof)
+                .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
+                .env("CNRS_FIXTURE_STDIN_STOP", "1");
+        });
+    server.line().await;
+    let status = fs::read(root.join("host.data/plugin-provision.json")).expect("the file those scripts read");
+    let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
+    assert_eq!(status["state"], "provisioned");
+    assert_eq!(status["pid"], server.pid);
+    assert_eq!(status["features"].as_array().map(Vec::len), status["expected"].as_u64().map(|n| n as usize));
+    server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn managed_session_renews_over_parent_pipes_and_retires_on_logout() {
     let args = [&PROD[..], &["--https", "false", "--http-port", "0"]].concat();

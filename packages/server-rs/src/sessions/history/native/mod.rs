@@ -316,6 +316,23 @@ pub(crate) async fn database(
     Ok(resolve_or_cached_candidate(app, endpoint, &key, Some(deadline), || {}).await?.0)
 }
 
+/// The database this daemon has shown it writes, where [`database`] can name a file it only expects.
+pub(crate) async fn proven_database(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+) -> Result<PathBuf, &'static str> {
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: app.native.generation(),
+    };
+    let deadline = Instant::now() + proof::PROOF_LIMIT;
+    let (path, _, file_id) = resolve_or_cached_candidate(app, endpoint, &key, Some(deadline), || {}).await?;
+    proof::ensure(app, endpoint, &key, &path, &file_id, deadline).await?;
+    Ok(path)
+}
+
 /// Names the database of `native`'s daemon, as discovery would.
 #[cfg(test)]
 pub(crate) fn name_test_database(native: &crate::opencode::Native, db_path: PathBuf) {
