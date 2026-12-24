@@ -79,6 +79,13 @@ impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
         match method {
             "inventory" => self.inventory(&input).await,
+            // Whole: each page of an inventory builds every Mission again.
+            "summaries" => {
+                let documents = self.documents().await?;
+                // The newest first.
+                let missions: Vec<_> = documents.into_iter().rev().map(row).collect();
+                Ok(json!({ "missions": missions }))
+            }
             "list" => {
                 let documents = self.documents().await?;
                 let missions: Vec<_> = documents

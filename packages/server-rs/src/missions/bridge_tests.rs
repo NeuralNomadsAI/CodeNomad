@@ -102,6 +102,7 @@ impl Bridge {
             let output = match method {
                 "document" => json!({"mission":mission}),
                 "update" => mission.clone(),
+                "summaries" => json!({"missions": peers.iter().chain([&mission]).collect::<Vec<_>>()}),
                 "inventory" => {
                     let calendars = match body["input"]["view"].as_str() {
                         Some("calendars") => true,
