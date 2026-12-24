@@ -25,7 +25,8 @@ content or a caller-selected directory.
 ## Native search
 
 The server answers `history` with `purpose: "search"` and `historyRanked` from
-the local database (`sessions/history/native/search/`).
+the local database (`sessions/history/native/search/`), and `history` with
+`purpose: "prune"` ([cleanup](#cleanup-semantics)).
 
 - A search reads a database
   [proven](SESSION_HISTORY_NAVIGATION.md#native-history-reads) to be the
@@ -397,8 +398,12 @@ Idle markers delimit turns and contribute to the digest only. The client tracks
 submitted cleanups across conversation switches until each result arrives.
 
 Technical planning reads compact candidates from assistant rows containing message IDs,
-content hashes and technical-part counts, reusing the verified database binding
-across pages. The client follows unique cursors until an explicit null, with
+content hashes and technical-part counts, undone messages included. The server
+answers it in the proven database (`sessions/history/native/cleanup/list.rs`),
+reusing the verified binding across pages: rows by `seq`, in index order, up to
+the first page's horizon, at most 1,024 candidates, 192 KiB of them and 500 ms a page. An
+unreadable or oversized answer counts as skipped; a database that cannot be
+resolved or has an unknown layout answers `unsupported_storage`. The client follows unique cursors until an explicit null, with
 256 KiB per response and 24 MiB across all planning responses, counting each
 continuation token by its retained 32-byte SHA-256 digest. A failed or
 incomplete scan discards the plan. Execution sends at most 512 candidates per

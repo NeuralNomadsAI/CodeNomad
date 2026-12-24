@@ -23,6 +23,8 @@ use crate::{App, Shared, Workspace, auth, extensions, files, opencode::Native, s
 
 #[path = "pruning_tests/batch_and_history.rs"]
 mod batch_and_history;
+#[path = "pruning_tests/list.rs"]
+mod list;
 #[path = "pruning_tests/ownership_and_fences.rs"]
 mod ownership_and_fences;
 #[path = "pruning_tests/preview_and_prune.rs"]

@@ -165,7 +165,21 @@ pub struct PrefetchedTailPage {
     pub(super) revert_boundary: Option<String>,
 }
 
+/// Fewer rows than this before a staged undo do not fill the screen.
+const UNDO_FILL: usize = FAST_TAIL_LIMIT / 2;
+
 impl PrefetchedTailPage {
+    /// The staged undo leaves too few of these rows, while older ones exist.
+    pub fn short_of_undo(&self, revert_boundary: Option<&str>) -> bool {
+        self.has_older
+            && revert_boundary
+                .or(self.revert_boundary.as_deref())
+                .is_some_and(|boundary| {
+                    let cut = self.rows.iter().position(|row| row.id == boundary);
+                    cut.unwrap_or(0) < UNDO_FILL
+                })
+    }
+
     pub(crate) fn from_native_value(value: Value, limit: usize) -> Option<Self> {
         let metadata = window_metadata_from_rows(&value["data"], false);
         let (rows, has_older) = history::decode_tail_messages(value, limit).ok()?;

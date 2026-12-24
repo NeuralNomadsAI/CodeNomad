@@ -23,6 +23,8 @@ is exposed.
   under `<data>/blobs/<hash>` owned through `blob_ref_v2`, or legacy SQLite
   `blob`/`blob_ref`). Byte budgets are measured on that form. Ref-backed rows with
   unknown blob storage fail closed as `unsupported_storage`.
+- `list.rs`: the compact candidates of a whole conversation's prune, page after
+  page, behind `session-history/query` with `purpose: "prune"`.
 - `gate.rs`: the server's only write path. It proves the database with a value
   written for that write and holds it and the execution-claim checks under
   `BEGIN IMMEDIATE`.

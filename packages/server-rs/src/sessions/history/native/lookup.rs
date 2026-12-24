@@ -242,13 +242,24 @@ pub(super) async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
+    read_proven_or_cause(app, endpoint, database, label, read).await.ok()
+}
+
+/// [`read_proven`], telling why nothing was read.
+pub(super) async fn read_proven_or_cause(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    database: Proven,
+    label: &'static str,
+    read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
+) -> Result<Value, &'static str> {
     // Bounds the memory of concurrent reads: a third one waits.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let Proven { generation, path, file_id, deadline, .. } = database;
     let until = deadline.min(Instant::now() + SLOT_WAIT);
     let Ok(Ok(slot)) = tokio::time::timeout_at(until, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
-        return None;
+        return Err("slots_busy");
     };
     let cancel = CancellationToken::new();
     let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
@@ -269,16 +280,12 @@ pub(super) async fn read_proven(
     });
     let joined = tasks.join_next().await;
     drop(guard);
-    match joined {
-        Some(Ok(Ok(value))) => Some(value),
-        Some(Ok(Err(BlockingError::Cancelled))) => None,
-        Some(Ok(Err(BlockingError::Fallback(cause)))) => {
-            log_fallback_once(generation, label, cause);
-            None
-        }
-        _ => {
-            log_fallback_once(generation, label, "worker_join_failed");
-            None
-        }
-    }
+    let cause = match joined {
+        Some(Ok(Ok(value))) => return Ok(value),
+        Some(Ok(Err(BlockingError::Cancelled))) => return Err("cancelled"),
+        Some(Ok(Err(BlockingError::Fallback(cause)))) => cause,
+        _ => "worker_join_failed",
+    };
+    log_fallback_once(generation, label, cause);
+    Err(cause)
 }

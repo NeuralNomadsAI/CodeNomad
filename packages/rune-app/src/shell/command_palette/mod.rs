@@ -29,6 +29,16 @@ use targets::{EntryId, Selection, default_selection, resolve_selection, visible_
 pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};
 
+/// Whether Undo, Redo and cleanup are offered.
+#[cfg(test)]
+pub(crate) fn history_writes(s: &State) -> [bool; 3] {
+    [
+        actions::can_undo(s),
+        actions::can_redo(s),
+        actions::can_prune(s),
+    ]
+}
+
 const FIELD: &str = "command-palette-query";
 const FOCUS: &str = "command-palette-query/value/input";
 const CLOSE_KEY: &str = "command-palette-close";

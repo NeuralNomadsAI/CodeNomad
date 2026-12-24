@@ -60,6 +60,14 @@ impl Backend {
         Ok(text)
     }
 
+    /// Where a staged undo cuts this conversation, as far as lists, events and commands told,
+    /// without any request.
+    pub fn known_undo(&self) -> Option<String> {
+        self.client
+            .sse_hub()
+            .undo_boundary(&self.workspace, &self.session)
+    }
+
     pub async fn staged_revert(&self) -> Result<Option<String>> {
         let response = self
             .client
@@ -175,6 +183,9 @@ impl Backend {
         if record["data"]["messageID"] != message {
             return Err("unexpected staged revert receipt".into());
         }
+        self.client
+            .sse_hub()
+            .note_undo(&self.workspace, &self.session, Some(message));
         Ok(())
     }
 
@@ -188,6 +199,9 @@ impl Backend {
         if require_success(response)?.status().as_u16() != 204 {
             return Err("unexpected clear revert receipt".into());
         }
+        self.client
+            .sse_hub()
+            .note_undo(&self.workspace, &self.session, None);
         Ok(())
     }
 

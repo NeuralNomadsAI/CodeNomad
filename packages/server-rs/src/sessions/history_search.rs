@@ -389,10 +389,14 @@ impl Scope<'_> {
         extra_fences: &[Arc<AtomicBool>],
         location: Option<Value>,
     ) -> Option<Value> {
-        let project = self.project(&owned.directory, source, location);
         let (directory, deadline) = (&owned.directory, self.deadline);
-        let mut output =
-            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline).await?;
+        let mut output = if input["purpose"] == "prune" {
+            let token = input["cursor"].as_str().map(str::to_owned);
+            history::cleanup::list(self.app, &self.endpoint, source?.1, token, deadline).await?
+        } else {
+            let project = self.project(directory, source, location);
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline).await?
+        };
         if extra_fences.iter().any(|f| !f.load(Relaxed)) || !self.current() || !self.session_current(source).await {
             return None;
         }

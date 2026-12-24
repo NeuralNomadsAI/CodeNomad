@@ -426,6 +426,20 @@ fn decode_tail_messages_reverses_descending_page_and_tracks_older() {
 }
 
 #[test]
+fn an_oversized_message_does_not_take_the_tail_with_it() {
+    let payload = json!({
+        "data": [
+            {"id": "msg_03", "type": "user", "time": {"created": 300}, "text": "Third"},
+            {"id": "msg_02", "type": "user", "time": {"created": 200}, "text": "x".repeat(history::MESSAGE_BYTES)},
+            {"id": "msg_01", "type": "user", "time": {"created": 100}, "text": "First"}
+        ]
+    });
+    let (rows, _) = history::decode_tail_messages(payload, 12).unwrap();
+    let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["msg_01", "msg_03"]);
+}
+
+#[test]
 fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
     let payload = json!({
