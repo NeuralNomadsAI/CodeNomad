@@ -50,8 +50,8 @@ pub(crate) use cleanup::serve;
 pub(super) use layout::LayoutMode;
 
 use binding::{
-    BindingCache, CachedCandidate, EndpointKey, FileIdentity, blobs_dir_from_env, channel_from_version,
-    database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
+    BindingCache, CachedCandidate, EndpointKey, FileIdentity, candidates, channel_from_version, is_lasting_fallback,
+    is_loopback_url,
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
 pub(crate) use lookup::SLOT_WAIT;
@@ -222,10 +222,15 @@ fn parse_request(input: &Value, kind: NativeRequestKind) -> Option<NativeRequest
     }
 }
 
+/// The file to prove for this endpoint. When two could be its database, the proof chooses here: it
+/// is waited for until `choose_by`, after `before_proof`. Without `choose_by` no proof is waited for,
+/// and a choice not made yet is an error.
 async fn resolve_or_cached_candidate(
     app: &crate::App,
-    endpoint: &crate::opencode::Endpoint,
+    endpoint: &Arc<crate::opencode::Endpoint>,
     endpoint_key: &EndpointKey,
+    choose_by: Option<Instant>,
+    before_proof: impl FnOnce(),
 ) -> Result<(PathBuf, Option<PathBuf>, FileIdentity), &'static str> {
     let cached = binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key);
     match cached {
@@ -255,37 +260,47 @@ async fn resolve_or_cached_candidate(
     };
     let isolated = crate::bench::isolated_opencode();
     let config_path = app.native.config_path();
-    let (canonical_path, blobs_dir, file_id) = tokio::task::spawn_blocking(move || {
+    let own = std::env::var("OPENCODE_DB").ok();
+    let (usual, named) = tokio::task::spawn_blocking(move || {
         let env = if isolated {
             std::env::vars().collect()
         } else {
             crate::opencode::launch::daemon_environment_from_config(config_path.as_deref())
                 .map_err(|_| "daemon_env_unavailable")?
         };
-        let candidate = database_path_from_env(&env, &channel).ok_or("candidate_path_unavailable")?;
-        let (canonical, file_id) = validate_local_regular_file(&candidate).ok_or("candidate_not_local_regular_file")?;
-        let blobs_dir = blobs_dir_from_env(&env, &canonical);
-        Ok::<_, &'static str>((canonical, blobs_dir, file_id))
+        candidates(env, own, &channel)
     })
     .await
     .map_err(|_| "candidate_resolve_join")??;
+    let found = match named {
+        Some(named) => {
+            let deadline = choose_by.ok_or("candidate_undecided")?;
+            before_proof();
+            proof::of_two(app, endpoint, endpoint_key, usual, named, deadline).await?
+        }
+        None => usual,
+    };
 
     binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(
         endpoint_key.clone(),
-        CachedCandidate::Resolved { db_path: canonical_path.clone(), blobs_dir: blobs_dir.clone() },
+        CachedCandidate::Resolved { db_path: found.path.clone(), blobs_dir: found.blobs_dir.clone() },
     );
-    Ok((canonical_path, blobs_dir, file_id))
+    Ok((found.path, found.blobs_dir, found.file_id))
 }
 
 /// The database of this OpenCode, when it runs on this machine.
-pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpoint) -> Result<PathBuf, &'static str> {
+pub(crate) async fn database(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+) -> Result<PathBuf, &'static str> {
     let key = EndpointKey {
         url: endpoint.url.as_str().to_owned(),
         pid: endpoint.pid,
         version: endpoint.version.clone(),
         generation: app.native.generation(),
     };
-    Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
+    let deadline = Instant::now() + proof::PROOF_LIMIT;
+    Ok(resolve_or_cached_candidate(app, endpoint, &key, Some(deadline), || {}).await?.0)
 }
 
 /// Names the database of `native`'s daemon, as discovery would.
@@ -341,14 +356,23 @@ pub(super) async fn prepare(
         version: placement.endpoint.version.clone(),
         generation,
     };
-    let (canonical_path, blobs_dir, file_id) =
-        match resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key).await {
-            Ok(found) => found,
-            Err(cause) => {
-                record_fallback(&endpoint_key, label, cause);
-                return None;
-            }
-        };
+    // Without a plugin to answer instead, an error is worse than waiting as long as the request allows.
+    let plugin = crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, &placement.endpoint);
+    let wait = || if plugin { deadline.min(Instant::now() + proof::WINDOW_WAIT) } else { deadline };
+    let mut before_proof = Some(before_proof);
+    let mut release = || {
+        if let Some(release) = before_proof.take() {
+            release();
+        }
+    };
+    let found = resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key, Some(wait()), &mut release).await;
+    let (canonical_path, blobs_dir, file_id) = match found {
+        Ok(found) => found,
+        Err(cause) => {
+            record_fallback(&endpoint_key, label, cause);
+            return None;
+        }
+    };
     let Some(req) = parse_request(input, kind) else {
         log_fallback_once(generation, label, "invalid_native_input");
         return None;
@@ -362,12 +386,10 @@ pub(super) async fn prepare(
         return None;
     }
     if proof::waits(&endpoint_key, &canonical_path, &file_id) {
-        before_proof();
+        release();
     }
-    // Without a plugin to answer instead, an error is worse than waiting as long as the request allows.
-    let plugin = crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, &placement.endpoint);
-    let wait = if plugin { deadline.min(Instant::now() + proof::WINDOW_WAIT) } else { deadline };
-    if let Err(cause) = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, wait).await {
+    let proven = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, wait()).await;
+    if let Err(cause) = proven {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }

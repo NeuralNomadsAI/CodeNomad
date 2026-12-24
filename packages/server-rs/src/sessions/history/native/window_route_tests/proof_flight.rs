@@ -1,8 +1,14 @@
 //! The proof apart from the requests that wait for it.
 use super::{FileIdentity, RouteHarness, SessionReply, seed_default};
-use crate::sessions::history::{WINDOW_POOL_TEST_LOCK, native::proof};
+use crate::sessions::history::{
+    WINDOW_POOL_TEST_LOCK,
+    native::{
+        binding::{Candidate, candidates},
+        proof,
+    },
+};
 use serde_json::{Value, json};
-use std::{sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{path::PathBuf, sync::atomic::Ordering::Relaxed, time::Duration};
 use tokio::time::Instant;
 
 async fn prove(h: &RouteHarness, limit: u64) -> Result<(), &'static str> {
@@ -10,6 +16,36 @@ async fn prove(h: &RouteHarness, limit: u64) -> Result<(), &'static str> {
     let file_id = FileIdentity::read(&h.canonical_db).unwrap();
     let deadline = Instant::now() + Duration::from_secs(limit);
     proof::ensure(&h.app, &endpoint, &h.ep_key, &h.canonical_db, &file_id, deadline).await
+}
+
+async fn pick(h: &RouteHarness, first: Candidate, second: Candidate) -> PathBuf {
+    let endpoint = h.app.native.endpoint().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    proof::of_two(&h.app, &endpoint, &h.ep_key, first, second, deadline).await.unwrap().path
+}
+
+#[tokio::test]
+async fn of_two_databases_the_proof_picks_the_daemons_whatever_their_order() {
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = harness("two-databases").await;
+    h.state.write_takes.store(0, Relaxed);
+    // Where OpenCode's database usually is, another one; the daemon writes the one `OPENCODE_DB` names.
+    let data = h.canonical_db.with_file_name("data");
+    let usual = data.join("opencode").join("opencode.db");
+    std::fs::create_dir_all(usual.parent().unwrap()).unwrap();
+    std::fs::copy(&h.canonical_db, &usual).unwrap();
+    let found = || {
+        let env = vec![("XDG_DATA_HOME".to_owned(), data.to_str().unwrap().to_owned())];
+        candidates(env, h.canonical_db.to_str().map(str::to_owned), "latest").unwrap()
+    };
+    let (first, second) = found();
+    assert_eq!(pick(&h, first, second.unwrap()).await, h.canonical_db);
+    let (first, second) = found();
+    assert_eq!(pick(&h, second.unwrap(), first).await, h.canonical_db);
+    // Without a usual file, the named one is the only candidate.
+    std::fs::remove_file(&usual).unwrap();
+    let (only, other) = found();
+    assert!(only.path == h.canonical_db && other.is_none());
 }
 
 #[tokio::test]

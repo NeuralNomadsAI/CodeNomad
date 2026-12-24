@@ -5,7 +5,7 @@
 //! requests that stop waiting leave it running for the next one.
 use super::{
     BlockingError, InterruptGuard,
-    binding::{EndpointKey, FileIdentity},
+    binding::{Candidate, EndpointKey, FileIdentity},
     binding_cache, in_snapshot,
 };
 use crate::opencode::{Endpoint, Native};
@@ -78,6 +78,26 @@ pub(super) async fn ensure(
         Err(_) => Err("proof_timeout"),
     };
     outcome
+}
+
+/// Of two files that could be this daemon's, the one holding its proof, whatever their order.
+/// Without the route to prove either, `usual`.
+pub(super) async fn of_two(
+    app: &crate::App,
+    endpoint: &Arc<Endpoint>,
+    endpoint_key: &EndpointKey,
+    usual: Candidate,
+    named: Candidate,
+    deadline: Instant,
+) -> Result<Candidate, &'static str> {
+    let cause = match ensure(app, endpoint, endpoint_key, &usual.path, &usual.file_id, deadline).await {
+        Ok(()) | Err(NO_ROUTE) => return Ok(usual),
+        Err(cause) => cause,
+    };
+    match ensure(app, endpoint, endpoint_key, &named.path, &named.file_id, deadline).await {
+        Ok(()) => Ok(named),
+        Err(_) => Err(cause),
+    }
 }
 
 /// Runs one proof apart from the requests that wait for it, until its daemon goes away or [`PROOF_LIMIT`].

@@ -21,7 +21,7 @@ pub(crate) async fn unreadable(
         version: endpoint.version.clone(),
         generation: app.native.generation(),
     };
-    let (path, _, file_id) = match resolve_or_cached_candidate(app, endpoint, &key).await {
+    let (path, _, file_id) = match resolve_or_cached_candidate(app, endpoint, &key, None, || {}).await {
         Ok(found) => found,
         Err(fallback) => return cause(fallback),
     };
