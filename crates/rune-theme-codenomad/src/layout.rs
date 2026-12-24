@@ -189,6 +189,22 @@ pub(crate) fn enter_action<S: 'static>(
     }
 }
 
+/// In a right-to-left interface, reads each line of `content`, the text of `el`, in its own
+/// direction while `el` stays aligned with the interface: `.env` and `Yes (recommended)` keep
+/// their punctuation in place.
+pub fn own_direction(mut el: El, content: &str) -> El {
+    if crate::catalogue::direction(crate::catalogue::render_locale(|| "en")) != "rtl" {
+        return el;
+    }
+    let mut start = 0;
+    for line in content.split('\n') {
+        let end = start + line.trim_end_matches('\r').len();
+        el = el.isolate(start..end, rune::Direction::Auto);
+        start += line.len() + 1;
+    }
+    el
+}
+
 pub trait Layout {
     /// Apply last, after the viewport key, children and scroll observers.
     #[track_caller]
