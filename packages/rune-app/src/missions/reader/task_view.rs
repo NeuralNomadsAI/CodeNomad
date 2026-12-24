@@ -1,6 +1,6 @@
 use super::{
     super::{detail::Snapshot, directory::Panel, task_rows::role_label},
-    BodyStatus, MAX_WHOLE_BODY_UNITS,
+    BodyStatus,
     compare_view::render_compare_artifact,
     current_task_report,
     overview_view::{reader_task_link, task_display_name, task_status_label_key},
@@ -15,7 +15,7 @@ use codenomad_client::missions::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, feedback,
+    Space, TextRole, catalogue,
     layout::{self, Layout},
     missions as mtheme,
 };
@@ -49,13 +49,11 @@ pub(super) fn task_body<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     let profiles = snapshot.header.root.profiles();
-    let current = current_task_report(snapshot, task);
-    let has_offpage = snapshot.tasks.len() < snapshot.header.tasks.page.total;
+    let current = current_task_report(task);
 
     body = render_task_outcome(
         body,
         panel,
-        snapshot,
         project_id,
         mission_id,
         task,
@@ -63,7 +61,7 @@ pub(super) fn task_body<S: 'static>(
         profiles.as_ref(),
         scoped,
     );
-    body = render_task_dependencies(body, snapshot, mission_id, task, has_offpage, scoped);
+    body = render_task_dependencies(body, snapshot, mission_id, task, scoped);
     body = render_task_history(
         body,
         panel,
@@ -76,24 +74,13 @@ pub(super) fn task_body<S: 'static>(
         scoped,
     );
     body = render_task_brief(body, panel, project_id, mission_id, task, scoped);
-    render_task_technical_details(
-        body,
-        panel,
-        snapshot,
-        project_id,
-        mission_id,
-        task,
-        current,
-        has_offpage,
-        scoped,
-    )
+    render_task_technical_details(body, panel, project_id, mission_id, task, current, scoped)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_task_outcome<S: 'static>(
     mut body: El,
     panel: &Panel,
-    snapshot: &Snapshot,
     project_id: &str,
     mission_id: &str,
     task: &Task,
@@ -133,7 +120,6 @@ fn render_task_dependencies<S: 'static>(
     snapshot: &Snapshot,
     mission_id: &str,
     task: &Task,
-    has_offpage: bool,
     scoped: &Scoped<S>,
 ) -> El {
     // 2. Dependencies (`blockedBy`, `unblocks`, omitted dependents — `mission-task-reader.tsx:81-87`).
@@ -149,17 +135,7 @@ fn render_task_dependencies<S: 'static>(
             })
             .collect()
     };
-    let loaded_dependents = snapshot
-        .tasks
-        .iter()
-        .filter(|other| other.blocked_by.iter().any(|k| k == &task.key))
-        .count() as u64;
-    let omitted_dependents = if has_offpage && task.status != TaskStatus::Completed {
-        task.dependents().saturating_sub(loaded_dependents)
-    } else {
-        0
-    };
-    if task.blocked_by.is_empty() && unblocks.is_empty() && omitted_dependents == 0 {
+    if task.blocked_by.is_empty() && unblocks.is_empty() {
         return body;
     }
 
@@ -178,7 +154,6 @@ fn render_task_dependencies<S: 'static>(
             mission_id,
             target,
             dep_key,
-            target.is_none() && !has_offpage,
             scoped,
         ));
     }
@@ -195,22 +170,8 @@ fn render_task_dependencies<S: 'static>(
             mission_id,
             Some(other),
             &other.key,
-            false,
             scoped,
         ));
-    }
-    if omitted_dependents > 0 {
-        let count_str = omitted_dependents.to_string();
-        let note = catalogue::format(
-            locale(),
-            if omitted_dependents == 1 {
-                "missionsPanel.task.omittedDependents.one"
-            } else {
-                "missionsPanel.task.omittedDependents.other"
-            },
-            &[("count", &count_str)],
-        );
-        deps = deps.child(text(&note).text_role(TextRole::Small).wrap_anywhere());
     }
     body.child(deps)
 }
@@ -238,22 +199,17 @@ fn render_task_history<S: 'static>(
 
     let all_history_open = panel.reader.is_disclosure_open("task-all-history");
     let full_history_selector = ContentSelector::task(task.key.clone(), "reports");
-    let history_unavailable = task
-        .body("reports")
-        .is_none_or(|b| b.characters > MAX_WHOLE_BODY_UNITS);
-    let full_history_view = (all_history_open && !history_unavailable).then(|| {
+    let full_history_view = all_history_open.then(|| {
         panel
             .reader
             .body_view(project_id, mission_id, &full_history_selector)
     });
-    let full_history_complete =
-        full_history_view.and_then(|v| v.body.filter(|b| b.utf16_len >= b.characters));
-    let full_history: Option<Vec<FullTaskReport>> = full_history_complete
-        .and_then(|loaded| serde_json::from_str::<Vec<FullTaskReport>>(&loaded.text).ok())
+    let history_text = full_history_view.and_then(|view| view.text);
+    let full_history: Option<Vec<FullTaskReport>> = history_text
+        .and_then(|text| serde_json::from_str::<Vec<FullTaskReport>>(text).ok())
         .filter(|list| {
             let mut ids = HashSet::with_capacity(list.len());
-            list.iter()
-                .all(|r| r.task_key == task.key && ids.insert(r.id.as_str()))
+            list.iter().all(|r| ids.insert(r.id.as_str()))
         })
         .map(|mut list| {
             list.retain(|r| Some(r.id.as_str()) != current_id);
@@ -285,16 +241,10 @@ fn render_task_history<S: 'static>(
             .key("mission-reader-show-all-history"),
         );
     }
-    if all_history_open && history_unavailable {
-        body = body.child(feedback::error_note(t(
-            "missions.control.reader.unavailable",
-        )));
-    } else if let Some(view) = full_history_view
+    if let Some(view) = full_history_view
         && (full_history.is_none() || view.status == BodyStatus::Error)
     {
-        let status = if view.status == BodyStatus::Error
-            || (full_history_complete.is_some() && full_history.is_none())
-        {
+        let status = if history_text.is_some() && full_history.is_none() {
             BodyStatus::Error
         } else {
             view.status
@@ -389,12 +339,10 @@ fn render_task_brief<S: 'static>(
 fn render_task_technical_details<S: 'static>(
     body: El,
     panel: &Panel,
-    snapshot: &Snapshot,
     project_id: &str,
     mission_id: &str,
     task: &Task,
     current: Option<&Report>,
-    has_offpage: bool,
     scoped: &Scoped<S>,
 ) -> El {
     // 5. Collapsible disclosure 2: `▸ Détails techniques` (`mission-task-reader.tsx:125-155`).
@@ -646,15 +594,15 @@ fn render_report<S: 'static>(
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
         let selector = ContentSelector::report(report.id.clone(), "artifact");
         let view = panel.reader.body_view(project_id, mission_id, &selector);
-        let complete = view.body.filter(|b| b.utf16_len >= b.characters);
-        let loaded_compare = complete
-            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b.text).ok())
+        let loaded_compare = view
+            .text
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
             .and_then(|val| CompareArtifact::parse(&val));
         if let Some(compare) = loaded_compare {
             body = body.child(render_compare_artifact(
                 panel, scoped, &report.id, &compare, profiles,
             ));
-        } else if auto_compare && (complete.is_none() || view.status != BodyStatus::Ready) {
+        } else if auto_compare && (view.text.is_none() || view.status != BodyStatus::Ready) {
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             body = body.child(body_status_note(view.status, key, artifact_disc, scoped));
         } else if show_raw_artifact {

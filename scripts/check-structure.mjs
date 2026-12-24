@@ -3,7 +3,6 @@
  * Structural ratchet for CodeNomad:
  * 1. Prevents new files over the line-count thresholds and stops oversized files from growing.
  * 2. Prevents new bidirectional cross-domain `crate::` cycles in `rune-app` and `server-rs`.
- * 3. Prevents new `Symbol.for(...)` process-global singletons in `missions-v3`.
  *
  * Usage:
  *   bun scripts/check-structure.mjs          # verify against scripts/structure-baseline.json
@@ -20,9 +19,8 @@ import {
   resolveChildModulePaths,
   stripRustNonCode,
 } from "./structure/rust-deps.mjs"
-import { extractMissionsGlobals } from "./structure/ts-globals.mjs"
 
-export { extractMissionsGlobals, extractRustCrateDomains, isTestOnlyCfgExpr, stripRustNonCode }
+export { extractRustCrateDomains, isTestOnlyCfgExpr, stripRustNonCode }
 
 export const MAX_SOURCE_LINES = 800
 export const MAX_TEST_LINES = 1000
@@ -30,7 +28,6 @@ export const MAX_TEST_LINES = 1000
 const CODE_EXTENSIONS = /\.(?:rs|ts|tsx|mts|cts|mjs|js|jsx|cjs)$/
 const CYCLE_ROOTS = ["packages/rune-app/src", "packages/server-rs/src"]
 const ROOT_ENTRY_FILES = new Set(["lib.rs", "main.rs"])
-const MISSIONS_DIR = "packages/opencode-plugins/src/missions-v3/"
 
 const compareCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -248,7 +245,6 @@ export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)
   const otherRustRoots = []
   const otherRustTests = []
   const otherRustMods = []
-  const missionsGlobals = new Set()
 
   for (const rel of trackedFiles) {
     if (rel.startsWith("vendor/") || !CODE_EXTENSIONS.test(rel)) continue
@@ -304,13 +300,6 @@ export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)
       const limit = testFile ? MAX_TEST_LINES : MAX_SOURCE_LINES
       if (lines > limit) {
         oversizedFiles[rel] = lines
-      }
-    }
-
-    if (!testFile && rel.startsWith(MISSIONS_DIR) && /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(rel)) {
-      const relName = rel.slice(MISSIONS_DIR.length)
-      for (const entry of extractMissionsGlobals(relName, buf.toString("utf8"))) {
-        missionsGlobals.add(entry)
       }
     }
   }
@@ -398,7 +387,6 @@ export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)
       Object.entries(oversizedFiles).sort(([a], [b]) => compareCodeUnits(a, b)),
     ),
     cycles,
-    missionsGlobals: [...missionsGlobals].sort(compareCodeUnits),
   }
   Object.defineProperty(result, "externalTestPaths", {
     value: externalTestPaths,
@@ -429,13 +417,6 @@ export function compareAgainstBaseline(metrics, baseline) {
       if (!allowed.has(pair)) {
         violations.push(`New bidirectional cycle in ${root}: ${pair}`)
       }
-    }
-  }
-
-  const allowedGlobals = new Set(baseline.missionsGlobals ?? [])
-  for (const entry of metrics.missionsGlobals) {
-    if (!allowedGlobals.has(entry)) {
-      violations.push(`New missions-v3 globalThis singleton: ${entry}`)
     }
   }
 
@@ -479,7 +460,7 @@ function main() {
   const cycleCount = Object.values(metrics.cycles).reduce((n, arr) => n + arr.length, 0)
   console.log(
     `Structure check OK (${Object.keys(metrics.oversizedFiles).length} oversized tracked, ` +
-      `${cycleCount} bidirectional pairs, ${metrics.missionsGlobals.length} missions-v3 globals).`,
+      `${cycleCount} bidirectional pairs).`,
   )
 }
 

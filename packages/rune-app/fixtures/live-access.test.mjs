@@ -98,22 +98,20 @@ test('privateManifest rejects missing sessionID and seedRealHistory omits runtim
     const native={
       profile,project,password:'secret-fixture-password',env:{OPENCODE_SERVER_PASSWORD:'secret-fixture-password'},
       async read(route,init){
-        if(route.endsWith('/export'))return {data:{info:{id:'ses_orig',time:{created:1}},messages:[]}}
+        if(route.endsWith('/export'))return {data:{info:{id:'ses_orig',time:{created:1}},messages:importedMessages}}
         if(route==='/api/experimental/session/import'){
           const body=JSON.parse(init.body)
           importedMessages=body.messages
           return {data:body.info}
         }
-        if(route.startsWith('/api/rpc/codenomad.session-pruning/window'))return {output:{status:'window',messages:importedMessages.slice(400)}}
         throw Error(`Unexpected route: ${route}`)
       },
     }
-    await seedRealHistory(native,{...native,profile,project,sessionID:'ses_orig',pluginActive:true})
+    await seedRealHistory(native,{...native,profile,project,sessionID:'ses_orig'})
     const persisted=JSON.parse(await readFile(path.join(profile,'seeded.json'),'utf8'))
     assert.equal('password' in persisted,false)
     assert.equal('env' in persisted,false)
     assert.equal(persisted.seedCount,600)
-    assert.equal(persisted.pluginActive,true)
     const validated=await privateManifest(path.join(profile,'seeded.json'))
     assert.equal(validated.sessionID,persisted.sessionID)
   }finally{

@@ -1,5 +1,5 @@
 //! `history-ranked-ownership.ts`: which stored session directories belong to the searched
-//! checkout. Anything Git discovery cannot settle goes back to the plugin.
+//! checkout. Anything Git discovery cannot settle gets no answer.
 use super::super::project::ReadError;
 use crate::worktrees::ownership::strict_discover_common_directory;
 use std::{

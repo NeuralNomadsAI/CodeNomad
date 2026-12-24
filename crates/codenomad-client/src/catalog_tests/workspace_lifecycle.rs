@@ -257,6 +257,27 @@ fn only_known_prepublication_rejections_are_definitive() {
 }
 
 #[test]
+fn an_outdated_opencode_refuses_creation_with_both_releases() {
+    run(async {
+        let server = Server::start(vec![reply(
+            "POST /api/workspaces",
+            Some(json!({"path":"/trial","requestId":"mine"})),
+            426,
+            json!({"error":"opencode_update_required","actualVersion":"2.6.6","minimumVersion":"2.6.7"}),
+        )]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let error = backend.create_project("/trial", "mine").await.unwrap_err();
+        let refused = error
+            .downcast_ref::<crate::catalog::CreationRefused>()
+            .expect("nothing was published");
+        assert_eq!(
+            refused.opencode_update,
+            Some(("2.6.6".into(), "2.6.7".into()))
+        );
+    });
+}
+
+#[test]
 fn workspace_absence_requires_a_successful_inventory_and_uses_occurrence_identity() {
     run(async {
         let server = Server::start(vec![

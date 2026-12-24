@@ -1,11 +1,9 @@
-//! Mission calendar HTTP routes: windowed reads enriched with live automations, save/delete, and pause/resume.
+//! Mission calendar HTTP routes: windowed reads with where their schedules stand, save/delete, and pause/resume.
 //! Active consumers: `crates/codenomad-client/src/missions/calendars.rs` (+ `pages.rs`),
 //! `packages/rune-app/src/missions/{calendars,lifecycle}/`, and `packages/server-rs/src/previews/backend/relay.rs`.
 use super::super::engine;
 use super::super::inventory;
-use super::super::v2_compat_calendars::{
-    calendar_view_id, fetch_live_automations, incomplete_registration, project_calendar_view,
-};
+use super::super::v2_compat_calendars::{calendar_view_id, incomplete_registration, project_calendar_view};
 use super::super::v3_rpc::{OpenedWorkspace, acquire_slot, call_opened_rpc, call_rpc, valid_id};
 use super::actions::dispatch_control;
 use super::calendar_schedules::{CalendarSchedulesUpdate, extract_calendar_schedules};
@@ -22,7 +20,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) fn calendar_unsupported_event() -> Error {
     (
@@ -99,26 +97,10 @@ async fn calendar_window(
     if (offset > 0 && offset >= page.total) || expected_order.is_some_and(|order| order != page.order) {
         return Err(calendar_unavailable());
     }
-    let mut automation_ids: HashSet<String> = HashSet::new();
-    for doc in &page.missions {
-        if let Some(schedules) = doc["schedules"].as_array() {
-            for sched in schedules {
-                if let Some(aid) = sched["automationID"].as_str().filter(|s| valid_id(s, 240)) {
-                    automation_ids.insert(aid.to_owned());
-                }
-            }
-        }
-    }
-    let automations = match engine::record(app)? {
-        Some(record) => {
-            let missions = page.missions.iter().filter_map(|doc| doc["id"].as_str().map(str::to_owned)).collect();
-            engine::calendar::automations(record, missions).await.map_err(|_| calendar_unavailable())?
-        }
-        None => fetch_live_automations(app, &opened, &automation_ids).await,
-    };
-    if !automation_ids.is_empty() {
-        opened.verify_fence(app, wid)?;
-    }
+    let missions = page.missions.iter().filter_map(|doc| doc["id"].as_str().map(str::to_owned)).collect();
+    let automations =
+        engine::calendar::automations(engine::record(app)?, missions).await.map_err(|_| calendar_unavailable())?;
+    opened.verify_fence(app, wid)?;
     let mut calendars = Vec::new();
     // Launch criteria can expand during projection. Reserve room for the window and array delimiters.
     let mut bytes = 1024;

@@ -31,47 +31,14 @@ fn a_task_link_follows_its_id_through_rename_but_not_key_reuse() {
 }
 
 #[test]
-fn tampered_body_digest_fails_closed_and_older_not_found_unparks_on_restore() {
+fn a_failed_or_missing_text_is_read_again_on_retry_or_a_newer_revision() {
     crate::platform::block_on(async {
-        let genuine = "Restored notes body";
-        let genuine_digest = content_digest(genuine);
         let phase = Arc::new(AtomicUsize::new(0));
         let phase_c = phase.clone();
-        let d_c = genuine_digest.clone();
         let mock = MockHttp::spawn_query(move |_| match phase_c.load(Ordering::SeqCst) {
-            0 => slice_reply(
-                3,
-                "mission",
-                "notes",
-                json!({}),
-                &d_c,
-                "TAMPERED notes body",
-                0,
-                6000,
-                false,
-            ),
-            1 => (
-                200,
-                json!({
-                    "available": true,
-                    "version": 1,
-                    "projectID": "project",
-                    "missionID": "msn_1",
-                    "revision": 4,
-                    "refused": "content-not-found"
-                }),
-            ),
-            _ => slice_reply(
-                5,
-                "mission",
-                "notes",
-                json!({}),
-                &d_c,
-                genuine,
-                0,
-                6000,
-                false,
-            ),
+            0 => (503, json!({})),
+            1 => (404, json!({})),
+            _ => text_reply(4, "Restored notes body"),
         })
         .await;
         let backend = mock.backend.clone();
@@ -85,457 +52,57 @@ fn tampered_body_digest_fails_closed_and_older_not_found_unparks_on_restore() {
         reader.open_overview("msn_1".into());
         let sel = ContentSelector::mission("notes");
         let key = ("project".into(), "msn_1".into(), sel.clone());
-        let snap_v3 = header_with(
-            "msn_1",
-            3,
-            json!({ "notes": { "characters": genuine.len(), "digest": genuine_digest } }),
-            vec![],
-        );
+        let snapshot = |revision| {
+            header_with(
+                "msn_1",
+                revision,
+                json!({ "notes": { "characters": 19 } }),
+                vec![],
+            )
+        };
+        let snap_v3 = snapshot(3);
 
         wait_until(&wake_rx, || {
             reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake);
             (reader.body_view("project", "msn_1", &sel).status == BodyStatus::Error).then_some(())
         })
         .await;
-        assert!(reader.body_view("project", "msn_1", &sel).body.is_none());
-        assert!(
-            reader
-                .request_copy(
-                    key.clone(),
-                    Some(genuine_digest.clone()),
-                    genuine.len() as u64
-                )
-                .is_none()
-        );
+        assert!(reader.body_view("project", "msn_1", &sel).text.is_none());
+        assert!(!reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake));
 
         phase.store(1, Ordering::SeqCst);
-        let snap_v4 = header_with(
-            "msn_1",
-            4,
-            json!({ "notes": { "characters": genuine.len(), "digest": genuine_digest } }),
-            vec![],
-        );
         reader.retry(&key);
         wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_v4), &reads, &wake);
+            reader.poll(&backend, Some("project"), Some(&snap_v3), &reads, &wake);
             (reader.body_view("project", "msn_1", &sel).status == BodyStatus::Missing).then_some(())
         })
         .await;
 
         phase.store(2, Ordering::SeqCst);
-        let snap_v5 = header_with(
-            "msn_1",
-            5,
-            json!({ "notes": { "characters": genuine.len(), "digest": genuine_digest } }),
-            vec![],
-        );
+        let snap_v4 = snapshot(4);
         wait_until(&wake_rx, || {
-            reader.poll(&backend, Some("project"), Some(&snap_v5), &reads, &wake);
-            reader
-                .body_view("project", "msn_1", &sel)
-                .body
-                .is_some_and(|b| b.text == genuine)
+            reader.poll(&backend, Some("project"), Some(&snap_v4), &reads, &wake);
+            let view = reader.body_view("project", "msn_1", &sel);
+            (view.status == BodyStatus::Ready && view.text == Some("Restored notes body"))
                 .then_some(())
         })
         .await;
-        assert_eq!(
-            reader
-                .request_copy(key, Some(genuine_digest), genuine.len() as u64)
-                .as_deref(),
-            Some(genuine)
-        );
     });
 }
 
 #[test]
-fn rebind_preserves_open_reader_and_missing_offpage_lookup_keeps_current_view() {
-    crate::platform::block_on(async {
-        const EMPTY_TASKS: &str = r#"{"taskPage":{"order":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","offset":0,"end":0,"total":60,"reports":2,"counts":{"completed":60}},"tasks":[],"reports":[]}"#;
-        const EMPTY_DIGEST: &str = "mJ1imXdP_i7bo88sVwOZGOR9y0Xazue3EWYDorWcORs";
-        let mock = MockHttp::spawn(move |header, body| {
-            if header.contains("/missions/panel") && body["source"] == "tasks" {
-                (
-                    200,
-                    json!({
-                        "available": true,
-                        "version": 1,
-                        "source": "tasks",
-                        "projectID": "project",
-                        "missionID": "msn_1",
-                        "revision": 5,
-                        "discardedEvents": 0,
-                        "controlUnavailable": false,
-                        "notificationUnavailable": false,
-                        "cleanupUnavailable": false,
-                        "page": {
-                            "digest": EMPTY_DIGEST,
-                            "total": 1,
-                            "pieces": [{
-                                "index": 0,
-                                "offset": 0,
-                                "characters": EMPTY_TASKS.encode_utf16().count(),
-                                "text": EMPTY_TASKS
-                            }]
-                        }
-                    }),
-                )
-            } else {
-                (503, json!({}))
-            }
-        })
-        .await;
-        let backend_a = mock.backend.clone();
-        let backend_b = backend_a.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut panel = Panel::new(backend_a, Some("project".into()), Reads::default(), wake);
-        panel.summaries = vec![summary_row("msn_1", "Alpha")];
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-ghost"],
-            0,
-        );
-        let (other_task, other_rep) = task_and_report(
-            "tsk_other",
-            "task-other",
-            "Other Work",
-            "completed",
-            "completed",
-            &[],
-            1,
-        );
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task, other_task],
-            vec![done_rep, other_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        panel.reader.open_overview("msn_1".into());
-
-        // Non-destructive off-page lookup for a missing task must keep the overview open and
-        // never mark the shared Detail failed.
-        panel
-            .reader
-            .request_task_lookup("msn_1".into(), "task-ghost".into());
-        wait_until(&wake_rx, || {
-            panel.poll();
-            (panel.reader.lookup_missing() == Some("task-ghost")).then_some(())
-        })
-        .await;
-        assert!(panel.reader.is_overview_open("msn_1"));
-        assert!(!panel.detail.failed);
-
-        // Rebinding after sign-in on the same workspace preserves the open reader target.
-        assert!(panel.same_workspace(&backend_b));
-        panel.rebind(backend_b);
-        assert!(panel.reader.is_overview_open("msn_1"));
-    });
-}
-
-#[test]
-fn cross_page_report_id_collision_cannot_substitute_foreign_report() {
-    let (task_a, _) = task_and_report(
-        "tsk_a",
-        "task-a",
-        "Task A",
-        "completed",
-        "completed",
-        &[],
-        0,
+fn rebinding_after_sign_in_keeps_the_open_reader() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut panel = Panel::new(
+        backend.clone(),
+        Some("project".into()),
+        Reads::default(),
+        noop_wake(),
     );
-    // Foreign top-level report reusing rep_tsk_a under another taskKey must not substitute.
-    let foreign_rep: codenomad_client::missions::Report = serde_json::from_value(json!({
-        "id": "rep_tsk_a",
-        "taskKey": "task-foreign",
-        "sessionId": "ses_other",
-        "outcome": "completed",
-        "excerpt": "Foreign excerpt",
-        "createdAt": 9,
-        "bodies": { "summary": { "characters": 7, "digest": content_digest("Foreign") } }
-    }))
-    .unwrap();
-    let snap = header_with_reports("msn_1", 2, json!({}), vec![task_a], vec![foreign_rep], None);
-    let task = snap.tasks.find_by_key("task-a").unwrap();
-    let resolved = current_task_report(&snap, task).expect("nested fallback");
-    assert_eq!(resolved.task_key, "task-a");
-    assert!(resolved.body("summary").is_none());
-}
+    panel.selected = Some("msn_1".into());
+    panel.reader.open_overview("msn_1".into());
 
-#[test]
-fn failed_offpage_lookup_stays_retryable_instead_of_caching_missing() {
-    crate::platform::block_on(async {
-        const OFFPAGE_TASKS: &str = r#"{"taskPage":{"order":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","offset":0,"end":0,"total":60,"reports":2,"counts":{"completed":60}},"tasks":[{"id":"tsk_far","key":"task-far","title":"Offpage Task","role":"specialist","status":"completed","blockedBy":[],"order":55,"createdAt":1,"updatedAt":1,"dependents":0,"reportCount":1,"outstandingExecution":false,"bodies":{"brief":{"characters":12,"digest":"mPPnWrHj4vEFmX9TRzV2jvYMian4OZjG3wx189MckAU"}},"report":{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2}}],"reports":[{"id":"rep_tsk_far","taskKey":"task-far","sessionId":"ses_task","outcome":"completed","excerpt":"Excerpt for task-far","createdAt":2,"bodies":{"summary":{"characters":24,"digest":"mwKfd7N-_i81PRfQA3tUMgTlcMxZN6otlkuGGAlVLFo"},"evidence":{"characters":20,"digest":"miBWWG3jJlR9rjbI4TGbcmpBlZ8cwEvRfQCGUzUiU-Y"},"next":{"characters":2,"digest":"XukXOxtWTmGv0jWaiXwYC16oOHWpGihTffQgKq1LOqc"}}}]}"#;
-        const OFFPAGE_DIGEST: &str = "Ef_gOvbQNxC9Ft1k1PBB0ll16tmt2zrK-4Zg5L9e0QY";
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_c = calls.clone();
-        let mock = MockHttp::spawn(move |header, body| {
-            if header.contains("/missions/panel") && body["source"] == "tasks" {
-                let n = calls_c.fetch_add(1, Ordering::SeqCst);
-                if n == 0 {
-                    (503, json!({"error": "temporary"}))
-                } else {
-                    (
-                        200,
-                        json!({
-                            "available": true,
-                            "version": 1,
-                            "source": "tasks",
-                            "projectID": "project",
-                            "missionID": "msn_1",
-                            "revision": 5,
-                            "discardedEvents": 0,
-                            "controlUnavailable": false,
-                            "notificationUnavailable": false,
-                            "cleanupUnavailable": false,
-                            "page": {
-                                "digest": OFFPAGE_DIGEST,
-                                "total": 1,
-                                "pieces": [{
-                                    "index": 0,
-                                    "offset": 0,
-                                    "characters": OFFPAGE_TASKS.encode_utf16().count(),
-                                    "text": OFFPAGE_TASKS
-                                }]
-                            }
-                        }),
-                    )
-                }
-            } else {
-                (503, json!({}))
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
-        panel.summaries = vec![summary_row("msn_1", "Alpha")];
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-far"],
-            0,
-        );
-        let (other_task, other_rep) = task_and_report(
-            "tsk_other",
-            "task-other",
-            "Other Work",
-            "completed",
-            "completed",
-            &[],
-            1,
-        );
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task, other_task],
-            vec![done_rep, other_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        panel.reader.open_overview("msn_1".into());
-
-        // Transient 503 must report lookup_failed (never cached as lookup_missing).
-        panel
-            .reader
-            .request_task_lookup("msn_1".into(), "task-far".into());
-        wait_until(&wake_rx, || {
-            panel.poll();
-            (panel.reader.lookup_failed() == Some("task-far")).then_some(())
-        })
-        .await;
-        assert!(panel.reader.lookup_missing().is_none());
-        assert!(!panel.detail.lookup_settled("", "task-far"));
-        assert!(panel.reader.is_overview_open("msn_1"));
-
-        // Clicking again retries the lookup and opens the task once the server recovers.
-        panel
-            .reader
-            .request_task_lookup("msn_1".into(), "task-far".into());
-        wait_until(&wake_rx, || {
-            panel.poll();
-            panel.reader.is_task_open("msn_1", "tsk_far").then_some(())
-        })
-        .await;
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert!(panel.reader.lookup_failed().is_none());
-    });
-}
-
-#[test]
-fn failed_offpage_lookup_with_open_reader_and_selected_task_stops_after_one_request() {
-    crate::platform::block_on(async {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_c = calls.clone();
-        let mock = MockHttp::spawn(move |header, body| {
-            if header.contains("/missions/panel") && body["source"] == "tasks" {
-                calls_c.fetch_add(1, Ordering::SeqCst);
-                (503, json!({"error": "persistent"}))
-            } else {
-                (503, json!({}))
-            }
-        })
-        .await;
-        let backend = mock.backend.clone();
-
-        let (wake_tx, wake_rx) = bounded(32);
-        let wake: Wake = Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
-        panel.summaries = vec![summary_row("msn_1", "Alpha")];
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &[],
-            0,
-        );
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task],
-            vec![done_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        // Open AND select an off-page task simultaneously so both ReaderTarget::Task and
-        // selected_task observe the same failing off-page lookup.
-        panel.toggle_task("msn_1", "tsk_far", "task-far");
-        assert!(panel.selected_task.is_some());
-        assert!(panel.reader.is_task_open("msn_1", "tsk_far"));
-
-        wait_until(&wake_rx, || {
-            panel.poll();
-            (panel.reader.lookup_failed() == Some("task-far")).then_some(())
-        })
-        .await;
-        assert!(
-            panel.selected_task.is_some(),
-            "transient 503 lookup error must preserve selected_task instead of treating it as disappeared"
-        );
-
-        // Subsequent polls must NOT re-dispatch lookup_task in a loop.
-        for _ in 0..5 {
-            panel.poll();
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "failing off-page lookup must stay bounded to one request"
-        );
-
-        // Hiding the panel and closing the reader must not start orphaned off-page lookups.
-        panel.show(false);
-        let _ = panel.close_reader();
-        panel.select_task("msn_1", "tsk_far2", "task-far-2");
-        for _ in 0..3 {
-            panel.poll();
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "hidden panel with closed reader must not dispatch orphaned off-page lookups"
-        );
-    });
-}
-
-#[test]
-fn reselecting_same_mission_cancels_pending_offpage_lookup() {
-    crate::platform::block_on(async {
-        let mock = MockHttp::spawn(move |_, _| (503, json!({}))).await;
-        let backend = mock.backend.clone();
-
-        let mut panel = Panel::new(
-            backend,
-            Some("project".into()),
-            Reads::default(),
-            noop_wake(),
-        );
-        panel.summaries = vec![summary_row("msn_1", "Alpha")];
-        panel.detail.observe("msn_1", 5);
-        let (done_task, done_rep) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-far"],
-            0,
-        );
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task],
-            vec![done_rep],
-            Some(60),
-        ));
-        panel.selected = Some("msn_1".into());
-        panel.reader.open_overview("msn_1".into());
-        panel
-            .reader
-            .request_task_lookup("msn_1".into(), "task-far".into());
-        assert!(panel.reader.pending_lookup().is_some());
-
-        // Re-selecting the same mission revokes the pending off-page lookup so a late
-        // task resolution cannot hijack selection or reopen the task reader.
-        panel.select("msn_1");
-        assert!(panel.reader.pending_lookup().is_none());
-
-        let (far_task, far_rep) = task_and_report(
-            "tsk_far",
-            "task-far",
-            "Offpage Task",
-            "completed",
-            "completed",
-            &[],
-            1,
-        );
-        let (done_task2, done_rep2) = task_and_report(
-            "tsk_done",
-            "task-done",
-            "Completed Work",
-            "completed",
-            "completed",
-            &["task-far"],
-            0,
-        );
-        panel.detail.snapshot = Some(header_with_reports(
-            "msn_1",
-            5,
-            json!({}),
-            vec![done_task2, far_task],
-            vec![done_rep2, far_rep],
-            Some(2),
-        ));
-        panel.poll();
-        assert!(panel.selected_task.is_none());
-        assert!(panel.reader.is_overview_open("msn_1"));
-    });
+    assert!(panel.same_workspace(&backend));
+    panel.rebind(backend);
+    assert!(panel.reader.is_overview_open("msn_1"));
 }

@@ -6,7 +6,6 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { REQUIRED_PLUGIN_FEATURES } from "./package-payload.mjs"
 import { assertStaticCrtPe, assertWindowSubsystemPe, inspectPeImports } from "./windows-installer/pe.mjs"
 import {
   REQUIRED_EXECUTABLES,
@@ -25,7 +24,6 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
 
 export {
   REQUIRED_EXECUTABLES,
-  REQUIRED_PLUGIN_FEATURES,
   assertStaticCrtPe,
   assertWindowSubsystemPe,
   createDeterministicZip,
@@ -61,11 +59,6 @@ async function resolveInputs(opts) {
     : fromDir
       ? path.join(fromDir, "codenomad-rs.exe")
       : null
-  const pluginsDir = opts.pluginsDir
-    ? path.resolve(opts.pluginsDir)
-    : fromDir
-      ? path.join(fromDir, "plugins")
-      : null
   let publicDir = null
   if (!opts.noPublic) {
     if (opts.publicDir) {
@@ -76,7 +69,7 @@ async function resolveInputs(opts) {
       if (exists) publicDir = candidate
     }
   }
-  return { runeExe, serverExe, pluginsDir, publicDir }
+  return { runeExe, serverExe, publicDir }
 }
 
 async function repoConfigEnablesStaticCrt() {
@@ -200,7 +193,6 @@ export async function packageWindowsInstaller(opts) {
   for (const [label, src] of [
     ["--rune-exe", inputs.runeExe],
     ["--server-exe", inputs.serverExe],
-    ["--plugins-dir", inputs.pluginsDir],
     ...(inputs.publicDir ? [["--public-dir", inputs.publicDir]] : []),
   ]) {
     if (src && pathsOverlap(outZip, src)) {
@@ -254,10 +246,9 @@ export async function packageWindowsInstaller(opts) {
 const USAGE = `Usage: node scripts/rune/package-windows-installer.mjs [options]
 
 Inputs:
-  --from-dir <dir>       Folder holding codenomad-rune.exe, codenomad-rs.exe, plugins/, [public/]
+  --from-dir <dir>       Folder holding codenomad-rune.exe, codenomad-rs.exe, [public/]
   --rune-exe <path>      Explicit path to codenomad-rune.exe
   --server-exe <path>    Explicit path to codenomad-rs.exe
-  --plugins-dir <dir>    Explicit path to bundled OpenCode plugins directory
   --public-dir <dir>     Optional Web/WASM UI bundle directory (included as public/)
   --no-public            Omit public/ even when present under --from-dir
 
@@ -282,7 +273,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       "from-dir": { type: "string" },
       "rune-exe": { type: "string" },
       "server-exe": { type: "string" },
-      "plugins-dir": { type: "string" },
       "public-dir": { type: "string" },
       "no-public": { type: "boolean", default: false },
       "stage-only": { type: "boolean", default: false },
@@ -307,7 +297,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     fromDir: values["from-dir"],
     runeExe: values["rune-exe"],
     serverExe: values["server-exe"],
-    pluginsDir: values["plugins-dir"],
     publicDir: values["public-dir"],
     noPublic: values["no-public"],
     stageOnly: values["stage-only"],
@@ -328,7 +317,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       payloadBytes: result.payloadBytes ?? null,
       stageDir: values["stage-only"] || values["stage-dir"] ? result.stageDir : null,
       files: result.files.length,
-      plugins: result.plugins.length,
       publicFiles: result.publicFilesCount,
       setupExe: result.setupExe ?? null,
     }),

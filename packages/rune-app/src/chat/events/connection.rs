@@ -448,7 +448,16 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     if let Some(files) = &mut s.files {
         files.online(false);
     }
-    s.phase = Phase::Failed;
+    // A session being renewed comes back by itself: nothing to retry.
+    s.phase = if is_auth
+        && s.screen
+            .launcher()
+            .is_some_and(crate::launcher::Launcher::renewing_managed_session)
+    {
+        Phase::Reconnecting
+    } else {
+        Phase::Failed
+    };
     if let Some(a) = s.agent.as_mut() {
         a.mark_offline();
         a.attention.disconnected();

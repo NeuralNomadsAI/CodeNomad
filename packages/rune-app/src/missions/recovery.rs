@@ -92,7 +92,7 @@ impl Panel {
             && !self.task_selected(header)
             && (header.lifecycle_target().coordinator_location.is_some()
                 || self
-                    .observation
+                    .detail
                     .includes_actor(header.root.coordinator_session_id()))
     }
 

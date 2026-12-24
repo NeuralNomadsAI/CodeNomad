@@ -48,8 +48,10 @@ Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, 
 Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 
 1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
-2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.3**; empfohlene/qualifizierte Version: **2.6.7**.
+2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.6.7**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
+
+Ist OpenCode älter als das Minimum, zeigt das Öffnen eines Projekts beide Versionen und bietet **OpenCode-Einstellungen öffnen** an.
 
 **OpenCode-Dienst neu starten** unter **Fehlerbehebung** startet sofort neu. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. **OpenCode-Konfiguration neu laden** wird ebenfalls sofort ausgeführt; der Prozess läuft weiter, geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
 

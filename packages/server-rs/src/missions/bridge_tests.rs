@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Workspace, auth, files, opencode, settings};
+use crate::{Workspace, auth, files, opencode, settings, shared::panic_guard::Lock};
 use axum::http::Method;
 use std::{
     net::SocketAddr,
@@ -9,7 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
-// Only loopback fixtures: real Mission HTTP handlers, recorded RPC requests, scripted replies.
+// Only loopback fixtures: real Mission HTTP handlers, recorded engine requests, scripted replies.
 async fn listen(router: Router) -> SocketAddr {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
@@ -71,9 +71,10 @@ impl Bridge {
         let location = json!({"directory":root, "project":{"id":"proj_1","canonical":root}});
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = calls.clone();
-        let rpc = move |Path(method): Path<String>, Json(body): Json<Value>| {
+        let engine = move |method: &str, input: Value| {
+            let body = json!({ "input": input });
             let mut log = recorded.lock().unwrap();
-            log.push((method.clone(), body["input"].clone()));
+            log.push((method.to_owned(), body["input"].clone()));
             let mut mission = doc.clone();
             if let Some((_, input)) = log.iter().find(|(op, input)| {
                 op == "control"
@@ -91,16 +92,17 @@ impl Bridge {
                 }
             }
             if log.iter().any(|(op, _)| op == "control") {
-                after_control(&method, &mut mission);
+                after_control(method, &mut mission);
             }
             let after_unschedule = log.iter().any(|(op, input)| op == "update" && input["schedules"] == json!([]));
             if after_unschedule {
                 mission["schedules"] = json!([]);
                 mission["revision"] = json!(5);
             }
-            let output = match method.as_str() {
+            let output = match method {
                 "document" => json!({"mission":mission}),
                 "update" => mission.clone(),
+                "summaries" => json!({"missions": peers.iter().chain([&mission]).collect::<Vec<_>>()}),
                 "inventory" => {
                     let calendars = match body["input"]["view"].as_str() {
                         Some("calendars") => true,
@@ -141,18 +143,9 @@ impl Bridge {
                 Some("msn_unavailable") => (Status::NOT_FOUND, json!({"message":"Route unavailable"})),
                 _ => (Status::OK, json!({"output":output})),
             };
-            async move { (response.0, Json(response.1)) }
+            response
         };
-        let addr = listen(
-            Router::new()
-                .route("/api/location", get(move || async move { Json(location) }))
-                .route(
-                    "/api/plugin",
-                    get(|| async { Json(json!({"data":[{"id":"codenomad.missions","state":{"status":"active"}}]})) }),
-                )
-                .route("/api/rpc/codenomad.missions/{method}", post(rpc)),
-        )
-        .await;
+        let addr = listen(Router::new().route("/api/location", get(move || async move { Json(location) }))).await;
         let auth = auth::Auth::new(auth::Settings {
             username: "fixture".into(),
             password: None,
@@ -182,6 +175,9 @@ impl Bridge {
             files::watch::Watches::new(tx),
         );
         app.mission_reads = true;
+        let record = Arc::new(Lock::new(codenomad_missions::Store::in_memory().unwrap()));
+        assert!(app.missions.set(record).is_ok());
+        assert!(app.mission_script.set(Box::new(engine)).is_ok());
         app.inner.lock().unwrap().workspaces.push(Workspace {
             id,
             path: root.clone(),

@@ -29,7 +29,7 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 ## Browsersitzungen und Widerruf {#sessions}
 
-Die Desktop-App öffnet und erneuert ihre Sitzung auf ihrem eigenen lokalen Server ohne Nachfrage, auch wenn ein Serverpasswort gesetzt ist. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde.
+Die Desktop-App öffnet und erneuert ihre Sitzung auf ihrem eigenen lokalen Server ohne Nachfrage, auch wenn ein Serverpasswort gesetzt ist. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde. Wenn dieser Server unerwartet beendet wird, startet das Fenster ihn neu und setzt die Unterhaltung fort.
 
 Die lokale Anmeldung erstellt eine undurchsichtige Backend-Sitzung im Speicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen) mit `HttpOnly`, `SameSite=Lax` und `Path=/`. Das separate Cookie für gekoppelte Geräte hat zusätzlich `Secure`. Das lokale Cookie gilt über Browser-Neustarts hinweg sieben Tage; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle erneut, statt fehlgeschlagene Änderungen erneut zu senden.
 

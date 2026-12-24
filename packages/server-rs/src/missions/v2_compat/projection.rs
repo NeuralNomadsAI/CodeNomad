@@ -179,8 +179,6 @@ fn project_task_with_context(
     let mut bodies = serde_json::Map::new();
     if let Some(brief) = node["brief"].as_str().filter(|s| !s.is_empty()) {
         bodies.insert("brief".into(), body_descriptor(brief));
-    } else if let Some(descriptor) = node.get("briefDescriptor") {
-        bodies.insert("brief".into(), descriptor.clone());
     }
     let first = reports.len();
     for rep in recorded {

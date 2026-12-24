@@ -20,8 +20,6 @@ use tokio_util::sync::CancellationToken;
 
 const SPACE: &str = "codenomad.database-proof";
 const KEY: &str = "database";
-/// The longest a window waits for a proof while the plugin can answer it instead.
-pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(3);
 /// The longest one proof lasts, write and read together: a lost answer or a read stuck on the disk would
 /// otherwise keep every later request on it.
 pub(super) const PROOF_LIMIT: Duration = Duration::from_secs(30);
@@ -41,8 +39,8 @@ pub(super) fn waits(endpoint_key: &EndpointKey, path: &Path, file_id: &FileIdent
     !cache.lacks_proof_route(endpoint_key) && !cache.contains(endpoint_key, path, file_id)
 }
 
-/// Binds `path` to this daemon, once per daemon generation and file. `Err` names why the read goes
-/// to the plugin. Those who ask while a proof is under way wait for that one, each until its `deadline`.
+/// Binds `path` to this daemon, once per daemon generation and file. `Err` names why the database
+/// is not read. Those who ask while a proof is under way wait for that one, each until its `deadline`.
 pub(super) async fn ensure(
     app: &crate::App,
     endpoint: &Arc<Endpoint>,

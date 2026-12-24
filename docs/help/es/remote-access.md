@@ -83,7 +83,7 @@ Configura en el proxy un certificado para `code.example.test` en el que confíen
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
-Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
+Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
 
 Las API de registro `/api/sidecars` están disponibles para los clientes locales y los dispositivos emparejados. El contenido de las vistas previas web (`/previews/`) requiere un token de capacidad válido y el ajuste **Vistas previas web** del anfitrión. Para gestionar servidores, consulta [Guardar un servidor remoto](#saved-servers).
 

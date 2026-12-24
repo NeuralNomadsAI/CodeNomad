@@ -84,7 +84,10 @@ impl Engine {
             response = send => response.map_err(|_| "OpenCode did not create its conversation".to_owned())?,
         };
         if response.status() != Status::OK {
-            return Err(format!("OpenCode answered HTTP {} when creating its conversation", response.status().as_u16()));
+            return Err(format!(
+                "OpenCode answered HTTP {} when creating its conversation",
+                response.status().as_u16()
+            ));
         }
         let created = opencode_wire::read_json(response, MAX_BYTES)
             .await

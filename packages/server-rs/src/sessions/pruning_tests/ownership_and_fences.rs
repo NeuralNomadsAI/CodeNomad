@@ -188,8 +188,8 @@ async fn ownership_carrier_guard_fences_and_session_move() {
         g.move_on_get = None;
         g.pause_write = true;
     }
-    let started = h.mock.lock().unwrap().rpc_started.clone();
-    let release = h.mock.lock().unwrap().rpc_release.clone();
+    let started = h.mock.lock().unwrap().paused.clone();
+    let release = h.mock.lock().unwrap().release.clone();
     let in_flight = tokio::spawn({
         let client = h.client.clone();
         let url = h.url("/session-pruning/prune");
@@ -290,7 +290,7 @@ async fn a_cleanup_that_waited_past_its_deadline_deletes_nothing() {
     let (started, release) = {
         let mut g = h.mock.lock().unwrap();
         g.pause_write = true;
-        (g.rpc_started.clone(), g.rpc_release.clone())
+        (g.paused.clone(), g.release.clone())
     };
     // The first holds this server's writes while OpenCode is slow to store its proof.
     let holding = tokio::spawn({

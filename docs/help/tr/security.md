@@ -29,7 +29,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## Tarayıcı oturumları ve iptali {#sessions}
 
-Masaüstü uygulaması, sunucu parolası belirlenmiş olsa bile kendi yerel sunucusundaki oturumunu sormadan açar ve yeniler. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin.
+Masaüstü uygulaması, sunucu parolası belirlenmiş olsa bile kendi yerel sunucusundaki oturumunu sormadan açar ve yeniler. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin. Bu sunucu beklenmedik şekilde durursa pencere onu yeniden başlatır ve konuşmaya kaldığı yerden devam eder.
 
 Yerel oturum açma, sunucu belleğinde opak bir oturum ve `HttpOnly`, `SameSite=Lax` ve `Path=/` içeren bir `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Ayrı eşleştirilmiş cihaz çerezi ayrıca `Secure` içerir. Yerel çerez, tarayıcı yeniden başlatılsa da yedi gün geçerlidir; sunucuyu yeniden başlatmak bellekteki oturumları geçersiz kılar. İstendiğinde başarısız değişiklikleri yeniden göndermek yerine aynı yerde yeniden oturum açın.
 

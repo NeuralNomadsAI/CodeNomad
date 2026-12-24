@@ -120,20 +120,15 @@ pub enum RunState {
     Stopped,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug)]
 pub struct Summary {
     pub id: String,
-    #[serde(rename = "parentID", default)]
     pub parent_id: Option<String>,
-    #[serde(rename = "rootID", default)]
-    pub root_id: Option<String>,
     pub title: Option<String>,
     pub objective: String,
     pub status: Status,
     pub run_state: Option<RunState>,
     pub coordinator_session_id: String,
-    pub actor_count: u64,
     pub updated_at: f64,
     pub revision: u64,
     pub finish_sequence: Option<u64>,
@@ -152,7 +147,5 @@ pub struct Window {
 #[derive(Debug)]
 pub struct DirectoryPage {
     pub project_id: String,
-    pub finish_high_water: Option<u64>,
-    pub window: Window,
     pub rows: Vec<Summary>,
 }

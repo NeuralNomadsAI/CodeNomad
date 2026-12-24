@@ -74,7 +74,7 @@ function Start-ScheduledTask {
   Add-Content "$Root/run/starts" 'start'
   Set-Text "$Root/run/supervisor.pid" '1235'
   Set-Text "$Root/run/daemon-port" (Read-Env "$Root/config/install.conf")['DAEMON_PORT']
-  Set-Text "$Root/run/markers" (Read-Env "$Root/config/opencode.env")['CNRS_TEST_PLUGIN_MARKERS']
+  Set-Text "$Root/run/marker" (Read-Env "$Root/config/opencode.env")['TEST_MARK']
   Set-BackendInputs
 }
 function Get-FakeVersion { if ($case -like 'I8-fail-*') { '2.5.2' } else { '2.5.1' } }
@@ -107,7 +107,6 @@ function Set-FakeDaemon($key, $value) {
       }
       Set-Text "$Root/state/host.data/config.yaml" "server:`n  serverId: '$storedId'`n"
       Set-Text "$Root/state/host.data/config.yaml.server-id" $uuid
-      Set-Text "$Root/state/host.data/plugin-provision.json" '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","sha256":"fixture","provider":null,"ready":true}],"connections":1}'
       if ($case -ne 'I1') { Set-Text "$Root/state/host.json" "{`"serverId`":`"$uuid`"}" }
       if ($case -in 'I1-custom','I1-stale','I1-missing','I1-terminal','I1-terminal-mismatch') {
         $env:CLI_CONFIG = 'profile.yml'
@@ -167,9 +166,9 @@ exit 0
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -DaemonPort 47001
       Check 'I1-pinned' ((Read-Env "$Root/config/codenomad-rs.env")['CLI_CONFIG'] -eq 'inherited.yml') 'keep the installed profile'
       Check 'control-port' (@(Get-Content "$Root/run/starts").Count -eq 1 -and !(Test-Path "$Root/run/restarts") -and (Get-Content "$Root/run/daemon-port") -eq '47001') 'same configuration'
-      Add-Content "$Root/config/opencode.env" "CNRS_TEST_PLUGIN_MARKERS=$Root/manual"
+      Add-Content "$Root/config/opencode.env" "TEST_MARK=$Root/manual"
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub
-      Check 'I8-manual' ((Get-Content "$Root/run/markers") -eq "$Root/manual") 'apply edited daemon environment'
+      Check 'I8-manual' ((Get-Content "$Root/run/marker") -eq "$Root/manual") 'apply edited daemon environment'
       $envFile = "$Root/config/codenomad-rs.env"
       Set-Text $envFile ([IO.File]::ReadAllText($envFile).Replace('inherited.yml','manual.yml'))
       & "$work/install.ps1" -Root $Root -Release A -OpenCode stub
@@ -228,6 +227,8 @@ exit 0
       $legacy = "$Root/state/opencode/native.db"
       Set-Text $legacy 'fixture'
       Add-Content "$Root/config/opencode.env" "OPENCODE_DB=$legacy"
+      # An environment of 2.0.7: the install has to rewrite it.
+      Add-Content "$Root/config/codenomad-rs.env" 'CNRS_PROVISION_PLUGINS=1'
       $files = @("$Root/opencode/current.txt","$Root/config/install.conf","$Root/config/opencode.env","$Root/config/codenomad-rs.env")
       $original = (Get-FileHash $files).Hash -join ','
       foreach ($key in 'port','hostname','current.txt','install.conf','opencode.env','codenomad-rs.env','daemon.sha256','backend.sha256','start','listen') {
@@ -240,7 +241,7 @@ exit 0
         }
         if ($blocked) { (Get-Item $blocked).IsReadOnly = $true }
         try {
-          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003 -TestMarkers "$Root/markers" -Plugins 'codenomad'
+          & "$work/install.ps1" -Root $Root -Release A -OpenCode stub -Port 47004 -DaemonPort 47003
           $refused = $key -eq 'listen' -and $LASTEXITCODE -ne 0
         }
         catch {

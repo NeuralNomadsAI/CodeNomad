@@ -6,51 +6,46 @@ The authenticated Rust broker exposes three fixed read-only operations under
 staged revert after native I/O (`packages/server-rs/src/sessions/history/`).
 Never expose generic RPC or SQL.
 
-Plugin-fallback navigation reads and session attachment
-reads reuse a verified database binding only for the same `ctx.storage` object,
-resolved path, device and nonzero inode. Otherwise the plugin issues a fresh
-`ctx.storage` challenge and checks its nonce through the read-only SQLite
-connection (`packages/opencode-plugins/src/opencode/session-pruning/history-database.ts`).
-
 ## Native history reads
 
-`POST /api/workspaces/:id/session-history/outline`, `outlinePreview` and
-`window` (plain, `X-CodeNomad-User-Files: reference-v1` and filtered) read directly from the local daemon's SQLite database through
-`packages/server-rs/src/sessions/history/native/` (bundled `rusqlite`, single
-read-only transaction, `ROLLBACK` on exit) and fall back silently to the
-bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
-blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
-or unexpected row shape (logging one bounded cause line per action and daemon
-generation to `history.native` without file paths or conversation content).
+`outline`, `outlinePreview` and `window` (plain,
+`X-CodeNomad-User-Files: reference-v1` and filtered) read the local daemon's
+SQLite database through `packages/server-rs/src/sessions/history/native/`
+(bundled `rusqlite`, single read-only transaction, `ROLLBACK` on exit), so
+CodeNomad runs on the same system as OpenCode. Any binding doubt, unknown
+schema, busy/I/O error, unresolved blobs directory for a disk media ref,
+size-limit ambiguity near byte ceilings or unexpected row shape leaves the read
+unanswered (one bounded cause line per action and daemon generation to
+`history.native`, without file paths or conversation content). The answer is
+then `blocked: unavailable`, with a `cause` when the database can never be read
+(`unreadable.rs`): `other_system` or `unsupported_opencode`, which Rune shows
+from the `history.unreadable.*` catalogue strings.
 [Searches](SESSION_HISTORY_QUERIES.md#native-search), the `session-attachment`
 download, a panel's `images`, `imageRead` and `imageReference`, the media
 route's undo check (`outlinePreview`) and the lookup of the
-[Images conversation](SESSION_PRUNING_RPC.md#images-conversation) are native
-too; pruning runs on the plugin.
-
-- **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the
-  download and its confirmation, under the database proof. They share the two
-  search slots: a read waits for one at most half of the time its request has
-  left, and at most 5 s, before the plugin answers. The route waits for plugin
-  readiness only when it asks the plugin.
-- **Image gallery** (`gallery/`, `gallery_image.rs`) gives the answers of
-  `images` (`assets-gallery.ts` and its proof), `imageRead` and
-  `imageReference`, split storage included, under the same database proof and
-  slots. The page cursor is the plugin's, so either side continues it. One
-  message is parsed at a time and only what the proof reads of it is kept. A generation's first 64 references
-  are proven and the rest count as `otherRefs`, so an entry always fits a page. File names follow the daemon's path
-  style; a shape whose Node path rules `gallery/paths.rs` leaves out goes to the
-  plugin.
-
+[Images conversation](SESSION_PRUNING_RPC.md#images-conversation) read the same
+database.
+- **Attachments** (`user_files.rs`) answer the download and its confirmation,
+  under the database proof. They share the two search slots: a read waits for one
+  at most half of the time its request has left, and at most 5 s.
+- **Image gallery** (`gallery/`, `gallery_image.rs`) answers `images`,
+  `imageRead` and `imageReference`, split storage included, under the same
+  database proof and slots. One message is parsed at a time and only what the
+  proof reads of it is kept. A generation's first 64 references are proven and
+  the rest count as `otherRefs`, so an entry always fits a page. File names follow
+  the daemon's path style; a shape whose Node path rules `gallery/paths.rs` leaves
+  out gets no answer.
 - **Filtered windows** (`window_filter.rs`, `window_scan.rs`,
-  `window_assemble.rs`, `window_usage.rs`) give the plugin's answers: the same
-  visibility and usage SQL, scan cap and byte budget. Selection holds only the
-  kept rows' headers; each returned row is projected once to measure it and
-  once to write it, so one message is held at a time. An assistant or `idle`
-  row whose stored data, or one of its parts, exceeds 16 MiB falls back to the
-  plugin before the filter parses it.
-
-- **Candidate path**: mirrored from `database-path.ts` using the daemon's
+  `window_assemble.rs`, `window_usage.rs`): selection holds only the kept rows'
+  headers; each returned row is projected once to measure it and once to write it,
+  so one message is held at a time. An assistant or `idle` row whose stored data,
+  or one of its parts, exceeds 16 MiB is shown without the filter parsing it.
+- **Oversized messages**: the native reader never refuses a page for one row over
+  16 MiB (a user row read by reference: over 44 MiB, or whose text alone is over
+  16 MiB). The window returns its `id`, `type`, `time` and `tooLarge: true`,
+  without content; the outline keeps its entry, its preview is empty, and Rune
+  shows **Content too large to display.** in its place.
+- **Candidate path**: resolved from the daemon's
   frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
   `OPENCODE_DB`, `OPENCODE_DISABLE_CHANNEL_DB`) and the channel derived from
   a numeric `major.minor.patch` `endpoint.version`. The same daemon environment
@@ -73,17 +68,14 @@ too; pruning runs on the plugin.
 - **Database binding proof** (`proof.rs`):
   1. Once per `(endpoint url, pid, version, generation, canonical path, file
      identity)` (cached in an 8-entry LRU), the daemon stores a fresh random
-     value through `POST /api/experimental/space/write` (OpenCode 2.4.3 or
-     later), and the value must be read back with its revision from the `space`
+     value through `POST /api/experimental/space/write`, and the value must be read back with its revision from the `space`
      table of the candidate file. Another database, or a copy made before the
      write, cannot hold it. The space `codenomad.database-proof` has one key,
      overwritten each time: one row, no deletion marker. One proof runs per
      daemon and file: it goes on when the request that started it stops waiting,
      ends with its daemon or after 30 s, and every read asking meanwhile waits
      for it within its own limit; a navigation read holds no slot meanwhile.
-     While the plugin can answer instead, a window waits at most 3 s and
-     searches, attachments and gallery reads at most 500 ms; otherwise a read
-     waits until its request's deadline. A 404 or 405 is remembered for the
+     A read waits until its request's deadline. A 404 or 405 is remembered for the
      daemon generation, apart from the resolved path, which `history::database`
      still returns; any other failure is retried by the next read. Two servers
      sharing one daemon can cover each other's value: a row at a later revision
@@ -103,7 +95,7 @@ too; pruning runs on the plugin.
     its `-wal` and `-shm` is refused, and Windows refuses the replacement
     itself. Custom-channel builds whose version omits a numeric
     `major.minor.patch` base, and external daemons whose `OPENCODE_DB` the
-    server does not have, fall back to the plugin where it can answer.
+    server does not have, get no answer.
 - **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
   SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,
   so the broker never creates, writes or checkpoints the main database file.
@@ -115,7 +107,7 @@ too; pruning runs on the plugin.
   SQLite in a writable directory creates a 0-byte `-wal` and a `-shm` file and
   leaves both on disk after the read-only connection closes (a read-only handle
   cannot unlink WAL sidecars until the next read-write close); in a read-only
-  directory open fails with `SQLITE_READONLY` and falls back to the plugin.
+  directory open fails with `SQLITE_READONLY` and the read goes unanswered.
 - **Held outlines**: the server keeps each outline's header rows and projected
   entries in memory (`native/outline_cache.rs`), per daemon generation,
   database file identity, session and projection. Together they use at most
@@ -139,32 +131,24 @@ too; pruning runs on the plugin.
   outline is dropped.
 - **Schema, post-processing and cancellation**: base-schema inspection and
   session/head witness checks run before split-storage inspection so an
-  unrecognized database falls back rather than returning
+  unrecognized database goes unanswered rather than returning
   `blocked: unsupported_storage`. Blocking work runs on `spawn_blocking` under
   `OUTLINE_SLOTS` / `ResponsePool::HistoryOutline` (`outline`, `outlinePreview`)
   or `WINDOW_SLOTS` / `ResponsePool::HistoryWindow` (`window`), calling
   `rusqlite::InterruptHandle::interrupt()` when the request is dropped or times
   out. Native `window` payloads pass through the same streaming schema check,
   `reference-v1` validation, deferred media rewriting and session/revert
-  conflict + `refs_valid` revalidation as plugin `window` responses, with the
-  post-read timestamp bracket enforced on the native path only. Checkpoint
-  digests and JSON payloads match the plugin across `outline`, `outlineLayout`,
-  `outlineLayoutToolsV1`, `outlinePreview`, `window`, `windowUserFilesV1` and
-  `windowFilteredV1`.
-- **Waiting before the plugin**: a `window` waits for its native memory
-  reservation at most half of the time its request has left, and at most 1 s,
-  before taking the plugin's smaller one. The Images conversation, which no
-  plugin answers, waits for the proof as long as the proof runs and for a slot
-  up to 5 s, within its deadline. A read that falls back because the session
-  moved or changed its undo boundary answers `blocked: conflict` without the
-  plugin.
+  conflict + `refs_valid` revalidation, with the post-read timestamp bracket.
+
+- **Waiting**: a `window` waits for its native memory reservation within its
+  deadline. The Images conversation waits for the proof as long as the proof runs
+  and for a slot up to 5 s, within its deadline. A read that finds the session
+  moved or its undo boundary changed answers `blocked: conflict`.
 
 ## Read contract
 
-The bundled plugin implements these operations in
-`packages/opencode-plugins/src/opencode/session-pruning/`:
-
-- `outline-index.ts` returns structural entries (ID, sequence, role, part
+`packages/server-rs/src/sessions/history/native/` implements these operations:
+- `project.rs` returns structural entries (ID, sequence, role, part
   counts and representative tool name), up to 16,384 entries per page.
   `outlineLayout` adds runs of thinking (`R`), text (`T`) and tool markers
   (`X`) in native part order. A layout describes at most 1,000 parts, with a
@@ -172,15 +156,13 @@ The bundled plugin implements these operations in
   1,048,576-character layout threshold between checkpoint ranges. The last
   range can cross the threshold while projecting up to 512 rows.
 - A single `X-CodeNomad-Outline-Tools: 1` header selects
-  `outlineLayoutToolsV1`. The saved-server relay forwards this option only
-  for `POST /api/workspaces/:id/session-history/outline`, using the same
-  single-value check. Otherwise the broker starts with `outlineLayout`.
-  The fallback order is `outlineLayoutToolsV1` → `outlineLayout` → `outline`,
-  advancing only on a declared `rpc.method_not_found` (HTTP 400 or 404).
-  In the named projection, assistant steps with multiple tools supply
-  `toolNames` in visible `X` order, including empty names, each bounded to
-  256 UTF-16 units. The gap consumes native tool ordinals but no names:
-  `X-X` with three tools names ordinals 0 and 2. Without `toolNames`,
+  `outlineLayoutToolsV1`; otherwise the read returns `outlineLayout`. The
+  saved-server relay forwards this option only for
+  `POST /api/workspaces/:id/session-history/outline`, using the same
+  single-value check. In the named projection, assistant steps with multiple
+  tools supply `toolNames` in visible `X` order, including empty names, each
+  bounded to 256 UTF-16 units. The gap consumes native tool ordinals but no
+  names: `X-X` with three tools names ordinals 0 and 2. Without `toolNames`,
   only ordinal 0 can use `toolName`. The client counts the displayed names
   and their storage in both active and saved index budgets.
   Named checkpoints use a distinct digest. A page that reaches the 24 MiB
@@ -195,14 +177,14 @@ The bundled plugin implements these operations in
   Deletions preserve earlier range boundaries. In its own read transaction,
   each page recounts all undo-visible messages through the captured horizon
   before scanning its bounded checkpoint ranges and projecting changed ranges.
-- `outline-preview.ts` reads up to 12 IDs in priority order, with up to 4,096
+- `preview.rs` reads up to 12 IDs in priority order, with up to 4,096
   UTF-16 units each of prose and tool excerpt per message. Missing rows are
   skipped; a requested body over 16 MiB blocks the request with
-  `unsupported_storage`. The reader yields between projected messages.
-- `navigation-store.ts` reconstructs up to 200 native messages by `seq` for
+  `unsupported_storage`.
+- `window.rs` reconstructs up to 200 native messages by `seq` for
   `around`, `before`, `after`, `oldest` or `latest`. Undo-boundary lookup,
   anchor selection and message reconstruction share one SQLite read
-  transaction and snapshot across yields. An around window can
+  transaction and snapshot. An around window can
   contain 80 predecessors and 120 rows starting at the target. Neighbor
   windows overlap by up to 16 rows, with fewer possible under the attachment
   reference budget. Staged undo excludes the boundary and everything
@@ -210,14 +192,14 @@ The bundled plugin implements these operations in
   visible. A target absent from the undo-visible sequence returns
   `anchor_missing`. The content-filter pass preserves an explicitly requested
   anchor row even when it would normally be filtered out.
-  [Window admission](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts)
+  [Window admission](../packages/server-rs/src/sessions/history/native/window.rs)
   checks stored size before projection. Any selected ordinary row over
   16 MiB blocks the page, even an outer row whose hidden output would
   shrink. Boundary rows and user messages read by reference take separate
   paths. On an unfiltered read, more than 24 MiB of ordinary rows in
   storage also blocks the page before projection. The projected limits
   are 16 MiB per message and 24 MiB per window.
-  A [filtered page can end early](#a-filtered-page-ends-after-two-messages)
+  A [filtered page can end early](#a-filtered-page-ends-early)
   to fit the window. An oversized projected message or a required set of
   rows that cannot fit returns `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
@@ -241,16 +223,16 @@ The bundled plugin implements these operations in
   An attachment referenced only in the queue can be downloaded only after
   its user message is stored. Downloads require inline bytes or a blob
   linked to the exact session and message. A stored external URI remains
-  unavailable (`user-files.ts`).
-- `X-CodeNomad-Window-Filter` selects `windowFilteredV1` with semicolon-separated
+  unavailable (`user_files.rs`).
+- `X-CodeNomad-Window-Filter` selects a filtered window with semicolon-separated
   selectors such as `tools=all;reasoning=1;system=1`. `tools` also accepts a
   comma-separated list of supported tool names. Each selector may appear once.
   The whole header value is limited to 256 bytes and admits no whitespace.
   An invalid value selects the unfiltered window. A filtered read scans up to
-  16,384 rows per direction (the plugin in batches of 256), preserving anchors,
-  errors and active tools. The [row filter](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filter.ts)
+  16,384 rows per direction, preserving anchors,
+  errors and active tools. The [row filter](../packages/server-rs/src/sessions/history/native/window_filter.rs)
   keeps `idle` rows with an error. An `idle` marker without an error normally
-  drops out unless the [scan](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
+  drops out unless the [scan](../packages/server-rs/src/sessions/history/native/window_scan.rs)
   needs it as an anchor or window boundary.
   For completed assistant messages, it strips hidden reasoning and hidden
   inactive tool parts before projecting stored media.
@@ -261,66 +243,20 @@ The bundled plugin implements these operations in
   original array positions. Deferred tool-media references
   use `partIndex` when present and the array position otherwise
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
-  steps can supply `priorTurnUsage`. On the plugin path, the broker falls back to
-  `windowUserFilesV1` or `window` on a declared missing method.
+  steps can supply `priorTurnUsage`.
 
-### A filtered page ends after two messages
+### A filtered page ends early
 
-Compare the rows examined, the bodies fetched and the messages returned.
-In the [filtered window tests](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
-`latest` starts with five 9 MiB answers. The plugin fetches `m5`, `m4`
-and `m3`, returns `m4`, `m5` in that order and sets `older.messageID`
-to `m4`. The next read can continue from there.
-
-1. [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
-   scans in batches of 256 for rows that pass the filter. With 16,400
-   hidden rows at the end, the [pagination test](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts)
-   hits the scan limit first. It receives one unpainted `idle` row and
-   an older cursor. Check that the cursor advances and the boundary ID
-   survives each hop across the 32,900 hidden rows between visible answers.
-2. [Body reads](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts)
-   group up to 32 eligible IDs in traversal order. The smaller of 8 MiB
-   and the remaining window budget limits **additional** rows in a batch.
-   The first eligible row can exceed that target: 12 MiB of hidden tool
-   output shrinks enough to fit beside a 13 MiB visible answer.
-3. [Assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts)
-   reserves room for the response and cursors, counts projected bytes and
-   can trim an outer row after attaching usage. On `before` or `after`,
-   check the anchor and progress in the requested direction. If even the
-   first available neighbor in that direction cannot fit with the anchor,
-   the read returns `blocked: unsupported_storage`.
-
-### A filtered window takes longer than the full-history replay
-
-Start with the call to [`readNavigationWindow`](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts).
-The [replay server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
-passes `true` for file references and omits the filter. Its
-[25,600-message fixture](../packages/rune-app/tests/fixtures/full-history-replay.sql)
-stores the content inline. The [checkpoint counts](#a-restored-timeline-scans-every-message-again)
-measure outline reuse.
-
-For the same target, compare these window reads:
-
-| File references | Active filter | Where to look |
-|---|---|---|
-| Off | No | The initial selection reads the bodies in one pass. |
-| On | No | The [projector](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts) fetches eligible non-user bodies together. User files have a separate projection. |
-| Either | Yes | [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts) evaluates the filter on stored messages, up to 16,384 rows per scan; `around`, `before` and `after` scan each side. The [assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) then requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages) and can scan the skipped rows again for [usage](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/usage.ts). |
-
-Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
-which stores tools in `session_part`, to capture the statements. Its
-`executions` list holds the bound IDs of `all` and `get` calls, including
-body batches. Filter selection, usage and single-pass reads use `iterate`:
-take their SQL from `prepared`. A long run of hidden messages can spend
-its time in those scans with few bodies to fetch.
-
-On a synthetic database, compare `EXPLAIN QUERY PLAN` for each statement
-and the actual batch sizes. For a body batch, a search on `session_id`
-alone can visit every row of the session for each batch; a search on `id`
-can seek the requested messages directly. Record the SQLite version,
-planner statistics and [storage layout](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
-Compare message order, content and both cursors under identical options
-before comparing timings.
+Compare the rows examined, the bodies read and the messages returned.
+[Selection](../packages/server-rs/src/sessions/history/native/window_scan.rs)
+walks up to 16,384 rows per direction; a long hidden run returns one unpainted
+`idle` row and a cursor that advances.
+[Assembly](../packages/server-rs/src/sessions/history/native/window_assemble.rs)
+reserves room for the response and cursors, counts projected bytes and can trim
+an outer row after attaching usage. On `before` or `after`, check the anchor and
+progress in the requested direction. If even the first available neighbor in
+that direction cannot fit with the anchor, the read returns
+`blocked: unsupported_storage`.
 
 ## UI navigation
 
@@ -471,7 +407,7 @@ Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
 confirmed rows come back or the last messages are read. Admission gives no write:
 while the reader is provisional, undo, fork, edit and per-message cleanup are
 refused. Redo and the whole-conversation cleanup stay offered, being proven by the
-server: a window refused for an oversized message leaves the preview for good.
+server: a window the server keeps refusing leaves the preview for good.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
@@ -619,16 +555,8 @@ saved markers show `old` and `gone`. Revalidation keeps `old` and replaces
 | Observation | What to check |
 |---|---|
 | `show_saved` receives `None` for a supplied index. | Compare the server, project, root, session, directory and undo boundary. Changing just the undo boundary rejects the saved view. |
-| The markers appear, then the first request omits `known`. | Check [`has_complete_metadata`](../crates/codenomad-client/src/timeline/saved.rs). One step with two tools and only `toolName` forces a full scan. In the [plugin test](../packages/opencode-plugins/src/opencode/session-pruning/outline-tools.test.ts), `read` followed by `edit` or `grep` gives the same `XX` layout. Only `toolNames` distinguishes the second tool. |
-| The request includes `known`. | Count `changed: false` ranges in the response. `Scan::accept_with` copies those entries from the saved index. A change of [projection](#read-contract) changes the digests. The plugin also rebuilds the live tail on every scan. |
-
-In the [full replay](../packages/rune-app/src/timeline/tests/full_history.rs),
-`restored timeline seed` times the display callback. Run the
-[synthetic case](../scripts/rune/QUALIFICATION.md) and check the
-[loopback server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
-for `with checkpoints`, unchanged ranges and returned entries on **each**
-page. With 513 unchanged rows in the plugin test, the second named scan
-returns only sequence 512. The first 512 rows come from the saved range.
+| The markers appear, then the first request omits `known`. | Check [`has_complete_metadata`](../crates/codenomad-client/src/timeline/saved.rs). One step with two tools and only `toolName` forces a full scan. `read` followed by `edit` or `grep` gives the same `XX` layout. Only `toolNames` distinguishes the second tool. |
+| The request includes `known`. | Count `changed: false` ranges in the response. `Scan::accept_with` copies those entries from the saved index. A change of [projection](#read-contract) changes the digests. The live tail is rebuilt on every scan. |
 
 ### Markers and the active marker
 
@@ -902,9 +830,8 @@ If the excerpt is missing, follow these decisions:
    message IDs, resident messages and fresh cache entries. In the fixture,
    `marker-39` puts `message-39` first in a batch of 12.
 3. The [client](../crates/codenomad-client/src/timeline/previews.rs) rejects
-   duplicate or unexpected response IDs. The [plugin](../packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts)
-   reads the batch in one transaction. In the [concurrent write fixture](../packages/opencode-plugins/src/opencode/session-pruning/navigation-projections.test.ts),
-   both excerpts still say `old` after a writer replaces both rows between reads.
+   duplicate or unexpected response IDs. The [server](../packages/server-rs/src/sessions/history/native/preview.rs)
+   reads the batch in one transaction.
 4. The cache treats both excerpts and missing entries from a successful
    response as fresh for 30 seconds. An absence recorded at 10 seconds
    is fresh at 20 and eligible again on demand at 41.
@@ -913,8 +840,8 @@ If the excerpt is missing, follow these decisions:
 
 ## Validation
 
-The isolated pruning fixture calls `scripts/test-session-navigation-native.mjs`
-for distant windows, overlap, missing anchors and checkpoint reuse. Rune's
+The server's `sessions/history/native/` tests cover windows, outlines and
+previews. Rune's
 `packages/rune-app/src/timeline/tests/` exercises rail landing, viewport
 reflow, paging and wheel/touch handoff.
 

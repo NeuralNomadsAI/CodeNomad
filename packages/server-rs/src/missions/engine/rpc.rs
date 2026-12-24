@@ -1,9 +1,8 @@
-//! Answers the application for the Missions of this server, with the methods and shapes of the plugin's RPC
-//! contract (`missions-v3/rpc.ts`), so every route and view works with both engines.
+//! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text,
-    document, session_id,
+    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text, document,
+    session_id,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,12 +12,7 @@ use super::{
     stop::{interrupt, send},
     with,
 };
-use crate::{
-    App, Error, error,
-    git::signals,
-    missions::v3_rpc::OpenedWorkspace,
-    worktrees::fence,
-};
+use crate::{App, Error, error, git::signals, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const PAGE: usize = 50;
@@ -85,6 +79,13 @@ impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
         match method {
             "inventory" => self.inventory(&input).await,
+            // Whole: each page of an inventory builds every Mission again.
+            "summaries" => {
+                let documents = self.documents().await?;
+                // The newest first.
+                let missions: Vec<_> = documents.into_iter().rev().map(row).collect();
+                Ok(json!({ "missions": missions }))
+            }
             "list" => {
                 let documents = self.documents().await?;
                 let missions: Vec<_> = documents
@@ -114,7 +115,10 @@ impl Request<'_> {
                         let parent = input.get("parentID").map(|parent| parent.as_str().map(str::to_owned));
                         self.update(id, parent, parse(input)?).await
                     }
-                    "delete" => self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true).await,
+                    "delete" => {
+                        self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true)
+                            .await
+                    }
                     "control" => match input["action"].as_str() {
                         Some("start") => self.start(id).await,
                         Some("pause") => self.pause(mission, input["graceful"] == true).await,
@@ -153,7 +157,8 @@ impl Request<'_> {
     }
 
     async fn documents(&self) -> Result<Vec<Value>, Error> {
-        let (project, canonical, ours) = (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        let (project, canonical, ours) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
         self.with(move |store| {
             let missions = store.missions(&project)?;
             let missions = missions.iter().filter(|mission| ours(&mission.project, &mission.directory));
@@ -246,7 +251,8 @@ impl Request<'_> {
             .with(move |store| {
                 let mission = store.create(&new, now())?;
                 if start {
-                    let parent = mission.parent.as_ref().map(|parent| store.current_pass(parent)).transpose()?.flatten();
+                    let parent =
+                        mission.parent.as_ref().map(|parent| store.current_pass(parent)).transpose()?.flatten();
                     match parent.filter(|pass| pass.paused.is_none() && !scheduled) {
                         // Its parent is at work, and gets the result.
                         Some(pass) => drop(store.start_child(&pass.id, &mission.id, &mission.id, now())?),
@@ -358,7 +364,8 @@ impl Request<'_> {
                     continue;
                 }
                 let owed = stop.as_ref().zip(session.as_ref());
-                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0), failures: 0 });
+                let owed =
+                    owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0), failures: 0 });
                 store.resume(pass, owed.as_ref(), now())?;
             }
             Ok(())
@@ -397,7 +404,8 @@ impl Request<'_> {
         for gone in &removed {
             let Some(session) = &gone.mission.session else { continue };
             let other = session.clone();
-            let used = self.with(move |store| Ok((store.drives(&other)?.is_some(), store.coordinators()?.contains(&other))));
+            let used =
+                self.with(move |store| Ok((store.drives(&other)?.is_some(), store.coordinators()?.contains(&other))));
             let (shared, open) = used.await?;
             // Only a conversation created for the Mission goes with it.
             if sessions && gone.made && !shared && !self.asker.contains(session) {

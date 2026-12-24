@@ -1,4 +1,4 @@
-//! HTTP compatibility adapter over `missions-v3` RPCs, split by route family.
+//! HTTP compatibility adapter over the engine's Mission documents, split by route family.
 //!
 //! A remote or mobile application can be older than its server. A family retires in the stable release after the first
 //! one whose application no longer calls it, never in the same one.
@@ -18,7 +18,7 @@
 //!   (`codenomad-client/src/missions/{one_time,lifecycle,recovery}.rs`); retire once Rune uses `/missions/v3`
 //!   directly with native idempotency.
 //! - Calendars (`GET|POST /missions/calendars`, `PUT|DELETE /missions/calendars/{calendar}`,
-//!   `POST /missions/calendars/{calendar}/{pause,resume}`): windowed calendar reads enriched with live automations
+//!   `POST /missions/calendars/{calendar}/{pause,resume}`): windowed calendar reads with where their schedules stand
 //!   and bidirectional `launch.when` schedule mapping (`codenomad-client/src/missions/calendars.rs`,
 //!   `previews/backend/relay.rs`); retire once Rune adopts native v3 schedule management.
 mod actions;
@@ -45,13 +45,12 @@ use sha2::{Digest, Sha256};
 pub(super) use calendar_schedules::rebuild_schedules_from_launch_when;
 pub(super) use projection::{map_node_status, normalize_template, task_key};
 
-/// Generated from the engine's playbooks.json by `packages/opencode-plugins/scripts/export-mission-playbooks.ts`.
-pub(super) const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
+pub(super) static PLAYBOOKS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(codenomad_missions::playbooks);
 const PANEL_PAGE_LIMIT: usize = 50;
 /// Piece text per panel-page response; with envelope and piece metadata this stays under 64 KiB.
 const PAGE_SLICE_BYTES: usize = 48 * 1024;
 const ACTOR_PAGE_LIMIT: usize = 160;
-const MISSION_MAX_NODES: usize = 128; // missions-v3/schema.ts
+const MISSION_MAX_NODES: usize = 128; // the most steps of a Mission
 pub(super) const JS_MAX: u64 = (1 << 53) - 1;
 
 pub fn routes() -> Router<Shared> {
@@ -86,7 +85,7 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     {
         return Err(error(Status::BAD_REQUEST, "Invalid playbook request"));
     }
-    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], NATIVE_PLAYBOOKS).into_response())
+    Ok(Json(&*PLAYBOOKS).into_response())
 }
 
 fn ensure_owned(opened: &OpenedWorkspace, doc: &Value) -> Result<(), Error> {
@@ -190,23 +189,10 @@ pub(super) async fn read_document(
     }
     input["missionID"] = json!(mission_id);
     let (opened, mut out) = call_rpc(app, wid, "document", input, false).await?;
-    let mut doc =
-        out.get_mut("mission").map(Value::take).ok_or_else(|| error(Status::BAD_GATEWAY, "Missing Mission"))?;
+    let doc = out.get_mut("mission").map(Value::take).ok_or_else(|| error(Status::BAD_GATEWAY, "Missing Mission"))?;
     ensure_owned(&opened, &doc)?;
     if doc["id"] != mission_id {
         return Err(error(Status::BAD_GATEWAY, "Mission identity mismatch"));
-    }
-    if let Some(briefs) = out["briefs"].as_array() {
-        let invalid = || error(Status::BAD_GATEWAY, "Invalid Mission brief descriptors");
-        let nodes = doc["nodes"].as_array_mut().filter(|nodes| nodes.len() == briefs.len()).ok_or_else(invalid)?;
-        for (node, descriptor) in nodes.iter_mut().zip(briefs) {
-            let size = descriptor["characters"].as_u64().filter(|&n| n <= JS_MAX).ok_or_else(invalid)?;
-            let digest = descriptor["digest"].as_str().filter(|s| s.len() == 43).ok_or_else(invalid)?;
-            if size > 0 {
-                let fields = node.as_object_mut().ok_or_else(invalid)?;
-                fields.insert("briefDescriptor".into(), json!({"characters":size,"digest":digest}));
-            }
-        }
     }
     Ok((opened, doc))
 }
@@ -224,8 +210,6 @@ use super::v2_compat_calendars::{calendar_view_id, project_calendar_view};
 use super::v2_compat_content::build_content_response;
 #[cfg(test)]
 use actions::{build_control_response, build_create_response};
-#[cfg(test)]
-use axum::extract::Path;
 #[cfg(test)]
 use calendars::{
     CalendarSavePlan, build_calendar_create_input, build_calendar_save_input, is_active_calendar_doc,

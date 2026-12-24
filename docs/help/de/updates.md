@@ -35,10 +35,10 @@ Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster de
 
 1. Ermitteln Sie, wie Sie `codenomad-rs` betreiben (Release-Programmdatei oder Quellcode-Build), und sichern Sie Arbeit, die von diesem Backend abhängt.
 2. Stoppen Sie den laufenden `codenomad-rs`-Prozess über seine normale Prozess- oder Dienststeuerung.
-3. Ersetzen Sie die Programmdatei `codenomad-rs` und beide Nachbarverzeichnisse `public/` und `plugins/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
+3. Ersetzen Sie die Programmdatei `codenomad-rs` und das Nachbarverzeichnis `public/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
 4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
-Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei, Weboberfläche und mitgelieferte Plugins. Vorrang hat das Feed-Argument, dann `CODENOMAD_UPDATE_FEED`, dann die Vorgabe anhand der installierten Version. **Update-Kanal** in den Einstellungen steuert die in der App angebotenen Versionen. Siehe [Eigenständiger Server](server.md).
+Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei und Weboberfläche. Vorrang hat das Feed-Argument, dann `CODENOMAD_UPDATE_FEED`, dann die Vorgabe anhand der installierten Version. **Update-Kanal** in den Einstellungen steuert die in der App angebotenen Versionen. Siehe [Eigenständiger Server](server.md).
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 

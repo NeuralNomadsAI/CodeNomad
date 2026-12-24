@@ -27,6 +27,8 @@ mod drafts;
 mod elsewhere;
 #[cfg(test)]
 pub(crate) use elsewhere::fixture_drafts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use elsewhere::local_project_ids;
 pub(crate) use elsewhere::{forget_deleted_in, project_binding};
 mod idle_markers;
 #[cfg(test)]

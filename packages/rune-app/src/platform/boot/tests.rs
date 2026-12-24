@@ -56,7 +56,8 @@ fn releasing_ui_ownership_signals_the_worker() {
         commands: Some(commands),
         state_directory: None,
         #[cfg(not(mobile))]
-        detached_data_dir: None,
+        signals: Default::default(),
+        reattach: None,
     });
     assert!(stopping.load(Ordering::SeqCst));
     assert!(matches!(owner.try_recv(), Ok(HostCommand::Stop)));

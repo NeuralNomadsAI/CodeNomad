@@ -29,7 +29,6 @@ fn missions_snapshot_json(dir: &str, enabled: bool, rev: &str) -> serde_json::Va
                 "id": plugins::MISSIONS_PLUGIN_ID,
                 "builtin": false,
                 "orphan": false,
-                "managedBy": "codenomad",
                 "effective": state,
                 "global": state,
                 "project": "default"
@@ -54,7 +53,6 @@ fn missions_snapshot(dir: &str, enabled: bool, rev: &str) -> Snapshot {
             id: plugins::MISSIONS_PLUGIN_ID.to_owned(),
             builtin: false,
             orphan: false,
-            managed_by_codenomad: true,
             effective: state,
             global: state,
             project: ScopeRuleState::Default,
@@ -130,7 +128,6 @@ fn apply_missions_activation_cancels_inflight_get_and_respects_write_unconfirmed
         // 3. Missions PATCH settles before the pre-PATCH GET finishes.
         panel.apply_missions_activation(
             &backend,
-            false,
             Ok(ActivationResult {
                 snapshot: missions_snapshot("/repo", false, REV_B),
                 reload_pending: false,
@@ -175,7 +172,6 @@ fn apply_missions_activation_cancels_inflight_get_and_respects_write_unconfirmed
         panel.dirty = false;
         panel.apply_missions_activation(
             &backend,
-            true,
             Ok(ActivationResult {
                 snapshot: missions_snapshot("/repo", true, REV_A),
                 reload_pending: false,

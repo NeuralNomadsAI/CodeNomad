@@ -1,6 +1,6 @@
-use super::{Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
-use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
-use codenomad_client::missions::DirectoryChanged;
+use super::{Panel, SelectedTask, delete_target, row_activity::RowObservation};
+use crate::missions::{one_time, reader::ReaderTarget};
+use codenomad_client::missions::{DirectoryChanged, Held, ServerOutdated};
 
 impl Panel {
     fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
@@ -37,9 +37,15 @@ impl Panel {
             lane.active = None;
             changed = true;
             let owed = std::mem::take(&mut lane.owed);
+            lane.outdated = matches!(&done.page, Err(error) if error.is::<ServerOutdated>());
+            lane.held = done
+                .page
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<Held>())
+                .cloned();
             let outcome = done.page.map(|page| {
                 self.accept(
-                    done.read,
                     page,
                     #[cfg(not(test))]
                     done.solid_seen,
@@ -48,31 +54,35 @@ impl Panel {
             match outcome {
                 Ok(true) => {
                     self.lane.failed = false;
-                    if self.has_more() {
-                        self.lane.owed = owed;
-                        self.start(Read::More);
-                    } else if owed {
-                        self.start(Read::Refresh);
+                    if owed {
+                        self.start();
                     }
                 }
                 Err(error) if self.visible && error.is::<DirectoryChanged>() => {
-                    // A concurrent edit invalidated the cursor. Keep the last rows until the next pass.
+                    // The Missions kept changing. Keep the last rows until the next pass.
                     self.lane.failed = false;
                     self.passive_refresh = super::PassiveRefresh::Full;
                     self.refresh_due.get_or_insert(self.now + 1.5);
                     (self.wake)();
                 }
-                _ if owed => self.start(Read::Refresh),
-                _ => self.lane.failed = true,
+                _ if owed => self.start(),
+                _ => {
+                    self.lane.failed = true;
+                    if self.visible && self.lane.held.is_some() {
+                        // The server tries again by itself and nothing tells when it succeeds.
+                        self.passive_refresh = super::PassiveRefresh::Full;
+                        self.refresh_due.get_or_insert(self.now + 5.0);
+                        (self.wake)();
+                    }
+                }
             }
         }
         if self.reader_suspended && self.reader.is_open() {
             self.reader_suspended = false;
             self.detail.refresh();
-            self.observation.refresh();
         }
-        changed |= self.poll_detail_and_observation();
-        changed |= self.poll_task_lookups();
+        changed |= self.poll_detail();
+        changed |= self.resolve_tasks();
         let reader_project = self.project.as_deref().or_else(|| {
             self.detail
                 .snapshot
@@ -159,7 +169,6 @@ impl Panel {
                     self.selected = None;
                     self.selected_task = None;
                     self.detail.clear();
-                    self.observation = Observation::default();
                     self.reader.follow_selection(None);
                 }
                 self.refresh();
@@ -185,7 +194,7 @@ impl Panel {
         changed | self.poll_row_activities()
     }
 
-    fn poll_detail_and_observation(&mut self) -> bool {
+    fn poll_detail(&mut self) -> bool {
         let mut changed = false;
         if self.visible
             && let (Some(project), Some(id)) = (&self.project, &self.selected)
@@ -195,38 +204,26 @@ impl Panel {
                 .iter()
                 .find(|row| row.id == *id)
                 .map(|row| row.revision);
-            let floor = self.detail.revision_floor(id, revision);
-            changed |= self.observation.settle(floor, self.now, &self.wake);
             changed |= self.detail.poll(
                 &self.backend,
                 project,
                 id,
-                revision.max(self.observation.revision()),
+                revision,
                 &self.reads,
                 &self.wake,
             );
-            if let Some(snapshot) = &self.detail.snapshot {
-                changed |= self.observation.poll(
-                    &self.backend,
-                    project,
-                    id,
-                    snapshot.header.root.revision,
-                    &self.reads,
-                    &self.wake,
-                );
-                if self.observation.has_current_page() {
-                    let (revision, freshness, entry) =
-                        self.row_activities.entry(id.clone()).or_insert_with(|| {
-                            (snapshot.header.root.revision, 0, RowObservation::default())
-                        });
-                    if *revision <= snapshot.header.root.revision {
-                        if *revision != snapshot.header.root.revision {
-                            *revision = snapshot.header.root.revision;
-                            *freshness = 0;
-                            *entry = RowObservation::default();
-                            changed = true;
-                        }
-                    }
+            if self.detail.live_actors().is_some()
+                && let Some(snapshot) = &self.detail.snapshot
+            {
+                let (revision, freshness, entry) =
+                    self.row_activities.entry(id.clone()).or_insert_with(|| {
+                        (snapshot.header.root.revision, 0, RowObservation::default())
+                    });
+                if *revision < snapshot.header.root.revision {
+                    *revision = snapshot.header.root.revision;
+                    *freshness = 0;
+                    *entry = RowObservation::default();
+                    changed = true;
                 }
             }
         } else if self.reader.is_open()
@@ -251,124 +248,42 @@ impl Panel {
                 .iter()
                 .find(|row| row.id == target_id)
                 .map(|row| row.revision);
-            let floor = self.detail.revision_floor(&target_id, revision);
-            changed |= self.observation.settle(floor, self.now, &self.wake);
             changed |= self.detail.poll(
                 &self.backend,
                 &project,
                 &target_id,
-                floor.max(self.observation.revision()),
+                revision,
                 &self.reads,
                 &self.wake,
             );
-            if let Some(snapshot) = &self.detail.snapshot
-                && snapshot.header.root.id == target_id
-            {
-                changed |= self.observation.poll(
-                    &self.backend,
-                    &project,
-                    &target_id,
-                    snapshot.header.root.revision,
-                    &self.reads,
-                    &self.wake,
-                );
-            }
         } else if self.selected.is_none() {
             self.detail.clear();
-            self.observation = Observation::default();
             self.reader.follow_selection(None);
         }
         changed
     }
 
-    fn poll_task_lookups(&mut self) -> bool {
-        // Resolve or dispatch pending off-page task lookups AFTER detail.poll() so a lookup queued
-        // behind Refresh/More starts in the same cycle once detail settles.
+    /// Follows the open and the selected step through the latest steps of their Mission.
+    fn resolve_tasks(&mut self) -> bool {
         let mut changed = false;
-        let mut started_lookup = false;
-        if let Some((mid, tkey)) = self
-            .reader
-            .pending_lookup()
-            .map(|(m, k)| (m.to_owned(), k.to_owned()))
-            && let Some((found, exhausted)) = self
-                .detail
-                .snapshot
-                .as_ref()
-                .filter(|s| s.header.root.id == mid)
-                .map(|s| {
-                    (
-                        s.tasks
-                            .find_by_key(&tkey)
-                            .map(|t| (t.id.clone(), t.key.clone())),
-                        s.tasks.len() >= s.header.tasks.page.total,
-                    )
-                })
-        {
-            if let Some((tid, key)) = found {
-                self.selected_task = Some(SelectedTask {
-                    mission_id: mid.clone(),
-                    task_id: tid.clone(),
-                    task_key: key.clone(),
-                });
-                self.acknowledge_task(&mid, &tid, &key);
-                self.reader.resolve_lookup(mid, tid, key);
-                changed = true;
-            } else if self.detail.take_lookup_failed("", &tkey) {
-                self.reader.fail_lookup_error(tkey);
-                changed = true;
-            } else if exhausted || self.detail.lookup_settled("", &tkey) {
-                self.reader.fail_lookup(tkey);
-                changed = true;
-            } else if !self.detail.busy() {
-                self.detail.lookup_task(None, Some(&tkey));
-                started_lookup = true;
-            }
-        }
-        let mut lookup_failed_for: Option<(String, String)> = None;
         if let Some(ReaderTarget::Task {
             mission_id,
             task_id,
             task_key,
         }) = self.reader.target().cloned()
-            && let Some((found, has_more)) = self
+            && let Some(task) = self
                 .detail
                 .snapshot
                 .as_ref()
                 .filter(|s| s.header.root.id == mission_id)
-                .map(|s| {
-                    (
-                        s.tasks
-                            .find_by_id_or_key(&task_id, &task_key)
-                            .map(|t| (t.id.clone(), t.key.clone())),
-                        s.tasks.len() < s.header.tasks.page.total,
-                    )
-                })
+                .and_then(|s| s.tasks.find_by_id_or_key(&task_id, &task_key))
         {
-            if let Some((id, key)) = found {
-                self.reader.bind_task_identity(&mission_id, &id, &key);
-                if self.reader.lookup_failed() == Some(key.as_str()) {
-                    self.reader.clear_lookup_error();
-                }
-            } else if self.detail.take_lookup_failed(&task_id, &task_key) {
-                lookup_failed_for = Some((task_id.clone(), task_key.clone()));
-                self.reader.fail_lookup_error(task_key);
-                changed = true;
-            } else if !self.detail.busy()
-                && self.reader.lookup_failed().is_none()
-                && !self.detail.lookup_settled(&task_id, &task_key)
-                && has_more
-            {
-                self.detail.lookup_task(
-                    (!task_id.is_empty()).then_some(task_id.as_str()),
-                    (!task_key.is_empty()).then_some(task_key.as_str()),
-                );
-                started_lookup = true;
-            }
+            self.reader
+                .bind_task_identity(&mission_id, &task.id, &task.key);
         }
         if let Some(st) = self.selected_task.clone() {
             if self.selected.as_deref() != Some(st.mission_id.as_str()) {
                 self.selected_task = None;
-                self.selected_task_lookup_failed = None;
                 changed = true;
             } else if let Some(snap) = self
                 .detail
@@ -377,7 +292,6 @@ impl Panel {
                 .filter(|s| s.header.root.id == st.mission_id)
             {
                 if let Some(task) = snap.tasks.find_by_id_or_key(&st.task_id, &st.task_key) {
-                    self.selected_task_lookup_failed = None;
                     if st.task_id != task.id || st.task_key != task.key {
                         self.selected_task = Some(SelectedTask {
                             mission_id: st.mission_id,
@@ -387,61 +301,12 @@ impl Panel {
                         changed = true;
                     }
                 } else {
-                    let has_more = snap.tasks.len() < snap.header.tasks.page.total;
-                    let reader_consumed_failure =
-                        lookup_failed_for.as_ref().is_some_and(|(fid, fkey)| {
-                            (!fid.is_empty() && fid == &st.task_id)
-                                || (!fkey.is_empty() && fkey == &st.task_key)
-                        }) || self
-                            .reader
-                            .lookup_failed()
-                            .is_some_and(|fkey| fkey == st.task_key);
-                    let lookup_failed = reader_consumed_failure
-                        || self.detail.take_lookup_failed(&st.task_id, &st.task_key);
-                    let failed_key = (st.task_id.clone(), st.task_key.clone());
-                    if lookup_failed {
-                        if self.selected_task_lookup_failed.as_ref() != Some(&failed_key) {
-                            self.selected_task_lookup_failed = Some(failed_key);
-                            changed = true;
-                        }
-                    } else if !has_more || self.detail.lookup_settled(&st.task_id, &st.task_key) {
-                        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
-                        self.pending_conversation = None;
-                        self.selected_task = None;
-                        self.selected_task_lookup_failed = None;
-                        changed = true;
-                    } else if (self.visible || self.reader.is_open())
-                        && !self.detail.busy()
-                        && self.selected_task_lookup_failed.as_ref() != Some(&failed_key)
-                    {
-                        self.detail.lookup_task(
-                            (!st.task_id.is_empty()).then_some(st.task_id.as_str()),
-                            (!st.task_key.is_empty()).then_some(st.task_key.as_str()),
-                        );
-                        started_lookup = true;
-                    }
+                    self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+                    self.pending_conversation = None;
+                    self.selected_task = None;
+                    changed = true;
                 }
             }
-        }
-        // A direct reader link takes precedence over filling the rest of the panel.
-        if (started_lookup
-            || (self.visible || self.reader.is_graph_open()) && self.detail.continue_tasks())
-            && let Some(snapshot) = &self.detail.snapshot
-            && let Some(project) = self
-                .project
-                .as_deref()
-                .or(Some(snapshot.header.root.project_id()))
-                .map(str::to_owned)
-        {
-            let target_id = snapshot.header.root.id.clone();
-            changed |= self.detail.poll(
-                &self.backend,
-                &project,
-                &target_id,
-                None,
-                &self.reads,
-                &self.wake,
-            );
         }
         changed
     }

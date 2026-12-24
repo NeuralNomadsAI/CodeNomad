@@ -17,6 +17,9 @@ use super::{LaunchConfig, ManagedRenewal, config, runtime};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const VERSION_UPGRADE_GRACE: Duration = Duration::from_secs(5);
+/// What a closing window gives a server it is starting again to publish, before ending it. With
+/// one attach already under way, this stays within what `settle_server_starts` allows.
+const CLOSING_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 7 });
 
 pub(crate) struct DetachedHost {
     pub(crate) backend: Backend,
@@ -25,9 +28,11 @@ pub(crate) struct DetachedHost {
     pub(crate) cookie_name: String,
     pub(crate) session_id: Option<String>,
     pub(crate) identity: crate::platform::automation::HostIdentity,
+    pub(crate) start_id: String,
 }
 
 pub(crate) struct RenewedSession {
+    pub(crate) start_id: String,
     pub(crate) url: String,
     pub(crate) cookie_name: String,
     pub(crate) session_id: String,
@@ -97,6 +102,7 @@ fn try_attach_existing(
         cookie_name,
         session_id,
         identity: identity.clone(),
+        start_id: record.start_id,
     })
 }
 
@@ -169,11 +175,22 @@ pub(crate) fn connect_or_start(
     config: &LaunchConfig,
     stopping: &AtomicBool,
 ) -> io::Result<DetachedHost> {
+    attach_or_start(config, stopping, true)
+}
+
+/// The launch path for a window that lost its server. It never stops a running server of another
+/// version (an open window joins it) and never starts one that no record shows to have died.
+pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result<DetachedHost> {
+    attach_or_start(config, stopping, false)
+}
+
+fn attach_or_start(
+    config: &LaunchConfig,
+    stopping: &AtomicBool,
+    launching: bool,
+) -> io::Result<DetachedHost> {
     if stopping.load(Ordering::SeqCst) {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "Backend startup cancelled",
-        ));
+        return Err(cancelled());
     }
     let data_dir = config
         .config_file
@@ -182,27 +199,58 @@ pub(crate) fn connect_or_start(
     let expected_version = crate::platform::updater::current_app_version();
     let identity = make_identity(config);
 
-    if let Some(host) = try_attach_existing(data_dir, expected_version, true, &identity) {
+    if let Some(host) = try_attach_existing(data_dir, expected_version, launching, &identity) {
         return Ok(host);
     }
 
-    let mut spawned = if !runtime::is_server_lock_held(data_dir) {
-        Some(spawn_detached(config)?)
-    } else {
+    // Nothing is started for a closing window, nor again after a deliberate stop. A server that
+    // stops removes its record before it releases the lock: callers read the lock first.
+    let start = || {
+        if stopping.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        if !launching && runtime::read_verified(data_dir).is_none() {
+            return Err(server_stopped());
+        }
+        spawn_detached(config)
+    };
+    let mut spawned = if runtime::is_server_lock_held(data_dir) {
         None
+    } else {
+        Some(start()?)
     };
 
     let deadline = Instant::now() + config.startup_timeout;
     let mut respawned = false;
+    let mut closing = None;
     loop {
         if stopping.load(Ordering::SeqCst) {
-            reap_in_background(spawned);
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Backend startup cancelled",
-            ));
+            let Some(child) = spawned.as_mut().filter(|_| !launching) else {
+                reap_in_background(spawned);
+                return Err(cancelled());
+            };
+            // A server this window starts again is waited for, so that Quit Completely finds it
+            // once published. One still unpublished after the grace would outlive the quit.
+            if matches!(child.try_wait(), Ok(None))
+                && runtime::read_verified(data_dir).is_none_or(|record| record.pid != child.id())
+            {
+                if closing.get_or_insert_with(Instant::now).elapsed() >= CLOSING_GRACE {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(cancelled());
+                }
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
+            }
         }
         if let Some(host) = try_attach_existing(data_dir, expected_version, false, &identity) {
+            // Another window's server answered. Ours, still starting, would take the lock once
+            // that one stops, and serve after Quit Completely.
+            if let Some(child) = spawned.as_mut()
+                && runtime::read_verified(data_dir).is_some_and(|record| record.pid != child.id())
+            {
+                let _ = child.kill();
+            }
             reap_in_background(spawned);
             return Ok(host);
         }
@@ -218,7 +266,7 @@ pub(crate) fn connect_or_start(
         } else if spawned.is_none() && !respawned && !runtime::is_server_lock_held(data_dir) {
             // The competing daemon exited before publishing runtime.json; take over once.
             respawned = true;
-            spawned = Some(spawn_detached(config)?);
+            spawned = Some(start()?);
         }
         if Instant::now() >= deadline {
             reap_in_background(spawned);
@@ -229,6 +277,14 @@ pub(crate) fn connect_or_start(
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "Backend startup cancelled")
+}
+
+fn server_stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "Desktop server stopped")
 }
 
 /// Renews a managed local session against an autonomous desktop daemon via `<data>/runtime.json`.
@@ -254,6 +310,7 @@ pub(crate) fn renew_session(data_dir: &Path) -> (ManagedRenewal, Option<RenewedS
         Ok(backend) => (
             ManagedRenewal::Renewed(backend),
             Some(RenewedSession {
+                start_id: record.start_id,
                 url: record.url,
                 cookie_name,
                 session_id,
@@ -264,324 +321,4 @@ pub(crate) fn renew_session(data_dir: &Path) -> (ManagedRenewal, Option<RenewedS
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn detached_command_uses_desktop_daemon_without_native_parent() {
-        let exe = std::env::current_exe().unwrap();
-        let root =
-            std::env::temp_dir().join(format!("codenomad-detached-cmd-{}", std::process::id()));
-        let cfg = LaunchConfig::explicit(
-            exe,
-            root.clone(),
-            root.join("config.yaml"),
-            "stable",
-            BTreeMap::new(),
-        )
-        .unwrap();
-        let cmd = build_detached_command(&cfg).unwrap();
-        let args: Vec<_> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert!(args.contains(&"serve".to_owned()));
-        assert!(args.contains(&"--desktop-daemon".to_owned()));
-        assert!(args.contains(&"--host-from-config".to_owned()));
-        let envs: Vec<_> = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().into_owned(),
-                    v.map(|x| x.to_string_lossy().into_owned()),
-                )
-            })
-            .collect();
-        assert!(
-            !envs
-                .iter()
-                .any(|(k, v)| k == "CODENOMAD_NATIVE_PARENT" && v.is_some()),
-            "detached daemon must not set CODENOMAD_NATIVE_PARENT"
-        );
-    }
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "codenomad-detached-{label}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn test_identity() -> crate::platform::automation::HostIdentity {
-        crate::platform::automation::HostIdentity {
-            native_identity: "rune:test".to_owned(),
-            run_id: "run-test".to_owned(),
-        }
-    }
-
-    #[test]
-    fn try_attach_existing_exchanges_token_before_authenticated_meta() {
-        use std::io::{Read, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-
-        let dir = temp_dir("attach-token");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let record = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "startId": "start-a",
-            "url": format!("http://127.0.0.1:{port}"),
-            "serverId": "srv-a",
-            "serverVersion": "2.0.8",
-            "cookieName": "codenomad_session",
-            "attachToken": "tok-a"
-        });
-        std::fs::write(
-            dir.join(runtime::RUNTIME_FILE),
-            serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
-
-        let server = std::thread::spawn(move || {
-            let (mut s1, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let n1 = s1.read(&mut buf).unwrap();
-            let req1 = String::from_utf8_lossy(&buf[..n1]);
-            assert!(req1.starts_with("POST /api/auth/token HTTP/1.1"));
-            assert!(req1.contains("X-CodeNomad-Expected-Server-Id: srv-a\r\n"));
-            s1.write_all(
-                b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=sess-a; HttpOnly\r\nContent-Length: 2\r\n\r\n{}",
-            )
-            .unwrap();
-            drop(s1);
-
-            let (mut s2, _) = listener.accept().unwrap();
-            let n2 = s2.read(&mut buf).unwrap();
-            let req2 = String::from_utf8_lossy(&buf[..n2]);
-            assert!(req2.starts_with("GET /api/meta HTTP/1.1"));
-            assert!(req2.contains("Cookie: codenomad_session=sess-a\r\n"));
-            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"serverId\":\"srv-a\"}")
-                .unwrap();
-        });
-
-        let host = try_attach_existing(&dir, "2.0.8", false, &test_identity()).unwrap();
-        assert_eq!(host.cookie_name, "codenomad_session");
-        assert_eq!(host.session_id.as_deref(), Some("sess-a"));
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn try_attach_existing_without_token_probes_public_auth_status() {
-        use std::io::{Read, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-
-        let dir = temp_dir("attach-password");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let record = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "startId": "start-pw",
-            "url": format!("http://127.0.0.1:{port}"),
-            "serverId": "srv-pw",
-            "serverVersion": "2.0.8",
-            "cookieName": "codenomad_session",
-            "attachToken": null
-        });
-        std::fs::write(
-            dir.join(runtime::RUNTIME_FILE),
-            serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
-
-        let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let n = s.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
-            assert!(req.starts_with("GET /api/auth/status HTTP/1.1"));
-            assert!(req.contains("X-CodeNomad-Expected-Server-Id: srv-pw\r\n"));
-            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{\"authenticated\":false}")
-                .unwrap();
-        });
-
-        let host = try_attach_existing(&dir, "2.0.8", false, &test_identity()).unwrap();
-        assert_eq!(host.session_id, None);
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_refused_attach_token_opens_the_window_without_a_session() {
-        use std::io::{Read, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-
-        let dir = temp_dir("attach-revoked");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let record = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "startId": "start-revoked",
-            "url": format!("http://127.0.0.1:{port}"),
-            "serverId": "srv-pw",
-            "serverVersion": "2.0.8",
-            "cookieName": "codenomad_session",
-            "attachToken": "revoked-tok"
-        });
-        std::fs::write(
-            dir.join(runtime::RUNTIME_FILE),
-            serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
-
-        let server = std::thread::spawn(move || {
-            for (path, reply) in [
-                (
-                    "POST /api/auth/token",
-                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
-                ),
-                (
-                    "GET /api/auth/status",
-                    "HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{\"authenticated\":false}",
-                ),
-            ] {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 1024];
-                let n = stream.read(&mut buf).unwrap();
-                assert!(String::from_utf8_lossy(&buf[..n]).starts_with(path));
-                stream.write_all(reply.as_bytes()).unwrap();
-            }
-        });
-
-        let host = try_attach_existing(&dir, "2.0.8", false, &test_identity());
-        assert_eq!(host.expect("attached").session_id, None);
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn renew_session_classifies_denied_via_public_auth_status() {
-        use std::io::{Read, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-
-        let dir = temp_dir("renew-denied");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let record = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "startId": "start-r",
-            "url": format!("http://127.0.0.1:{port}"),
-            "serverId": "srv-r",
-            "serverVersion": "2.0.8",
-            "cookieName": "codenomad_session",
-            "attachToken": "revoked-tok"
-        });
-        std::fs::write(
-            dir.join(runtime::RUNTIME_FILE),
-            serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
-
-        let server = std::thread::spawn(move || {
-            let (mut s1, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = s1.read(&mut buf).unwrap();
-            s1.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
-                .unwrap();
-            drop(s1);
-
-            let (mut s2, _) = listener.accept().unwrap();
-            let n2 = s2.read(&mut buf).unwrap();
-            let req2 = String::from_utf8_lossy(&buf[..n2]);
-            assert!(req2.starts_with("GET /api/auth/status HTTP/1.1"));
-            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{\"authenticated\":false}")
-                .unwrap();
-        });
-
-        let (outcome, session) = renew_session(&dir);
-        assert!(matches!(outcome, ManagedRenewal::Denied));
-        assert!(session.is_none());
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn try_attach_existing_stops_a_server_of_another_version() {
-        use std::fs::OpenOptions;
-        use std::io::{Read, Write};
-        use std::net::{Ipv4Addr, TcpListener};
-
-        let dir = temp_dir("version-restart");
-        let lock_path = dir.join(runtime::LOCK_FILE);
-        let lock_file = {
-            let mut opts = OpenOptions::new();
-            opts.read(true).write(true).create(true);
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                opts.share_mode(0);
-            }
-            let file = opts.open(&lock_path).unwrap();
-            #[cfg(not(windows))]
-            file.try_lock().unwrap();
-            file
-        };
-        assert!(runtime::is_server_lock_held(&dir));
-
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let record = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "startId": "start-old",
-            "url": format!("http://127.0.0.1:{port}"),
-            "serverId": "srv-old",
-            "serverVersion": "2.0.7",
-            "cookieName": "codenomad_session",
-            "attachToken": "tok-upgrade"
-        });
-        let runtime_path = dir.join(runtime::RUNTIME_FILE);
-        std::fs::write(&runtime_path, serde_json::to_vec(&record).unwrap()).unwrap();
-
-        let server_runtime = runtime_path.clone();
-        let server = std::thread::spawn(move || {
-            let mut buf = [0u8; 1024];
-            let (mut s, _) = listener.accept().unwrap();
-            let n = s.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
-            assert!(req.starts_with("POST /api/auth/token HTTP/1.1"));
-            s.write_all(
-                b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=up; HttpOnly\r\nContent-Length: 2\r\n\r\n{}",
-            )
-            .unwrap();
-            drop(s);
-
-            let (mut s, _) = listener.accept().unwrap();
-            let n = s.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
-            assert!(req.starts_with("POST /api/host/shutdown HTTP/1.1"));
-            assert!(req.contains("Cookie: codenomad_session=up\r\n"));
-            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                .unwrap();
-            let _ = std::fs::remove_file(&server_runtime);
-            drop(lock_file);
-        });
-
-        assert!(try_attach_existing(&dir, "2.0.8", true, &test_identity()).is_none());
-        assert!(!runtime_path.exists());
-        assert!(!runtime::is_server_lock_held(&dir));
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

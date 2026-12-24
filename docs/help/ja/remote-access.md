@@ -83,7 +83,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 UI を別途ホストしている場合は、サーバーを更新する前に UI をデプロイし、開いているタブとウィンドウを再読み込みしてください。サーバーが UI を配信する場合は、更新後に再読み込みしてください。
 
-リモートコントロールの管理（`/api/remote-control/`）、プラグインブリッジ（`/api/opencode-plugin/`）、リモートウィンドウプロキシ（`/api/remote-proxy/`）、パスワード変更、トークンによる初期設定にはホストのループバックを使います。SideCar ページ（`/sidecars/`）と WebSocket も既定でループバックを使います。[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)で設定済みのエイリアスも含めて許可するには、ホストの **設定 → SideCar** で **HTTPS で SideCar を開く** をオンにします。トンネルは両方をブロックします。
+リモートコントロールの管理（`/api/remote-control/`）、リモートウィンドウプロキシ（`/api/remote-proxy/`）、パスワード変更、トークンによる初期設定にはホストのループバックを使います。SideCar ページ（`/sidecars/`）と WebSocket も既定でループバックを使います。[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)で設定済みのエイリアスも含めて許可するには、ホストの **設定 → SideCar** で **HTTPS で SideCar を開く** をオンにします。トンネルは両方をブロックします。
 
 `/api/sidecars` 登録 API は、ローカルクライアントとペアリング済み端末で利用できます。Web プレビュー（`/previews/`）には、有効なケイパビリティトークンと、ホスト側で有効にした **Web プレビュー** の設定が必要です。サーバー管理については、[リモートサーバーを保存する](#saved-servers)を参照してください。
 

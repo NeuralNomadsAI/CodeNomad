@@ -213,11 +213,7 @@ fn progress_section<S: 'static>(
         };
         let selector = ContentSelector::report(report.id.clone(), "summary");
         let view = panel.reader.body_view(project_id, mission_id, &selector);
-        let complete = view
-            .body
-            .filter(|b| b.utf16_len >= b.characters)
-            .map(|b| b.text.as_str());
-        if report.body("summary").is_some_and(|b| b.characters > 0) && complete.is_none() {
+        if report.body("summary").is_some_and(|b| b.characters > 0) && view.text.is_none() {
             all_complete = false;
         }
         if view.status == BodyStatus::Error {
@@ -226,7 +222,7 @@ fn progress_section<S: 'static>(
                 format!("progress-{name}-{}", report.id),
             ));
         }
-        let summary = complete.or_else(|| report.excerpt()).unwrap_or_default();
+        let summary = view.text.or_else(|| report.excerpt()).unwrap_or_default();
         parts.push(if summary.is_empty() {
             title.to_owned()
         } else {
@@ -271,30 +267,25 @@ pub(super) fn reader_task_link<S: 'static>(
     label: &str,
     key: String,
     mission_id: &str,
+    // A link to a step the plan no longer has is disabled.
     target: Option<&Task>,
     task_key: &str,
-    disabled: bool,
     scoped: &Scoped<S>,
 ) -> El {
     let mid = mission_id.to_owned();
     let tid = target.map(|t| t.id.clone());
     let tkey = task_key.to_owned();
     let owner = scoped.clone();
-    mtheme::reader_task_link(label, disabled, move |s: &mut S, tx: &mut Tx| {
-        if let Some(p) = owner.get(s) {
-            if let Some(tid) = &tid {
-                p.selected_task = Some(SelectedTask {
-                    mission_id: mid.clone(),
-                    task_id: tid.clone(),
-                    task_key: tkey.clone(),
-                });
-                p.detail.cancel_lookup();
-                p.acknowledge_task(&mid, tid, &tkey);
-                p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
-                tx.focus("mission-reader-close", tx.focus_visible());
-            } else {
-                p.reader.request_task_lookup(mid.clone(), tkey.clone());
-            }
+    mtheme::reader_task_link(label, tid.is_none(), move |s: &mut S, tx: &mut Tx| {
+        if let (Some(tid), Some(p)) = (&tid, owner.get(s)) {
+            p.selected_task = Some(SelectedTask {
+                mission_id: mid.clone(),
+                task_id: tid.clone(),
+                task_key: tkey.clone(),
+            });
+            p.acknowledge_task(&mid, tid, &tkey);
+            p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
+            tx.focus("mission-reader-close", tx.focus_visible());
             p.wake();
         }
     })
@@ -308,25 +299,21 @@ pub(super) fn task_links_row<S: 'static>(
     prefix: &str,
     keys: &[&str],
 ) -> Option<El> {
-    let has_offpage = snapshot.tasks.len() < snapshot.header.tasks.page.total;
     let mut seen = HashSet::new();
     let mut buttons = Vec::new();
     for &key in keys {
         if !seen.insert(key) {
             continue;
         }
-        let target = snapshot.tasks.find_by_key(key);
-        if target.is_none() && !has_offpage {
+        let Some(target) = snapshot.tasks.find_by_key(key) else {
             continue;
-        }
-        let label = target.map(task_display_name).unwrap_or(key);
+        };
         buttons.push(reader_task_link(
-            label,
+            task_display_name(target),
             format!("mission-reader-{prefix}-{key}"),
             mission_id,
-            target,
+            Some(target),
             key,
-            false,
             scoped,
         ));
     }

@@ -159,10 +159,10 @@ export async function runAndroidNativeServe({
   // A password someone types on a phone may be given; the server still listens on loopback only.
   assert(values.password===undefined||values.password.length>=8,'Pass --password of at least 8 characters')
   const password=values.password??randomUUID(),nativePassword=randomUUID(),requests=path.join(profile,'native-requests.log')
-  const upstream=await syntheticOpenCode({project,password:nativePassword,requests})
+  const upstream=await syntheticOpenCode({project,password:nativePassword,requests,root:profile})
   let server
   try{
-    const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
+    const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,OPENCODE_DB:upstream.database,
       CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
     const launch=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env,{
       mockSpawn:spawnChild!==spawn,

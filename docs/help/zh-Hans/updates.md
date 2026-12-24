@@ -35,10 +35,10 @@
 
 1. 确认 `codenomad-rs` 的运行方式（发行版二进制文件或源码构建），并保存依赖该后端的所有工作。
 2. 使用常规进程或服务控制停止正在运行的 `codenomad-rs` 进程。
-3. 用同一个服务器归档替换 `codenomad-rs` 二进制文件，以及旁边的 `public/` 和 `plugins/` 两个目录。若从源码构建，请参阅[从源码构建](support.md#build-from-source)。
+3. 用同一个服务器归档替换 `codenomad-rs` 二进制文件，以及旁边的 `public/` 目录。若从源码构建，请参阅[从源码构建](support.md#build-from-source)。
 4. 使用相同的 `--config` 路径、认证和 TLS 标志重新启动 `codenomad-rs`；参阅[独立服务器](server.md)。
 
-受支持的独立安装可通过 `codenomad-rs --upgrade` 替换二进制文件、网页界面包和内置插件。渠道优先取自命令参数，其次是 `CODENOMAD_UPDATE_FEED`，最后根据已安装版本选择默认值。设置中的 **更新通道** 控制应用提供哪些版本。参阅[独立服务器](server.md)。
+受支持的独立安装可通过 `codenomad-rs --upgrade` 替换二进制文件和网页界面包。渠道优先取自命令参数，其次是 `CODENOMAD_UPDATE_FEED`，最后根据已安装版本选择默认值。设置中的 **更新通道** 控制应用提供哪些版本。参阅[独立服务器](server.md)。
 
 ## 单独维护 OpenCode {#opencode-separate}
 

@@ -332,14 +332,14 @@ async fn fixture_replaces_a_legacy_unix_npm_installation() {
     let platform = if cfg!(target_os = "macos") { "darwin" } else { "linux" };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     let platform_name = format!("@opencode/cli-{platform}-{arch}");
-    let dependencies = std::collections::BTreeMap::from([(platform_name.clone(), "2.4.99")]);
+    let dependencies = std::collections::BTreeMap::from([(platform_name.clone(), "2.6.99")]);
     let manifests = [
         (
             "@opencode/cli",
-            json!({"name":"@opencode/cli","version":"2.4.99",
+            json!({"name":"@opencode/cli","version":"2.6.99",
             "bin":{"opencode":"./bin/opencode.exe"},"optionalDependencies":dependencies}),
         ),
-        (platform_name.as_str(), json!({"name":platform_name,"version":"2.4.99"})),
+        (platform_name.as_str(), json!({"name":platform_name,"version":"2.6.99"})),
     ];
     let mut routes = axum::Router::new();
     for (index, (name, manifest)) in manifests.into_iter().enumerate() {
@@ -347,7 +347,7 @@ async fn fixture_replaces_a_legacy_unix_npm_installation() {
         let package = directory.join("package");
         fs::create_dir_all(package.join("bin")).unwrap();
         fs::write(package.join("package.json"), manifest.to_string()).unwrap();
-        fs::write(package.join("bin/opencode"), "#!/bin/sh\nprintf '2.4.99\\n'\n").unwrap();
+        fs::write(package.join("bin/opencode"), "#!/bin/sh\nprintf '2.6.99\\n'\n").unwrap();
         fs::set_permissions(package.join("bin/opencode"), fs::Permissions::from_mode(0o700)).unwrap();
         let file = directory.join("package.tgz");
         assert!(
@@ -362,8 +362,8 @@ async fn fixture_replaces_a_legacy_unix_npm_installation() {
         let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
         let package_route = format!("/{}", name.replace('/', "%2f"));
         let archive = format!("{index}.tgz");
-        let packument = json!({"dist-tags":{"latest":"2.4.99"}, "versions":{"2.4.99":{
-            "name":name,"version":"2.4.99","dist":{"tarball":format!("{registry_url}{archive}"),"integrity":integrity}
+        let packument = json!({"dist-tags":{"latest":"2.6.99"}, "versions":{"2.6.99":{
+            "name":name,"version":"2.6.99","dist":{"tarball":format!("{registry_url}{archive}"),"integrity":integrity}
         }}});
         routes = routes
             .route(&package_route, axum::routing::get(move || async move { axum::Json(packument) }))
@@ -401,7 +401,7 @@ async fn fixture_replaces_a_legacy_unix_npm_installation() {
         .unwrap();
     assert_eq!(response["success"], true, "{response}");
     assert!(!previous.exists());
-    assert_eq!(fs::read_to_string(shim).unwrap(), "#!/bin/sh\nprintf '2.4.99\\n'\n");
+    assert_eq!(fs::read_to_string(shim).unwrap(), "#!/bin/sh\nprintf '2.6.99\\n'\n");
     server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
 }
@@ -577,66 +577,6 @@ async fn injected_opencode_refuses_a_derived_config_path_outside_the_root() {
 }
 
 #[tokio::test]
-async fn injected_opencode_refuses_storage_from_a_copied_managed_plugin_shim() {
-    let scratch = Scratch(scratch("escaped-plugin"));
-    let root = scratch.0.join("fixture");
-    let config = root.join("native-config");
-    let foreign = scratch.0.join("foreign/codenomad");
-    let assets = root.join("assets");
-    fs::create_dir_all(config.join("plugins")).unwrap();
-    fs::create_dir_all(&foreign).unwrap();
-    fs::create_dir_all(assets.join("codenomad")).unwrap();
-    fs::write(assets.join("codenomad/plugin.mjs"), "test bundle").unwrap();
-    let old = reqwest::Url::from_file_path(foreign.join(format!("{}.mjs", "a".repeat(64)))).unwrap();
-    let shim = format!(
-        "// Managed by CodeNomad: codenomad lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
-        json!(old.as_str()),
-        json!(foreign.join("presence"))
-    );
-    let entry = config.join("plugins/codenomad.ts");
-    fs::write(&entry, &shim).unwrap();
-    let discovery = config.clone();
-    let stub = axum::Router::new().route(
-        "/api/config",
-        axum::routing::get(move || async move { axum::Json(json!([{"type":"directory","path":discovery}])) }),
-    );
-    let (url, proof) = owned_mock(&root, stub).await;
-    let identity = root.join("identity.json");
-    let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
-    let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
-        cmd.env("CNRS_FIXTURE_URL", url)
-            .env("CNRS_FIXTURE_PROOF", proof)
-            .env("CNRS_FIXTURE_PASSWORD", "private-password")
-            .env("CNRS_SERVER_PASSWORD", "fixture-only")
-            .env("CNRS_FIXTURE_STDIN_STOP", "1")
-            .env("CNRS_PLUGIN_PROFILE_ROOT", &root)
-            .env("CNRS_PLUGIN_ASSETS", &assets)
-            .env("CNRS_PROVISION_PLUGINS", "codenomad");
-    });
-    assert!(server.line().await.starts_with("http://127.0.0.1:"));
-    let status_file = identity.with_extension("data").join("plugin-provision.json");
-    let status: Value = timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(bytes) = fs::read(&status_file)
-                && let Ok(status) = serde_json::from_slice::<Value>(&bytes)
-                && !status["error"].is_null()
-            {
-                break status;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(status["state"], "failed");
-    assert!(status["error"].as_str().unwrap().contains("Path escapes the private fixture root"), "{status}");
-    assert_eq!(fs::read_to_string(entry).unwrap(), shim);
-    assert_eq!(fs::read_dir(foreign).unwrap().count(), 0);
-    server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
-    assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
-}
-
-#[tokio::test]
 async fn injected_opencode_cannot_use_host_setup() {
     let scratch = Scratch(scratch("private-opencode"));
     let root = &scratch.0;
@@ -661,7 +601,7 @@ async fn injected_opencode_cannot_use_host_setup() {
 
     let registry = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let registry_url = format!("http://{}/", registry.local_addr().unwrap());
-    let routes = axum::Router::new().fallback(|| async { axum::Json(json!({"dist-tags": {"latest": "2.4.99"}})) });
+    let routes = axum::Router::new().fallback(|| async { axum::Json(json!({"dist-tags": {"latest": "2.6.99"}})) });
     tokio::spawn(async move { axum::serve(registry, routes).await.unwrap() });
     let npmrc = fixture.join("user.npmrc");
     fs::write(&npmrc, "@opencode:registry=http://127.0.0.1:9/\n").unwrap();
@@ -762,7 +702,7 @@ async fn injected_opencode_cannot_use_host_setup() {
     }
     assert!(!marker.exists());
     let update: Value = get("/api/opencode/update").send().await.unwrap().json().await.unwrap();
-    assert_eq!(update["latestVersion"], "2.4.99", "{update}");
+    assert_eq!(update["latestVersion"], "2.6.99", "{update}");
     let prefix = dunce::canonicalize(fixture).unwrap().join("npm-prefix");
     let binary = Path::new(update["binaryPath"].as_str().unwrap());
     assert!(binary.starts_with(&prefix), "{update}");

@@ -58,6 +58,9 @@ pub struct App {
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
     /// Why the Missions the plugin paused for this server are not in its record yet.
     pub missions_held: Lock<Option<String>>,
+    /// Scripted answers of the Mission engine, for the tests of the HTTP routes.
+    #[cfg(test)]
+    pub mission_script: std::sync::OnceLock<Box<dyn Fn(&str, Value) -> (Status, Value) + Send + Sync>>,
     /// Conversations that started to work since the tool links last looked where they are.
     pub link_callers: Lock<HashSet<String>>,
     /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
@@ -77,8 +80,7 @@ pub struct App {
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
-    /// The published automation bridge token.
-    pub bridge_token: Option<String>,
+    /// The inspection receipts of the automation tools.
     pub automation_pins: crate::automation::Pins,
     /// The window each conversation inspected, for the automation tools this server answers.
     pub(crate) automation_selections: crate::automation::Selections,
@@ -278,7 +280,6 @@ impl App {
             telegram,
             discord,
             slack,
-            bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
@@ -307,9 +308,11 @@ impl App {
             history_placements: Default::default(),
             file_watches: Lock::new(watches),
             file_reader: Semaphore::new(1),
-            mission_reads: crate::config::serve() || crate::bench::missions_read(),
+            mission_reads: crate::config::answers_missions() || crate::bench::missions_read(),
             missions: Default::default(),
             missions_held: Default::default(),
+            #[cfg(test)]
+            mission_script: Default::default(),
             link_callers: Default::default(),
             link_places: Default::default(),
             link_served: Default::default(),
@@ -444,9 +447,6 @@ impl App {
     }
     pub fn current_binary(&self) -> PathBuf {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())
-    }
-    pub async fn prepare_extensions(self: &Arc<Self>, endpoint: &Arc<crate::opencode_wire::Endpoint>) {
-        crate::bundled_plugins::lifecycle::prepare(self, endpoint).await;
     }
     pub async fn adopt_configured_opencode_binary(self: &Arc<Self>) {
         crate::opencode::adopt_configured_binary(self).await;

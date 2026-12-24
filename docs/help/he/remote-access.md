@@ -83,7 +83,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 אם הממשק מתארח בנפרד, פרסו אותו וטענו מחדש את הכרטיסיות והחלונות הפתוחים לפני עדכון השרת. אם השרת מספק את הממשק, טענו אותם מחדש אחרי העדכון.
 
-השתמשו ב־loopback של המארח לניהול השליטה מרחוק (`/api/remote-control/`), גשר תוספים (`/api/opencode-plugin/`), מתווכי חלונות מרוחקים (`/api/remote-proxy/`), שינוי סיסמה ואתחול באסימון. דפי SideCar ‏(`/sidecars/`) וחיבורי WebSocket משתמשים כברירת מחדל ב־loopback. במארח, הפעילו **פתיחת SideCars דרך HTTPS** ב־**הגדרות → SideCars** כדי לאפשר אותם ב[דפדפנים שצומדו ב־HTTPS ישיר](remote-control.md#direct-https), כולל בכינויים שהוגדרו. המנהרה חוסמת את שניהם.
+השתמשו ב־loopback של המארח לניהול השליטה מרחוק (`/api/remote-control/`), מתווכי חלונות מרוחקים (`/api/remote-proxy/`), שינוי סיסמה ואתחול באסימון. דפי SideCar ‏(`/sidecars/`) וחיבורי WebSocket משתמשים כברירת מחדל ב־loopback. במארח, הפעילו **פתיחת SideCars דרך HTTPS** ב־**הגדרות → SideCars** כדי לאפשר אותם ב[דפדפנים שצומדו ב־HTTPS ישיר](remote-control.md#direct-https), כולל בכינויים שהוגדרו. המנהרה חוסמת את שניהם.
 
 ממשקי הרישום `/api/sidecars` זמינים ללקוחות מקומיים ולמכשירים מצומדים. תוכן תצוגות מקדימות (`/previews/`) דורש אסימון יכולת תקף ואת הפעלת **תצוגות מקדימות של אתרים** במארח. לניהול שרתים ראו [שמירת שרת מרוחק](#saved-servers).
 

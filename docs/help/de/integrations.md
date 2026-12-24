@@ -25,10 +25,6 @@ Server, die OAuth erfordern, zeigen **Anmeldung erforderlich**. Wenn OpenCode ei
 
 ## Plugins global oder projektbezogen aktivieren {#plugins}
 
-Von CodeNomad verwaltete Plugins erscheinen außerhalb der gewöhnlichen Plugin-Liste und ihrer Aktivierungs-, Aktualisierungs- und Entfernungsaktionen.
-
-Bei **CodeNomad-Plugins erfordern Aufmerksamkeit** öffnen Sie **i** für Details. Ein deaktiviertes Plugin bietet **Erneut aktivieren**; prüfen Sie vorher den angezeigten Konfigurationsbereich.
-
 1. [Fügen Sie das Plugin hinzu](#plugin-sources) oder deklarieren Sie es in der OpenCode-Konfiguration; öffnen Sie dann **Status → Plugins**.
 2. Zeigen Sie auf den Namen oder fokussieren Sie ihn, um Quelle, Laufzeitfehler und Konfigurationszieldetails zu prüfen.
 3. Schalten Sie **Global** oder **Projekt** bewusst um. Warten Sie den Schreibvorgang ab und verwenden Sie bei unklarem Zustand **Plugin-Steuerung aktualisieren**.
@@ -51,7 +47,7 @@ Zum Entfernen öffnen Sie das Menü neben dem Namen und wählen **Aus Global ent
 
 Der Code des Plugins läuft mit Ihren Rechten in OpenCode. Ein **Projekt**-Eintrag läuft jedes Mal, wenn dieser Ordner in OpenCode geöffnet wird, und Pakete mit Teilen für die OpenCode-Desktop-App laden diese nur aus **Global**; der Tooltip weist darauf hin, wenn ein solches Paket anderswo deklariert ist. Lokale Pfade, Konfigurationsvariablen und Plugin-IDs werden hier abgelehnt: Deklarieren Sie lokale Plugins in der Konfigurationsdatei. Ein Paket, das bereits in einer für diese Location geltenden Konfiguration deklariert ist, wird abgelehnt, unabhängig von Version, Bereich oder Form.
 
-Die installierte Paketversion erscheint neben dem Plugin-Namen. Bei Git-Plugins enthalten die Details den Commit; ist die Version nicht verfügbar, erscheint der siebenstellige Commit neben dem Namen. Zeigen Sie auf den Namen oder fokussieren Sie ihn, um Details, **Update verfügbar** und bei einer fehlgeschlagenen Installation den Fehler mit seiner Referenz im OpenCode-Protokoll zu sehen.
+Die installierte Paketversion erscheint neben dem Plugin-Namen. Bei Git-Plugins erscheint dort stattdessen der siebenstellige Commit, und die Details enthalten den Commit. Zeigen Sie auf den Namen oder fokussieren Sie ihn, um Details, **Update verfügbar** und bei einer fehlgeschlagenen Installation den Fehler mit seiner Referenz im OpenCode-Protokoll zu sehen.
 
 ## Skills anhängen {#skills}
 

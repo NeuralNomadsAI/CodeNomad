@@ -7,6 +7,8 @@ mod tests;
 pub use owner::start;
 
 use codenomad_client::Receiver;
+#[cfg(not(mobile))]
+use std::time::{Duration, Instant};
 use std::{
     path::PathBuf,
     sync::{
@@ -84,6 +86,31 @@ pub(super) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
     SHUTDOWN_DAEMON_ON_EXIT.store(true, Ordering::Release);
 }
 
+/// Renewals with the local server under way, each with its window's stop flag.
+#[cfg(not(mobile))]
+fn renewals() -> &'static Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> {
+    static RENEWALS: Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> = Mutex::new(Vec::new());
+    &RENEWALS
+}
+
+/// Run before this window gives up its place among the open ones: nothing more is started, and a
+/// server it is starting gets to publish itself, so that Quit Completely, here or in another
+/// window, finds it, or is ended (`detached::rejoin`). Bounded under the 15 s a quitting window
+/// waits for the others.
+#[cfg(not(mobile))]
+pub(super) fn settle_server_starts() {
+    let Ok(pending) = renewals().lock().map(|mut list| std::mem::take(&mut *list)) else {
+        return;
+    };
+    for (stopping, _) in &pending {
+        stopping.store(true, Ordering::SeqCst);
+    }
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline && pending.iter().any(|(_, worker)| !worker.is_finished()) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 enum HostCommand {
     CloseReason(String),
     Stop,
@@ -137,32 +164,78 @@ pub fn finish() {
             let _ = crate::host::runtime::request_graceful_shutdown_with_cookie(
                 &handle.data_dir,
                 cookie.as_deref(),
-                std::time::Duration::from_secs(5),
+                Duration::from_secs(5),
             );
         }
     }
 }
 
-#[derive(Debug)]
+/// What the local server's watch and renewal leave for the window.
+#[derive(Debug, Default)]
+pub(crate) struct ServerSignals {
+    /// Another server runs, or the window's died.
+    pub(crate) changed: AtomicBool,
+    /// The renewed session is with another server process.
+    pub(crate) replaced: AtomicBool,
+}
+
 pub struct LocalHost {
     stopping: Arc<AtomicBool>,
     commands: Option<mpsc::Sender<HostCommand>>,
     state_directory: Option<PathBuf>,
+    signals: Arc<ServerSignals>,
     #[cfg(not(mobile))]
-    detached_data_dir: Option<PathBuf>,
+    reattach: Option<Arc<crate::host::reattach::Reattach>>,
+}
+impl std::fmt::Debug for LocalHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalHost").finish_non_exhaustive()
+    }
 }
 impl LocalHost {
     pub fn state_directory(&self) -> Option<PathBuf> {
         self.state_directory.clone()
     }
     #[cfg(not(mobile))]
-    pub(super) fn detached(state_directory: Option<PathBuf>, data_dir: PathBuf) -> Self {
+    pub(super) fn detached(
+        state_directory: Option<PathBuf>,
+        config: crate::host::LaunchConfig,
+        data_dir: PathBuf,
+        start_id: String,
+        wake: rune::Waker,
+    ) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let signals = Arc::new(ServerSignals::default());
+        let reattach = Arc::new(crate::host::reattach::Reattach::new(
+            config,
+            data_dir,
+            start_id,
+            signals.clone(),
+        ));
+        reattach.watch(stopping.clone(), wake);
         Self {
-            stopping: Arc::new(AtomicBool::new(false)),
+            stopping,
             commands: None,
             state_directory,
-            detached_data_dir: Some(data_dir),
+            signals,
+            reattach: Some(reattach),
         }
+    }
+    pub(crate) fn take_server_change(&self) -> bool {
+        self.signals.changed.swap(false, Ordering::SeqCst)
+    }
+    pub(crate) fn take_server_replaced(&self) -> bool {
+        self.signals.replaced.swap(false, Ordering::SeqCst)
+    }
+    pub(crate) fn forget_server_starts(&self) {
+        #[cfg(not(mobile))]
+        if let Some(reattach) = &self.reattach {
+            reattach.forget_starts();
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn signals(&self) -> Arc<ServerSignals> {
+        self.signals.clone()
     }
     pub fn renew_managed_session(&self) -> Option<Receiver<crate::host::ManagedRenewal>> {
         if self.stopping.load(Ordering::SeqCst) {
@@ -176,15 +249,16 @@ impl LocalHost {
                 .map(|()| receiver);
         }
         #[cfg(not(mobile))]
-        if let Some(data_dir) = self.detached_data_dir.clone() {
+        if let Some(reattach) = self.reattach.clone() {
             let (reply, receiver) = codenomad_client::bounded(1);
-            let _ = std::thread::Builder::new()
+            let stopping = self.stopping.clone();
+            let worker = std::thread::Builder::new()
                 .name("codenomad-detached-renew".into())
                 .spawn(move || {
-                    let (outcome, session) = crate::host::detached::renew_session(&data_dir);
+                    let (outcome, session) = reattach.session(&stopping);
                     if let Some(session) = session {
                         update_detached_session(
-                            &data_dir,
+                            reattach.data_dir(),
                             session.url,
                             &session.cookie_name,
                             &session.session_id,
@@ -192,6 +266,12 @@ impl LocalHost {
                     }
                     let _ = reply.send_blocking(outcome);
                 });
+            if let Ok(worker) = worker
+                && let Ok(mut pending) = renewals().lock()
+            {
+                pending.retain(|(_, worker)| !worker.is_finished());
+                pending.push((self.stopping.clone(), worker));
+            }
             return Some(receiver);
         }
         None
@@ -218,8 +298,9 @@ impl LocalHost {
             stopping,
             commands: Some(commands),
             state_directory: None,
+            signals: Arc::default(),
             #[cfg(not(mobile))]
-            detached_data_dir: None,
+            reattach: None,
         }
     }
     #[cfg(test)]

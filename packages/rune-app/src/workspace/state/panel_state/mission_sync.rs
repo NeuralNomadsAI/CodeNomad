@@ -220,12 +220,6 @@ pub(in crate::workspace::state) fn poll_missions(
                 reader_auth_expired = true;
                 auth_expired.push(expired);
             }
-            if let Some(text) = panel.take_reader_copy()
-                && !reader_auth_expired
-                && panel.has_reader()
-            {
-                tx.copy(text);
-            }
             if panel.take_reader_focus_close() && panel.has_reader() {
                 tx.focus("mission-reader-close", tx.focus_visible());
             }

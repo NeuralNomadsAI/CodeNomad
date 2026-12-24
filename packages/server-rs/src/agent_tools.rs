@@ -1,5 +1,4 @@
-//! The `codenomad` tools that OpenCode's models get from this server, under the names the plugin gives them. While
-//! both are there, OpenCode keeps one of them, and either reaches the same service.
+//! The `codenomad` tools that OpenCode's models get from this server.
 use std::{sync::atomic::Ordering, time::Duration};
 
 use serde_json::{Value, json};
@@ -71,7 +70,7 @@ pub(crate) async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
         }
-        // While a preview can be driven, as the plugin that gives them.
+        // While a preview can be driven.
         if crate::automation::preview_available(&app) {
             tools.extend(crate::automation::tool_definitions());
         }
@@ -117,7 +116,7 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
         _ => return tool_link::refusal("Unknown tool"),
     };
     match done {
-        // The space keeps JSON a text for a script, as from the plugin: OpenCode parses one that starts with `{`.
+        // The space keeps JSON a text for a script: OpenCode parses one that starts with `{`.
         // A search answers prose.
         Ok(result) => {
             let pad = if params["name"] == "session_search" { "" } else { " " };

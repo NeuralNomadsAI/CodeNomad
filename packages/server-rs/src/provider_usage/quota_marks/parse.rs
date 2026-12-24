@@ -114,8 +114,7 @@ pub(in crate::provider_usage) fn quota_mark_ttl(limit_name: Option<&str>) -> u64
     24 * HOUR_MS
 }
 
-/// OpenCode's usage-limit error types; keep in step with `LIMIT_ERROR_TYPES` in
-/// packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts.
+/// OpenCode's usage-limit error types.
 pub(in crate::provider_usage) fn is_limit_error(kind: Option<&str>) -> bool {
     matches!(
         kind,

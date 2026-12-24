@@ -10,10 +10,7 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     use rune::{Env, Runtime};
 
     let mut state = panel();
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![summary("a", "Alpha")])
-    ));
+    assert!(state.accept(page("project", vec![summary("a", "Alpha")])));
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
         |s, _| {
@@ -36,7 +33,6 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     assert_eq!(row["name"], "Alpha");
     assert_eq!(row["description"], "In progress");
     let tree = tree.to_string();
-    assert!(tree.contains("Search filters loaded missions only"));
     assert!(!tree.contains("No missions yet"));
     assert!(!tree.contains("No matching mission"));
 
@@ -66,10 +62,7 @@ fn mission_row_chevron_toggles_expansion() {
     with_tasks.task_count = Some(3);
     let mut leaf = summary("b", "Beta");
     leaf.task_count = Some(0);
-    assert!(state.accept(
-        Read::Refresh,
-        page("project", "first", 0, 2, vec![with_tasks, leaf])
-    ));
+    assert!(state.accept(page("project", vec![with_tasks, leaf])));
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
         |s, _| {
@@ -115,16 +108,10 @@ fn mission_rows_distinguish_programmed_waiting_and_paused() {
     paused_cal_mission.status = Status::Completed;
     paused_cal_mission.task_count = Some(0);
     let running = summary("m-run", "Active work");
-    assert!(state.accept(
-        Read::Refresh,
-        page(
-            "project",
-            "first",
-            0,
-            3,
-            vec![waiting_cal_mission, paused_cal_mission, running]
-        )
-    ));
+    assert!(state.accept(page(
+        "project",
+        vec![waiting_cal_mission, paused_cal_mission, running]
+    )));
     let waiting_cal: CalendarView = serde_json::from_value(json!({
         "id": "cal-sync",
         "title": "Sync Rust",

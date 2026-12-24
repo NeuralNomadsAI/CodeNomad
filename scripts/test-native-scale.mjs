@@ -254,14 +254,6 @@ async function runCase(fixture, report, metrics, attempts, gates) {
   const info = await client.server.info()
   report.openCodeVersion = info.version
   const wait = (test, label, timeout = 45_000) => until(test, label, timeout, signal)
-  for (const location of activeOnly ? [] : [workspace.location, ...trees.map(tree => ({ directory: tree.registeredDirectory }))]) {
-    await wait(async () => {
-      const { data } = await client.plugin.list({ location }, { signal })
-      return ["codenomad", "codenomad.missions"].every(id =>
-        data.some(plugin => plugin.id === id && plugin.state.status === "active"))
-    }, "Missions and history plugins are active")
-  }
-
   const historySessions = activeOnly ? [] : await seedHistory(client, [workspace.location.directory, trees[0].registeredDirectory], signal)
   const sidebar = activeOnly ? null : await client.session.create({ title: "Scale sidebar reader",
     location: { directory: trees[1].registeredDirectory }, model }, { signal })
@@ -381,9 +373,8 @@ async function runCase(fixture, report, metrics, attempts, gates) {
     },
     async read => {
       await read("worktrees", `${base}/worktrees`, { validate: validateInventory })
-      await read("missions/summaries", `${base}/missions/panel-page`, {
-        body: { source: "summaries", initial: true, window: { offset: 0 } },
-        validate: page => assert.equal(page.available, true),
+      await read("missions/summaries", `${base}/missions/v3/summaries`, {
+        validate: page => assert(Array.isArray(page.missions)),
       })
       await read("settings/ui", "/api/storage/config/ui")
       await read("settings/server", "/api/storage/config/server")
@@ -696,7 +687,9 @@ for (const count of counts) {
   console.error(`Native scale: ${count} roots, ${rounds} prompt waves, ${subscribers} subscribers`)
   try {
     await withCodenomadRs({
-      cli, plugins: activeOnly ? undefined : "codenomad,missions", missionsRead: !activeOnly, httpConnections,
+      cli, missionsRead: !activeOnly, httpConnections,
+      // The Missions summaries read below needs the engine's record.
+      serverEnv: activeOnly ? undefined : { CODENOMAD_MISSIONS_ENGINE: "server" },
       routeTrace: activeOnly || process.env.CNRS_SCALE_RELAY_TRACE === "1",
       prepare: async () => ({ update: "disable", snapshots: false }),
       respond(request, _kind, response) {

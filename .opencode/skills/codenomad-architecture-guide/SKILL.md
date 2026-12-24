@@ -18,15 +18,16 @@ For server changes, read the server conventions and feature traces below. For na
 | Native and WebAssembly HTTP, SSE and WebSocket API client | `crates/codenomad-client/src/` |
 | Route assembly, auth and CodeNomad APIs | `packages/server-rs/src/main.rs`, `auth/` and each domain |
 | Native service acquisition and proxy | `packages/server-rs/src/opencode/`, including `allowlist.txt` |
-| Bundled OpenCode plugins and page automation | `packages/opencode-plugins/src/` |
+| Agent tools and Missions | `packages/server-rs/src/{agent_tools.rs,missions/}`, `crates/codenomad-missions/` |
+| Page automation scripts | `crates/codenomad-desktop-webview/page/` |
 | Desktop automation and browser previews | `packages/server-rs/src/{automation/,native_browser/,previews/}`, `packages/rune-app/src/{platform/automation/,preview/}`; see `dev-docs/BROWSER_AUTOMATION.md` |
 | Panels | `/api/panel-scripts` in `packages/server-rs/src/extensions/scripts.rs`, `packages/rune-app/src/panel_scripts/` and `crates/codenomad-panel-script/`; sandboxed HTML packages are served by `packages/server-rs/src/extensions/mod.rs`. See `dev-docs/PANEL_EXTENSIONS.md`. |
 
 ## Native OpenCode V2 Baseline
 
-- The Rust server uses the host CLI to discover or start one externally owned daemon, authenticates the loopback connection and qualifies its API (`packages/server-rs/src/opencode/{daemon,admission,update}.rs`). The CLI is managed independently of JavaScript plugin dependencies. Use demonstrated consumed API evidence for any new version restriction.
+- The Rust server uses the host CLI to discover or start one externally owned daemon, authenticates the loopback connection and qualifies its API (`packages/server-rs/src/opencode/{daemon,admission,update}.rs`). Use demonstrated consumed API evidence for any new version restriction.
 - Desktop-managed `service start` goes through the native parent (`opencode.service.start`). The host runs it outside the backend’s Job Object or process group so the shared daemon survives backend shutdown (`packages/rune-app/src/platform/host/service_start.rs`).
-- The server provisions a closed list of four bundled integrations: session pruning, automation, Missions and memory (`packages/server-rs/src/extensions/provision.rs`). Never add general server plugin or background-process extension points. The build in `packages/opencode-plugins/scripts/native-plugin-build.mjs` leaves `effect` and `@opencode/plugin` external so native plugins share the daemon's runtime.
+- The server serves the agent tools and Missions itself. Never add general server plugin or background-process extension points.
 - OpenCode owns native sessions, messages, Forms, Shell, instructions and PTYs. CodeNomad owns workspace occurrences, directory authorization, Git mutations, permission mode ownership and the multiplexed `/api/events`.
 - Send native calls through the reviewed `/workspaces/:id/instance/api/*` proxy. Public location selectors carry a directory only. Reconcile authoritative state after a stream gap, and retain the same checked owner and connection through write dispatch.
 - Use the project's scoped client with native directory inputs. Keep one upstream subscription and service connection per backend; never create a native client or process per checkout.

@@ -9,6 +9,7 @@ use std::{
 mod cold_progressive;
 mod reading_position;
 mod reconnect;
+mod reopen;
 mod selection;
 mod warm_disk_and_prefetch;
 mod warm_preview;
@@ -29,6 +30,8 @@ struct Gates {
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
     paged: Arc<std::sync::atomic::AtomicBool>,
+    /// The server was replaced: it lists no folder and opens one under a new ID.
+    restarted: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -488,7 +491,18 @@ async fn ux_fixture(
                         .await;
                     return;
                 }
-                let value = if path == "/api/meta" {
+                let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
+                let value = if path == "/api/workspaces" && restarted {
+                    if request.header.starts_with("POST") {
+                        json!({
+                            "id": "reopened",
+                            "location": { "directory": "/private" },
+                            "requestId": request.body["requestId"],
+                        })
+                    } else {
+                        json!([])
+                    }
+                } else if path == "/api/meta" {
                     json!({
                         "apiContract": 1,
                         "serverId": "ux-switch-fixture",

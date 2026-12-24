@@ -102,11 +102,11 @@ async fn a_replaced_native_endpoint_requalifies_instruction_support_before_event
     );
     let a = tokio::spawn(async move { axum::serve(first, absent).await.unwrap() });
     let b = tokio::spawn(async move { axum::serve(second, unavailable).await.unwrap() });
-    let original = routes::prepare(&app, "ses_fixture").await;
+    let original = routes::prepare_with_enabled(&app, "ses_fixture", true).await;
     app.native.replace_test_endpoint(replacement);
-    let context = routes::prepare(&app, "ses_fixture").await;
+    let context = routes::prepare_with_enabled(&app, "ses_fixture", true).await;
     let hits = calls.load(Ordering::SeqCst);
-    let refreshed = routes::prepare(&app, "ses_fixture").await;
+    let refreshed = routes::prepare_with_enabled(&app, "ses_fixture", true).await;
     drop(app);
     a.abort();
     b.abort();
@@ -140,8 +140,8 @@ async fn instruction_support_ignores_replies_from_a_retired_connection_or_genera
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let after_reconnect = routes::prepare(&app, "ses_fixture").await;
-    let after_replacement = routes::prepare(&app, "ses_fixture").await;
+    let after_reconnect = routes::prepare_with_enabled(&app, "ses_fixture", true).await;
+    let after_replacement = routes::prepare_with_enabled(&app, "ses_fixture", true).await;
     server.abort();
     let _ = server.await;
     let _ = fs::remove_dir_all(base);

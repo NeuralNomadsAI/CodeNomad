@@ -56,7 +56,7 @@ pub(super) fn mode_switch<S: 'static>(
         } => {
             let mission_id = mission_id.clone();
             let has_card = panel.detail.snapshot.as_ref().is_some_and(|snapshot| {
-                let mut tasks = snapshot.tasks.displayed().iter();
+                let mut tasks = snapshot.tasks.iter();
                 tasks.any(|task| task.id == *task_id)
             });
             let node = if has_card {
@@ -96,17 +96,13 @@ pub(super) fn graph_body<S: 'static>(
     mission_id: &str,
     scoped: &Scoped<S>,
 ) -> El {
-    let tasks = snapshot.tasks.displayed();
+    let tasks = snapshot.tasks.shown();
     if tasks.is_empty() && panel.detail.failed && !panel.detail.busy() {
         return rune::el();
     }
     if tasks.is_empty() {
-        let key = if snapshot.header.tasks.page.total > 0 {
-            "missions.control.loading"
-        } else {
-            "missionsPanel.nodeView.empty"
-        };
-        return mtheme::reader_column(col().child(feedback::status_note(t(key))));
+        let note = feedback::status_note(t("missionsPanel.nodeView.empty"));
+        return mtheme::reader_column(col().child(note));
     }
     let Arranged {
         places,
@@ -122,7 +118,6 @@ pub(super) fn graph_body<S: 'static>(
         .iter()
         .zip(places)
         .map(|(task, place)| {
-            let current = snapshot.tasks.contains(&task.key);
             let state = classify_row_state(task, questions.contains_key(&task.id));
             let meta = state.meta();
             let kind = if task.is_sub_mission() {
@@ -150,8 +145,7 @@ pub(super) fn graph_body<S: 'static>(
                 description = format!("{description} · {needs}");
             }
             let name = title(task);
-            let help = match current_task_report(snapshot, task).and_then(|report| report.excerpt())
-            {
+            let help = match current_task_report(task).and_then(|report| report.excerpt()) {
                 Some(excerpt) if !excerpt.is_empty() => format!("{name}\n\n{excerpt}"),
                 _ => name.to_owned(),
             };
@@ -175,7 +169,7 @@ pub(super) fn graph_body<S: 'static>(
                     }
                 },
             );
-            (place, if current { node } else { node.inert() })
+            (place, node)
         })
         .collect();
     mtheme::node_view(

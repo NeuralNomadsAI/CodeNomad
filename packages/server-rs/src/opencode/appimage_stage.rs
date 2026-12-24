@@ -1,5 +1,5 @@
-//! Versioned, atomic staging of the Linux AppImage server payload (`codenomad-rs`, `public/`,
-//! `plugins/`) into `<canonical XDG data>/CodeNomad/server/versions/<key>/` so the login-start
+//! Versioned, atomic staging of the Linux AppImage server payload (`codenomad-rs`,
+//! `public/`) into `<canonical XDG data>/CodeNomad/server/versions/<key>/` so the login-start
 //! systemd unit keeps a stable, complete server payload across AppImage mounts, moves, and updates.
 
 use std::{
@@ -229,9 +229,7 @@ fn xdg_data_root(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>, create: bo
 struct PayloadManifest {
     exe: PathBuf,
     public_dir: PathBuf,
-    plugins_dir: PathBuf,
     public_files: Vec<PathBuf>,
-    plugins_files: Vec<PathBuf>,
     fingerprint: String,
     version_key: String,
 }
@@ -243,39 +241,22 @@ impl PayloadManifest {
         }
         let exe_dir = exe.parent().ok_or_else(|| io::Error::other("AppImage server executable has no parent"))?;
         let public_dir = exe_dir.join("public");
-        let plugins_dir = exe_dir.join("plugins");
-        if !is_plain_dir(&public_dir)
-            || !is_plain_file(&public_dir.join("index.html"))
-            || !is_plain_dir(&plugins_dir)
-            || !is_plain_file(&plugins_dir.join("codenomad").join("plugin.mjs"))
-        {
-            return Err(io::Error::other("AppImage payload is missing public/ or plugins/"));
+        if !is_plain_dir(&public_dir) || !is_plain_file(&public_dir.join("index.html")) {
+            return Err(io::Error::other("AppImage payload is missing public/"));
         }
 
-        let (mut public_files, mut plugins_files) = (Vec::new(), Vec::new());
+        let mut public_files = Vec::new();
         collect_tree(&public_dir, Path::new(""), &mut public_files)?;
-        collect_tree(&plugins_dir, Path::new(""), &mut plugins_files)?;
 
         let mut hasher = Sha256::new();
         hash_file(&mut hasher, SERVER_BIN_NAME, exe)?;
-        for (prefix, root, files) in [("plugins", &plugins_dir, &plugins_files), ("public", &public_dir, &public_files)]
-        {
-            for rel in files {
-                let posix = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-                hash_file(&mut hasher, &format!("{prefix}/{posix}"), &root.join(rel))?;
-            }
+        for rel in &public_files {
+            let posix = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            hash_file(&mut hasher, &format!("public/{posix}"), &public_dir.join(rel))?;
         }
         let fingerprint: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let version_key = format!("{VERSION_DIR_PREFIX}{}", &fingerprint[..32]);
-        Ok(Self {
-            exe: exe.to_path_buf(),
-            public_dir,
-            plugins_dir,
-            public_files,
-            plugins_files,
-            fingerprint,
-            version_key,
-        })
+        Ok(Self { exe: exe.to_path_buf(), public_dir, public_files, fingerprint, version_key })
     }
 }
 
@@ -495,7 +476,6 @@ fn populate_temp_dir(tmp_dir: &Path, payload: &PayloadManifest) -> io::Result<()
     create_private_dir(tmp_dir)?;
     copy_file_synced(&payload.exe, &tmp_dir.join(SERVER_BIN_NAME), 0o700)?;
     copy_tree_synced(&payload.public_dir, &tmp_dir.join("public"), &payload.public_files)?;
-    copy_tree_synced(&payload.plugins_dir, &tmp_dir.join("plugins"), &payload.plugins_files)?;
     let marker = tmp_dir.join(COMPLETE_MARKER);
     let mut file = open_nofollow(&marker, true, false, true, 0o600)?;
     file.write_all(format!("{}\n", payload.fingerprint).as_bytes())?;

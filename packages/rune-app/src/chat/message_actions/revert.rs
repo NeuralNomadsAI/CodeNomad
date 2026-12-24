@@ -26,7 +26,7 @@ pub(super) async fn stage_prompt(
     reads: &platform::reads::Reads,
 ) -> codenomad_client::history::Result<(String, String)> {
     let text = platform::reads::cancellable(cancelled, async {
-        let _slot = if row.truncated_user_digest().is_some() {
+        let _slot = if row.text_is_partial() {
             Some(
                 reads
                     .visible(cancelled)

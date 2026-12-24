@@ -7,13 +7,17 @@ use super::{
 };
 use crate::{
     missions::{
-        TaskSeen, child_activity,
-        detail::{CancelSignal, CancelToken, read_window},
+        child_activity,
+        detail::{CancelSignal, CancelToken},
     },
     platform::{self, reads::Reads},
 };
 use codenomad_client::{
-    Sender, Wake, backend::Backend, history::Result, missions::Activity, runtime::timeout,
+    Sender, Wake,
+    backend::Backend,
+    history::{Result, valid_id},
+    missions::{ActorState, MissionMap},
+    runtime::timeout,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -34,19 +38,16 @@ impl Panel {
             {
                 continue;
             }
-            if let Ok(flag) = &result
-                && flag.flag_only
+            if let Ok(stage) = &result
+                && stage.staged
             {
+                // The native reads that follow leave the flag lane to the next row.
                 if let Some(flight) = self.row_activity_flights.remove(&id) {
                     self.row_chevron_flights.insert(id.clone(), flight);
                     self.row_activity_settled = Some(self.now);
                     row_activity_settled = true;
-                    if !flag.flag_attempted {
-                        self.row_flag_deferred.insert(id.clone(), revision);
-                    }
                 }
-                if flag.flag_attempted
-                    && epoch == self.row_activity_epoch
+                if epoch == self.row_activity_epoch
                     && self
                         .summaries
                         .iter()
@@ -55,35 +56,7 @@ impl Panel {
                     let current = self
                         .row_activity_dirty
                         .get(&id)
-                        .is_none_or(|change| !change.affects(flag));
-                    let (old_revision, freshness, entry) =
-                        self.row_activities.entry(id).or_default();
-                    if *old_revision != revision {
-                        *old_revision = revision;
-                        *freshness = 0;
-                        *entry = RowObservation::default();
-                    }
-                    changed = true;
-                    entry.activity_read = true;
-                    entry.flag_observed = true;
-                    entry
-                        .known_sessions
-                        .extend(flag.known_sessions.iter().cloned());
-                    if current {
-                        *freshness = epoch;
-                    }
-                }
-                continue;
-            }
-            if let Ok(stage) = &result
-                && stage.marks_only
-            {
-                if epoch == self.row_activity_epoch
-                    && self
-                        .summaries
-                        .iter()
-                        .any(|row| row.id == id && row.revision == revision)
-                {
+                        .is_none_or(|change| !change.affects(stage));
                     let (old_revision, freshness, entry) =
                         self.row_activities.entry(id).or_default();
                     if *old_revision != revision {
@@ -95,6 +68,13 @@ impl Panel {
                     entry
                         .known_sessions
                         .extend(stage.known_sessions.iter().cloned());
+                    if stage.flag_observed {
+                        entry.activity_read = true;
+                        entry.flag_observed = true;
+                        if current {
+                            *freshness = epoch;
+                        }
+                    }
                     changed = true;
                 }
                 continue;
@@ -115,16 +95,12 @@ impl Panel {
                     .iter()
                     .any(|row| row.id == id && row.revision == revision)
             {
-                let answered_marks = activity.marks.is_some();
                 if let Some((old_revision, _, old)) = self.row_activities.get_mut(&id) {
                     if activity.actors.is_none() && *old_revision == revision {
                         activity.actors = old.actors.take();
                         activity.native = std::mem::take(&mut old.native);
                     }
                     if *old_revision == revision {
-                        if !answered_marks {
-                            activity.marks = old.marks.take();
-                        }
                         activity.detail_marks = old.detail_marks.take();
                         activity
                             .known_sessions
@@ -142,33 +118,28 @@ impl Panel {
                         .marks
                         .as_deref()
                         .is_none_or(|marks| marks.needs_actors());
-                let superseded = (can_change || !activity.activity_read)
+                let superseded = can_change
                     && self
                         .row_activity_dirty
                         .get(&id)
                         .is_some_and(|change| change.affects(&activity));
                 if !superseded {
                     self.row_activity_dirty.remove(&id);
-                    if answered_marks {
-                        self.row_activity_deferred.remove(&id);
-                    }
+                    self.row_activity_deferred.remove(&id);
                     if activity.flag_observed {
                         self.row_flag_deferred.remove(&id);
                     }
                 }
                 // Keep the last good display. An overlapping event fences this result's
                 // family scope and owes one trailing read.
-                activity.remove_settled_child_marks(|request| {
-                    self.observation.request_pending(request)
-                });
+                activity
+                    .remove_settled_child_marks(|request| !self.settled_requests.contains(request));
                 self.row_activities
                     .insert(id, (revision, if superseded { 0 } else { epoch }, activity));
                 changed = true;
             }
         }
         if row_activity_settled && self.visible {
-            // A shortened marks page may have used acknowledgements that changed in flight.
-            self.reopen_unseen_tail(None);
             self.sync_row_activities();
         }
         changed
@@ -299,13 +270,6 @@ impl Panel {
             if self.should_skip_row_probe(&id, revision, epoch, dirty, wants_flag, wants_marks) {
                 continue;
             }
-            let cached_marks = self
-                .row_activities
-                .get(&id)
-                .filter(|(rev, _, _)| *rev == revision)
-                .and_then(|(_, _, old)| old.marks.as_ref())
-                .filter(|marks| !marks.needs_more(&self.task_seen, &id))
-                .cloned();
             let native_links = self
                 .row_activities
                 .get(&id)
@@ -333,7 +297,6 @@ impl Panel {
                 coordinator,
                 wants_flag,
                 wants_marks,
-                cached_marks,
                 native_links,
                 signal,
                 reads: self.reads.clone(),
@@ -341,7 +304,6 @@ impl Panel {
                 wake: self.wake.clone(),
                 backend: self.backend.clone(),
                 project: project.clone(),
-                seen: self.task_seen.clone(),
                 chevron_slot: self.row_chevron_slot.clone(),
             };
             platform::spawn(job.run());
@@ -356,7 +318,6 @@ struct RowProbeJob {
     coordinator: String,
     wants_flag: bool,
     wants_marks: bool,
-    cached_marks: Option<Arc<child_activity::Marks>>,
     native_links: HashMap<String, String>,
     signal: CancelSignal,
     reads: Reads,
@@ -364,7 +325,6 @@ struct RowProbeJob {
     wake: Wake,
     backend: Backend,
     project: String,
-    seen: TaskSeen,
     chevron_slot: Arc<async_lock::Semaphore>,
 }
 
@@ -381,119 +341,62 @@ impl RowProbeJob {
         }
     }
 
-    async fn observe_activity(&self) -> Result<Activity> {
-        let read = self
-            .backend
-            .mission_activity(&self.project, &self.id, 0, None)?;
-        read_window(read, &self.reads, &self.signal)
+    async fn read_map(&self) -> Result<MissionMap> {
+        let read = self.signal.with_background(
+            &self.reads,
+            self.backend.mission_map(&self.project, &self.id),
+        );
+        let map = timeout(Duration::from_secs(30), read)
             .await
-            .ok_or("cancelled Mission row observation")?
+            .ok_or("Mission row observation timed out")?
+            .ok_or("cancelled Mission row observation")??;
+        if map.header.root.revision < self.revision {
+            return Err("Mission row observation unavailable".into());
+        }
+        Ok(map)
     }
 
-    fn record_activity_sessions(&self, page: &Activity, observation: &mut RowObservation) {
-        observation.activity_read = true;
-        observation.record_session(&self.coordinator);
-        for actor in &page.actors {
-            observation.record_session(&actor.session_id);
-        }
-    }
-
-    fn record_marks_sessions(&self, observation: &mut RowObservation) {
-        observation.record_session(&self.coordinator);
-        if let Some(marks) = &observation.marks {
-            for task in &marks.tasks {
-                if let Some(sid) = task.actor_session_id.as_deref() {
-                    RowObservation::record_known_session(&mut observation.known_sessions, sid);
-                }
-            }
-        }
-    }
-
-    async fn read_flag_stage(&self, observation: &mut RowObservation) -> Result<Option<Activity>> {
-        if !self.wants_flag {
-            return Ok(None);
-        }
-        match timeout(Duration::from_secs(30), self.observe_activity()).await {
-            Some(Ok(page)) if page.revision >= self.revision => {
-                observation.flag_observed = true;
-                self.record_activity_sessions(&page, observation);
-                if self.wants_marks {
-                    // The existing flag has its own read deadline. A stalled
-                    // task scan or native lookup cannot hide its observation.
-                    let flag = RowObservation {
-                        known_sessions: observation.known_sessions.clone(),
-                        activity_read: true,
-                        flag_only: true,
-                        flag_attempted: true,
-                        flag_observed: true,
-                        ..RowObservation::default()
-                    };
-                    self.send_stage(Ok(flag)).await;
-                }
-                Ok(Some(page))
-            }
-            _ if self.wants_marks => {
-                let flag = RowObservation {
-                    flag_only: true,
-                    ..RowObservation::default()
-                };
-                self.send_stage(Ok(flag)).await;
-                Ok(None)
-            }
-            _ => Err("Mission row observation unavailable".into()),
-        }
-    }
-
-    async fn collect_actors(&self, activity: Activity, observation: &mut RowObservation) {
-        let mut actors = child_activity::actor_evidence(
+    async fn collect_actors(
+        &self,
+        marks: &child_activity::Marks,
+        mut actors: HashMap<String, ActorState>,
+        observation: &mut RowObservation,
+    ) {
+        child_activity::native::fill_unknown_actors(
             &self.backend,
-            &self.project,
-            &self.id,
-            activity,
+            &self.coordinator,
+            &marks.tasks,
+            &mut actors,
             &self.reads,
             &self.signal,
         )
         .await;
         let mut children = Vec::new();
-        if let Some(marks) = &observation.marks {
-            child_activity::native::fill_unknown_actors(
+        if marks
+            .tasks
+            .iter()
+            .any(|task| child_activity::needs_native(task, &self.coordinator))
+        {
+            children = child_activity::native::children(
                 &self.backend,
+                &self.project,
                 &self.coordinator,
-                &marks.tasks,
-                &mut actors,
-                &self.reads,
-                &self.signal,
-            )
-            .await;
-            if marks
-                .tasks
-                .iter()
-                .any(|task| child_activity::needs_native(task, &self.coordinator))
-            {
-                children = child_activity::native::children(
-                    &self.backend,
-                    &self.project,
-                    &self.coordinator,
-                    &self.reads,
-                    &self.signal,
-                )
-                .await;
-            }
-            observation.native = child_activity::native::observe(
-                &self.backend,
-                &self.id,
-                &self.coordinator,
-                &marks.tasks,
-                &children,
-                &self.native_links,
                 &self.reads,
                 &self.signal,
             )
             .await;
         }
-        for id in actors.keys() {
-            observation.record_session(id);
-        }
+        observation.native = child_activity::native::observe(
+            &self.backend,
+            &self.id,
+            &self.coordinator,
+            &marks.tasks,
+            &children,
+            &self.native_links,
+            &self.reads,
+            &self.signal,
+        )
+        .await;
         for child in &children {
             observation.record_session(child);
         }
@@ -504,94 +407,56 @@ impl RowProbeJob {
     }
 
     async fn execute(&self) -> Result<RowObservation> {
+        let map = self.read_map().await?;
+        let marks = Arc::new(child_activity::Marks::from_map(&map));
+        let actors: HashMap<String, ActorState> =
+            std::iter::once(map.header.root.coordinator_session_id())
+                .chain(
+                    marks
+                        .tasks
+                        .iter()
+                        .filter_map(|task| task.actor_session_id.as_deref()),
+                )
+                .filter(|id| valid_id(id))
+                .map(|id| (id.to_owned(), ActorState::Unknown))
+                .collect();
         let mut observation = RowObservation {
-            marks: self.cached_marks.clone(),
+            marks: Some(marks.clone()),
+            activity_read: true,
             flag_attempted: self.wants_flag,
+            flag_observed: self.wants_flag,
             ..RowObservation::default()
         };
-        self.record_marks_sessions(&mut observation);
-        let first = self.read_flag_stage(&mut observation).await?;
-        let _permit = if self.wants_marks {
-            Some(self.chevron_slot.acquire().await)
-        } else {
-            None
-        };
-        if self.wants_marks && observation.marks.is_none() {
-            observation.marks = child_activity::read_marks(
-                &self.backend,
-                &self.project,
-                &self.id,
-                self.revision,
-                &self.seen,
-                &self.reads,
-                &self.signal,
+        observation.record_session(&self.coordinator);
+        for id in actors.keys() {
+            observation.record_session(id);
+        }
+        if !self.wants_marks {
+            observation.activity_attempted = true;
+            observation.actors = Some(HashMap::new());
+            return Ok(observation);
+        }
+        // The flag and the steps show before a stalled native lookup can answer.
+        self.send_stage(Ok(RowObservation {
+            staged: true,
+            marks: observation.marks.clone(),
+            known_sessions: observation.known_sessions.clone(),
+            activity_read: true,
+            flag_observed: self.wants_flag,
+            ..RowObservation::default()
+        }))
+        .await;
+        let _permit = self.chevron_slot.acquire().await;
+        observation.activity_attempted = self.wants_flag || marks.needs_actors();
+        if observation.activity_attempted {
+            timeout(
+                Duration::from_secs(30),
+                self.collect_actors(&marks, actors, &mut observation),
             )
             .await
-            .ok()
-            .map(Arc::new);
-            if observation.marks.is_some() {
-                self.record_marks_sessions(&mut observation);
-                let stage = RowObservation {
-                    marks: observation.marks.clone(),
-                    known_sessions: observation.known_sessions.clone(),
-                    marks_only: true,
-                    ..RowObservation::default()
-                };
-                self.send_stage(Ok(stage)).await;
-            }
+            .ok_or("Mission chevron observation timed out")?;
         }
-        let task = async {
-            let needs_actors = observation
-                .marks
-                .as_ref()
-                .is_none_or(|marks| marks.needs_actors());
-            observation.activity_attempted = first.is_some() || self.wants_marks && needs_actors;
-            if observation.activity_attempted {
-                let read = match first {
-                    Some(activity)
-                        if observation
-                            .marks
-                            .as_ref()
-                            .is_some_and(|marks| marks.revision > activity.revision)
-                            && needs_actors =>
-                    {
-                        self.observe_activity().await
-                    }
-                    Some(activity) => Ok(activity),
-                    None => self.observe_activity().await,
-                };
-                let activity = match read {
-                    Ok(activity) => activity,
-                    Err(_) if observation.marks.is_some() => return Ok(observation),
-                    Err(error) => return Err(error),
-                };
-                if activity.revision < self.revision {
-                    return Ok(observation);
-                }
-                self.record_activity_sessions(&activity, &mut observation);
-                if self.wants_flag {
-                    observation.flag_observed = true;
-                }
-                if activity.revision
-                    == observation
-                        .marks
-                        .as_ref()
-                        .map_or(self.revision, |marks| marks.revision)
-                {
-                    if self.wants_marks {
-                        self.collect_actors(activity, &mut observation).await;
-                    } else {
-                        observation.actors = Some(HashMap::new());
-                    }
-                } else {
-                    observation.actors = Some(HashMap::new());
-                }
-            }
-            Ok(observation)
-        };
-        timeout(Duration::from_secs(30), task)
-            .await
-            .ok_or("Mission chevron observation timed out")?
+        Ok(observation)
     }
 
     async fn run(self) {

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 
 const model = { providerID: "fixture", id: "fixture" }
 const failures = new Map()
@@ -10,7 +9,6 @@ const events = []
 const post = body => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 await withCodenomadRs({
   cli: process.argv[2],
-  plugins: "codenomad",
   prepare: () => ({ update: "disable", snapshots: false }),
   async respond(request, _kind, response) {
     const latest = request.messages.findLast(message => message.role === "user")?.content
@@ -55,9 +53,6 @@ await withCodenomadRs({
   try {
     const location = { directory: fixture.root }
     const wait = (check, label) => until(check, label, 15_000, fixture.signal)
-    await waitNativePruningPlugin({
-      client: fixture.client, location, signal: fixture.signal, until: check => wait(check, "pruning plugin"),
-    })
     for (const [mode, outcome] of [["RETRY_OK", "succeeded"], ["RETRY_FAIL", "failed"]]) {
       const readsDone = Promise.withResolvers()
       retryReads.set(mode, readsDone)

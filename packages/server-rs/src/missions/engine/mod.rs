@@ -16,6 +16,7 @@ mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -25,14 +26,15 @@ use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use axum::http::StatusCode as Status;
+use axum::{Json, http::StatusCode as Status};
 
 use crate::{
     App, Error, Shared,
     auth::Principal,
-    error,
+    error_silent,
     host::log_file,
     mission_files::{FILE, off_reason, present, switched_on},
+    older_install,
     opencode_wire::Endpoint,
     shared::panic_guard::Lock,
     tool_link::{self, Links},
@@ -56,8 +58,12 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let mut open_held: Option<(String, Instant)> = None;
     let mut move_held: Option<(String, Instant)> = None;
     let mut old_held: Option<(String, Instant)> = None;
-    let mut retired = false;
+    // What was last cleared of an older CodeNomad: with or without its Missions, in which OpenCode, and where.
+    let mut retired: Option<(bool, Option<Arc<Endpoint>>, Vec<PathBuf>)> = None;
     let mut retire_at = Instant::now();
+    let mut look_at = Instant::now();
+    // Why the older plugin was last left in place.
+    let mut kept: Option<String> = None;
     let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
         // The plugin goes on until something connects this server to OpenCode.
@@ -71,8 +77,12 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 _ = stop.cancelled() => return true,
                 moved = switch::run(&app, &endpoint) => moved,
             };
-            // Before the first pause, the plugin still answers for them.
-            *app.missions_held.lock().unwrap() = moved.as_ref().err().filter(|_| switch::halfway(&app)).cloned();
+            // Before the first pause, the plugin still runs them.
+            let held = |message: &String| match switch::halfway(&app) {
+                true => format!("Missions are paused while they move to the CodeNomad server, which tries again: {message}"),
+                false => format!("Missions stay with the OpenCode plugin while the CodeNomad server tries again: {message}"),
+            };
+            *app.missions_held.lock().unwrap() = moved.as_ref().err().map(held);
             if let Err(message) = moved {
                 if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
                     log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
@@ -80,16 +90,43 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 move_held = Some((message, Instant::now() + RETRY));
             }
         }
-        // Another server can have moved them: this one must not install the plugin again.
-        if !retired
-            && present(&app)
-            && Instant::now() >= retire_at
-            && let Some(endpoint) = app.native.endpoint()
+        // Another server can have moved them, and an older CodeNomad can have installed its plugin again.
+        let (holds, endpoint) = (present(&app), app.native.endpoint());
+        // An older CodeNomad started again installs its plugin again.
+        if let Some((missions, _, folders)) = &retired
+            && Instant::now() >= look_at
         {
-            match crate::bundled_plugins::lifecycle::retire_missions(&app, &endpoint).await {
-                Ok(()) => retired = true,
+            look_at = Instant::now() + RETRY;
+            if older_install::returned(folders.clone(), *missions).await {
+                retired = None;
+            }
+        }
+        let cleared = retired.as_ref().is_some_and(|(missions, last, _)| {
+            *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr)
+        });
+        if crate::config::server_missions() && !cleared && Instant::now() >= retire_at {
+            let mut left = older_install::leave_local(&app, holds).await;
+            if let Some(endpoint) = &endpoint {
+                left = match (left, older_install::leave(&app, endpoint, holds).await) {
+                    (Ok(mut folders), Ok(folder)) => {
+                        folders.push(folder);
+                        folders.sort();
+                        folders.dedup();
+                        Ok(folders)
+                    }
+                    (Err(err), _) | (_, Err(err)) => Err(err),
+                };
+            }
+            match left {
+                Ok(folders) => {
+                    (retired, kept) = (Some((holds, endpoint, folders)), None);
+                    look_at = Instant::now() + RETRY;
+                }
                 Err(err) => {
-                    log_file::warn("missions", &format!("The Missions plugin stays in OpenCode: {err}"));
+                    if kept.as_ref() != Some(&err) {
+                        log_file::warn("missions", &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"));
+                    }
+                    kept = Some(err);
                     retire_at = Instant::now() + RETRY;
                 }
             }
@@ -149,22 +186,20 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     }
 }
 
-/// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
-pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
-    match app.missions.get() {
-        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, &off_reason(app))),
-        Some(record) => Ok(Some(record)),
-        None if present(app) => {
-            Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
-        }
-        None => match &*app.missions_held.lock().unwrap() {
-            Some(reason) => Err(error(
-                Status::SERVICE_UNAVAILABLE,
-                &format!("Missions are paused while they move to the CodeNomad server, which tries again: {reason}"),
-            )),
-            None => Ok(None),
-        },
+/// The record of this server's Missions, or why it cannot answer for them.
+pub(super) fn record(app: &App) -> Result<&Record, Error> {
+    let why = match app.missions.get() {
+        Some(record) if switched_on(app) => return Ok(record),
+        Some(_) => off_reason(app),
+        None => app.missions_held.lock().unwrap().clone().unwrap_or_else(|| "Missions are not open yet".to_owned()),
+    };
+    // The panel reads again while it gets this: the engine logs why once, not once per read.
+    let (status, Json(mut body)) = error_silent(Status::SERVICE_UNAVAILABLE, &why);
+    // The application words this one itself, since the user can end it.
+    if why.ends_with(older_install::OLDER_RUNS) {
+        body["code"] = json!("older-codenomad-running");
     }
+    Err((status, Json(body)))
 }
 
 async fn with<T: Send + 'static>(
@@ -200,7 +235,14 @@ struct Engine {
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
         let links = link::links(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), guides: HashMap::new(), links }
+        Self {
+            store,
+            principal: Principal(stop),
+            held: HashMap::new(),
+            homes: HashMap::new(),
+            guides: HashMap::new(),
+            links,
+        }
     }
 
     async fn tick(&mut self, app: &Shared) {

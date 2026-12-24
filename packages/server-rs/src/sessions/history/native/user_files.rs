@@ -1,6 +1,4 @@
-//! Read-only `reference-v1` user-file projection mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/user-files.ts` and
-//! `user-file-reference.ts`.
+//! Read-only `reference-v1` user-file projection.
 use super::{
     media::{
         BlobSource, BlobStorage, DiskBlobRead, MediaError, OwnedBlobOutcome, base64_decoded_len,

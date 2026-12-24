@@ -345,7 +345,7 @@ fn passive_calendar_read_refreshes_summaries_only_for_unseen_mission_id() {
         let req = http.accept().await;
         assert!(
             req.header
-                .starts_with("POST /api/workspaces/ws_1/missions/panel-page"),
+                .starts_with("GET /api/workspaces/ws_1/missions/v3/summaries "),
             "expected summaries refresh request, got: {}",
             req.header
         );

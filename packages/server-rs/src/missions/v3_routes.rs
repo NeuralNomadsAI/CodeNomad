@@ -1,6 +1,5 @@
-//! Native Missions v3 HTTP routes: thin validated proxy over `codenomad.missions` RPCs.
+//! Missions v3 HTTP routes: validated requests to the engine.
 use super::{
-    inventory,
     v2_compat::truncate_utf16,
     v2_compat_calendars::launch_count,
     v3_reads,
@@ -17,11 +16,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// The engine's playbook summaries (`codenomad.missions` `playbooks` RPC shape), derived from the same contract
-/// the Playbook view reads.
+/// The summaries of the playbooks the Playbook view reads.
 static V3_PLAYBOOKS_JSON: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let contract: Value = serde_json::from_str(super::v2_compat::NATIVE_PLAYBOOKS).unwrap_or_default();
-    let playbooks: Vec<Value> = contract["playbooks"]
+    let playbooks: Vec<Value> = super::v2_compat::PLAYBOOKS["playbooks"]
         .as_array()
         .map(|list| {
             list.iter()
@@ -61,22 +58,13 @@ async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json
 
 /// Every Mission of the project in one answer, the newest first, without its steps and long texts.
 async fn summaries(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
-    // The inventory comes in pages. One that changed meanwhile is read again from the start.
-    for _ in 0..3 {
-        let (opened, first) = inventory::page(&app, &wid, "summaries", 0).await?;
-        let mut missions = first.missions;
-        let mut same = true;
-        while same && missions.len() < first.total {
-            let (_, next) = inventory::page(&app, &wid, "summaries", missions.len()).await?;
-            same = next.order == first.order && next.total == first.total;
-            missions.extend(next.missions);
-        }
-        if same {
-            let missions: Vec<_> = missions.iter().map(summary).collect();
-            return Ok(Json(json!({ "projectID": opened.project, "missions": missions })));
-        }
+    let (opened, output) = call_rpc(&app, &wid, "summaries", json!({}), false).await?;
+    let missions = output["missions"].as_array().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission list"))?;
+    if !missions.iter().all(|mission| opened.owns_doc(mission)) {
+        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
     }
-    Err(error(Status::CONFLICT, "The Missions keep changing"))
+    let missions: Vec<_> = missions.iter().map(summary).collect();
+    Ok(Json(json!({ "projectID": opened.project, "missions": missions })))
 }
 
 pub(super) fn summary(mission: &Value) -> Value {
@@ -222,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn playbook_summaries_come_from_the_generated_contract() {
+    fn playbook_summaries_come_from_the_playbooks_of_the_engine() {
         let summaries: Value = serde_json::from_str(&V3_PLAYBOOKS_JSON).unwrap();
         let ids: Vec<&str> =
             summaries["playbooks"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
