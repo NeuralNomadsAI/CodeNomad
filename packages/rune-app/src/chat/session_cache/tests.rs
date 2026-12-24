@@ -737,3 +737,34 @@ fn an_answer_still_being_written_is_kept_where_the_reader_stopped_on_it() {
     assert!(copy.holds_place(), "it is shown at once on coming back");
     assert_eq!(copy.bookmark, at);
 }
+
+#[test]
+fn an_older_page_left_at_the_end_gives_way_to_the_messages_kept_on_disk() {
+    use crate::chat::reading::Bookmark;
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let fence = backend.history_fence();
+    let target = scope("/repo", "ses-1");
+    let at = Bookmark::Message {
+        id: "m1".into(),
+        offset: 0.0,
+    };
+    let mut cache = Cache::default();
+    for (id, place, older) in [("m9", Bookmark::Latest, false), ("m1", at, true)] {
+        cache.save_filtered(
+            target.clone(),
+            "ws-1",
+            Some(fence.clone()),
+            &[row(id, id.into())],
+            true,
+            None,
+            place,
+            None,
+            None,
+            older,
+        );
+    }
+    cache.keep_position(&target, "ws-1", &fence, Bookmark::Latest);
+    let (copy, _) = cache.get_for_filter(&target, None).unwrap();
+    assert!(copy.holds_place());
+    assert_eq!(copy.messages[0].id, "m9");
+}

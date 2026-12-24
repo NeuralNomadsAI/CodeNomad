@@ -70,7 +70,7 @@ impl Reader {
         self.live_rows.clear();
         self.bookmark = current;
         self.drain();
-        self.generation = self.request.publish(Some(target));
+        self.generation = self.request.publish_over(Some(target), self.gap);
     }
 
     pub(crate) fn resuming_latest(&self) -> bool {

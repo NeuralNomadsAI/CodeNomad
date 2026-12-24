@@ -339,3 +339,170 @@ fn a_place_reached_while_nothing_can_be_recorded_is_recorded_after() {
         assert_eq!(rt.state.session_snapshots.disk_changes(), before + 1);
     });
 }
+
+/// Back on the older page of `ses-cold` kept in memory, the read around its place held back until
+/// the returned gate is dropped.
+async fn on_kept_page(
+    rt: &mut Runtime<State>,
+    start: Instant,
+    backend: &super::Backend,
+    gates: &Gates,
+) -> codenomad_client::Sender<()> {
+    choose(rt, start, "ses-a").await;
+    open_result(rt, start, backend).await;
+    choose(rt, start, "ses-a").await;
+    let (release, held) = codenomad_client::bounded(1);
+    *gates.window.lock().unwrap() = Some(held);
+    rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
+    pump_until(rt, start, "the kept page was not bound", |s| {
+        crate::workspace::active_session(s) == Some("ses-cold")
+            && s.reader.is_some()
+            && !s.messages.is_empty()
+    })
+    .await;
+    release
+}
+
+/// A reply which starts in `session`.
+fn reply_starts(session: &str, id: &str) -> serde_json::Value {
+    serde_json::json!({"type": "instance.event", "instanceId": "owned",
+        "event": {"type": "session.step.started", "created": 1_700_000_100_000u64,
+            "data": {"sessionID": session, "assistantMessageID": id}}})
+}
+
+fn shows(s: &State, id: &str) -> bool {
+    s.messages.iter().any(|row| row.id == id)
+}
+
+#[test]
+fn live_messages_wait_while_a_kept_older_page_is_read() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        let release = on_kept_page(&mut rt, start, &backend, &gates).await;
+
+        frames
+            .send(reply_starts("ses-cold", "live-during"))
+            .await
+            .unwrap();
+        run(&mut rt, start, 500, 0.0).await;
+        assert!(
+            !shows(&rt.state, "live-during"),
+            "no hole after the older page"
+        );
+
+        gates.unreadable_around.store(true, SeqCst);
+        drop(release);
+        pump_until(&mut rt, start, "the read did not fail", |s| s.history_error).await;
+        frames
+            .send(reply_starts("ses-cold", "live-failed"))
+            .await
+            .unwrap();
+        run(&mut rt, start, 500, 0.0).await;
+        assert!(!shows(&rt.state, "live-failed"), "nor after a failed read");
+
+        rt.update(|s, tx| crate::chat::reader::latest(s, tx));
+        pump_until(&mut rt, start, "the end was not read", |s| {
+            !s.history_detached && shows(s, "cold-35")
+        })
+        .await;
+        frames
+            .send(reply_starts("ses-cold", "live-latest"))
+            .await
+            .unwrap();
+        pump_until(&mut rt, start, "live messages did not come back", |s| {
+            shows(s, "live-latest")
+        })
+        .await;
+    });
+}
+
+#[test]
+fn the_end_of_a_kept_older_page_is_not_the_end_of_the_conversation() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        let release = on_kept_page(&mut rt, start, &backend, &gates).await;
+
+        run(&mut rt, start, 800, -600.0).await;
+        assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+        let bounds = rt.state.tool_diff_preferences.history_bounds.get();
+        let reader = rt.state.reader.as_ref().unwrap();
+        assert!(
+            reader.bookmark_at(rt.state.transcript_display.reading(), bounds) != Bookmark::Latest
+        );
+
+        // A retry after a failed read asks for the same place, not for the end.
+        gates.unreadable_around.store(true, SeqCst);
+        drop(release);
+        pump_until(&mut rt, start, "the read did not fail", |s| s.history_error).await;
+        gates.unreadable_around.store(false, SeqCst);
+        rt.update(|s, tx| crate::chat::reader::retry(s, tx));
+        settle(&mut rt, start, "ses-cold").await;
+        assert!(
+            rt.state.history_detached && !shows(&rt.state, "cold-35"),
+            "the retry went to the end"
+        );
+    });
+}
+
+#[test]
+fn an_undo_made_elsewhere_shows_no_undone_message_of_the_kept_page() {
+    crate::platform::block_on(async {
+        // Before the whole kept page, then inside it.
+        for boundary in ["cold-02", "cold-10"] {
+            let gates = Gates::default();
+            gates.paged.store(true, SeqCst);
+            let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+            backend.attest_server().await.unwrap();
+            let mut rt = open(&backend, None);
+            let start = Instant::now();
+            choose(&mut rt, start, "ses-a").await;
+            open_result(&mut rt, start, &backend).await;
+            choose(&mut rt, start, "ses-a").await;
+
+            gates
+                .reverted
+                .lock()
+                .unwrap()
+                .insert("ses-cold".into(), boundary.into());
+            frames
+                .send(
+                    serde_json::json!({"type": "instance.event", "instanceId": "owned",
+                    "event": {"type": "session.revert.staged", "created": 1_700_000_100_000u64,
+                        "data": {"sessionID": "ses-cold", "revert": {"messageID": boundary}}}}),
+                )
+                .await
+                .unwrap();
+            run(&mut rt, start, 500, 0.0).await;
+
+            let undone = |id: &str| id.starts_with("cold-") && id >= boundary;
+            rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                assert!(
+                    super::super::pending_warm_preview(&rt.state)
+                        .is_none_or(|(copy, _)| !copy.messages.iter().any(|row| undone(&row.id))),
+                    "undone before the read, at {boundary}"
+                );
+                assert!(
+                    !rt.state.messages.iter().any(|row| undone(&row.id)),
+                    "undone once bound, at {boundary}"
+                );
+                run(&mut rt, start, 10, 0.0).await;
+            }
+            assert_eq!(
+                crate::workspace::active_session(&rt.state),
+                Some("ses-cold")
+            );
+        }
+    });
+}

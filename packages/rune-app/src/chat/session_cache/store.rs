@@ -374,6 +374,14 @@ impl Cache {
             (entry.warm, entry.disk, entry.warm_bytes) = (None, None, 0);
             (entry.fence, entry.bytes) = (Some(fence.clone()), size_of::<Entry>());
         }
+        // An older page is not what to show at the end: the messages kept on disk are.
+        if !older && entry.warm.as_ref().is_some_and(|warm| warm.ends_early) {
+            entry.bytes = entry
+                .bytes
+                .saturating_sub(entry.warm_bytes)
+                .max(size_of::<Entry>());
+            (entry.warm, entry.warm_bytes) = (None, 0);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let written = entry
             .disk

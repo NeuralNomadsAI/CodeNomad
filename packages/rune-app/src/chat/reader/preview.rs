@@ -390,6 +390,11 @@ impl Reader {
         prior
     }
 
+    /// Whether the rows painted stop before the latest message, as an older page read does.
+    pub(crate) fn set_gap(&mut self, gap: bool) {
+        self.gap = gap;
+    }
+
     /// The rows are cleared: until a read installs a window again, a preview may take their place.
     pub(in crate::chat) fn forget_window(&mut self) {
         self.installed = false;

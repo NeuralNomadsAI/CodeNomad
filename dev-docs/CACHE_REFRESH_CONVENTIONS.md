@@ -237,7 +237,8 @@ leave a conversation mid-history and return. Compare three moments:
    flight. The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
    bookmark and usage. The copy holds the rows around the bookmark, so an older
    page is painted again, the answer the reader stopped on included while still
-   being written. A bookmark on a message replaces the latest window: it is not
+   being written. Until its read answers, live rows are held back as on any older
+   page (`Demand::publish_over`). A bookmark on a message replaces the latest window: it is not
    prefetched, the history around it is read once bound. A copy which cannot open
    at the bookmark (its row is not held, or the copy is prose only) is not
    painted: other messages would show first, then jump. Keep the preview inert: static file chips, suspended

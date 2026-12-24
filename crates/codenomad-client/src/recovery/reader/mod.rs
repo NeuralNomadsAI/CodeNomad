@@ -160,6 +160,10 @@ impl Reader {
     /// No window will follow: live events must not wait for one, and no read trims or repairs
     /// what they add.
     pub(super) fn live_without_window(&mut self) {
+        // The end was asked for: the older page goes, and the conversation is what arrives.
+        if !matches!(self.anchored, Some(demand::Target::Around(_))) {
+            self.historical = false;
+        }
         self.anchored = None;
         self.unreadable = true;
         self.owed.clear();
@@ -300,7 +304,7 @@ impl Reader {
                 self.generation = want.generation;
                 self.active_reader = !closed && want.target.is_some();
                 self.anchored = if closed { None } else { want.target };
-                self.historical = false;
+                self.historical = want.older_page && self.active_reader;
                 self.clear_resident();
                 self.known = HashSet::new();
                 self.owed = HashSet::new();
@@ -394,7 +398,8 @@ impl Reader {
             upstream: wire.upstream.load(SeqCst),
             stream_closed: wire.is_stream_closed(),
             placement_changed: wire.is_placement_changed(),
-            historical: self.historical,
+            // An older page shown before its read still has to be read.
+            historical: self.historical && self.anchored.is_none(),
         })
         .then_some(self.quiet)
     }

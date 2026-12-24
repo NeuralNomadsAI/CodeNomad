@@ -121,40 +121,56 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
+struct Place {
+    scope: Scope,
+    fence: codenomad_client::backend::HistoryFence,
+    workspace: String,
+    bookmark: crate::chat::reading::Bookmark,
+    /// The rows can be saved too, not only the position.
+    with_rows: bool,
+}
+
+/// What can be recorded of the screen now. It copies no row: an owed position asks on every frame.
+fn recordable(s: &State) -> Option<Place> {
+    if s.history_error {
+        return None;
+    }
+    let reader = s.reader.as_ref()?;
+    let (scope, fence) = reader.snapshot_scope.as_deref()?;
+    let (_, workspace, session) = s.transcript_display.scope()?;
+    let with_rows = matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+        && reader.has_visible_window()
+        && !reader.provisional()
+        && fence.is_current();
+    // Without its rows, a copy not yet scrolled to its place says nothing about it.
+    if scope.session != session
+        || !with_rows && (s.messages.is_empty() || reader.has_pending_scroll())
+    {
+        return None;
+    }
+    let bookmark = reader.bookmark_at(
+        s.transcript_display.reading(),
+        s.tool_diff_preferences.history_bounds.get(),
+    );
+    // An older page not yet measured has no end to speak of.
+    if s.history_detached && bookmark == crate::chat::reading::Bookmark::Latest {
+        return None;
+    }
+    Some(Place {
+        scope: scope.clone(),
+        fence: fence.clone(),
+        workspace: workspace.into(),
+        bookmark,
+        with_rows,
+    })
+}
+
 /// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
 /// where it was read.
 pub(crate) fn remember(s: &mut State) {
-    record(s);
-}
-
-/// `false` when nothing on screen could be recorded: a page loading, a scroll still to be made
-/// or a failed read.
-fn record(s: &mut State) -> bool {
-    if save(s) {
-        return true;
+    if let Some(place) = recordable(s) {
+        record(s, place);
     }
-    // A failed page or a copy not yet scrolled to its place says nothing about it.
-    if !s.messages.is_empty()
-        && !s.history_error
-        && let Some(reader) = &s.reader
-        && !reader.has_pending_scroll()
-        && let Some((scope, fence)) = reader.snapshot_scope.as_deref()
-        && let Some((_, workspace, session)) = s.transcript_display.scope()
-        && scope.session == session
-    {
-        let bookmark = reader.bookmark_at(
-            s.transcript_display.reading(),
-            s.tool_diff_preferences.history_bounds.get(),
-        );
-        // An older page not yet measured has no end to speak of.
-        if s.history_detached && bookmark == crate::chat::reading::Bookmark::Latest {
-            return false;
-        }
-        s.session_snapshots
-            .keep_position(scope, workspace, fence, bookmark);
-        return true;
-    }
-    false
 }
 /// How long a reading position holds before it is recorded.
 const PLACE_SETTLE: f64 = 0.5;
@@ -181,15 +197,19 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         .as_ref()
         .is_some_and(|(_, _, due)| due.is_some_and(|due| now >= due))
     {
-        let owed = reader
+        let moved = reader
             .snapshot_scope
             .as_deref()
             .is_some_and(|(scope, _)| s.session_snapshots.moved(scope, &place));
-        // Owed until it could really be recorded.
-        if (!owed || record(s))
+        let found = moved.then(|| recordable(s)).flatten();
+        // Owed until it can really be recorded.
+        if (!moved || found.is_some())
             && let Some((_, _, due)) = &mut s.session_snapshots.seen
         {
             *due = None;
+        }
+        if let Some(found) = found {
+            record(s, found);
         }
     }
 }
@@ -201,68 +221,43 @@ fn shown_filter(s: &State) -> Option<String> {
         .unwrap_or_else(|| crate::settings::window_filter_header(s))
 }
 
-fn save(s: &mut State) -> bool {
-    if s.history_error || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming) {
-        return false;
-    }
-    let Some((scope, fence)) = s
-        .reader
-        .as_ref()
-        .filter(|reader| reader.has_visible_window() && !reader.provisional())
-        .and_then(|reader| reader.snapshot_scope.as_deref())
-    else {
-        return false;
-    };
-    if fence.is_current()
-        && let Some((_, workspace, session)) = s.transcript_display.scope()
-        && scope.session == session
-    {
-        let rows: Vec<_> = s
-            .messages
-            .iter()
-            .filter(|row| !s.composer.is_optimistic(&row.id))
-            .cloned()
-            .collect();
-        let avail = s.shell.context_avail_tokens(s);
-        let history_bounds = s.tool_diff_preferences.history_bounds.get();
-        let bookmark = s.reader.as_ref().map_or_else(
-            || {
-                s.transcript_display
-                    .reading()
-                    .live_bookmark(history_bounds, false)
-            },
-            |reader| reader.bookmark_at(s.transcript_display.reading(), history_bounds),
+fn record(s: &mut State, place: Place) {
+    if !place.with_rows {
+        s.session_snapshots.keep_position(
+            &place.scope,
+            &place.workspace,
+            &place.fence,
+            place.bookmark,
         );
-        // An older page not yet measured has no end to speak of.
-        if s.history_detached && bookmark == crate::chat::reading::Bookmark::Latest {
-            return false;
-        }
-        let fence = fence.clone();
-        let scope = scope.clone();
-        let filter_header = shown_filter(s);
-        // Kept with the copy: read back from disk, it has no fence to say where it was cut.
-        let history = &s.transcript_display.messages;
-        let cut_at = history
-            .confirmed_revert()
-            .filter(|_| history.visible(&s.messages).len() == s.messages.len())
-            .map(str::to_owned);
-        s.session_snapshots.save_filtered(
-            scope,
-            workspace,
-            Some(fence),
-            &rows,
-            s.can_older,
-            avail,
-            bookmark,
-            filter_header,
-            cut_at,
-            s.history_detached,
-        );
-        return true;
+        return;
     }
-    false
+    let rows: Vec<_> = s
+        .messages
+        .iter()
+        .filter(|row| !s.composer.is_optimistic(&row.id))
+        .cloned()
+        .collect();
+    let avail = s.shell.context_avail_tokens(s);
+    let filter_header = shown_filter(s);
+    // Kept with the copy: read back from disk, it has no fence to say where it was cut.
+    let history = &s.transcript_display.messages;
+    let cut_at = history
+        .confirmed_revert()
+        .filter(|_| history.visible(&s.messages).len() == s.messages.len())
+        .map(str::to_owned);
+    s.session_snapshots.save_filtered(
+        place.scope,
+        &place.workspace,
+        Some(place.fence),
+        &rows,
+        s.can_older,
+        avail,
+        place.bookmark,
+        filter_header,
+        cut_at,
+        s.history_detached,
+    );
 }
-
 pub(super) fn invalidate_current(s: &mut State) {
     if let Some(reader) = &mut s.reader {
         reader.snapshot_scope = None;
