@@ -121,7 +121,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     };
     open_path(s, folder, tx);
 }
-fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
+pub(super) fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
     if !crate::workspace::input_ready(s) {
         return;
     }

@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Default)]
 pub struct CreationRefused {
-    /// The installed and minimum OpenCode releases, when OpenCode must be updated first.
-    pub opencode_update: Option<(String, String)>,
+    /// The refused OpenCode release when OpenCode must be updated first, with the minimum one when
+    /// its release is what is refused.
+    pub opencode_update: Option<(String, Option<String>)>,
 }
 impl std::fmt::Display for CreationRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -29,7 +30,12 @@ async fn creation_response(response: reqwest::Response) -> Result<Value> {
                 .filter(|v| !v.is_empty() && v.len() <= 64 && !v.contains(char::is_control))
                 .map(str::to_owned)
         };
-        let opencode_update = version("actualVersion").zip(version("minimumVersion"));
+        let by_release = data["reason"]
+            .as_str()
+            .is_none_or(|reason| reason == "native_contract");
+        let opencode_update = version("actualVersion")
+            .zip(version("minimumVersion"))
+            .map(|(actual, minimum)| (actual, by_release.then_some(minimum)));
         return Err(CreationRefused { opencode_update }.into());
     }
     if response.status() != reqwest::StatusCode::BAD_REQUEST {

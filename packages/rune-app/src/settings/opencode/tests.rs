@@ -749,3 +749,38 @@ fn opencode_legacy_replacement_confirms_and_submits_replace_legacy_payload() {
         );
     });
 }
+
+#[test]
+fn a_failed_restart_is_said_when_the_registry_cannot_be_reached() {
+    struct Harness {
+        status: Status,
+        prefs: Preferences,
+    }
+    let mut status = Status::default();
+    status.fixture();
+    status.action_error = true;
+    let mut rt = rune::Runtime::new(
+        Harness {
+            status,
+            prefs: Preferences::default(),
+        },
+        |s, cx| {
+            rune_theme_codenomad::settings::render(cx, true, None, |_| {
+                crate::strings::with_locale("en", || {
+                    view(
+                        &s.status,
+                        &s.prefs,
+                        |_: &mut Harness| {},
+                        |_: &mut Harness| {},
+                        |h: &mut Harness| &mut h.status,
+                    )
+                })
+            })
+        },
+        (780.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("The OpenCode action could not be completed"));
+}

@@ -60,7 +60,8 @@ struct Offer {
 
 impl Offer {
     fn read(status: &OpenCodeStatus) -> Option<Self> {
-        if !status.can_upgrade || status.check_failed {
+        // A failed release lookup never offers an update by itself; a kept offer is checked again.
+        if !status.can_upgrade {
             return None;
         }
         Some(Self {

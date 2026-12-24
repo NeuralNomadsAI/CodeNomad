@@ -51,7 +51,7 @@ Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.6.7**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
 
-Ist OpenCode älter als das Minimum, zeigt das Öffnen eines Projekts beide Versionen und bietet **OpenCode-Einstellungen öffnen** an.
+Ist OpenCode älter als das Minimum, zeigt das Öffnen eines Projekts beide Versionen und bietet **OpenCode-Einstellungen öffnen** an. Nach dem Update bietet dieselbe Meldung **Gemeinsamen Dienst neu starten** an, danach öffnet sich das Projekt von selbst.
 
 **OpenCode-Dienst neu starten** unter **Fehlerbehebung** startet sofort neu. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. **OpenCode-Konfiguration neu laden** wird ebenfalls sofort ausgeführt; der Prozess läuft weiter, geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
 

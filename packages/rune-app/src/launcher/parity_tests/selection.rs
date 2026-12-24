@@ -65,11 +65,12 @@ fn the_update_notice_shows_above_a_conversation_kept_on_screen() {
     let mut s = crate::init();
     crate::gallery::shell::fixture(&mut s);
     let refused = codenomad_client::catalog::CreationRefused {
-        opencode_update: Some(("2.4.2".into(), "2.6.7".into())),
+        opencode_update: Some(("2.4.2".into(), Some("2.6.7".into()))),
     };
     launcher::opencode_update::record(
         s.screen.launcher_mut().unwrap(),
         &launcher::opencode_update::job_error("rune.restore_error", Box::new(refused)),
+        false,
     );
     s.phase = crate::Phase::Failed;
     let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
@@ -79,6 +80,51 @@ fn the_update_notice_shows_above_a_conversation_kept_on_screen() {
     assert!(rt.find("launcher-opencode-retry").is_some());
 }
 
+#[test]
+fn a_project_without_a_conversation_is_ready_unless_one_stays_on_screen() {
+    for (conversation_shown, expected) in
+        [(false, crate::Phase::Ready), (true, crate::Phase::Failed)]
+    {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = base_home_state();
+            let (wake, woken) = wake_channel();
+            let l = s.screen.launcher_mut().unwrap();
+            l.wake = wake;
+            l.connection = Some(http.backend.clone());
+            l.folder = rune::TextEdit::new("/repo");
+            s.phase = crate::Phase::Loading;
+            if conversation_shown {
+                let chat = crate::Screen::Chat { launcher: None };
+                let crate::Screen::Launcher(l) = std::mem::replace(&mut s.screen, chat) else {
+                    panic!("launcher screen");
+                };
+                s.screen = crate::Screen::Chat { launcher: Some(l) };
+                s.phase = crate::Phase::Failed;
+            }
+            launcher::open(&mut s, &mut rune::Tx::default());
+            let request = http.accept().await;
+            let id = request.body["requestId"].clone();
+            request
+                .reply(
+                    200,
+                    json!({"id": "opened", "location": {"directory": "/repo"}, "requestId": id}),
+                )
+                .await;
+            let sessions = http.accept().await;
+            sessions.reply(200, json!({"data": [], "cursor": {}})).await;
+            wait_woken(&woken, Duration::from_secs(3), "the project", || {
+                let _ = launcher::poll(&mut s, &mut rune::Tx::default());
+                s.screen.launcher().unwrap().project.is_some()
+            });
+            assert!(
+                s.phase == expected,
+                "conversation shown: {conversation_shown}"
+            );
+            assert!(conversation_shown || s.no_session_composer_active());
+        });
+    }
+}
 #[test]
 fn selection_retry_repeats_failed_title_search() {
     platform::block_on(async {

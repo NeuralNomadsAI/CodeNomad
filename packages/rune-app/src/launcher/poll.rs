@@ -70,6 +70,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let mut relayed = stream::poll_catalogue_stream(s, tx);
+    relayed |= super::opencode_update::poll(s, tx);
     // Before a deferred rebind, which would ask for the folder the server dropped.
     #[cfg(not(target_arch = "wasm32"))]
     {

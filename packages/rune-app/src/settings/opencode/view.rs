@@ -25,14 +25,26 @@ pub(in crate::settings) fn view<S: 'static>(
     let checking = status.flight.is_some();
     let pending = action_pending || checking;
     let extras = status.extras.as_ref();
-    let header_status = status.value.as_ref().map(|snapshot| {
-        let label = if status.failed {
-            "disconnected"
-        } else {
-            snapshot.state
-        };
-        t(&format!("settings.opencode.setup.{label}"))
-    });
+    // Between an update and the restart, "not supported" speaks of the old running service: the
+    // restart sentence below says it.
+    let restart_pending = !status.failed
+        && extras.is_some_and(|e| {
+            e.raw_state == "ready" && e.service_state.as_deref() == Some("restart_required")
+        });
+    let header_status = status
+        .value
+        .as_ref()
+        .filter(|_| !restart_pending)
+        .map(|snapshot| {
+            let label = if status.failed {
+                "disconnected"
+            } else {
+                snapshot.state
+            };
+            t(&format!("settings.opencode.setup.{label}"))
+        });
+    // Without the registry there is one thing to say, and one to do: try again.
+    let unchecked = !status.failed && status.value.as_ref().is_some_and(|v| v.check_failed);
     let mut card = col()
         .full_width()
         .separate(Space::Sm)
@@ -46,12 +58,16 @@ pub(in crate::settings) fn view<S: 'static>(
             "settings.opencode.setup.serviceError",
         )));
     }
-    if let Some(error) = install.error(active_backend) {
+    // Without the registry, a failed update is the lookup's sentence below; a failed Restart or
+    // Reload is still said.
+    let failure = install
+        .error(active_backend)
+        .filter(|error| !unchecked || *error != "settings.opencode.setup.actionFailed")
+        .or(status
+            .action_error
+            .then_some("settings.opencode.setup.actionFailed"));
+    if let Some(error) = failure {
         card = card.child(rune_theme_codenomad::feedback::inline_error(t(error)));
-    } else if status.action_error {
-        card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-            "settings.opencode.setup.actionFailed",
-        )));
     }
     let mut primary_actions = Vec::new();
     if let Some(snapshot) = &status.value {
@@ -93,12 +109,10 @@ pub(in crate::settings) fn view<S: 'static>(
             }
             if snapshot.check_failed {
                 card = card.child(
-                    text(t("settings.opencode.update.checkFailed"))
-                        .text_role(TextRole::Small)
-                        .full_width()
-                        .wrap()
-                        .role("status")
-                        .key("opencode-check-failed"),
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.opencode.update.checkFailed",
+                    ))
+                    .key("opencode-check-failed"),
                 );
             }
             if snapshot.foreign_installation
@@ -112,7 +126,7 @@ pub(in crate::settings) fn view<S: 'static>(
                         &[("path", path.as_str())],
                     ),
                 ));
-            } else if extras.is_some_and(|e| e.needs_manual(snapshot)) {
+            } else if !unchecked && extras.is_some_and(|e| e.needs_manual(snapshot)) {
                 card = card.child(
                     text(t("settings.opencode.setup.manual"))
                         .text_role(TextRole::Small)
@@ -283,7 +297,11 @@ pub(in crate::settings) fn view<S: 'static>(
     card = card.child(
         layout::action_row().key("opencode-check-actions").child(
             chrome::secondary_action(
-                t("settings.opencode.setup.check"),
+                t(if unchecked {
+                    "sessionList.loadError.retry"
+                } else {
+                    "settings.opencode.setup.check"
+                }),
                 pending || !target_online,
                 check,
             )
