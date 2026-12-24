@@ -47,7 +47,9 @@ async fn check(base: &str) -> Result<(), String> {
                     Err("oversized frame did not cause an authoritative read".into())
                 };
             }
-            Some(Event::ConnectionLost | Event::Failed) => break Err("stream disconnected".into()),
+            Some(Event::ConnectionLost | Event::Failed(_)) => {
+                break Err("stream disconnected".into());
+            }
             None => break Err(format!("timed out after {seen} progress frames")),
             _ => {}
         }

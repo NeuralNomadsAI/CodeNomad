@@ -57,10 +57,10 @@ pub fn can_send(s: &State) -> bool {
                 && !s.composer.attachments_missing
                 && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
         }
-        if slash_builtin::BuiltinKind::parse(&s.draft.text).is_some()
+        if let Some((kind, _)) = slash_builtin::BuiltinKind::parse(&s.draft.text)
             && s.composer.picker.selected_command(&s.draft.text).is_none()
         {
-            return slash_builtin::can_run(s)
+            return slash_builtin::can_run(s, kind)
                 && !s.composer.picker.blocks_send()
                 && !s.composer.device.busy()
                 && !s.composer.attachments_missing

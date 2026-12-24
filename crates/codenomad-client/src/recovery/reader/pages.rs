@@ -247,6 +247,7 @@ impl Reader {
                     }
                 }
                 self.anchored = None;
+                self.unreadable = false;
                 self.unpark();
                 if !self.historical && !wire.valid(stamp) {
                     self.dirty = true;

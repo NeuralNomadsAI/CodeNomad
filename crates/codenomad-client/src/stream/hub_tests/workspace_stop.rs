@@ -267,7 +267,7 @@ fn stop_status_without_final_frame_closes_transport() {
             "message".into(),
             r#"{"type":"instance.eventStatus","instanceId":"ws","status":"disconnected","reason":"workspace stopped","generation":1}"#.into(),
         );
-        assert!(matches!(events.recv().await.unwrap(), Event::Failed));
+        assert!(matches!(events.recv().await.unwrap(), Event::Failed(_)));
         task.await.unwrap().unwrap();
         assert!(commands.is_closed());
         shared.finish(hub, false);

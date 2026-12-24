@@ -344,10 +344,32 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     }
 }
 
-pub(super) fn handle_content_failed(s: &mut State) {
+pub(super) fn handle_content_failed(s: &mut State, unreadable: bool) {
     let mut show_outline = false;
+    // The reader asked for the end while an older page was up, and no end can be read: that page
+    // goes, and the conversation continues from what arrives.
+    if unreadable
+        && s.history_detached
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::resuming_latest)
+    {
+        // Position, bookmark and layout start again from the end, as `latest` does.
+        chat::reader::release_position(s);
+        s.messages.clear();
+        s.history_detached = false;
+        s.can_older = false;
+        s.transcript_display.note_session_candidates_changed();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        if let Some(reader) = &mut s.reader {
+            reader.anchor_in_place(chat::reading::Bookmark::Latest);
+        }
+        crate::timeline::structure_changed(s);
+    }
     if let Some(reader) = &mut s.reader {
-        reader.failed();
+        reader.failed(unreadable);
         if reader.has_confirmed_fallback() {
             (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();

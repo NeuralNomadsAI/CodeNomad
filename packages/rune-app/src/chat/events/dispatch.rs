@@ -286,11 +286,11 @@ pub(super) fn dispatch_event(
             }
             Step::Applied
         }
-        Event::Failed if ctx.content_lane => {
-            connection::handle_content_failed(s);
+        Event::Failed(unreadable) if ctx.content_lane => {
+            connection::handle_content_failed(s, unreadable);
             Step::Applied
         }
-        event @ (Event::AuthenticationRequired(..) | Event::Failed) => {
+        event @ (Event::AuthenticationRequired(..) | Event::Failed(_)) => {
             connection::handle_auth_or_failed(s, event)
         }
     }
