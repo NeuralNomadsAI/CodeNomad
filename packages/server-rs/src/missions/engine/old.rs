@@ -1,123 +1,101 @@
-//! The Missions of CodeNomad 1.x. Only the plugin converts them, when OpenCode opens their project: before it leaves,
-//! this opens the projects that nobody opened since.
+//! Brings the Missions of CodeNomad 1.x that the plugin never converted: nobody opened their project since. The record
+//! takes them straight from OpenCode's database, so their folder can be closed, or gone.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeSet, HashSet},
     path::Path,
     sync::Arc,
-    time::Duration,
 };
 
-use axum::http::Method;
-use rusqlite::OptionalExtension;
+use codenomad_missions::{Old, Store};
 use serde_json::Value;
-use tokio::time::Instant;
 
-use super::switch::{MAX_BYTES, PLUGIN, READ, blocking, rules};
-use crate::{
-    App, bundled_plugins::artifact::sha256_hex, host::log_file, missions::v3_rpc, opencode_wire::Endpoint,
-    sessions::history,
-};
+use super::{Engine, now, switch};
+use crate::{App, host::log_file, opencode_wire::Endpoint, sessions::history};
 
-/// What their calendars run in OpenCode (`LEGACY_CALENDAR_CODE`).
-const CALENDAR: &str = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }";
-/// OpenCode up to 2.4 gave this ID to every folder without a commit.
-const GLOBAL: &str = "global";
-const CONVERTS: Duration = Duration::from_secs(45);
+/// Next to the record, once this was done: a Mission removed since must not come back.
+pub(super) const DONE: &str = "missions-1x.done";
+const DAY: i64 = 24 * 60 * 60 * 1000;
 
-/// An OpenCode that does not answer is an error, tried again later. A project it cannot open is left behind.
-pub(super) async fn convert(app: &App, endpoint: &Arc<Endpoint>, database: &Path) -> Result<(), String> {
-    let mut homes = homes(database).await?;
-    let calendars = rules(app, endpoint).await?;
-    let calendars = calendars.iter().filter(|rule| rule["action"]["code"] == CALENDAR);
-    homes.extend(calendars.filter_map(|rule| rule["directory"].as_str().map(str::to_owned)));
-    homes.retain(|home| Path::new(home).is_dir());
-
-    let mut waiting = BTreeMap::new();
-    for home in homes {
-        let project = get(app, endpoint, "/api/location", &home).await?.map(|at| at["project"].clone());
-        let named = project.as_ref().and_then(|at| Some((at["id"].as_str()?, at["canonical"].as_str()?)));
-        let Some((id, canonical)) = named else {
-            log_file::warn("missions", &format!("OpenCode cannot open {home}: its Missions of CodeNomad 1.x stay there"));
-            continue;
-        };
-        let token = sha256_hex(format!("{id}\0{canonical}").as_bytes())[..24].to_owned();
-        waiting.insert(home, (token, id == GLOBAL));
-    }
-    let until = Instant::now() + CONVERTS;
-    loop {
-        for (home, (token, global)) in std::mem::take(&mut waiting) {
-            if !converted(database, &token, global).await? {
-                waiting.insert(home, (token, global));
-            }
-        }
-        if waiting.is_empty() || Instant::now() >= until {
-            break;
-        }
-        for home in waiting.keys() {
-            // Asking for its plugins loads them.
-            get(app, endpoint, "/api/plugin", home).await?;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    for home in waiting.keys() {
-        log_file::warn("missions", &format!("The plugin did not convert the Missions of CodeNomad 1.x of {home}"));
-    }
-    Ok(())
+pub(super) struct Found {
+    pub documents: Vec<Value>,
+    /// Those that 1.x still ran before this start. After weeks with a later version, nothing starts by itself.
+    pub live: Vec<String>,
 }
 
-/// None when OpenCode refuses this folder.
-async fn get(app: &App, endpoint: &Arc<Endpoint>, path: &str, home: &str) -> Result<Option<Value>, String> {
-    match v3_rpc::native_json(app, endpoint, Method::GET, path, home, None, READ, MAX_BYTES).await {
-        Ok((status, answer)) => Ok(status.is_success().then_some(answer)),
-        Err((_, body)) => Err(body["error"].as_str().unwrap_or_default().to_owned()),
-    }
-}
-
-/// The folders whose Missions of 1.x were never converted, as those records name them.
-async fn homes(database: &Path) -> Result<BTreeSet<String>, String> {
-    query(database, |db| {
-        let mut find = db.prepare(
-            "WITH old AS (
-               SELECT CASE WHEN substr(key, length(?1) + 1, 3) = 'v2/' THEN substr(key, length(?1) + 4, 24)
-                           ELSE substr(key, length(?1 || 'documents-v1/project/') + 1, 24) END AS token,
-                 CASE WHEN json_valid(value) THEN json_extract(value, '$.projectCanonical') END AS home
-               FROM kv WHERE key >= ?1 AND key < ?1 || x'7f')
-             SELECT DISTINCT home FROM old WHERE typeof(home) = 'text'
-               AND NOT EXISTS (SELECT 1 FROM kv WHERE key = ?2 || token || '/_migrated')",
-        )?;
-        let rows = find.query_map([key("codenomad-missions/"), key("missions-v3/")], |row| row.get(0))?;
-        rows.collect()
-    })
-    .await
-}
-
-/// The plugin marks a project once it looked for its Missions of 1.x, then for those of its folder.
-async fn converted(database: &Path, token: &str, global: bool) -> Result<bool, String> {
-    let mark = if global { "_migrated" } else { "_recovered_global" };
-    let mark = key(&format!("missions-v3/{token}/{mark}"));
-    query(database, move |db| {
-        Ok(db.query_row("SELECT 1 FROM kv WHERE key = ?1", [mark], |_| Ok(())).optional()?.is_some())
-    })
-    .await
-}
-
-/// Where OpenCode keeps this entry of the plugin.
-pub(super) fn key(name: &str) -> String {
-    let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
-    format!("plugin:{encoded}:{name}")
-}
-
-async fn query<T: Default + Send + 'static>(
+/// `known` are the documents of the plugin: it converted these ones.
+pub(super) async fn read(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
     database: &Path,
-    read: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
-) -> Result<T, String> {
+    known: &[Value],
+) -> Result<Found, String> {
+    let rules = switch::rules(app, endpoint).await?;
+    let known: HashSet<String> = known.iter().map(|doc| switch::text(doc, "id").to_owned()).collect();
     let database = database.to_owned();
-    blocking(move || {
-        let read = || {
-            let db = history::open_readonly(&database)?;
-            if db.table_exists(None::<&str>, "kv")? { read(&db) } else { Ok(T::default()) }
-        };
-        read().map_err(|err| format!("the Missions of the plugin cannot be read: {err}"))
+    let (documents, left, recent) = switch::blocking(move || {
+        let (mut old, first) = rows(&database).map_err(|err| format!("the Missions of 1.x cannot be read: {err}"))?;
+        old.rules = rules;
+        let mut documents = old.convert(now());
+        documents.retain(|doc| !known.contains(switch::text(doc, "id")));
+        let documents: Vec<String> = documents.iter().map(Value::to_string).collect();
+        let (documents, left) = Store::readable(&documents).map_err(|err| err.to_string())?;
+        Ok((documents, left, first.is_none_or(|first| first > now() - DAY)))
     })
-    .await
+    .await?;
+    for cause in left {
+        log_file::warn("missions", &format!("Left in OpenCode, from CodeNomad 1.x: {cause}"));
+    }
+    let home = |doc: &Value| switch::text(doc, "projectCanonical").to_owned();
+    let gone: BTreeSet<String> = documents.iter().map(home).filter(|home| !Path::new(home).is_dir()).collect();
+    for home in &gone {
+        log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} wait there: this folder is not here"));
+    }
+    let live = documents.iter().filter(|doc| recent && switch::moves(doc) && !gone.contains(&home(doc)));
+    let live = live.map(|doc| switch::text(doc, "id").to_owned()).collect();
+    Ok(Found { documents, live })
+}
+
+/// For a record that an earlier version made without them. They all arrive paused.
+pub(super) async fn late(app: &App, endpoint: &Arc<Endpoint>, engine: &Engine) -> Result<(), String> {
+    let database = switch::database(app, endpoint).await?;
+    // Another CodeNomad runs the Missions of this OpenCode.
+    let owner = match std::fs::read_to_string(database.with_extension(switch::OWNER)) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+        owner => switch::owns(&owner.map_err(|err| err.to_string())?, &app.data),
+    };
+    if owner {
+        let documents = read(app, endpoint, &database, &[]).await?.documents;
+        let count = engine.record(move |store| store.take_over(&documents, &HashSet::new(), now())).await?;
+        if count > 0 {
+            log_file::info("missions", &format!("{count} Missions of CodeNomad 1.x joined the others, paused"));
+        }
+    }
+    std::fs::write(app.data.join(DONE), "").map_err(|err| err.to_string())
+}
+
+/// What the plugin left, and when it first converted a project.
+fn rows(database: &Path) -> rusqlite::Result<(Old, Option<i64>)> {
+    let db = history::open_readonly(database)?;
+    if !db.table_exists(None::<&str>, "kv")? {
+        return Ok(Default::default());
+    }
+    let old = switch::key("codenomad-missions/");
+    let mut find = db.prepare("SELECT substr(key, length(?1) + 1), value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
+    let rows = find.query_map([old], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut find = db.prepare(
+        "SELECT substr(key, length(?1) + 1), CASE WHEN json_valid(value) THEN value ->> 'migratedAt' END
+         FROM kv WHERE key >= ?1 AND key < ?1 || x'7f' AND substr(key, length(?1) + 25, 2) = '/_'",
+    )?;
+    let marks = find.query_map([switch::key("missions-v3/")], |row| Ok((row.get(0)?, row.get(1).unwrap_or(None))))?;
+    let marks: Vec<(String, Option<i64>)> = marks.collect::<rusqlite::Result<_>>()?;
+    let first = marks.iter().filter_map(|mark| mark.1).min();
+    let projects = match db.table_exists(None::<&str>, "project")? {
+        true => {
+            let mut find = db.prepare("SELECT id FROM project")?;
+            find.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?
+        }
+        false => vec![],
+    };
+    let marks = marks.into_iter().map(|mark| mark.0).collect();
+    Ok((Old { rows, marks, projects, ..Default::default() }, first))
 }

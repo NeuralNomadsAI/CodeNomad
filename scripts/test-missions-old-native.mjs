@@ -1,7 +1,8 @@
-// Someone who comes straight from CodeNomad 1.x, against a real OpenCode: only the plugin converts those Missions, when
-// their project opens. The Rust server must have it convert all of them before it leaves, projects still closed included.
+// The Missions of CodeNomad 1.x that nobody converted, against a real OpenCode: someone who comes straight from 1.x, with
+// projects never opened since or gone, a server killed halfway, then a record made without them by an earlier version.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { setTimeout as delay } from "node:timers/promises"
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -11,6 +12,7 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const serverEnv = { CODENOMAD_MISSIONS_ENGINE: "server" }
 const calendarCode = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
+let cut = false, killed = false
 const encoded = [..."codenomad.missions"].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join("")
 
 await withCodenomadRs({
@@ -20,6 +22,14 @@ await withCodenomadRs({
   deferBackend: true,
   serverEnv,
   prepare: () => ({ update: "disable", snapshots: false, automations: true }),
+  // The server dies once the plugin has left, before the record is there.
+  async onNativeRequest(request, response, url) {
+    if (killed || request.method !== "GET" || !url.pathname.startsWith("/api/experimental/automation")) return
+    const closed = new Promise(resolve => response.once("close", resolve))
+    cut = true
+    await closed
+    return false
+  },
   respond: async () => ({ role: "assistant", content: "ok" }),
 }, async fixture => {
   serverEnv.CLI_LOG_DESTINATION = path.join(fixture.root, "server.log")
@@ -84,14 +94,51 @@ await withCodenomadRs({
   for (const directory of [closed, plain, gone, calendar]) await native("DELETE", "/api/debug/location", directory)
   rmSync(gone, { recursive: true, force: true })
 
-  const backend = await fixture.startBackend()
+  let backend = await fixture.startBackend()
   await backend.openWorkspace()
   const record = path.join(backend.data, "missions.sqlite")
-  await until(() => existsSync(record), "the switch", 180_000, fixture.signal).catch(cause => { throw Error(log(), { cause }) })
-  const moved = new DatabaseSync(record, { readOnly: true })
-  const missions = moved.prepare("SELECT id, title, status FROM mission ORDER BY title").all()
-  moved.close()
-  assert.deepEqual(missions.map(({ title }) => title), ["Nightly", "msn_closed", "msn_open", "msn_plain"], log())
-  assert.equal(missions[0].status, "idle", "The calendar waits for its next launch")
-  console.log("PASS the Missions of CodeNomad 1.x reach the server, those of projects still closed included")
+  const wait = (done, what) => until(done, what, 180_000, fixture.signal).catch(cause => { throw Error(log(), { cause }) })
+  await wait(() => cut, "the server halfway")
+  assert(!existsSync(record))
+  await backend.killServer()
+  killed = true
+  backend = await backend.restart()
+  await backend.openWorkspace()
+  await wait(() => existsSync(record), "the switch")
+  const missions = () => {
+    const db = new DatabaseSync(record, { readOnly: true })
+    try { return Object.fromEntries(db.prepare("SELECT title, status FROM mission").all().map(row => [row.title, row.status])) } finally { db.close() }
+  }
+  const first = missions()
+  assert.deepEqual(Object.keys(first).sort(), ["Nightly", "msn_closed", "msn_gone", "msn_open", "msn_plain"], log())
+  assert.equal(first.Nightly, "idle", "The calendar waits for its next launch")
+  assert.equal(first.msn_gone, "paused", "Nothing starts in a folder that is gone")
+  assert(log().includes(gone), "The log names the folder that is gone")
+  console.log("PASS the Missions of CodeNomad 1.x reach the server across a kill, with their projects closed or gone")
+
+  // A record made by a version that left them behind.
+  await backend.killServer()
+  const done = path.join(backend.data, "missions-1x.done")
+  await until(() => {
+    try { rmSync(done, { force: true }); return !existsSync(done) } catch { return false }
+  }, "the closed files", 10_000, fixture.signal)
+  seed(await project(folder("late", true)), "msn_late")
+  backend = await backend.restart()
+  await backend.openWorkspace()
+  await wait(() => existsSync(done), "the Missions left behind")
+  const second = missions()
+  assert.deepEqual(Object.keys(second).sort(), [...Object.keys(first), "msn_late"].sort(), log())
+  assert.equal(second.msn_late, "paused", "It does not start by itself")
+  console.log("PASS those an earlier version left behind join the others, once and paused")
+
+  // The user removed one since.
+  await backend.killServer()
+  const db = new DatabaseSync(record, { timeout: 5_000 })
+  db.exec("PRAGMA foreign_keys=ON; DELETE FROM mission WHERE id = 'msn_late'")
+  db.close()
+  backend = await backend.restart()
+  await backend.openWorkspace()
+  await delay(5_000, undefined, { signal: fixture.signal })
+  assert.equal(missions().msn_late, undefined)
+  console.log("PASS a Mission removed since does not come back")
 })

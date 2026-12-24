@@ -27,31 +27,26 @@ use crate::{
     sessions::history,
 };
 
-pub(super) const PLUGIN: &str = "codenomad.missions";
+const PLUGIN: &str = "codenomad.missions";
 /// What its calendars run in OpenCode (`MISSION_TICK_CODE`).
 const TICK_CODE: &str = "return { state: { last: await tools.codenomad.mission_tick(args) } }";
 /// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
 /// Another CodeNomad can use the same OpenCode with its own data folder.
-const OWNER: &str = "codenomad-missions";
+pub(super) const OWNER: &str = "codenomad-missions";
 /// Whether each Mission goes on after the move. Written before the plugin pauses them, for a server that stops halfway:
 /// once the plugin has left, nothing else tells which ones it did not run.
 const LIVE: &str = "missions-live.json";
 const PAUSE: Duration = Duration::from_secs(45);
-pub(super) const READ: Duration = Duration::from_secs(15);
+const READ: Duration = Duration::from_secs(15);
 const LEAVES: Duration = Duration::from_secs(30);
 /// For a plugin that OpenCode is still loading.
 const LOADS: Duration = Duration::from_secs(10);
-pub(super) const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
-    let database = match crate::bench::fixture_root() {
-        Some(root) => root.join("fixture.db"),
-        None => history::database(app, endpoint)
-            .await
-            .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})"))?,
-    };
+    let database = database(app, endpoint).await?;
     let mut options = std::fs::File::options();
     let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
     let mut owner = owner.map_err(|err| err.to_string())?;
@@ -61,7 +56,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     }
     let (own, mut taken) = (app.data.to_string_lossy().into_owned(), String::new());
     owner.read_to_string(&mut taken).map_err(|err| err.to_string())?;
-    let other = !taken.is_empty() && !same_file::is_same_file(&taken, &app.data).unwrap_or(false);
+    let other = !taken.is_empty() && !owns(&taken, &app.data);
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
         lifecycle::retire_missions(app, endpoint).await?;
@@ -78,7 +73,6 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
     mark.map_err(|err| err.to_string())?;
     lifecycle::prepare(app, endpoint).await;
-    old::convert(app, endpoint, &database).await?;
     let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
     let known: BTreeMap<String, bool> = match tokio::fs::read(&file).await {
@@ -175,9 +169,17 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         }
     }
     drop_rules(app, endpoint).await?;
-    let (documents, left) = read(&database).await?;
+    let (mut documents, left) = read(&database).await?;
     // An agent may have launched one meanwhile.
     live.extend(moving(&documents));
+    let old = old::read(app, endpoint, &database, &documents).await?;
+    for doc in old.documents.iter().filter(|doc| old.live.iter().any(|id| *id == text(doc, "id"))) {
+        for session in at_work(doc) {
+            let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
+        }
+    }
+    live.extend(old.live);
+    documents.extend(old.documents);
     live.retain(|id| !unseen.contains(id));
     for doc in documents.iter().filter(|doc| off.contains(text(doc, "projectCanonical"))) {
         live.remove(text(doc, "id"));
@@ -219,7 +221,28 @@ fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usi
     let count = convert(data, documents, live)?;
     std::fs::rename(data.join(format!("{FILE}.part")), data.join(FILE)).map_err(|err| err.to_string())?;
     let _ = std::fs::remove_file(data.join(LIVE));
+    let _ = std::fs::write(data.join(old::DONE), "");
     Ok(count)
+}
+
+pub(super) async fn database(app: &App, endpoint: &Arc<Endpoint>) -> Result<PathBuf, String> {
+    match crate::bench::fixture_root() {
+        Some(root) => Ok(root.join("fixture.db")),
+        None => history::database(app, endpoint)
+            .await
+            .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})")),
+    }
+}
+
+/// Whether the folder that took the Missions of this OpenCode is `data`.
+pub(super) fn owns(taken: &str, data: &Path) -> bool {
+    same_file::is_same_file(taken, data).unwrap_or(false)
+}
+
+/// Where OpenCode keeps this entry of the plugin.
+pub(super) fn key(name: &str) -> String {
+    let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
+    format!("plugin:{encoded}:{name}")
 }
 
 fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usize, String> {
@@ -231,7 +254,7 @@ fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<
     store.take_over(documents, &live.iter().cloned().collect(), now()).map_err(|err| err.to_string())
 }
 
-fn moves(doc: &Value) -> bool {
+pub(super) fn moves(doc: &Value) -> bool {
     matches!(text(doc, "status"), "running" | "idle")
 }
 
@@ -248,7 +271,7 @@ fn at_work(doc: &Value) -> Vec<&str> {
     sessions
 }
 
-fn text<'a>(doc: &'a Value, field: &str) -> &'a str {
+pub(super) fn text<'a>(doc: &'a Value, field: &str) -> &'a str {
     doc[field].as_str().unwrap_or_default()
 }
 
@@ -263,7 +286,7 @@ async fn read(database: &Path) -> Result<(Vec<Value>, Vec<String>), String> {
                 return Ok(Vec::new());
             }
             let mut find = db.prepare("SELECT value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
-            let rows = find.query_map([old::key("missions-v3/")], |row| row.get(0))?;
+            let rows = find.query_map([key("missions-v3/")], |row| row.get(0))?;
             rows.collect()
         };
         let rows = read().map_err(|err| format!("the Missions of the plugin cannot be read: {err}"))?;
