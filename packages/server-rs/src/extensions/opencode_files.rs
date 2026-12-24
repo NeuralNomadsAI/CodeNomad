@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
-    bundled_plugins::{artifact, lifecycle::AGENTS_CHANGED, provision},
+    bundled_plugins::{artifact, provision},
     fs_util::{node_path::Style, paths::simplify},
 };
 
@@ -25,6 +25,9 @@ mod tests;
 
 use canonical::{Kind, canonical, kind};
 
+/// The extensions' agents and skills, or the OpenCode connection, changed.
+pub(crate) static CHANGED: Notify = Notify::const_new();
+
 const LEDGER: &str = "extension-files.json";
 const LEDGER_LOCK: &str = "extension-files.lock";
 const RETRY: Duration = Duration::from_secs(30);
@@ -32,7 +35,7 @@ const RETRY: Duration = Duration::from_secs(30);
 const WALK: usize = 10_000;
 
 pub(crate) async fn follow(app: Shared, stop: CancellationToken) {
-    retrying(&AGENTS_CHANGED, RETRY, &stop, || publish(&app)).await;
+    retrying(&CHANGED, RETRY, &stop, || publish(&app)).await;
 }
 
 /// Publishes at each change, and again after `delay` while it fails.

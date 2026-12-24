@@ -245,7 +245,6 @@ pub(super) async fn connection_at(
                 } else {
                     state.current = Some(index);
                     state.prepared = endpoint.cloned();
-                    super::AGENTS_CHANGED.notify_one();
                     state.reported.clear();
                     state.last = None;
                     if !fresh {

@@ -45,7 +45,7 @@ Store order determines which package supplies a duplicate agent or skill path: t
 
 ### Agents and skills as OpenCode files
 
-A server that provisions the plugin also writes the same definitions as OpenCode's own files, `agents/<id>.md` and `skills/<id>/SKILL.md`, in the global configuration folder of the connected OpenCode (`packages/server-rs/src/extensions/opencode_files.rs`), when its extensions or that connection change, and again every 30 s while that fails. OpenCode reads them without a restart, and they stay while CodeNomad is closed. Each file is rebuilt from the fields the plugin reads, header comments (the licence notices) kept. With the plugin loaded, OpenCode applies the file over the plugin's registration: one agent and one skill. Without it, the agent's name is its id (`design`).
+A served server (and a fixture or development launch that sets `CNRS_PROVISION_PLUGINS`) also writes the same definitions as OpenCode's own files, `agents/<id>.md` and `skills/<id>/SKILL.md`, in the global configuration folder of the connected OpenCode (`packages/server-rs/src/extensions/opencode_files.rs`), when its extensions or that connection change, and again every 30 s while that fails. OpenCode reads them without a restart, and they stay while CodeNomad is closed. Each file is rebuilt from the fields the plugin reads, header comments (the licence notices) kept. With the plugin loaded, OpenCode applies the file over the plugin's registration: one agent and one skill. Without it, the agent's name is its id (`design`).
 
 `extension-files.json`, in the data folder beside that configuration and shared by the CodeNomad servers using it, records what each server wants and the fingerprints written:
 

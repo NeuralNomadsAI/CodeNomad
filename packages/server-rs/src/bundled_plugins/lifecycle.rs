@@ -87,8 +87,6 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 /// clearing `STATE.active` so no in-flight install or renewal can strand a lease on disk.
 static LEASE_IO: std::sync::RwLock<()> = std::sync::RwLock::new(());
 static CONNECTED: Notify = Notify::const_new();
-/// The extensions' agents and skills, or the OpenCode connection, changed.
-pub static AGENTS_CHANGED: Notify = Notify::const_new();
 /// One provisioning attempt at a time, from a connection's acquirer or from the stream.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
