@@ -771,7 +771,6 @@ impl Launcher {
         self.result = Some(input);
         let wake = self.wake.clone();
         crate::platform::spawn(async move {
-            // Only the operation label reaches the UI; responses and credentials stay private.
             let result = if cancel_on_close {
                 let Some(result) = codenomad_client::runtime::until_closed(&out, f).await else {
                     return;
