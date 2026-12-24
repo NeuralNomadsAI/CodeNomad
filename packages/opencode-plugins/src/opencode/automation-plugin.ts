@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
+import definitions from "./automation/tools.json"
 import { CODENOMAD_TOOL_NAMESPACE_INFO } from "./codenomad-namespace"
 import { PAGE_ACTION_PROPERTIES, PAGE_ACTIONS } from "../automation/page/parse"
 import { formatDeveloperTarget, parseDeveloperTarget } from "../automation/developer-target-selector"
@@ -69,18 +70,10 @@ export function createDeveloperToolTransform() {
   return (draft: Pick<ToolDraft, "add"> & Partial<Pick<ToolDraft, "namespace">>) => {
     draft.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
     draft.add({
-      name: "inspect",
-      description: "Inspect the connected CodeNomad desktop build: an indented accessibility outline with element refs, runtime diagnostics and the visible conversation. Large parts are collapsed and say so; pass ref to expand one element's subtree, or query to keep only elements whose text or role matches, with their ancestors.",
-      input: {
-        type: "object",
-        properties: {
-          ref: { type: "string", description: "Expand only this element's subtree (a ref from the latest inspection)" },
-          query: { type: "string", description: "Keep only elements whose name, value or description contains this text, or whose role is exactly this text" },
-          targets: { type: "boolean", description: "List eligible windows and their target identifiers without switching windows; remote and computer mark one on another computer connected to this server" },
-          target: { type: "string", description: "Inspect this exact window identifier from targets:true" },
-        },
-        additionalProperties: false,
-      },
+      // Shared with the server, which gives the same tool without the plugin.
+      name: definitions.inspect.name,
+      description: definitions.inspect.description,
+      input: { ...definitions.inspect.inputSchema, type: "object" as const },
       options: { namespace: "codenomad", codemode: true },
       execute: async (input, tool) => {
         const value = input && typeof input === "object" ? input as Record<string, unknown> : {}
@@ -120,9 +113,9 @@ export function createDeveloperToolTransform() {
       },
     })
     draft.add({
-      name: "screenshot",
-      description: "Capture the visible page of the connected CodeNomad desktop build.",
-      input: { type: "object", properties: {}, additionalProperties: false },
+      name: definitions.screenshot.name,
+      description: definitions.screenshot.description,
+      input: { ...definitions.screenshot.inputSchema, type: "object" as const },
       options: { namespace: "codenomad", codemode: true },
       execute: (_input, tool) => executeDeveloperTool(inspectedTargets, tool.sessionID, { action: "screenshot" }),
     })

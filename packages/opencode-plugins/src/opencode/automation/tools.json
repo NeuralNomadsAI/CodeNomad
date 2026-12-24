@@ -1,0 +1,37 @@
+{
+  "inspect": {
+    "name": "inspect",
+    "description": "Inspect the connected CodeNomad desktop build: an indented accessibility outline with element refs, runtime diagnostics and the visible conversation. Large parts are collapsed and say so; pass ref to expand one element's subtree, or query to keep only elements whose text or role matches, with their ancestors.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "Expand only this element's subtree (a ref from the latest inspection)"
+        },
+        "query": {
+          "type": "string",
+          "description": "Keep only elements whose name, value or description contains this text, or whose role is exactly this text"
+        },
+        "targets": {
+          "type": "boolean",
+          "description": "List eligible windows and their target identifiers without switching windows; remote and computer mark one on another computer connected to this server"
+        },
+        "target": {
+          "type": "string",
+          "description": "Inspect this exact window identifier from targets:true"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "screenshot": {
+    "name": "screenshot",
+    "description": "Capture the visible page of the connected CodeNomad desktop build.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+}
