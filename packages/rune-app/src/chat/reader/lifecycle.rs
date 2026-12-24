@@ -580,6 +580,16 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
             {
                 reader.width_grew_while_deferred = true;
             }
+            // Kept rows may have been scrolled further: retry from where the reader is.
+            if let Bookmark::Message { id, .. } = &reader.bookmark
+                && s.messages.iter().any(|row| &row.id == id)
+                && let Some(live @ Bookmark::Message { .. }) = s
+                    .transcript_display
+                    .reading()
+                    .live_bookmark_fresh(history_bounds, reader.gap)
+            {
+                reader.bookmark = live;
+            }
             reader.restart_resume();
         } else {
             reader.bookmark = s

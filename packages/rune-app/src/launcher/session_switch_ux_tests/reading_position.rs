@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn open(backend: &super::Backend, disk: Option<&[u8]>) -> Runtime<State> {
+pub(super) fn open(backend: &super::Backend, disk: Option<&[u8]>) -> Runtime<State> {
     let (mut state, initial) = ux_state(backend);
     if let Some(bytes) = disk {
         state.session_snapshots.load_disk_bytes_for_test(bytes);
@@ -16,7 +16,7 @@ fn open(backend: &super::Backend, disk: Option<&[u8]>) -> Runtime<State> {
     Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0))
 }
 
-async fn pump_until(
+pub(super) async fn pump_until(
     rt: &mut Runtime<State>,
     start: Instant,
     what: &str,
@@ -48,7 +48,7 @@ async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
     pump_until(rt, start, "did not record", |_| Instant::now() >= until).await;
 }
 
-async fn choose(rt: &mut Runtime<State>, start: Instant, id: &str) {
+pub(super) async fn choose(rt: &mut Runtime<State>, start: Instant, id: &str) {
     rt.update(|s, tx| super::super::choose(s, id.into(), tx));
     settle(rt, start, id).await;
 }
@@ -76,7 +76,7 @@ async fn open_result(rt: &mut Runtime<State>, start: Instant, backend: &super::B
     settle(rt, start, "ses-cold").await;
 }
 
-fn place(rt: &Runtime<State>) -> (String, f32) {
+pub(super) fn place(rt: &Runtime<State>) -> (String, f32) {
     let bounds = rt.state.tool_diff_preferences.history_bounds.get();
     match rt
         .state
@@ -90,7 +90,7 @@ fn place(rt: &Runtime<State>) -> (String, f32) {
 }
 
 #[track_caller]
-fn assert_same_place(rt: &Runtime<State>, saved: &(String, f32)) {
+pub(super) fn assert_same_place(rt: &Runtime<State>, saved: &(String, f32)) {
     let now = place(rt);
     assert_eq!(
         now.0, saved.0,
@@ -154,7 +154,7 @@ fn an_older_page_comes_back_after_another_conversation_and_after_a_restart() {
 }
 
 /// Frames of the application, `wheel` pixels of scrolling before each.
-async fn run(rt: &mut Runtime<State>, start: Instant, millis: u64, wheel: f32) {
+pub(super) async fn run(rt: &mut Runtime<State>, start: Instant, millis: u64, wheel: f32) {
     let until = Instant::now() + Duration::from_millis(millis);
     while Instant::now() < until {
         if wheel != 0.0 {
@@ -342,7 +342,7 @@ fn a_place_reached_while_nothing_can_be_recorded_is_recorded_after() {
 
 /// Back on the older page of `ses-cold` kept in memory, the read around its place held back until
 /// the returned gate is dropped.
-async fn on_kept_page(
+pub(super) async fn on_kept_page(
     rt: &mut Runtime<State>,
     start: Instant,
     backend: &super::Backend,
@@ -441,10 +441,11 @@ fn the_end_of_a_kept_older_page_is_not_the_end_of_the_conversation() {
         let reading = rt.state.transcript_display.reading();
         assert!(reading.live_bookmark(bounds, gap) != Bookmark::Latest);
 
-        // A retry after a failed read asks for the same place, not for the end.
+        // A retry after a failed read asks for where the reader is, not for the end.
         gates.unreadable_around.store(true, SeqCst);
         drop(release);
         pump_until(&mut rt, start, "the read did not fail", |s| s.history_error).await;
+        let left = place(&rt);
         gates.unreadable_around.store(false, SeqCst);
         rt.update(|s, tx| crate::chat::reader::retry(s, tx));
         settle(&mut rt, start, "ses-cold").await;
@@ -452,6 +453,7 @@ fn the_end_of_a_kept_older_page_is_not_the_end_of_the_conversation() {
             rt.state.history_detached && !shows(&rt.state, "cold-35"),
             "the retry went to the end"
         );
+        assert_same_place(&rt, &left);
     });
 }
 

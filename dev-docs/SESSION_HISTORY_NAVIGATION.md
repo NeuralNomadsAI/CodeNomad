@@ -278,7 +278,8 @@ The reading position is kept with the
 [saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation).
 In memory the copy holds the older page itself; the disk keeps the last messages
 and the position. The position is recorded once the view settles: closing the
-application sends nothing. Reopening reads the window around it. A
+application sends nothing. Reopening reads the window around it; one which
+reaches the latest message is admitted while the answer is still streaming. A
 message asked for, such as a search result, wins over the saved position.
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry

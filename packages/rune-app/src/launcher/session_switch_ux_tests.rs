@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod live_return;
 mod reading_position;
 mod reconnect;
 mod reopen;
@@ -32,6 +33,10 @@ struct Gates {
     paged: Arc<std::sync::atomic::AtomicBool>,
     /// The history around an anchor cannot be read.
     unreadable_around: Arc<std::sync::atomic::AtomicBool>,
+    /// The answer of a conversation still being written.
+    reply: live_return::Reply,
+    /// The window around a place reaches the latest message.
+    around_to_end: Arc<std::sync::atomic::AtomicBool>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
     restarted: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -386,6 +391,7 @@ async fn ux_fixture(
                             "text": "Anchor session message"
                         })],
                     };
+                    rows.extend(gates.reply.row(id));
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
                     if let Some(boundary) = revert.as_deref() {
                         let cut = rows
@@ -403,7 +409,13 @@ async fn ux_fixture(
                             .and_then(|at| rows.iter().position(|row| row["id"] == at));
                         let (start, end) = match (target["kind"].as_str(), at) {
                             (Some("around"), Some(at)) => {
-                                (at.saturating_sub(4), rows.len().min(at + 8))
+                                let to_end = &gates.around_to_end;
+                                let end = if to_end.load(std::sync::atomic::Ordering::SeqCst) {
+                                    rows.len()
+                                } else {
+                                    rows.len().min(at + 8)
+                                };
+                                (at.saturating_sub(4), end)
                             }
                             _ => (rows.len().saturating_sub(12), rows.len()),
                         };
@@ -433,6 +445,7 @@ async fn ux_fixture(
                             "newer": newer
                         })
                     };
+                    gates.reply.outlast_words(id).await;
                     let row = session_record_with_revert(id, revert.as_deref());
                     let scope = json!([
                         row["id"],
@@ -482,7 +495,10 @@ async fn ux_fixture(
                         _ => None,
                     };
                     let value = if let Some(rows) = source {
-                        let tail: Vec<_> = rows.iter().rev().take(limit).cloned().collect();
+                        let tail: Vec<_> = (gates.reply.row(id).into_iter())
+                            .chain(rows.iter().rev().cloned())
+                            .take(limit)
+                            .collect();
                         let has_older = rows.len() > tail.len();
                         json!({
                             "data": tail,
