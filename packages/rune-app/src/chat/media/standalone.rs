@@ -58,6 +58,7 @@ pub(crate) fn thumbnail(
         &picture.mime,
         None,
         false,
+        Some(attachment::CARD_PICTURE_MAX_HEIGHT),
         enlarge,
     );
     let (request, mime, scope) = (

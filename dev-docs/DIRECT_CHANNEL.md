@@ -158,7 +158,7 @@ files added meanwhile stay. The app keeps them under the reply's
 while it holds them. Choices and spoken words are sent without them.
 
 Cards show each file's name and type, and show a sent image as the picture
-itself, opening in the viewer
+itself, at most 200 px high with its ratio kept, opening in the viewer
 ([`shell/direct/images.rs`](../packages/rune-app/src/shell/direct/images.rs),
 over its own instance of the transcript's picture cache). The bytes are those the
 app still holds from sending, else those of the message OpenCode stored, read

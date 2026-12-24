@@ -627,6 +627,7 @@ fn view_on_platform_with_owner(
             mime,
             error_text,
             false,
+            None,
             Some((
                 t("messageItem.attachment.enlarge"),
                 anchor.clone(),
