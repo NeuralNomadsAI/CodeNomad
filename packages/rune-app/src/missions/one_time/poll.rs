@@ -7,7 +7,7 @@ use codenomad_client::{
     Wake,
     backend::Backend,
     missions::{
-        Cleanup, CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
+        CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
         UpdateMissionOutcome, is_auth_expired, never_sent, request_id,
     },
     settings::missions::mission_defaults_for,
@@ -250,49 +250,6 @@ impl OneTimeController {
                 automatic_play.start(&backend, &wake, created).await;
             }
             let _ = out.send(Event::ReceiptDone { serial, outcome }).await;
-            wake();
-        });
-    }
-
-    pub(in crate::missions) fn retry_cleanup(
-        &mut self,
-        backend: &Backend,
-        cleanup: &Cleanup,
-        wake: &Wake,
-    ) {
-        if self.busy {
-            return;
-        }
-        let request = DeleteMissionRequest {
-            request_id: cleanup.request_id.clone(),
-            expected_revision: cleanup.expected_revision,
-            delete_managed_sessions: cleanup.delete_managed_sessions,
-        };
-        if request.validate().is_err() {
-            return;
-        }
-        let mission_id = cleanup.mission_id.clone();
-        self.serial = self.serial.wrapping_add(1);
-        let serial = self.serial;
-        self.active_mutation = Some(serial);
-        self.busy = true;
-        self.error = None;
-        self.status_note = Some("missions.cleanup.retrying");
-        let backend = backend.clone();
-        let out = self.out.clone();
-        let wake = wake.clone();
-        let lifecycle = self.lifecycle.clone();
-        platform::spawn(async move {
-            let outcome = backend
-                .delete_mission(&mission_id, &request)
-                .await
-                .unwrap_or(DeleteMissionOutcome::Unconfirmed);
-            if let Some(lifecycle) = lifecycle {
-                lifecycle
-                    .deleted(&backend, &wake, &mission_id, &outcome)
-                    .await;
-            }
-            let _ = out.send(Event::CleanupRetryDone { serial, outcome }).await;
             wake();
         });
     }
@@ -594,28 +551,6 @@ impl OneTimeController {
                                 self.error = Some(delete_error_key(other));
                                 effect = PollEffect::RefreshDirectory;
                             }
-                        }
-                    }
-                }
-                Event::CleanupRetryDone { serial, outcome } => {
-                    if self.active_mutation != Some(serial) {
-                        continue;
-                    }
-                    self.active_mutation = None;
-                    self.busy = false;
-                    self.status_note = None;
-                    changed = true;
-                    match outcome {
-                        DeleteMissionOutcome::Deleted => {
-                            self.error = None;
-                            effect = PollEffect::RefreshDirectory;
-                        }
-                        DeleteMissionOutcome::AuthExpired => {
-                            self.auth_expired = Some(backend.clone());
-                        }
-                        other => {
-                            self.error = Some(delete_error_key(other));
-                            effect = PollEffect::RefreshDirectory;
                         }
                     }
                 }

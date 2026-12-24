@@ -79,7 +79,7 @@ async fn start(label: &str, seed: fn(&Connection, &str)) -> RouteHarness {
         "manifest": {
             "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
             "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
-            "permissions": ["images.conversation"]
+            "permissions": ["session.context", "images.conversation"]
         },
         "files": { "init.js": "module.exports = {};" },
         "digest": "a".repeat(64),

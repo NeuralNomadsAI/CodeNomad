@@ -13,7 +13,7 @@ fn identity(source: &str, value: &str) -> String {
 }
 
 /// JS `encodeURIComponent`.
-pub(super) fn encode_component(value: &str) -> String {
+pub(crate) fn encode_component(value: &str) -> String {
     let mut out = String::new();
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {

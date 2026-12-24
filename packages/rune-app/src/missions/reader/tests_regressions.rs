@@ -663,11 +663,11 @@ fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
         panel.detail.snapshot = Some(header_with("msn_1", 2, json!({}), vec![]));
         panel.selected = Some("msn_1".into());
         panel.reader.open_overview("msn_1".into());
-        // Schedule a refresh while visible (draining all 3 initial Summaries/Cleanups/Calendars
+        // Schedule a refresh while visible (draining both initial Summaries/Calendars
         // requests so no cancelled client socket sits in the mock TcpListener backlog), then hide
         // the right panel while the reader stays open.
         panel.show(true);
-        for _ in 0..3 {
+        for _ in 0..2 {
             let req = wait(http.accept()).await;
             let _ = req.try_reply(503, json!({})).await;
         }

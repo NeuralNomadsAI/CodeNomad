@@ -1,7 +1,8 @@
 use super::super::SeqCst;
 use super::queue::WorkspaceEventQueue;
 use super::{
-    AttentionHint, CatalogueChanges, ProviderMoves, SessionActivityHint, SessionCatalogueChanges,
+    AttentionHint, CatalogueChanges, ProviderMoves, QuotaWaits, SessionActivityHint,
+    SessionCatalogueChanges,
 };
 use crate::Wake;
 use std::{
@@ -30,6 +31,8 @@ pub(in crate::stream) struct Signals {
     pub(super) workspace_overflow: AtomicBool,
     pub(super) session_favorites: AtomicBool,
     pub(super) ui_state: AtomicBool,
+    /// The last set announced, and whether it changed since the app last asked.
+    pub(super) quota_waits: Mutex<(QuotaWaits, bool)>,
     pub(super) disconnect_notice: AtomicBool,
     pub(super) authentication_required: AtomicBool,
     pub(super) wake: Wake,
@@ -93,6 +96,8 @@ impl Signals {
 
     pub(super) fn disconnected(&self) {
         self.attention.lock().unwrap().clear();
+        // Announced again to the next connection.
+        *self.quota_waits.lock().unwrap() = (QuotaWaits::new(), true);
         let mut activity = self.session_activity.lock().unwrap();
         activity.0.clear();
         activity.1 = false;

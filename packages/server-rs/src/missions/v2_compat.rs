@@ -1,19 +1,22 @@
 //! HTTP compatibility adapter over `missions-v3` RPCs, split by route family.
 //!
+//! A remote or mobile application can be older than its server. A family retires in the stable release after the first
+//! one whose application no longer calls it, never in the same one.
+//!
 //! Active families and retirement conditions:
 //! - Playbooks (`GET /api/missions/playbooks`): full contract with rendered instructions for Rune's Playbook view
 //!   (`codenomad-client/src/missions/playbooks.rs`); retire once Rune reads full playbooks from `/missions/v3`.
 //! - Panel pages (`POST /api/workspaces/{id}/missions/panel-page`): 64 KiB cursor-chunked envelopes (`summaries`,
-//!   `cleanups`, `mission`, `tasks`, `task-marks`, `activity`) for Rune's Mission directory and detail panel
-//!   (`codenomad-client/src/missions/{directory,detail,task_marks,activity,control_fields}.rs`); retire once Rune
-//!   migrates off v2 panel-page envelopes.
+//!   `mission`, `tasks`, `task-marks`, `activity`) for Rune's Mission directory and detail panel
+//!   (`codenomad-client/src/missions/{directory,detail,task_marks,activity}.rs`); retire once Rune migrates off v2
+//!   panel-page envelopes.
 //! - Content slices (`GET /api/workspaces/{id}/missions/{mission}/content`): UTF-16 offset/digest body slices for
 //!   Rune's reader (`codenomad-client/src/missions/content.rs`); retire once Rune reads bodies from v3.
-//! - One-time CRUD, control, recovery & admission (`POST /missions`, `GET /missions/creation/{request}`,
-//!   `PATCH|DELETE /missions/{mission}`, `POST /missions/{mission}/{control,recover}`,
-//!   `GET /missions/{mission}/admission`): idempotent creation/control receipts, optimistic revision checks, and
-//!   launch-criteria updates (`codenomad-client/src/missions/{one_time,lifecycle,recovery,briefing}.rs`); retire once
-//!   Rune uses `/missions/v3` directly with native idempotency.
+//! - One-time CRUD, control & recovery (`POST /missions`, `GET /missions/creation/{request}`,
+//!   `PATCH|DELETE /missions/{mission}`, `POST /missions/{mission}/{control,recover}`): idempotent creation/control
+//!   receipts, optimistic revision checks, and launch-criteria updates
+//!   (`codenomad-client/src/missions/{one_time,lifecycle,recovery}.rs`); retire once Rune uses `/missions/v3`
+//!   directly with native idempotency.
 //! - Calendars (`GET|POST /missions/calendars`, `PUT|DELETE /missions/calendars/{calendar}`,
 //!   `POST /missions/calendars/{calendar}/{pause,resume}`): windowed calendar reads enriched with live automations
 //!   and bidirectional `launch.when` schedule mapping (`codenomad-client/src/missions/calendars.rs`,
@@ -24,7 +27,7 @@ mod calendars;
 mod panel;
 mod projection;
 #[path = "v2_compat_receipts.rs"]
-mod receipts;
+pub(super) mod receipts;
 
 use super::v3_rpc::{OpenedWorkspace, call_rpc, valid_id};
 use crate::{App, Error, Shared, error};
@@ -68,7 +71,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/workspaces/{id}/missions/{mission}/control", post(actions::control))
         .route("/api/workspaces/{id}/missions/{mission}/recover", post(actions::recover))
         .route("/api/workspaces/{id}/missions/{mission}", patch(actions::update).delete(actions::delete_mission))
-        .route("/api/workspaces/{id}/missions/{mission}/admission", get(actions::admission))
         .route("/api/workspaces/{id}/missions/{mission}/content", get(actions::content))
         .route(
             "/api/workspaces/{id}/missions/panel-page",
@@ -177,7 +179,7 @@ async fn read_target(app: &App, wid: &str, mission_id: &str) -> Result<(OpenedWo
     read_document(app, wid, mission_id, json!({"compact":true})).await
 }
 
-async fn read_document(
+pub(super) async fn read_document(
     app: &App,
     wid: &str,
     mission_id: &str,
@@ -230,10 +232,7 @@ use calendars::{
     plan_calendar_save,
 };
 #[cfg(test)]
-use panel::{
-    build_activity_envelope, build_list_page_envelope, build_mission_header_envelope, build_tasks_envelope,
-    list_window, paginate,
-};
+use panel::{build_activity_envelope, build_mission_header_envelope, build_tasks_envelope, list_window, paginate};
 #[cfg(test)]
 use projection::{
     actor_count, body_descriptor, project_map_header, project_summary, project_task_window, project_tasks_and_reports,

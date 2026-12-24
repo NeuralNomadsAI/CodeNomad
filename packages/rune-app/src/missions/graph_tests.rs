@@ -1,11 +1,10 @@
 //! Unit and UI integration tests for the Missions left dependency rail (`graph.rs`).
 use super::{
     graph::{MAX_RAIL_LANES, build_rail_layout, omitted_text},
-    observation::Observation,
     task_rows::TaskRows,
 };
 use crate::strings::with_locale;
-use codenomad_client::missions::{Activity, Actor, ActorState, Coverage, Task, Window};
+use codenomad_client::missions::Task;
 use rune::{Env, Runtime, ScrollSpec, col};
 use rune_theme_codenomad::{
     catalogue,
@@ -28,7 +27,6 @@ struct TaskSpec<'a> {
     order: u64,
     dependents: u64,
     report_count: u64,
-    replaced_by: Option<&'a str>,
     actor_session_id: Option<&'a str>,
     report_session_id: Option<&'a str>,
 }
@@ -48,9 +46,6 @@ fn build_task(spec: TaskSpec<'_>) -> Task {
         "reportCount": spec.report_count,
         "outstandingExecution": false,
     });
-    if let Some(target) = spec.replaced_by {
-        obj["replacedByTaskKey"] = json!(target);
-    }
     if let Some(session) = spec.actor_session_id {
         obj["actorSessionId"] = json!(session);
     }
@@ -86,7 +81,6 @@ fn plain_task(
         order,
         dependents,
         report_count: 0,
-        replaced_by: None,
         actor_session_id: None,
         report_session_id: None,
     })
@@ -105,7 +99,7 @@ fn rail_for(tasks: Vec<Task>) -> super::graph::RailLayout {
 fn diamond_dag_rail_packs_lanes_and_hands_off_chains_continuously() {
     let layout = rail_for(vec![
         plain_task("t1", "spec", "Spec", "completed", &[], 0, 2),
-        plain_task("t2", "backend", "Backend", "queued", &["spec"], 1, 1),
+        plain_task("t2", "backend", "Backend", "dispatching", &["spec"], 1, 1),
         plain_task("t3", "ui", "UI", "needs-input", &["spec"], 2, 1),
         plain_task("t4", "tests", "Tests", "blocked", &["backend", "ui"], 3, 1),
         plain_task("t5", "release", "Release", "blocked", &["tests"], 4, 0),
@@ -270,68 +264,6 @@ fn duplicate_keys_and_blocked_by_entries_are_deduplicated() {
 }
 
 #[test]
-fn observation_actor_states_ranks_permission_over_running_over_queued_over_unknown() {
-    let mut obs = Observation::default();
-    let page = Activity {
-        revision: 3,
-        observed_at: 42.0,
-        window: Window {
-            order: "ord".into(),
-            offset: 0,
-            end: 4,
-            total: 4,
-        },
-        coverage: Coverage::Observed,
-        requests: Coverage::Observed,
-        questions: Vec::new(),
-        family_sessions: None,
-        native_children: Vec::new(),
-        actors: vec![
-            Actor {
-                session_id: "ses-1".into(),
-                title: "A".into(),
-                state: ActorState::Unknown,
-                request: None,
-            },
-            Actor {
-                session_id: "ses-1".into(),
-                title: "A".into(),
-                state: ActorState::Queued,
-                request: None,
-            },
-            Actor {
-                session_id: "ses-1".into(),
-                title: "A".into(),
-                state: ActorState::Running,
-                request: None,
-            },
-            Actor {
-                session_id: "ses-1".into(),
-                title: "A".into(),
-                state: ActorState::Running,
-                request: Some(ActorState::Permission),
-            },
-            Actor {
-                session_id: "ses-2".into(),
-                title: "B".into(),
-                state: ActorState::Queued,
-                request: None,
-            },
-            Actor {
-                session_id: "ses-2".into(),
-                title: "B".into(),
-                state: ActorState::Background,
-                request: None,
-            },
-        ],
-    };
-    obs.fixture_page(page);
-    let states = obs.actor_states();
-    assert_eq!(states.get("ses-1"), Some(&ActorState::Permission));
-    assert_eq!(states.get("ses-2"), Some(&ActorState::Background));
-}
-
-#[test]
 fn omitted_text_covers_all_10_locales() {
     let locales = [
         "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
@@ -357,7 +289,6 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
         rows: Rc<TaskRows>,
         locale: &'static str,
         selected_task: Option<String>,
-        actor_states: Rc<HashMap<String, ActorState>>,
     }
 
     let linked_rows = Rc::new(TaskRows::new(vec![
@@ -371,7 +302,6 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
             order: 0,
             dependents: 1,
             report_count: 1,
-            replaced_by: None,
             actor_session_id: None,
             report_session_id: Some("ses-arch"),
         }),
@@ -384,12 +314,11 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
             key: "k-6",
             title: "Ship",
             role: "developer",
-            status: "queued",
+            status: "dispatching",
             blocked_by: &["k-1", "k-2", "k-3", "k-4", "k-5", "ext-1"],
             order: 5,
             dependents: 0,
             report_count: 0,
-            replaced_by: None,
             actor_session_id: Some("ses-worker"),
             report_session_id: None,
         }),
@@ -397,14 +326,10 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
 
     assert!(linked_rows.rail().linked);
 
-    let mut state_map = HashMap::new();
-    state_map.insert("ses-worker".to_owned(), ActorState::Running);
-
     let host = Host {
         rows: linked_rows,
         locale: "en",
         selected_task: None,
-        actor_states: Rc::new(state_map),
     };
 
     let mut rt = Runtime::new(
@@ -419,7 +344,6 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
                 col().full_width().full_height().child(h.rows.view_tasks(
                     h.selected_task.clone(),
                     Some(on_select),
-                    Some(("ses-coord".to_owned(), h.actor_states.clone())),
                     None,
                     Rc::default(),
                 ))

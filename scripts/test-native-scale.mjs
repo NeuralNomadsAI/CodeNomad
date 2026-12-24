@@ -381,12 +381,10 @@ async function runCase(fixture, report, metrics, attempts, gates) {
     },
     async read => {
       await read("worktrees", `${base}/worktrees`, { validate: validateInventory })
-      for (const source of ["summaries", "cleanups"]) {
-        await read(`missions/${source}`, `${base}/missions/panel-page`, {
-          body: { source, ...(source === "summaries" ? { initial: true } : {}), window: { offset: 0 } },
-          validate: page => assert.equal(page.available, true),
-        })
-      }
+      await read("missions/summaries", `${base}/missions/panel-page`, {
+        body: { source: "summaries", initial: true, window: { offset: 0 } },
+        validate: page => assert.equal(page.available, true),
+      })
       await read("settings/ui", "/api/storage/config/ui")
       await read("settings/server", "/api/storage/config/server")
       const directory = workspace.location.directory

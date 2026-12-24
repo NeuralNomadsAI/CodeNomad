@@ -7,23 +7,18 @@ use self::{
     detail::{collapsed_detail, detail, mission_row_state, row_description},
     toolbar::build_selection_toolbar,
 };
-use super::{
-    directory::{Kind, Panel},
-    one_time_view::ModelAccess,
-    questions::OpenQuestion,
-};
+use super::{directory::Panel, one_time_view::ModelAccess, questions::OpenQuestion};
 use crate::strings::{locale, t};
 #[cfg(test)]
 use codenomad_client::missions::{Status, Summary};
-use rune::{El, Tx, edit::TextEdit, text};
+use rune::{El, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space,
     button::Button,
     catalogue, feedback,
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     search_field::{FieldSize, SearchField},
-    section_header::{self, HeaderScale},
     shell::notices::sidebar::{self, SessionBadgeKind},
 };
 use std::{any::Any, rc::Rc};
@@ -96,7 +91,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
     let search = t("missionsPanel.picker.search");
-    let partial = ui.has_more(Kind::Summaries);
+    let partial = ui.has_more();
     let scoped = Scoped {
         owner,
         scope: ui.scope.clone(),
@@ -250,7 +245,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         body = body.child(editor_el);
     }
     body = body.child(list);
-    if ui.covered(Kind::Summaries) && !shown {
+    if ui.covered() && !shown {
         let empty = if ui.summaries.is_empty() {
             mtheme::empty_state(
                 t("missions.control.empty.title"),
@@ -284,78 +279,12 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             body = body.child(mtheme::selected_detail_shell().child(collapsed));
         }
     }
-    // Mirrors MissionControl.tsx (`cleanupPending`): only pending cleanups belong in the
-    // right panel; settled cleanup history stays in the overview reader.
-    let pending_cleanups: Vec<_> = ui
-        .cleanups
-        .iter()
-        .filter(|cleanup| cleanup.pending > 0 || cleanup.document_pending == Some(true))
-        .collect();
-    if !pending_cleanups.is_empty() {
-        let mut cleanups = mtheme::section_band()
-            .role("region")
-            .label(t("missions.progress.cleanupHistory"))
-            .child(section_header::heading(
-                t("missions.progress.cleanupHistory"),
-                HeaderScale::Panel,
-            ));
-        for cleanup in &pending_cleanups {
-            let counts = catalogue::format(
-                locale(),
-                "missions.cleanup.counts",
-                &[
-                    ("removed", &cleanup.removed.to_string()),
-                    ("retained", &cleanup.retained.to_string()),
-                    ("pending", &cleanup.pending.to_string()),
-                ],
-            );
-            let mut row = mtheme::inset_box()
-                .key(format!(
-                    "mission-cleanup-{}-{}",
-                    cleanup.mission_id, cleanup.deletion_id
-                ))
-                .child(
-                    text(&cleanup.objective)
-                        .text_role(TextRole::Small)
-                        .wrap_anywhere(),
-                )
-                .child(text(&counts).text_role(TextRole::Small).wrap_anywhere());
-            if cleanup.document_pending == Some(true) {
-                row = row.child(mtheme::callout(
-                    t("missions.cleanup.documentPending"),
-                    CalloutTone::Info,
-                    "status",
-                ));
-            }
-            let retry_owner = scoped.clone();
-            let retry_item = (**cleanup).clone();
-            row = row.child(
-                layout::action_row().child(
-                    Button::ghost(t("missionsPanel.reader.retry"))
-                        .disabled(ui.one_time.busy)
-                        .on_press_tx(move |state, tx| {
-                            if let Some(panel) = retry_owner.get(state).0 {
-                                panel.retry_cleanup(&retry_item);
-                                tx.instant();
-                            }
-                        })
-                        .key(format!(
-                            "mission-cleanup-retry-{}-{}",
-                            cleanup.mission_id, cleanup.deletion_id
-                        ))
-                        .build(),
-                ),
-            );
-            cleanups = cleanups.child(row);
-        }
-        body = body.child(cleanups);
-    }
-    let directory_failed = ui.failed(Kind::Summaries) || ui.failed(Kind::Cleanups);
-    let reading = ui.busy(Kind::Summaries) || ui.busy(Kind::Cleanups) || ui.calendars.busy_read();
+    let directory_failed = ui.failed();
+    let reading = ui.busy() || ui.calendars.busy_read();
     if directory_failed || ui.calendars.failed {
         let retry = scoped.clone();
         let reason = t("missions.control.error.title");
-        if !ui.loaded(Kind::Summaries) && directory_failed {
+        if !ui.loaded() && directory_failed {
             body = body.child(mtheme::callout(reason, CalloutTone::Danger, "alert"));
         }
         body = body.child(
@@ -378,7 +307,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                     .help(reason),
             ),
         );
-    } else if !shown && (ui.busy(Kind::Summaries) || partial) {
+    } else if !shown && (ui.busy() || partial) {
         body = body.child(feedback::status_note(t("missions.control.loading")));
     }
     let refresh = scoped.clone();

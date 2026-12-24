@@ -177,11 +177,20 @@ async fn navigate(read: &Read) -> Response {
         Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
         Err(_) => return blocked("unavailable"),
     };
+    // The app reads the window this way only as it opens a conversation: its folder is linked before the next send.
+    if read.action == "window"
+        && read.headers.contains_key("x-codenomad-history-placement")
+        && let Some(directory) = placement.source()["location"]["directory"].as_str()
+    {
+        crate::tool_link::shown(&read.app, directory);
+    }
     let navigation = Navigation { read, placement, workspace: &workspace, slots, pool };
+    let mut slot = Some(slot);
     let work = async {
-        if let Some(response) = native_reply::answer(&navigation).await {
+        if let Some(response) = native_reply::answer(&navigation, &mut slot).await {
             return response;
         }
+        let Some(slot) = slot.take() else { return blocked("unavailable") };
         plugin_reply::answer(&navigation, slot).await
     };
     tokio::select! {

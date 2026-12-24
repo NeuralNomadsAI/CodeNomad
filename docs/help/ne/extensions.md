@@ -90,7 +90,7 @@ sandbox process/CPU अलगाव वा स्वीकृत code हान�
 2. **दायाँ प्यानल अनुकूलन गर्नुहोस् → विस्तारहरू** खोल्नुहोस्। समीक्षा गरेर [**Design** स्थापना गर्नुहोस्](#install)।
 3. **Design** प्यानल खोल्नुहोस् र **Design कुराकानी खोल्नुहोस्** रोज्नुहोस्।
 
-विस्तार सक्षम रहेसम्म CodeNomad ले आफ्नो Design एजेन्ट र छवि skill हरू OpenCode मा थप्छ। तपाईंको आफ्नै `design` एजेन्ट र तपाईंका आफ्नै `design-*` skill हरूले सधैँ प्राथमिकता पाउँछन्; तपाईंले आफ्नै `design` एजेन्ट दिँदा प्यानलले **तपाईंको आफ्नै Design एजेन्ट प्रयोग भइरहेको छ।** देखाउँछ।
+विस्तार सक्षम रहेसम्म CodeNomad ले आफ्नो Design एजेन्ट र छवि skill हरू OpenCode मा थप्छ। CodeNomad बन्द हुँदा पनि ती OpenCode TUI र Desktop मा रहन्छन्; हटाउन विस्तार अक्षम गर्नुहोस्। तपाईंले सम्पादन गरेको फाइल CodeNomad ले जस्ताको तस्तै छोड्छ र फेरि अद्यावधिक गर्दैन। तपाईंको आफ्नै `design` एजेन्ट र तपाईंका आफ्नै `design-*` skill हरूले सधैँ प्राथमिकता पाउँछन्; तपाईंले आफ्नै `design` एजेन्ट दिँदा प्यानलले **तपाईंको आफ्नै Design एजेन्ट प्रयोग भइरहेको छ।** देखाउँछ।
 
 ### Design वार्तालाप {#design-conversation}
 
@@ -108,6 +108,6 @@ Design वार्तालापमा, **यहाँबाट सुरु �
 
 ### CodeNomad बिना Design एजेन्ट प्रयोग गर्नुहोस् {#design-without-codenomad}
 
-Design एजेन्ट र यसका skill हरू सामान्य OpenCode फाइलहरू हुन्। CodeNomad बिना OpenCode TUI वा अर्को client मा प्रयोग गर्न, [Design content फोल्डर](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) भित्रको सामग्री प्रोजेक्टको `.opencode/` फोल्डरमा वा तपाईंको global OpenCode कन्फिगरेसन फोल्डर (`~/.config/opencode/`) मा copy गर्नुहोस्, र `NOTICE.md` तथा license पनि सँगै राख्नुहोस्। त्यसपछि **design** एजेन्ट चयन गर्नुहोस्; यसले आफ्ना skill हरू नामबाट load गर्छ, र अरू एजेन्टले तपाईंले नाम दिँदा मात्र ती प्रयोग गर्छन्।
+Design एजेन्ट र यसका skill हरू सामान्य OpenCode फाइलहरू हुन्। विस्तार सक्षम रहेसम्म ती तपाईंको global OpenCode कन्फिगरेसन फोल्डरमा पहिल्यै हुन्छन्, CodeNomad बन्द हुँदा पनि TUI र अन्य client का लागि। CodeNomad नभएको कम्प्युटरमा, [Design content फोल्डर](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) भित्रको सामग्री प्रोजेक्टको `.opencode/` फोल्डरमा वा तपाईंको global OpenCode कन्फिगरेसन फोल्डर (`~/.config/opencode/`) मा copy गर्नुहोस्, र `NOTICE.md` तथा license पनि सँगै राख्नुहोस्। त्यसपछि **design** एजेन्ट चयन गर्नुहोस्; यसले आफ्ना skill हरू नामबाट load गर्छ, र अरू एजेन्टले तपाईंले नाम दिँदा मात्र ती प्रयोग गर्छन्।
 
 Design एजेन्ट र यसका skill हरूले [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) र [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) का सामग्री रूपान्तरण गरेका छन्; `NOTICE.md` ले रूपान्तरण गरिएको प्रत्येक फाइल सूचीबद्ध गर्छ। Design विस्तारले MCP Assets विस्तारको code (MIT) पुनः प्रयोग गर्छ।

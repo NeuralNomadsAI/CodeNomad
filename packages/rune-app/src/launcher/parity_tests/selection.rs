@@ -53,7 +53,7 @@ fn selection_retry_repeats_failed_title_search() {
         let first = http.accept().await;
         let line = first.header.lines().next().unwrap();
         assert!(
-            line.starts_with("GET /api/workspaces/header-windows/instance/api/session?")
+            line.starts_with("GET /workspaces/header-windows/instance/api/session?")
                 && line.contains("search=Alpha"),
             "Retry lost the title filter: {line}"
         );

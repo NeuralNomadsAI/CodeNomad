@@ -88,7 +88,7 @@ pub async fn ready_at(
 
 /// Strict variant requiring an active lifecycle installation bound to `endpoint` with a live
 /// readiness owner, never bypassing readiness when provisioning is inactive.
-pub fn has_strict_ready_lease(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) -> bool {
+pub fn has_strict_ready_lease(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>) -> bool {
     #[cfg(test)]
     if test_lease_for(endpoint).is_some() {
         return app.native.current(endpoint);

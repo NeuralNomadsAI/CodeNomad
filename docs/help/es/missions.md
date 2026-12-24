@@ -176,7 +176,7 @@ Entre ejecuciones, ■ **Detener programación definitivamente** pide confirmaci
 
 Conserva la solicitud original no confirmada: mientras la vista de una programación nativa o el editor estén abiertos, CodeNomad la vuelve a leer automáticamente hasta resolverla y reintenta por sí solo únicamente una preparación parcial exactamente registrada. Usa **Comprobar estado** para controles de Misiones puntuales, y **Actualizar mapa de misión** para una creación puntual ordinaria cuando se ofrezcan; no crees una acción sustitutiva.
 
-Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión interrumpida**. En tareas aptas, puedes recuperar un informe pendiente.
+Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión interrumpida**.
 
 ## Editar, eliminar y limpiar conversaciones {#cleanup}
 
@@ -186,4 +186,4 @@ Elige **Más acciones → Editar la misión seleccionada**. El formulario de cre
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 
-Para eliminar también las conversaciones de tareas que cumplan los requisitos, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en **Configuración → Misiones**. Se conservan las conversaciones de coordinadores, las reutilizadas o compartidas y aquellas cuya propiedad no se puede determinar. **Limpieza de conversaciones** muestra la limpieza pendiente y las opciones de reintento. Eliminar una configuración guardada conserva la misión.
+Para eliminar también las conversaciones de tareas que cumplan los requisitos, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en **Configuración → Misiones**. Se conservan las conversaciones de coordinadores, las reutilizadas o compartidas y aquellas cuya propiedad no se puede determinar. Eliminar una configuración guardada conserva la misión.

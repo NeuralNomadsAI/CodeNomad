@@ -19,6 +19,9 @@ pub mod secret;
 pub mod store;
 #[cfg(test)]
 mod tests;
+mod tool;
+#[cfg(test)]
+mod tool_tests;
 pub(crate) mod voice;
 pub(crate) mod voice_conversation;
 #[cfg(test)]
@@ -29,3 +32,4 @@ mod voice_tests;
 
 pub use routes::{bridge, routes, submit_user_reply};
 pub use store::DirectState;
+pub use tool::{call as tool_call, definition as tool_definition};

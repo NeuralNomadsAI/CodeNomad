@@ -9,6 +9,7 @@ mod quota_marks;
 pub(crate) mod quota_recovery;
 #[cfg(test)]
 mod quota_recovery_tests;
+pub(crate) mod quota_wait;
 mod read;
 pub(crate) mod selection;
 #[cfg(test)]
@@ -27,7 +28,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    routing::{delete, get},
+};
 use tokio::sync::Mutex as AsyncMutex;
 
 use self::owned::{Owned, Refusal};
@@ -47,6 +51,7 @@ pub struct State {
     google: Mutex<VecDeque<google::Token>>,
     claude: Mutex<VecDeque<subscriptions::ClaudeRead>>,
     pub(crate) accounts: selection::AccountService,
+    pub(crate) waits: quota_wait::Waits,
 }
 
 #[derive(Default)]
@@ -81,6 +86,7 @@ impl State {
             google: Default::default(),
             claude: Default::default(),
             accounts: selection::AccountService::with_timeouts(settle, preflight_timeout),
+            waits: Default::default(),
         }
     }
     pub(super) fn http(&self) -> &Http {
@@ -181,10 +187,13 @@ fn resolve(id: &str) -> Option<&'static Provider> {
         .find(|p| p.id.eq_ignore_ascii_case(id) || p.aliases.iter().any(|a| a.eq_ignore_ascii_case(id)))
 }
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/usage/{provider}", get(read::route)).route(
-        "/api/workspaces/{id}/provider-accounts/{integration}",
-        get(accounts::get_route).put(accounts::put_route),
-    )
+    Router::new()
+        .route("/api/usage/{provider}", get(read::route))
+        .route("/api/quota-waits/{session}", delete(quota_wait::cancel))
+        .route(
+            "/api/workspaces/{id}/provider-accounts/{integration}",
+            get(accounts::get_route).put(accounts::put_route),
+        )
 }
 
 #[cfg(test)]

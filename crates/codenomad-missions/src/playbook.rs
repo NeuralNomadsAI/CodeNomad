@@ -170,6 +170,10 @@ pub(crate) fn ids() -> Vec<&'static str> {
     ids.collect()
 }
 
+pub(crate) fn has_role(id: &str, role: &str) -> bool {
+    playbook(id).roles.iter().any(|known| known.id == role)
+}
+
 /// Refuses a playbook that does not exist, and profiles that do not fit it.
 pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
     let refuse = |why: String| Err(Error::Invalid(why));

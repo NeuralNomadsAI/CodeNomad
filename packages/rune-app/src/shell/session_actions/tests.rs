@@ -8,6 +8,7 @@ mod deletion;
 mod dialogs_and_expansion;
 mod favorites_retries;
 mod favorites_sync;
+mod quota_wait;
 
 fn state_with_sessions(base: &str) -> State {
     let mut s = init();

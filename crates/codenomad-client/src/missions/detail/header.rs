@@ -3,13 +3,13 @@ use crate::{
     backend::Backend,
     history::Result,
     missions::{
-        BodyDescriptor, BriefingTarget, CalendarLaunch, ControlReceipt, Profiles, RunState, Status,
-        TaskMode, Template,
+        BodyDescriptor, CalendarLaunch, ControlReceipt, Profiles, RunState, Status, TaskMode,
+        Template,
         codec::decode_row,
         directory::{PageRead, Source, Verified, digest_id, panel_id},
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -37,8 +37,6 @@ pub struct Header {
     task_mode: Option<TaskMode>,
     created_at: f64,
     updated_at: f64,
-    #[serde(rename = "historyTruncated")]
-    _history_truncated: bool,
     bodies: HashMap<String, BodyDescriptor>,
     #[serde(flatten)]
     extra: HashMap<String, Value>,
@@ -99,34 +97,6 @@ impl Header {
     pub fn coordinator_session_id(&self) -> &str {
         &self.coordinator_session_id
     }
-
-    /// Exact match against an accepted briefing carrying this request ID.
-    /// Automatic briefings (`auto:<revision>`) or unrelated request IDs never match.
-    pub fn briefing_response_id(&self, request_id: &str) -> Option<&str> {
-        if let Some(latest) = self.extra.get("briefing").and_then(Value::as_object)
-            && latest.get("requestID").and_then(Value::as_str) == Some(request_id)
-            && let Some(id) = latest
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-        {
-            return Some(id);
-        }
-        self.extra
-            .get("briefingResponses")
-            .and_then(Value::as_array)?
-            .iter()
-            .find_map(|item| {
-                let obj = item.as_object()?;
-                (obj.get("requestID").and_then(Value::as_str) == Some(request_id))
-                    .then(|| {
-                        obj.get("briefingID")
-                            .and_then(Value::as_str)
-                            .filter(|id| !id.is_empty())
-                    })
-                    .flatten()
-            })
-    }
 }
 
 #[derive(Deserialize)]
@@ -143,8 +113,11 @@ struct Collection {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskSource {
     pub page: TaskPage,
-    pub pins: Vec<String>,
-    pub report_pins: Vec<String>,
+    // Always answered empty, and read by older applications.
+    #[serde(rename = "pins")]
+    _pins: IgnoredAny,
+    #[serde(rename = "reportPins")]
+    _report_pins: IgnoredAny,
     pub version: String,
 }
 
@@ -156,27 +129,6 @@ pub struct MapHeader {
     collections: HashMap<String, Collection>,
     pub(in crate::missions) coordinator: Option<Value>,
     pub control: Option<ControlReceipt>,
-}
-
-impl MapHeader {
-    pub fn accepts_coordinator_message(&self) -> bool {
-        self.root.status == Status::Active
-            && matches!(self.root.run_state, None | Some(RunState::Running))
-            && self
-                .control
-                .as_ref()
-                .is_none_or(|control| control.pending == 0)
-            && self.root.extra.get("controlUnavailable") != Some(&Value::Bool(true))
-    }
-
-    pub fn briefing_target(&self) -> BriefingTarget {
-        BriefingTarget {
-            mission: self.root.id.clone(),
-            project: self.root.project.clone(),
-            canonical: self.root.project_canonical.clone(),
-            coordinator: self.root.coordinator_session_id.clone(),
-        }
-    }
 }
 
 impl Backend {
@@ -211,7 +163,7 @@ fn header(page: Verified, mission: &str) -> Result<MapHeader> {
                 || root.graceful_pause == Some(true))
         || root.running_task_session_ids.as_ref().is_some_and(|ids| {
             root.graceful_pause != Some(true)
-                || !pins_valid(ids, 128)
+                || !distinct_ids(ids, 128)
                 || ids.iter().any(|id| {
                     id == "global"
                         || id == &root.coordinator_session_id
@@ -247,7 +199,7 @@ fn header(page: Verified, mission: &str) -> Result<MapHeader> {
         || map.coordinator.as_ref().is_some_and(|actor| {
             actor["sessionId"] != root.coordinator_session_id || actor["kind"] != "coordinator"
         })
-        || !["actors", "history", "reports"]
+        || !["actors", "reports"]
             .iter()
             .all(|key| map.collections.get(*key).is_some_and(|d| d.array))
         || map.collections.values().any(|d| {
@@ -261,19 +213,15 @@ fn header(page: Verified, mission: &str) -> Result<MapHeader> {
             .get("reports")
             .is_none_or(|d| d.total != tasks.page.reports)
         || !tasks.page.valid(0, false)
-        || !tasks.page.valid_attention(None)
         || !digest_id(&tasks.version)
-        || !pins_valid(&tasks.pins, 20)
-        || !pins_valid(&tasks.report_pins, 8)
-        || tasks.page.end + tasks.pins.len() as u64 > tasks.page.total
     {
         return invalid();
     }
     Ok(map)
 }
 
-fn pins_valid(pins: &[String], maximum: usize) -> bool {
-    pins.len() <= maximum
-        && pins.iter().all(|id| panel_id(id))
-        && pins.iter().collect::<HashSet<_>>().len() == pins.len()
+fn distinct_ids(ids: &[String], maximum: usize) -> bool {
+    ids.len() <= maximum
+        && ids.iter().all(|id| panel_id(id))
+        && ids.iter().collect::<HashSet<_>>().len() == ids.len()
 }

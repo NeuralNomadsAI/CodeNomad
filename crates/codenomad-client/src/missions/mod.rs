@@ -1,12 +1,9 @@
 //! Display, lifecycle, and programmed-mission contracts for Missions on the workspace's owning backend.
 mod activity;
-mod attention;
-mod briefing;
 mod calendars;
 mod codec;
 mod compare;
 mod content;
-mod control_fields;
 mod detail;
 mod directory;
 mod launch;
@@ -17,14 +14,7 @@ mod playbooks;
 mod recovery;
 mod task_marks;
 pub mod v3;
-pub use activity::{
-    Activity, Actor, ActorState, Coverage, MissionQuestion, NativeChild, RequestIdentity,
-};
-pub use attention::Attention;
-pub use briefing::{
-    BriefingAdmissionOutcome, BriefingSendOutcome, BriefingSendState, BriefingTarget,
-    accepts_coordinator_message_value, briefing_request_text,
-};
+pub use activity::{Activity, Actor, ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
     CalendarAction, CalendarConfiguration, CalendarLast, CalendarLastOutcome, CalendarLaunch,
     CalendarLaunchHistoryEntry, CalendarMission, CalendarOutcome, CalendarRule,
@@ -39,7 +29,6 @@ pub use content::{
     ContentSlice, FullTaskReport, MarkdownPage, READER_PAGE_SIZE, body_covers, body_need,
     content_digest, markdown_page, page_count, utf16_len,
 };
-pub use control_fields::{ControlPage, ControlPart, ControlRow, ReceiptContent};
 pub use detail::{
     DetailRead, EditConfiguration, Header, MapHeader, Report, ReportOutcome, Task, TaskPage,
     TaskStatus, TaskWindow,
@@ -55,8 +44,8 @@ pub use lifecycle::{
     request_id,
 };
 pub use model::{
-    Cleanup, DirectoryPage, DirectoryRows, ExecutionProfile, ModelRef, Profiles, RunState, Status,
-    Summary, TaskMode, Template, Window,
+    DirectoryPage, ExecutionProfile, ModelRef, Profiles, RunState, Status, Summary, TaskMode,
+    Template, Window,
 };
 pub use one_time::{
     CreateMissionOutcome, CreateMissionRequest, CreatedMission, CreationReceipt,
@@ -66,5 +55,5 @@ pub use one_time::{
 pub use playbooks::{
     CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };
-pub use recovery::{RecoveryOutcome, RecoveryTarget};
+pub use recovery::RecoveryOutcome;
 pub use task_marks::{TaskMark, TaskMarks};

@@ -136,7 +136,7 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 Sekme çubuğunda sunucu simgesi uzak projeyi, uygulama penceresi simgesi ise SideCar’ı gösterir.
 
-Eşleştirilmiş cihazlarda **Gözat** varsayılan olarak ana bilgisayarın son sekmelerini gösterir. Mobil uygulamadan açılan sekmeler için telefon simgesini, tarayıcıdan açılanlar için dünya simgesini seçin.
+Eşleştirilmiş bir telefonda veya tarayıcıda **Son sekmeler** önce oradan açılan sekmeleri gösterir. Ana bilgisayarın veya başka bir cihazın sekmelerini görmek için **Gözat** bölümünde onu seçin.
 
 **Gözat** bölümünde seçili cihazın adı ve simgesi temanın vurgu renginde görünür. Listeleri kaydırırken sunucu adresi ve arama alanları ilgili listenin üstünde sabit kalır. **SideCars** en altta, ayırıcı çizginin altında kalır.
 

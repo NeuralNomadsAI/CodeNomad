@@ -1,4 +1,4 @@
-use super::{KINDS, Kind, Panel, PassiveRefresh, Read};
+use super::{Panel, PassiveRefresh};
 
 impl Panel {
     pub(crate) fn refresh(&mut self) {
@@ -17,13 +17,7 @@ impl Panel {
             }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
-            for kind in KINDS {
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
+            self.reread();
         } else if self.reader.is_open() {
             self.detail.refresh();
             self.observation.refresh();
@@ -39,20 +33,7 @@ impl Panel {
             }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
-            let needs_cleanups = !self.cleanups.is_empty()
-                || self.failed(Kind::Cleanups)
-                || self.one_time.deleting().is_some()
-                || self.one_time.delete_dialog().is_some();
-            for kind in KINDS {
-                if kind == Kind::Cleanups && !needs_cleanups {
-                    continue;
-                }
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
+            self.reread();
         } else if self.reader.is_open() && target_detail {
             self.selected_task_lookup_failed = None;
             self.detail.refresh();
@@ -108,16 +89,14 @@ impl Panel {
         }
         // A reconnect retires publication authority while keeping the display.
         self.selected_task_lookup_failed = None;
-        self.mark_panel_flights(true, false, false);
+        self.mark_panel_flights(true, false);
         self.detail.cancel();
         self.observation.cancel();
         self.cancel_row_activities();
         self.calendars.on_reconnect();
         self.reader.invalidate();
-        for lane in &mut self.lanes {
-            if let Some((_, cancel)) = lane.active.take() {
-                cancel.cancel();
-            }
+        if let Some((_, cancel)) = self.lane.active.take() {
+            cancel.cancel();
         }
         if self.visible || self.reader.is_open() {
             self.schedule_passive_refresh(PassiveRefresh::Full, now);

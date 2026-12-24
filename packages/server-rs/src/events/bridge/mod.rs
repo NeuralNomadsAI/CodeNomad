@@ -322,6 +322,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::bundled_plugins::lifecycle::connected();
+                    crate::extensions::opencode_files::CHANGED.notify_one();
                     tokio::spawn(crate::direct::forms::reconcile(app.clone(), endpoint.clone()));
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
@@ -373,6 +374,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 // Here rather than after routing: quota is followed with every window closed.
                 app.provider_usage.accounts.observe_event(&app, &endpoint, &event);
                 crate::tool_link::seen(&app, &kind, &event);
+                crate::session_instructions::observe(&app, &endpoint, &kind, &event);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {

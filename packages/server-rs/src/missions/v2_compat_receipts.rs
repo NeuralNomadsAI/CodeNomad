@@ -212,7 +212,7 @@ pub(super) fn controlled(opened: &OpenedWorkspace, doc: &Value, receipt: &Value,
     );
 }
 
-pub(super) fn control(opened: &OpenedWorkspace, doc: &Value) -> Option<(Value, Option<String>)> {
+pub(in crate::missions) fn control(opened: &OpenedWorkspace, doc: &Value) -> Option<(Value, Option<String>)> {
     let pass = pass_identity(doc).unwrap_or_default();
     let entry = lookup(&CONTROLS, opened, |v| {
         ["id", "sessionID", "createdAt", "status"].iter().all(|&key| v["mission"][key] == doc[key])

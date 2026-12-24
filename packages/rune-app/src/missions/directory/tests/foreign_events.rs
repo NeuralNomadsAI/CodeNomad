@@ -9,12 +9,6 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-enum ServerMode {
-    ServerRsUnknown,
-    ObservedFamily,
-}
-
-#[derive(Clone, Copy)]
 enum TaskProfile {
     None,
     LiveNativeAndWorker,
@@ -68,7 +62,6 @@ fn query_value(header: &str, key: &str) -> Option<String> {
 
 fn spawn_fixture(
     http: Http,
-    mode: ServerMode,
     tasks: TaskProfile,
 ) -> (Arc<Mutex<FixtureState>>, tokio::task::JoinHandle<()>) {
     let shared = Arc::new(Mutex::new(FixtureState {
@@ -213,16 +206,6 @@ fn spawn_fixture(
                     response["page"] = page_value(rows);
                     "summaries".to_owned()
                 }
-                "cleanups" => {
-                    response["window"] = json!({
-                        "order": order,
-                        "offset": 0,
-                        "end": 0,
-                        "total": 0,
-                    });
-                    response["page"] = page_value(vec![]);
-                    "cleanups".to_owned()
-                }
                 "mission" => {
                     let id = request.body["missionID"].as_str().unwrap();
                     let i = mission_index(id);
@@ -346,15 +329,6 @@ fn spawn_fixture(
                     let i = mission_index(id);
                     let rev = revisions[i];
                     let coord = format!("ses_coord_{i}");
-                    let (coverage, req_state, actors, family_state) = match mode {
-                        ServerMode::ServerRsUnknown => ("unknown", "unknown", json!([]), "unknown"),
-                        ServerMode::ObservedFamily => (
-                            "observed",
-                            "observed",
-                            json!([{ "sessionId": coord, "state": "running" }]),
-                            "observed",
-                        ),
-                    };
                     response["missionID"] = json!(id);
                     response["revision"] = json!(rev);
                     response["phase"] = json!("observed");
@@ -385,11 +359,11 @@ fn spawn_fixture(
                             "notificationUnavailable": false,
                             "cleanupUnavailable": false,
                         },
-                        "coverage": coverage,
-                        "requests": { "state": req_state, "items": [] },
+                        "coverage": "unknown",
+                        "requests": { "state": "unknown", "items": [] },
                         "activity": {
-                            "actors": actors,
-                            "family": { "state": family_state, "members": [] },
+                            "actors": [],
+                            "family": { "state": "unknown", "members": [] },
                         },
                     })]);
                     format!("activity:{id}")
@@ -437,8 +411,7 @@ fn initial_settled(panel: &Panel, with_tasks: bool) -> bool {
             .as_ref()
             .is_some_and(|s| s.header.root.id == "m-0")
         && panel.observation.has_current_page()
-        && !panel.busy(Kind::Summaries)
-        && !panel.busy(Kind::Cleanups)
+        && !panel.busy()
         && !panel.calendars.busy_read()
         && panel.row_activity_flights.is_empty()
         && panel.row_chevron_flights.is_empty()
@@ -472,7 +445,7 @@ fn phase_1_server_rs_unknown_ignores_ordinary_sessions_without_tasks() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
-        let (shared, server) = spawn_fixture(http, ServerMode::ServerRsUnknown, TaskProfile::None);
+        let (shared, server) = spawn_fixture(http, TaskProfile::None);
         let mut state = Panel::new(
             backend,
             Some("project".into()),
@@ -525,11 +498,7 @@ fn phase_1_server_rs_unknown_with_live_tasks_filters_foreign_and_keeps_positive_
     crate::platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
-        let (shared, server) = spawn_fixture(
-            http,
-            ServerMode::ServerRsUnknown,
-            TaskProfile::LiveNativeAndWorker,
-        );
+        let (shared, server) = spawn_fixture(http, TaskProfile::LiveNativeAndWorker);
         let mut state = Panel::new(
             backend,
             Some("project".into()),
@@ -646,71 +615,11 @@ fn phase_1_server_rs_unknown_with_live_tasks_filters_foreign_and_keeps_positive_
 }
 
 #[test]
-fn phase_1b_observed_family_ignores_foreign_and_root_creations_while_revalidating_coord() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let backend = http.backend.clone();
-        let (shared, server) = spawn_fixture(http, ServerMode::ObservedFamily, TaskProfile::None);
-        let mut state = Panel::new(
-            backend,
-            Some("project".into()),
-            Reads::default(),
-            Arc::new(|| {}),
-        );
-        state.supported = Some(true);
-        state.selected = Some("m-0".into());
-        state.show(true);
-
-        let mut clock = 0.0;
-        settle_panel(
-            &mut state,
-            &mut clock,
-            |p| initial_settled(p, false),
-            &shared,
-        )
-        .await;
-        let _initial = take_requests(&shared);
-
-        for i in 0..10 {
-            state.activity_changed(clock + 0.1 * i as f64, Some(&format!("ses_ord_{i}")));
-        }
-        clock += 10.0;
-        let mut tx = rune::Tx::default();
-        state.refresh_when_due(clock, &mut tx);
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        state.poll();
-        let foreign_requests = take_requests(&shared);
-        eprintln!(
-            "synthetic[phase1b-observed-family]: ordinary_sessions=10 http_requests={}",
-            foreign_requests.len()
-        );
-        assert_eq!(foreign_requests, Vec::<String>::new());
-
-        // Positive control: child creation targeting ses_coord_0 revalidates m-0 observation only.
-        clock += 6.0;
-        state.activity_changed(clock, Some("ses_coord_0"));
-        clock += 6.0;
-        settle_panel(
-            &mut state,
-            &mut clock,
-            |_| !shared.lock().unwrap().requests.is_empty(),
-            &shared,
-        )
-        .await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        state.poll();
-        let coord_requests = take_requests(&shared);
-        assert_eq!(coord_requests, vec!["activity:m-0".to_string()]);
-        server.abort();
-    });
-}
-
-#[test]
 fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_control() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
-        let (shared, server) = spawn_fixture(http, ServerMode::ServerRsUnknown, TaskProfile::None);
+        let (shared, server) = spawn_fixture(http, TaskProfile::None);
         let mut state = Panel::new(
             backend,
             Some("project".into()),
@@ -740,7 +649,7 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
             &mut state,
             &mut clock,
             |p| {
-                !p.busy(Kind::Summaries)
+                !p.busy()
                     && !p.calendars.busy_read()
                     && p.row_activity_flights.is_empty()
                     && p.row_activities
@@ -777,7 +686,7 @@ fn phase_2_mission_changed_targets_only_changed_row_and_keeps_selected_positive_
             &mut state,
             &mut clock,
             |p| {
-                !p.busy(Kind::Summaries)
+                !p.busy()
                     && !p.calendars.busy_read()
                     && p.detail
                         .snapshot
@@ -813,7 +722,7 @@ fn phase_3_hidden_panel_with_open_reader_ignores_foreign_mission_and_ordinary_se
     crate::platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
-        let (shared, server) = spawn_fixture(http, ServerMode::ServerRsUnknown, TaskProfile::None);
+        let (shared, server) = spawn_fixture(http, TaskProfile::None);
         let mut state = Panel::new(
             backend,
             Some("project".into()),

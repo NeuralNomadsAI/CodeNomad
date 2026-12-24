@@ -158,10 +158,10 @@ async fn sync_memory_and_provider_selection(
     env_snapshot: &Snapshot,
     session: &str,
 ) -> Result<Option<Response>, Error> {
-    // `syncSessionMemoryContext`: advisory, bounded to its own 2 s budget.
+    // The memory entry: advisory, bounded to its own 2 s budget.
     let _ = tokio::time::timeout_at(
         recheck.proof_budget.deadline,
-        crate::memory::sync_with_enabled(
+        crate::session_instructions::sync(
             recheck.app,
             recheck.endpoint,
             session,

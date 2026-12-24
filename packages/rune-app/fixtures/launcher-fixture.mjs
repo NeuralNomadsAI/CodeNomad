@@ -332,11 +332,8 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       if(url.pathname==='/api/model/default')return json({data:fixtureModel})
       if(url.pathname==='/api/agent')return json({data:[{id:'build',name:'Build',mode:'primary'},{id:'plan',name:'Plan',mode:'primary'}]})
       if(url.pathname==='/api/mcp')return json({location:{directory:project},data:[]})
-      if(url.pathname==='/api/rpc/codenomad.pending-requests/snapshot'){
-        assert.deepEqual(JSON.parse(raw).input.directories,[project])
-        return json({output:{originDirectory:project,data:[{directory:project,status:'complete',
-          locations:[{location:{directory:project},permissions:[],forms:[]}]}]}})
-      }
+      if(url.pathname==='/api/debug/location')return json([{directory:project}])
+      if(url.pathname==='/api/form'||url.pathname==='/api/permission/request')return json({location:{directory:project},data:[]})
     }
     if(url.pathname==='/api/location'){
       if(gitPanel){

@@ -92,21 +92,15 @@ Schema admission (`packages/server-rs/src/opencode/admission.rs`) requires `nati
 
 Session archive and restore send the native patch `{ "archived": true|false }` through the workspace proxy (`crates/codenomad-client/src/session_actions.rs`). OpenCode sets `time.archived` on archive and clears it on restore; the catalogue consumes `session.archived` and `session.unarchived` (`crates/codenomad-client/src/stream/catalogue.rs`). `scripts/test-session-archive-native.mjs` checks idempotence, filtered pagination, and preservation of the transcript and child.
 
-### Capability-checked loaded-only pending recovery
+### Loaded-only pending recovery
 
-The [broker](../packages/server-rs/src/sessions/pending.rs) calls
-`codenomad.pending-requests/snapshot` from a verified bootstrap root.
-Cold activation has up to 15 seconds inside the 30-second route budget.
-For recognized RPC absence, reactivation and scoped fallback, use the
+The [broker](../packages/server-rs/src/sessions/pending.rs) reads
+`/api/debug/location`, `/api/form` and `/api/permission/request`, present from
+OpenCode 2.4.2; its read bounds and partial answers are in the
 [pending recovery contract](NATIVE_INTERRUPTION_UX.md#pending-recovery).
+Preserve read bounds, per-kind mutation fences and settlement tombstones.
 
-`packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts` reads the native loaded Location map through existing-only leases and rechecks identity. Cold directories can contribute empty coverage without loading them. The plugin has its own two-second read deadline and caps the read at 64 directories, 2,048 loaded keys and 4 MiB output. The 1,024-request limit applies separately to Forms and permissions, both per placement and across all placements for each requested directory. The Rust broker checks the per-directory totals (`packages/server-rs/src/sessions/pending.rs`). Preserve read bounds, per-kind mutation fences and settlement tombstones; see [Native interruption UX](NATIVE_INTERRUPTION_UX.md).
-
-Require a distinct result for each admitted directory. A native `workspaceID`
-marks its directory `not-owned`; other directories can retain coverage.
-Derive empty coverage from the verified native directory. Before reporting
-`supported: false`, verify exact-root support, the registered bootstrap root
-and the original workspace, connection and root worktree fences. Follow
+Require a distinct result for each admitted directory. Follow
 [reconciliation per directory](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect)
 to see which drafts survive.
 

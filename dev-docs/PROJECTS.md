@@ -216,9 +216,10 @@ available. Both Recent tabs and the New tab launcher exclude registered temporar
 (`packages/rune-app/src/shell/tab_strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
-Browse defaults to the primary computer on every client. The caller's `mobile`
-snapshot appears alongside other paired devices. The opening device owns
-recent entries regardless of the selected source. Desktop local opens use `ui.recentFolders`
+Like a browser, Recent tabs starts with the device in use: the primary computer locally, the
+caller's `mobile` snapshot on a paired client. The computer and other paired devices are
+separate Browse sources; their lists are never merged. A host without `device-tabs` starts with
+the computer. The opening device owns recent entries regardless of the selected source. Desktop local opens use `ui.recentFolders`
 and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
 primary host. The server maps the `mobile` key to the caller's pairing ID.
 Paired Android and iOS clients (native, browser or PWA) publish open folder

@@ -20,6 +20,8 @@ pub(crate) mod preview_parse;
 pub(crate) mod project;
 mod proof;
 pub(crate) mod search;
+#[cfg(test)]
+mod search_tool_tests;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
@@ -48,9 +50,10 @@ use binding::{
     database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
+pub(crate) use lookup::SLOT_WAIT;
 pub(super) use lookup::attachment;
 pub(crate) use lookup::{images, images_conversation, outline_preview};
-use lookup::{proven, read_proven};
+use lookup::{proven_by, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
 use serde_json::Value;
@@ -307,6 +310,7 @@ pub(super) async fn prepare(
     input: &Value,
     kind: NativeRequestKind,
     deadline: Instant,
+    before_proof: impl FnOnce(),
 ) -> Option<NativePlan> {
     let generation = app.native.generation();
     let label = kind.label();
@@ -339,9 +343,13 @@ pub(super) async fn prepare(
         log_fallback_once(generation, label, "session_id_mismatch");
         return None;
     }
-    if let Err(cause) =
-        proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, deadline).await
-    {
+    if proof::waits(&endpoint_key, &canonical_path, &file_id) {
+        before_proof();
+    }
+    // Without a plugin to answer instead, an error is worse than waiting as long as the request allows.
+    let plugin = crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, &placement.endpoint);
+    let wait = if plugin { deadline.min(Instant::now() + proof::WINDOW_WAIT) } else { deadline };
+    if let Err(cause) = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }

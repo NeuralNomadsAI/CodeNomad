@@ -136,7 +136,7 @@ L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le ch
 
 Dans la barre d’onglets, une icône de serveur indique un projet distant et une fenêtre d’application indique un SideCar.
 
-Sur un appareil appairé, **Parcourir** affiche par défaut les onglets récents de l’ordinateur hôte. Sélectionnez le téléphone pour voir les onglets ouverts depuis l’application mobile ou le globe pour ceux du navigateur.
+Sur un téléphone ou un navigateur jumelé, **Onglets récents** affiche d’abord les onglets ouverts depuis celui-ci. Pour voir ceux de l’ordinateur hôte ou d’un autre appareil, sélectionnez-le dans **Parcourir**.
 
 Dans **Parcourir**, le nom et l’icône de l’appareil sélectionné prennent la couleur d’accent du thème. Les champs d’adresse du serveur et de recherche restent au-dessus de leurs listes pendant le défilement. **SideCars** reste en bas, sous le séparateur.
 

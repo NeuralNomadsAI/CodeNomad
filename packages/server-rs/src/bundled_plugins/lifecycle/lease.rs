@@ -59,7 +59,7 @@ pub(super) fn content(app: &App, feature: &str) -> String {
         "codenomad" => codenomad_lease(
             &agents_lease(),
             crate::memory::lease_requested(app, crate::automation::published()),
-            crate::config::native_parent() || crate::config::desktop_daemon() || app.automation_pins.window_seen(),
+            crate::automation::preview_available(app),
         ),
         _ => String::new(),
     }

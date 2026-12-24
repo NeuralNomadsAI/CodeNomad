@@ -2,6 +2,8 @@
 mod chronological;
 pub(super) mod cursor;
 mod ranked;
+mod tool;
+pub(crate) use tool::{call as tool_call, definition as tool_definition};
 
 use axum::{
     Json,
@@ -332,22 +334,8 @@ impl Scope<'_> {
         if left.is_zero() || !self.current() {
             return None;
         }
-        let response = self
-            .app
-            .native
-            .client
-            .get(self.endpoint.url.join("/api/location").ok()?)
-            .basic_auth("opencode", Some(&self.endpoint.password))
-            .query(&[("location[directory]", directory)])
-            .timeout(left)
-            .send()
-            .await
-            .ok()?;
-        if !self.current() || !response.status().is_success() {
-            return None;
-        }
-        let raw = crate::opencode::read_json(response, 128 * 1024).await.ok()?;
-        self.current().then(|| raw.get("data").unwrap_or(&raw).clone())
+        let answer = location_of(self.app, &self.endpoint, directory, left).await?;
+        self.current().then_some(answer)
     }
     /// The project the plugin would read for `directory`: the searched session's, or the one of
     /// the location OpenCode resolves under this very name. `location` is that answer, if already read.
@@ -403,9 +391,9 @@ impl Scope<'_> {
         location: Option<Value>,
     ) -> Option<Call> {
         let project = self.project(&owned.directory, source, location);
+        let (directory, deadline) = (&owned.directory, self.deadline);
         let native =
-            history::native_search(self.app, &self.endpoint, method, input, &owned.directory, project, self.deadline)
-                .await;
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline, false).await;
         let mut output = match native {
             Some(output) => output,
             None => {
@@ -540,6 +528,25 @@ impl Scope<'_> {
         Some((out, kept_fences))
     }
 }
+/// What OpenCode's `GET /api/location` answers for `directory`.
+async fn location_of(app: &crate::App, endpoint: &Endpoint, directory: &str, left: Duration) -> Option<Value> {
+    let response = app
+        .native
+        .client
+        .get(endpoint.url.join("/api/location").ok()?)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .query(&[("location[directory]", directory)])
+        .timeout(left)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let raw = crate::opencode::read_json(response, 128 * 1024).await.ok()?;
+    Some(raw.get("data").unwrap_or(&raw).clone())
+}
+
 enum Call {
     Result(Value),
     Unsupported,

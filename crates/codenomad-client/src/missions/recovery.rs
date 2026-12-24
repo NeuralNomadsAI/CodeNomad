@@ -1,4 +1,4 @@
-use super::{ActorState, LifecycleTarget, Task, directory::panel_id};
+use super::{LifecycleTarget, directory::panel_id};
 use crate::{
     backend::{Backend, read_json_limited},
     history::valid_id,
@@ -7,12 +7,6 @@ use serde_json::json;
 use std::time::Duration;
 
 const MAX_REVISION: u64 = (1 << 53) - 1;
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum RecoveryTarget {
-    Coordinator,
-    Report(String),
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecoveryOutcome {
@@ -25,22 +19,14 @@ pub enum RecoveryOutcome {
 }
 
 impl Backend {
-    /// The backend derives the native message ID from the mission, expected
-    /// revision and target. An explicit retry must keep all three unchanged.
+    /// Recovers the coordinator. The backend derives the native message ID from
+    /// the mission and expected revision, so an explicit retry keeps both.
     pub async fn recover_mission(
         &self,
         mission: &LifecycleTarget,
         expected_revision: u64,
-        target: &RecoveryTarget,
     ) -> RecoveryOutcome {
-        let mut body = json!({"expectedRevision":expected_revision,"target":"coordinator"});
-        if let RecoveryTarget::Report(key) = target {
-            if key.is_empty() || key.trim() != key || key.encode_utf16().count() > 100 {
-                return RecoveryOutcome::Conflict;
-            }
-            body["target"] = json!("report");
-            body["taskKey"] = json!(key);
-        }
+        let body = json!({"expectedRevision":expected_revision,"target":"coordinator"});
         if !valid_id(&self.workspace)
             || !panel_id(&mission.mission)
             || mission.mission.encode_utf16().count() > 100
@@ -98,27 +84,5 @@ impl Backend {
             ) => RecoveryOutcome::Conflict,
             _ => RecoveryOutcome::Unconfirmed,
         }
-    }
-}
-
-impl Task {
-    /// Display preflight; the recovery route independently verifies native work.
-    pub fn can_recover_report(&self, activity: Option<ActorState>) -> bool {
-        use ActorState::{IdleWithoutReport, Unknown};
-        if !self.missing_report() || self.report_count != 0 {
-            return false;
-        }
-        // The recover RPC admits recorded roots. A native child's returned
-        // invocation leaves the coordinator's business readout to recover.
-        if !self.extra("nativeBinding").is_null()
-            || !self.extra("nativeExecution").is_null()
-            || self.extra("executionMode")["kind"] == "native"
-        {
-            return false;
-        }
-        self.extra("admissionId")
-            .as_str()
-            .is_some_and(|id| !id.trim().is_empty())
-            && matches!(activity, None | Some(Unknown | IdleWithoutReport))
     }
 }

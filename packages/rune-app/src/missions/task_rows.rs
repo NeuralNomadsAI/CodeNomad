@@ -6,10 +6,7 @@ use super::observation::Observation;
 use crate::strings::{locale, t};
 #[cfg(test)]
 use codenomad_client::missions::MapHeader;
-use codenomad_client::{
-    history::valid_id,
-    missions::{ActorState, Task},
-};
+use codenomad_client::{history::valid_id, missions::Task};
 use rune::{El, Tx};
 use rune_theme_codenomad::{catalogue, layout, missions as mtheme};
 use std::{
@@ -194,7 +191,7 @@ impl TaskRows {
 
     #[cfg(test)]
     pub fn view<S: 'static>(self: &Rc<Self>) -> El {
-        self.view_tasks::<S>(None, None, None, None, Rc::default())
+        self.view_tasks::<S>(None, None, None, Rc::default())
     }
 
     #[cfg(test)]
@@ -202,14 +199,12 @@ impl TaskRows {
         self: &Rc<Self>,
         selected_task_id: Option<String>,
         on_select: Option<TaskSelect<S>>,
-        actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
         marks: Option<TaskMarks<S>>,
         asked_tasks: Rc<HashSet<String>>,
     ) -> El {
         self.view_tasks_in_tree(
             selected_task_id,
             on_select,
-            actor_states,
             marks,
             asked_tasks,
             &HashSet::new(),
@@ -220,7 +215,6 @@ impl TaskRows {
         self: &Rc<Self>,
         selected_task_id: Option<String>,
         on_select: Option<TaskSelect<S>>,
-        actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
         marks: Option<TaskMarks<S>>,
         asked_tasks: Rc<HashSet<String>>,
         mounted_child_missions: &HashSet<String>,
@@ -257,7 +251,6 @@ impl TaskRows {
                         task,
                         selected_task_id.as_deref(),
                         on_select.as_ref(),
-                        actor_states.as_ref(),
                         rtl,
                         marks.as_ref(),
                         asked_tasks.contains(&task.id),
@@ -287,7 +280,6 @@ impl TaskRows {
                         task,
                         selected_task_id.as_deref(),
                         on_select.as_ref(),
-                        actor_states.as_ref(),
                         rtl,
                         marks.as_ref(),
                         asked_tasks.contains(&task.id),
@@ -307,17 +299,13 @@ impl TaskRows {
         task: &Task,
         selected_task_id: Option<&str>,
         on_select: Option<&TaskSelect<S>>,
-        actor_states: Option<&(String, Rc<HashMap<String, ActorState>>)>,
         rtl: bool,
         marks: Option<&TaskMarks<S>>,
         asked: bool,
     ) -> El {
         let current = self.contains(&task.key);
-        let actor_states = actor_states.filter(|_| current);
         let title = title(task);
-        let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
-        let activities = actor_states.map(|(_, map)| map.as_ref());
-        let node_state = classify_row_state(task, coordinator, activities, asked);
+        let node_state = classify_row_state(task, asked);
         let meta = node_state.meta();
         let selected = selected_task_id == Some(task.id.as_str());
         let lang = locale();
@@ -414,7 +402,7 @@ mod tests {
             vec![
                 make_task("old", "completed", 10),
                 make_task("new", "completed", 11),
-                make_task("working", "queued", 12),
+                make_task("working", "dispatching", 12),
             ],
             Some(&previous),
             14,
@@ -435,7 +423,6 @@ mod tests {
                             Some(Rc::new(|state: &mut Harness, _, _, _| {
                                 state.selected = true;
                             })),
-                            None,
                             Some(TaskMarks {
                                 mission: "mission".into(),
                                 seen: state.seen.clone(),
@@ -570,7 +557,7 @@ mod tests {
         let make_task = |id: &str, actor: Option<&str>| -> Task {
             let mut val = json!({
                 "id": id, "key": id, "title": id, "role": "specialist",
-                "status": "queued", "blockedBy": [], "order": 0,
+                "status": "dispatching", "blockedBy": [], "order": 0,
                 "createdAt": 1, "updatedAt": 1, "dependents": 0,
                 "reportCount": 0, "outstandingExecution": false,
             });
@@ -627,7 +614,7 @@ mod tests {
             .unwrap(),
             serde_json::from_value(json!({
                 "id": "tsk-2", "key": "impl", "title": "Implement parser",
-                "role": "developer", "status": "queued", "blockedBy": ["spec"], "order": 1,
+                "role": "developer", "status": "dispatching", "blockedBy": ["spec"], "order": 1,
                 "createdAt": 1, "updatedAt": 2, "dependents": 0, "reportCount": 0,
                 "outstandingExecution": false
             }))
@@ -653,7 +640,6 @@ mod tests {
                         .child(s.rows.view_tasks(
                             s.selected.as_ref().map(|(id, _)| id.clone()),
                             Some(on_select),
-                            None,
                             None,
                             Rc::default(),
                         ))

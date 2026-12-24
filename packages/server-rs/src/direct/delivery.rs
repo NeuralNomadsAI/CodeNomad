@@ -334,8 +334,9 @@ async fn put_session_environment(
     Ok(())
 }
 
-/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them on the
-/// history path's readiness check, at most `readiness::WAIT`, and lets the caller send either way.
+/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them, those of the plugin on
+/// the history path's readiness check and those of this server on its link, at most `readiness::WAIT` for both, and
+/// lets the caller send either way.
 pub(super) async fn await_codenomad_tools(
     app: &Shared,
     endpoint: &Arc<opencode_wire::Endpoint>,
@@ -343,15 +344,15 @@ pub(super) async fn await_codenomad_tools(
     dir: &str,
 ) {
     let deadline = tokio::time::Instant::now() + crate::bundled_plugins::readiness::WAIT;
-    let _ = tokio::time::timeout_at(deadline, async {
+    let plugin = tokio::time::timeout_at(deadline, async {
         app.prepare_extensions(endpoint).await;
         if crate::bundled_plugins::lifecycle::provisioning_active(endpoint)
             && !crate::bundled_plugins::lifecycle::check_cached_ready(app, endpoint, dir).await
         {
             crate::sessions::prepare_location(app, endpoint, dir, deadline, || principal.live().is_ok()).await;
         }
-    })
-    .await;
+    });
+    let _ = tokio::join!(plugin, crate::tool_link::before_send(app, dir, deadline));
 }
 
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
@@ -459,6 +460,13 @@ pub(crate) async fn send_guarded(
     let canonical_dir = verified.owned.directory.clone();
 
     put_session_environment(app, endpoint, session_id, &env_snapshot.variables).await?;
+    // A turn starts: the conversation gets its memory entry first, as before a proxied send.
+    if matches!(route, "prompt" | "synthetic") {
+        crate::session_instructions::sync(app, endpoint, session_id, env_snapshot.memory_enabled, || async {
+            ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key).is_ok()
+        })
+        .await;
+    }
 
     let mut permission_refreshed = false;
     if crate::sessions::permission_mode::needs_refresh(&verified.record) {

@@ -4,7 +4,6 @@ mod briefs_panel;
 mod briefs_view;
 mod calendars;
 mod child_activity;
-mod control_fields;
 mod detail;
 mod directory;
 mod graph;
