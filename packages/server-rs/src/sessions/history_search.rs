@@ -390,7 +390,7 @@ impl Scope<'_> {
         location: Option<Value>,
     ) -> Option<Value> {
         let (directory, deadline) = (&owned.directory, self.deadline);
-        let mut output = if input["purpose"] == "prune" {
+        let output = if input["purpose"] == "prune" {
             let token = input["cursor"].as_str().map(str::to_owned);
             history::cleanup::list(self.app, &self.endpoint, source?.1, token, deadline).await?
         } else {
@@ -401,20 +401,6 @@ impl Scope<'_> {
             return None;
         }
         let action = if method == "historyRanked" { "ranked" } else { "query" };
-        if action == "ranked" && output["status"] == "ranked" {
-            let result = output.as_object_mut()?;
-            for (key, fallback) in [
-                ("prefilterBypassed", json!(0)),
-                ("examinedBefore", json!(0)),
-                ("cursor", Value::Null),
-                ("exclusions", json!([])),
-            ] {
-                result.entry(key).or_insert(fallback);
-            }
-            for owner in result.get_mut("sessions")?.as_array_mut()? {
-                owner.as_object_mut()?.entry("prefilterBypassed").or_insert(json!(0));
-            }
-        }
         if !contracts::valid(contracts::get(action, true), &output) {
             return None;
         }

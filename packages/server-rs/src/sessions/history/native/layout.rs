@@ -1,4 +1,4 @@
-//! Outline entry shapes, projection modes (`outline`, `outlineLayout`, `outlineLayoutToolsV1`)
+//! Outline entry shapes, projection modes (`outlineLayout`, `outlineLayoutToolsV1`)
 //! and display-layout compression (`MESSAGE_DISPLAY_*`).
 use super::parse::{RawPart, bounded_tool_name};
 use serde::{Deserialize, Serialize};
@@ -9,9 +9,6 @@ const MESSAGE_DISPLAY_TAIL: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LayoutMode {
-    /// `outline` (`layouts = false`)
-    #[cfg_attr(not(test), allow(dead_code))]
-    Basic,
     /// `outlineLayout` (`layouts = true`)
     Layout,
     /// `outlineLayoutToolsV1` (`layouts = "tools"`)
@@ -21,14 +18,9 @@ pub(crate) enum LayoutMode {
 impl LayoutMode {
     pub(super) fn digest_tag(self) -> &'static str {
         match self {
-            LayoutMode::Basic => "false",
             LayoutMode::Layout => "true",
             LayoutMode::Tools => "tools",
         }
-    }
-
-    pub(super) fn has_layout(self) -> bool {
-        !matches!(self, LayoutMode::Basic)
     }
 }
 
@@ -208,21 +200,16 @@ pub(super) fn build_assistant_entry(
         }
     }
 
-    let (layout, omitted, tool_names) = if mode.has_layout() {
-        let (layout_str, omitted, tool_names) = if mode == LayoutMode::Tools && tools > 1 {
-            let slice = tool_names_by_idx.as_slice();
-            display_layout(
-                kinds_buf,
-                Some(|idx: usize| {
-                    slice.binary_search_by_key(&idx, |&(i, _)| i).ok().and_then(|pos| slice[pos].1.as_deref())
-                }),
-            )
-        } else {
-            display_layout::<fn(usize) -> Option<&'static str>>(kinds_buf, None)
-        };
-        (Some(layout_str), omitted, tool_names)
+    let (layout, omitted, tool_names) = if mode == LayoutMode::Tools && tools > 1 {
+        let slice = tool_names_by_idx.as_slice();
+        display_layout(
+            kinds_buf,
+            Some(|idx: usize| {
+                slice.binary_search_by_key(&idx, |&(i, _)| i).ok().and_then(|pos| slice[pos].1.as_deref())
+            }),
+        )
     } else {
-        (None, None, None)
+        display_layout::<fn(usize) -> Option<&'static str>>(kinds_buf, None)
     };
 
     OutlineEntry {
@@ -233,7 +220,7 @@ pub(super) fn build_assistant_entry(
         reasoning,
         text,
         tool_name: (tools > 0).then(|| bounded_tool_name(first_name)),
-        layout,
+        layout: Some(layout),
         omitted,
         tool_names,
     }
