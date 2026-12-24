@@ -495,6 +495,7 @@ pub(super) fn reclaim(conn: &Connection, blobs_dir: Option<&Path>) {
 fn delete_file(file: &Path) -> bool {
     // Stored blobs are read-only, which Windows does not delete.
     #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)]
     if let Ok(metadata) = std::fs::metadata(file) {
         let mut permissions = metadata.permissions();
         permissions.set_readonly(false);
