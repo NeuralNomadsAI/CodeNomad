@@ -292,6 +292,22 @@ async fn a_restart_ends_on_the_successor_of_the_inspected_window_or_says_why_not
             };
             let (restarted, _) = tokio::join!(call(&app, SHOWN, "act", restart.clone()), newer);
             assert_eq!(words(&restarted), UNCONFIRMED);
+
+            // Cancelled while the successor starts: the call ends there and leaves no inspection.
+            let app = server(&base).await;
+            call(&app, SHOWN, "inspect", json!({})).await;
+            // Takes what the earlier search left notified.
+            let _ = tokio::time::timeout(std::time::Duration::ZERO, polled.notified()).await;
+            let cancel = CancellationToken::new();
+            let params = json!({ "name": "act", "arguments": restart,
+                "_meta": { "ai.opencode/sessionID": SHOWN } });
+            let mut restarting = (crate::agent_tools::server(Vec::new()).call)(app.clone(), params, cancel.clone());
+            tokio::select! {
+                ended = &mut restarting => panic!("ended before looking for the successor: {ended}"),
+                _ = polled.notified() => cancel.cancel(),
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(20), restarting).await.expect("the search stops");
+            assert!(app.automation_selections.get(SHOWN).is_none());
         })
         .await;
     std::fs::remove_dir_all(&base).unwrap();

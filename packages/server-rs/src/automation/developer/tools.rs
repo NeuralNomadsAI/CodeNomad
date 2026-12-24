@@ -9,6 +9,7 @@ use std::{
 use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{Target, pins::SESSIONS};
@@ -121,10 +122,16 @@ impl Drop for Choice<'_> {
 }
 
 /// Answers a call of `session` with the MCP content of its result, or the words of its error.
-pub(crate) async fn call(app: &Shared, session: &str, name: &str, input: &Value) -> Result<Value, String> {
+pub(crate) async fn call(
+    app: &Shared,
+    session: &str,
+    name: &str,
+    input: &Value,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
     match name {
         "inspect" => inspect(app, session, input).await,
-        "act" if input["action"] == "restart" => restart(app, session).await,
+        "act" if input["action"] == "restart" => restart(app, session, cancel).await,
         "act" => on_inspected(app, session, actions::developer(input)?).await,
         "screenshot" => on_inspected(app, session, json!({ "action": "screenshot" })).await,
         _ => Err("Unknown tool".into()),
@@ -170,7 +177,7 @@ async fn on_inspected(app: &Shared, session: &str, command: Value) -> Result<Val
 }
 
 /// `restartDesktop`: the inspected application is relaunched once, then its successor is inspected.
-async fn restart(app: &Shared, session: &str) -> Result<Value, String> {
+async fn restart(app: &Shared, session: &str, cancel: &CancellationToken) -> Result<Value, String> {
     let selections = &app.automation_selections;
     let Some(Inspected { target, pin: Some(pin) }) = selections.get(session) else {
         return Err("inspect-required: Run codenomad.inspect before restarting CodeNomad".into());
@@ -183,7 +190,7 @@ async fn restart(app: &Shared, session: &str) -> Result<Value, String> {
     let (status, answer) = bridge(app, body).await;
     // Only the successor confirms, even when its predecessor acknowledged.
     if status == Status::OK || status == Status::BAD_GATEWAY && answer["code"] == "restart-outcome-unknown" {
-        return successor(app, session, command, &choice).await;
+        return successor(app, session, command, &choice, cancel).await;
     }
     // A refused restart can consume the receipt: the window is kept for a fresh inspection.
     if status == Status::CONFLICT && answer["error"].as_str().is_some_and(|error| !error.is_empty()) {
@@ -192,8 +199,14 @@ async fn restart(app: &Shared, session: &str) -> Result<Value, String> {
     Err(failure("Native restart failed", status, &answer))
 }
 
-/// `waitForRestart`: asks for the relaunched window until it is inspected, or its fate is known.
-async fn successor(app: &Shared, session: &str, command: Value, choice: &Choice<'_>) -> Result<Value, String> {
+/// `waitForRestart`: asks for the relaunched window until it is inspected, its fate is known or the call is cancelled.
+async fn successor(
+    app: &Shared,
+    session: &str,
+    command: Value,
+    choice: &Choice<'_>,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
     let done = |words: &str| -> Result<Value, String> { Ok(text(words.to_owned())) };
     let superseded = "CodeNomad restarted; the original inspection was not restored. Inspect again.";
     let order = choice.order();
@@ -205,7 +218,12 @@ async fn successor(app: &Shared, session: &str, command: Value, choice: &Choice<
         if !choice.newest() {
             body["purpose"] = json!("confirm");
         }
-        let (status, mut answer) = bridge(app, body).await;
+        let asked = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("Cancelled".into()),
+            asked = tokio::time::timeout_at(deadline, bridge(app, body)) => asked,
+        };
+        let Ok((status, mut answer)) = asked else { break };
         // `Reconnect::read` holds the window it names to what `isRestartSuccessor` asks.
         let target = serde_json::from_value::<Target>(answer["developerTarget"].take()).ok();
         if let Some(target) = target.filter(|_| status == Status::OK) {

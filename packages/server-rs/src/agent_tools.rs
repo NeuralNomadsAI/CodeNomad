@@ -99,7 +99,7 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
     let input = &params["arguments"];
     // Answered with their own content, image included.
     if let Some(name @ ("inspect" | "act" | "screenshot")) = params["name"].as_str() {
-        return match crate::automation::tool_call(&app, session, name, input).await {
+        return match crate::automation::tool_call(&app, session, name, input, &cancel).await {
             Ok(content) => json!({ "content": content }),
             Err(message) => tool_link::refusal(&message),
         };
