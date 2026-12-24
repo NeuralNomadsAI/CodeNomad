@@ -293,5 +293,11 @@ async fn with_another_server_only_the_open_projects_are_linked() {
 
     assert!(tool_link::writes_for(&app, &directory).await);
     assert!(!tool_link::writes_for(&app, outside.to_str().unwrap()).await, "not an open project");
+
+    // A window closes, as at a restart of the application: the folder at work stays linked, unless shared.
+    app.inner.lock().unwrap().workspaces.clear();
+    assert!(tool_link::recent(&app, &endpoint, &stop).await.is_empty(), "shared: open projects only");
+    app.link_shared.store(false, Ordering::Relaxed);
+    assert!(tool_link::lately(&app).contains(&directory));
     stop.cancel();
 }

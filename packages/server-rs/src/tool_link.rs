@@ -293,16 +293,20 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
     let known = app.link_places.lock().unwrap().clone();
     let mut gone = HashMap::new();
     for (folder, place) in known {
-        let wanted = match place.window {
-            Some(window) => windows.contains_key(&window),
-            None => place.worked.elapsed() < RECENT,
-        };
+        let open = place.window.is_some_and(|window| windows.contains_key(&window));
+        let wanted = open || place.worked.elapsed() < RECENT;
         if !(wanted && tokio::fs::try_exists(&folder).await.unwrap_or(false)) {
             gone.insert(folder, place.worked);
         }
     }
+    let mut places = app.link_places.lock().unwrap();
     // An entry refreshed meanwhile stays.
-    app.link_places.lock().unwrap().retain(|folder, place| gone.get(folder) != Some(&place.worked));
+    places.retain(|folder, place| gone.get(folder) != Some(&place.worked));
+    // A closed window, at a restart of the application too, leaves its folder as one that never had one.
+    for place in places.values_mut() {
+        place.window = place.window.filter(|window| windows.contains_key(window));
+    }
+    drop(places);
     windows
 }
 
