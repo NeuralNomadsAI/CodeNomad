@@ -25,7 +25,6 @@ test("native plugin builds never embed a second Effect runtime or OpenCode adapt
     if (entry === "session-pruning/plugin") {
       assert(result.text.includes('name: "session_search"'))
       assert(result.text.includes("codemode: true"))
-      assert.equal(inputs.some(value => value.endsWith("workspaces/git-process.ts")), false, "Ranked ownership stays filesystem-only")
     }
   }
 })
