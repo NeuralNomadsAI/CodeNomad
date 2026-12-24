@@ -17,7 +17,7 @@ pub(super) use host::{home_connection, set_home_version_meta};
 #[cfg(test)]
 pub(crate) use selection::activate;
 pub(crate) use selection::{back, invalidate_selection, select, use_home};
-pub(super) use selection::{escape, select_device, select_for};
+pub(super) use selection::{escape, select_device, select_for, toggle_device};
 
 #[cfg(test)]
 use super::Project;
