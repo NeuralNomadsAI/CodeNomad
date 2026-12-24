@@ -1,6 +1,6 @@
 use super::{Panel, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{one_time, reader::ReaderTarget};
-use codenomad_client::missions::DirectoryChanged;
+use codenomad_client::missions::{DirectoryChanged, ServerOutdated};
 
 impl Panel {
     fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
@@ -37,6 +37,7 @@ impl Panel {
             lane.active = None;
             changed = true;
             let owed = std::mem::take(&mut lane.owed);
+            lane.outdated = matches!(&done.page, Err(error) if error.is::<ServerOutdated>());
             let outcome = done.page.map(|page| {
                 self.accept(
                     page,

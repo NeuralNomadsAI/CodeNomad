@@ -1,15 +1,16 @@
 //! The Missions list of a project, answered whole by `missions/v3/summaries`.
 use super::{
-    directory::{DEADLINE, DirectoryChanged, JS_MAX, TRANSFERS, invalid, panel_id},
+    directory::{DEADLINE, DirectoryChanged, JS_MAX, ServerOutdated, TRANSFERS, invalid, panel_id},
     model::{DirectoryPage, RunState, Status, Summary},
 };
 use crate::{
-    backend::{Backend, read_json_typed_limited},
+    backend::{Backend, read_json_limited, read_json_typed_limited},
     history::{Result, valid_id},
     runtime::{Instant, sleep},
 };
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashSet;
 
 #[derive(Deserialize)]
@@ -69,6 +70,17 @@ impl Backend {
         // The Missions kept changing while the server read them.
         if response.status() == StatusCode::CONFLICT {
             return Err(DirectoryChanged.into());
+        }
+        // An older server has no such route. Directly, it takes "summaries" for a Mission it
+        // cannot find; relayed to a paired server device, its route catalog refuses the path.
+        if response.status() == StatusCode::NOT_FOUND {
+            let body: Value = read_json_limited(response, 8 * 1024)
+                .await
+                .unwrap_or_default();
+            if body["code"] == "mission-not-found" || body["error"] == "Not found" {
+                return Err(ServerOutdated.into());
+            }
+            return Err("Mission list unavailable".into());
         }
         decode(read_json_typed_limited(response.error_for_status()?, TRANSFERS).await?)
     }

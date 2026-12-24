@@ -88,7 +88,7 @@ fn a_row_derives_its_status_finish_title_and_coordinator() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn one_get_answers_the_list_and_tells_a_change_from_an_expired_sign_in() {
+fn one_get_answers_the_list_and_tells_why_it_could_not() {
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -107,6 +107,12 @@ fn one_get_answers_the_list_and_tells_a_change_from_an_expired_sign_in() {
         ),
         ("409 Conflict", json!({})),
         ("401 Unauthorized", json!({})),
+        // An older server, directly and behind its server-device route catalog.
+        ("404 Not Found", json!({"code": "mission-not-found"})),
+        ("404 Not Found", json!({"error": "Not found"})),
+        // A current server's own 404, and the relay's.
+        ("404 Not Found", json!({"error": "Workspace unavailable"})),
+        ("404 Not Found", json!({"error": "unreachable"})),
     ];
     let worker = std::thread::spawn(move || {
         for (status, body) in answers {
@@ -143,6 +149,10 @@ fn one_get_answers_the_list_and_tells_a_change_from_an_expired_sign_in() {
             assert!(changed.is::<DirectoryChanged>());
             let expired = backend.mission_summaries().await.unwrap_err();
             assert!(super::super::is_auth_expired(&expired));
+            for outdated in [true, true, false, false] {
+                let error = backend.mission_summaries().await.unwrap_err();
+                assert_eq!(error.is::<ServerOutdated>(), outdated);
+            }
         });
     worker.join().unwrap();
 }

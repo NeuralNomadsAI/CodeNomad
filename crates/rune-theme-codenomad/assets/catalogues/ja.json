@@ -1374,6 +1374,7 @@
   "missions.control.empty.detail": "ミッションを作成するか、アシスタントに計画を依頼してください。",
   "missions.control.empty.title": "ミッションはまだありません",
   "missions.control.error.detail": "ワークスペース接続を確認して、もう一度お試しください。",
+  "missions.control.error.outdatedServer": "サーバーを実行しているコンピューターの CodeNomad を更新すると、ミッションが表示されます。",
   "missions.control.error.title": "ミッションマップを更新できませんでした",
   "missions.control.execution.agent": "エージェント",
   "missions.control.execution.current": "現在のセッション",

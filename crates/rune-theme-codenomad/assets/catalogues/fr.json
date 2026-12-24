@@ -1374,6 +1374,7 @@
   "missions.control.empty.detail": "Créez une mission ou demandez à votre assistant d’en préparer une.",
   "missions.control.empty.title": "Aucune mission pour l'instant",
   "missions.control.error.detail": "Vérifiez la connexion à l’espace de travail, puis réessayez.",
+  "missions.control.error.outdatedServer": "Mettez à jour CodeNomad sur l’ordinateur du serveur pour voir ses Missions.",
   "missions.control.error.title": "La carte de mission n’a pas pu être actualisée",
   "missions.control.execution.agent": "Agent",
   "missions.control.execution.current": "Session actuelle",

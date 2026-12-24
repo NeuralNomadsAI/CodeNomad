@@ -21,6 +21,10 @@ impl Panel {
         self.lane.failed
     }
 
+    pub(in crate::missions) fn outdated(&self) -> bool {
+        self.lane.outdated
+    }
+
     pub(in crate::missions) fn loaded(&self) -> bool {
         self.lane.loaded
     }

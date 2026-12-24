@@ -280,7 +280,14 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     }
     let directory_failed = ui.failed();
     let reading = ui.busy() || ui.calendars.busy_read();
-    if directory_failed || ui.calendars.failed {
+    if ui.outdated() {
+        // Retrying cannot help until that server is updated.
+        body = body.child(mtheme::callout(
+            t("missions.control.error.outdatedServer"),
+            CalloutTone::Warning,
+            "alert",
+        ));
+    } else if directory_failed || ui.calendars.failed {
         let retry = scoped.clone();
         let reason = t("missions.control.error.title");
         if !ui.loaded() && directory_failed {

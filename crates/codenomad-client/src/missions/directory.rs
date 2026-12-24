@@ -40,6 +40,18 @@ impl std::fmt::Display for DirectoryChanged {
 
 impl std::error::Error for DirectoryChanged {}
 
+/// The server predates `missions/v3/summaries`: only updating it brings the Missions back.
+#[derive(Debug)]
+pub struct ServerOutdated;
+
+impl std::fmt::Display for ServerOutdated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Server without the Mission list")
+    }
+}
+
+impl std::error::Error for ServerOutdated {}
+
 pub(super) fn invalid<T>() -> Result<T> {
     Err("invalid Mission directory page".into())
 }

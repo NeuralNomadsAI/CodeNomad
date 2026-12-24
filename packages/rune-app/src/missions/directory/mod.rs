@@ -47,6 +47,8 @@ struct Lane {
     active: Option<(u64, CancelToken)>,
     loaded: bool,
     failed: bool,
+    /// The last read found a server too old to list Missions.
+    outdated: bool,
     owed: bool,
 }
 
