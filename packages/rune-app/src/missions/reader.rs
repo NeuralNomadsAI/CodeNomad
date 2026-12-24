@@ -15,16 +15,14 @@ pub(super) mod view;
 
 use self::body_cache::BodyCache;
 pub(super) use self::body_cache::{BodyKey, BodyStatus, BodyView, MAX_WHOLE_BODY_UNITS};
-use self::reports::{
-    coordinator_readout_report, current_task_report, overview_progress, task_history_reports,
-};
+use self::reports::{current_task_report, overview_progress, task_history_reports};
 use super::detail::{CancelToken, Snapshot};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
     Receiver, Wake,
     backend::Backend,
     bounded,
-    missions::{BodyDescriptor, ContentSelector, PlaybookDetails, TaskMode, TaskStatus, Template},
+    missions::{BodyDescriptor, ContentSelector, PlaybookDetails, TaskMode, Template},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -683,16 +681,6 @@ impl Reader {
                                 );
                             }
                         }
-                    } else if task.status == TaskStatus::Completed
-                        && let Some(readout) = coordinator_readout_report(snapshot, task)
-                        && let Some(desc) = readout.body("summary")
-                    {
-                        push_paged(
-                            &mut out,
-                            "readout-summary",
-                            ContentSelector::report(readout.id.clone(), "summary"),
-                            Some(&desc),
-                        );
                     }
                     if self.is_disclosure_open("task-all-history") {
                         let oversized = task

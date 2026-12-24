@@ -364,12 +364,11 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
             (window?.offset===0&&Object.keys(window).length===1||window?.offset===50&&Object.keys(window).length===2&&
               typeof window.order==='string'&&/^[\w-]{43}$/.test(window.order))
         }
-        if(body?.source==='mission')return body.header===true&&['alpha','beta','gamma'].includes(body.missionID)||
-          body.missionID==='gamma'&&body.field==='control'&&['receipts','pending'].includes(body.part)&&[0,50].includes(body.window?.offset)
+        if(body?.source==='mission')return body.header===true&&['alpha','beta','gamma'].includes(body.missionID)
         if(body?.source==='activity')return body.actorOffset===0&&['alpha','beta','gamma'].includes(body.missionID)
         if(body?.source==='tasks')return body.task?.missionID==='gamma'&&
           ([0,50].includes(body.task.offset)||body.task.attention===0||body.task.ids?.length===1&&body.task.ids[0]==='tsk-51')
-        return ['summaries','cleanups'].includes(body?.source)&&Number.isSafeInteger(body?.window?.offset)
+        return body?.source==='summaries'&&Number.isSafeInteger(body?.window?.offset)
       }
        return false
     },

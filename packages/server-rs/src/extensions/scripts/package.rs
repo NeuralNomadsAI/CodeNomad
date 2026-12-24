@@ -215,7 +215,16 @@ pub(in crate::extensions) fn runnable(record: &Record) -> bool {
 /// holding `AGENTS` (`extension-agents.ts`), in store order: the first file of a path wins, and a
 /// package that would overflow the lease is left out. No such package, or an unreadable store: empty.
 pub(super) fn agents_lease_for(rows: &[Record]) -> String {
-    let lease = |files: &serde_json::Map<String, Value>| json!({"version":1,"opencode":files}).to_string();
+    let files = agent_files_for(rows);
+    if files.is_empty() { String::new() } else { lease(&files) }
+}
+
+fn lease(files: &serde_json::Map<String, Value>) -> String {
+    json!({"version":1,"opencode":files}).to_string()
+}
+
+/// The files of `agents_lease_for`, by path under `opencode/`.
+pub(super) fn agent_files_for(rows: &[Record]) -> serde_json::Map<String, Value> {
     let mut files = serde_json::Map::new();
     for row in rows {
         if !row.enabled || !row.manifest.permissions.iter().any(|p| p == AGENTS) {
@@ -231,5 +240,5 @@ pub(super) fn agents_lease_for(rows: &[Record]) -> String {
             files = next;
         }
     }
-    if files.is_empty() { String::new() } else { lease(&files) }
+    files
 }

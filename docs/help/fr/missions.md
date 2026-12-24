@@ -176,7 +176,7 @@ Entre les passages, ■ **Arrêter définitivement la programmation** demande co
 
 Conservez la requête d’origine d’une action non confirmée : tant que la vue d’un programme natif ou l’éditeur est ouvert, CodeNomad la relit automatiquement jusqu’à ce qu’elle soit tranchée et ne relance de lui-même qu’une préparation partielle exactement enregistrée. Utilisez **Vérifier l’état** pour les commandes de Mission ponctuelle, et **Actualiser la carte de mission** pour une création ponctuelle ordinaire lorsqu’ils sont proposés ; ne créez pas de remplacement pour contourner l’incertitude.
 
-Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**. Les tâches admissibles proposent la récupération d’un rapport manquant.
+Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mission interrompue**.
 
 ## Modifier, supprimer et nettoyer les conversations {#cleanup}
 
@@ -186,4 +186,4 @@ Choisissez **Plus d'actions → Modifier la mission sélectionnée**. Le formula
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 
-Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. **Nettoyage des conversations** affiche le nettoyage restant et les commandes de nouvelle tentative. Retirer une configuration enregistrée conserve la mission.
+Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. Retirer une configuration enregistrée conserve la mission.

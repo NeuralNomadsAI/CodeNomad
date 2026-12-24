@@ -54,7 +54,9 @@ Agent lists return `{ entries }` with headers; reads return `{ entry }` with `en
 
 `tools.codenomad.memory` reaches OpenCode by two paths with one definition (`packages/opencode-plugins/src/memory/tool.json`), one set of errors and one storage service: the bundled plugin, and the server itself over `client-mcp`. While both serve a folder, OpenCode keeps one registration.
 
-The server's path is `packages/server-rs/src/agent_tools.rs` on `tool_link.rs`. While memory is enabled and no other running server advertises an automation bridge, it links under the name `codenomad` each folder where a conversation worked in the last 30 minutes, in an open project or in another folder the server serves. While the server runs Missions, it also links the folders Missions link, which OpenCode holds loaded anyway. A link appears within one three-second check of the work, so the first request after a pause can precede it; the plugin covers that request.
+The server's path is `packages/server-rs/src/agent_tools.rs` on `tool_link.rs`. It gives [`direct`](DIRECT_CHANNEL.md#the-tool-without-the-plugin), [`session_search`](SESSION_HISTORY_QUERIES.md#the-tool-without-the-plugin), and `memory` while memory is enabled, under the name `codenomad`: a changed list takes new links. It links each folder where a conversation worked in the last 30 minutes, in an open project or in another folder the server serves. While the server runs Missions, it also links the folders Missions link, which OpenCode holds loaded anyway. A prompt or command the server forwards, a Direct reply and a voice request link their folder first and wait until OpenCode lists the tools: at most 5 seconds, a quarter of the time left to a proxied send, then they go anyway. Nothing waits for a linked folder, for one that cannot be linked (gone, not served, being deleted, or a link that just failed), or while there is no OpenCode. Opening a conversation in the app (its `window` read with `x-codenomad-history-placement`) counts its folder as worked in, so the link is usually there before the next send; session lists, searches and other reads link nothing. A turn started elsewhere, such as from OpenCode's TUI, links within one three-second check, so its first request can precede the tools; the plugin covers that request.
+
+While another running server advertises an automation bridge, each server links the folders of its open projects only, and writes the memory titles and the preview guide only in conversations of its open projects. Servers of one configuration folder read the same memory and setting, so they write the same bytes, which OpenCode ignores when unchanged. Two servers with different configuration folders on one OpenCode, the same project open in both, may replace each other's titles. The plugin wants one owner: it removes the titles of such a conversation at each prompt.
 
 The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is the plugin's JSON after one space, so that OpenCode hands a script a text and not an object. Both paths refuse a result over 512 KiB with the same words. OpenCode asks the `codenomad_memory` permission for this path.
 
@@ -71,11 +73,27 @@ For a plugin running inside WSL, shared bridge discovery can include the Windows
 ## Session instruction synchronization
 
 [routes.rs](../packages/server-rs/src/memory/routes.rs) prepares the single named
-instruction `codenomad.memory`. The authorized proxy
-([pre_send.rs](../packages/server-rs/src/opencode_proxy/mutation/pre_send.rs))
-refreshes it before prompt and command sends. Prompts outside the proxy use the
-[native prompt hook](#native-child-session-admission). The two-second memory budget
-is advisory; the caller's ownership and connection fences remain mandatory.
+instruction `codenomad.memory`, and
+[session_instructions.rs](../packages/server-rs/src/session_instructions.rs)
+writes it for the server:
+
+- before a prompt or command the proxy forwards
+  ([pre_send.rs](../packages/server-rs/src/opencode_proxy/mutation/pre_send.rs));
+- before a turn the server starts itself: Direct reply, voice, Missions and a
+  restart after a quota limit;
+- when a conversation starts working (`session.execution.started`) in a folder
+  this server serves; while another running server advertises an automation
+  bridge, in an open project only. This covers OpenCode's TUI, subagents and scheduled sends: the entry can
+  then reach only the second model request of the turn. OpenCode appends a changed
+  entry after the history, so the beginning of the prompt stays cached.
+
+The server remembers what it last wrote for 512 conversations, and an unchanged
+entry makes no request. It forgets on a settings change, a client write through
+the proxy, a new OpenCode connection, or a different value handed to the plugin;
+a removal made by anything else stands until the titles change or the server
+restarts. The plugin's [native prompt hook](#native-child-session-admission)
+writes the same key and text before the first model request. The two-second memory
+budget is advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
 
@@ -108,8 +126,8 @@ the child's own instruction entry. Child prompts and
 [Mission prompts](../packages/opencode-plugins/src/missions-v3/runtime-instruction.ts)
 sent through `ctx.session.prompt` use the [prompt hook](#native-child-session-admission).
 [Synthetic continuations](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
-use `ctx.session.synthetic` and bypass that hook. A caller needing fresh titles
-must synchronize at dispatch if a prior prompt has yet to install or refresh them.
+use `ctx.session.synthetic` and bypass that hook; the server writes the entry as
+the conversation starts working.
 
 ### Optional native instructions capability
 

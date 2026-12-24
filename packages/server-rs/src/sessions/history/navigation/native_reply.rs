@@ -1,5 +1,8 @@
 //! The native reader's answer to a navigation read.
-use super::{Navigation, RPC_LIMIT, Read};
+use super::{
+    Navigation, RPC_LIMIT, Read,
+    plugin_reply::{navigation_slot, recheck},
+};
 use crate::sessions::history::{
     Recheck, native,
     payload::{blocked, process_native_window_payload},
@@ -8,17 +11,33 @@ use crate::sessions::history::{
 use axum::{http::StatusCode as Status, response::Response};
 use bytes::Bytes;
 use std::time::Duration;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, SemaphorePermit};
 
 /// The longest a window waits for its native reservation before taking the plugin's smaller one.
 const POOL_WAIT: Duration = Duration::from_secs(1);
 
-/// `None` leaves the request to the plugin.
-pub(super) async fn answer(navigation: &Navigation<'_>) -> Option<Response> {
+/// `None` leaves the request to the plugin, `slot` still held.
+pub(super) async fn answer(
+    navigation: &Navigation<'_>,
+    slot: &mut Option<SemaphorePermit<'static>>,
+) -> Option<Response> {
     let read = navigation.read;
     let kind = kind(read)?;
+    // A proof can take the whole request: no slot is held while one is made.
+    let release = || *slot = None;
     let plan =
-        native::prepare(&read.app, &read.session, navigation.placement, &read.input, kind, read.deadline).await?;
+        native::prepare(&read.app, &read.session, navigation.placement, &read.input, kind, read.deadline, release)
+            .await;
+    if slot.is_none() {
+        match navigation_slot(navigation).await {
+            Ok(taken) => *slot = Some(taken),
+            Err(refused) => return Some(refused),
+        }
+        if let Err(refused) = recheck(navigation).await {
+            return Some(refused);
+        }
+    }
+    let plan = plan?;
     let native_mem = match reserve(navigation).await {
         Ok(permit) => permit?,
         Err(refused) => return Some(refused),

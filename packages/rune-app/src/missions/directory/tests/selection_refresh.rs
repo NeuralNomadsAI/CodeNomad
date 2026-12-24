@@ -18,7 +18,6 @@ fn first_page(panel: &mut Panel, status: Status, revision: u64, total: u64) {
     let mut rows = vec![row];
     rows.extend((1..total.min(50)).map(|i| summary(&format!("other-{i}"), "Other")));
     assert!(panel.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", &format!("order-{revision}"), 0, total, rows),
     ));
@@ -68,20 +67,20 @@ fn completed_pass_changes_identity_without_an_intermediate_active_snapshot() {
         page("project", &format!("order-{revision}"), 0, 1, vec![row])
     };
     first_page(&mut state, Status::Active, 60, 1);
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(61, 30, "Daily")));
+    assert!(state.accept(Read::Refresh, completed(61, 30, "Daily")));
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(63, 30, "Renamed")));
+    assert!(state.accept(Read::Refresh, completed(63, 30, "Renamed")));
     assert_eq!(completed_tone(&state), StatusTone::Idle);
     // Both the launch and its settlement occurred while the panel was hidden.
-    assert!(state.accept(Kind::Summaries, Read::Refresh, completed(65, 31, "Renamed")));
+    assert!(state.accept(Read::Refresh, completed(65, 31, "Renamed")));
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
     assert_eq!(completed_tone(&state), StatusTone::Idle);
 }
 
 #[test]
-fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
+fn a_task_worker_can_clear_its_pending_badge() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut state = panel();
@@ -100,11 +99,10 @@ fn a_worker_outside_the_coordinator_family_can_clear_its_pending_badge() {
             ],
             ..Default::default()
         };
-        // The panel-page projection covers the coordinator. A separate native read
-        // supplied the task actor's pending state.
+        // A separate native read supplied the task actor's pending state.
         let observed = RowObservation {
             marks: Some(Arc::new(marks)),
-            family_sessions: Some(HashSet::from(["ses_fixture".into()])),
+            activity_read: true,
             actors: Some(HashMap::from([("ses_worker".into(), ActorState::Form)])),
             flag_attempted: true,
             flag_observed: true,
@@ -142,7 +140,6 @@ fn loading_the_second_page_preserves_unread_completions_on_the_first() {
     first_page(&mut state, Status::Completed, 2, 51);
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     assert!(state.accept(
-        Kind::Summaries,
         Read::More,
         page("project", "order-2", 50, 51, vec![summary("last", "Last")]),
     ));
@@ -163,7 +160,7 @@ fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
         state.wake = Arc::new(move || {
             let _ = wake.try_send(());
         });
-        state.start(Kind::Summaries, Read::Refresh);
+        state.start(Read::Refresh);
         let old = http.accept().await;
         assert_eq!(old.body["source"], "summaries");
         let serial = state.serial;
@@ -187,7 +184,6 @@ fn earlier_directory_read_cannot_deselect_a_confirmed_creation() {
         state
             .out
             .try_send(Completion {
-                kind: Kind::Summaries,
                 read: Read::Refresh,
                 serial,
                 page: Ok(page("project", "before", 0, 1, rows)),
@@ -206,16 +202,15 @@ fn an_explicit_refresh_queued_behind_a_failed_read_still_runs() {
         let mut state = panel();
         state.backend = http.backend.clone();
         state.fixture_seed_summaries("project", vec![summary("m", "Mission")]);
-        state.start(Kind::Summaries, Read::Refresh);
+        state.start(Read::Refresh);
         let read = http.accept().await;
         assert_eq!(read.body["source"], "summaries");
         state.refresh();
         read.reply(503, json!({})).await;
         let done = wait(state.incoming.recv()).await.unwrap();
-        assert_eq!(done.kind, Kind::Summaries);
         assert!(done.page.is_err());
         state.out.try_send(done).unwrap();
         state.poll();
-        assert!(state.busy(Kind::Summaries), "queued refresh was lost");
+        assert!(state.busy(), "queued refresh was lost");
     });
 }

@@ -60,7 +60,8 @@ fn parts_statement(conn: &Connection, split: bool) -> Result<Option<Statement<'_
 }
 
 /// Answers the RPC `method` for the location `directory`, once this daemon's database is proven.
-/// `project` is only awaited then.
+/// `project` is only awaited then. With `alone`, no plugin can answer instead: `proven_by` waits longer.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -69,13 +70,14 @@ pub(crate) async fn answer(
     directory: &str,
     project: impl Future<Output = Option<String>>,
     deadline: Instant,
+    alone: bool,
 ) -> Option<Value> {
     let label = match method {
         "history" if input["purpose"] == "search" => "search",
         "historyRanked" => "rankedSearch",
         _ => return None,
     };
-    let database = super::proven(app, endpoint, label, deadline).await?;
+    let database = super::proven_by(app, endpoint, label, deadline, !alone).await?;
     let text = |key: &str| input[key].as_str().map(str::to_owned);
     let query = text("query")?;
     let technical = input["includeTechnical"].as_bool()?;

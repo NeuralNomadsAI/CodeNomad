@@ -1,6 +1,6 @@
 use super::{SAFE, units, valid_bodies};
 use crate::missions::{
-    Attention, BodyDescriptor,
+    BodyDescriptor,
     directory::{digest_id, panel_id},
 };
 use serde::Deserialize;
@@ -13,7 +13,6 @@ pub enum TaskStatus {
     Blocked,
     Ready,
     Dispatching,
-    Queued,
     Completed,
     NeedsInput,
     Failed,
@@ -96,50 +95,6 @@ impl Task {
     pub fn outstanding_execution(&self) -> bool {
         self.outstanding_execution
     }
-
-    pub fn replaced_by_task_key(&self) -> Option<&str> {
-        self.extra
-            .get("replacedByTaskKey")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    }
-
-    pub fn replaces_task_key(&self) -> Option<&str> {
-        self.extra
-            .get("replacesTaskKey")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    }
-
-    pub fn contract_generation(&self) -> Option<u64> {
-        self.extra.get("contractGeneration").and_then(Value::as_u64)
-    }
-
-    pub(in crate::missions) fn missing_report(&self) -> bool {
-        let identity = |value: Option<&Value>| {
-            value
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-        };
-        let binding = self.extra.get("nativeBinding").is_some_and(|value| {
-            value["generation"]
-                .as_u64()
-                .is_some_and(|n| n > 0 && n <= SAFE)
-                && ["parentSessionID", "parentMessageID", "toolCallID"]
-                    .iter()
-                    .all(|key| identity(value.get(*key)))
-        });
-        identity(self.extra.get("actorSessionId"))
-            && (self.outstanding_execution || identity(self.extra.get("admissionId")) || binding)
-            && self.report.is_none()
-            && self.late_reports.is_empty()
-            && (self.outstanding_execution
-                || matches!(self.status, TaskStatus::Queued | TaskStatus::Dispatching))
-    }
-
-    pub(in crate::missions) fn extra(&self, key: &str) -> &Value {
-        self.extra.get(key).unwrap_or(&Value::Null)
-    }
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -180,20 +135,6 @@ impl Report {
             .unwrap_or(false)
     }
 
-    pub fn delivery(&self) -> Option<&str> {
-        self.extra
-            .get("delivery")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    }
-
-    pub fn native_call_generation(&self) -> Option<u64> {
-        self.extra
-            .get("nativeCall")
-            .and_then(|value| value.get("generation"))
-            .and_then(Value::as_u64)
-    }
-
     pub(super) fn valid(&self) -> bool {
         panel_id(&self.id)
             && panel_id(&self.session_id)
@@ -217,16 +158,9 @@ impl Report {
             && self.session_id == other.session_id
             && self.outcome == other.outcome
             && self.created_at == other.created_at
-            && [
-                "delivery",
-                "notificationStatus",
-                "late",
-                "decidedBy",
-                "excerpt",
-                "nativeCall",
-            ]
-            .iter()
-            .all(|key| self.extra.get(*key) == other.extra.get(*key))
+            && ["late", "excerpt"]
+                .iter()
+                .all(|key| self.extra.get(*key) == other.extra.get(*key))
     }
 }
 
@@ -238,7 +172,6 @@ pub struct TaskPage {
     pub total: u64,
     pub(super) counts: HashMap<TaskStatus, u64>,
     pub(super) reports: u64,
-    pub attention: Option<Attention>,
 }
 
 impl TaskPage {
@@ -259,20 +192,6 @@ impl TaskPage {
                 } else {
                     (start + 50).min(self.total)
                 }
-    }
-
-    pub(super) fn valid_attention(&self, offset: Option<u64>) -> bool {
-        self.attention.as_ref().map_or(offset.is_none(), |a| {
-            a.valid(
-                self.total,
-                self.counts
-                    .get(&TaskStatus::NeedsInput)
-                    .copied()
-                    .unwrap_or(0),
-                self.counts.get(&TaskStatus::Failed).copied().unwrap_or(0),
-                offset,
-            )
-        })
     }
 }
 

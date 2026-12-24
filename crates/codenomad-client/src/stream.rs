@@ -22,7 +22,7 @@ mod routing;
 mod sessions;
 mod staleness;
 pub use catalogue::{
-    AttentionHint, CatalogueChanges, CatalogueWatch, ProviderMoves, RetryDetails,
+    AttentionHint, CatalogueChanges, CatalogueWatch, ProviderMoves, QuotaWait, RetryDetails,
     SessionActivityHint, SessionActivityKind, SessionCatalogueChanges, pending_observation,
 };
 pub use children::ChildSettlement;

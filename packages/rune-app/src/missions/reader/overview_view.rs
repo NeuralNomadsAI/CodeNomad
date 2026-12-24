@@ -9,7 +9,7 @@ use super::{
 };
 use crate::strings::t;
 use codenomad_client::{
-    missions::{ActorState, ContentSelector, Report, Task, TaskStatus},
+    missions::{ContentSelector, Report, Task, TaskStatus},
     session_goal::{Action as GoalAction, GoalStatus},
 };
 use rune::{El, Tx};
@@ -341,32 +341,13 @@ pub(super) fn task_links_row<S: 'static>(
 }
 
 pub(super) fn task_status_label_key(task: &Task) -> &'static str {
-    if task.replaced_by_task_key().is_some() || task.status == TaskStatus::Withdrawn {
-        return "missions.control.task.status.superseded";
-    }
     match task.status {
         TaskStatus::Blocked => "missions.control.task.status.blocked",
         TaskStatus::Ready => "missions.control.task.status.ready",
         TaskStatus::Dispatching => "missions.control.task.status.dispatching",
-        TaskStatus::Queued => "missions.control.task.status.queued",
         TaskStatus::Completed => "missions.control.task.status.completed",
         TaskStatus::NeedsInput => "missions.progress.obstacle",
         TaskStatus::Failed => "missions.control.task.status.failed",
         TaskStatus::Withdrawn => "missions.control.task.status.superseded",
-    }
-}
-
-pub(super) fn actor_activity_label_key(state: Option<ActorState>) -> &'static str {
-    match state {
-        Some(ActorState::Running) => "missions.control.activity.state.running",
-        Some(ActorState::Queued) => "missions.control.activity.state.queued",
-        Some(ActorState::Background) => "missions.control.activity.state.background",
-        Some(ActorState::Permission) => "missions.control.activity.state.permission",
-        Some(ActorState::Form) => "missions.control.activity.state.form",
-        Some(ActorState::IdleWithoutReport) => {
-            "missions.control.activity.state.idle-without-report"
-        }
-        Some(ActorState::Missing) => "missions.control.activity.state.missing",
-        Some(ActorState::Unknown) | None => "missions.control.activity.state.unknown",
     }
 }

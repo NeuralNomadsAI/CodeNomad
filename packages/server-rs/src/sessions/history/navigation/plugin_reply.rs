@@ -80,13 +80,13 @@ async fn prepare_readiness<'a>(navigation: &Navigation<'a>) -> Result<&'a str, R
     }
 }
 
-async fn navigation_slot(navigation: &Navigation<'_>) -> Result<SemaphorePermit<'static>, Response> {
+pub(super) async fn navigation_slot(navigation: &Navigation<'_>) -> Result<SemaphorePermit<'static>, Response> {
     acquire_slot(&navigation.read.app, navigation.workspace, navigation.slots)
         .await
         .ok_or_else(|| blocked("unavailable"))
 }
 
-async fn recheck(navigation: &Navigation<'_>) -> Result<(), Response> {
+pub(super) async fn recheck(navigation: &Navigation<'_>) -> Result<(), Response> {
     let read = navigation.read;
     match navigation.placement.current(&read.app, &read.id, &read.session).await {
         Recheck::Current => Ok(()),

@@ -242,12 +242,7 @@ fn control(s: &mut State, source: &missions::Source, gesture: missions::Gesture)
     }
 }
 
-fn recover(
-    s: &mut State,
-    source: &missions::Source,
-    target: &codenomad_client::missions::RecoveryTarget,
-    revision: u64,
-) {
+fn recover(s: &mut State, source: &missions::Source, revision: u64) {
     if !crate::workspace::hooks::right_panel_visible(s)
         || right_panel_tab(s) != RightPanelTab::Missions
     {
@@ -273,7 +268,6 @@ fn recover(
             &ui.mission_lifecycle,
             &mut ui.mission_recovery,
             source,
-            target,
             revision,
         );
     }

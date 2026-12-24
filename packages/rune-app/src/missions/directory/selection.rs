@@ -2,7 +2,7 @@ use super::{Panel, SelectedTask, row_activity::RowObservation};
 use crate::missions::{
     child_activity, reader::ReaderTarget, task_rows, task_seen::Acknowledgement,
 };
-use codenomad_client::missions::{RequestIdentity, Status, TaskStatus};
+use codenomad_client::missions::{ActorState, RequestIdentity, Status, TaskStatus};
 use std::collections::{HashMap, HashSet};
 
 impl Panel {
@@ -258,11 +258,7 @@ impl Panel {
                         self.row_activities.entry(previous.clone()).or_default();
                     if *revision != summary.revision {
                         *revision = summary.revision;
-                        let display = entry.display;
-                        *entry = RowObservation {
-                            display,
-                            ..RowObservation::default()
-                        };
+                        *entry = RowObservation::default();
                     }
                     if entry
                         .marks
@@ -274,14 +270,14 @@ impl Panel {
                     }
                 }
                 if let Some((revision, freshness, entry)) = self.row_activities.get_mut(previous) {
-                    let actors = self.observation.actor_states();
+                    let actors = self.observation.current_actors();
                     if self.observation.revision() == Some(*revision)
                         && self.observation.has_current_page()
                     {
                         entry
                             .actors
                             .get_or_insert_with(HashMap::new)
-                            .extend(actors.iter().map(|(id, state)| (id.clone(), *state)));
+                            .extend(actors.iter().map(|id| (id.clone(), ActorState::Unknown)));
                     }
                     *freshness = 0;
                 }
@@ -289,7 +285,6 @@ impl Panel {
                 self.row_flag_deferred.remove(previous);
             }
             self.calendars.editor = None;
-            self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();
             self.observation.reset();

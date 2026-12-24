@@ -4,7 +4,7 @@ mod pause_activity;
 mod selection_refresh;
 
 use super::{row_activity::task_marks_wanted, *};
-use crate::missions::{child_activity, observation::RowActivity};
+use crate::missions::child_activity;
 use codenomad_client::missions::{Status, TaskMark, TaskStatus};
 use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
 use std::time::Duration;
@@ -54,73 +54,11 @@ pub(super) fn page(
             end: offset + rows.len() as u64,
             total,
         },
-        rows: DirectoryRows::Summaries(rows),
+        rows,
     }
 }
 
 pub(super) use crate::test_ui::find_node as find_key;
-
-#[test]
-fn closed_mission_opens_its_observed_request_on_the_first_click() {
-    use codenomad_client::missions::{MissionQuestion, RequestIdentity};
-    use rune::{Env, Runtime};
-
-    let mut panel = panel();
-    panel.summaries.push(summary("mission", "Waiting Mission"));
-    let request = RequestIdentity {
-        session_id: "ses_fixture".into(),
-        id: "form-exact".into(),
-        form: true,
-    };
-    panel.row_activities.insert(
-        "mission".into(),
-        (
-            0,
-            panel.row_activity_epoch,
-            RowObservation {
-                flag_questions: vec![MissionQuestion {
-                    request: request.clone(),
-                    actor_session_id: "ses_fixture".into(),
-                    coordinator_child: None,
-                    decision_tasks: vec![],
-                }],
-                ..Default::default()
-            },
-        ),
-    );
-    type Harness = (Panel, TextEdit, Vec<RequestIdentity>);
-    let mut rt = Runtime::new(
-        (panel, TextEdit::new(""), vec![]),
-        |s: &Harness, _| {
-            crate::strings::with_locale("en", || {
-                super::super::panel_body(
-                    &s.0,
-                    |s: &mut Harness| (Some(&mut s.0), &mut s.1),
-                    None,
-                    Some(std::rc::Rc::new(
-                        |s: &mut Harness, request, _: &mut rune::Tx| {
-                            assert!(s.0.matches_active_question(&request));
-                            s.2.push(request);
-                        },
-                    )),
-                    false,
-                    |_, _| {},
-                )
-            })
-        },
-        (420.0, 620.0),
-        Env::new(false, 1.0),
-    );
-    rt.frame(0.0);
-    let (x, y) = rt.find("mission-row-mission").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.02);
-    assert_eq!(rt.state.2.as_slice(), std::slice::from_ref(&request));
-    rt.state.0.settle_question(&request);
-    assert!(!rt.state.0.matches_active_question(&request));
-    assert!(rt.state.0.closed_row_question("mission").is_none());
-}
 
 #[test]
 fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
@@ -135,9 +73,7 @@ fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
             id: id.into(),
             form: true,
         },
-        actor_session_id: "ses_fixture".into(),
-        coordinator_child: Some("worker".into()),
-        decision_tasks: vec![],
+        coordinator_child: "worker".into(),
     };
     let first = question("first");
     let last = question("last");
@@ -157,8 +93,8 @@ fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
             panel.row_activity_epoch,
             RowObservation {
                 marks: Some(Arc::new(marks)),
-                task_questions: vec![first.clone(), last.clone()],
                 native: child_activity::native::Evidence {
+                    questions: vec![first.clone(), last.clone()],
                     states: HashMap::from([("worker-task".into(), ActorState::Form)]),
                     links: HashMap::from([("worker-task".into(), "worker".into())]),
                     ..Default::default()
@@ -182,7 +118,7 @@ fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
 
 #[test]
 fn completed_mission_chevron_follows_its_children_independent_of_selection_and_fold() {
-    use ActorState::{Background, Form, IdleWithoutReport, Permission, Queued, Running};
+    use ActorState::{Form, Permission, Running, Unknown};
     use SessionBadgeKind::{Idle, Working};
     use serde_json::json;
 
@@ -195,7 +131,6 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
         ..summary("m", "Backlog #27")
     };
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", "first", 0, 1, vec![completed(10.0, 0)]),
     ));
@@ -227,11 +162,9 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
     for (status, worker, expected) in [
         ("ready", Permission, Some(SessionBadgeKind::Permission)),
         ("blocked", Form, Some(SessionBadgeKind::Permission)),
-        ("ready", Background, Some(Working)),
         ("ready", Running, Some(Working)),
         ("blocked", Running, Some(Working)),
-        ("queued", Queued, Some(Working)),
-        ("needs-input", IdleWithoutReport, Some(Idle)),
+        ("needs-input", Unknown, Some(Idle)),
         ("completed", Permission, Some(SessionBadgeKind::Permission)),
         ("completed", Running, Some(Working)),
     ] {
@@ -292,7 +225,7 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
         .actors
         .as_mut()
         .unwrap()
-        .insert("ses_worker".into(), IdleWithoutReport);
+        .insert("ses_worker".into(), Unknown);
     state.sync_row_activities();
     assert_eq!(state.child_activity(&row), None);
     row.revision += 1;
@@ -441,7 +374,6 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
                         status: TaskStatus::Completed,
                         updated_at: 21.0,
                         actor_session_id: None,
-                        replaced_by_task_key: None,
                     }],
                     tail_covered_at: Some(20.0),
                     ..Default::default()
@@ -504,7 +436,6 @@ fn a_failed_tail_reread_keeps_a_known_unread_task() {
         })).unwrap()])),
         reports: HashMap::new(),
         end: 1,
-        attention_end: 0,
     });
     state.record_task_seen(Acknowledgement::Task {
         mission: "known".into(),
@@ -526,16 +457,12 @@ fn an_open_panel_keeps_its_baseline_when_its_project_slot_is_lost() {
         updated_at: 20.0,
         ..summary("m", "Mission")
     };
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![row]),
-    ));
+    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![row]),));
     assert!(!state.task_seen.seen("m", "task", 20.0));
 }
 
 #[test]
-fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() {
+fn an_overlapping_event_fences_the_first_row_read_and_owes_revalidation() {
     let mut state = panel();
     state.visible = true;
     state.summaries = vec![summary("m", "Mission")];
@@ -545,52 +472,16 @@ fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() 
         .row_activity_flights
         .insert("m".into(), (epoch, cancel));
     state.activity_changed(0.1, Some("ses_fixture"));
-    let observation = RowObservation {
-        display: RowActivity {
-            has_working: true,
-            ..RowActivity::default()
-        },
-        family_sessions: Some(HashSet::from(["ses_fixture".into()])),
-        ..RowObservation::default()
-    };
     assert!(
         state
             .row_activity_out
-            .try_send(("m".into(), 0, epoch, Ok(observation)))
+            .try_send(("m".into(), 0, epoch, Ok(RowObservation::default())))
             .is_ok()
     );
     state.poll();
-    assert!(state.row_activity(&state.summaries[0]).unwrap().has_working);
+    assert_eq!(state.row_activities["m"].1, 0);
     assert!(state.row_activity_due.is_some());
     assert!(state.row_activity_flights.is_empty());
-}
-
-#[test]
-fn a_chevron_read_never_clears_the_coordinators_interrupted_indication() {
-    let mut state = panel();
-    state.summaries = vec![summary("m", "Mission")];
-    let flag = RowActivity {
-        coordinator_state: Some(ActorState::IdleWithoutReport),
-        ..RowActivity::default()
-    };
-    state.fixture_row_activity("m", 0, flag);
-    let epoch = state.row_activity_epoch;
-    let (cancel, _) = CancelToken::new();
-    state
-        .row_chevron_flights
-        .insert("m".into(), (epoch, cancel));
-    let row = RowObservation {
-        actors: Some(HashMap::new()),
-        ..RowObservation::default()
-    };
-    assert!(
-        state
-            .row_activity_out
-            .try_send(("m".into(), 0, epoch, Ok(row)))
-            .is_ok()
-    );
-    state.poll();
-    assert_eq!(state.row_activity(&state.summaries[0]), Some(flag));
 }
 
 #[test]
@@ -644,11 +535,6 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                         })).collect());
                         source.to_owned()
                     }
-                    "cleanups" => {
-                        response["window"] = json!({"order":order,"offset":0,"end":0,"total":0});
-                        response["page"] = page(vec![]);
-                        source.to_owned()
-                    }
                     "activity" => {
                         let mission = request.body["missionID"].as_str().unwrap();
                         let i = mission.strip_prefix("m-").unwrap();
@@ -662,14 +548,13 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                                 "id":mission,"projectID":"project","revision":3,
                                 "status":"active","runState":"running","coordinatorSessionId":session,
                                 "actors":[{"sessionId":session,"title":"Coordinator",
-                                    "location":{"directory":"/fixture"},"reportOwed":true,"callOpen":false}],
+                                    "location":{"directory":"/fixture"},"reportOwed":false,"callOpen":false}],
                                 "actorPage":{"order":order,"offset":0,"end":1,"total":1},
                                 "discardedEvents":0,"controlUnavailable":false,
                                 "notificationUnavailable":false,"cleanupUnavailable":false
                             },
-                            "coverage":"observed","requests":{"state":"observed","items":[]},
-                            "activity":{"actors":[{"sessionId":session,"state":"running"}],
-                                "family":{"state":"observed","members":[]}}
+                            "coverage":"unknown","requests":{"state":"unknown","items":[]},
+                            "activity":{"actors":[],"family":{"state":"unknown","members":[]}}
                         })]);
                         mission.to_owned()
                     }
@@ -706,27 +591,22 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
             state
                 .summaries
                 .iter()
-                .all(|row| state.row_activity(row).unwrap().has_working)
+                .all(|row| state.row_activities[&row.id].2.activity_read)
         );
-        // The same eight reads (two directory pages, six exact observations) used to be
+        // The same seven reads (one directory page, six exact observations) used to be
         // followed by another six observations after unrelated workspace activity.
         let settled = state.now;
         state.activity_changed(settled + 0.1, Some("ses_unrelated"));
         state.refresh_when_due(settled + 6.0, &mut tx);
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(seen.lock().unwrap().len(), 8);
+        assert_eq!(seen.lock().unwrap().len(), 7);
 
+        // The server reports no live activity, so a read row is not read again for it.
         for offset in [6.0, 6.1, 6.2] {
             state.activity_changed(settled + offset, Some("ses_2"));
         }
         state.refresh_when_due(settled + 8.0, &mut tx);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while !state.row_activity_flights.is_empty() {
-            state.poll();
-            assert!(tokio::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert_eq!(&seen.lock().unwrap()[8..], ["m-2"]);
+        assert!(state.row_activity_flights.is_empty());
         server.abort();
     });
 }

@@ -202,7 +202,14 @@ fn dismiss(s: &mut State, tx: &mut Tx) {
 }
 
 fn submit(s: &mut State, tx: &mut Tx) {
-    let Some(dialog) = s.command_palette.import.take_if(|d| !d.sending()) else {
+    // Like a click on a listed conversation, Open does nothing while another load runs.
+    let busy = !crate::launcher::can_change_session(s)
+        || s.screen.launcher().is_some_and(|l| !l.can_select_session());
+    let Some(dialog) = s
+        .command_palette
+        .import
+        .take_if(|d| !d.sending() && (d.openable().is_none() || !busy))
+    else {
         return;
     };
     let session = dialog.openable().map(str::to_owned);

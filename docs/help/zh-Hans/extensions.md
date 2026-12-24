@@ -90,7 +90,7 @@
 2. 打开 **自定义右侧面板 → 扩展**。审查并[安装 **Design**](#install)。
 3. 打开 **Design** 面板，选择**打开“Design”对话**。
 
-扩展启用期间，CodeNomad 会将它的 Design 智能体及图像技能添加到 OpenCode。你自己的 `design` 智能体和你自己的 `design-*` 技能始终优先；当你提供自己的 `design` 智能体时，面板显示**正在使用你自己的 Design 代理。**
+扩展启用期间，CodeNomad 会将它的 Design 智能体及图像技能添加到 OpenCode。CodeNomad 关闭后，它们仍保留在 OpenCode 的 TUI 和 Desktop 中；停用扩展即可移除。你编辑过的文件，CodeNomad 会保持原样，不再更新。你自己的 `design` 智能体和你自己的 `design-*` 技能始终优先；当你提供自己的 `design` 智能体时，面板显示**正在使用你自己的 Design 代理。**
 
 ### “Design”对话 {#design-conversation}
 
@@ -108,6 +108,6 @@
 
 ### 不使用 CodeNomad 时使用 Design 智能体 {#design-without-codenomad}
 
-Design 智能体及其技能是普通的 OpenCode 文件。要在没有 CodeNomad 的情况下于 OpenCode TUI 或其他客户端中使用，请将 [Design 内容文件夹](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode)中的内容复制到项目的 `.opencode/` 文件夹或全局 OpenCode 配置文件夹（`~/.config/opencode/`），并将 `NOTICE.md` 和许可证一同保留。然后选择 **design** 智能体；它按名称加载自己的技能，其他智能体只有在你点名时才会使用这些技能。
+Design 智能体及其技能是普通的 OpenCode 文件。扩展启用期间，它们已经位于你的全局 OpenCode 配置文件夹中，即使 CodeNomad 已关闭，TUI 和其他客户端也能使用。在没有 CodeNomad 的计算机上，请将 [Design 内容文件夹](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode)中的内容复制到项目的 `.opencode/` 文件夹或全局 OpenCode 配置文件夹（`~/.config/opencode/`），并将 `NOTICE.md` 和许可证一同保留。然后选择 **design** 智能体；它按名称加载自己的技能，其他智能体只有在你点名时才会使用这些技能。
 
 Design 智能体及其技能改编了 [Open Design](https://github.com/nexu-io/open-design)（Apache-2.0）和 [taste-skill](https://github.com/Leonxlnx/taste-skill)（MIT）的材料；`NOTICE.md` 列出了每个改编的文件。Design 扩展复用了 MCP Assets 扩展的代码（MIT）。

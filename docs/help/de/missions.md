@@ -176,7 +176,7 @@ Zwischen Durchläufen entfernt ■ **Zeitplanung endgültig stoppen** nach Best�
 
 Behalten Sie unbestätigte Originalanfragen: Solange die Ansicht eines nativen Zeitplans oder der Editor geöffnet ist, liest CodeNomad sie automatisch erneut bis zur Klärung und wiederholt nur eine exakt aufgezeichnete Teilvorbereitung selbstständig. Nutzen Sie **Status prüfen** für Steuerungen einmaliger Missionen und **Missionskarte aktualisieren** für eine gewöhnliche einmalige Erstellung, wenn angeboten; erstellen Sie keine Ersatzaktion.
 
-Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Mission wiederherstellen** anbieten. Bei geeigneten Aufgaben lässt sich ein fehlender Bericht anfordern.
+Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Mission wiederherstellen** anbieten.
 
 ## Bearbeiten, löschen und Unterhaltungen bereinigen {#cleanup}
 
@@ -186,4 +186,4 @@ Wählen Sie **Weitere Aktionen → Ausgewählte Mission bearbeiten**. Das Erstel
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 
-Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Unterhaltungen von Koordinatoren, wiederverwendete oder geteilte Unterhaltungen und Unterhaltungen mit ungeklärter Zuordnung bleiben erhalten. **Gespräche bereinigen** zeigt die ausstehende Bereinigung und Befehle für erneute Versuche an. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.
+Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Unterhaltungen von Koordinatoren, wiederverwendete oder geteilte Unterhaltungen und Unterhaltungen mit ungeklärter Zuordnung bleiben erhalten. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.

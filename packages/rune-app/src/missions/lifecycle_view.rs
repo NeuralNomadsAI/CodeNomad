@@ -15,8 +15,7 @@ pub(crate) type Act = fn(&mut State, &Source, Gesture);
 
 /// Stages the selected mission's lifecycle toolbar actions (Primary Play/Pause/Check,
 /// Stop, and overflow Interrupt/Replay) onto `panel.toolbar_staging` for Barre 2 in the
-/// panel header, and returns only live status/error callouts and unsettled control fields
-/// for the expanded detail area.
+/// panel header, and returns only live status/error callouts for the expanded detail area.
 pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: Act) -> Option<El> {
     {
         let mut staging = panel.toolbar_staging.borrow_mut();
@@ -150,16 +149,12 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
             });
         }
     }
-    let unsettled_control = header.control.as_ref().filter(|control| {
-        control.pending > 0 || control.unconfirmed_receipts > 0 || control.partial_descendants > 0
-    });
-    let partial_descendants =
-        unsettled_control.is_some_and(|control| control.partial_descendants > 0);
-    let has_extra = busy
-        || unresolved
-        || owner.feedback(&source).is_some()
-        || pausing
-        || unsettled_control.is_some();
+    let partial_descendants = header
+        .control
+        .as_ref()
+        .is_some_and(|control| control.partial_descendants > 0);
+    let has_extra =
+        busy || unresolved || owner.feedback(&source).is_some() || pausing || partial_descendants;
     if !has_extra {
         return None;
     }
@@ -189,15 +184,6 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
             t("missions.control.run.partialInterrupt"),
             CalloutTone::Warning,
             "status",
-        ));
-    }
-    if let Some(control) = unsettled_control {
-        view = view.child(super::control_fields::view(
-            &panel.control_fields,
-            control,
-            ready,
-            &source,
-            act,
         ));
     }
     Some(view)

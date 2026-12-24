@@ -45,7 +45,6 @@ async fn paused() -> (Http, Panel) {
         )),
         reports: Default::default(),
         end: 3,
-        attention_end: 0,
     });
     (http, state)
 }
@@ -209,7 +208,6 @@ fn after_report(state: &mut Panel, off_page: bool) {
         tasks: Rc::new(TaskRows::new(tasks)),
         reports: Default::default(),
         end,
-        attention_end: 0,
     });
 }
 

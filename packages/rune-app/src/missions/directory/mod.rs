@@ -24,25 +24,19 @@ use super::{
 };
 use crate::platform::{self, reads::Reads};
 #[cfg(test)]
-use codenomad_client::missions::{DirectoryPage, DirectoryRows};
+use codenomad_client::missions::DirectoryPage;
 use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     history::Result,
-    missions::{ActorState, Cleanup, DirectoryPage as Page, Summary, Window},
+    missions::{ActorState, DirectoryPage as Page, Summary, Window},
 };
 use rune::edit::TextEdit;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    Summaries,
-    Cleanups,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Read {
@@ -63,11 +57,10 @@ struct Lane {
     window: Option<Window>,
     failed: bool,
     owed: bool,
-    seen: HashSet<(String, Option<String>)>,
+    seen: HashSet<String>,
 }
 
 struct Completion {
-    kind: Kind,
     read: Read,
     serial: u64,
     page: Result<Page>,
@@ -136,9 +129,8 @@ pub(crate) struct Panel {
     supported: Option<bool>,
     capability: Option<(CancelToken, Receiver<Option<bool>>)>,
     probe_attempted: bool,
-    lanes: [Lane; 2],
+    lane: Lane,
     pub(super) summaries: Vec<Summary>,
-    pub(super) cleanups: Vec<Cleanup>,
     pub(super) filter: TextEdit,
     pub(crate) selected: Option<String>,
     pub(super) selected_task: Option<SelectedTask>,
@@ -147,7 +139,6 @@ pub(crate) struct Panel {
     selected_task_lookup_failed: Option<(String, String)>,
     navigation_epoch: u64,
     pub(super) detail: Detail,
-    pub(super) control_fields: super::control_fields::Fields,
     pub(super) observation: Observation,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
@@ -177,8 +168,6 @@ pub(crate) struct Panel {
     pub(super) overflow_menu_open: bool,
     pub(super) toolbar_staging: std::cell::RefCell<ToolbarStaging>,
 }
-
-const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
     /// Whether the one-time Mission delete confirmation is shown.
@@ -217,9 +206,8 @@ impl Panel {
             supported: None,
             capability: None,
             probe_attempted: false,
-            lanes: Default::default(),
+            lane: Default::default(),
             summaries: vec![],
-            cleanups: vec![],
             filter: TextEdit::new(""),
             selected: None,
             selected_task: None,
@@ -228,7 +216,6 @@ impl Panel {
             selected_task_lookup_failed: None,
             navigation_epoch: 0,
             detail: Detail::default(),
-            control_fields: Default::default(),
             observation: Observation::default(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
@@ -273,20 +260,12 @@ impl Panel {
         (self.navigation_epoch, self.reader.navigation_epoch())
     }
 
-    fn mark_panel_flights(
-        &mut self,
-        include_detail: bool,
-        include_control: bool,
-        include_probe: bool,
-    ) {
+    fn mark_panel_flights(&mut self, include_detail: bool, include_probe: bool) {
         if include_detail {
             self.cached_session_activity.clear();
             self.detail.mark_cancel();
             self.observation.mark_cancel();
             self.reader.mark_cancel_goal();
-        }
-        if include_control {
-            self.control_fields.mark_cancel();
         }
         for (_, cancel) in self
             .row_activity_flights
@@ -296,10 +275,8 @@ impl Panel {
             cancel.mark_aborted();
         }
         self.calendars.mark_cancel_reads();
-        for lane in &self.lanes {
-            if let Some((_, cancel)) = &lane.active {
-                cancel.mark_aborted();
-            }
+        if let Some((_, cancel)) = &self.lane.active {
+            cancel.mark_aborted();
         }
         if include_probe && let Some((cancel, _)) = &self.capability {
             cancel.mark_aborted();
@@ -310,15 +287,9 @@ impl Panel {
     /// and any open Mission reader so the user returns to their reading state and revalidates it.
     pub(crate) fn rebind(&mut self, backend: Backend) {
         self.backend = backend;
-        self.mark_panel_flights(true, true, true);
+        self.mark_panel_flights(true, true);
         self.cancel_probe();
-        for lane in &mut self.lanes {
-            if let Some((_, cancel)) = lane.active.take() {
-                cancel.cancel();
-            }
-            lane.owed = false;
-        }
-        self.control_fields.cancel();
+        self.cancel_summary_read();
         self.observation.cancel();
         self.cancel_row_activities();
         self.detail.cancel();
@@ -349,7 +320,6 @@ impl Panel {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.evictable_inactive_bytes()
             .saturating_add(self.summaries.len().saturating_mul(256))
-            .saturating_add(self.cleanups.len().saturating_mul(128))
             .saturating_add(self.calendars.retained_bytes())
     }
 
@@ -416,7 +386,7 @@ impl Panel {
 
     pub(crate) fn suspend(&mut self) {
         self.reader_suspended = self.reader.is_open();
-        self.mark_panel_flights(true, true, true);
+        self.mark_panel_flights(true, true);
         self.show(false);
         self.refresh_due = None;
         self.passive_refresh = PassiveRefresh::None;
@@ -457,13 +427,9 @@ impl Panel {
         self.project = Some(project.to_owned());
         let total = rows.len() as u64;
         self.summaries = rows;
-        let lane = &mut self.lanes[Kind::Summaries as usize];
-        if let Some((_, cancel)) = lane.active.take() {
-            cancel.cancel();
-        }
-        lane.owed = false;
-        lane.failed = false;
-        lane.window = Some(Window {
+        self.cancel_summary_read();
+        self.lane.failed = false;
+        self.lane.window = Some(Window {
             order: "order-1".into(),
             offset: 0,
             end: total,
@@ -518,23 +484,17 @@ impl Panel {
             self.pending_conversation = None;
             self.overflow_menu_open = false;
             let keep_reader = self.reader.is_open();
-            self.mark_panel_flights(!keep_reader, true, false);
+            self.mark_panel_flights(!keep_reader, false);
             if !keep_reader {
                 self.refresh_due = None;
                 self.passive_refresh = PassiveRefresh::None;
                 self.detail.cancel();
                 self.observation.cancel();
             }
-            self.control_fields.cancel();
             self.cancel_row_activities();
             self.calendars.cancel();
             self.one_time.cancel_reads();
-            for lane in &mut self.lanes {
-                if let Some((_, cancel)) = lane.active.take() {
-                    cancel.cancel();
-                }
-                lane.owed = false;
-            }
+            self.cancel_summary_read();
         }
     }
 

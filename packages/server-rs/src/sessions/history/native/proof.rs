@@ -1,66 +1,124 @@
 //! Proof that the resolved file is the database its daemon writes: the daemon stores a fresh random
 //! value (`POST /api/experimental/space/write`), which another database or a copy made before the
 //! write cannot hold. One key is overwritten, so a database keeps one row and no deletion marker.
+//! A proof belongs to its daemon, not to the request that started it: a slow disk delays it, and the
+//! requests that stop waiting leave it running for the next one.
 use super::{
     BlockingError, InterruptGuard,
     binding::{EndpointKey, FileIdentity},
     binding_cache, in_snapshot,
 };
+use crate::opencode::{Endpoint, Native};
 use serde_json::{Value, json};
-use std::{path::Path, sync::Arc, time::Duration};
-use tokio::time::Instant;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::watch, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 const SPACE: &str = "codenomad.database-proof";
 const KEY: &str = "database";
-const TIMEOUT: Duration = Duration::from_secs(3);
+/// The longest a window waits for a proof while the plugin can answer it instead.
+pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(3);
+/// The longest one proof lasts, write and read together: a lost answer or a read stuck on the disk would
+/// otherwise keep every later request on it.
+pub(super) const PROOF_LIMIT: Duration = Duration::from_secs(30);
 const NO_ROUTE: &str = "proof_route_missing";
 
+type Outcome = Result<(), &'static str>;
+type Target = (EndpointKey, PathBuf, FileIdentity);
+
+/// The proofs under way, one per daemon and file.
+static UNDER_WAY: Mutex<Vec<(Target, watch::Receiver<Option<Outcome>>)>> = Mutex::new(Vec::new());
+
+/// Whether [`ensure`] has a proof to wait for.
+pub(super) fn waits(endpoint_key: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
+    let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
+    !cache.lacks_proof_route(endpoint_key) && !cache.contains(endpoint_key, path, file_id)
+}
+
 /// Binds `path` to this daemon, once per daemon generation and file. `Err` names why the read goes
-/// to the plugin.
+/// to the plugin. Those who ask while a proof is under way wait for that one, each until its `deadline`.
 pub(super) async fn ensure(
     app: &crate::App,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<Endpoint>,
     endpoint_key: &EndpointKey,
     path: &Path,
     file_id: &FileIdentity,
     deadline: Instant,
-) -> Result<(), &'static str> {
-    // The key holds one value: a second write would replace the one the first is still looking for.
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let known = || {
-        let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if cache.lacks_proof_route(endpoint_key) {
-            Some(Err(NO_ROUTE))
-        } else {
-            cache.contains(endpoint_key, path, file_id).then_some(Ok(()))
+) -> Outcome {
+    let mut proof = {
+        // Held while the cache is read: a proof that ends records itself there before it answers.
+        let mut under_way = UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
+            if cache.lacks_proof_route(endpoint_key) {
+                return Err(NO_ROUTE);
+            }
+            if cache.contains(endpoint_key, path, file_id) {
+                return Ok(());
+            }
+        }
+        under_way.retain(|(_, proof)| proof.borrow().is_none() && proof.has_changed().is_ok());
+        let target = (endpoint_key.clone(), path.to_path_buf(), file_id.clone());
+        match under_way.iter().find(|(known, _)| *known == target) {
+            Some((_, proof)) => proof.clone(),
+            None => {
+                let proof = start(app.native.clone(), Arc::clone(endpoint), target.clone());
+                under_way.push((target, proof.clone()));
+                proof
+            }
         }
     };
-    if let Some(known) = known() {
-        return known;
-    }
-    let proof = async {
-        let _one = ONE.lock().await;
-        if let Some(known) = known() {
-            return known;
-        }
-        let value = uuid::Uuid::new_v4().to_string();
-        let revision = write(app, endpoint, &value).await.inspect_err(|cause| {
-            // Before the lock is released: those waiting for it send no write of their own.
-            if *cause == NO_ROUTE {
-                binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_lacks_proof_route(endpoint_key.clone());
+    let outcome = match tokio::time::timeout_at(deadline, proof.wait_for(Option::is_some)).await {
+        Ok(Ok(outcome)) => outcome.unwrap_or(Err("proof_cancelled")),
+        Ok(Err(_)) => Err("proof_cancelled"),
+        Err(_) => Err("proof_timeout"),
+    };
+    outcome
+}
+
+/// Runs one proof apart from the requests that wait for it, until its daemon goes away or [`PROOF_LIMIT`].
+fn start(native: Native, daemon: Arc<Endpoint>, target: Target) -> watch::Receiver<Option<Outcome>> {
+    let (done, proof) = watch::channel(None);
+    tokio::spawn(async move {
+        let (endpoint_key, path, file_id) = target;
+        let outcome = tokio::select! {
+            biased;
+            _ = native.wait_retired(&daemon) => Err("proof_cancelled"),
+            outcome = tokio::time::timeout(PROOF_LIMIT, prove(&native, &daemon, &path, &file_id)) => {
+                outcome.unwrap_or(Err("proof_expired"))
             }
-        })?;
-        let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
+        };
+        {
+            let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
+            match outcome {
+                Ok(()) => cache.insert(endpoint_key, path, file_id),
+                Err(NO_ROUTE) => cache.set_lacks_proof_route(endpoint_key),
+                Err(_) => {}
+            }
+        }
+        let _ = done.send(Some(outcome));
+    });
+    proof
+}
+
+/// Accepts the file only when it holds the value just written, at the revision OpenCode gave it.
+async fn prove(native: &Native, daemon: &Arc<Endpoint>, path: &Path, file_id: &FileIdentity) -> Outcome {
+    let mut overtaken = false;
+    loop {
+        let value = uuid::Uuid::new_v4().to_string();
+        let revision = write(native, daemon, &value).await?;
+        let (connection, endpoint) = (native.clone(), Arc::clone(daemon));
         let (file, id) = (path.to_path_buf(), file_id.clone());
         let cancel = CancellationToken::new();
         let interrupt = Arc::default();
-        // A proof dropped at its deadline, or with its request, stops its read.
+        // A dropped proof stops its read.
         let _guard = InterruptGuard { cancel: cancel.clone(), handle: Arc::clone(&interrupt) };
-        tokio::task::spawn_blocking(move || {
-            in_snapshot(&native, &daemon, &file, &id, &cancel, &interrupt, |conn| {
-                if holds(conn, &value, revision) { Ok(()) } else { Err(BlockingError::Fallback("database_not_proven")) }
-            })
+        let row = tokio::task::spawn_blocking(move || {
+            in_snapshot(&connection, &endpoint, &file, &id, &cancel, &interrupt, |conn| Ok(stored(conn)))
         })
         .await
         .map_err(|_| "proof_join")?
@@ -68,23 +126,21 @@ pub(super) async fn ensure(
             BlockingError::Fallback(cause) => cause,
             BlockingError::Cancelled => "proof_cancelled",
         })?;
-        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
-            endpoint_key.clone(),
-            path.to_path_buf(),
-            file_id.clone(),
-        );
-        Ok::<_, &'static str>(())
-    };
-    tokio::time::timeout_at(deadline.min(Instant::now() + TIMEOUT), proof).await.map_err(|_| "proof_timeout")?
+        match row {
+            Some((Some(found), at)) if at == revision && found == value => return Ok(()),
+            // Written after ours: another server proving on this daemon at the same moment.
+            Some((_, at)) if at > revision && !std::mem::replace(&mut overtaken, true) => {}
+            _ => return Err("database_not_proven"),
+        }
+    }
 }
 
 /// Has the daemon store `value` in its database, and returns the revision it gave it.
-async fn write(app: &crate::App, endpoint: &crate::opencode::Endpoint, value: &str) -> Result<i64, &'static str> {
+async fn write(native: &Native, endpoint: &Endpoint, value: &str) -> Result<i64, &'static str> {
     const FAILED: &str = "proof_write_failed";
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|()| FAILED)?.clear().extend(["api", "experimental", "space", "write"]);
-    let response = app
-        .native
+    let response = native
         .client_for(endpoint)
         .post(url)
         .basic_auth("opencode", Some(&endpoint.password))
@@ -102,11 +158,11 @@ async fn write(app: &crate::App, endpoint: &crate::opencode::Endpoint, value: &s
     reply["spaces"][0]["revision"].as_i64().ok_or(FAILED)
 }
 
-fn holds(conn: &rusqlite::Connection, value: &str, revision: i64) -> bool {
+fn stored(conn: &rusqlite::Connection) -> Option<(Option<String>, i64)> {
     conn.query_row(
         r#"SELECT "value", "revision" FROM "space" WHERE "space" = ?1 AND "key" = ?2"#,
         [SPACE, KEY],
-        |row| Ok(row.get::<_, Option<String>>(0)?.as_deref() == Some(value) && row.get::<_, i64>(1)? == revision),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
-    .unwrap_or(false)
+    .ok()
 }

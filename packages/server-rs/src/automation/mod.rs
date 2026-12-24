@@ -10,6 +10,7 @@ mod ownership_tests;
 mod registry;
 
 pub use developer::Pins;
+pub(crate) use developer::tools::{Selections, call as tool_call, definitions as tool_definitions};
 
 pub fn developer_routes() -> Router<Shared> {
     developer::channel::routes()
@@ -46,6 +47,11 @@ pub fn new_token() -> Option<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).ok()?;
     Some(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// Whether a preview can be driven: conversations then get its guide, from the plugin or from this server.
+pub fn preview_available(app: &crate::App) -> bool {
+    crate::config::native_parent() || crate::config::desktop_daemon() || app.automation_pins.window_seen()
 }
 
 /// The Missions and memory plugins are provisioned only once the bridge is advertised.
@@ -180,6 +186,11 @@ enum Claim {
     /// No open project does, but its folder is within the server's authorized root.
     Folder,
     Nobody,
+}
+
+/// What a `direct-probe` answers, for a tool this server gives itself.
+pub(crate) async fn reaches(app: &Shared, session: &str) -> bool {
+    matches!(probe_owner(app, session).await, Some(Claim::Project | Claim::Folder))
 }
 
 /// Only a verified absence can exclude this backend when another backend claims the session.

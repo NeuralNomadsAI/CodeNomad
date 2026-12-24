@@ -44,7 +44,7 @@ pub use icons::{
 pub use node_view::{NodePlace, node_view, reader_mode_switch, task_node};
 pub use panel::{
     PastRunRow, column, inset_box, panel, panel_scroll, panel_with_overlays, past_runs_section,
-    programming_section, schedule_facts, section_band, selected_detail_shell,
+    programming_section, schedule_facts, selected_detail_shell,
 };
 pub use reader::{
     reader_column, reader_disclosure_trigger, reader_header, reader_info_row,

@@ -1,4 +1,4 @@
-use super::{KINDS, Kind, Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
+use super::{Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
@@ -26,7 +26,7 @@ impl Panel {
             changed = self.supported();
         }
         while let Ok(done) = self.incoming.try_recv() {
-            let lane = &mut self.lanes[done.kind as usize];
+            let lane = &mut self.lane;
             if lane
                 .active
                 .as_ref()
@@ -39,7 +39,6 @@ impl Panel {
             let owed = std::mem::take(&mut lane.owed);
             let outcome = done.page.map(|page| {
                 self.accept(
-                    done.kind,
                     done.read,
                     page,
                     #[cfg(not(test))]
@@ -48,23 +47,23 @@ impl Panel {
             });
             match outcome {
                 Ok(true) => {
-                    self.lanes[done.kind as usize].failed = false;
-                    if self.has_more(done.kind) {
-                        self.lanes[done.kind as usize].owed = owed;
-                        self.start(done.kind, Read::More);
+                    self.lane.failed = false;
+                    if self.has_more() {
+                        self.lane.owed = owed;
+                        self.start(Read::More);
                     } else if owed {
-                        self.start(done.kind, Read::Refresh);
+                        self.start(Read::Refresh);
                     }
                 }
                 Err(error) if self.visible && error.is::<DirectoryChanged>() => {
                     // A concurrent edit invalidated the cursor. Keep the last rows until the next pass.
-                    self.lanes[done.kind as usize].failed = false;
+                    self.lane.failed = false;
                     self.passive_refresh = super::PassiveRefresh::Full;
                     self.refresh_due.get_or_insert(self.now + 1.5);
                     (self.wake)();
                 }
-                _ if owed => self.start(done.kind, Read::Refresh),
-                _ => self.lanes[done.kind as usize].failed = true,
+                _ if owed => self.start(Read::Refresh),
+                _ => self.lane.failed = true,
             }
         }
         if self.reader_suspended && self.reader.is_open() {
@@ -120,19 +119,13 @@ impl Panel {
             }
         }
         if cal_mutated && self.visible {
-            for kind in KINDS {
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
+            self.reread();
         } else if cal_changed
             && self.visible
             && self.calendars.loaded
             && !self.calendars.failed
             && !self.calendars.unavailable
-            && self.loaded(Kind::Summaries)
+            && self.loaded()
             && self.calendars.entries.iter().any(|cal| {
                 cal.current_mission_id().is_some_and(|mid| {
                     !self.summaries.iter().any(|row| row.id == mid)
@@ -142,11 +135,7 @@ impl Panel {
                 })
             })
         {
-            if self.busy(Kind::Summaries) {
-                self.lanes[Kind::Summaries as usize].owed = true;
-            } else {
-                self.start(Kind::Summaries, Read::Refresh);
-            }
+            self.reread();
         }
         let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
         changed |= one_time_changed;
@@ -181,8 +170,8 @@ impl Panel {
         }
         // The detail of the Mission being deleted may hold a newer revision than its row; a
         // hidden panel does not poll it, so only a visible one waits for it.
-        let settled = !self.busy(Kind::Summaries)
-            && !self.lanes[Kind::Summaries as usize].owed
+        let settled = !self.busy()
+            && !self.lane.owed
             && !(self.visible
                 && self
                     .one_time
@@ -193,8 +182,7 @@ impl Panel {
             .advance_delete(&self.backend, &self.wake, settled, |id| {
                 delete_target(summaries, detail, id)
             });
-        changed |= self.poll_row_activities();
-        changed | self.poll_control_fields()
+        changed | self.poll_row_activities()
     }
 
     fn poll_detail_and_observation(&mut self) -> bool {
@@ -226,8 +214,7 @@ impl Panel {
                     &self.reads,
                     &self.wake,
                 );
-                let coord = snapshot.header.root.coordinator_session_id();
-                if let Some(live) = self.observation.row_activity(coord) {
+                if self.observation.has_current_page() {
                     let (revision, freshness, entry) =
                         self.row_activities.entry(id.clone()).or_insert_with(|| {
                             (snapshot.header.root.revision, 0, RowObservation::default())
@@ -237,9 +224,8 @@ impl Panel {
                             *revision = snapshot.header.root.revision;
                             *freshness = 0;
                             *entry = RowObservation::default();
+                            changed = true;
                         }
-                        changed |= entry.display != live;
-                        entry.display = live;
                     }
                 }
             }
@@ -297,7 +283,7 @@ impl Panel {
 
     fn poll_task_lookups(&mut self) -> bool {
         // Resolve or dispatch pending off-page task lookups AFTER detail.poll() so a lookup queued
-        // behind Refresh/More/Attention starts in the same cycle once detail settles.
+        // behind Refresh/More starts in the same cycle once detail settles.
         let mut changed = false;
         let mut started_lookup = false;
         if let Some((mid, tkey)) = self

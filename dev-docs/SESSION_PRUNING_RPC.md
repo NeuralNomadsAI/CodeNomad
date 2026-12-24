@@ -93,10 +93,6 @@ The [panel script broker](PANEL_EXTENSIONS.md) checks the enabled package's
 exact digest and method grant, then rechecks the enabled digest before
 publication (`packages/server-rs/src/extensions/scripts.rs`).
 
-The [pending-request broker](NATIVE_INTERRUPTION_UX.md#pending-recovery)
-uses the same bundle for a loaded-only snapshot at its owned bootstrap
-Location. Coverage remains per directory; an error keeps existing queues.
-
 Rune offers part, message, group and session cleanup. For selected parts,
 `crates/codenomad-client/src/message_actions.rs` captures the authoritative
 SHA-256 revision from the pruning preview before fetching the native message.

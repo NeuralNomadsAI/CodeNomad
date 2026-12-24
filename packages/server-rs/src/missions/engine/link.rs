@@ -23,7 +23,7 @@ pub(super) fn actions() -> Vec<String> {
 pub(super) fn links(store: Record) -> Links {
     Links::new(Server {
         name: NAME,
-        tools: manage::all_tools,
+        tools: manage::all_tools(),
         // In the order received: an agent's next change reads what its previous one wrote.
         at_once: 1,
         cancellable: false,

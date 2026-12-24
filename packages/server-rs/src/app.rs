@@ -61,9 +61,16 @@ pub struct App {
     /// Conversations that started to work since the tool links last looked where they are.
     pub link_callers: Lock<HashSet<String>>,
     /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
-    pub(crate) link_places: tokio::sync::Mutex<std::collections::HashMap<String, crate::tool_link::Place>>,
-    /// Memory links folders: conversations at work are noted for it.
-    pub link_memory: std::sync::atomic::AtomicBool,
+    pub(crate) link_places: Lock<std::collections::HashMap<String, crate::tool_link::Place>>,
+    /// The server gives tools: conversations at work are noted, to link their folders.
+    pub link_served: std::sync::atomic::AtomicBool,
+    /// A send found its folder without them.
+    pub link_wake: Notify,
+    /// Another CodeNomad server runs: only the folders of the open projects are linked, and texts are written only in
+    /// their conversations.
+    pub link_shared: std::sync::atomic::AtomicBool,
+    /// How the folders linked for them stand (`tool_link::Listed`).
+    pub(crate) link_listed: std::sync::Arc<crate::tool_link::Listed>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -73,6 +80,8 @@ pub struct App {
     /// The published automation bridge token.
     pub bridge_token: Option<String>,
     pub automation_pins: crate::automation::Pins,
+    /// The window each conversation inspected, for the automation tools this server answers.
+    pub(crate) automation_selections: crate::automation::Selections,
     pub wake_lock: crate::host::wake_lock::ActivityWakeLock,
     pub mission_control_slot: Semaphore,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
@@ -86,7 +95,7 @@ pub struct App {
     pub service_activation: crate::opencode::service_action::Activation,
     pub live_voice: crate::speech::live::LiveVoiceGateway,
     pub panel_plugin_data: crate::extensions::PluginDataStore,
-    pub memory_sync: crate::memory::SyncState,
+    pub instructions: crate::session_instructions::Written,
     pub direct: crate::direct::DirectState,
     pub push: crate::push::PushState,
     pub telegram: crate::telegram::TelegramState,
@@ -259,7 +268,7 @@ impl App {
             service_activation: Default::default(),
             live_voice: Default::default(),
             panel_plugin_data: Default::default(),
-            memory_sync: Default::default(),
+            instructions: Default::default(),
             direct,
             push,
             telegram,
@@ -267,6 +276,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
+            automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
@@ -298,7 +308,10 @@ impl App {
             missions_held: Default::default(),
             link_callers: Default::default(),
             link_places: Default::default(),
-            link_memory: Default::default(),
+            link_served: Default::default(),
+            link_wake: Notify::new(),
+            link_shared: Default::default(),
+            link_listed: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),

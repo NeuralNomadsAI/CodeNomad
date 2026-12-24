@@ -539,9 +539,11 @@ fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
     {
         let missing = sync_dir(&root.join("does-not-exist")).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-        // Opening and fsyncing /dev/null returns EINVAL from the kernel; both sync_dir and sync_file ignore it.
-        sync_dir(Path::new("/dev/null")).unwrap();
-        sync_file(&File::open("/dev/null").unwrap()).unwrap();
+        // On Linux, where AppImages run, fsyncing /dev/null returns EINVAL: both sync_dir and sync_file ignore it.
+        if cfg!(target_os = "linux") {
+            sync_dir(Path::new("/dev/null")).unwrap();
+            sync_file(&File::open("/dev/null").unwrap()).unwrap();
+        }
 
         for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::EBADF, libc::EROFS] {
             sync_dir_with(|| Err(io::Error::from_raw_os_error(code))).unwrap();

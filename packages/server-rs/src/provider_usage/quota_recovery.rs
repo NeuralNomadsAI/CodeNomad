@@ -79,11 +79,13 @@ pub(super) fn is_quota_refusal(error: &Value) -> bool {
 }
 
 /// Who asks: the plugin's hook, which holds the turn and takes a delay, or the server from an event,
-/// which can only change the account and only when Auto-select account is on.
+/// which can only change the account and only when Auto-select account is on. Once the turn has
+/// ended (`Stopped`), the server also learns when to restart it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask {
     Hook,
     Server,
+    Stopped,
 }
 
 /// Spreads sessions waiting for one reset over `WAKE_STAGGER_MS`, so subagents sharing a quota
@@ -375,25 +377,29 @@ pub(super) async fn decide_retry(
             if inner.epoch != epoch {
                 return keep();
             }
-            inner.marks.retry_started(
-                session_id,
-                now_ms() as f64,
-                Some(provider_id.to_owned()),
-                Some(model_id.to_owned()),
-            );
+            // An ended turn retries nothing: its restart opens its own step, and a request that left
+            // before the change must still count as the old account's.
+            if ask != Ask::Stopped {
+                inner.marks.retry_started(
+                    session_id,
+                    now_ms() as f64,
+                    Some(provider_id.to_owned()),
+                    Some(model_id.to_owned()),
+                );
+            }
             retry_after(ROTATED_RETRY_DELAY_MS)
         };
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
         let mut active = ActiveWait::default();
-        let mut entered_adapter = false;
+        let mut adapter = None;
 
         if let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await
             && let Some(spec) = adapter_for_provider(&provider)
         {
             let integration_id = spec.integration_id;
             let auto_enabled = service.is_enabled(app, integration_id);
-            if ask == Ask::Server && !auto_enabled {
+            if ask != Ask::Hook && !auto_enabled {
                 return keep();
             }
             if let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await
@@ -409,7 +415,7 @@ pub(super) async fn decide_retry(
                     .find(|e| e["integrationID"] == integration_id && e["id"] == selected_id && e["active"] == true)
                 && let Some(current) = build_credential(spec, current_entry, now_ms())
             {
-                entered_adapter = true;
+                adapter = Some(integration_id);
                 let current_scope = current.quota_scope(Some(model_id));
                 let switched_for_step = |marks: &QuotaMarks| match step_after_seq {
                     Some(seq) => marks.changed_after(integration_id, seq),
@@ -522,12 +528,12 @@ pub(super) async fn decide_retry(
             }
         }
 
-        // The rest only sets the hook's delay.
-        if ask == Ask::Server {
+        // The rest only sets when to try again.
+        if ask == Ask::Server || (ask == Ask::Stopped && adapter.is_none()) {
             return keep();
         }
 
-        if !entered_adapter
+        if adapter.is_none()
             && super::resolve(provider_id).is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
             && let Some(limit) = failure_kind.claude_limit_for(&super::model_key(model_id))
         {
@@ -560,7 +566,13 @@ pub(super) async fn decide_retry(
         // Validate against the same cutoff throughout the lookup. A reset crossed
         // during I/O is due now; only the final delay uses the completion time.
         let resolved = active.resolve(snapshot, model_id, confirmed_exhausted, started);
-        schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms())
+        let mut decision =
+            schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms());
+        // No turn is left to hold: the server waits the same time, then restarts it.
+        if ask == Ask::Stopped && decision["decision"] == "retry" {
+            decision["decision"] = json!("wait");
+        }
+        decision
     };
 
     let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());

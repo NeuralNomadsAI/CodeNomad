@@ -10,10 +10,11 @@ use std::{
 
 use axum::http::Method;
 use codenomad_missions::Store;
+use reqwest::Response;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::now;
+use super::{now, old};
 use crate::{
     App, Error, Shared,
     bundled_plugins::lifecycle,
@@ -31,7 +32,7 @@ const PLUGIN: &str = "codenomad.missions";
 const TICK_CODE: &str = "return { state: { last: await tools.codenomad.mission_tick(args) } }";
 /// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
 /// Another CodeNomad can use the same OpenCode with its own data folder.
-const OWNER: &str = "codenomad-missions";
+pub(super) const OWNER: &str = "codenomad-missions";
 /// Whether each Mission goes on after the move. Written before the plugin pauses them, for a server that stops halfway:
 /// once the plugin has left, nothing else tells which ones it did not run.
 const LIVE: &str = "missions-live.json";
@@ -45,12 +46,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
-    let database = match crate::bench::fixture_root() {
-        Some(root) => root.join("fixture.db"),
-        None => history::database(app, endpoint)
-            .await
-            .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})"))?,
-    };
+    let database = database(app, endpoint).await?;
     let mut options = std::fs::File::options();
     let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
     let mut owner = owner.map_err(|err| err.to_string())?;
@@ -60,7 +56,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     }
     let (own, mut taken) = (app.data.to_string_lossy().into_owned(), String::new());
     owner.read_to_string(&mut taken).map_err(|err| err.to_string())?;
-    let other = !taken.is_empty() && !same_file::is_same_file(&taken, &app.data).unwrap_or(false);
+    let other = !taken.is_empty() && !owns(&taken, &app.data);
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
         lifecycle::retire_missions(app, endpoint).await?;
@@ -86,23 +82,37 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     };
     let ids = |goes: bool| known.iter().filter(move |known| *known.1 == goes).map(|known| known.0.clone());
     let (mut live, mut unseen): (BTreeSet<String>, BTreeSet<String>) = (ids(true).collect(), ids(false).collect());
-    let moving = |documents: &[Value]| -> Vec<String> {
+    let ids_moving = |documents: &[Value]| -> Vec<String> {
         documents.iter().filter(|doc| moves(doc)).map(|doc| text(doc, "id").to_owned()).collect()
     };
-    live.extend(moving(&documents));
+    live.extend(ids_moving(&documents));
     live.retain(|id| !unseen.contains(id));
 
     // Whatever can fail comes before the first pause: until then, the plugin goes on as if nothing happened.
     let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
     let mut rules = BTreeMap::new();
     survey(app, endpoint, homes(&documents, &live), &mut rules).await?;
-    let (data, trial, going) = (app.data.clone(), documents.clone(), live.clone());
+    // Those of CodeNomad 1.x that the plugin does not run: there is nothing to pause.
+    let mut old = old::read(app, endpoint, &database, &documents).await?;
+    let mut old_homes = homes(&old.documents, &old.live);
+    for home in old_homes.clone() {
+        // A folder that nobody opened for long must not hold the others.
+        if let Err(why) = survey(app, endpoint, [home.clone()].into(), &mut rules).await {
+            log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} arrive paused: {why}"));
+            let here = old.documents.iter().filter(|doc| text(doc, "projectCanonical") == home);
+            here.for_each(|doc| drop(old.live.remove(text(doc, "id"))));
+            old_homes.remove(&home);
+        }
+    }
+    let (data, trial, going) = (app.data.clone(), [&documents[..], &old.documents].concat(), live.clone());
     blocking(move || convert(&data, &trial, &going)).await?;
-    remember(&file, &live, &unseen).await?;
 
     // Pausing a Mission pauses its parts, except those with their own calendar.
     let (mut refused, mut silent) = (HashMap::new(), HashMap::new());
     for round in 0..3 {
+        // The plugin can have converted others since, or an agent launched one.
+        live.extend(ids_moving(&documents).into_iter().filter(|id| !unseen.contains(id)));
+        remember(&file, &live, &unseen).await?;
         let mut moving: Vec<&Value> = documents.iter().filter(|doc| moves(doc)).collect();
         // Nothing runs in a project that is gone.
         moving.retain(|doc| Path::new(text(doc, "projectCanonical")).is_dir() && !unseen.contains(text(doc, "id")));
@@ -136,6 +146,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     // of the windows.
     let mut homes = homes(&documents, &live);
     survey(app, endpoint, homes.clone(), &mut rules).await?;
+    homes.extend(old_homes);
     // Where the user switched the plugin off, nothing runs, before or after.
     let on = !global || rules.values().any(|off| !off.here);
     let switched = if on { mission_files::switch_on(app) } else { mission_files::switch_off(app, "") };
@@ -173,9 +184,24 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         }
     }
     drop_rules(app, endpoint).await?;
-    let (documents, left) = read(&database).await?;
+    let (mut documents, left) = read(&database).await?;
     // An agent may have launched one meanwhile.
-    live.extend(moving(&documents));
+    live.extend(ids_moving(&documents));
+    let converted: HashSet<String> = documents.iter().map(|doc| text(doc, "id").to_owned()).collect();
+    for doc in old.documents {
+        let id = text(&doc, "id").to_owned();
+        // The plugin converted it meanwhile, in a project with a window.
+        if converted.contains(&id) {
+            continue;
+        }
+        if old.live.contains(&id) && !off.contains(text(&doc, "projectCanonical")) {
+            for session in at_work(&doc) {
+                let _ = super::stop::interrupt(app, endpoint, session, &[]).await;
+            }
+            live.insert(id);
+        }
+        documents.push(doc);
+    }
     live.retain(|id| !unseen.contains(id));
     for doc in documents.iter().filter(|doc| off.contains(text(doc, "projectCanonical"))) {
         live.remove(text(doc, "id"));
@@ -217,7 +243,28 @@ fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usi
     let count = convert(data, documents, live)?;
     std::fs::rename(data.join(format!("{FILE}.part")), data.join(FILE)).map_err(|err| err.to_string())?;
     let _ = std::fs::remove_file(data.join(LIVE));
+    let _ = std::fs::write(data.join(old::DONE), "");
     Ok(count)
+}
+
+pub(super) async fn database(app: &App, endpoint: &Arc<Endpoint>) -> Result<PathBuf, String> {
+    match crate::bench::fixture_root() {
+        Some(root) => Ok(root.join("fixture.db")),
+        None => history::database(app, endpoint)
+            .await
+            .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})")),
+    }
+}
+
+/// Whether the folder that took the Missions of this OpenCode is `data`.
+pub(super) fn owns(taken: &str, data: &Path) -> bool {
+    same_file::is_same_file(taken, data).unwrap_or(false)
+}
+
+/// Where OpenCode keeps this entry of the plugin.
+pub(super) fn key(name: &str) -> String {
+    let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
+    format!("plugin:{encoded}:{name}")
 }
 
 fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usize, String> {
@@ -229,7 +276,7 @@ fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<
     store.take_over(documents, &live.iter().cloned().collect(), now()).map_err(|err| err.to_string())
 }
 
-fn moves(doc: &Value) -> bool {
+pub(super) fn moves(doc: &Value) -> bool {
     matches!(text(doc, "status"), "running" | "idle")
 }
 
@@ -246,7 +293,7 @@ fn at_work(doc: &Value) -> Vec<&str> {
     sessions
 }
 
-fn text<'a>(doc: &'a Value, field: &str) -> &'a str {
+pub(super) fn text<'a>(doc: &'a Value, field: &str) -> &'a str {
     doc[field].as_str().unwrap_or_default()
 }
 
@@ -260,9 +307,8 @@ async fn read(database: &Path) -> Result<(Vec<Value>, Vec<String>), String> {
             if !db.table_exists(None::<&str>, "kv")? {
                 return Ok(Vec::new());
             }
-            let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
             let mut find = db.prepare("SELECT value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
-            let rows = find.query_map([format!("plugin:{encoded}:missions-v3/")], |row| row.get(0))?;
+            let rows = find.query_map([key("missions-v3/")], |row| row.get(0))?;
             rows.collect()
         };
         let rows = read().map_err(|err| format!("the Missions of the plugin cannot be read: {err}"))?;
@@ -300,24 +346,33 @@ async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) -> Paused {
     }
 }
 
+const RULES: &str = "/api/experimental/automation";
+
+/// The automations of OpenCode, none when it does not have them.
+pub(super) async fn rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<Vec<Value>, String> {
+    let answer = ask_rules(app, endpoint, Method::GET, RULES).await?;
+    if matches!(answer.status().as_u16(), 403 | 404) {
+        return Ok(vec![]);
+    }
+    let mut rules = read_json(answer, MAX_BYTES).await.map_err(|_| "the automations of OpenCode cannot be read")?;
+    match rules["data"].take() {
+        Value::Array(rules) => Ok(rules),
+        _ => Err("the automations of OpenCode cannot be read".to_owned()),
+    }
+}
+
+async fn ask_rules(app: &App, endpoint: &Arc<Endpoint>, method: Method, path: &str) -> Result<Response, String> {
+    let url = endpoint.url.join(path).map_err(|err| err.to_string())?;
+    let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    request.timeout(READ).send().await.map_err(|_| "OpenCode is not available".to_owned())
+}
+
 /// The calendars of the plugin were OpenCode automations that called it.
 async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<(), String> {
-    let path = "/api/experimental/automation";
-    let request = async |method, path: &str| {
-        let url = endpoint.url.join(path).map_err(|err| err.to_string())?;
-        let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
-        request.timeout(READ).send().await.map_err(|_| "OpenCode is not available".to_owned())
-    };
-    let answer = request(Method::GET, path).await?;
-    if matches!(answer.status().as_u16(), 403 | 404) {
-        return Ok(()); // This OpenCode has no automations.
-    }
-    let rules = read_json(answer, MAX_BYTES).await.map_err(|_| "the automations of OpenCode cannot be read")?;
-    let rules = rules["data"].as_array().ok_or("the automations of OpenCode cannot be read")?;
-    for rule in rules {
+    for rule in rules(app, endpoint).await? {
         let ours = rule["action"]["type"] == "code" && rule["action"]["code"] == TICK_CODE;
         if let Some(id) = rule["id"].as_str().filter(|_| ours) {
-            let answer = request(Method::DELETE, &format!("{path}/{id}")).await?;
+            let answer = ask_rules(app, endpoint, Method::DELETE, &format!("{RULES}/{id}")).await?;
             if !answer.status().is_success() && answer.status().as_u16() != 404 {
                 return Err(format!("the automation {id} of the plugin stays in OpenCode"));
             }
@@ -402,7 +457,7 @@ async fn left(app: &App, endpoint: &Arc<Endpoint>, home: &str) -> Result<(), Str
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|err| Err(err.to_string()))

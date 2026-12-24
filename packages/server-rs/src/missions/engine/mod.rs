@@ -6,6 +6,7 @@ mod guide;
 mod link;
 pub(crate) mod manage;
 mod observe;
+mod old;
 mod open;
 pub(super) mod rpc;
 mod stop;
@@ -54,6 +55,7 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;
     let mut move_held: Option<(String, Instant)> = None;
+    let mut old_held: Option<(String, Instant)> = None;
     let mut retired = false;
     let mut retire_at = Instant::now();
     let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
@@ -120,10 +122,20 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
         }
         if let Some(engine) = &mut engine {
             if switched_on(&app) {
+                if !waits(&old_held)
+                    && !app.data.join(old::DONE).exists()
+                    && let Some(endpoint) = app.native.endpoint()
+                    && let Err(message) = old::late(&app, &endpoint, engine).await
+                {
+                    if old_held.as_ref().is_none_or(|(last, _)| *last != message) {
+                        log_file::warn("missions", &format!("The Missions of CodeNomad 1.x wait: {message}"));
+                    }
+                    old_held = Some((message, Instant::now() + RETRY));
+                }
                 engine.tick(&app).await;
             } else {
-                engine.links.live.clear();
-                if !app.link_memory.load(std::sync::atomic::Ordering::Relaxed) {
+                engine.links.clear();
+                if !app.link_served.load(std::sync::atomic::Ordering::Relaxed) {
                     app.link_callers.lock().unwrap().clear();
                 }
             }

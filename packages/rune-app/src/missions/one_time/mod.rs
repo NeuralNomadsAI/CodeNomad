@@ -1,5 +1,5 @@
-//! One-time Mission create, edit (`mission.configure`), delete (`mission.delete`),
-//! and cleanup-retry controller owned by `missions::Panel`.
+//! One-time Mission create, edit (`mission.configure`) and delete (`mission.delete`)
+//! controller owned by `missions::Panel`.
 mod drafts;
 mod poll;
 mod wire;
@@ -52,10 +52,6 @@ enum Event {
         request_id: String,
         /// `deleteManagedSessions` sent under `request_id`; `None` when nothing was sent.
         sent: Option<bool>,
-        outcome: DeleteMissionOutcome,
-    },
-    CleanupRetryDone {
-        serial: u64,
         outcome: DeleteMissionOutcome,
     },
 }
