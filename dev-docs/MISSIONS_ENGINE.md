@@ -116,7 +116,7 @@ A server that stops halfway starts the steps again. When one fails before the fi
 
 Native fixtures and debug builds create no record unless they set `CODENOMAD_MISSIONS_ENGINE=server`, so trying one leaves the installed application's Missions where they are.
 
-`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. It needs the plugin of a release that ships one. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause. It builds that plugin from the `v2.0.7` tag. `scripts/test-missions-old-native.mjs` (`test:native:missions-old`) moves those of CodeNomad 1.x, in projects open or not.
 
 ## For the application
 

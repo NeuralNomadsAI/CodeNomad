@@ -175,7 +175,7 @@ exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`coden
 against an isolated OpenCode service while killing and restarting the server around turn deliveries. `test:native:missions-calendar` takes the same argument and exercises its calendars.
 
 `test:native:missions-switch` takes the same argument and [moves plugin Missions to the server](MISSIONS_ENGINE.md#taking-over-from-the-plugin)
-while killing it. It needs the plugin assets of a release that ships the Missions plugin.
+while killing it. It builds the Missions plugin from the `v2.0.7` tag, which the checkout must have.
 
 ### Workspace and session fixtures
 
