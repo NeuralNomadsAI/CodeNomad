@@ -33,7 +33,13 @@ pub(super) async fn run(
     mut events: watch::Receiver<Option<Arc<EventSource>>>,
 ) {
     let mut unavailable = 0;
+    let mut first = true;
     loop {
+        // An attachment no view holds is never opened again: the conversation may have been deleted or moved, or
+        // another window or host may have taken it.
+        if !std::mem::take(&mut first) && app.native_browser.close_unviewed(&session) {
+            return;
+        }
         let projects = holders.borrow_and_update().clone();
         if projects.is_empty() {
             return;
@@ -271,7 +277,9 @@ impl Connection<'_> {
         let mut keep = true;
         let outcome = match result {
             Ok(command) => {
-                if let Some(owners) = self.owners(holders).await {
+                if self.app.native_browser.view(self.session).await
+                    && let Some(owners) = self.owners(holders).await
+                {
                     let mut outcome = tab.run(&command, &owners).await;
                     let Some(owners) = self.owners(holders).await else {
                         let failure = tab::failure(
