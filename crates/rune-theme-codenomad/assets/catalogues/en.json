@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "A session of this mission now belongs to another active mission. Finish or stop that mission first.",
   "missions.recovery.error.unknown": "Activity could not be verified.",
   "missions.recovery.pending": "Verifying recovery eligibility…",
-  "missions.recurrence.profilesRequired": "Choose an agent and model for the coordinator and every playbook role.",
   "missions.scheduleList.desired": "Desired state",
   "missions.scheduleList.launched": "Launched passages",
   "missions.scheduleList.nextCheck": "Next check",

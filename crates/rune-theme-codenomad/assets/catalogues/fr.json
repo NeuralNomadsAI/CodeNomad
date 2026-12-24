@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "Une session de cette mission appartient désormais à une autre mission active. Terminez ou arrêtez d'abord cette mission.",
   "missions.recovery.error.unknown": "L’activité n’a pas pu être vérifiée.",
   "missions.recovery.pending": "Vérification des conditions de reprise…",
-  "missions.recurrence.profilesRequired": "Choisissez un agent et un modèle pour le coordinateur et chaque rôle du scénario.",
   "missions.scheduleList.desired": "État voulu",
   "missions.scheduleList.launched": "Passages lancés",
   "missions.scheduleList.nextCheck": "Prochaine vérification",

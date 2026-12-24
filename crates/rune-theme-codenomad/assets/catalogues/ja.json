@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "このミッションのセッションは、別の実行中のミッションに属しています。先にそのミッションを完了または停止してください。",
   "missions.recovery.error.unknown": "活動状況を確認できませんでした。",
   "missions.recovery.pending": "復旧できるか確認中…",
-  "missions.recurrence.profilesRequired": "調整役とプレイブックの各役割にエージェントとモデルを選んでください。",
   "missions.scheduleList.desired": "希望状態",
   "missions.scheduleList.launched": "開始した実行",
   "missions.scheduleList.nextCheck": "次の確認",

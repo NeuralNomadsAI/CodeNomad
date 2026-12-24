@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "Eine Sitzung dieser Mission gehört inzwischen zu einer anderen aktiven Mission. Beenden oder stoppen Sie diese zuerst.",
   "missions.recovery.error.unknown": "Die Aktivität konnte nicht geprüft werden.",
   "missions.recovery.pending": "Voraussetzungen für die Wiederaufnahme werden geprüft…",
-  "missions.recurrence.profilesRequired": "Agent und Modell für die Koordination und jede Rolle des Playbooks auswählen.",
   "missions.scheduleList.desired": "Gewünschter Zustand",
   "missions.scheduleList.launched": "Gestartete Durchläufe",
   "missions.scheduleList.nextCheck": "Nächste Prüfung",

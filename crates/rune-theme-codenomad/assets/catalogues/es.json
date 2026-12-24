@@ -1637,7 +1637,6 @@
   "missions.recovery.error.member": "Una sesión de esta misión ya pertenece a otra misión activa. Termina o detén primero esa misión.",
   "missions.recovery.error.unknown": "No se pudo verificar la actividad.",
   "missions.recovery.pending": "Verificando si se permite la recuperación…",
-  "missions.recurrence.profilesRequired": "Elige agente y modelo para el coordinador y cada rol del plan.",
   "missions.scheduleList.desired": "Estado deseado",
   "missions.scheduleList.launched": "Pasadas iniciadas",
   "missions.scheduleList.nextCheck": "Próxima comprobación",
