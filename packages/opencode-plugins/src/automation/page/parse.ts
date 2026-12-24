@@ -19,7 +19,6 @@ export type RefAction =
   /** A native checkbox or radio's `checked` property, or null for other controls. */
   | { action: "checked"; ref: string }
 
-export const PAGE_ACTIONS = ["click", "type", "select", "hover", "drag", "scroll", "press", "wait"] as const
 export const MAX_WAIT_MS = 15_000
 const MAX_SELECT_VALUES = 64
 const MAX_TEXT_LENGTH = 200
@@ -76,18 +75,3 @@ export function parsePageAction(value: Record<string, unknown>, inspect: string)
       return undefined
   }
 }
-
-/** JSON Schema properties shared by the tools that accept page actions. */
-export const PAGE_ACTION_PROPERTIES = {
-  ref: { type: "string", description: "Element ref from the latest inspection (optional for scroll and press)" },
-  text: { type: "string", description: "type: text to enter; wait: text to wait for" },
-  clear: { type: "boolean", description: "type only: replace the field's current text (default true); false appends" },
-  values: { type: "array", items: { type: "string" }, description: "select only: option labels or values to choose; one for an ordinary select" },
-  button: { type: "string", enum: ["left", "right"], description: "click only: mouse button (default left)" },
-  to: { type: "string", description: "drag only: ref of the element to drop onto" },
-  direction: { type: "string", enum: ["up", "down", "left", "right"], description: "scroll only" },
-  amount: { type: "integer", minimum: 1, maximum: MAX_SCROLL, description: "scroll only: pixels (default 600)" },
-  key: { type: "string", description: "press only: a key or chord such as Enter, Escape, Tab, Shift+Tab, ArrowDown, a, Control+K or Mod+K (Meta on macOS)" },
-  gone: { type: "boolean", description: "wait only: wait until the text disappears instead" },
-  timeout: { type: "integer", minimum: 0, maximum: MAX_WAIT_MS, description: "wait only: milliseconds (default 5000)" },
-} as const

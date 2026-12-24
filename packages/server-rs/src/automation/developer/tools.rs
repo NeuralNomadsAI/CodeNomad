@@ -1,4 +1,4 @@
-//! `inspect` and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
+//! `inspect`, `act` and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
 //! (`developer-bridge.ts`), its words and its results. Each request of the plugin's bridge is answered here.
 use std::{
     collections::{HashMap, VecDeque},
@@ -19,7 +19,7 @@ const COLLAPSED: &str = "A line ending in (+N hidden) collapses that element: in
                          stands for omitted siblings: inspect their parent's ref, or use query to find them.";
 
 /// The definitions the plugin registers.
-#[cfg_attr(not(test), expect(dead_code, reason = "listed once `act` is answered too"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "listed once `act` restarts too"))]
 pub(crate) fn definitions() -> Value {
     let source = include_str!("../../../../opencode-plugins/src/opencode/automation/tools.json");
     serde_json::from_str(source).expect("shipped definitions")
@@ -115,6 +115,7 @@ impl Drop for Choice<'_> {
 pub(crate) async fn call(app: &Shared, session: &str, name: &str, input: &Value) -> Result<Value, String> {
     match name {
         "inspect" => inspect(app, session, input).await,
+        "act" => on_inspected(app, session, actions::developer(input)?).await,
         "screenshot" => on_inspected(app, session, json!({ "action": "screenshot" })).await,
         _ => Err("Unknown tool".into()),
     }

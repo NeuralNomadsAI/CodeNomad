@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
 import definitions from "./automation/tools.json"
 import { CODENOMAD_TOOL_NAMESPACE_INFO } from "./codenomad-namespace"
-import { PAGE_ACTION_PROPERTIES, PAGE_ACTIONS } from "../automation/page/parse"
 import { formatDeveloperTarget, parseDeveloperTarget } from "../automation/developer-target-selector"
 import {
   executeDeveloperTool,
@@ -94,17 +93,9 @@ export function createDeveloperToolTransform() {
       },
     })
     draft.add({
-      name: "act",
-      description: "Act on refs from the latest codenomad.inspect like a user: click (real pointer at the element's visible centre, refused when covered), type into a field (replacing its text unless clear is false), select native <select> options by label or value, hover, drag onto another ref, scroll (a ref or the page), press a key or chord (optionally after focusing a ref), or wait for text to appear or disappear. restart relaunches the inspected desktop scope and re-inspects only the original window if restored.",
-      input: {
-        type: "object",
-        properties: {
-          action: { type: "string", enum: [...PAGE_ACTIONS, "restart"] },
-          ...PAGE_ACTION_PROPERTIES,
-        },
-        required: ["action"],
-        additionalProperties: false,
-      },
+      name: definitions.act.name,
+      description: definitions.act.description,
+      input: { ...definitions.act.inputSchema, type: "object" as const },
       options: { namespace: "codenomad", codemode: true },
       execute: (input, tool) => {
         const command = parseDeveloperAction(input)

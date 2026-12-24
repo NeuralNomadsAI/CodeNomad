@@ -93,8 +93,8 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
         return tool_link::refusal("OpenCode did not say which conversation calls");
     };
     let input = &params["arguments"];
-    // Answered with their own content, image included. Not listed yet: `act` comes with them.
-    if let Some(name @ ("inspect" | "screenshot")) = params["name"].as_str() {
+    // Answered with their own content, image included. Not listed yet: they come once `act` restarts too.
+    if let Some(name @ ("inspect" | "act" | "screenshot")) = params["name"].as_str() {
         return match crate::automation::tool_call(&app, session, name, input).await {
             Ok(content) => json!({ "content": content }),
             Err(message) => tool_link::refusal(&message),
