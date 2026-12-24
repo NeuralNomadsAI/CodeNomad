@@ -80,9 +80,11 @@ async fn attach(fake: Arc<Fake>, mut request: Request) -> Response {
         let mut socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
         ask(&mut socket, "initialize", json!({ "protocolVersion": "2025-11-25" })).await;
         drop(fake.unlisted.lock().await);
+        // The engine is ready as soon as it answers: a call made then waits here for the socket.
+        let mut tools = fake.tools.lock().await;
         let listed = ask(&mut socket, "tools/list", json!({})).await;
         assert_eq!(listed["tools"].as_array().unwrap().len(), 9);
-        *fake.tools.lock().await = Some(socket);
+        *tools = Some(socket);
     });
     let headers = [("connection", "Upgrade"), ("upgrade", "websocket"), ("sec-websocket-accept", accept.as_str())];
     (Status::SWITCHING_PROTOCOLS, headers).into_response()
