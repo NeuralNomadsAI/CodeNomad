@@ -1,19 +1,10 @@
-//! Playback card: who reads aloud, the voice name and the playback test.
+//! Playback card: who reads aloud, the voice name, the playback test and how it plays.
 use super::super::{CapState, Card, Picker, Speech, TestPlaybackPhase};
-use super::provider_choices;
+use super::{provider_choices, voice_field};
 use crate::{platform, settings::preferences::Preferences, strings::t};
-use codenomad_client::settings::{
-    Owner,
-    speech::{
-        SoundProvider, SpeechPlaybackSupport, normalize_speech_settings, speech_playback_support,
-    },
-};
-use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, form_controls,
-    layout::{self, Layout},
-    settings as chrome,
-};
+use codenomad_client::settings::{Owner, speech::SoundProvider};
+use rune::{El, col};
+use rune_theme_codenomad::{feedback::inline_error, layout::Layout, settings as chrome};
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
@@ -31,47 +22,36 @@ impl Speech {
             })
     }
 
-    fn playback_status(&self, prefs: &Preferences) -> &'static str {
-        if prefs.speech_server_failed() || self.cap_failed() {
-            return t("settings.speech.status.error");
+    /// Why the chosen voice cannot read. Mode and format show their own.
+    fn playback_problem(&self, prefs: &Preferences) -> Option<&'static str> {
+        if self.reads_with_system() {
+            return (!platform::speech::system_voice::available())
+                .then_some("settings.voice.unavailable");
         }
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
+        // The page's retry row covers a server that cannot be read.
+        if self.cap_failed() || prefs.speech_server_failed() {
+            return None;
+        }
         match self.cap_state() {
-            CapState::Idle | CapState::Loading => t("settings.speech.status.loading"),
-            CapState::Unsupported => t("settings.voice.unavailable"),
-            CapState::Loaded => match self.loaded_capabilities() {
-                _ if prefs.saved(Owner::Server).is_none() => t("settings.speech.status.loading"),
-                _ if self.reads_with_system() => {
-                    if platform::speech::system_voice::available() {
-                        t("settings.voice.ready")
-                    } else {
-                        t("settings.voice.unavailable")
-                    }
-                }
-                Some(caps) if !caps.available || !caps.supports_tts => {
-                    t("settings.voice.unavailable")
-                }
-                Some(caps) if !caps.tts_configured => t("settings.voice.notConfigured"),
-                Some(caps) => {
-                    match speech_playback_support(saved.playback_mode, saved.tts_format, caps) {
-                        SpeechPlaybackSupport::Available => t("settings.speech.status.configured"),
-                        _ => t("voice.command.unsupportedFormat"),
-                    }
-                }
-                None => t("settings.speech.status.loading"),
+            CapState::Idle | CapState::Loading => None,
+            CapState::Unsupported => Some("settings.voice.unavailable"),
+            CapState::Loaded => match self.loaded_capabilities()? {
+                _ if prefs.saved(Owner::Server).is_none() => None,
+                caps if !caps.available || !caps.supports_tts => Some("settings.voice.unavailable"),
+                caps if !caps.tts_configured => Some("settings.voice.notConfigured"),
+                _ => None,
             },
         }
     }
-
     pub(super) fn view_playback_card<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
         active: bool,
+        add: El,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
         let saving = prefs.speech.saving();
         let ready = active && prefs.speech_server_ready();
         let caps = self.loaded_capabilities();
@@ -103,7 +83,7 @@ impl Speech {
         let owner = shared.clone();
         let options = choices.clone();
         let provider_picker = chrome::build_stacked_picker(
-            chrome::picker(
+            chrome::wide_picker(
                 "speech-playback-provider",
                 t("settings.speech.provider.title"),
                 &labels,
@@ -137,11 +117,6 @@ impl Speech {
             layers,
         );
 
-        let mut rows = vec![chrome::picker_row(
-            t("settings.speech.provider.title"),
-            None,
-            provider_picker,
-        )];
         let named = !self.reads_with_system()
             && caps.is_some_and(|caps| {
                 caps.tts_provider
@@ -149,20 +124,6 @@ impl Speech {
                     .and_then(|id| caps.sound_provider(id))
                     .is_some()
             });
-        if named {
-            let field = form_controls::build_text_input(
-                layout::literal_field(&self.voice.edit)
-                    .label(t("settings.speech.ttsVoice.title"))
-                    .disabled(!ready)
-                    .on_edit(move |s: &mut S| &mut access(s).voice.edit),
-            )
-            .key("speech-tts-voice");
-            rows.push(chrome::field_row(
-                t("settings.speech.ttsVoice.title"),
-                None,
-                field,
-            ));
-        }
 
         // A typed voice is heard once saved.
         let can_test = platform::speech::playback_available()
@@ -190,90 +151,54 @@ impl Speech {
             }
         };
         let test_shared = shared.clone();
-        let save_shared = shared.clone();
-        let mut actions = chrome::trailing_action_row().child(
-            chrome::icon_label_action(test_icon, test_label, test_disabled, move |s: &mut S, _| {
+        let test =
+            chrome::tool_icon_button(test_icon, test_label, test_disabled, move |s: &mut S, _| {
                 let prefs = test_shared.borrow();
                 access(s).toggle_test_playback(&prefs);
             })
             .busy(test_busy)
-            .key("speech-test-playback"),
-        );
-        if named {
-            actions = actions.child(
-                chrome::primary_action(
-                    t(if saving {
-                        "settings.speech.save.saving"
-                    } else {
-                        "settings.speech.save.action"
-                    }),
-                    !ready || !self.voice.dirty(),
-                    move |s: &mut S| {
-                        let sp = access(s);
-                        if let Some(patch) = sp.voice.patch("ttsVoice") {
-                            sp.save(&mut save_shared.borrow_mut(), Card::Playback, patch);
-                        }
-                    },
-                )
-                .busy(saving)
-                .key("speech-save"),
-            );
+            .key("speech-test-playback");
+
+        let mut notes = Vec::new();
+        notes.extend(self.playback_problem(prefs).map(|key| inline_error(t(key))));
+        notes.extend(self.test_playback_error.map(|key| inline_error(t(key))));
+        if self.save_failed(prefs, Card::Playback) {
+            notes.push(inline_error(t("settings.speech.save.error")));
         }
-        let server_failed = prefs.speech_server_failed();
-        if prefs.speech.failed || server_failed || self.cap_failed() {
-            let retry_shared = shared.clone();
-            actions = actions.child(
-                layout::button(
-                    t("settings.voice.retry"),
-                    !active || saving || !prefs.can_retry(),
-                    move |s: &mut S| {
-                        access(s).request_retry(&mut retry_shared.borrow_mut());
-                    },
-                )
-                .key("speech-retry"),
-            );
+        let provider_row = chrome::account_picker_row(
+            t("settings.voice.playback.title"),
+            provider_picker,
+            [add, test],
+        );
+        let mut rows = vec![chrome::row_with_notes(provider_row, notes)];
+        if named {
+            let save_shared = shared.clone();
+            rows.push(voice_field(
+                &self.voice,
+                "speech-tts-voice",
+                "speech-save",
+                t("settings.speech.ttsVoice.title"),
+                !ready,
+                saving,
+                move |s: &mut S| &mut access(s).voice.edit,
+                move |s: &mut S| {
+                    let sp = access(s);
+                    if let Some(patch) = sp.voice.patch("ttsVoice") {
+                        sp.save(&mut save_shared.borrow_mut(), Card::Playback, patch);
+                    }
+                },
+            ));
+        }
+        // The device's voices take neither.
+        if !self.reads_with_system() {
+            rows.extend(self.playback_option_rows(shared, prefs, active, layers, access));
         }
 
-        let mut card = col()
+        let card = col()
             .role("region")
             .label(t("settings.voice.playback.title"))
             .full_width()
-            .separate(Space::Sm)
-            .child(chrome::card_header(
-                t("settings.voice.playback.title"),
-                Some(self.playback_status(prefs)),
-            ))
             .child(chrome::divided_rows(rows));
-
-        let streaming_missing = !self.reads_with_system()
-            && caps.is_some_and(|c| {
-                c.available
-                    && c.tts_configured
-                    && c.supports_tts
-                    && speech_playback_support(saved.playback_mode, saved.tts_format, c)
-                        == SpeechPlaybackSupport::ProviderStreamingUnavailable
-            });
-        if streaming_missing {
-            card = card.child(
-                text(t("settings.speech.compatibility.streamingUnavailable"))
-                    .wrap()
-                    .role("status"),
-            );
-        }
-        card = card.child(actions);
-        if let Some(err_key) = self.test_playback_error {
-            card = card.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
-        }
-        if self.save_failed(prefs, Card::Playback) {
-            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-                "settings.speech.save.error",
-            )));
-        } else if server_failed {
-            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-                "rune.connect_error",
-            )));
-        }
-
         chrome::card(card)
     }
 }

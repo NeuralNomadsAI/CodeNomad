@@ -197,6 +197,24 @@ pub fn divided_rows(rows: impl IntoIterator<Item = El>) -> El {
     stack
 }
 
+/// A row of [`divided_rows`] with what explains or completes it underneath.
+pub fn row_with_notes(content: El, notes: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    let notes: Vec<El> = notes.into_iter().collect();
+    let bottom = if notes.is_empty() {
+        0.0
+    } else {
+        t.space(Space::Xs).px()
+    };
+    col()
+        .full_width()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .pb(bottom)
+        .child(content)
+        .children(notes)
+}
+
 pub fn setting_row(label: &str, control: El) -> El {
     setting_row_with_info(label, None, control)
 }

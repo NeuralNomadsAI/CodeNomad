@@ -158,6 +158,17 @@ fn a_removed_provider_leaves_no_key_and_no_selection() {
 }
 
 #[test]
+fn an_emptied_voice_returns_to_the_default() {
+    let h = harness("sound-voice", "  soundProviders:\n    openai: {apiKey: sk-voice, ttsVoice: nova}\n");
+    assert!(patch(&h, json!({"soundProviders": {"openai": {"ttsVoice": null}}})));
+    assert_eq!(resolve_tts_settings(&h.app.settings).unwrap().tts_voice, "alloy");
+    // No voice is reported, so the field shows that the default speaks.
+    let caps = capabilities_json(&h.app.settings, true).unwrap();
+    assert!(caps["soundProviders"][0].get("ttsVoice").is_none(), "{caps}");
+    assert_eq!(caps["ttsVoice"], "alloy");
+}
+
+#[test]
 fn a_new_key_or_base_url_leaves_no_older_key() {
     let h = harness("sound-change", SHARED_CUSTOM);
     assert!(patch(&h, json!({"soundProviders": {"speech": {"apiKey": "sk-new"}}})));

@@ -60,7 +60,8 @@ pub(super) enum Card {
     Dictation,
     Playback,
     Conversation,
-    Advanced,
+    /// Playback mode and output format.
+    Options,
     Sound,
 }
 
@@ -79,7 +80,7 @@ pub(super) struct Speech {
     saved_from: Option<Card>,
     /// The card whose chosen provider this device switches to once it is saved.
     device_follows_save: Option<Card>,
-    advanced_open: bool,
+
     pub(super) open_picker: Option<Picker>,
     pub(super) info_open: Option<InfoTip>,
     pub(super) voice: voice::VoiceDraft,
@@ -241,7 +242,7 @@ impl Speech {
                     *self = Self {
                         owner: Some(new_owner.to_owned()),
                         binding_epoch: Some(epoch),
-                        advanced_open: self.advanced_open,
+
                         sound,
                         seen_saved_generation: prefs.speech.saved_generation(),
                         device,

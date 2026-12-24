@@ -151,7 +151,7 @@ async fn voice_fixture() -> (
 }
 
 #[test]
-fn speech_reads_lazily_toggles_prompt_voice_input_and_saves_advanced_choices_at_once() {
+fn speech_reads_lazily_toggles_prompt_voice_input_and_saves_playback_choices_at_once() {
     platform::block_on(async {
         let (listener, shared, mut rt) = voice_fixture().await;
         // Neither Owner::Server nor /api/speech/capabilities is fetched while on General.
@@ -167,7 +167,8 @@ fn speech_reads_lazily_toggles_prompt_voice_input_and_saves_advanced_choices_at_
         open_voice(&listener, &mut rt, server, (200, caps.clone())).await;
         wait_until(|| {
             tick(&mut rt);
-            rt.accessibility_json().to_string().contains("Configured")
+            rt.accessibility_json().to_string().contains("OpenAI")
+                && shared.borrow().speech_server_ready()
         })
         .await;
 
@@ -185,14 +186,6 @@ fn speech_reads_lazily_toggles_prompt_voice_input_and_saves_advanced_choices_at_
                 json!({"settings": {"locale": "en", "showPromptVoiceInput": false}}),
             )
             .await;
-        wait_until(|| {
-            tick(&mut rt);
-            rt.accessibility_json().to_string().contains("\"Off\"")
-        })
-        .await;
-
-        assert!(rt.find("speech-playback-mode-trigger").is_none());
-        click(&mut rt, "speech-advanced");
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
         let patch = next_request(&listener, &mut rt).await;
@@ -245,7 +238,6 @@ fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_working
                 .is_err()
         );
 
-        click(&mut rt, "speech-advanced");
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
         let patch = next_request(&listener, &mut rt).await;
@@ -318,7 +310,6 @@ fn speech_late_reads_are_dropped_save_failure_shows_and_transport_drop_blocks_wr
         })
         .await;
 
-        click(&mut rt, "speech-advanced");
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
         let failed = next_request(&listener, &mut rt).await;
@@ -360,7 +351,6 @@ fn speech_keeps_the_providers_on_a_failed_refresh_and_retries_dictation_toggle()
         })
         .await;
 
-        click(&mut rt, "speech-advanced");
         click(&mut rt, "speech-tts-format-trigger");
         click_option(&mut rt, "WAV");
         let patch = next_request(&listener, &mut rt).await;

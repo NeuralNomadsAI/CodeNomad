@@ -7,12 +7,12 @@ Use voice features in a desktop client, a supported browser or the mobile apps.
 Register a voice provider in **Settings → Providers → Voice**, then choose it in **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context.
 
 1. In **Providers**, expand **Voice**. In the list, choose **OpenAI** (transcribes, reads aloud, converses), **Gemini** (converses) or **Compatible service** (another service with an OpenAI-compatible speech API), then **Connect**. OpenAI and Gemini ask for the **API key**; a compatible service asks for its name, base URL, key and models. Select **Continue**. The group needs no open project.
-2. In **Voice**, under **Dictation**, set **Dictation engine**: a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
-3. Under **Playback**, choose the **Provider**, or **System** for the device's own voices on Windows and Android, a choice kept on this device. Optionally set **Default voice** and **Save**. **Advanced** holds **Playback mode** and **Output format**.
+2. In **Voice**, in the **Dictation** list, choose a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
+3. In the **Playback** list, choose a provider, or **System** for the device's own voices on Windows and Android, a choice kept on this device. Optionally type a **Default voice** (empty keeps the provider's own) and **Save**. **Playback mode** and **Output format** follow, except while **System** reads.
 
-Selectors save as soon as you choose. While dictation, reading aloud or conversation has no provider with a key and a model, **Voice** shows **Add a voice provider**, which opens the group.
+Selectors save as soon as you choose. Each list offers what works, plus the current choice. The **+** beside it (**Add a voice provider**) opens the group. A problem is written under its row.
 
-Providers, keys and choices belong to the connected CodeNomad server configuration, not the selected project or OpenCode provider connection. Other clients sharing it use them. A connected service shows its models under **Dictation**, **Playback** and **Conversation**; the pencil changes them and the key. A key is never sent back: a blank key field keeps the saved value. A key is used only with the **Base URL** it was saved with, so changing the URL without entering the key again clears it. The trash (**Remove**) deletes a saved key or a compatible service; a key **Configured from environment variables** shows a lock instead.
+Providers, keys and choices belong to the connected CodeNomad server configuration, not the selected project or OpenCode provider connection. Other clients sharing it use them. A connected service shows what it does (**Dictation · Playback · Conversation**), or **Model required**; the pencil changes its models and key. A key is never sent back: a blank key field keeps the saved value. A key is used only with the **Base URL** it was saved with, so changing the URL without entering the key again clears it. The trash (**Remove**) deletes a saved key or a compatible service; a key **Configured from environment variables** shows a lock instead.
 
 The backend can also use `OPENAI_API_KEY`, only with `OPENAI_BASE_URL` (OpenAI's address when unset). Clearing a saved key does not remove that environment credential; change the environment at the backend and restart it to remove it. Keys and models saved by an earlier version appear there as providers. The first change saves them in this form, and an older CodeNomad using the same configuration no longer finds them.
 
@@ -34,7 +34,7 @@ These are requests to the configured service, not a guarantee that every compati
 1. Choose **Test API input**, grant microphone permission, speak, then **Stop recording**. Check the returned transcription.
 2. Choose **Test playback** to hear the sample; **Stop sample** ends it. Save a changed voice first.
 
-**Test API input** sends audio to the chosen transcription provider whatever the dictation engine. It does not send a conversation prompt. The provider may charge for these tests.
+**Test API input** shows while a voice provider takes your dictation, and sends it the audio. It does not send a conversation prompt. The provider may charge for these tests.
 
 ## Dictate a prompt {#dictate}
 
@@ -47,7 +47,7 @@ Local Hex recordings stop at 120 seconds. API recordings stop automatically at t
 
 ### Choose an engine on this device {#desktop-dictation}
 
-In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine**. It lists the registered providers that transcribe, **Hex (local)** and the device’s own dictation: **Windows dictation** on Windows, **System** on Android. These and **Hex (local)** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or the device’s own dictation when there is none.
+In **Settings → Voice → Dictation** of the desktop app or the Android app, open the **Dictation** list. It offers the registered providers that transcribe, **Hex (local)** once activated, the device’s own dictation (**Windows dictation** on Windows, **System** on Android) and your current choice. These and **Hex (local)** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or the device’s own dictation when there is none.
 
 **Windows dictation**, on Windows, and **System**, on phones with Android 12 or newer and on-device speech recognition, are the device’s own speech input.
 
@@ -76,9 +76,9 @@ Playback uses CodeNomad's text projection, not a narrated screenshot: binary/ima
 
 In a saved server's session, Gemini Live and OpenAI Realtime run on that server with its provider settings and keys, using the engine selected on this device; each saved server asks for its own consent.
 
-In **Conversation**, choose a **Conversation engine**:
+In the **Conversation** list, choose an engine. **Gemini Live** and **OpenAI Realtime** are listed once their provider has a key and a **Conversation model**:
 
-- **Classic** needs only a voice: the server's [playback](#playback) in a supported format or, without it, the device's voice on Windows and Android. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
+- **Dictation and playback** needs only a voice: the server's [playback](#playback) in a supported format or, without it, the device's voice on Windows and Android. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
 - **Gemini Live** uses the **Gemini** provider and **OpenAI Realtime** the **OpenAI** one, each with its key and **Conversation model**. Optionally set **Voice** and **Save**. Open the target session, check **Conversation mode** under **More actions**, activate the speaker button next to **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
 
 If the provider becomes unavailable while the consent dialog is open, choose **Voice settings** to open the **Conversation** card.
@@ -99,7 +99,7 @@ With **Windows dictation**, the microphone puts the cursor in the reply field an
 
 ### Call from Direct {#direct-call}
 
-In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. In the Android app, the screen stays on during a call; locking the phone or switching to another app pauses it.
+In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Dictation and playback** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. In the Android app, the screen stays on during a call; locking the phone or switching to another app pauses it.
 
 It also reaches your other conversations: ask for a status, the last reply or recent errors, or dictate a request, sent without on-screen confirmation. “It” means the conversation open on screen, and the call follows when you open another; with none open, name the conversation. Each conversation keeps its permission mode, and the call cannot approve permissions. Instead of the session details, Google or OpenAI receives the titles and messages of your Direct threads and the titles, folders, status, last replies and recent errors of your conversations; the app asks you to agree first. With a server that does not offer this, the call covers Direct threads only.
 

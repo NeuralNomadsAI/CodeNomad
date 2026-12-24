@@ -60,10 +60,7 @@ pub fn tool_icon_button<S: 'static>(
         "lock" => &icons::LOCK,
         "save" => &icons::SAVE,
         "reload" => &crate::icons::REFRESH_CW,
-        "back" => &icons::ARROW_LEFT,
-        "mic" => &icons::MIC,
-        "volume" => &icons::VOLUME_2,
-        _ => &icons::INFO,
+        _ => super::actions::icon_label_glyph(icon_kind),
     };
     let mut button = if icon_kind == "trash" {
         crate::icon_button::IconButton::danger(glyph, label)

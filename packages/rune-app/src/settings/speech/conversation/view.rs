@@ -1,9 +1,6 @@
-//! Conversation card rendering for Preferences → Voice.
-use super::super::{CapState, Card, Picker, Speech};
-use super::{
-    VoiceConversation,
-    storage::{current_origin, has_local_live_voice_consent},
-};
+//! Conversation card of Preferences → Voice.
+use super::super::{CapState, Card, Picker, Speech, view::voice_field};
+use super::VoiceConversation;
 use crate::{
     platform::{self, speech::choice},
     settings::preferences::{Owner, Preferences},
@@ -14,98 +11,91 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, form_controls,
-    layout::{self, Layout},
+    feedback::{inline_error, retry_row},
+    layout::Layout,
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
 
 impl VoiceConversation {
+    /// Why the chosen engine cannot talk. The page's retry row covers a server that cannot be read.
+    fn problem(&self, speech: &Speech, prefs: &Preferences) -> Option<&'static str> {
+        if speech.cap_state() == CapState::Unsupported {
+            return Some("settings.voice.unavailable");
+        }
+        if speech.cap_failed()
+            || prefs.speech_server_failed()
+            || !self.engine_loaded
+            || speech.cap_state() == CapState::Loading
+        {
+            return None;
+        }
+        let caps = speech.loaded_capabilities()?;
+        let Some(provider) = self.engine.provider() else {
+            let saved = normalize_speech_settings(prefs.saved(Owner::Server));
+            let playing = platform::speech::playback_available();
+            let voice = choice::voice(Some(caps), saved.playback_mode, saved.tts_format);
+            return if playing && voice.is_some() {
+                None
+            } else if !playing || !caps.available || !caps.tts_configured || !caps.supports_tts {
+                Some("voice.command.setupPlayback")
+            } else {
+                Some("voice.command.unsupportedFormat")
+            };
+        };
+        let Some(live) = caps.voice_conversation else {
+            return Some("settings.voice.conversation.unsupported");
+        };
+        prefs.saved(Owner::Server)?;
+        let entry = caps.sound_provider(provider.sound_provider());
+        if entry.is_none_or(|entry| entry.key == SoundKey::Missing) {
+            Some("settings.voice.conversation.keyMissing")
+        } else if entry.is_some_and(|entry| entry.live_model.is_none()) {
+            Some("settings.voice.conversation.modelMissing")
+        } else if !live.provider(provider).configured {
+            Some("settings.voice.notConfigured")
+        } else {
+            (!platform::speech::live_audio::live_audio_available())
+                .then_some("voice.command.device")
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::settings::speech) fn view<S: 'static>(
         &self,
         speech: &Speech,
         shared: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
         active: bool,
+        add: El,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Speech,
     ) -> El {
         let caps = speech.loaded_capabilities();
         let supported = caps.is_some_and(|c| c.voice_conversation.is_some());
         let server_loaded = prefs.saved(Owner::Server).is_some();
-        let server_failed = prefs.speech_server_failed();
-        let unavailable = self.engine_read_failed || speech.cap_failed() || server_failed;
+        let unavailable =
+            self.engine_read_failed || speech.cap_failed() || prefs.speech_server_failed();
         let saving = prefs.speech.saving();
         let entry = self
             .engine
             .provider()
             .and_then(|engine| caps?.sound_provider(engine.sound_provider()));
 
-        let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let status = if speech.cap_state() == CapState::Unsupported {
-            t("settings.voice.unavailable")
-        } else if unavailable {
-            t("settings.voice.conversation.loadError")
-        } else if !self.engine_loaded || speech.cap_state() == CapState::Loading {
-            t("settings.speech.status.loading")
-        } else if let Some(provider) = self.engine.provider() {
-            if !supported {
-                t("settings.voice.conversation.unsupported")
-            } else if !server_loaded {
-                t("settings.speech.status.loading")
-            } else {
-                if entry.is_none_or(|entry| entry.key == SoundKey::Missing) {
-                    t("settings.voice.conversation.keyMissing")
-                } else if entry.is_some_and(|entry| entry.live_model.is_none()) {
-                    t("settings.voice.conversation.modelMissing")
-                } else if !caps
-                    .and_then(|c| c.voice_conversation)
-                    .is_some_and(|vc| vc.provider(provider).configured)
-                {
-                    t("settings.voice.notConfigured")
-                } else if !platform::speech::live_audio::live_audio_available() {
-                    t("voice.command.device")
-                } else {
-                    let has_consent = caps.is_some_and(|c| {
-                        if !cfg!(target_arch = "wasm32") && c.desktop_voice_conversation_engine {
-                            c.has_desktop_live_voice_consent(self.engine, false)
-                        } else {
-                            current_origin(prefs).is_some_and(|origin| {
-                                has_local_live_voice_consent(&origin, self.engine)
-                            })
-                        }
-                    });
-                    if has_consent {
-                        t("settings.voice.ready")
-                    } else {
-                        t("settings.voice.conversation.confirmationRequired")
-                    }
-                }
-            }
-        } else {
-            match caps {
-                None => t("settings.speech.status.loading"),
-                Some(c) => {
-                    let playing = platform::speech::playback_available();
-                    let mode = speech_saved.playback_mode;
-                    let voice = choice::voice(Some(c), mode, speech_saved.tts_format);
-                    if playing && voice.is_some() {
-                        t("settings.voice.ready")
-                    } else if !playing || !c.available || !c.tts_configured || !c.supports_tts {
-                        t("voice.command.setupPlayback")
-                    } else {
-                        t("voice.command.unsupportedFormat")
-                    }
-                }
-            }
-        };
-
-        let engine_labels = VoiceConversationEngine::ALL.map(|e| t(e.label_key()));
-        let disabled_opts = [false, !supported, !supported];
-        let engine_idx = VoiceConversationEngine::ALL
-            .iter()
-            .position(|e| *e == self.engine)
-            .unwrap_or(0);
+        // Only the engines that work are offered, and the current one.
+        let audio = platform::speech::live_audio::live_audio_available();
+        let live = caps.and_then(|c| c.voice_conversation);
+        let engines: Vec<VoiceConversationEngine> = VoiceConversationEngine::ALL
+            .into_iter()
+            .filter(|&engine| {
+                engine == self.engine
+                    || engine.provider().is_none_or(|provider| {
+                        audio && live.is_some_and(|live| live.provider(provider).configured)
+                    })
+            })
+            .collect();
+        let engine_labels: Vec<&str> = engines.iter().map(|e| t(e.label_key())).collect();
+        let engine_index = engines.iter().position(|e| *e == self.engine);
         let engine_disabled = !active
             || caps.is_none()
             || !self.engine_loaded
@@ -114,14 +104,13 @@ impl VoiceConversation {
             || saving;
         let engine_shared = shared.clone();
         let engine_picker = chrome::build_stacked_picker(
-            chrome::picker(
+            chrome::wide_picker(
                 "speech-conversation-engine",
                 t("settings.voice.conversation.engine"),
                 &engine_labels,
             )
-            .current(Some(engine_labels[engine_idx]))
+            .selected_index(engine_index)
             .disabled(engine_disabled)
-            .disabled_options(&disabled_opts)
             .open(speech.open_picker == Some(Picker::ConversationEngine) && !engine_disabled)
             .on_toggle(move |s: &mut S| {
                 let sp = access(s);
@@ -129,11 +118,10 @@ impl VoiceConversation {
                     .then_some(Picker::ConversationEngine);
             })
             .on_close(move |s: &mut S| access(s).open_picker = None)
-            .on_choose(move |s: &mut S, chosen, _| {
+            .on_choose_index(move |s: &mut S, index, _, _| {
                 let sp = access(s);
                 sp.open_picker = None;
-                if let Some(idx) = engine_labels.iter().position(|lbl| *lbl == chosen) {
-                    let next = VoiceConversationEngine::ALL[idx];
+                if let Some(&next) = engines.get(index) {
                     let wake = sp.wake.clone();
                     let caps_clone = sp.cached_caps.clone();
                     sp.conversation.change_engine(
@@ -147,82 +135,64 @@ impl VoiceConversation {
             layers,
         );
 
-        let mut card = col()
-            .key("voice-conversation")
-            .role("region")
-            .label(t("settings.voice.conversation.title"))
-            .full_width()
-            .separate(Space::Sm)
-            .child(chrome::card_header(
-                t("settings.voice.conversation.title"),
-                Some(status),
-            ))
-            .child(chrome::picker_row(
-                t("settings.voice.conversation.engine"),
-                None,
-                engine_picker,
-            ));
-
-        if unavailable {
+        let mut notes = Vec::new();
+        notes.extend(self.problem(speech, prefs).map(|key| inline_error(t(key))));
+        if self.engine_read_failed {
             let retry_shared = shared.clone();
-            card = card.child(
-                layout::action_row().child(
-                    chrome::secondary_action(
-                        t("settings.voice.retry"),
-                        !active || !prefs.can_retry(),
-                        move |s: &mut S| {
-                            let sp = access(s);
-                            sp.conversation.retry();
-                            sp.request_retry(&mut retry_shared.borrow_mut());
-                        },
-                    )
-                    .key("speech-conversation-retry"),
-                ),
-            );
+            notes.push(retry_row(
+                t("settings.voice.conversation.loadError"),
+                chrome::secondary_action(
+                    t("settings.voice.retry"),
+                    !active || !prefs.can_retry(),
+                    move |s: &mut S| {
+                        let sp = access(s);
+                        sp.conversation.retry();
+                        sp.request_retry(&mut retry_shared.borrow_mut());
+                    },
+                )
+                .key("speech-conversation-retry"),
+            ));
         } else if self.engine_save_failed {
-            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-                "settings.voice.conversation.saveError",
-            )));
+            notes.push(inline_error(t("settings.voice.conversation.saveError")));
         }
+        let engine_row = chrome::account_picker_row(
+            t("settings.voice.conversation.title"),
+            engine_picker,
+            [add],
+        );
+        let mut rows = vec![chrome::row_with_notes(engine_row, notes)];
 
         if entry.is_some() && supported {
             let edit_disabled =
                 !active || saving || self.changing_engine || !server_loaded || unavailable;
-            let voice = form_controls::build_text_input(
-                layout::literal_field(&self.voice.edit)
-                    .label(t("settings.voice.conversation.voice"))
-                    .disabled(edit_disabled)
-                    .on_edit(move |s: &mut S| &mut access(s).conversation.voice.edit),
-            )
-            .key("speech-conversation-voice");
-            card = card.child(chrome::field_row(
-                t("settings.voice.conversation.voice"),
-                None,
-                voice,
-            ));
-            if speech.save_failed(prefs, Card::Conversation) {
-                card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-                    "settings.speech.save.error",
-                )));
-            }
             let save_shared = shared.clone();
-            card = card.child(
-                chrome::trailing_action_row().child(
-                    chrome::primary_action(
-                        t("settings.speech.save.action"),
-                        !self.voice.dirty() || edit_disabled,
-                        move |s: &mut S| {
-                            let sp = access(s);
-                            if let Some(patch) = sp.conversation.voice.patch("liveVoice") {
-                                sp.save(&mut save_shared.borrow_mut(), Card::Conversation, patch);
-                            }
-                        },
-                    )
-                    .key("speech-conversation-save"),
-                ),
+            let voice = voice_field(
+                &self.voice,
+                "speech-conversation-voice",
+                "speech-conversation-save",
+                t("settings.voice.conversation.voice"),
+                edit_disabled,
+                saving,
+                move |s: &mut S| &mut access(s).conversation.voice.edit,
+                move |s: &mut S| {
+                    let sp = access(s);
+                    if let Some(patch) = sp.conversation.voice.patch("liveVoice") {
+                        sp.save(&mut save_shared.borrow_mut(), Card::Conversation, patch);
+                    }
+                },
             );
+            let failed = speech
+                .save_failed(prefs, Card::Conversation)
+                .then(|| inline_error(t("settings.speech.save.error")));
+            rows.push(chrome::row_with_notes(voice, failed));
         }
 
+        let card = col()
+            .key("voice-conversation")
+            .role("region")
+            .label(t("settings.voice.conversation.title"))
+            .full_width()
+            .child(chrome::divided_rows(rows));
         chrome::card(card)
     }
 }

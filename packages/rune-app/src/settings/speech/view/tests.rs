@@ -35,7 +35,7 @@ fn audit_prefs_voice_unsupported_capabilities_end_conversation_loading() {
 }
 
 #[test]
-fn dictation_card_renders_device_engine_and_honest_microphone_status() {
+fn dictation_card_names_its_problem_and_every_card_opens_the_providers() {
     struct Harness {
         dark: bool,
         shared: Rc<RefCell<Preferences>>,
@@ -67,40 +67,18 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         {
             let _mic = platform::speech::capture::mock_capture(false, None);
             assert_eq!(
-                crate::strings::with_locale("en", || speech.dictation_status(true)),
-                crate::strings::with_locale("en", || t("settings.voice.unavailable")),
-                "dictation status must report Unavailable when microphone is unavailable"
+                speech.dictation_problem(),
+                Some("voice.microphone.unavailable")
             );
         }
         {
             let _mic = platform::speech::capture::mock_capture(true, None);
-            assert_eq!(
-                crate::strings::with_locale("en", || speech.dictation_status(true)),
-                crate::strings::with_locale("en", || t("settings.voice.ready")),
-                "dictation status must report Ready when microphone and API STT are configured"
-            );
+            assert_eq!(speech.dictation_problem(), None);
             let mut hex_speech = Speech::default();
             hex_speech.device.fixture_hex_ready();
-            assert_eq!(
-                crate::strings::with_locale("en", || hex_speech.dictation_status(true)),
-                crate::strings::with_locale("en", || t("settings.voice.ready")),
-                "Hex dictation status must report Ready when microphone and Hex are ready"
-            );
+            assert_eq!(hex_speech.dictation_problem(), None);
         }
         let _mic_absent = platform::speech::capture::mock_capture(false, None);
-        let mut hex_missing = Speech::default();
-        hex_missing.device.fixture_hex_ready();
-        hex_missing.device.hex_ready = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            hex_missing.device.hex_state =
-                Some(platform::speech::hex::prepare::HexCapabilitiesState::Unavailable);
-        }
-        assert_eq!(
-            crate::strings::with_locale("en", || hex_missing.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.speech.device.hexUnavailable")),
-            "Hex without ready receipt must report Hex unavailable"
-        );
         let mut unconfigured = Speech::default();
         unconfigured.device.loaded = true;
         unconfigured.cap_state = CapState::Loaded;
@@ -110,8 +88,8 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             next
         });
         assert_eq!(
-            crate::strings::with_locale("en", || unconfigured.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.voice.notConfigured"))
+            unconfigured.dictation_problem(),
+            Some("settings.voice.notConfigured")
         );
         let mut rt = rune::Runtime::new(
             Harness {
@@ -150,17 +128,18 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         let tree = rt.accessibility_json().to_string();
         assert!(tree.contains("Dictation engine"), "dark={dark}");
         assert!(tree.contains("OpenAI"), "dark={dark}");
-        assert!(rt.find("speech-open-providers").is_none(), "dark={dark}");
+        for part in ["dictation", "playback", "conversation"] {
+            let add = format!("speech-add-{part}");
+            assert!(rt.find(&add).is_some(), "{add} dark={dark}");
+        }
         assert!(!tree.contains("API key"), "dark={dark}");
         assert!(tree.contains("Test API input"), "dark={dark}");
         assert!(tree.contains("Test playback"), "dark={dark}");
         assert!(tree.contains("Conversation"), "dark={dark}");
         assert!(
-            !tree.contains("The microphone is unavailable in this window."),
+            tree.contains("The microphone is unavailable in this window."),
             "dark={dark}"
         );
-        assert!(!tree.contains("\"Ready\""), "dark={dark}");
-        assert!(tree.contains("\"Unavailable\""), "dark={dark}");
         assert!(
             !tree.contains("Hex unavailable on this device"),
             "dark={dark}"

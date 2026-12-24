@@ -1,15 +1,19 @@
-//! View rendering for Preferences → Voice (Dictation, Playback, Conversation, Advanced).
-mod advanced;
+//! View rendering for Preferences → Voice (Dictation, Playback, Conversation).
 mod dictation;
+mod options;
 mod playback;
 #[cfg(test)]
 mod tests;
 
-use super::Speech;
+use super::{Speech, voice::VoiceDraft};
 use crate::{settings::preferences::Preferences, strings::t};
-use codenomad_client::settings::speech::{SoundKey, SoundProvider, SpeechCapabilities};
-use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
+use codenomad_client::settings::speech::{SoundProvider, SpeechCapabilities};
+use rune::{El, TextEdit, col};
+use rune_theme_codenomad::{
+    Space, form_controls,
+    layout::{self, Layout},
+    settings as chrome,
+};
 use std::{cell::RefCell, rc::Rc};
 
 /// `(id, label, unavailable)` of the providers able to serve a direction, and of the chosen one
@@ -50,6 +54,61 @@ fn provider_choices(
     choices
 }
 
+/// The `+` of each card's first row: Providers → Voice, on its picker.
+fn add_provider<S: 'static>(
+    key: &str,
+    access: fn(&mut S) -> &mut Speech,
+    open_providers: fn(&mut S, &mut rune::Tx),
+) -> El {
+    let label = t("settings.sound.addProvider");
+    chrome::tool_icon_button("plus", label, false, move |s: &mut S, tx| {
+        access(s).sound.open = true;
+        open_providers(s, tx);
+        tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
+    })
+    .key(key)
+}
+
+/// A provider's voice, in the Fonts field: empty is the provider's default, and Save shows once
+/// it is edited.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::settings::speech) fn voice_field<S: 'static>(
+    draft: &VoiceDraft,
+    key: &str,
+    save_key: &str,
+    label: &str,
+    disabled: bool,
+    saving: bool,
+    edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
+    save: impl Fn(&mut S) + Clone + 'static,
+) -> El {
+    let submit = save.clone();
+    let field = form_controls::build_text_input(
+        layout::hinted_literal_field(
+            &draft.edit,
+            t("settings.appearance.fonts.defaultPlaceholder"),
+        )
+        .label(label)
+        .disabled(disabled)
+        .on_edit(edit)
+        .on_submit(move |s: &mut S, _| submit(s)),
+    )
+    .key(key);
+    let button = draft.dirty().then(|| {
+        let action = t(if saving {
+            "settings.speech.save.saving"
+        } else {
+            "settings.speech.save.action"
+        });
+        chrome::trailing_action_row().child(
+            chrome::primary_action(action, disabled, save)
+                .busy(saving)
+                .key(save_key),
+        )
+    });
+    chrome::row_with_notes(chrome::field_row(label, None, field), button)
+}
+
 impl Speech {
     pub fn view<S: 'static>(
         &self,
@@ -60,46 +119,56 @@ impl Speech {
         open_providers: fn(&mut S, &mut rune::Tx),
     ) -> El {
         let prefs = shared.borrow();
-        let config_unavailable = !active || !prefs.locale_ready() || !prefs.can_retry();
-        // While one of the three cards has no provider with a key and a model.
-        let incomplete = self.loaded_capabilities().is_some_and(|caps| {
-            let providers = &caps.sound_providers;
-            let converses =
-                |p: &SoundProvider| p.key != SoundKey::Missing && p.live_model.is_some();
-            !providers.is_empty()
-                && !(providers.iter().any(SoundProvider::transcribes)
-                    && providers.iter().any(SoundProvider::reads_aloud)
-                    && providers.iter().any(converses))
-        });
-        let link = incomplete.then(|| {
-            chrome::trailing_action_row().child(
-                chrome::text_link_button(
-                    t("settings.sound.addProvider"),
-                    false,
-                    move |s: &mut S, tx| {
-                        access(s).sound.open = true;
-                        open_providers(s, tx);
-                        tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
+        // One retry for the whole page while the server cannot be read.
+        let unreachable = (self.cap_failed() || prefs.speech_server_failed()).then(|| {
+            let retry_shared = shared.clone();
+            rune_theme_codenomad::feedback::retry_row(
+                t("settings.speech.status.error"),
+                chrome::secondary_action(
+                    t("settings.voice.retry"),
+                    !active || prefs.speech.saving() || !prefs.can_retry(),
+                    move |s: &mut S| {
+                        let sp = access(s);
+                        sp.conversation.retry();
+                        sp.request_retry(&mut retry_shared.borrow_mut());
                     },
                 )
-                .key("speech-open-providers"),
+                .key("speech-retry"),
             )
         });
-        let dictation_card =
-            self.view_dictation_card(shared, &prefs, active, config_unavailable, layers, access);
-        let playback_card = self.view_playback_card(shared, &prefs, active, layers, access);
-        let conversation_card = self
-            .conversation
-            .view(self, shared, &prefs, active, layers, access);
-        let advanced_card = self.view_advanced_card(shared, &prefs, active, layers, access);
+        let add = |key| add_provider(key, access, open_providers);
+        let dictation_card = self.view_dictation_card(
+            shared,
+            &prefs,
+            active,
+            add("speech-add-dictation"),
+            layers,
+            access,
+        );
+        let playback_card = self.view_playback_card(
+            shared,
+            &prefs,
+            active,
+            add("speech-add-playback"),
+            layers,
+            access,
+        );
+        let conversation_card = self.conversation.view(
+            self,
+            shared,
+            &prefs,
+            active,
+            add("speech-add-conversation"),
+            layers,
+            access,
+        );
 
         col()
             .full_width()
             .separate(Space::Sm)
-            .children(link)
+            .children(unreachable)
             .child(dictation_card)
             .child(playback_card)
             .child(conversation_card)
-            .child(advanced_card)
     }
 }

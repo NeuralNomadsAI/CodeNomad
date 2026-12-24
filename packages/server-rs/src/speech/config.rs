@@ -160,7 +160,7 @@ fn resolve(settings: &Settings, server: &Doc, speech: &ParsedSpeech, direction: 
         base_url: provider.map(|provider| provider.base_url.clone()).filter(|url| !url.is_empty()),
         stt_model: or(model, DEFAULT_STT_MODEL),
         tts_model: or(model, DEFAULT_TTS_MODEL),
-        tts_voice: or(provider.map(|provider| &provider.tts_voice), DEFAULT_TTS_VOICE),
+        tts_voice: or(provider.and_then(|provider| provider.tts_voice.as_ref()), DEFAULT_TTS_VOICE),
         tts_format: speech.tts_format.unwrap_or(DEFAULT_TTS_FORMAT),
     }
 }
@@ -414,7 +414,7 @@ fn public_providers(registry: &Registry) -> Value {
             ("sttModel", provider.stt_model.as_ref()),
             ("ttsModel", provider.tts_model.as_ref()),
             ("liveModel", provider.live_model.as_ref()),
-            ("ttsVoice", Some(&provider.tts_voice)),
+            ("ttsVoice", provider.tts_voice.as_ref()),
             ("liveVoice", provider.live_voice.as_ref()),
         ] {
             if let Some(value) = value {

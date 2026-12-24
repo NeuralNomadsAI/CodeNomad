@@ -8,7 +8,7 @@ use crate::{
 use codenomad_client::settings::speech::{SoundKey, SoundProvider};
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, chip, form_controls,
+    Space, TextRole, chip, form_controls,
     layout::{self, Layout},
     settings as chrome,
     window_control::{CloseKind, close_button},
@@ -164,7 +164,7 @@ impl Speech {
         }
     }
 
-    /// A connected provider: its name, its actions and what it does, each with its model.
+    /// A connected provider: its name, its actions and what it does.
     fn provider_card<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -200,22 +200,19 @@ impl Speech {
             )
             .key(format!("sound-remove-{id}"))
         };
-        // OpenAI and Gemini converse whether or not a model is set.
-        let unset = fixed(&id).then(|| t("settings.voice.notConfigured"));
-        let abilities = [
-            (
-                "settings.voice.dictation.title",
-                provider.stt_model.as_deref(),
-            ),
-            (
-                "settings.voice.playback.title",
-                provider.tts_model.as_deref(),
-            ),
-            (
-                "settings.voice.conversation.title",
-                provider.live_model.as_deref().or(unset),
-            ),
-        ];
+        let abilities: Vec<&str> = [
+            ("settings.voice.dictation.title", &provider.stt_model),
+            ("settings.voice.playback.title", &provider.tts_model),
+            ("settings.voice.conversation.title", &provider.live_model),
+        ]
+        .into_iter()
+        .filter_map(|(title, model)| model.as_ref().map(|_| t(title)))
+        .collect();
+        let summary = if abilities.is_empty() {
+            t("settings.voice.conversation.modelMissing").to_owned()
+        } else {
+            abilities.join(" · ")
+        };
         let mut card = col()
             .full_width()
             .separate(Space::Xs)
@@ -230,11 +227,7 @@ impl Speech {
                     "settings.voice.conversation.keyMissing",
                 )))
             }))
-            .children(
-                abilities
-                    .into_iter()
-                    .filter_map(|(title, model)| Some(chrome::info_row(t(title), model?, false))),
-            );
+            .child(text(summary).text_role(TextRole::Small).wrap());
         let confirm = self.sound.confirm.as_ref();
         if let Some(&(_, removal)) = confirm.filter(|(on, _)| *on == id) {
             card = card.child(self.removal(shared, provider, removal, disabled, access));

@@ -47,7 +47,8 @@ pub(crate) struct Provider {
     pub stt_model: Option<String>,
     pub tts_model: Option<String>,
     pub live_model: Option<String>,
-    pub tts_voice: String,
+    /// The saved voices; absent, the service's default speaks.
+    pub tts_voice: Option<String>,
     pub live_voice: Option<String>,
 }
 
@@ -118,7 +119,7 @@ fn provider(settings: &Settings, id: &str, entry: Option<&Value>) -> Provider {
         stt_model: model("sttModel", DEFAULT_STT_MODEL),
         tts_model: model("ttsModel", DEFAULT_TTS_MODEL),
         live_model: field("liveModel").filter(|_| builtin(id)),
-        tts_voice: field("ttsVoice").unwrap_or_else(|| DEFAULT_TTS_VOICE.into()),
+        tts_voice: field("ttsVoice"),
         live_voice: field("liveVoice").filter(|_| builtin(id)),
     }
 }

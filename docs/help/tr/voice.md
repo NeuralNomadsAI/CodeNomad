@@ -7,12 +7,12 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 **Ayarlar → Provider'lar → Ses** altında bir ses sağlayıcısı kaydedin, ardından **Ayarlar → Ses** içinde onu seçin. Masaüstünde bu, kayıtlı uzak projeler için de yerel Ayarlar penceresidir. Tarayıcıda Ayarlar ana görünümün içindedir ve mikrofon kaydı güvenli bağlam gerektirir.
 
 1. **Provider'lar** altında **Ses** bölümünü genişletin. Listeden **OpenAI** (yazıya döker, sesli okur, sohbet eder), **Gemini** (sohbet eder) veya **Uyumlu hizmet** (OpenAI uyumlu konuşma API'si olan başka bir hizmet) seçip **Bağlan** düğmesine basın. OpenAI ve Gemini **API anahtarı** ister; uyumlu hizmet ad, temel URL, anahtar ve model ister. **Devam et** düğmesine basın. Bu bölüm açık proje gerektirmez.
-2. **Ses** içinde **Dikte** altında **Dikte motoru** ayarını yapın: yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation).
-3. **Oynatma** altında **Sağlayıcı** seçin ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçeneğini kullanın; bu seçim bu cihazda kalır. İsterseniz **Varsayılan ses** ayarlayıp **Kaydet** düğmesine basın. **Oynatma modu** ve **Çıktı formatı** **Gelişmiş** bölümündedir.
+2. **Ses** içinde **Dikte** listesinden yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation) seçin.
+3. **Oynatma** listesinden bir sağlayıcı ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçin; bu seçim bu cihazda kalır. İsterseniz bir **Varsayılan ses** yazıp **Kaydet** düğmesine basın (boşsa sağlayıcının kendi sesi kullanılır). Altında, **Sistem** okurken hariç, **Oynatma modu** ve **Çıktı formatı** bulunur.
 
-Seçim listeleri seçer seçmez kaydedilir. Dikte, sesli okuma veya sohbet için anahtarı ve modeli olan bir sağlayıcı yokken **Ses**, bu bölümü açan **Ses sağlayıcısı ekle** düğmesini gösterir.
+Seçim listeleri seçer seçmez kaydedilir. Her listede çalışan seçenekler ve mevcut seçim bulunur. Yanındaki **+** (**Ses sağlayıcısı ekle**) bu bölümü açar. Bir sorun kendi satırının altında yazılır.
 
-Sağlayıcılar, anahtarlar ve seçimler bağlı CodeNomad sunucusunun yapılandırmasına aittir; seçili projeye veya OpenCode sağlayıcı bağlantısına değil. Aynı sunucuyu kullanan diğer istemciler de bunları kullanır. Bağlı bir hizmet modellerini **Dikte**, **Oynatma** ve **Sohbet** satırlarında gösterir; kalem bunları ve anahtarı değiştirir. Anahtar hiçbir zaman geri gönderilmez: boş alan kayıtlı değeri korur. Bir anahtar yalnızca kaydedildiği **Temel URL** ile kullanılır; anahtarı yeniden girmeden URL'yi değiştirmek anahtarı siler. Çöp kutusu (**Kaldır**) kayıtlı anahtarı veya uyumlu bir hizmeti siler; **Ortam değişkenlerinden yapılandırıldı** olan bir anahtarda bunun yerine kilit görünür.
+Sağlayıcılar, anahtarlar ve seçimler bağlı CodeNomad sunucusunun yapılandırmasına aittir; seçili projeye veya OpenCode sağlayıcı bağlantısına değil. Aynı sunucuyu kullanan diğer istemciler de bunları kullanır. Bağlı bir hizmet ne yaptığını (**Dikte · Oynatma · Sohbet**) veya **Model gerekli** yazısını gösterir; kalem modellerini ve anahtarı değiştirir. Anahtar hiçbir zaman geri gönderilmez: boş alan kayıtlı değeri korur. Bir anahtar yalnızca kaydedildiği **Temel URL** ile kullanılır; anahtarı yeniden girmeden URL'yi değiştirmek anahtarı siler. Çöp kutusu (**Kaldır**) kayıtlı anahtarı veya uyumlu bir hizmeti siler; **Ortam değişkenlerinden yapılandırıldı** olan bir anahtarda bunun yerine kilit görünür.
 
 Arka uç `OPENAI_API_KEY` değerini de kullanabilir; yalnızca `OPENAI_BASE_URL` ile (tanımlı değilse OpenAI adresiyle). Kayıtlı anahtarı temizlemek bu ortam bilgisini kaldırmaz; kaldırmak için arka uç ortamını değiştirip yeniden başlatın. Önceki bir sürümün kaydettiği anahtar ve modeller orada sağlayıcı olarak görünür. İlk değişiklik onları bu biçimde kaydeder; aynı yapılandırmayı kullanan daha eski bir CodeNomad artık onları bulamaz.
 
@@ -34,7 +34,7 @@ Bunlar yapılandırılmış hizmete yönelik isteklerdir; her uyumlu uç noktan�
 1. **API girdisini test et** öğesini seçin, mikrofon izni verin, konuşun ve ardından **Kaydı durdur** öğesini seçin. Döndürülen transkripsiyonu kontrol edin.
 2. Örneği dinlemek için **Oynatmayı test et** öğesini seçin; **Örneği durdur** bunu bitirir. Değiştirdiğiniz sesi önce kaydedin.
 
-**API girdisini test et**, dikte motoru ne olursa olsun sesi seçili transkripsiyon sağlayıcısına gönderir. Sohbete istem göndermez. Sağlayıcı bu testleri ücretlendirebilir.
+**API girdisini test et**, diktenizi bir ses sağlayıcısı üstlenirken görünür ve sesi ona gönderir. Sohbete istem göndermez. Sağlayıcı bu testleri ücretlendirebilir.
 
 ## Bir istemi dikte edin {#dictate}
 
@@ -47,7 +47,7 @@ Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırı
 
 ### Bu cihazda motor seçin {#desktop-dictation}
 
-Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Dikte motoru** seçin. Listede yazıya döken kayıtlı sağlayıcılar, **Hex (yerel)** ve cihazın kendi diktesi (Windows’ta **Windows dikte**, Android’de **Sistem**) bulunur. **Hex (yerel)** ve cihazın kendi diktesi bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa cihazın kendi diktesini kullanır.
+Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında listeyi açın. Listede yazıya döken kayıtlı sağlayıcılar, etkinleştirilmiş **Hex (yerel)**, cihazın kendi diktesi (Windows’ta **Windows dikte**, Android’de **Sistem**) ve mevcut seçim bulunur. **Hex (yerel)** ve cihazın kendi diktesi bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa cihazın kendi diktesini kullanır.
 
 Windows’ta **Windows dikte** ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda **Sistem**, cihazın kendi sesle girişidir.
 
@@ -76,9 +76,9 @@ Oynatma, anlatımlı bir ekran görüntüsünü değil, CodeNomad'in metin proje
 
 Kayıtlı bir sunucunun oturumunda Gemini Live ve OpenAI Realtime, o sunucuda onun sağlayıcı ayarları ve anahtarlarıyla, bu cihazda seçilen motoru kullanarak çalışır; her kayıtlı sunucu kendi onayını ister.
 
-**Sohbet** kartında bir **Sohbet motoru** seçin:
+**Sohbet** listesinden bir motor seçin. **Gemini Live** ve **OpenAI Realtime**, sağlayıcılarının bir anahtarı ve **Sohbet modeli** olduğunda listelenir:
 
-- **Klasik** yalnızca bir ses gerektirir: sunucunun desteklenen bir formattaki [oynatması](#playback), o yoksa Windows ve Android’de cihazın sesi. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin ve başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
+- **Dikte ve oynatma** yalnızca bir ses gerektirir: sunucunun desteklenen bir formattaki [oynatması](#playback), o yoksa Windows ve Android’de cihazın sesi. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin ve başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
 - **Gemini Live** **Gemini** sağlayıcısını, **OpenAI Realtime** **OpenAI** sağlayıcısını kullanır; her biri kendi anahtarı ve **Sohbet modeli** ile. İsterseniz **Ses** ayarlayıp **Kaydet** düğmesine basın. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin, **Diğer eylemler** yanındaki hoparlör düğmesini etkinleştirin ve sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
 
 Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarları** ile sohbet kartını açın.
@@ -99,7 +99,7 @@ Konuşma motoru kullanılmaz. Sözlerinizi, ileti kutusunda olduğu gibi [dikte 
 
 ### Doğrudan içinden arama {#direct-call}
 
-**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.
+**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya **Dikte ve oynatma** seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.
 
 Diğer konuşmalarınıza da ulaşır: durumu, son yanıtı veya son hataları sorun ya da ekranda onay istenmeden gönderilecek bir istek söyleyin. “O”, ekranda açık olan konuşmayı ifade eder ve başka birini açtığınızda arama onu izler; hiçbiri açık değilse konuşmanın adını söyleyin. Her konuşma kendi izin kipini korur ve arama izin onaylayamaz. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını, ayrıca konuşmalarınızın başlıklarını, klasörlerini, durumlarını, son yanıtlarını ve son hatalarını alır; uygulama önce onayınızı ister. Sunucu bunu sunmuyorsa arama yalnızca doğrudan ileti dizilerini kapsar.
 

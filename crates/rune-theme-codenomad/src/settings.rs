@@ -23,7 +23,6 @@ mod tests;
 pub use actions::{
     ActionIcon, icon_label_action, primary_action, primary_action_icon, primary_action_tx,
     secondary_action, secondary_action_icon, secondary_action_icon_tx, secondary_action_tx,
-    text_link_button,
 };
 #[cfg(test)]
 pub(crate) use choices::committing_segments;
@@ -53,8 +52,9 @@ pub use rows::{
     CONNECTIVITY_CARD_ICON, INFO_CARD_ICON, card, card_header, card_header_control, card_title,
     card_title_with_icon, divided_rows, end_aligned_actions, field_row, framed_panel, info_row,
     info_row_plain, input_action_row, input_with_actions, integration_catalog_row, label_with_info,
-    language_row, note_box, number_text_field, picker_row, setting_row, setting_row_with_info,
-    setting_status_title, text_field, tracked_text_field, trailing_action_row,
+    language_row, note_box, number_text_field, picker_row, row_with_notes, setting_row,
+    setting_row_with_info, setting_status_title, text_field, tracked_text_field,
+    trailing_action_row,
 };
 pub use sections::{
     binary_list, binary_row_item, code_editor, color_scheme, config_files_toolbar,
