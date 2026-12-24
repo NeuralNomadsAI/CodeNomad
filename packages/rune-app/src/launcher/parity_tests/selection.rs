@@ -82,7 +82,7 @@ fn the_update_notice_shows_above_a_conversation_kept_on_screen() {
 
 /// The next request that is not the status watch, which `status` answers meanwhile.
 async fn past_status(http: &Http, status: &serde_json::Value) -> crate::files::test_http::Request {
-    loop {
+    for _ in 0..4 {
         let request = http.accept().await;
         if !request
             .header
@@ -92,6 +92,7 @@ async fn past_status(http: &Http, status: &serde_json::Value) -> crate::files::t
         }
         request.reply(200, status.clone()).await;
     }
+    panic!("nothing but status reads: {status}")
 }
 
 #[test]
@@ -111,7 +112,9 @@ fn an_installed_update_asks_for_the_restart_then_opens_the_folder_once() {
         let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
         let timeout = Duration::from_secs(8);
         let step = |rt: &mut Runtime<crate::State>| {
-            let _ = launcher::poll(&mut rt.state, &mut rune::Tx::default());
+            rt.update(|s, tx| {
+                let _ = launcher::poll(s, tx);
+            });
             rt.frame(0.0);
             rt.frame(0.02);
         };
@@ -127,12 +130,11 @@ fn an_installed_update_asks_for_the_restart_then_opens_the_folder_once() {
             step(&mut rt);
             rt.find("launcher-opencode-restart").is_some()
         });
-        assert!(rt.a11y_json().contains("2.6.7 is installed"));
+        // The release of the old running service is no longer named.
+        assert!(!rt.a11y_json().contains("2.4.2"));
         assert!(rt.find("launcher-opencode-retry").is_none());
 
-        let (x, y) = rt.find("launcher-opencode-restart").unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
+        rt.click("launcher-opencode-restart");
         let restart = past_status(&http, &installed).await;
         assert!(restart.header.starts_with("POST /api/opencode/service "));
         assert_eq!(restart.body["restart"], true);
@@ -182,7 +184,7 @@ fn a_project_without_a_conversation_is_ready() {
         request
             .reply(
                 200,
-                json!({"id": "opened", "path": "/repo", "requestId": id}),
+                json!({"id": "opened", "location": {"directory": "/repo"}, "requestId": id}),
             )
             .await;
         let sessions = http.accept().await;
@@ -192,6 +194,7 @@ fn a_project_without_a_conversation_is_ready() {
             s.screen.launcher().unwrap().project.is_some()
         });
         assert!(s.phase == crate::Phase::Ready);
+        assert!(s.no_session_composer_active());
     });
 }
 

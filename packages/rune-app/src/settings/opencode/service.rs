@@ -194,6 +194,9 @@ pub(crate) enum Service {
     Update,
     /// This installed release is recent enough: only the running service is behind.
     Restart(String),
+    /// The installed release is recent enough and nothing runs: a restart is between its stop and
+    /// its start, or the service was stopped.
+    Stopped,
     /// Folders open again.
     Ready,
 }
@@ -203,7 +206,7 @@ impl Service {
         let extras = &parsed.extras;
         match extras.service_state.as_deref() {
             Some("ready" | "restart_available") => Self::Ready,
-            Some("stopped") if extras.raw_state == "ready" => Self::Ready,
+            Some("stopped") if extras.raw_state == "ready" => Self::Stopped,
             _ if extras.raw_state == "ready" && extras.prominent_restart() => {
                 Self::Restart(parsed.status.current.clone().unwrap_or_default())
             }
@@ -280,7 +283,7 @@ mod tests {
         );
         assert_eq!(of("update_required", "restart_required"), Service::Update);
         assert_eq!(of("update_required", "stopped"), Service::Update);
-        assert_eq!(of("ready", "stopped"), Service::Ready);
+        assert_eq!(of("ready", "stopped"), Service::Stopped);
         assert_eq!(of("ready", "ready"), Service::Ready);
     }
 

@@ -348,21 +348,23 @@ fn a_restored_tab_refused_for_an_outdated_opencode_comes_back_by_itself() {
             !s.screen.launcher().unwrap().pending
         });
 
-        // The watch reports the restarted service: nothing to click.
-        let status = http.accept().await;
-        assert!(
+        // A service that stays stopped ends the wait too: the folder is tried, nothing to click.
+        for _ in 0..5 {
+            let status = http.accept().await;
+            assert!(
+                status
+                    .header
+                    .starts_with("GET /api/opencode/update?local=1 "),
+                "{}",
+                status.header
+            );
             status
-                .header
-                .starts_with("GET /api/opencode/update?local=1 "),
-            "{}",
-            status.header
-        );
-        status
-            .reply(
-                200,
-                serde_json::json!({"state": "ready", "serviceState": "stopped"}),
-            )
-            .await;
+                .reply(
+                    200,
+                    serde_json::json!({"state": "ready", "serviceState": "stopped"}),
+                )
+                .await;
+        }
         crate::files::test_http::wait_woken(&woken, timeout, "the retry", || {
             let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
             s.screen.launcher().unwrap().pending

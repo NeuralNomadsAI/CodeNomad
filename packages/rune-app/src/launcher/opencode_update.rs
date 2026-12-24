@@ -16,6 +16,8 @@ use std::{error::Error, fmt, rc::Rc, time::Duration};
 /// `Launcher::error` while the OpenCode update is what the folder needs.
 const KEY: &str = "rune.opencode_update_required";
 const WATCH: Duration = Duration::from_secs(2);
+/// Reads in a row that find nothing running before the folder is tried anyway: more than a restart.
+const STOPPED_READS: u8 = 5;
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -101,9 +103,18 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
 fn watch(backend: Backend, wake: rune::Waker) -> Receiver<settings::Service> {
     let (out, input) = bounded(1);
     platform::spawn(async move {
-        let mut last = None;
+        let (mut last, mut stopped) = (None, 0);
         while !out.is_closed() {
-            let seen = settings::read_service(&backend).await;
+            let seen = match settings::read_service(&backend).await {
+                Some(settings::Service::Stopped) => {
+                    stopped += 1;
+                    (stopped >= STOPPED_READS).then_some(settings::Service::Ready)
+                }
+                seen => {
+                    stopped = 0;
+                    seen
+                }
+            };
             if let Some(seen) = seen.filter(|seen| last.as_ref() != Some(seen)) {
                 if out.send(seen.clone()).await.is_err() {
                     return;
@@ -134,7 +145,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let changed = refusal.receive();
-    if refusal.service != settings::Service::Ready || refusal.retried || pending || !free {
+    // Not while its own Restart is still out.
+    let wait = refusal.retried || refusal.restart.is_some() || pending || !free;
+    if refusal.service != settings::Service::Ready || wait {
         return changed;
     }
     refusal.retried = true;
@@ -222,9 +235,11 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
     )
     .key("launcher-opencode-retry");
     Some(
-        notice
-            .child(inline_error(message(l, key)))
-            .child(layout::action_row().children([settings, retry])),
+        notice.child(inline_error(message(l, key))).child(
+            layout::action_row()
+                .key("launcher-opencode-actions")
+                .children([settings, retry]),
+        ),
     )
 }
 
@@ -243,17 +258,22 @@ fn restart_notice(notice: El, refusal: &Refusal, version: &str, scope: &Rc<()>) 
             .wrap()
             .role("status")
     };
-    let mut notice = notice.child(line(installed)).child(line(
-        strings::t("settings.opencode.setup.restartRequired").into(),
-    ));
+    let mut notice = notice
+        .child(line(installed).key("launcher-opencode-installed"))
+        .child(
+            line(strings::t("settings.opencode.setup.restartRequired").into())
+                .key("launcher-opencode-warning"),
+        );
     if restarting {
-        notice = notice.child(line(
-            strings::t("settings.opencode.setup.progress.restart").into(),
-        ));
+        notice = notice.child(
+            line(strings::t("settings.opencode.setup.progress.restart").into())
+                .key("launcher-opencode-progress"),
+        );
     } else if refusal.restart_failed {
-        notice = notice.child(inline_error(strings::t(
-            "settings.opencode.setup.actionFailed",
-        )));
+        notice = notice.child(
+            inline_error(strings::t("settings.opencode.setup.actionFailed"))
+                .key("launcher-opencode-failed"),
+        );
     }
     let button = chrome::primary_action(
         strings::t("settings.opencode.setup.restart"),
@@ -261,7 +281,11 @@ fn restart_notice(notice: El, refusal: &Refusal, version: &str, scope: &Rc<()>) 
         crate::screen::action(scope, restart),
     )
     .key("launcher-opencode-restart");
-    notice.child(layout::action_row().child(button))
+    notice.child(
+        layout::action_row()
+            .key("launcher-opencode-actions")
+            .child(button),
+    )
 }
 
 fn restart(s: &mut State) {
