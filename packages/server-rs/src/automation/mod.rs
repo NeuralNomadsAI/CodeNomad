@@ -37,6 +37,19 @@ pub fn alone() -> bool {
     crate::config::automation_bridges().is_none_or(|dir| registry::alone(&dir))
 }
 
+/// Whether an older CodeNomad is running: its plugin, and the Missions in it, stay until it is closed.
+pub async fn older_runs(app: &crate::App) -> bool {
+    // A test has a registry of its own, never the user's.
+    #[cfg(test)]
+    let dir = Some(app.data.join("automation-bridges"));
+    #[cfg(not(test))]
+    let dir = {
+        let _ = app;
+        crate::config::automation_bridges()
+    };
+    tokio::task::spawn_blocking(move || dir.is_some_and(|dir| registry::older_runs(&dir))).await.unwrap_or(true)
+}
+
 /// Registers this server, listening on `port`. Removed on a graceful stop.
 pub fn register(port: u16) -> Option<Record> {
     let publish = || {

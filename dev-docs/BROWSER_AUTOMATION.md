@@ -44,7 +44,7 @@ Browser previews are an ordinary desktop feature and must work in user projects 
 - The server gives `tools.codenomad.inspect`, `act` and `screenshot` over `client-mcp` while a preview can be driven (`packages/server-rs/src/automation/developer/tools.rs`, definitions in `developer/tools.json`): the three are listed together. `preview_available` holds for the desktop server (`--desktop-daemon`), for a child backend started with `CODENOMAD_NATIVE_PARENT=1`, and for any other server once a window has attached.
 - Developer inspection ranks the windows attached to the server by the invoking session's presence: visible, open in another tab or listed in the local launcher, elsewhere, then unknown, with remote windows after all of these. `inspect({targets:true})` lists eligible windows; `inspect({target})` selects an exact returned identifier. A plain inspection keeps its selected window. Presence ranks discovery; actions use the invoking session's inspection pin for the exact window, run and document (`packages/server-rs/src/automation/developer.rs`). Document changes require a fresh inspection; a lost window requires a new selection.
 
-Each running server registers itself in `automation-bridges/`, one file per server with its loopback address and a per-process 256-bit token, removed on graceful shutdown; servers read it to see each other (`packages/server-rs/src/automation/registry.rs`).
+Each running server registers itself in `automation-bridges/`, one file per server with its loopback address and a per-process 256-bit token, removed on graceful shutdown; `plugins: false` marks one that installs no plugin in OpenCode, and servers read it to see each other (`packages/server-rs/src/automation/registry.rs`).
 
 ## Desktop instrumentation
 

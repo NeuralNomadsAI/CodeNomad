@@ -46,6 +46,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
+    older_install::refuse_beside_older(app).await?;
     let database = database(app, endpoint).await?;
     let mut options = std::fs::File::options();
     let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
@@ -251,7 +252,8 @@ fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usi
 pub(super) async fn database(app: &App, endpoint: &Arc<Endpoint>) -> Result<PathBuf, String> {
     match crate::bench::fixture_root() {
         Some(root) => Ok(root.join("fixture.db")),
-        None => history::database(app, endpoint)
+        // Another file would give no Mission, and this server would record that there are none.
+        None => history::proven_database(app, endpoint)
             .await
             .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})")),
     }

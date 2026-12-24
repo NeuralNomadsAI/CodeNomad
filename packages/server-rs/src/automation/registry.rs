@@ -3,13 +3,16 @@
 use std::{
     fs,
     io::{self, Read},
+    net::{Ipv4Addr, TcpStream},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
 
 const MAX_FILES: usize = 4096;
 const MAX_BYTES: u64 = 4 * 1024;
+const PROBE: Duration = Duration::from_millis(500);
 
 /// Removed on graceful shutdown.
 pub struct Record {
@@ -62,9 +65,13 @@ pub fn publish(dir: &Path, port: u16, token: &str) -> io::Result<Record> {
     prune(dir);
     let (started, pid) = (crate::shared::now_ms(), std::process::id());
     let target = dir.join(format!("{started}-{pid}-{}.json", &token[..12]));
-    let body = json!({ "version": 1, "url": url, "token": token, "pid": pid, "startedAt": started });
-    crate::auth::tls::write_private(&target, format!("{body}\n").as_bytes())?;
+    crate::auth::tls::write_private(&target, format!("{}\n", body(&url, token, pid, started)).as_bytes())?;
     Ok(Record { path: target, removed: false })
+}
+
+/// `plugins: false` marks a server that installs no plugin in OpenCode. An older one does not say it.
+fn body(url: &str, token: &str, pid: u32, started: u64) -> Value {
+    json!({ "version": 1, "url": url, "token": token, "pid": pid, "startedAt": started, "plugins": false })
 }
 
 /// `isProcessAlive`: out of range is absent, an unconfirmed probe stays alive.
@@ -83,9 +90,18 @@ fn name(file: &str) -> Option<(u64, u64)> {
 
 /// `readRegistration`: the publisher's PID of a well-formed registration.
 fn publisher(path: &Path) -> Option<u64> {
+    registration(path).ok().flatten().map(|(pid, _)| pid)
+}
+
+/// The publisher's PID and the whole document of a well-formed registration; an error when the file cannot be read.
+fn registration(path: &Path) -> io::Result<Option<(u64, Value)>> {
     let mut bytes = Vec::new();
-    fs::File::open(path).ok()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    let value: Value = serde_json::from_slice(&bytes).ok().filter(|_| bytes.len() as u64 <= MAX_BYTES)?;
+    fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(parse(&bytes))
+}
+
+fn parse(bytes: &[u8]) -> Option<(u64, Value)> {
+    let value: Value = serde_json::from_slice(bytes).ok().filter(|_| bytes.len() as u64 <= MAX_BYTES)?;
     let positive = |key: &str| value[key].as_u64().filter(|n| (1..=(1 << 53) - 1).contains(n));
     let url = reqwest::Url::parse(value["url"].as_str()?).ok()?;
     let valid = value["version"] == 1
@@ -94,16 +110,35 @@ fn publisher(path: &Path) -> Option<u64> {
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.path() == PATH;
-    valid.then(|| positive("pid")).flatten()
+    let pid = valid.then(|| positive("pid")).flatten()?;
+    Some((pid, value))
 }
 
 /// Whether no other running server advertises a bridge. An unreadable or overfull registry does not say so.
 pub fn alone(dir: &Path) -> bool {
+    !another(dir, |_| true)
+}
+
+/// Whether a running server that works through a plugin in OpenCode advertises a bridge: CodeNomad 2.0.x or 1.x.
+/// An unreadable or overfull registry counts as one.
+pub fn older_runs(dir: &Path) -> bool {
+    // After a crash, its registration stays and its process ID can belong to anything: the server also has to answer.
+    another(dir, |registration| registration["plugins"] != false && answers(registration))
+}
+
+/// Whether something accepts a connection on the port of this registration.
+fn answers(registration: &Value) -> bool {
+    let url = registration["url"].as_str().and_then(|url| reqwest::Url::parse(url).ok());
+    let port = url.and_then(|url| url.port_or_known_default());
+    port.is_some_and(|port| TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), PROBE).is_ok())
+}
+
+fn another(dir: &Path, counts: fn(&Value) -> bool) -> bool {
     const MOST: usize = 64;
     let own = u64::from(std::process::id());
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) => return err.kind() == io::ErrorKind::NotFound,
+        Err(err) => return err.kind() != io::ErrorKind::NotFound,
     };
     let registrations = entries
         .flatten()
@@ -111,10 +146,12 @@ pub fn alone(dir: &Path) -> bool {
     let registrations: Vec<_> = registrations.take(MOST + 1).collect();
     // A process younger than its registration was given the ID of a server that is gone.
     let serving = |pid: u64, since: u64| alive(pid) && !crate::memory::started_after(pid as i64, since);
-    registrations.len() <= MOST
-        && !registrations
-            .iter()
-            .any(|(since, path)| publisher(path).is_some_and(|pid| pid != own && serving(pid, *since)))
+    registrations.len() > MOST
+        || registrations.iter().any(|(since, path)| match registration(path) {
+            Ok(found) => found.is_some_and(|(pid, value)| pid != own && serving(pid, *since) && counts(&value)),
+            // It is there and says nothing.
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        })
 }
 
 fn prune(dir: &Path) {
@@ -156,15 +193,23 @@ mod tests {
         let mut older = command.stdout(std::process::Stdio::null()).spawn().unwrap();
         let (started, pid) = (crate::shared::now_ms(), older.id());
         // As CodeNomad 2.0.7 writes it, for its server alone and under its desktop application.
-        let body = json!({ "version": 1, "url": format!("http://127.0.0.1:1{PATH}"), "token": "t", "pid": pid,
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = json!({ "version": 1, "url": format!("http://127.0.0.1:{port}{PATH}"), "token": "t", "pid": pid,
             "startedAt": started });
         fs::write(dir.join(format!("{started}-{pid}-abcdefghijkl.json")), format!("{body}\n")).unwrap();
-        let running = alone(&dir);
+        let running = (alone(&dir), older_runs(&dir));
+        // Its registration left by a crash, its process ID given to another program: nothing answers.
+        drop(listener);
+        let stale = older_runs(&dir);
         older.kill().unwrap();
         older.wait().unwrap();
         drop(older);
-        assert!(!running);
+        assert_eq!((running, stale), ((false, true), false));
         assert!(alone(&dir));
+        // One that is there and cannot be read may be a running server.
+        fs::create_dir(dir.join(format!("{started}-{pid}-unreadable00.json"))).unwrap();
+        assert!(older_runs(&dir));
     }
 
     #[test]
@@ -196,6 +241,8 @@ mod tests {
         assert!(text.ends_with("}\n"));
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["url"], url(4567));
+        // What tells this server from one that works through a plugin.
+        assert_eq!(value["plugins"], false);
         assert_eq!(
             (value["version"].clone(), value["token"].clone(), value["pid"].clone()),
             (json!(1), json!(token), json!(live))
