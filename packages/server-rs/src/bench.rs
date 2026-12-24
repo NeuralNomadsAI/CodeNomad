@@ -209,10 +209,6 @@ pub fn missions_read() -> bool {
 pub fn family_trace() -> bool {
     on("CNRS_FIXTURE_FAMILY_TRACE")
 }
-#[cfg(test)]
-pub fn provision_fixture() -> Option<std::ffi::OsString> {
-    env::var_os("CNRS_PROVISION_FIXTURE")
-}
 
 /// `CNRS_FIXTURE_STDIN_STOP=1`: a `shutdown` line on stdin stops the server gracefully.
 pub fn stop_on_stdin(stop: CancellationToken) {
