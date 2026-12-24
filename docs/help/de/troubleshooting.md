@@ -90,6 +90,8 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 - **Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.** OpenCode läuft in WSL oder auf einem anderen Computer: Starten Sie CodeNomad in demselben System.
 - **Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.** Dieses OpenCode speichert Unterhaltungen in einer Form, die Ihr CodeNomad nicht liest: Aktualisieren Sie CodeNomad.
 
+In beiden Fällen werden nur die neuesten Nachrichten angezeigt.
+
 ## Logs und sichere Diagnosen {#diagnostics}
 
 1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.

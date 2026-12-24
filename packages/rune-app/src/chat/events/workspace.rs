@@ -191,16 +191,20 @@ pub(super) fn handle_workspace(
                 {
                     l.rebind_after_send = Some(session_id.clone());
                 }
-            } else if matches!(event, WorkspaceEvent::Stopped { .. }) {
+            } else if let WorkspaceEvent::Stopped { deleted, .. } = &event {
                 s.stream_offline = true;
                 s.status_permissions.detach();
                 s.status_usage.disconnect();
                 suspend_preserving_page_retry(s);
-                if let Some(reader) = &mut s.reader {
-                    if reader.provisional() {
-                        (s.messages, s.can_older) = reader.expire_preview();
-                        s.transcript_display.note_session_candidates_changed();
-                    }
+                if let Some(reader) = &mut s.reader
+                    && reader.provisional()
+                    // A deleted workspace takes its preview with it.
+                    && let Some(prior) = deleted
+                        .then(|| reader.drop_preview())
+                        .or_else(|| reader.expire_preview())
+                {
+                    (s.messages, s.can_older) = prior;
+                    s.transcript_display.note_session_candidates_changed();
                 }
                 s.composer.picker.set_attachments_supported(false);
                 s.attachments.cancel();

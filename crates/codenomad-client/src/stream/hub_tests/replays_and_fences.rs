@@ -402,6 +402,22 @@ fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
     assert!(!before.placement_current());
     assert!(other.placement_current());
 
+    // Only a lost connection leaves the content current; a change received before it still counts.
+    assert!(before.content_current());
+    let dropped = backend.history_fence();
+    backend.client.record_transport_drop("lost", true);
+    assert!(!dropped.is_current() && dropped.content_current());
+    let undone = backend.history_fence();
+    hub.note_history_change("workspace", "session");
+    let moved = backend.history_fence();
+    hub.note_session_location_change("workspace", "session");
+    let stopped = backend.history_fence();
+    hub.note_workspace_stopped("workspace");
+    hub.note_workspace_upstream_status("workspace", false);
+    for fence in [undone, moved, stopped] {
+        assert!(!fence.content_current());
+    }
+
     for (workspace, session) in [
         ("x".repeat(257), "session".into()),
         ("workspace".into(), "x".repeat(257)),

@@ -406,24 +406,31 @@ fn hydrate_cold_preview(
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
     let mut restored_bookmark: Option<crate::session_snapshot::Bookmark> = None;
+    let mut moved = false;
     let cached_snapshot = if may_restore
         && cold.is_some()
         && let Some(scope) = &cache_scope
     {
         let hit = s.session_snapshots.get_for_filter(scope, filter_header);
         if hit.is_none() {
-            s.session_snapshots.invalidate_mismatched_placement(scope);
+            moved = s.session_snapshots.invalidate_mismatched_placement(scope);
         }
         hit
     } else {
         None
     };
-    let disk_skip = cached_snapshot.as_ref().map_or(0, |snapshot| {
+    let disk_skip = cached_snapshot.as_ref().map_or(0, |(snapshot, _)| {
         if snapshot.hydrated {
             0
         } else {
             (hooks.tail_start_for_visible_rows)(s, &snapshot.messages, hooks.first_draw_rows)
         }
+    });
+    // Binding is nothing better than the rows already on screen for this conversation: they stay
+    // when no copy can be read for the bound scope, unless another placement is proven.
+    let cached_snapshot = cached_snapshot.or_else(|| {
+        let shown = cold.as_mut()?.shown.take()?;
+        (may_restore && !moved).then_some((shown, true))
     });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
@@ -431,15 +438,18 @@ fn hydrate_cold_preview(
         if cold.selection {
             reader.prioritize_first_draw();
         }
-        if let Some(snapshot) = cached_snapshot {
+        if let Some((snapshot, current)) = cached_snapshot {
             if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
-                if reader.mark_cached_empty_preview(cold.fence.clone()) {
+                // Only a conversation known to be empty says so.
+                if current && reader.mark_cached_empty_preview(cold.fence.clone()) {
                     s.messages.clear();
                     s.can_older = false;
                     reader.cached_context_avail = snapshot.avail_tokens;
                 }
             } else if !snapshot.messages.is_empty()
-                && if snapshot.hydrated {
+                && if !current || !cold.fence.is_current() {
+                    reader.mark_lost_preview(&cold.fence, snapshot.hydrated)
+                } else if snapshot.hydrated {
                     reader.mark_cached_preview(cold.fence.clone())
                 } else {
                     reader.mark_unhydrated_cached_preview(cold.fence.clone())
@@ -460,6 +470,16 @@ fn hydrate_cold_preview(
             }
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
+        // A copy held in memory skipped the read of the last messages, then was not shown.
+        if cold.selection
+            && cold.fast_tail.is_none()
+            && bound_for_tail.client.supports("history-prefetch")
+            && !bound_for_tail.client.has_unattested_stream_drop()
+            && s.messages.is_empty()
+            && !reader.has_empty_preview()
+        {
+            reader.want_last_messages();
+        }
     }
     if let Some(cold) = cold {
         let mut reader = s.reader.take();

@@ -85,6 +85,11 @@ pub(super) fn dispatch_event(
         Event::UpstreamReady => {
             if let Some(reader) = &mut s.reader {
                 reader.stream_reconnected();
+                if s.messages.is_empty()
+                    && let Some(backend) = s.transcript_display.messages.backend()
+                {
+                    reader.read_last_messages_on_reconnect(backend, &s.wake);
+                }
             }
             if let Phase::StreamDisconnected { running } = s.phase
                 && s.reader
@@ -249,12 +254,30 @@ pub(super) fn dispatch_event(
             (s.composer.chat_hooks().observe_shell)(s, &id);
             Step::Applied
         }
-        Event::Text(id, event) => content::handle_text(s, id, event, ctx.visible, ctx.clock),
+        Event::Text(id, event) => {
+            if let Some(reader) = &mut s.reader {
+                reader.note_live(&id);
+            }
+            content::handle_text(s, id, event, ctx.visible, ctx.clock)
+        }
         Event::Reasoning(id, event) => {
+            if let Some(reader) = &mut s.reader {
+                reader.note_live(&id);
+            }
             content::handle_reasoning(s, id, event, ctx.visible, ctx.clock)
         }
-        Event::StepUsage(id, usage) => content::handle_step_usage(s, id, usage),
-        Event::Tool(id, tool) => content::handle_tool(s, id, tool, ctx.visible),
+        Event::StepUsage(id, usage) => {
+            if let Some(reader) = &mut s.reader {
+                reader.note_live(&id);
+            }
+            content::handle_step_usage(s, id, usage)
+        }
+        Event::Tool(id, tool) => {
+            if let Some(reader) = &mut s.reader {
+                reader.note_live(&id);
+            }
+            content::handle_tool(s, id, tool, ctx.visible)
+        }
         Event::Done => {
             s.phase = Phase::Ready;
             s.transcript_display.reset_stream_throttle();

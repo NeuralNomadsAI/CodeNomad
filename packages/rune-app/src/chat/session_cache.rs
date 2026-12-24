@@ -118,12 +118,42 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
+/// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
+/// where it was read.
 pub(crate) fn remember(s: &mut State) {
+    // An older page, a failed one or a copy not yet scrolled to its place says nothing about it.
+    if !save(s)
+        && !s.messages.is_empty()
+        && !s.history_detached
+        && !s.history_error
+        && let Some(reader) = &s.reader
+        && !reader.has_pending_scroll()
+        && let Some((scope, _)) = reader.snapshot_scope.as_deref()
+    {
+        let bookmark = reader.bookmark_at(
+            s.transcript_display.reading(),
+            s.tool_diff_preferences.history_bounds.get(),
+        );
+        let filter_header = shown_filter(s);
+        s.session_snapshots
+            .keep_position(scope, filter_header.as_deref(), bookmark);
+    }
+}
+
+/// The filter of the rows on screen.
+fn shown_filter(s: &State) -> Option<String> {
+    s.reader
+        .as_ref()
+        .and_then(crate::chat::reader::Reader::installed_filter)
+        .unwrap_or_else(|| crate::settings::window_filter_header(s))
+}
+
+fn save(s: &mut State) -> bool {
     if s.history_detached
         || s.history_error
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
     {
-        return;
+        return false;
     }
     let Some((scope, fence)) = s
         .reader
@@ -131,7 +161,7 @@ pub(crate) fn remember(s: &mut State) {
         .filter(|reader| reader.has_visible_window() && !reader.provisional())
         .and_then(|reader| reader.snapshot_scope.as_deref())
     else {
-        return;
+        return false;
     };
     if fence.is_current()
         && let Some((_, workspace, session)) = s.transcript_display.scope()
@@ -155,11 +185,7 @@ pub(crate) fn remember(s: &mut State) {
         );
         let fence = fence.clone();
         let scope = scope.clone();
-        let filter_header = s
-            .reader
-            .as_ref()
-            .and_then(crate::chat::reader::Reader::installed_filter)
-            .unwrap_or_else(|| crate::settings::window_filter_header(s));
+        let filter_header = shown_filter(s);
         s.session_snapshots.save_filtered(
             scope,
             workspace,
@@ -170,7 +196,9 @@ pub(crate) fn remember(s: &mut State) {
             bookmark,
             filter_header,
         );
+        return true;
     }
+    false
 }
 
 pub(super) fn invalidate_current(s: &mut State) {

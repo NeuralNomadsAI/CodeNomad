@@ -90,6 +90,8 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 - **无法读取历史记录：CodeNomad 必须与 OpenCode 运行在同一系统上。**OpenCode 运行在 WSL 或另一台计算机上：请在同一系统中运行 CodeNomad。
 - **无法读取历史记录：请更新 CodeNomad 以支持此 OpenCode 版本。**此 OpenCode 保存对话的方式是你的 CodeNomad 无法读取的：请更新 CodeNomad。
 
+这两种情况下，只显示最新的消息。
+
 ## 日志与安全诊断 {#diagnostics}
 
 1. 打开 **设置 → OpenCode → 查看 OpenCode 日志**。窗口显示所选执行主机的全局日志末尾最多 128 KiB。选择 **刷新** 可重新读取。

@@ -66,6 +66,8 @@ impl Reader {
         self.awaiting_manual_probe = ManualProbeWait::Idle;
         self.resume_manual_seq = None;
         self.reconciled_manual_scroll = false;
+        // A new demand: the live reader holds none of the rows on screen.
+        self.live_rows.clear();
         self.bookmark = current;
         self.drain();
         self.generation = self.request.publish(Some(target));
@@ -171,6 +173,7 @@ impl Reader {
         self.cached_preview = false;
         self.unhydrated_preview = false;
         self.tail_fallback = None;
+        self.live_rows = Default::default();
         self.installed = true;
         self.pending_placement = false;
         self.cold_initial = false;
@@ -379,7 +382,7 @@ fn suspend_inner(s: &mut State, unbind_pictures: bool) {
     if let Some(reader) = &mut s.reader {
         reader.discard_deferred_sync();
         if reader.has_confirmed_fallback() {
-            (s.messages, s.can_older) = reader.expire_preview();
+            (s.messages, s.can_older) = reader.drop_preview();
             s.transcript_display.note_session_candidates_changed();
             crate::timeline::structure_changed(s);
         }
@@ -543,6 +546,7 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
     if let Some(reader) = &mut s.reader
         && reader.can_retry()
     {
+        reader.asked_last_messages = false;
         if reader.resume_pending {
             if reader.bookmark_width > 0.0
                 && width.is_finite()

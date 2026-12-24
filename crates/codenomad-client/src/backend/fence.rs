@@ -22,6 +22,10 @@ impl Backend {
                 .sse_hub()
                 .history_revision(&self.workspace, &self.session),
             transport: self.client.stream_drop_epoch(),
+            moved: self
+                .client
+                .sse_hub()
+                .move_revision(&self.workspace, &self.session),
             revoked: Arc::default(),
         }
     }
@@ -33,6 +37,7 @@ pub struct HistoryFence {
     location: u64,
     history: u64,
     transport: u64,
+    moved: u64,
     revoked: Arc<AtomicBool>,
 }
 
@@ -73,6 +78,15 @@ impl HistoryFence {
 
     pub fn is_current(&self) -> bool {
         self.placement_current() && self.history_current()
+    }
+
+    /// At most a lost connection closed this fence: nothing says the rows read under it changed,
+    /// so they may still be shown, without authority.
+    pub fn content_current(&self) -> bool {
+        let b = &self.backend;
+        self.history_current()
+            && self.moved == b.client.sse_hub().move_revision(&b.workspace, &b.session)
+            && !b.client.server_identity_mismatch()
     }
 
     pub fn matches_backend_connection(&self, candidate: &Backend) -> bool {
@@ -147,6 +161,8 @@ pub struct PrefetchedTailPage {
     pub rows: Vec<history::Row>,
     pub has_older: bool,
     metadata: WindowMetadata,
+    /// The staged undo read with the rows, when the caller had none to give.
+    pub(super) revert_boundary: Option<String>,
 }
 
 impl PrefetchedTailPage {
@@ -157,6 +173,7 @@ impl PrefetchedTailPage {
             rows,
             has_older,
             metadata,
+            revert_boundary: None,
         })
     }
 
@@ -167,7 +184,8 @@ impl PrefetchedTailPage {
         backend: &Backend,
         revert_boundary: Option<&str>,
     ) -> Option<(Vec<history::Row>, bool)> {
-        if let Some(boundary) = revert_boundary {
+        let own = self.revert_boundary.take();
+        if let Some(boundary) = revert_boundary.or(own.as_deref()) {
             let cut = self.rows.iter().position(|row| row.id == boundary)?;
             self.rows.truncate(cut);
             self.metadata

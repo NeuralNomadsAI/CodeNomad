@@ -72,6 +72,8 @@ pub(super) struct ColdHistory {
     pub(super) fast_tail: Option<FastTailPrefetch>,
     pub(super) fence: codenomad_client::backend::HistoryFence,
     pub(super) selection: bool,
+    /// The rows the click put on screen, while nothing changed them.
+    pub(super) shown: Option<crate::session_snapshot::Snapshot>,
 }
 
 pub(crate) type PlacementProof = Option<(codenomad_client::backend::HistoryFence, String)>;
@@ -186,7 +188,7 @@ impl PendingSelection {
             return None;
         }
         cold.fence
-            .is_current()
+            .content_current()
             .then(|| cold.warm.as_ref().map(|snap| (snap, &cold.candidate)))
             .flatten()
     }
@@ -218,6 +220,7 @@ impl ColdSelection {
             None => (None, None),
         };
         Some(ColdHistory {
+            shown: self.warm.filter(|_| self.fence.content_current()),
             stamp,
             revert_boundary,
             window: self.window.filter(|_| reusable),
@@ -249,6 +252,7 @@ pub(super) fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
         fast_tail: None,
         fence,
         selection: false,
+        shown: None,
     })
 }
 

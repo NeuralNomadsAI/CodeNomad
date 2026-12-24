@@ -406,6 +406,29 @@ captures the live mid-tail bookmark and calls `anchor_in_place` when older rows
 prepend, covered in
 [`cold_progressive.rs`](../packages/rune-app/src/launcher/session_switch_ux_tests/cold_progressive.rs).
 
+When the window gives up and the screen has no row for the conversation, the
+[reader](../packages/rune-app/src/chat/reader/preview.rs) asks for the same fast
+tail once, then for the undo boundary from the session
+(`prefetch_last_messages`). It stays a provisional preview: the window replaces
+it and finds the bookmark untouched. A bookmark on an older message gets no
+preview; rows a filter hides stay hidden. Once the window says nothing will ever
+read the history, the client stops retrying. It is asked again only when its
+rows are dropped or the user retries, and, for a reply it caught under way, when
+a failed read reports again: the live reader does not hold that row. That reading
+replaces only an unfinished reply, never with less than is shown; rows which
+arrive or are sent while it is on its way come after it. When OpenCode answers
+again and the screen has no row, the same read does not wait for the window. A
+read lost to a reconnection or a failure is made once more, no further.
+
+Rows on screen stay until something replaces them: the window, another
+conversation, or the deletion of this one or its project. A preview whose fence closes
+(reconnection, history change, stopped project) loses its authority, not its
+display: it stays provisional, so what a provisional row forbids stays forbidden
+while the window read goes on. Confirmed rows set aside for a preview come back
+instead. A revert made elsewhere drops the preview, whose rows may hold what was
+undone. The empty conversation screen needs a window, or a preview, known to be
+empty.
+
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
 ([`reply.rs`](../packages/rune-app/src/launcher/reply.rs)) or emitting

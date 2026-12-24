@@ -90,6 +90,8 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 - **לא ניתן לקרוא את ההיסטוריה: CodeNomad חייב לרוץ באותה מערכת שבה רץ OpenCode.** OpenCode רץ ב-WSL או במחשב אחר: הפעילו את CodeNomad באותה מערכת.
 - **לא ניתן לקרוא את ההיסטוריה: יש לעדכן את CodeNomad לגרסת OpenCode הזו.** גרסת OpenCode זו שומרת שיחות בצורה שה-CodeNomad שלכם אינו קורא: עדכנו את CodeNomad.
 
+בשני המקרים מוצגות רק ההודעות האחרונות.
+
 ## יומנים ואבחון בטוח {#diagnostics}
 
 1. פתחו את **הגדרות → OpenCode → הצג לוגי OpenCode**. החלון מציג עד 128 KiB מסוף היומן הכללי של מארח הביצוע הנבחר. בחרו **רענן** לקריאה חוזרת.

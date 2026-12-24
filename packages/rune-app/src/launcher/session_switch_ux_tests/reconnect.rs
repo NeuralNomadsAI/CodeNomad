@@ -1,0 +1,139 @@
+//! A conversation clicked while OpenCode reconnects: shown from memory, bound, then installed.
+use super::super::bounded;
+use super::{Gates, SETTLE_DEADLINE, ux_fixture, ux_state};
+use crate::State;
+use rune::{Env, Runtime};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+#[test]
+fn a_click_during_a_reconnection_never_empties_the_copy_on_screen() {
+    click_during_a_reconnection(false);
+}
+
+#[test]
+fn a_click_during_a_reconnection_keeps_a_place_saved_higher_up() {
+    click_during_a_reconnection(true);
+}
+
+async fn frame(rt: &mut Runtime<State>, start: Instant) {
+    rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+    rt.frame(1.0 / 60.0);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+}
+
+fn opened(rt: &Runtime<State>, id: &str) -> bool {
+    crate::workspace::active_session(&rt.state) == Some(id)
+        && rt
+            .state
+            .reader
+            .as_ref()
+            .is_some_and(|reader| !reader.provisional() && reader.has_visible_window())
+}
+
+async fn open(rt: &mut Runtime<State>, start: Instant, id: &str) {
+    rt.update(|s, tx| super::super::choose(s, id.into(), tx));
+    let deadline = Instant::now() + SETTLE_DEADLINE;
+    while !opened(rt, id) {
+        assert!(Instant::now() < deadline, "could not open {id}");
+        frame(rt, start).await;
+    }
+}
+
+fn assert_shown(rt: &mut Runtime<State>, higher_up: bool, step: &str) {
+    assert!(
+        rt.find("history-loading-skeleton").is_none(),
+        "{step}: the copy was replaced by the loading state"
+    );
+    let screen = rt.accessibility_json().to_string();
+    assert!(
+        screen.contains("warm user turn") || screen.contains("warm assistant reply"),
+        "{step}: the screen lost the conversation"
+    );
+    if higher_up {
+        assert_eq!(
+            rt.scroll_at_bottom("history"),
+            Some(false),
+            "{step}: the end of the conversation replaced the saved place"
+        );
+    }
+}
+
+fn click_during_a_reconnection(higher_up: bool) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+
+        open(&mut rt, start, "ses-warm").await;
+        for _ in 0..3 {
+            frame(&mut rt, start).await;
+        }
+        if higher_up {
+            for _ in 0..8 {
+                rt.wheel(700.0, 420.0, 180.0);
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+        }
+        let bounds = rt.state.tool_diff_preferences.history_bounds.get();
+        let reader = rt.state.reader.as_ref().unwrap();
+        let saved = reader.bookmark_at(rt.state.transcript_display.reading(), bounds);
+        open(&mut rt, start, "ses-a").await;
+
+        let (release_placement, placement_gate) = bounded(1);
+        let (release_window, window_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        *gates.window.lock().unwrap() = Some(window_gate);
+        let clicked = Instant::now();
+        rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
+        rt.frame(1.0 / 60.0);
+        assert_shown(&mut rt, higher_up, "on the click");
+
+        // OpenCode comes back while the placement of the click is still being read.
+        for status in ["disconnected", "connected"] {
+            let frame =
+                json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
+            frames.send(frame).await.unwrap();
+        }
+        let connected = json!({"type": "instance.event", "instanceId": "owned", "event": {"type": "server.connected"}});
+        frames.send(connected).await.unwrap();
+        for _ in 0..30 {
+            frame(&mut rt, start).await;
+            assert_shown(&mut rt, higher_up, "reconnecting");
+        }
+        drop(release_placement);
+
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        let mut bound = 0;
+        while bound < 40 {
+            assert!(Instant::now() < deadline, "ses-warm was not bound");
+            frame(&mut rt, start).await;
+            assert_shown(&mut rt, higher_up, "bound, before its window");
+            bound += usize::from(crate::workspace::active_session(&rt.state) == Some("ses-warm"));
+        }
+        assert!(
+            gates.count_after("placement", clicked) >= 2,
+            "the reconnection must have outdated the first placement"
+        );
+
+        drop(release_window);
+        while !opened(&rt, "ses-warm") {
+            assert!(Instant::now() < deadline, "no window for ses-warm");
+            frame(&mut rt, start).await;
+            assert_shown(&mut rt, higher_up, "installing the window");
+        }
+        for _ in 0..5 {
+            frame(&mut rt, start).await;
+            assert_shown(&mut rt, higher_up, "window installed");
+        }
+        if higher_up {
+            assert_eq!(rt.state.reader.as_ref().unwrap().bookmark(), &saved);
+        }
+    });
+}
