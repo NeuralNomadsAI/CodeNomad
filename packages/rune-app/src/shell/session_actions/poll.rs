@@ -1,7 +1,7 @@
 use super::{
     FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
     actions::{apply_deleted_session, apply_renamed_title, leave_deleted_conversation},
-    active_scope, cursor_fingerprint, favorites_retry_delay,
+    active_scope, cursor_fingerprint, deletion, favorites_retry_delay,
     filters::{
         archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
         prune_filtered_selection, save_expansion,
@@ -330,47 +330,51 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // Poll delete writes.
-    let mut single_delete_failed = false;
-    let mut bulk_delete_failed = 0usize;
-    let mut deleted_ids = Vec::new();
+    let mut single_delete_failed = Vec::new();
+    let mut delete_failed = false;
+    let mut deleted = Vec::new();
     let mut remaining_del = Vec::new();
-    let del_writes = std::mem::take(&mut s.session_actions.delete_writes);
-    for (id, return_focus, is_bulk, backend, rx) in del_writes {
-        match rx.try_recv() {
-            Ok(super::DeleteOutcome::Deleted) => {
-                deleted_ids.push((id, return_focus, backend));
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Unauthorized) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                unauthorized_backend = unauthorized_backend.or(Some(backend));
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Failed) | Err(TryRecvError::Closed) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                if is_bulk {
-                    bulk_delete_failed += 1;
-                } else {
-                    single_delete_failed = true;
-                }
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Aborted) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                changed = true;
-            }
+    for mut write in std::mem::take(&mut s.session_actions.delete_writes) {
+        let outcome = match write.outcome.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Closed) => super::DeleteOutcome::Failed,
             Err(TryRecvError::Empty) => {
-                remaining_del.push((id, return_focus, is_bulk, backend, rx))
+                remaining_del.push(write);
+                continue;
+            }
+        };
+        changed = true;
+        match outcome {
+            super::DeleteOutcome::Deleted => deleted.push(write),
+            super::DeleteOutcome::Unknown => {
+                deletion::ask_again(s, &mut write);
+                remaining_del.push(write);
+            }
+            // The row comes back: nothing of it was erased.
+            outcome => {
+                s.session_actions.deleting.remove(&write.id);
+                s.session_actions.deleting_subtrees.remove(&write.id);
+                match outcome {
+                    super::DeleteOutcome::Unauthorized => {
+                        unauthorized_backend = unauthorized_backend.or(Some(write.backend));
+                    }
+                    super::DeleteOutcome::Failed => {
+                        delete_failed = true;
+                        if write.bulk {
+                            s.session_actions.bulk_delete_failed += 1;
+                        } else {
+                            single_delete_failed.push(write.title);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
     s.session_actions.delete_writes = remaining_del;
-    for (id, return_focus, backend) in deleted_ids {
-        s.session_actions.deleting.remove(&id);
-        apply_deleted_session(s, &backend, &id, return_focus, tx);
+    for write in deleted {
+        s.session_actions.deleting.remove(&write.id);
+        apply_deleted_session(s, &write.backend, &write.project.id, &write.id, tx);
     }
     changed |= leave_deleted_conversation(s, tx);
     if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
@@ -380,20 +384,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         workspace::schedule_catalogue_refresh(s);
     }
-    if single_delete_failed {
+    if delete_failed {
+        // The list read settles what the failure leaves open.
+        workspace::schedule_catalogue_refresh(s);
+    }
+    for title in single_delete_failed {
         notifications::emit_outcome(
             s,
             Category::Sessions,
-            None,
+            Some(title).filter(|title| !title.is_empty()),
             t("sessionList.delete.error"),
             true,
         );
     }
-    if bulk_delete_failed > 0 {
-        let count_text = bulk_delete_failed.to_string();
+    // One notice for a batch, once all its deletions have ended.
+    if s.session_actions.bulk_delete_failed > 0
+        && !s.session_actions.delete_writes.iter().any(|w| w.bulk)
+    {
+        let failed = std::mem::take(&mut s.session_actions.bulk_delete_failed);
+        let count_text = failed.to_string();
         let message = catalogue::format(
             locale(),
-            if bulk_delete_failed == 1 {
+            if failed == 1 {
                 "sessionList.bulkDelete.error.one"
             } else {
                 "sessionList.bulkDelete.error.other"

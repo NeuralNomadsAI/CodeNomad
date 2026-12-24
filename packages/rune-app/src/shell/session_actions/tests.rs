@@ -8,6 +8,7 @@ mod deletion;
 mod dialogs_and_expansion;
 mod favorites_retries;
 mod favorites_sync;
+mod pending_deletion;
 mod quota_wait;
 
 fn state_with_sessions(base: &str) -> State {
@@ -34,6 +35,28 @@ fn state_with_sessions(base: &str) -> State {
         ];
     }
     s
+}
+
+/// A deletion already under way, as the confirmation records it.
+fn under_way(
+    s: &mut State,
+    id: &str,
+    bulk: bool,
+    backend: &Backend,
+    outcome: codenomad_client::Receiver<super::DeleteOutcome>,
+) {
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    s.session_actions.deleting.insert(id.into());
+    s.session_actions
+        .delete_writes
+        .push(super::deletion::Write {
+            id: id.into(),
+            project,
+            title: id.into(),
+            bulk,
+            backend: backend.clone(),
+            outcome,
+        });
 }
 
 fn chat_runtime_with_sidebar(base: &str) -> Runtime<State> {

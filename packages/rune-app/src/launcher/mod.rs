@@ -380,7 +380,7 @@ impl Launcher {
         self.adopt_recovered_for = None;
         Some(pending)
     }
-    fn has_pending_selection(&self) -> bool {
+    pub(crate) fn has_pending_selection(&self) -> bool {
         self.pending_selection.is_some()
     }
     fn has_cold_selection(&self) -> bool {

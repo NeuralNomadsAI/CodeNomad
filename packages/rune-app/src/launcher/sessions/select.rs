@@ -409,6 +409,7 @@ fn choose_from_inner(
     {
         return;
     }
+    candidates.retain(|(id, _)| !s.being_deleted(id));
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
@@ -620,9 +621,11 @@ fn choose_from_inner(
 }
 
 pub fn can_visit(s: &State, back: bool) -> bool {
-    s.screen
-        .launcher()
-        .is_some_and(|l| l.visits.steps(back, shown(s)).next().is_some())
+    s.screen.launcher().is_some_and(|l| {
+        l.visits
+            .steps(back, shown(s))
+            .any(|(_, id)| !s.being_deleted(id))
+    })
 }
 
 pub fn visit(s: &mut State, back: bool) {

@@ -1,0 +1,272 @@
+//! What the lists show between the confirmation and OpenCode's answer.
+use super::super::{
+    actions::confirm_delete, fixture_favorites, poll, request_bulk_delete, request_delete,
+};
+use super::state_with_sessions;
+use crate::{State, catalog::Session, shell::sidebar::visible_session_ids, strings, workspace};
+use rune::{Env, Runtime};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::{Arc, Condvar, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Holds a request's answer until the test opens it.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+    fn wait(&self) {
+        let open = self.0.0.lock().unwrap();
+        let _open = self
+            .0
+            .1
+            .wait_timeout_while(open, Duration::from_secs(20), |open| !*open)
+            .unwrap();
+    }
+}
+
+/// Answers `(method, path)` with a status and a body; status 0 drops the connection unanswered.
+fn serve(answer: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let answer = Arc::new(answer);
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let answer = answer.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let mut line = request.split_whitespace();
+                let (method, target) = (line.next().unwrap_or(""), line.next().unwrap_or(""));
+                let path = target.split('?').next().unwrap_or("");
+                let (status, body) = answer(method, path);
+                if status != 0 {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+        }
+    });
+    base
+}
+
+fn session_id(path: &str) -> &str {
+    path.split_once("/instance/api/session/")
+        .map_or("", |(_, id)| id)
+}
+
+fn record(id: &str, title: &str) -> (u16, String) {
+    let body = serde_json::json!({"data": {
+        "id": id, "title": title, "location": {"directory": "/repo"}, "time": {},
+        "listWorktreeSlug": "root",
+    }});
+    (200, body.to_string())
+}
+
+fn gone(id: &str) -> (u16, String) {
+    let body = serde_json::json!({"_tag": "SessionNotFoundError", "sessionID": id});
+    (404, body.to_string())
+}
+
+fn runtime(s: State) -> Runtime<State> {
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| strings::with_locale("en", || crate::view(s, cx)),
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(|s, _| fixture_favorites(s, &[]));
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn rows(ids: &[&str]) -> Vec<Session> {
+    ids.iter()
+        .map(|id| Session {
+            id: (*id).into(),
+            title: (*id).into(),
+        })
+        .collect()
+}
+
+fn run_until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done(&rt.state) {
+        assert!(Instant::now() < deadline, "the deletion did not settle");
+        rt.update(|s, tx| {
+            let _ = crate::launcher::poll(s, tx);
+            let _ = poll(s, tx);
+        });
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn delete(rt: &mut Runtime<State>, id: &str) {
+    rt.update(|s, tx| {
+        request_delete(s, id.into(), id.into(), None, tx);
+        confirm_delete(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn a_row_is_hidden_until_the_answer_and_a_refusal_puts_it_back_in_place() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let base = serve(move |method, path| match method {
+        "DELETE" => {
+            held.wait();
+            (409, "{}".into())
+        }
+        _ if session_id(path) == "second" => record("second", "second"),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    s.screen.launcher_mut().unwrap().sessions = rows(&["first", "second", "third"]);
+    let mut rt = runtime(s);
+
+    delete(&mut rt, "second");
+    assert_eq!(visible_session_ids(&rt.state), ["first", "third"]);
+
+    gate.open();
+    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["first", "second", "third"]);
+    assert_eq!(rt.state.notifications.queued_messages().len(), 1);
+}
+
+#[test]
+fn the_shown_conversation_is_left_once_and_neither_the_event_nor_the_answer_moves_again() {
+    let (answer, load) = (Gate::default(), Gate::default());
+    let (answered, loaded) = (answer.clone(), load.clone());
+    let base = serve(move |method, path| match method {
+        "DELETE" => {
+            answered.wait();
+            (204, String::new())
+        }
+        _ if session_id(path) == "second" => {
+            loaded.wait();
+            record("second", "second")
+        }
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    backend.workspace = project.id;
+    backend.session = "first".into();
+    let _ = workspace::bound(&mut s, &backend);
+    s.screen.show_chat();
+    s.phase = crate::Phase::Ready;
+    let mut rt = runtime(s);
+
+    delete(&mut rt, "first");
+    let ticket = rt.state.notifications.navigation_ticket();
+    assert_eq!(visible_session_ids(&rt.state), ["second"]);
+
+    // OpenCode announces the deletion before it answers.
+    rt.update(|s, tx| {
+        let (events, incoming) = codenomad_client::bounded(1);
+        s.incoming = Some(incoming);
+        events
+            .try_send(crate::transport::Event::SessionDeleted)
+            .unwrap();
+        crate::chat::events::poll_chat(s, 8);
+        let _ = poll(s, tx);
+    });
+    // The answer arrives while the neighbour is still loading.
+    answer.open();
+    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    load.open();
+    run_until(&mut rt, |s| workspace::active_session(s) == Some("second"));
+    assert_eq!(rt.state.notifications.navigation_ticket(), ticket);
+    assert_eq!(visible_session_ids(&rt.state), ["second"]);
+}
+
+#[test]
+fn a_bulk_deletion_hides_every_row_and_a_slow_or_refused_one_holds_no_other() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let base = serve(move |method, path| {
+        let id = session_id(path);
+        match (method, id) {
+            ("DELETE", "ses_1") => {
+                held.wait();
+                (204, String::new())
+            }
+            ("DELETE", "ses_2") => (409, "{}".into()),
+            ("DELETE", _) => (204, String::new()),
+            ("GET", "ses_1" | "ses_2" | "ses_3") => record(id, id),
+            _ => (200, r#"{"data":[]}"#.into()),
+        }
+    });
+    let mut s = state_with_sessions(&base);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let l = s.screen.launcher_mut().unwrap();
+    l.sessions = rows(&["ses_1", "ses_2", "ses_3"]);
+    l.show_search = true;
+    l.search.text = "ses".into();
+    let mut rt = runtime(s);
+    rt.update(|s, _| {
+        let members = rows(&["ses_1", "ses_2", "ses_3"])
+            .into_iter()
+            .zip([30, 20, 10])
+            .map(|(session, updated)| codenomad_client::catalog::Member {
+                session,
+                directory: "/repo".into(),
+                parent: None,
+                updated,
+                archived: false,
+                interrupted_idle: None,
+            })
+            .collect();
+        crate::launcher::search::receive_fixture(s, members);
+    });
+    assert_eq!(project.path, "/repo");
+
+    rt.update(|s, tx| {
+        let ids = vec!["ses_1".into(), "ses_2".into(), "ses_3".into()];
+        request_bulk_delete(s, ids, None, tx);
+        confirm_delete(s, tx);
+    });
+    assert!(visible_session_ids(&rt.state).is_empty());
+
+    run_until(&mut rt, |s| s.session_actions.delete_writes.len() == 1);
+    assert_eq!(visible_session_ids(&rt.state), ["ses_2"]);
+
+    gate.open();
+    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["ses_2"]);
+    assert_eq!(rt.state.notifications.queued_messages().len(), 1);
+}
+
+#[test]
+fn a_lost_answer_is_settled_by_reading_the_conversation() {
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let base = serve(move |method, path| match (method, session_id(path)) {
+        ("DELETE", _) => (0, String::new()),
+        // OpenCode is away for the first read.
+        ("GET", "second") if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
+            (502, "{}".into())
+        }
+        ("GET", "second") => gone("second"),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut rt = runtime(state_with_sessions(&base));
+
+    delete(&mut rt, "second");
+    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["first"]);
+    assert!(rt.state.notifications.queued_messages().is_empty());
+}

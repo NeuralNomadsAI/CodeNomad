@@ -1,4 +1,5 @@
 use super::super::{fixture_favorites, poll};
+use super::under_way;
 use crate::{backend::Backend, catalog::Session, workspace};
 
 #[test]
@@ -20,14 +21,8 @@ fn bulk_delete_abort_clears_remaining_without_inflating_error_count() {
         // A non-auth failure aborting subsequent items must report only the single failed item.
         let (tx4, rx4) = codenomad_client::bounded(1);
         let (tx5, rx5) = codenomad_client::bounded(1);
-        s.session_actions.deleting.insert("ses_4".into());
-        s.session_actions.deleting.insert("ses_5".into());
-        s.session_actions
-            .delete_writes
-            .push(("ses_4".into(), None, true, backend.clone(), rx4));
-        s.session_actions
-            .delete_writes
-            .push(("ses_5".into(), None, true, backend.clone(), rx5));
+        under_way(s, "ses_4", true, &backend, rx4);
+        under_way(s, "ses_5", true, &backend, rx5);
         let _ = tx4.try_send(super::super::DeleteOutcome::Failed);
         let _ = tx5.try_send(super::super::DeleteOutcome::Aborted);
         let _ = poll(s, tx);
@@ -44,18 +39,9 @@ fn bulk_delete_abort_clears_remaining_without_inflating_error_count() {
         let (tx1, rx1) = codenomad_client::bounded(1);
         let (tx2, rx2) = codenomad_client::bounded(1);
         let (tx3, rx3) = codenomad_client::bounded(1);
-        s.session_actions.deleting.insert("ses_1".into());
-        s.session_actions.deleting.insert("ses_2".into());
-        s.session_actions.deleting.insert("ses_3".into());
-        s.session_actions
-            .delete_writes
-            .push(("ses_1".into(), None, true, backend.clone(), rx1));
-        s.session_actions
-            .delete_writes
-            .push(("ses_2".into(), None, true, backend.clone(), rx2));
-        s.session_actions
-            .delete_writes
-            .push(("ses_3".into(), None, true, backend.clone(), rx3));
+        under_way(s, "ses_1", true, &backend, rx1);
+        under_way(s, "ses_2", true, &backend, rx2);
+        under_way(s, "ses_3", true, &backend, rx3);
         let _ = tx1.try_send(super::super::DeleteOutcome::Unauthorized);
         let _ = tx2.try_send(super::super::DeleteOutcome::Aborted);
         let _ = tx3.try_send(super::super::DeleteOutcome::Aborted);
@@ -158,14 +144,8 @@ fn partial_and_same_tick_bulk_delete_flush_refresh_and_skip_siblings() {
         // Partial batch: ses_1 deletes on tick 1 while ses_2 is still in flight, then ses_2 fails.
         let (tx1, rx1) = codenomad_client::bounded(1);
         let (tx2, rx2) = codenomad_client::bounded(1);
-        s.session_actions.deleting.insert("ses_1".into());
-        s.session_actions.deleting.insert("ses_2".into());
-        s.session_actions
-            .delete_writes
-            .push(("ses_1".into(), None, true, backend.clone(), rx1));
-        s.session_actions
-            .delete_writes
-            .push(("ses_2".into(), None, true, backend.clone(), rx2));
+        under_way(s, "ses_1", true, &backend, rx1);
+        under_way(s, "ses_2", true, &backend, rx2);
         let _ = tx1.try_send(super::super::DeleteOutcome::Deleted);
         let _ = poll(s, tx);
         assert!(

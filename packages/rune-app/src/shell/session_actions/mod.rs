@@ -1,5 +1,6 @@
 //! Session row actions: favorites, rename modal, archive/restore, and confirmed delete.
 mod actions;
+mod deletion;
 mod dialogs;
 mod filters;
 mod poll;
@@ -207,6 +208,8 @@ enum DeleteOutcome {
     Failed,
     Unauthorized,
     Aborted,
+    /// Neither the server nor OpenCode could be asked what became of it.
+    Unknown,
 }
 
 #[derive(Default)]
@@ -237,13 +240,8 @@ pub(crate) struct Host {
     deleting: HashSet<String>,
     deleting_subtrees: HashMap<String, Vec<String>>,
     delete_refresh_pending: bool,
-    delete_writes: Vec<(
-        String,
-        Option<String>,
-        bool,
-        Backend,
-        Receiver<DeleteOutcome>,
-    )>,
+    delete_writes: Vec<deletion::Write>,
+    bulk_delete_failed: usize,
     /// The shown conversation OpenCode says was deleted, until `poll` leaves it.
     deleted_elsewhere: Option<String>,
     rename: Option<Box<RenameDialog>>,
@@ -273,6 +271,13 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    /// The requested deletions, for the caches of lists that leave them out.
+    pub(crate) fn deleting_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.deleting.iter().cloned().collect();
+        ids.sort_unstable();
+        ids
+    }
+
     pub(crate) fn note_deleted_elsewhere(&mut self, session_id: &str) {
         self.deleted_elsewhere = Some(session_id.to_owned());
     }
@@ -318,10 +323,8 @@ impl Host {
         self.favorite_writes.clear();
         self.archiving.clear();
         self.archive_writes.clear();
-        self.deleting.clear();
-        self.deleting_subtrees.clear();
-        self.delete_refresh_pending = false;
-        self.delete_writes.clear();
+        // Deletions under way outlive the scope: a reconnect or a project switch keeps their
+        // rows hidden until the answer.
         self.rename = None;
         self.delete_confirm = None;
         self.expanded = restored.expanded;

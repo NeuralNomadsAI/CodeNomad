@@ -7,6 +7,10 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+/// A big conversation takes OpenCode minutes to delete. The request ends with its answer or with
+/// the connection, which TCP keepalive watches; this cap only frees a task nothing else would.
+const DELETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// Returns true when a session action HTTP error came from HTTP 401 Unauthorized.
 pub fn is_unauthorized(err: &(dyn std::error::Error + 'static)) -> bool {
     err.downcast_ref::<reqwest::Error>()
@@ -341,6 +345,27 @@ impl Backend {
             .await
     }
 
+    /// What became of a deletion that did not answer with success: gone only if OpenCode says the
+    /// conversation is not found. `Err` while neither the server nor OpenCode can be asked.
+    pub async fn session_is_gone(&self, project: &Project, session_id: &str) -> Result<bool> {
+        let Err(error) = self.read_session_parent(project, session_id).await else {
+            return Ok(false);
+        };
+        if let Some(missing) = error.downcast_ref::<crate::catalog::SessionMissing>() {
+            return Ok(missing.is_deleted());
+        }
+        match error.downcast_ref::<reqwest::Error>() {
+            Some(failed)
+                if failed.status().is_none_or(|status| {
+                    status.is_server_error() || status == reqwest::StatusCode::UNAUTHORIZED
+                }) =>
+            {
+                Err(error)
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Delete a session (`DELETE /workspaces/{id}/instance/api/session/{session}`).
     pub async fn delete_session(&self, project: &Project, session_id: &str) -> Result<()> {
         self.delete_session_at(project, session_id, None).await
@@ -355,10 +380,13 @@ impl Backend {
         if !valid_id(session_id) {
             return Err("invalid session id".into());
         }
-        let request = self.client.delete(format!(
-            "{}workspaces/{}/instance/api/session/{session_id}",
-            self.base, project.id
-        ));
+        let request = self
+            .client
+            .delete(format!(
+                "{}workspaces/{}/instance/api/session/{session_id}",
+                self.base, project.id
+            ))
+            .timeout(DELETE_TIMEOUT);
         let request = match directory {
             Some(directory) => request.query(&[("directory", directory)]),
             None => request,
