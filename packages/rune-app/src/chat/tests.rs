@@ -152,7 +152,7 @@ fn send_click_shares_a_frame_with_connection_loss() {
         rt.pointer_up(x, y);
         out.try_send(Event::ConnectionLost).unwrap();
         if revoke {
-            out.try_send(Event::Failed).unwrap();
+            out.try_send(Event::Failed(false)).unwrap();
         }
         rt.frame(1.0 / 60.0);
 
@@ -299,7 +299,7 @@ fn deferred_alternate_send_surfaces_refusal_after_authority_loss() {
         .expect("alternate-send menu item");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
-    out.try_send(Event::Failed).unwrap();
+    out.try_send(Event::Failed(false)).unwrap();
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
 
@@ -696,7 +696,11 @@ fn growth_rows_stack_never_has_following_siblings_in_empty_or_filled_session() {
 
 #[test]
 fn disconnect_events_mark_agent_pending_lanes_offline_until_fresh_reads() {
-    for event in [Event::Reconnecting, Event::ConnectionLost, Event::Failed] {
+    for event in [
+        Event::Reconnecting,
+        Event::ConnectionLost,
+        Event::Failed(false),
+    ] {
         let mut rt = runtime();
         let (out, incoming) = bounded(16);
         let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));

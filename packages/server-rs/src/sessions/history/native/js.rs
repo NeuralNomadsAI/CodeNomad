@@ -1,5 +1,6 @@
 //! A message's JSON as JavaScript reads it. Search matches tool arguments in the text
-//! `JSON.stringify` gives them, so object order and number spelling follow JavaScript.
+//! `JSON.stringify` gives them and cleanup hashes content as the browser writes it, so object
+//! order and number spelling follow JavaScript.
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use std::{borrow::Cow, cell::Cell, fmt};
 
@@ -75,6 +76,58 @@ impl<'a> Js<'a> {
     }
 }
 
+impl Js<'_> {
+    /// Whether a key holds the mark of [`mask_for_writing`], which does not sort as the surrogate
+    /// it stands for.
+    pub(super) fn masked_key(&self) -> bool {
+        match self {
+            Self::Arr(items) => items.iter().any(Js::masked_key),
+            Self::Obj(entries) => entries.iter().any(|(key, value)| key.contains(MASK) || value.masked_key()),
+            _ => false,
+        }
+    }
+
+    /// Appends what `canonicalContent` (`revision.ts`) writes: `stringify` with sorted keys.
+    pub(super) fn canonical(&self, out: &mut String) {
+        match self {
+            Self::Arr(items) => {
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    item.canonical(out);
+                }
+                out.push(']');
+            }
+            Self::Obj(entries) => {
+                let fields = entries.iter().map(|(key, value)| (key.as_ref(), value)).collect();
+                canonical_object(fields, out, |value, out| value.canonical(out));
+            }
+            _ => self.stringify(out),
+        }
+    }
+}
+
+/// An object as `canonicalContent` writes it: array-index keys in numeric order, then the others
+/// by their UTF-16 units.
+pub(super) fn canonical_object<T>(mut fields: Vec<(&str, T)>, out: &mut String, write: impl Fn(&T, &mut String)) {
+    fields.sort_by(|(a, _), (b, _)| {
+        let rank = |key: &str| array_index(key).map_or((1, 0), |index| (0, index));
+        rank(a).cmp(&rank(b)).then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
+    });
+    out.push('{');
+    for (at, (key, value)) in fields.iter().enumerate() {
+        if at > 0 {
+            out.push(',');
+        }
+        quote(key, out);
+        out.push(':');
+        write(value, out);
+    }
+    out.push('}');
+}
+
 fn array_index(key: &str) -> Option<u32> {
     let index = key.parse::<u32>().ok().filter(|index| *index != u32::MAX)?;
     (index.to_string() == key).then_some(index)
@@ -125,9 +178,51 @@ fn number(value: f64, out: &mut String) {
     }
 }
 
+/// Stands for an unpaired surrogate, followed by its four hex digits. A noncharacter.
+const MASK: char = '\u{fdd0}';
+
 /// Replaces unpaired surrogate escapes, which `JSON.parse` accepts and `serde_json` refuses.
 /// `None` when the text has none.
 pub(super) fn without_lone_surrogates(raw: &str) -> Option<String> {
+    replace_lone_surrogates(raw, |_, out| out.push_str("\\ufffd"))
+}
+
+/// Like [`without_lone_surrogates`], keeping which surrogate it was for [`unmask_lone_surrogates`].
+pub(super) fn mask_lone_surrogates(raw: &str) -> Option<String> {
+    replace_lone_surrogates(raw, |unit, out| out.push_str(&format!("\\ufdd0{unit:04x}")))
+}
+
+/// [`mask_lone_surrogates`] for text that is hashed or measured as it would be written back. Text
+/// already holding the mark would be unmasked into a surrogate, so it is made unreadable.
+pub(super) fn mask_for_writing(raw: &str) -> Option<String> {
+    let escaped = |(at, _)| raw.get(at + 2..at + 6).is_some_and(|hex| hex.eq_ignore_ascii_case("fdd0"));
+    if raw.contains(MASK) || raw.match_indices("\\u").any(escaped) {
+        // Valid JSON that [`parse`] refuses for its repeated key, so the read falls back.
+        return Some(r#"{"":0,"":0}"#.to_owned());
+    }
+    mask_lone_surrogates(raw)
+}
+
+/// Gives the written JSON of masked text the escapes `JSON.stringify` writes.
+pub(super) fn unmask_lone_surrogates(written: String) -> String {
+    if !written.contains(MASK) {
+        return written;
+    }
+    let mut pieces = written.split(MASK);
+    let mut out = pieces.next().unwrap_or_default().to_owned();
+    for piece in pieces {
+        let surrogate = piece.get(..4).and_then(|hex| u16::from_str_radix(hex, 16).ok());
+        if surrogate.is_some_and(|unit| (0xd800..=0xdfff).contains(&unit)) {
+            out.push_str("\\u");
+        } else {
+            out.push(MASK);
+        }
+        out.push_str(piece);
+    }
+    out
+}
+
+fn replace_lone_surrogates(raw: &str, replace: impl Fn(u16, &mut String)) -> Option<String> {
     if !raw.contains("\\ud") && !raw.contains("\\uD") {
         return None;
     }
@@ -144,9 +239,9 @@ pub(super) fn without_lone_surrogates(raw: &str) -> Option<String> {
         }
         match unit(at) {
             Some(0xd800..=0xdbff) if matches!(unit(at + 6), Some(0xdc00..=0xdfff)) => at += 12,
-            Some(0xd800..=0xdfff) => {
+            Some(surrogate @ 0xd800..=0xdfff) => {
                 out.push_str(&raw[copied..at]);
-                out.push_str("\\ufffd");
+                replace(surrogate, &mut out);
                 at += 6;
                 copied = at;
             }

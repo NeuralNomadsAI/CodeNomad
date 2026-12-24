@@ -1,5 +1,6 @@
 //! Session composer view and input ownership.
 mod actions;
+pub(crate) mod agents_refresh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod aside_and_focus_tests;
 mod auto_session;

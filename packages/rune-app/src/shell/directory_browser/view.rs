@@ -410,7 +410,8 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         )
         .open(true)
         .click_outside(true)
-        // Routes Escape from focusable header/dialog controls (modal-surface focus tracked in anomalyco/rune#10808).
+        // Keys from the header or the panel itself miss the body handler; Escape there must not
+        // dismiss the browser while the new-folder prompt is open.
         .on_key(move |s: &mut State, event, tx| {
             s.current_scope(&dialog_key_scope)
                 && with_locale(render_locale, || handle_key(s, event, tx))

@@ -517,26 +517,12 @@ fn stale_click_on_replaced_same_id_and_stale_copy_are_blocked() {
 }
 
 #[test]
-fn guarded_projections_keep_approvals_closed_while_preserving_reject_shortcuts_and_reason() {
-    let cases = [
-        deferred_shell_auto("g_def", "ses_own"),
-        {
-            let mut perm = base_permission("g_unavail", "ses_own", "shell");
-            perm.detail = Some(PermissionReviewDetail::Unavailable);
-            perm
-        },
-        loaded_auto(
-            "g_auto",
-            "ses_own",
-            "shell",
-            AutomationTrigger::Every {
-                every: "1h".into(),
-                tz: Some("UTC".into()),
-            },
-            AutomationPayload::Command("rm -rf ./tmp".into()),
-        ),
-        loaded_artifact("g_pub", "ses_own", ArtifactVisibility::Public),
-    ];
+fn loaded_details_open_approval_and_missing_details_keep_only_reject() {
+    let cases = [deferred_shell_auto("g_def", "ses_own"), {
+        let mut perm = base_permission("g_unavail", "ses_own", "shell");
+        perm.detail = Some(PermissionReviewDetail::Unavailable);
+        perm
+    }];
 
     for perm in cases {
         let id = perm.id.clone();
@@ -591,6 +577,35 @@ fn guarded_projections_keep_approvals_closed_while_preserving_reject_shortcuts_a
             Ok(PendingJob::Act(Action::Permission(pid, decision, _, None, None), _))
                 if pid == id && decision == "reject"
         ));
+    }
+
+    // Once displayed, either kind can be approved, and the reply carries what was shown.
+    let loaded = [
+        loaded_auto(
+            "g_auto",
+            "ses_own",
+            "shell",
+            AutomationTrigger::Every {
+                every: "1h".into(),
+                tz: Some("UTC".into()),
+            },
+            AutomationPayload::Command("rm -rf ./tmp".into()),
+        ),
+        loaded_artifact("g_pub", "ses_own", ArtifactVisibility::Public),
+    ];
+    for perm in loaded {
+        for (button, expected) in [("allow_once", "once"), ("allow_always", "always")] {
+            let shown = perm.clone();
+            let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
+                ui.apply_permissions(Some(vec![shown]));
+            });
+            click(&mut rt, button);
+            assert!(matches!(
+                perm_rx.try_recv(),
+                Ok(PendingJob::Act(Action::Permission(pid, decision, _, Some(review), None), _))
+                    if pid == perm.id && decision == expected && review.detail == perm.detail
+            ));
+        }
     }
 
     // Ctrl+Enter inside reject reason textarea submits rejection with typed reason.

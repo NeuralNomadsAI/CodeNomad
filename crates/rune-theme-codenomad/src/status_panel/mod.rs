@@ -5,7 +5,12 @@
 //! - Customize trigger beside right-panel tabs, customization popover, section drag handles
 //! - Compact small-caps token metric chips
 
-use rune::Icon;
+use crate::{
+    Space,
+    chip::{Chip, ChipTone},
+    layout, tokens,
+};
+use rune::{El, Icon, TextStyle};
 
 mod automations;
 mod customize;
@@ -23,7 +28,6 @@ mod tests;
 pub use crate::icons::{MORE_HORIZONTAL, PAUSE, PLAY, TRASH_2};
 pub use automations::{
     AutomationBadgeTone, automation_row, automations_block, automations_done_toggle_with_clear,
-    status_badge_pill,
 };
 pub use customize::{
     Move, Offer, Press, customization_disclosure, customization_divider, customization_item_row,
@@ -55,6 +59,17 @@ pub use sections::{
 use sections::{token_metric_chip, token_metrics_row};
 
 const SCOPE_COL_WIDTH: f32 = 48.0;
+
+/// The small status pill of job, automation and Goal rows.
+pub(crate) fn compact_badge(label: &str, tone: ChipTone) -> El {
+    let t = tokens(layout::dark());
+    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
+    Chip::new(label)
+        .tone(tone)
+        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
+        .font(badge_font)
+        .build()
+}
 
 pub static SETTINGS_2: Icon = Icon {
     name: "lucide-settings-2",

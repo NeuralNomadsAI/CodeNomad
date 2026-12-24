@@ -1,6 +1,7 @@
 //! Saved Mission configurations (`missionModels`) section matching `MissionModelLibrary`.
-use super::{ConfigContext, ConfigEffects, Picker, pickers::push_unique_label};
+use super::{ConfigContext, ConfigEffects, Picker};
 use crate::{
+    model_picker::mission::push_unique_label,
     platform,
     settings::preferences::{Owner, Preferences},
     strings::t,

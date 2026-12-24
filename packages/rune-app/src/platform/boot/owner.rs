@@ -19,61 +19,19 @@ fn drain_close_reason(rx: &mpsc::Receiver<HostCommand>, child: &crate::host::Chi
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_owner_loop<C>(
     ctx: &mut C,
     rx: &mpsc::Receiver<HostCommand>,
-    force_stop: &AtomicBool,
-    #[cfg(not(mobile))] keep_alive_while_attached: bool,
-    #[cfg(not(mobile))] poll_interval: std::time::Duration,
-    #[cfg(not(mobile))] mut has_attached: impl FnMut() -> bool,
-    #[cfg(not(mobile))] mut try_retire: impl FnMut() -> bool,
-    mut child_exited: impl FnMut(&mut C) -> bool,
     mut on_close_reason: impl FnMut(&mut C, String),
     mut on_renew: impl FnMut(&mut C, codenomad_client::Sender<crate::host::ManagedRenewal>),
 ) {
-    let mut forced = force_stop.load(Ordering::SeqCst);
-    while !forced {
-        match rx.recv() {
-            Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
-            Ok(HostCommand::Stop { force }) => {
-                forced = force || force_stop.load(Ordering::SeqCst);
-                break;
-            }
-            Ok(HostCommand::Renew(reply)) => on_renew(ctx, reply),
-            Err(_) => break,
+    while let Ok(command) = rx.recv() {
+        match command {
+            HostCommand::CloseReason(detail) => on_close_reason(ctx, detail),
+            HostCommand::Renew(reply) => on_renew(ctx, reply),
+            HostCommand::Stop => break,
         }
     }
-    #[cfg(mobile)]
-    let _ = forced;
-    #[cfg(not(mobile))]
-    if keep_alive_while_attached && !forced && !force_stop.load(Ordering::SeqCst) {
-        loop {
-            while !force_stop.load(Ordering::SeqCst) && !child_exited(ctx) && has_attached() {
-                match rx.recv_timeout(poll_interval) {
-                    Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
-                    Ok(HostCommand::Stop { force: true }) => return,
-                    Ok(HostCommand::Stop { force: false })
-                    | Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Ok(HostCommand::Renew(reply)) => on_renew(ctx, reply),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        std::thread::sleep(poll_interval);
-                    }
-                }
-            }
-            if force_stop.load(Ordering::SeqCst) || child_exited(ctx) {
-                break;
-            }
-            // Close the TOCTOU window between `has_attached() == false` and releasing the
-            // coordinator: advertise `Inactive` first, then re-verify no attached window
-            // acquired the lock before that state became visible.
-            if try_retire() {
-                break;
-            }
-        }
-    }
-    #[cfg(mobile)]
-    let _ = &mut child_exited;
 }
 
 pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>> {
@@ -91,10 +49,8 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
     })?;
     let (out, input) = codenomad_client::bounded(1);
     let stopping = Arc::new(AtomicBool::new(false));
-    let force_stop = Arc::new(AtomicBool::new(false));
     let (commands, rx) = mpsc::channel();
     let registry_stopping = stopping.clone();
-    let registry_force = force_stop.clone();
     let registry_commands = commands.clone();
     let worker = std::thread::spawn(move || {
         let result = plan.and_then(|plan| {
@@ -165,14 +121,9 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 }
             };
             let guard = LocalHost {
-                owned: true,
                 stopping: stopping.clone(),
                 commands: Some(commands),
                 state_directory,
-                #[cfg(not(mobile))]
-                attach_scope: None,
-                #[cfg(not(mobile))]
-                attach_hold: None,
                 #[cfg(not(mobile))]
                 detached_data_dir: None,
             };
@@ -182,16 +133,6 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 run_owner_loop(
                     &mut child,
                     &rx,
-                    &force_stop,
-                    #[cfg(not(mobile))]
-                    false,
-                    #[cfg(not(mobile))]
-                    std::time::Duration::from_millis(50),
-                    #[cfg(not(mobile))]
-                    || false,
-                    #[cfg(not(mobile))]
-                    || true,
-                    |child| child.has_exited(),
                     |child, detail| child.log_close_reason(&detail),
                     |child, reply| {
                         let renewed = if child_cancel.load(Ordering::SeqCst) {
@@ -217,11 +158,10 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             wake();
         }
     });
-    workers().lock().unwrap().owners.push((
-        registry_stopping,
-        registry_force,
-        registry_commands,
-        worker,
-    ));
+    workers()
+        .lock()
+        .unwrap()
+        .owners
+        .push((registry_stopping, registry_commands, worker));
     Some(input)
 }

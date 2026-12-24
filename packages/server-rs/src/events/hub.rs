@@ -58,6 +58,8 @@ pub struct Hub {
     retained: AtomicUsize,
     pub shutdown: CancellationToken,
     pub subscriber_change: Notify,
+    /// Cleanups this server committed, for the daemon's event pipeline.
+    pub committed: crate::sessions::pruned::Committed,
 }
 
 impl Hub {

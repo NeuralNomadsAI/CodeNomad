@@ -161,7 +161,7 @@ A running row has a **Stop** button that stops that job without a confirmation; 
 
 Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
-1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact.
+1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact. A long conversation takes a while to copy: the button shows it running and you can keep working. The copy opens when ready if you are still on the original; otherwise it appears in the session list.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
 3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
 

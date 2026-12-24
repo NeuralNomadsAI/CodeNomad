@@ -168,21 +168,18 @@ impl CalendarEditor {
         let notes_trimmed = self.notes.text.trim();
         let launch = self.schedule.changed_policy()?;
         let template = (self.template != self.initial_template).then_some(self.template);
-        let profiles = if self.profiles != self.initial_profiles {
-            let Some(profiles) = self.profiles.as_ref() else {
-                return Err("missions.recurrence.profilesRequired");
-            };
-            if template.is_none()
-                && profiles
-                    .validate_explicit_for_template(self.template)
-                    .is_err()
-            {
-                return Err("missions.recurrence.profilesRequired");
-            }
-            Some(profiles.clone())
-        } else {
-            None
-        };
+        let profiles = (self.profiles != self.initial_profiles)
+            .then(|| self.profiles.clone().unwrap_or_default());
+        if template.is_some() || profiles.is_some() {
+            self.profiles
+                .clone()
+                .unwrap_or_default()
+                .validate_for_template(self.template)
+                .map_err(|_| match self.template {
+                    Template::Compare => "missions.compare.compare-models-required",
+                    _ => "missions.control.mutation.error",
+                })?;
+        }
         checked_request(
             CalendarConfiguration {
                 title: (title_trimmed != self.initial_title).then(|| title_trimmed.to_owned()),
@@ -210,14 +207,9 @@ fn checked_request(
         directory: None,
         paused,
     };
-    request.validate().map_err(|err| {
-        let text = err.to_string();
-        if text.contains("profile") || text.contains("model") {
-            "missions.recurrence.profilesRequired"
-        } else {
-            "missions.control.mutation.error"
-        }
-    })?;
+    request
+        .validate()
+        .map_err(|_| "missions.control.mutation.error")?;
     Ok(request)
 }
 

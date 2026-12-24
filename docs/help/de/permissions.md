@@ -58,7 +58,7 @@ Geschützte Anfragen für geplante unbeaufsichtigte Automatisierungen und Artefa
 - **Unbeaufsichtigte Automatisierungen** zeigen den Hinweis **Geplante unbeaufsichtigte Ausführung**, den Namen unter **Automatisierung**, den **Auslöser** (`at`, `every` oder `cron` samt Zeitzone, sofern gesetzt) sowie entweder den genauen **Shell-Befehl** oder den genauen **Code** zusammen mit allen angegebenen **Werkzeugen**. Lange Befehle oder langer Code werden in Seiten aufgeteilt (**Vorherige Seite** / **Nächste Seite**) mit eigener Aktion **Befehl kopieren** / **Code kopieren**, getrennt von jedem **Angefordertes Diff**. Drücken Sie `Tab`, um den Fokus auf den Befehl, den Code, eine lange Werkzeugliste oder das Diff zu setzen, und scrollen Sie die angezeigte Seite mit den Pfeiltasten oder `Page Up`/`Page Down`.
 - **Artefakt-Veröffentlichungen** zeigen **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), **Titel**, **Anbieter** und **Ziel**.
 
-Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben** bleiben bei geschützten Automatisierungs- und Veröffentlichungsanfragen auch nach dem Laden aller Details (und immer, wenn Details nicht verfügbar sind) deaktiviert. **Ablehnen** mit optionalem Feedback bleibt verfügbar.
+Sobald die Details geladen sind, werden **Einmalig erlauben** und **Immer erlauben** verfügbar. Wenn Befehl, Code oder Diff mehrere Seiten umfassen, gehen Sie zuerst bis zur letzten Seite oder kopieren Sie den vollständigen Text. Wenn Details nicht verfügbar sind, können Sie nur **Ablehnen**, mit optionalem Feedback.
 
 ## Berechtigungsbelege lesen {#permission-receipts}
 

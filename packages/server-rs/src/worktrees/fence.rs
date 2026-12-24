@@ -138,6 +138,17 @@ impl Drop for Entered {
         IDLE.notify_waiters();
     }
 }
+impl Entered {
+    /// Keeps only the session admissions. A write that lasts must not hold a checkout: a worktree
+    /// deletion would wait for it while refusing every other conversation there.
+    pub(crate) fn release_directories(&mut self) {
+        let (sessions, directories): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.0).into_iter().partition(|key| key.starts_with("session:"));
+        self.0 = sessions;
+        release(&mut STATE.lock().unwrap().active, &directories);
+        IDLE.notify_waiters();
+    }
+}
 /// `enter`: `None` while any of `directories` overlaps a deletion in progress.
 pub fn enter(directories: &[String]) -> Option<Entered> {
     enter_checked(directories).ok()

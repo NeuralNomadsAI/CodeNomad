@@ -149,12 +149,13 @@ impl Actions {
     pub(crate) fn report_session_prune_error(
         &mut self,
         scope: &Rc<()>,
+        title: &'static str,
         message: String,
         return_focus: Option<String>,
     ) {
         self.push_error(ActionError {
             scope: Rc::downgrade(scope),
-            title: "commands.removeSessionTechnicalParts.failed.title",
+            title,
             message: ErrorMessage::Text(message),
             return_focus: return_focus.map(ReturnFocus::Control),
         });
@@ -193,6 +194,14 @@ impl Actions {
         self.window = rows.last().map_or(Window::Unverified, |last| {
             Window::Admitted(rows.len(), last.id.clone())
         });
+    }
+
+    /// Admits preview rows cut where they were read. It never reopens a window closed by a change,
+    /// such as an undo made here before its event.
+    pub(crate) fn admit_preview(&mut self, rows: &[Row]) {
+        if !matches!(self.window, Window::Invalidated | Window::Rechecking(..)) {
+            self.admit_window(rows);
+        }
     }
 
     pub(in crate::chat) fn revoke_window(&mut self) {
@@ -253,7 +262,6 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
-            navigation: 0,
             draft_at_start: super::empty_draft_snapshot(),
         });
     }
@@ -326,7 +334,6 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
-            navigation: 0,
             draft_at_start: super::empty_draft_snapshot(),
         });
     }
@@ -367,9 +374,9 @@ fn settled(s: &State) -> bool {
 
 pub(crate) fn has_authoritative_history(s: &State) -> bool {
     crate::launcher::pending_selection(s).is_none()
-        && s.reader
-            .as_ref()
-            .is_none_or(|reader| !reader.provisional() && !reader.reconnect_sync_pending())
+        && s.reader.as_ref().is_none_or(|reader| {
+            !reader.provisional() && !reader.reconnect_sync_pending() && !reader.unreadable()
+        })
 }
 
 #[cfg(test)]
@@ -425,4 +432,23 @@ fn seed_backend_replaces_stale_connection_or_worktree_without_refreshing() {
     );
     assert!(actions.boundary.is_none());
     assert!(!actions.refresh_boundary);
+}
+
+#[cfg(test)]
+#[test]
+fn a_preview_never_reopens_a_window_closed_by_a_change() {
+    let row = serde_json::json!({"id": "m-1", "type": "user", "text": "undone"});
+    let rows: Vec<Row> = vec![crate::history::decode_message(&row).unwrap().into()];
+
+    let mut actions = Actions::default();
+    actions.invalidate_boundary();
+    actions.admit_preview(&rows);
+    assert!(actions.visible(&rows).is_empty(), "invalidated");
+
+    let mut actions = Actions::default();
+    actions.admit_window(&rows);
+    actions.confirm_boundary(Some("m-0".into()));
+    actions.refresh();
+    actions.admit_preview(&rows);
+    assert!(actions.visible(&rows).is_empty(), "rechecking");
 }

@@ -16,13 +16,95 @@ pub(super) struct LocationRevisions {
     history_overflow: u64,
     placement_workspace: HashMap<String, u64>,
     placement_gap: u64,
+    /// Workspace moves and stops only: a lost connection bumps the placement without them.
+    moved_workspace: HashMap<String, u64>,
+    moved_overflow: u64,
     overflow: u64,
     upstream_unhealthy: HashSet<String>,
     upstream_verified_healthy: HashSet<String>,
     overflow_unhealthy: bool,
+    /// The staged undo of each conversation known to have, or to have had, one.
+    undo: HashMap<(String, String), (u64, Option<String>)>,
+    /// Orders reads, events and commands: what a read says yields to whatever came after it.
+    undo_mark: u64,
+}
+
+impl LocationRevisions {
+    fn put_undo(&mut self, key: (String, String), mark: u64, boundary: Option<&str>) {
+        if self.undo.len() >= MAX_TRACKED_LOCATIONS && !self.undo.contains_key(&key) {
+            // Conversations without an undo make room first.
+            self.undo.retain(|_, (_, staged)| staged.is_some());
+        }
+        if self.undo.len() < MAX_TRACKED_LOCATIONS || self.undo.contains_key(&key) {
+            self.undo.insert(key, (mark, boundary.map(str::to_owned)));
+        }
+    }
 }
 
 impl Hub {
+    /// Numbers a read of the session before it is sent.
+    pub(crate) fn begin_undo_read(&self) -> u64 {
+        let mut rev = self.location_revisions.lock().unwrap();
+        rev.undo_mark += 1;
+        rev.undo_mark
+    }
+
+    /// An event or a command of this client says where the undo is staged now.
+    pub(crate) fn note_undo(&self, workspace: &str, session: &str, boundary: Option<&str>) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        rev.undo_mark += 1;
+        let mark = rev.undo_mark;
+        rev.put_undo((workspace.to_owned(), session.to_owned()), mark, boundary);
+    }
+
+    /// What the read numbered `mark` says of the session's undo.
+    pub(crate) fn note_read_undo(
+        &self,
+        workspace: &str,
+        session: &str,
+        boundary: Option<&str>,
+        mark: u64,
+    ) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        let key = (workspace.to_owned(), session.to_owned());
+        let known = rev.undo.get(&key).map(|(at, _)| *at);
+        if known.is_some_and(|at| at > mark) {
+            return;
+        }
+        // "No undo" is kept too, so that an older read cannot bring one back.
+        if boundary.is_some() || known.is_some() {
+            rev.put_undo(key, mark, boundary);
+        }
+    }
+
+    pub(crate) fn undo_boundary(&self, workspace: &str, session: &str) -> Option<String> {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.undo
+            .get(&(workspace.into(), session.into()))
+            .and_then(|(_, boundary)| boundary.clone())
+    }
+
+    pub(super) fn note_undo_event(&self, data: &str) {
+        if !data.contains("session.revert.") {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+            return;
+        };
+        let native = &value["event"];
+        let boundary = match native["type"].as_str() {
+            Some("session.revert.staged") => native["data"]["revert"]["messageID"].as_str(),
+            Some("session.revert.cleared" | "session.revert.committed") => None,
+            _ => return,
+        };
+        if value["type"] == "instance.event"
+            && let Some(workspace) = value["instanceId"].as_str()
+            && let Some(session) = native["data"]["sessionID"].as_str()
+        {
+            self.note_undo(workspace, session, boundary);
+        }
+    }
+
     pub(crate) fn subscribe_fence(&self) -> crate::Receiver<()> {
         self.fence_watch.subscribe()
     }
@@ -195,6 +277,29 @@ impl Hub {
         }
     }
 
+    fn bump_workspace_move(rev: &mut LocationRevisions, workspace: &str) {
+        if let Some(entry) = rev.moved_workspace.get_mut(workspace) {
+            *entry = entry.wrapping_add(1);
+        } else if rev.moved_workspace.len() < MAX_TRACKED_LOCATIONS {
+            rev.moved_workspace.insert(workspace.into(), 1);
+        } else {
+            rev.moved_overflow = rev.moved_overflow.wrapping_add(1);
+        }
+    }
+
+    /// Changes when the conversation moved or its workspace stopped, never on a lost connection.
+    pub(crate) fn move_revision(&self, workspace: &str, session: &str) -> u64 {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.moved_overflow
+            .wrapping_add(rev.moved_workspace.get(workspace).copied().unwrap_or(0))
+            .wrapping_add(
+                rev.session
+                    .get(&(workspace.into(), session.into()))
+                    .copied()
+                    .unwrap_or(0),
+            )
+    }
+
     fn bump_workspace_revision(rev: &mut LocationRevisions, workspace: &str) {
         if let Some(entry) = rev.workspace.get_mut(workspace) {
             *entry = entry.wrapping_add(1);
@@ -209,6 +314,7 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
         Self::bump_workspace_placement(&mut rev, workspace);
+        Self::bump_workspace_move(&mut rev, workspace);
         drop(rev);
         self.revoke_windows(workspace, None);
     }
@@ -217,6 +323,7 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
         Self::bump_workspace_placement(&mut rev, workspace);
+        Self::bump_workspace_move(&mut rev, workspace);
         rev.upstream_unhealthy.remove(workspace);
         rev.upstream_verified_healthy.remove(workspace);
         drop(rev);
@@ -294,6 +401,7 @@ impl Hub {
         } else {
             rev.overflow = rev.overflow.wrapping_add(1);
             rev.placement_gap = rev.placement_gap.wrapping_add(1);
+            rev.moved_overflow = rev.moved_overflow.wrapping_add(1);
         }
         drop(rev);
         self.revoke_windows(workspace, Some(session));

@@ -432,7 +432,12 @@ fn guarded_detail_failure_offers_targeted_retry_and_long_payload_isolates_from_d
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
 
+    // Approval waits until both the command and the diff are read.
+    click(&mut rt, "allow_once");
+    assert!(perm_rx.try_recv().is_err());
     click(&mut rt, "permission-review-next");
+    click(&mut rt, "allow_once");
+    assert!(perm_rx.try_recv().is_err());
     let after_cmd_next = rt.accessibility_json().to_string();
     assert!(after_cmd_next.contains("CMD_END"));
     assert!(after_cmd_next.contains("DIFF_START") && !after_cmd_next.contains("DIFF_END"));
@@ -454,7 +459,11 @@ fn guarded_detail_failure_offers_targeted_retry_and_long_payload_isolates_from_d
     let after_diff_next = rt.accessibility_json().to_string();
     assert!(after_diff_next.contains("CMD_END") && after_diff_next.contains("DIFF_END"));
     click(&mut rt, "allow_once");
-    assert!(perm_rx.try_recv().is_err());
+    assert!(matches!(
+        perm_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_), _), _))
+            if id == "both_1" && decision == "once"
+    ));
 
     let nul_cmd = format!("NUL_START\0{}NUL_END", "x\n".repeat(6_000));
     let nul_perm = loaded_auto(

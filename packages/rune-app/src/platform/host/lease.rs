@@ -135,7 +135,7 @@ pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
     }
 }
 
-/// Shared for window attachment, exclusive for deletion and idle probes.
+/// Shared for window presence, exclusive for deletion and idle probes.
 #[cfg(not(mobile))]
 #[derive(Debug)]
 pub(crate) struct AttachHold {
@@ -224,12 +224,6 @@ pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
     }
-}
-
-#[cfg(not(mobile))]
-#[allow(dead_code)]
-pub(crate) fn has_attached_windows(path: &Path) -> bool {
-    presence_in_use(path).unwrap_or(false)
 }
 
 #[cfg(not(mobile))]

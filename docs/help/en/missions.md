@@ -60,8 +60,6 @@ Set defaults for **All missions** or a particular playbook. Each change saves im
 
 **Compare two models** requires different models for A and B; changing Thinking alone does not make a different model. The blind judge uses the coordinator's model unless you choose another one. Using A or B as judge can bias the comparison.
 
-[Scheduling a Mission](missions.md#native-scheduling) requires an explicit agent and model for the coordinator and every playbook role.
-
 ### Start automatically {#automatic-start}
 
 **Start automatically** is outside Scheduling and off by default. Leave it off to create a paused Mission, then use ▶ **Start** in the header. Turn it on to request Start after creation is confirmed, with the ordinary checks and automatic scheduling preparation.

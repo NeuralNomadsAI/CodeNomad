@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 const DEFERRED_MEDIA_HEADER: &str = "x-codenomad-media";
 const DEFERRED_MEDIA_VALUE: &str = "deferred";
+/// The one wider read of the last messages, when a staged undo takes most of the fast tail.
+const UNDONE_TAIL_LIMIT: usize = 100;
 
 impl Backend {
     async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
@@ -39,6 +41,7 @@ impl Backend {
         let response = self.window_response(&target, true).await?;
         let stamp = history_stamp_header(&response).map(str::to_owned);
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
+        self.note_unreadable(&value);
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
         Ok((stamp, page, metadata))
@@ -82,17 +85,56 @@ impl Backend {
     /// authoritative window in parallel. Never claims emptiness; returns `None` when empty or
     /// invalidated.
     pub async fn prefetch_fast_tail(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        self.tail_page(FAST_TAIL_LIMIT, fence).await
+    }
+
+    async fn tail_page(&self, limit: usize, fence: &WindowFence) -> Option<PrefetchedTailPage> {
         // Fence only on the structural HistoryFence (revert/prune/move/disconnect), not on
         // live streaming deltas: Stage-1 fast_tail paints the bottom rows immediately while
         // the live reader synchronizes the full authoritative window.
         if !fence.placement.is_current() {
             return None;
         }
-        let value = self.native_tail(FAST_TAIL_LIMIT).await.ok()?;
+        let value = self.native_tail(limit).await.ok()?;
         if !fence.placement.is_current() {
             return None;
         }
-        PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
+        PrefetchedTailPage::from_native_value(value, limit)
+    }
+
+    /// The one wider read of the last messages, when `boundary` is already known to take most of
+    /// the fast tail.
+    pub async fn prefetch_behind_undo(
+        &self,
+        boundary: String,
+        fence: &WindowFence,
+    ) -> Option<PrefetchedTailPage> {
+        let mut tail = self.tail_page(UNDONE_TAIL_LIMIT, fence).await?;
+        tail.revert_boundary = Some(boundary);
+        Some(tail)
+    }
+
+    /// The fast tail of a conversation whose window cannot be read: no placement proof says what
+    /// is undone, so the session does.
+    pub async fn prefetch_last_messages(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        let tail = self.last_messages(FAST_TAIL_LIMIT, fence).await?;
+        if !tail.short_of_undo(None) {
+            return Some(tail);
+        }
+        // The undone messages fill the tail: read behind them.
+        let wider = self.last_messages(UNDONE_TAIL_LIMIT, fence).await;
+        Some(wider.unwrap_or(tail))
+    }
+
+    async fn last_messages(&self, limit: usize, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        // The boundary is read after the rows: a revert in between then hides them.
+        let mut tail = self.tail_page(limit, fence).await?;
+        let session = self.read_activity_session(false).await.ok()?;
+        if !fence.placement.is_current() {
+            return None;
+        }
+        tail.revert_boundary = session["revert"]["messageID"].as_str().map(str::to_owned);
+        Some(tail)
     }
 
     async fn native_tail(&self, limit: usize) -> Result<Value> {
@@ -144,9 +186,25 @@ impl Backend {
             history::WINDOW_BYTES,
         )
         .await?;
+        self.note_unreadable(&value);
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
         Ok((page, metadata))
+    }
+
+    /// Why this workspace's history can never be read, as its last window said.
+    pub fn history_unreadable(&self) -> Option<history::Unreadable> {
+        self.client.history_unreadable(&self.workspace)
+    }
+
+    /// A lost connection may come back to another OpenCode or CodeNomad.
+    pub(crate) fn forget_history_unreadable(&self) {
+        self.client.set_history_unreadable(&self.workspace, None);
+    }
+
+    fn note_unreadable(&self, window: &Value) {
+        let cause = history::Unreadable::of(window);
+        self.client.set_history_unreadable(&self.workspace, cause);
     }
 
     pub(crate) async fn page_raw_tools(

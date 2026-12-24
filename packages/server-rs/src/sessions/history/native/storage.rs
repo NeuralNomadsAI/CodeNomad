@@ -1,7 +1,7 @@
 //! Read-only SQLite connection setup, OpenCode storage-layout validation, header chunk
 //! reading and byte-identical checkpoint digests.
 use super::layout::message_type;
-use rusqlite::{Connection, OpenFlags, types::ValueRef};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, types::ValueRef};
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -138,8 +138,10 @@ pub(super) fn detect_split_storage(conn: &Connection) -> Result<bool, StorageErr
         return Err(StorageError::Unsupported);
     }
 
-    let found: Option<String> =
-        conn.query_row("SELECT type FROM sqlite_schema WHERE name='session_part'", [], |r| r.get(0)).ok();
+    let found: Option<String> = conn
+        .query_row("SELECT type FROM sqlite_schema WHERE name='session_part'", [], |r| r.get(0))
+        .optional()
+        .map_err(|_| StorageError::Fallback("schema_inspect"))?;
     let Some(obj_type) = found else {
         return Ok(false);
     };

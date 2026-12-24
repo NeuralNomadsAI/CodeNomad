@@ -13,10 +13,11 @@ pub fn form_title(title: &str) -> El {
     let size = t.number("font-size-base").px();
     let style = rune::TextStyle::new(size, t.number("font-weight-semibold").px())
         .lh(size * t.number("line-height-tight").px());
-    text(title)
+    let el = text(title)
         .font(style)
         .color(t.color("text-primary"))
-        .wrap_anywhere()
+        .wrap_anywhere();
+    layout::own_direction(el, title)
 }
 
 pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
@@ -101,26 +102,21 @@ pub fn field_container(
 
 pub fn field_heading(title: &str, required: bool) -> El {
     let t = tokens(layout::dark());
-    let title_color = t.color("text-secondary");
-    if !required {
-        return text(title)
+    let heading = layout::own_direction(
+        text(title)
             .text_role(TextRole::Small)
-            .color(title_color)
-            .wrap_anywhere();
+            .color(t.color("text-secondary"))
+            .wrap_anywhere(),
+        title,
+    );
+    if !required {
+        return heading;
     }
     row()
         .w_full()
         .gap(t.space(Space::Xxs).px())
         .items_start()
-        .child(
-            text(title)
-                .key("heading-text")
-                .shrink()
-                .min_w(0.0)
-                .text_role(TextRole::Small)
-                .color(title_color)
-                .wrap_anywhere(),
-        )
+        .child(heading.key("heading-text").shrink().min_w(0.0))
         .child(
             text("*")
                 .key("required-marker")
@@ -132,10 +128,11 @@ pub fn field_heading(title: &str, required: bool) -> El {
 
 pub fn question_prompt(prompt: &str) -> El {
     let t = tokens(layout::dark());
-    text(prompt)
+    let el = text(prompt)
         .text_role(TextRole::UiSmall)
         .color(t.color("text-primary"))
-        .wrap_anywhere()
+        .wrap_anywhere();
+    layout::own_direction(el, prompt)
 }
 
 pub fn field_description(description: &str) -> El {

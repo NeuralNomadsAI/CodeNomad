@@ -1,18 +1,19 @@
-# Session content pruning through a V2 plugin
+# Session content pruning
 
 ## Status and safety boundary
 
-The bundled native plugin registers `preview`, `prune`, `previewTrim`,
-`trimHistory`, `pruneBatch` and `pruneKindBatch`. Unavailable
-capability yields a localized refusal. Writes require explicit selection and
-the [audited storage and execution checks](SESSION_PRUNING_SAFETY.md).
+The Rust server answers CodeNomad's cleanup routes itself, in the daemon's
+SQLite database, whether or not the CodeNomad plugin is installed. Writes require
+explicit selection and the
+[audited storage and execution checks](SESSION_PRUNING_SAFETY.md). A database the
+server cannot resolve or prove on this machine yields a localized refusal. The
+plugin registers `preview`, `prune`, `previewTrim`, `trimHistory`, `pruneBatch`
+and `pruneKindBatch` with the same rules.
 
 ## Integration
 
-Pruning edits stored messages through the plugin's own SQLite connection and
-fixed RPCs. The Rust broker validates request and response shape and keeps
-generic RPC access closed.
-
+Pruning edits stored messages through fixed routes; no SQL or generic RPC access
+is exposed.
 ## Modules and request flow
 
 `packages/opencode-plugins/src/opencode/session-pruning/`:
@@ -54,18 +55,52 @@ generic RPC access closed.
   including crash residues. Presence leases and other Locations retain their
   own capacity.
 
+`packages/server-rs/src/sessions/history/native/cleanup/` answers the cleanup
+routes (`serve.rs`). The plugin's files above hold the same rules: change both
+sides together; the tests' expected values are the plugin's answers and written
+rows on `cleanup/fixture.sql`. `cleanup/list.rs` also answers
+`session-history/query` with `purpose: "prune"`, plugin installed or not; no
+request for that list reaches the plugin. `cleanup/gate.rs` is the server's only write path:
+it proves the database with a value written for that write and holds it and the
+`claim-fence.ts` checks under `BEGIN IMMEDIATE`. Two servers on one database can
+write at once: the one that finds the lock taken or a later value stored proves
+again and reruns its request after a short random pause, for up to 10 seconds,
+then answers `maintenance_required`; receipts make the rerun safe. No attempt
+starts once the caller has left or been told it failed, and nothing that follows
+hides what an attempt committed.
+A write still in its job after a second under the lock is rolled back. After a
+slice that held the lock that long, a batch pauses, tries it once more if time
+is why it failed, and refuses the rest after two in a row.
+`cleanup/audited_*.sql` are the triggers and derived objects it accepts,
+generated from the plugin's `search-index.fixture.ts`. `cleanup/prune.rs` removes
+parts with `json_remove`, so kept parts keep their stored spelling, and writes
+the plugin's receipts. `cleanup/trim.rs` walks the history before the lock and
+uses that walk only while `PRAGMA data_version` says nothing was committed
+since; its write has 4 s under the lock, under the 5 s OpenCode's writes wait. Removing 5,145
+messages held it 0.09 to 0.42 s on a calm disk and 0.15 to 0.63 s on a busy one.
+A write lists the blob files it frees in `kv` (`codenomad/freed-blob/`) inside
+its transaction. After the commit it deletes every listed file that no
+`blob_v2` row names; one that stays is listed until a later write.
+
+After a commit, `packages/server-rs/src/sessions/pruned.rs` sends one
+`rpc.codenomad.session-pruning.pruned` event per request to this server's event
+pipeline, and writes it to the OpenCode space `codenomad.session-pruning` (one
+key, `pruned`), without waiting. Each server subscribes its `/api/event` stream
+to that space from its current cursor and relays what another server wrote; it
+ignores its own.
 `packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
 bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.
 `packages/server-rs/src/extensions/` provisions `codenomad.ts`, owns
 backend leases and obtains per-Location readiness proofs. See
 [OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
 
-Pruning and history brokers authorize the exact native directory before
-preparing it, cap that preparation at five seconds inside the route budget,
-and revalidate connection, placement, deletion and cancellation before RPC
-dispatch and publication (`packages/server-rs/src/sessions/pruning.rs`,
-`packages/server-rs/src/sessions/history/`).
-
+History brokers authorize the exact native directory before preparing it, cap
+that preparation at five seconds inside the route budget, and revalidate
+connection, placement, deletion and cancellation before RPC dispatch and
+publication (`packages/server-rs/src/sessions/history/`). Cleanup routes
+authorize the directory the same way, require the session to be in the project
+OpenCode gives that directory, and revalidate before reading or writing
+(`packages/server-rs/src/sessions/pruning.rs`).
 The fixed brokers capture the published workspace record, native root Location,
 connection object and monotone deletion/display fences before preparation. Session
 descriptors supply session-scoped directories; history pages authorize their selected
@@ -85,9 +120,8 @@ History navigation has separate 15-second budgets for reading the request
 body and preparing the response. The materialized response stream has its
 own 120-second limit. Single-message pruning has a 15-second processing
 budget. Prefix preview, prefix deletion and batch pruning have 30 seconds.
-A dispatched write retains its
-deletion permit through native settlement, with a bounded 60-second drain
-after observer detachment.
+A started write keeps its deletion permit until it ends, after the caller leaves
+or its budget runs out.
 
 The [panel script broker](PANEL_EXTENSIONS.md) checks the enabled package's
 exact digest and method grant, then rechecks the enabled digest before
@@ -103,7 +137,7 @@ It submits the resolved indexes with the original preview revision, so the
 transaction refuses changed content. Whole-session
 cleanup uses compact planning and batch pruning through the
 [history routes](SESSION_HISTORY_QUERIES.md).
-The plugin compares that revision with the reconstructed native read form (`message-storage.ts`, `media-blob.ts`),
+The server compares that revision with the reconstructed native read form (as `message-storage.ts` and `media-blob.ts` build it),
 deletes selected split rows and removes selected entries from the inline tail under the same write lock.
 Retained split rows keep their original ordinals and JSON bytes; native readers order ordinals without requiring contiguous values.
 The envelope's exact-data CAS, part deletion and receipt commit together. In the same transaction it releases the
@@ -114,16 +148,13 @@ Selections allow up to 100,001 unique indices (0-100,000), within a 1 MiB broker
 body. Each message must fit the 16 MiB stored and serialized native-read budgets,
 with or without media refs; larger messages fail closed.
 
-`POST /api/workspaces/:id/session-pruning/{preview,prune}` routes the explicit
-`scope: "older"` bodies to `previewTrim` and `trimHistory`. The write requires
-the preview's first retained turn row ID, removed message count and SHA-256 digest.
-The transaction checks deleted idle markers separately from the reported message count.
-Both routes validate workspace
-ownership from the native session location and participates in the worktree deletion
-fence. It pins `codenomad.session-pruning`, the method and runtime location; the
-instance proxy blocks arbitrary RPC. Server authentication middleware protects
-these routes.
-
+`POST /api/workspaces/:id/session-pruning/{preview,prune}` takes the explicit
+`scope: "older"` bodies for a prefix trim. The write requires the preview's first
+retained turn row ID, removed message count and SHA-256 digest. The transaction
+checks deleted idle markers separately from the reported message count. Both
+routes validate workspace ownership from the native session location and
+participate in the worktree deletion fence. Server authentication middleware
+protects them, and the instance proxy blocks arbitrary RPC.
 Single-message, prefix and batch pruning call the broker's `is_ordinary_session` check
 before dispatch. It screens session ID, carrier metadata, model provider and
 title. The broker supports preview and history reads for technical carrier
@@ -131,8 +162,8 @@ sessions (`packages/server-rs/src/sessions/pruning.rs`).
 
 Confirmed prunes trigger native history reads; see
 [batch cleanup semantics](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
-`rpc.codenomad.session-pruning.pruned` contains session/message IDs and the
-content revision. Rune invalidates affected history displays and fences
+`rpc.codenomad.session-pruning.pruned` contains the session ID, one cleaned
+message ID and its content revision. Rune invalidates affected history displays and fences
 stale window completions (`packages/rune-app/src/chat/message_actions.rs`,
 `packages/rune-app/src/chat/events/`).
 
@@ -290,7 +321,7 @@ The plugin's `imagesConversation` RPC uses the same marker and pick.
 `history` and `pruneBatch` extend this plugin; see
 [full-history queries](SESSION_HISTORY_QUERIES.md).
 
-- The Rust broker posts to fixed native RPC paths. The plugin build bundles
+- The Rust history broker posts to fixed native RPC paths. The plugin build bundles
   application dependencies and lets OpenCode supply Effect and the native plugin
   SDK (`packages/opencode-plugins/scripts/native-plugin-build.mjs`).
 - SQLite unit tests use Node's `node:sqlite`; the native test also exercises that
@@ -298,9 +329,8 @@ The plugin's `imagesConversation` RPC uses the same marker and pick.
 - The module has a packable manifest with `index.ts` and `./rpc` entrypoints.
   Local configuration must target the **directory**, never `plugin.ts`.
 - An automatically provisioned entry in the global OpenCode `plugins` directory is
-  discovered for all projects. Its small lifecycle module stays loaded; pruning
-  RPCs exist only while CodeNomad is present. Pruning runs on the current
-  authenticated daemon connection.
+  discovered for all projects. Its small lifecycle module stays loaded; its
+  RPCs exist only while CodeNomad is present.
 
 ## Coordination and validation coverage
 
@@ -331,10 +361,9 @@ check (see [native fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures)).
 
 ```powershell
 bun test ./packages/opencode-plugins/src/opencode/session-pruning/
-cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
+cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml -- sessions::pruning cleanup::
 bun run --cwd packages/opencode-plugins build
 bun scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
-bun run test:native:pruning-location-ready -- <isolated-cli>
 ```
 
 The separate native test creates its own DB/config/home and supplies a local
@@ -351,7 +380,7 @@ explicit lifecycle assertions in the bundled run.
 
 ## Agent conventions
 
-- Keep pruning explicit and capability-checked. The plugin writes only inside
-  the synchronous transaction under a verified storage identity and native
+- Keep pruning explicit and capability-checked. The server and the plugin write
+  only inside a transaction under a verified storage identity and native
   execution claim fence. Keep generic RPC access closed and native fixtures
   isolated from shared services and user databases.

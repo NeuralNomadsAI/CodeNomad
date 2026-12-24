@@ -700,7 +700,17 @@ pub(super) fn apply_hints_for_source(
                             .remove_session_archived_flag(&ws_id, &hint.session);
                         conn.client.remove_session_node(&ws_id, &hint.session);
                     }
+                    // The shown conversation keeps its row until `session_actions` leaves
+                    // it: the row tells which conversation comes next.
+                    let shown = is_launcher_source
+                        && !s.screen.is_launcher()
+                        && s.screen.launcher().is_some_and(|l| !l.pending)
+                        && header_session.as_deref() == Some(hint.session.as_str());
+                    if shown {
+                        s.session_actions.note_deleted_elsewhere(&hint.session);
+                    }
                     if is_launcher_source
+                        && !shown
                         && let Some(l) = s.screen.launcher_mut()
                         && l.project.as_ref().is_some_and(|p| p.id == ws_id)
                     {

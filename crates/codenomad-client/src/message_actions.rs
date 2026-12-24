@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 mod cleanup;
+mod fork;
 mod prune;
 mod session_ops;
 mod session_prune;

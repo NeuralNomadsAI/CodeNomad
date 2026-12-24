@@ -395,27 +395,25 @@ impl CalendarConfiguration {
     /// IANA zone membership, cron minute syntax, and the 64 KiB canonical JSON cap remain
     /// server-authoritative (`400 calendar-input-invalid` -> `CalendarOutcome::InvalidInput`).
     pub fn validate(&self) -> Result<()> {
-        self.validate_with_profile_requirement(true)
+        self.validate_fields(true)
     }
 
-    pub(crate) fn validate_with_profile_requirement(
-        &self,
-        require_explicit_profiles: bool,
-    ) -> Result<()> {
+    /// Only a creation has to name every field: a save sends what changed.
+    fn validate_fields(&self, creating: bool) -> Result<()> {
         if let Some(raw_title) = &self.title {
             let title = raw_title.trim();
             if title.is_empty() || title.encode_utf16().count() > 60 || title.contains(['\r', '\n'])
             {
                 return Err("invalid Mission calendar text fields".into());
             }
-        } else if require_explicit_profiles {
+        } else if creating {
             return Err("invalid Mission calendar text fields".into());
         }
         if let Some(objective) = &self.objective {
             if objective.is_empty() || objective.encode_utf16().count() > 20_000 {
                 return Err("invalid Mission calendar text fields".into());
             }
-        } else if require_explicit_profiles {
+        } else if creating {
             return Err("invalid Mission calendar text fields".into());
         }
         if self
@@ -425,7 +423,7 @@ impl CalendarConfiguration {
         {
             return Err("invalid Mission calendar text fields".into());
         }
-        if require_explicit_profiles && self.template.is_none() {
+        if creating && self.template.is_none() {
             return Err("invalid Mission calendar text fields".into());
         }
         if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
@@ -446,29 +444,16 @@ impl CalendarConfiguration {
                     return Err("coordinatorSessionID cannot be a conversation event source".into());
                 }
             }
-            if launch.requires_calendar() {
-                if let Some(profiles) = &self.profiles {
-                    if let Some(template) = self.template {
-                        profiles.validate_explicit_for_template(template)?;
-                    }
-                } else if require_explicit_profiles {
-                    return Err("calendar Mission requires explicit profiles".into());
-                }
-            } else if let Some(template) = self.template {
-                if let Some(profiles) = &self.profiles {
-                    profiles.validate_for_template(template)?;
-                } else if template == Template::Compare {
-                    return Err("compare playbook requires two distinct models".into());
-                }
-            }
-        } else {
-            if let Some(session_id) = &self.coordinator_session_id
-                && (!native_document_id_valid(session_id) || reserved_carrier_session(session_id))
-            {
-                return Err("invalid coordinatorSessionID".into());
-            }
-            if let (Some(profiles), Some(template)) = (&self.profiles, self.template) {
-                profiles.validate_explicit_for_template(template)?;
+        } else if let Some(session_id) = &self.coordinator_session_id
+            && (!native_document_id_valid(session_id) || reserved_carrier_session(session_id))
+        {
+            return Err("invalid coordinatorSessionID".into());
+        }
+        if let Some(template) = self.template {
+            if let Some(profiles) = &self.profiles {
+                profiles.validate_for_template(template)?;
+            } else if creating && template == Template::Compare {
+                return Err("compare playbook requires two distinct models".into());
             }
         }
         Ok(())
@@ -487,8 +472,7 @@ pub struct CalendarSaveRequest {
 
 impl CalendarSaveRequest {
     pub fn validate(&self) -> Result<()> {
-        self.configuration
-            .validate_with_profile_requirement(self.paused.is_some())?;
+        self.configuration.validate_fields(self.paused.is_some())?;
         if self
             .directory
             .as_deref()

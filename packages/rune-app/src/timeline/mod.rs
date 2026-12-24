@@ -36,8 +36,8 @@ pub(in crate::timeline) use reflow::defer_keep_passage;
 #[cfg(test)]
 pub(crate) use view::first_disabled;
 pub(crate) use view::{
-    announce_paging, notice_key, observe_history_scroll, observe_history_wheel, poll_edge,
-    transcript_area, wrap_session_with_rail,
+    announce_paging, history_unreadable, notice_key, observe_history_scroll, observe_history_wheel,
+    poll_edge, transcript_area, wrap_session_with_rail,
 };
 
 use crate::{State, backend::Backend};

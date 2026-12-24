@@ -1,7 +1,7 @@
 use super::{
     FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
-    actions::{apply_deleted_session, apply_renamed_title},
-    active_scope, cursor_fingerprint, favorites_retry_delay,
+    actions::{apply_renamed_title, leave_deleted_conversation},
+    active_scope, cursor_fingerprint, deletion, favorites_retry_delay,
     filters::{
         archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
         prune_filtered_selection, save_expansion,
@@ -16,7 +16,7 @@ use crate::{
         handle_unauthorized,
         notifications::{self, Category},
     },
-    strings::{locale, t},
+    strings::t,
     workspace,
 };
 use codenomad_client::{
@@ -24,7 +24,6 @@ use codenomad_client::{
     session_actions::{FavoritesReadError, classify_favorites_read_error, is_unauthorized},
 };
 use rune::Tx;
-use rune_theme_codenomad::catalogue;
 use std::collections::HashSet;
 
 fn favorites_offline(s: &State) -> bool {
@@ -329,78 +328,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         );
     }
 
-    // Poll delete writes.
-    let mut single_delete_failed = false;
-    let mut bulk_delete_failed = 0usize;
-    let mut deleted_ids = Vec::new();
-    let mut remaining_del = Vec::new();
-    let del_writes = std::mem::take(&mut s.session_actions.delete_writes);
-    for (id, return_focus, is_bulk, backend, rx) in del_writes {
-        match rx.try_recv() {
-            Ok(super::DeleteOutcome::Deleted) => {
-                deleted_ids.push((id, return_focus, backend));
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Unauthorized) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                unauthorized_backend = unauthorized_backend.or(Some(backend));
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Failed) | Err(TryRecvError::Closed) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                if is_bulk {
-                    bulk_delete_failed += 1;
-                } else {
-                    single_delete_failed = true;
-                }
-                changed = true;
-            }
-            Ok(super::DeleteOutcome::Aborted) => {
-                s.session_actions.deleting.remove(&id);
-                s.session_actions.deleting_subtrees.remove(&id);
-                changed = true;
-            }
-            Err(TryRecvError::Empty) => {
-                remaining_del.push((id, return_focus, is_bulk, backend, rx))
-            }
-        }
-    }
-    s.session_actions.delete_writes = remaining_del;
-    for (id, return_focus, backend) in deleted_ids {
-        s.session_actions.deleting.remove(&id);
-        apply_deleted_session(s, &backend, &id, return_focus, tx);
-    }
-    if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
-        s.session_actions.delete_refresh_pending = false;
-        if let Some(l) = s.screen.launcher_mut() {
-            l.search_results.invalidate();
-        }
-        workspace::schedule_catalogue_refresh(s);
-    }
-    if single_delete_failed {
-        notifications::emit_outcome(
-            s,
-            Category::Sessions,
-            None,
-            t("sessionList.delete.error"),
-            true,
-        );
-    }
-    if bulk_delete_failed > 0 {
-        let count_text = bulk_delete_failed.to_string();
-        let message = catalogue::format(
-            locale(),
-            if bulk_delete_failed == 1 {
-                "sessionList.bulkDelete.error.one"
-            } else {
-                "sessionList.bulkDelete.error.other"
-            },
-            &[("count", &count_text)],
-        );
-        notifications::emit_outcome(s, Category::Sessions, None, message, true);
-    }
+    changed |= deletion::poll(s, tx, &mut unauthorized_backend);
+    changed |= leave_deleted_conversation(s, tx);
     // Non-blocking background pagination (never sets `l.pending` or locks the sidebar).
     let current_epoch = s.screen.launcher().map_or(0, |l| l.listing_epoch);
     if s.session_actions.auto_page_epoch != current_epoch {

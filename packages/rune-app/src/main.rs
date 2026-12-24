@@ -64,6 +64,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     pairing: platform::pairing::Recovery,
     transcript_display: Box<transcript_state::Display>,
+    forks: chat::message_actions::Forks,
     rail_excerpts: Box<timeline::ExcerptCache>,
     saved_outlines: Box<workspace::outlines::Cache>,
     rail_filter_revision: u64,
@@ -223,8 +224,7 @@ pub(crate) fn sync_wake_lock(s: &mut State) {
 
 #[cfg(all(not(target_arch = "wasm32"), any(not(mobile), test)))]
 pub(crate) fn should_focus_existing(s: &State) -> bool {
-    let focus = settings::focus_existing_window_on_second_launch(s);
-    platform::launch::should_focus_existing(s, is_local_window(s), focus)
+    is_local_window(s) && settings::focus_existing_window_on_second_launch(s)
 }
 
 fn titlebar_hooks() -> platform::titlebar::Hooks {
@@ -267,6 +267,7 @@ fn init() -> State {
         #[cfg(target_arch = "wasm32")]
         pairing: Default::default(),
         transcript_display: Default::default(),
+        forks: Default::default(),
         rail_excerpts: Default::default(),
         saved_outlines: Default::default(),
         rail_filter_revision: 0,
@@ -537,6 +538,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= workspace::sync_no_session_draft(s);
     changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
+    // After the agent and `@` replies above.
+    changed |= composer::agents_refresh::poll(s, now, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);

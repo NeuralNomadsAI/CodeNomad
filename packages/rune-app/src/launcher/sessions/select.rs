@@ -42,7 +42,6 @@ pub(super) fn can_prefetch_cold_selection(
     has_visit_step: bool,
     recovery: bool,
     same_as_active: bool,
-    unattested_stream_drop: bool,
     server_identity_mismatch: bool,
     supports_history_prefetch: bool,
 ) -> bool {
@@ -50,7 +49,6 @@ pub(super) fn can_prefetch_cold_selection(
         && !has_visit_step
         && !recovery
         && !same_as_active
-        && !unattested_stream_drop
         && !server_identity_mismatch
         && supports_history_prefetch
 }
@@ -92,7 +90,10 @@ pub(in crate::launcher) fn retry_cold_selection(
         return;
     };
     let id = pending.id.clone();
-    let (_, stamp) = bounded(1);
+    let target = id.clone();
+    let (stamp_out, stamp) = bounded(1);
+    // The copy on screen outlives the retry, unless its content changed meanwhile.
+    let warm = pending.warm.filter(|_| pending.fence.content_current());
     let occurrence = l.next_selection_occurrence();
     let connection_generation = l.connection_generation;
     l.pending_selection = Some(PendingSelection {
@@ -105,9 +106,10 @@ pub(in crate::launcher) fn retry_cold_selection(
             stamp,
             window: None,
             fast_tail: None,
-            warm: None,
-            warm_from_cache: false,
-            preview_suppressed: false,
+            warm,
+            warm_from_cache: pending.warm_from_cache,
+            preview_suppressed: pending.preview_suppressed,
+            undo: pending.undo,
             fence: candidate.history_fence(),
             candidate,
             retried: true,
@@ -115,10 +117,13 @@ pub(in crate::launcher) fn retry_cold_selection(
         close_mission_reader,
         mission_navigation,
         rebinding_failed,
+        target,
     });
     l.launch_job("sessionList.reload.error", true, async move {
         let started = Instant::now();
-        let (bound, session, slug) = b.bind_session_placed(&p, &id, false).await?;
+        let (bound, session, slug, proof, revert_boundary) =
+            b.bind_history_selection_with_revert(&p, &id, false).await?;
+        let _ = stamp_out.try_send((proof, revert_boundary));
         Ok(Reply::Selected(
             occurrence,
             vec![],
@@ -325,7 +330,10 @@ fn spawn_cold_prefetch(
     goal_drain: Vec<codenomad_client::Receiver<()>>,
     prefetch_done: Option<codenomad_client::Sender<()>>,
 ) -> (Option<WindowPrefetch>, Option<FastTailPrefetch>) {
-    if !candidate.client.supports("history-prefetch") {
+    // Nothing is asked of a server not attested since the stream dropped; a copy still shows.
+    if !candidate.client.supports("history-prefetch")
+        || candidate.client.has_unattested_stream_drop()
+    {
         return (None, None);
     }
     let window_fence = fence.prefetched_window_fence();
@@ -394,6 +402,8 @@ fn choose_from_inner(
     close_mission_reader: bool,
     mission_navigation: Option<MissionNavigation>,
 ) {
+    // Before `recovery`, which describes the candidate that will be opened.
+    candidates.retain(|(id, _)| !s.being_deleted(id));
     let recovery = candidates
         .first()
         .is_some_and(|(id, step)| step.is_none() && can_rebind(s, id));
@@ -430,7 +440,6 @@ fn choose_from_inner(
                 visit.is_some(),
                 recovery,
                 crate::workspace::active_session(s) == Some(id.as_str()),
-                b.client.has_unattested_stream_drop(),
                 b.client.server_identity_mismatch(),
                 b.client.supports("history-prefetch"),
             )
@@ -553,6 +562,7 @@ fn choose_from_inner(
                     warm: warm_preview,
                     warm_from_cache,
                     preview_suppressed: false,
+                    undo: candidate.known_undo(),
                     candidate,
                     fence,
                     retried: false,
@@ -569,6 +579,7 @@ fn choose_from_inner(
         close_mission_reader,
         mission_navigation,
         rebinding_failed: recovery,
+        target: candidates.first().map(|c| c.0.clone()).unwrap_or_default(),
     });
     l.launch_job("sessionList.reload.error", true, async move {
         wait_goal_drain(goal_drain).await;
@@ -616,9 +627,11 @@ fn choose_from_inner(
 }
 
 pub fn can_visit(s: &State, back: bool) -> bool {
-    s.screen
-        .launcher()
-        .is_some_and(|l| l.visits.steps(back, shown(s)).next().is_some())
+    s.screen.launcher().is_some_and(|l| {
+        l.visits
+            .steps(back, shown(s))
+            .any(|(_, id)| !s.being_deleted(id))
+    })
 }
 
 pub fn visit(s: &mut State, back: bool) {

@@ -74,4 +74,27 @@ pub(crate) struct Snapshot {
     pub(crate) hydrated: bool,
     pub(crate) bookmark: Bookmark,
     pub(crate) filter_header: Option<String>,
+    /// The undo these rows are proven to end before; `None` when unknown.
+    pub(crate) cut_at: Option<String>,
+}
+
+impl Snapshot {
+    /// Cuts the copy at a staged undo; `false` when nothing in it is proven to come before. A
+    /// copy neither cut there nor holding the boundary proves nothing: prompt IDs can be random,
+    /// so they order nothing.
+    pub(crate) fn cut_at_undo(&mut self, boundary: &str) -> bool {
+        if self.cut_at.as_deref() != Some(boundary) {
+            let Some(keep) = self.messages.iter().position(|row| row.id == boundary) else {
+                return false;
+            };
+            self.messages.truncate(keep);
+            self.cut_at = Some(boundary.to_owned());
+            if let Bookmark::Message { id, .. } = &self.bookmark
+                && !self.messages.iter().any(|row| row.id == *id)
+            {
+                self.bookmark = Bookmark::Latest;
+            }
+        }
+        !self.messages.is_empty()
+    }
 }

@@ -269,7 +269,7 @@ pub(super) fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
 }
 
 #[cfg(any(not(mobile), test))]
-pub(super) fn separate_window(arg: &str) -> bool {
+fn separate_window(arg: &str) -> bool {
     arg == "--new-window" || arg == "--restore-window" || arg.starts_with("--restore-window=")
 }
 

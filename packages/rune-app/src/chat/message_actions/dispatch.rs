@@ -1,5 +1,5 @@
 use super::{
-    Intent, Job, Outcome, PruneConfirmation, ReturnFocus, Window, available, can_fork, can_revert,
+    Intent, Job, Outcome, PruneConfirmation, ReturnFocus, Window, available, can_revert, forks,
     menu, revert::stage_prompt,
 };
 use crate::{State, platform};
@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     let allowed = match &intent {
-        Intent::Fork(_) => can_fork(s),
         Intent::Edit(_) => can_revert(s),
         _ => available(s),
     };
@@ -19,14 +18,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
     if s.transcript_display.messages.backend.is_none() {
         return;
     }
-    // Forking navigates: a notification clicked or a history search opened before it must not
-    // open afterwards, while a click after it still wins (the job keeps the ticket it was given).
-    let navigation = if matches!(&intent, Intent::Fork(_)) {
-        crate::timeline::search::cancel_destination(s);
-        s.notifications.supersede_navigation()
-    } else {
-        s.notifications.navigation_ticket()
-    };
     let owner = &mut s.transcript_display.messages;
     let Some(backend) = owner.backend.clone() else {
         return;
@@ -43,13 +34,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
             "commands.redoLastMessage.failed.title",
             "commands.redoLastMessage.failed.message",
             true,
-            Vec::new(),
-            Vec::new(),
-        ),
-        Intent::Fork(_) => (
-            "sessionView.alerts.forkFailed.title",
-            "sessionView.alerts.forkFailed.message",
-            false,
             Vec::new(),
             Vec::new(),
         ),
@@ -107,7 +91,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
         pruning_turns,
         pruning_parts,
         return_focus,
-        navigation,
         draft_at_start,
     });
     let wake = s.wake.clone();
@@ -129,9 +112,6 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
                     backend.clear_message_revert().await?;
                     Outcome::Restore
                 }
-                Intent::Fork(id) => {
-                    Outcome::Fork(backend.fork_after_message(&id, &cancelled).await?)
-                }
                 Intent::PreviewPrune(id) => {
                     Outcome::PreviewPrune(backend.preview_message_prune(&id).await?)
                 }
@@ -152,7 +132,7 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = menu::poll(s, tx) | super::super::speech::poll(s);
+    let mut changed = menu::poll(s, tx) | super::super::speech::poll(s) | forks::poll(s, tx);
     let owner = &mut s.transcript_display.messages;
     if owner
         .confirmation
@@ -217,10 +197,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.revision += 1;
                         (s.composer.chat_hooks().clear_undo_prefill)(s);
                     }
-                    // A newer navigation wins; the fork stays in the session list.
-                    Ok(Outcome::Fork(id)) => {
-                        crate::launcher::choose_after(s, id, job.navigation, tx)
-                    }
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),
@@ -265,6 +241,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             {
                 let changed_boundary = owner.boundary != boundary;
                 owner.confirm_boundary(boundary);
+                drop_undone_preview(s);
+                let owner = &mut s.transcript_display.messages;
                 // Detached pages do not receive a tail sync. RevertChanged can
                 // already have started a replacement, or it may have arrived first.
                 if s.history_detached
@@ -313,4 +291,27 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         });
     }
     changed
+}
+
+/// A preview of which the confirmed undo leaves nothing is no row at all: it goes. The confirmed
+/// rows set aside for it come back in place, or else the last messages are asked for.
+fn drop_undone_preview(s: &mut State) {
+    let messages = &s.transcript_display.messages;
+    if s.messages.is_empty() || !messages.visible(&s.messages).is_empty() {
+        return;
+    }
+    let backend = messages.backend().cloned();
+    let Some(reader) = s.reader.as_mut().filter(|reader| reader.provisional()) else {
+        return;
+    };
+    (s.messages, s.can_older) = reader.drop_preview();
+    if s.messages.is_empty() {
+        reader.anchor_in_place(crate::chat::reading::Bookmark::Latest);
+        reader.want_last_messages();
+        if let Some(backend) = backend {
+            reader.read_last_messages(&backend, &s.wake);
+        }
+    }
+    s.transcript_display.note_session_candidates_changed();
+    crate::timeline::structure_changed(s);
 }

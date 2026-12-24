@@ -58,7 +58,10 @@ fn session_is_empty(s: &State) -> bool {
         && !failed
         && !s.can_older
         && !s.history_detached
-        && s.reader.as_ref().is_none_or(|reader| !reader.can_retry())
+        // Only a conversation known to be empty says so.
+        && s.reader.as_ref().is_none_or(|reader| {
+            !reader.can_retry() && (reader.has_visible_window() || reader.has_empty_preview())
+        })
         && s.transcript_display
             .messages
             .visible(&s.messages)
@@ -66,7 +69,7 @@ fn session_is_empty(s: &State) -> bool {
         && s.transcript_display.queue.items().is_empty()
 }
 
-fn awaiting_first_window(s: &State) -> bool {
+pub(super) fn awaiting_first_window(s: &State) -> bool {
     if s.reader
         .as_ref()
         .is_some_and(crate::chat::reader::Reader::has_empty_preview)
@@ -76,8 +79,12 @@ fn awaiting_first_window(s: &State) -> bool {
     s.phase == Phase::Loading
         || (s.messages.is_empty()
             && !s.history_error
-            && !s.stream_offline
             && s.phase != Phase::Failed
+            // Nothing comes for a gone workspace or a signed-out server.
+            && !s.phase.workspace_dead()
+            && !s.screen.launcher().is_some_and(|launcher| {
+                launcher.authentication_required && !launcher.renewing_managed_session()
+            })
             && s.reader
                 .as_ref()
                 .is_some_and(|reader| !reader.has_visible_window()))

@@ -288,23 +288,28 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         ));
     }
     if model.error {
+        let unreadable = crate::timeline::history_unreadable(s);
+        let message =
+            unreadable.map_or("messageSection.search.failed", |cause| cause.message_key());
         frame = frame.child(
             layout::action_row()
                 .key("history-search-error-row")
                 .child(
-                    rune_theme_codenomad::feedback::inline_error(t("messageSection.search.failed"))
+                    rune_theme_codenomad::feedback::inline_error(t(message))
                         .key("history-search-error")
                         .remaining(),
                 )
-                .child(button(
-                    s,
-                    "history-search-retry",
-                    "messageSection.search.retry",
-                    |s, _| {
-                        super::clear_selection(s);
-                        state(s).run();
-                    },
-                )),
+                .children(unreadable.is_none().then(|| {
+                    button(
+                        s,
+                        "history-search-retry",
+                        "messageSection.search.retry",
+                        |s, _| {
+                            super::clear_selection(s);
+                            state(s).run();
+                        },
+                    )
+                })),
         );
     }
     if s.transcript_display.timeline.jump.filtered {
@@ -359,7 +364,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                         "history.searchProgress"
                     },
                     &[
-                        ("matches", &page.hits.len().to_string()),
+                        ("matches", &super::offered_hits(s).len().to_string()),
                         ("messages", &page.scanned.to_string()),
                     ],
                 ))
@@ -424,7 +429,8 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                         .on_scroll_offset(move |at| {
                             results_scroll.set(at);
                         })
-                        .children(page.hits.iter().enumerate().flat_map(|(i, hit)| {
+                        .children(super::offered_hits(s).into_iter().flat_map(|i| {
+                            let hit = &page.hits[i];
                             let group = format!("history-result-group-{}", groups[i]);
                             let header = (model.ranked && groups[i] == i)
                                 .then(|| {

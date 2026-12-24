@@ -227,10 +227,11 @@ pub(super) fn handle_sync(
 pub(super) fn handle_revert_changed(s: &mut State) {
     chat::session_cache::invalidate_current(s);
     chat::reader::refresh_window(s);
+    // Unlike a mere expiry: provisional rows may hold what was just undone.
     if let Some(reader) = &mut s.reader
         && reader.provisional()
     {
-        (s.messages, s.can_older) = reader.expire_preview();
+        (s.messages, s.can_older) = reader.drop_preview();
         s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()

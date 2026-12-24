@@ -1,5 +1,7 @@
 # Mission schedules and event triggers
 
+Schedules run in the CodeNomad server: see [the calendar of the engine](MISSIONS_ENGINE.md#the-calendar). What follows describes the plugin, until the server takes its Missions over or with `CODENOMAD_MISSIONS_ENGINE=plugin`.
+
 Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/opencode-plugins/src/missions-v3/schema.ts`) and execute inside OpenCode via native Automations (`ctx.experimental.automation`).
 
 ## Schedule kinds

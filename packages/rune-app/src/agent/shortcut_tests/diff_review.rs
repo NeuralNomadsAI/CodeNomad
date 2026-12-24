@@ -281,17 +281,11 @@ fn approval_does_not_require_review_without_a_patch_or_at_the_utf16_limit() {
 }
 
 #[test]
-fn guarded_review_detail_blocks_dock_approval_until_ui_exposure_while_keeping_reject() {
-    use crate::agent_api::{ArtifactPublishReview, ArtifactVisibility, PermissionReviewDetail};
+fn details_not_loaded_or_unavailable_block_approval_while_keeping_reject() {
+    use crate::agent_api::PermissionReviewDetail;
     for detail in [
         PermissionReviewDetail::Deferred,
         PermissionReviewDetail::Unavailable,
-        PermissionReviewDetail::ArtifactPublish(Box::new(ArtifactPublishReview {
-            title: "Doc".into(),
-            provider: "gist".into(),
-            destination: "gist".into(),
-            visibility: ArtifactVisibility::Local,
-        })),
     ] {
         let mut perm = permission("guarded", true);
         perm.detail = Some(detail);

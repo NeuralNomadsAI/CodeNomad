@@ -48,7 +48,7 @@ Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, 
 Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 
 1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
-2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.2**; empfohlene/qualifizierte Version: **2.6.7**.
+2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.3**; empfohlene/qualifizierte Version: **2.6.7**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
 
 **OpenCode-Dienst neu starten** unter **Fehlerbehebung** startet sofort neu. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. **OpenCode-Konfiguration neu laden** wird ebenfalls sofort ausgeführt; der Prozess läuft weiter, geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
@@ -86,6 +86,11 @@ Siehe [Anbieter](providers.md), [Integrationen](integrations.md) und [Erweiterun
 Vollverlaufssuche ist nicht auf aktuell geladene Verlaufszeilen begrenzt. Ein Anzeigefilter verbirgt Inhalte ohne Löschung; [Verlauf](history.md) unterscheidet Suche, Komprimierung, technische Bereinigung und Löschung.
 
 Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiterer Löschung. Abbrechen macht bereits versandte Stapel nicht rückgängig. Reparieren Sie Verlauf nicht durch Bearbeitung der nativen Datenbank.
+
+- **Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.** OpenCode läuft in WSL oder auf einem anderen Computer: Starten Sie CodeNomad in demselben System.
+- **Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.** Dieses OpenCode speichert Unterhaltungen in einer Form, die Ihr CodeNomad nicht liest: Aktualisieren Sie CodeNomad.
+
+In beiden Fällen werden nur die neuesten Nachrichten angezeigt.
 
 ## Logs und sichere Diagnosen {#diagnostics}
 

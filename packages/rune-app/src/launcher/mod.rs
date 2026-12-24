@@ -47,7 +47,9 @@ mod sessions;
 mod stream;
 #[cfg(test)]
 pub(crate) use selection::fixture_pending_selection;
-pub(crate) use selection::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
+pub(crate) use selection::{
+    cancel_opening, clear_pending_warm_preview, pending_selection, pending_warm_preview,
+};
 #[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -380,8 +382,12 @@ impl Launcher {
         self.adopt_recovered_for = None;
         Some(pending)
     }
-    fn has_pending_selection(&self) -> bool {
+    pub(crate) fn has_pending_selection(&self) -> bool {
         self.pending_selection.is_some()
+    }
+    /// The conversation the selection under way opens.
+    pub(crate) fn opening(&self) -> Option<&str> {
+        self.pending_selection.as_ref().map(|p| p.target.as_str())
     }
     fn has_cold_selection(&self) -> bool {
         self.pending_selection
@@ -435,6 +441,7 @@ impl Launcher {
             close_mission_reader: false,
             mission_navigation: None,
             rebinding_failed: false,
+            target: String::new(),
         });
         self.pending_connection_generation = self.connection_generation;
         self.pending = true;
@@ -501,7 +508,7 @@ impl Launcher {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn has_owned_server(&self) -> bool {
-        self.host.as_ref().is_some_and(|h| h.is_owned())
+        self.host.is_some()
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn booting(&self) -> bool {

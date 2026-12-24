@@ -50,12 +50,13 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
 
 /// Resolve the active text selection inside an `El::on_selection_change` handler.
 ///
-/// Workaround for `anomalyco/rune#10270`: while `prefix_hydration_state_untrusted()`
-/// is true, `selection_changes_impl` wraps virtual-list selections in
-/// `HeardSelection::Lazy` even without a `virtual_document_copy` provider, leaving
-/// `change.selection()` as `None` even though `tx.text_selection()` already holds
-/// the mounted/pinned snapshot. Guarding with `virtual_document_selection()`
-/// preserves cleared/out-of-element checks; remove once fixed upstream.
+/// Workaround for a Rune behaviour added by `anomalyco/rune#10270`: while
+/// `prefix_hydration_state_untrusted()` is true, `selection_changes_impl` wraps
+/// virtual-list selections in `HeardSelection::Lazy` even without a
+/// `virtual_document_copy` provider, leaving `change.selection()` as `None` even
+/// though `tx.text_selection()` already holds the mounted/pinned snapshot.
+/// Guarding with `virtual_document_selection()` preserves cleared/out-of-element
+/// checks; remove once `change.selection()` returns that snapshot.
 pub(in crate::chat) fn resolved<'a>(
     change: &'a rune::SelectionChange,
     tx: &'a Tx,

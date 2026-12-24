@@ -5,9 +5,8 @@
 //! kernel peer-UID attestation (`SO_PEERCRED` on Linux, `getpeereid` on macOS), and a
 //! self-pipe + `poll(2)` loop for zero-CPU idle waiting and instant shutdown on `Drop`.
 use super::{
-    AttachProbe, AttachState, SecondLaunch,
     activation::{ACK_LIMIT, CAPABILITY, acknowledgement, parse_acknowledgement, usable_token},
-    dispatch_focus, format_attach_line, parse_attach_response,
+    dispatch_focus,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -19,7 +18,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -27,7 +26,6 @@ use std::{
 };
 
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
-const RENEW_TIMEOUT: Duration = Duration::from_secs(4);
 const CONNECT_DEADLINE: Duration = Duration::from_millis(1000);
 const TAKEOVER_POLL_MS: i32 = 50;
 
@@ -225,9 +223,7 @@ fn try_acquire_owner_lock(path: &Path) -> Option<LockGuard> {
 fn serve_client(
     mut stream: UnixStream,
     focus_existing: &AtomicBool,
-    attach_state: &Mutex<AttachState>,
     on_focus: &dyn Fn(Option<String>),
-    on_renew: &dyn Fn() -> Option<AttachState>,
 ) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -237,23 +233,13 @@ fn serve_client(
     let Ok(req) = read_line(&mut stream, 16) else {
         return;
     };
-    if req == "RENEW\n" {
-        let state = on_renew().unwrap_or(AttachState::Inactive);
-        let reply = format_attach_line(&state);
-        if stream.write_all(reply.as_bytes()).is_ok() {
-            let mut eof = [0u8; 4];
-            let _ = stream.read(&mut eof);
-        }
-        return;
-    }
-    let want_attach_only = if req == "ASK\n" {
-        false
-    } else if req == "ATTACH\n" {
-        true
-    } else {
-        return;
+    // `ATTACH` and `RENEW` come from 2.0.7 windows: `OPEN` tells them to carry on alone.
+    let ask = match req.as_str() {
+        "ASK\n" => true,
+        "ATTACH\n" | "RENEW\n" => false,
+        _ => return,
     };
-    if !want_attach_only && focus_existing.load(Ordering::Acquire) {
+    if ask && focus_existing.load(Ordering::Acquire) {
         let reply = format!("FOCUS {}{CAPABILITY}", std::process::id());
         if stream.write_all(reply.as_bytes()).is_err() {
             return;
@@ -272,12 +258,7 @@ fn serve_client(
         let _ = stream.read(&mut eof);
         return;
     }
-    let state = attach_state
-        .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or(AttachState::Inactive);
-    let reply = format_attach_line(&state);
-    if stream.write_all(reply.as_bytes()).is_ok() {
+    if stream.write_all(b"OPEN\n").is_ok() {
         let mut eof = [0u8; 4];
         let _ = stream.read(&mut eof);
     }
@@ -318,7 +299,7 @@ fn connect_owner(scope_id: &str) -> Option<UnixStream> {
     }
 }
 
-pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
+pub fn try_focus_existing(scope_id: &str) -> bool {
     let wayland = cfg!(target_os = "linux")
         && !cfg!(test)
         && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
@@ -335,75 +316,34 @@ pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
         None
     }
     .filter(|token| usable_token(token));
-    try_enter_with(scope_id, allow_focus, wayland, activation.as_deref())
+    focus_owner(scope_id, wayland, activation.as_deref())
 }
 
-fn try_enter_with(
-    scope_id: &str,
-    allow_focus: bool,
-    require_token: bool,
-    activation: Option<&str>,
-) -> SecondLaunch {
-    if !allow_focus || (require_token && activation.is_none()) {
-        return match query_attach(scope_id) {
-            AttachProbe::Ready(target) => SecondLaunch::Attach(target),
-            AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
-        };
+fn focus_owner(scope_id: &str, require_token: bool, activation: Option<&str>) -> bool {
+    if require_token && activation.is_none() {
+        return false;
     }
     let Some(mut stream) = connect_owner(scope_id) else {
-        return SecondLaunch::Proceed;
+        return false;
     };
     if stream.write_all(b"ASK\n").is_err() {
-        return SecondLaunch::Proceed;
+        return false;
     }
     let Ok(text) = read_line(&mut stream, 512) else {
-        return SecondLaunch::Proceed;
+        return false;
     };
-    if text.starts_with("FOCUS ") {
-        let ack = acknowledgement(&text, activation);
-        if require_token && ack == "OK\n" {
-            drop(stream);
-            return try_enter_with(scope_id, false, false, None);
-        }
-        let mut done = [0u8; 5];
-        if stream.write_all(ack.as_bytes()).is_ok()
-            && stream.read_exact(&mut done).is_ok()
-            && done == *b"DONE\n"
-        {
-            return SecondLaunch::FocusedExisting;
-        }
-        return SecondLaunch::Proceed;
+    // Any other answer, including `ATTACH` from a 2.0.7 window, means: open a new window.
+    if !text.starts_with("FOCUS ") {
+        return false;
     }
-    match parse_attach_response(&text) {
-        AttachProbe::Ready(target) => SecondLaunch::Attach(target),
-        AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
+    let ack = acknowledgement(&text, activation);
+    if require_token && ack == "OK\n" {
+        return false;
     }
-}
-
-pub fn query_attach(scope_id: &str) -> AttachProbe {
-    query_command(scope_id, b"ATTACH\n", IO_TIMEOUT)
-}
-
-pub fn request_renew(scope_id: &str) -> AttachProbe {
-    query_command(scope_id, b"RENEW\n", RENEW_TIMEOUT)
-}
-
-fn query_command(scope_id: &str, command: &[u8], read_timeout: Duration) -> AttachProbe {
-    let Some(mut stream) = connect_owner(scope_id) else {
-        return AttachProbe::None;
-    };
-    let _ = stream.set_read_timeout(Some(read_timeout));
-    if stream.write_all(command).is_err() {
-        return AttachProbe::None;
-    }
-    let mut buf = [0u8; 512];
-    let Ok(n) = stream.read(&mut buf) else {
-        return AttachProbe::None;
-    };
-    let Ok(text) = std::str::from_utf8(&buf[..n]) else {
-        return AttachProbe::None;
-    };
-    parse_attach_response(text)
+    let mut done = [0u8; 5];
+    stream.write_all(ack.as_bytes()).is_ok()
+        && stream.read_exact(&mut done).is_ok()
+        && done == *b"DONE\n"
 }
 
 #[cfg(test)]
@@ -421,9 +361,7 @@ impl Coordinator {
     pub fn start(
         scope_id: &str,
         focus_existing: Arc<AtomicBool>,
-        attach_state: Arc<Mutex<AttachState>>,
         on_focus: impl Fn(Option<String>) + Send + 'static,
-        on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
     ) -> Option<Self> {
         let (lock_path, sock_path) = scope_paths(scope_id)?;
         let (stop_read, stop_write) = create_stop_pipe()?;
@@ -482,13 +420,7 @@ impl Coordinator {
                     if (pfds[1].revents & libc::POLLIN) != 0 {
                         while let Ok((stream, _)) = listener.accept() {
                             let _ = stream.set_nonblocking(false);
-                            serve_client(
-                                stream,
-                                &focus_existing,
-                                &attach_state,
-                                &on_focus,
-                                &on_renew,
-                            );
+                            serve_client(stream, &focus_existing, &on_focus);
                         }
                     }
                 }
@@ -522,7 +454,7 @@ impl Drop for Coordinator {
 #[cfg(test)]
 mod unix_tests {
     use super::*;
-    use std::sync::Barrier;
+    use std::sync::{Barrier, Mutex};
 
     #[test]
     fn focus_acknowledgement_delivers_the_tokens_to_the_owner() {
@@ -530,13 +462,9 @@ mod unix_tests {
         client.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
         let owner = thread::spawn(move || {
             let received = Mutex::new(None);
-            serve_client(
-                server,
-                &AtomicBool::new(true),
-                &Mutex::new(AttachState::Inactive),
-                &|token| *received.lock().unwrap() = token,
-                &|| None,
-            );
+            serve_client(server, &AtomicBool::new(true), &|token| {
+                *received.lock().unwrap() = token
+            });
             received.into_inner().unwrap()
         });
         client.write_all(b"ASK\n").unwrap();

@@ -19,6 +19,7 @@ fn is_navigable_session_id(id: &str) -> bool {
 
 fn is_deleting_session(s: &State, entry: &Entry, project_id: &str, session_id: &str) -> bool {
     entry.pending_deleted.contains(session_id)
+        || s.being_deleted(session_id)
         || s.blank_cleanup.is_deleting_session(project_id, session_id)
         || auto_cleanup_is_deleting_session(s, project_id, session_id)
 }

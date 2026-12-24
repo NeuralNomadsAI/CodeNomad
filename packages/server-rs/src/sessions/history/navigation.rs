@@ -1,5 +1,6 @@
 //! The navigation reads (`outline`, `outlinePreview`, `window`): the request, the session's
 //! placement under a slot, then the native reader's answer or the plugin's.
+mod fork;
 mod native_reply;
 mod plugin_reply;
 
@@ -128,6 +129,9 @@ pub async fn handle(
     }
     if action == "prune" {
         return pruning::batch(app, principal, id, req).await;
+    }
+    if action == "fork" {
+        return fork::handle(app, principal, id, req).await;
     }
     let Some(route) = Route::new(&action, req.headers()) else { return Ok(unavailable()) };
     let (headers, input) = read_input(&principal, &action, route.body_limit, req).await?;

@@ -58,7 +58,7 @@ Las solicitudes protegidas de automatizaciones programadas sin supervisión y pu
 - **Automatizaciones sin supervisión**: muestran el indicador **Ejecución programada sin supervisión**, el nombre de **Automatización**, el **Disparador** (`at`, `every` o `cron`, con su zona horaria si está definida) y el **Comando shell** exacto o el **Código** exacto junto con todas las **Herramientas** declaradas. Los comandos o códigos largos se dividen en páginas (**Página anterior** / **Página siguiente**) con su propia acción **Copiar comando** / **Copiar código**, independiente de cualquier **Diff solicitado**. Pulsa `Tab` para enfocar el comando, el código, una lista larga de herramientas o el diff, y usa las teclas de flecha o `Page Up`/`Page Down` para desplazar la página mostrada.
 - **Publicaciones de artefactos**: muestran **Visibilidad** (**Local**, **Privado** o **Público**), **Título**, **Proveedor** y **Destino**.
 
-Esta consulta es de solo lectura. **Permitir una vez** y **Permitir siempre** permanecen desactivados en las solicitudes protegidas de automatización y publicación incluso después de cargar todos los detalles (y siempre que los detalles no estén disponibles). **Denegar**, con comentarios opcionales, sigue disponible.
+Una vez cargados los detalles, **Permitir una vez** y **Permitir siempre** pasan a estar disponibles. Si el comando, el código o el diff ocupa varias páginas, vaya antes hasta la última o copie el texto completo. Cuando los detalles no están disponibles, solo puede **Denegar**, con comentarios opcionales.
 
 ## Leer los comprobantes de permisos {#permission-receipts}
 

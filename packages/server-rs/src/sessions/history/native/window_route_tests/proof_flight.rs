@@ -1,8 +1,14 @@
 //! The proof apart from the requests that wait for it.
 use super::{FileIdentity, RouteHarness, SessionReply, seed_default};
-use crate::sessions::history::{WINDOW_POOL_TEST_LOCK, native::proof};
+use crate::sessions::history::{
+    WINDOW_POOL_TEST_LOCK,
+    native::{
+        binding::{Candidate, candidates},
+        proof,
+    },
+};
 use serde_json::{Value, json};
-use std::{sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{path::PathBuf, sync::atomic::Ordering::Relaxed, time::Duration};
 use tokio::time::Instant;
 
 async fn prove(h: &RouteHarness, limit: u64) -> Result<(), &'static str> {
@@ -12,6 +18,46 @@ async fn prove(h: &RouteHarness, limit: u64) -> Result<(), &'static str> {
     proof::ensure(&h.app, &endpoint, &h.ep_key, &h.canonical_db, &file_id, deadline).await
 }
 
+async fn pick(h: &RouteHarness, files: (Candidate, Candidate), limit: u64) -> Result<PathBuf, &'static str> {
+    let endpoint = h.app.native.endpoint().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(limit);
+    let found = proof::of_two(&h.app, &endpoint, &h.ep_key, files.0, files.1, deadline).await;
+    found.map(|file| file.path)
+}
+
+/// The usual database and the one `OPENCODE_DB` names, which the daemon writes.
+fn two_databases(h: &RouteHarness) -> (Candidate, Candidate) {
+    let data = h.canonical_db.with_file_name("data");
+    let usual = data.join("opencode").join("opencode.db");
+    std::fs::create_dir_all(usual.parent().unwrap()).unwrap();
+    std::fs::copy(&h.canonical_db, &usual).unwrap();
+    let env = vec![("XDG_DATA_HOME".to_owned(), data.to_str().unwrap().to_owned())];
+    let (usual, named) = candidates(env, h.canonical_db.to_str().map(str::to_owned), "latest").unwrap();
+    (usual, named.unwrap())
+}
+
+#[tokio::test]
+async fn of_two_databases_the_proof_picks_the_daemons_whatever_their_order() {
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
+    for (label, reversed) in [("two-databases", false), ("two-databases-reversed", true)] {
+        let h = harness(label).await;
+        let (usual, named) = two_databases(&h);
+        let files = if reversed { (named, usual) } else { (usual, named) };
+        assert_eq!(pick(&h, files, 30).await, Ok(h.canonical_db.clone()), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn of_two_databases_a_proof_slower_than_its_request_is_found_by_the_next() {
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = harness("two-databases-slow").await;
+    h.state.write_takes.store(5000, Relaxed);
+    // Both laid out before the write: a copy made after it would hold the value too.
+    let (first, next) = (two_databases(&h), two_databases(&h));
+    assert_eq!(pick(&h, first, 1).await, Err("proof_timeout"));
+    assert_eq!(pick(&h, next, 30).await, Ok(h.canonical_db.clone()));
+    assert_eq!(h.state.proof_writes.load(Relaxed), 1);
+}
 #[tokio::test]
 async fn a_write_never_answered_is_given_up_and_the_next_request_writes_again() {
     let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
