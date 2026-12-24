@@ -3555,7 +3555,7 @@
   "toolCall.permission.diff.next": "下一页差异",
   "toolCall.permission.diff.page": "第 {page} 页，共 {total} 页",
   "toolCall.permission.diff.previous": "上一页差异",
-  "toolCall.permission.diff.reviewRequired": "查看每一页或复制完整补丁后即可批准。",
+  "toolCall.permission.diff.reviewRequired": "查看每一页或复制完整文本后即可批准。",
   "toolCall.permission.errors.unableToUpdate": "无法更新权限",
   "toolCall.permission.queuedText": "正在等待更早的权限响应。",
   "toolCall.permission.rejectReason.placeholder": "拒绝时的可选反馈，例如使用更安全的命令...",

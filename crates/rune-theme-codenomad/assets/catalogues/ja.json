@@ -3555,7 +3555,7 @@
   "toolCall.permission.diff.next": "差分の次のページ",
   "toolCall.permission.diff.page": "{total} ページ中 {page} ページ",
   "toolCall.permission.diff.previous": "差分の前のページ",
-  "toolCall.permission.diff.reviewRequired": "すべてのページを確認するか、パッチ全体をコピーすると承認できます。",
+  "toolCall.permission.diff.reviewRequired": "すべてのページを確認するか、全文をコピーすると承認できます。",
   "toolCall.permission.errors.unableToUpdate": "許可を更新できません",
   "toolCall.permission.queuedText": "先行する許可への回答を待機中です。",
   "toolCall.permission.rejectReason.placeholder": "拒否時の任意フィードバック（例: より安全なコマンドを使う）...",

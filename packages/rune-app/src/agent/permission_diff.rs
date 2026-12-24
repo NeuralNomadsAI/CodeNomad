@@ -220,6 +220,26 @@ pub(super) fn guarded_detail_visible(agent: &super::Ui, permission: &Permission)
         )
 }
 
+/// Whether a protected request's details are on screen and read to the end.
+/// Ordinary requests have none to read.
+pub(super) fn detail_reviewed(agent: &super::Ui, permission: &Permission) -> bool {
+    match &permission.detail {
+        None => true,
+        Some(PermissionReviewDetail::ArtifactPublish(_)) => {
+            guarded_detail_visible(agent, permission)
+        }
+        Some(PermissionReviewDetail::Automation(_)) => {
+            guarded_detail_visible(agent, permission)
+                && agent
+                    .permission_reviews
+                    .get(&permission.id)
+                    .and_then(|review| review.payload.as_ref())
+                    .is_some_and(PagedText::can_approve)
+        }
+        Some(PermissionReviewDetail::Deferred | PermissionReviewDetail::Unavailable) => false,
+    }
+}
+
 pub(super) fn reconcile(
     reviews: &mut HashMap<String, Review>,
     permissions: &[Permission],
@@ -335,7 +355,6 @@ pub(super) struct PagedFrameSpec<'a> {
     pub(super) previous_key: &'static str,
     pub(super) next_key: &'static str,
     pub(super) source_key_prefix: &'static str,
-    pub(super) review_required_notice: Option<&'a str>,
 }
 
 fn slot_source(agent: &super::Ui, permission: &Permission, slot: PagedSlot) -> Option<Arc<str>> {
@@ -478,8 +497,10 @@ pub(super) fn render_paged_frame(
         ]);
     }
     let mut body = col().full_width().separate(Space::Xs);
-    if let Some(notice) = spec.review_required_notice {
-        body = body.child(form_controls::field_description(notice));
+    if !paged.can_approve() {
+        body = body.child(form_controls::field_description(t(
+            "toolCall.permission.diff.reviewRequired",
+        )));
     }
     let status = match paged.copy.get().status {
         CopyStatus::Copied => Some("markdown.codeBlock.copy.copied"),
@@ -549,8 +570,6 @@ pub(super) fn view(
         ),
         None => heading.to_owned(),
     };
-    let review_required_notice = (permission.detail.is_none() && !paged.can_approve())
-        .then(|| t("toolCall.permission.diff.reviewRequired"));
     Some(render_paged_frame(
         scope,
         &permission.id,
@@ -569,7 +588,6 @@ pub(super) fn view(
             previous_key: "permission-diff-previous",
             next_key: "permission-diff-next",
             source_key_prefix: "permission-diff-source-",
-            review_required_notice,
         },
     ))
 }

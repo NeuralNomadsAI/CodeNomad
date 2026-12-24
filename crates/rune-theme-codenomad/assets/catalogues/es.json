@@ -3559,7 +3559,7 @@
   "toolCall.permission.diff.next": "Página siguiente del diff",
   "toolCall.permission.diff.page": "Página {page} de {total}",
   "toolCall.permission.diff.previous": "Página anterior del diff",
-  "toolCall.permission.diff.reviewRequired": "Revise todas las páginas o copie el parche completo para habilitar la aprobación.",
+  "toolCall.permission.diff.reviewRequired": "Revise todas las páginas o copie el texto completo para habilitar la aprobación.",
   "toolCall.permission.errors.unableToUpdate": "No se pudo actualizar el permiso",
   "toolCall.permission.queuedText": "Esperando respuestas de permisos anteriores.",
   "toolCall.permission.rejectReason.placeholder": "Comentario opcional al denegar, p. ej. usa un comando más seguro...",
