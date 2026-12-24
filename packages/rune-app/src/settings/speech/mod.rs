@@ -18,7 +18,7 @@ pub(crate) use conversation::{
 pub(super) use probes::{TestInputPhase, TestPlaybackPhase};
 pub(super) use shared::{ServerContext, ServerEffects, Shared};
 
-use super::preferences::{Owner, Preferences};
+use super::preferences::Preferences;
 use capabilities::{CapFlight, CapKey};
 use codenomad_client::settings::speech::SpeechCapabilities;
 use rune::Waker;

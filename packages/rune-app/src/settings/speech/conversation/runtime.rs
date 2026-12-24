@@ -6,10 +6,7 @@ use super::{
         write_local_conversation_engine,
     },
 };
-use crate::{
-    platform,
-    settings::preferences::{Owner, Preferences},
-};
+use crate::{platform, settings::preferences::Preferences};
 use codenomad_client::{
     bounded,
     settings::speech::{
