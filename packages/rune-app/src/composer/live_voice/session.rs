@@ -96,6 +96,12 @@ pub(super) fn start_live_inner(
         return;
     }
 
+    // What the call sends needs the latest messages, and cannot be said twice.
+    if s.history_detached
+        && let Some(tx) = tx
+    {
+        crate::latest(s, tx);
+    }
     silence_other_voices(s);
     s.direct_call.dismiss();
     let start = LiveVoiceClientMessage::Start {
