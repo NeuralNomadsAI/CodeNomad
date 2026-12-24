@@ -37,14 +37,14 @@ Search opens a collapsed result. If the result is hidden, show its type or tool 
 
 | Operation | Where | Scope and consequence |
 | --- | --- | --- |
-| Display filtering | **Message content**, or **Settings → Chat** | Shared transcript display preferences; hides/collapses content without deleting it |
+| Display filtering | **Message content** | Shared transcript display preferences; hides/collapses content without deleting it |
 | Compaction | Palette **Compact Session** | Native summary/context compaction for the selected session, not technical-output deletion |
 | One-response cleanup | Message **More actions → Remove tools and reasoning from this response** | Permanently removes eligible completed technical parts; preserves final text |
 | Session technical cleanup | Palette **Remove Session Tools and Reasoning** | Remove reasoning, tools or older messages |
 | Delete session | Session row **Delete session**, or selected-session delete | Recursively deletes the native conversation and its descendant subsessions/history after confirmation; no undo |
 | Scrub Sessions | Command palette | Broader session deletion, not a display or context-size setting |
 
-**Message content** applies across conversations. Choose a preset (**Nothing**, **Minimal**, **Balanced** or **Everything**) at its top or in **Settings → Chat**, then adjust individual rows; the **Message content** preset menu then shows **Custom**. Choosing another preset keeps those rows: choose **Custom** again to return to them. Hiding tools does not disable tools, change permissions or remove stored output. To keep rendering responsive, very large messages show **Show … more** at an omitted gap, and very long text or tool output stops at a **… more characters hidden** line with **Show all**, or **Show … more** when much remains, which may take several steps. Revealing either is display-only and does not recover deleted content. Drag across its eye or chevron buttons to set several rows at once: the first button you drag out of toggles, and every button you cross in the same column takes its new state. The conversation updates when you release the button.
+**Message content** applies across conversations. Choose a preset (**Nothing**, **Minimal**, **Balanced** or **Everything**) at its top, then adjust individual rows; the **Message content** preset menu then shows **Custom**. Choosing another preset keeps those rows: choose **Custom** again to return to them. Hiding tools does not disable tools, change permissions or remove stored output. To keep rendering responsive, very large messages show **Show … more** at an omitted gap, and very long text or tool output stops at a **… more characters hidden** line with **Show all**, or **Show … more** when much remains, which may take several steps. Revealing either is display-only and does not recover deleted content. Drag across its eye or chevron buttons to set several rows at once: the first button you drag out of toggles, and every button you cross in the same column takes its new state. The conversation updates when you release the button.
 
 In **Tool groups**, turn off the eye to show each call on its own, or use the chevron to open groups by default. Each tool type still has its own visibility setting. **Everything** opens groups by default; the other presets keep them collapsed.
 

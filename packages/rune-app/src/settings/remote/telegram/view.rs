@@ -1,4 +1,4 @@
-//! View builder for the native Telegram bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Telegram bridge disclosure inside Settings -> Chat.
 use super::{
     Action, Confirm, Preferences, Remote, TelegramBridge,
     bridge::{on_backend, with_backend},
@@ -221,7 +221,12 @@ impl TelegramBridge {
             card = card.child(feedback::inline_error(t(err)));
         }
 
-        chrome::card(card)
+        // Before setup this is the bridge's last block: the card around the bridge draws its line.
+        if self.status.as_ref().is_some_and(|s| s.configured) {
+            chrome::card(card)
+        } else {
+            card
+        }
     }
 
     fn advanced_disclosure<S: 'static>(
@@ -325,7 +330,7 @@ impl TelegramBridge {
         chrome::disclosure(
             t("remoteControl.telegram.advanced.title"),
             self.advanced_open,
-            chrome::card(inner),
+            inner,
             move |s: &mut S| {
                 if let Some(state) = access(s) {
                     state.telegram.toggle_advanced();

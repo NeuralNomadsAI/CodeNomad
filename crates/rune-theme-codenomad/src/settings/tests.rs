@@ -420,61 +420,6 @@ fn collect_roles(tree: &Value, out: &mut Vec<(String, String)>) {
 }
 
 #[test]
-fn setting_table_preserves_table_roles_and_cell_control_interaction() {
-    #[derive(Default)]
-    struct State {
-        clicks: usize,
-    }
-    let mut rt = rune::Runtime::new(
-        State::default(),
-        |_, cx| {
-            layout::render(cx, |_| {
-                setting_table_frame(
-                    "Expansion defaults",
-                    setting_table_header("Item", "Default state", false),
-                    [setting_table_row_with_icon(
-                        "read",
-                        "read",
-                        secondary_action("Collapsed", false, |s: &mut State| s.clicks += 1)
-                            .key("row-control"),
-                        false,
-                        true,
-                    )],
-                )
-            })
-        },
-        (480.0, 200.0),
-        rune::Env::new(false, 1.0),
-    );
-    rt.frame(0.0);
-    let mut roles = Vec::new();
-    collect_roles(&rt.accessibility_json(), &mut roles);
-    assert!(roles.contains(&("table".into(), "Expansion defaults".into())));
-    assert_eq!(
-        roles
-            .iter()
-            .filter(|(r, _)| r == "column-header")
-            .map(|(_, n)| n.as_str())
-            .collect::<Vec<_>>(),
-        vec!["Item", "Default state"]
-    );
-    assert_eq!(
-        roles
-            .iter()
-            .filter(|(r, _)| r == "row-header")
-            .map(|(_, n)| n.as_str())
-            .collect::<Vec<_>>(),
-        vec!["read"]
-    );
-    assert_eq!(roles.iter().filter(|(r, _)| r == "row").count(), 2);
-    assert_eq!(roles.iter().filter(|(r, _)| r == "cell").count(), 1);
-
-    rt.click("row-control");
-    rt.frame(0.02);
-    assert_eq!(rt.state.clicks, 1);
-}
-
-#[test]
 fn checkbox_table_preserves_aria_roles_and_checkbox_toggles_in_wide_and_stacked_layouts() {
     for stacked in [false, true] {
         #[derive(Default)]

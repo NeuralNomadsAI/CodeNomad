@@ -132,9 +132,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 ) {
                     s.confirm_close = None;
                 }
-                if !prefs.transcript_ready() {
-                    s.transcript_picker.set(None);
-                }
                 let editor_changed = prefs
                     .memory
                     .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
@@ -196,12 +193,20 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             | s.opencode
                                 .step_with_servers(&mut prefs, servers_support, &wake)
                     });
-                let remote_changed = s.section == Section::Remote
-                    && s.confirm_close.is_none()
+                let remote_changed = s.confirm_close.is_none()
                     && !s.closing
-                    && prefs.window_wake.as_ref().is_some_and(|wake| {
-                        s.remote.poll_with_servers(&prefs, servers_support, wake)
-                    });
+                    && prefs
+                        .window_wake
+                        .as_ref()
+                        .is_some_and(|wake| match s.section {
+                            Section::Remote => {
+                                s.remote.poll_with_servers(&prefs, servers_support, wake)
+                            }
+                            Section::Conversation => {
+                                s.remote.poll_bridges(&prefs, servers_support, wake)
+                            }
+                            _ => false,
+                        });
                 let info_changed = s.section == Section::Info
                     && s.confirm_close.is_none()
                     && !s.closing
@@ -341,7 +346,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::Voice && s.speech.cancel_overlays() {
             } else if s.section == Section::Servers && s.servers.dismiss_overlay() {
             } else if s.section == Section::SideCars && s.sidecars.dismiss_picker() {
-            } else if s.section == Section::Remote && s.remote.dismiss_picker() {
+            } else if matches!(s.section, Section::Remote | Section::Conversation)
+                && s.remote.dismiss_picker()
+            {
             } else if s.section == Section::ConfigFiles && s.config_files.dismiss_picker() {
             } else if s.section == Section::Info && s.info.dismiss_picker() {
             } else {

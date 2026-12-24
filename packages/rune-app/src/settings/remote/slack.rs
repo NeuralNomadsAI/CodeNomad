@@ -1,4 +1,4 @@
-//! The native Slack bridge card inside Settings -> Remote Access.
+//! The native Slack bridge card inside Settings -> Chat.
 mod channels_view;
 mod service;
 mod threads_view;

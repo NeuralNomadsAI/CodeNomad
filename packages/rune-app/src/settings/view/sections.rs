@@ -92,25 +92,19 @@ pub(super) fn content(
             }
             ("opencode", body)
         }
-        Section::Conversation => {
-            if !prefs.transcript_ready() {
-                s.transcript_picker.set(None);
-            }
-            (
-                "conversation",
-                super::super::conversation::content(
-                    prefs,
-                    s.transcript_picker.get(),
-                    cx.window_layout_with("transcript-presets", |rect| {
-                        chrome::preset_columns(rect[2])
-                    })
-                    .unwrap_or_else(|| chrome::preset_columns(s.narrow.width())),
-                    layers,
-                    |s: &mut Window, row| s.transcript_picker.set(row),
-                    |s: &mut Window, row, mode| s.shared.borrow_mut().set_transcript(row, mode),
-                ),
-            )
-        }
+        Section::Conversation => (
+            "conversation",
+            s.remote.bridges_view(
+                &s.shared,
+                s.servers_support(prefs),
+                layers,
+                |s: &mut Window| {
+                    (s.section == Section::Conversation && !s.closing && s.confirm_close.is_none())
+                        .then_some(&mut *s.remote)
+                },
+                |s: &mut Window| &mut *s.remote,
+            ),
+        ),
         Section::General => (
             "general",
             general::view(s, cx, prefs, system_dark, system_more, layers),

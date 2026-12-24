@@ -74,7 +74,7 @@ fn slack_configure_dual_tokens_wipes_fields_and_allows_partial_rotation() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "slack initial status", |s| {
             s.remote.slack.status_loaded()
         })
@@ -183,7 +183,7 @@ fn slack_pairing_code_create_cancel_and_sse_refresh() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "slack configured", |s| {
             s.remote.slack.status_loaded()
         })
@@ -345,7 +345,7 @@ fn slack_thread_link_send_test_sse_reconcile_and_unlink() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "slack threads loaded", |s| {
             s.remote.slack.status_loaded()
         })
@@ -458,7 +458,7 @@ fn slack_unpair_remove_and_refused_hidden() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "slack loaded", |s| s.remote.slack.status_loaded()).await;
         click(&mut rt, "remote-slack-advanced");
         click(&mut rt, "remote-slack-unpair-D01DIRECT01");
@@ -494,7 +494,7 @@ fn slack_unpair_remove_and_refused_hidden() {
             _ => (404, "application/json", "{}".into()),
         })
         .await;
-        let mut remote_rt = new_runtime(&remote_server.base);
+        let mut remote_rt = chat_runtime(&remote_server.base);
         pump(&mut remote_rt, "slack hidden on 403", |s| {
             s.remote.slack.is_hidden()
         })

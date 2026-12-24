@@ -1,8 +1,32 @@
+use crate::strings::t;
 use serde_json::{Value, json};
 
 pub(super) const PRESETS: [&str; 4] = ["nothing", "minimal", "balanced", "everything"];
 pub(super) const PRESETS_WITH_CUSTOM: [&str; 5] =
     ["nothing", "minimal", "balanced", "everything", "custom"];
+
+pub(super) fn preset_label(preset: &str) -> &'static str {
+    t(&format!("settings.behavior.expansionPreset.{preset}.title"))
+}
+
+pub(super) fn row_label(row: Row) -> &'static str {
+    match row {
+        Row::Thinking | Row::ThinkingVisible | Row::ThinkingDefault => {
+            t("settings.behavior.expansionDefaults.thinking")
+        }
+        Row::Diagnostics => t("settings.behavior.diagnosticsDefault.title"),
+        Row::Inputs => t("settings.behavior.toolInputsVisibility.title"),
+        Row::Usage | Row::UsageVisible | Row::UsageDefault => {
+            t("settings.behavior.usageMetrics.title")
+        }
+        Row::System => t("transcriptFilters.systemMessages"),
+        Row::Groups => t("transcriptFilters.toolGroups"),
+        Row::Tool("other") => t("settings.behavior.expansionDefaults.otherTools"),
+        Row::Tool("bash") => "shell",
+        Row::Tool("task") => "subagent",
+        Row::Tool(id) => id,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Row {

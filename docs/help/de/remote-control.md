@@ -130,7 +130,7 @@ Die native Telegram-Brücke spiegelt Direct-Threads bidirektional zwischen CodeN
 
 Verwenden Sie **einen eigenen Telegram-Bot pro CodeNomad-Host**, getrennt von jedem anderen Telegram-Bot oder Relay: Telegram erlaubt nur einen aktiven `getUpdates`-Consumer pro Bot-Token, und ein eigener Bot vermeidet Routing-Konflikte.
 
-1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Fernzugriff → Telegram**.
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Telegram**.
 2. Wählen Sie **BotFather öffnen**, um mit `/newbot` einen eigenen Bot zu erstellen (oder nutzen Sie einen bestehenden dedizierten Bot), fügen Sie das Token in **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Telegram, bevor es gespeichert wird (geschützt durch Windows DPAPI unter Windows, den Anmelde-Schlüsselbund unter macOS oder reine Eigentümerrechte `0600` unter Linux), und leert das Eingabefeld sofort.
 3. Wählen Sie **Kopplungscode erstellen**, scannen Sie dann den QR-Code, wählen Sie **In Telegram öffnen** oder senden Sie den erzeugten Befehl `/pair <CODE>` von einem persönlichen Telegram-Konto an Ihren Bot. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread**, lassen Sie **Eigenes Telegram-Thema erstellen** aktiviert, um jeden Agenten in einem eigenen benannten privaten Thema zu isolieren, und wählen Sie **Thread verknüpfen**. Prüfen Sie den Empfang mit **Test senden** und öffnen Sie das Thema direkt über **Thema öffnen**; sobald die Brücke verbunden und verknüpft ist, zeigt sie **Bereit** an.
@@ -144,7 +144,7 @@ Beantworten Sie die Frage eines Agenten in Telegram über ihre Schaltflächen od
 
 Die native Discord-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNomad und gekoppelten Discord-Direktnachrichten oder privaten Kanälen über Discord Gateway v10 ohne öffentlichen Webhook-Endpunkt.
 
-1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Fernzugriff → Discord**.
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Discord**.
 2. Wählen Sie **Discord Developer Portal öffnen**, um einen dedizierten Discord-Bot zu erstellen, fügen Sie das Token unter **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Discord vor dem Speichern (Windows DPAPI, macOS-Schlüsselbund oder `0600`-Dateirechte unter Linux) und leert das Feld sofort.
 3. Wählen Sie **Kopplungscode erstellen**, kopieren Sie den erzeugten Befehl `!pair <CODE>` über **Befehl kopieren** und senden Sie ihn per Direktnachricht oder in einem privaten Kanal mit dem Bot. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread** und klicken Sie auf **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.
@@ -156,7 +156,7 @@ Beantworten Sie die Frage eines Agenten in Discord über ihre Schaltflächen ode
 
 Die native Slack-Brücke spiegelt Direct-Threads bidirektional zwischen CodeNomad und gekoppelten Slack-Direktnachrichten über Socket Mode ohne öffentlichen Webhook oder offenen Port.
 
-1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Fernzugriff → Slack**.
+1. Öffnen Sie auf dem Host oder einem gekoppelten Gerät **Einstellungen → Chat → Slack**.
 2. Wählen Sie **Slack Apps öffnen**, um eine Slack-App mit aktiviertem Socket Mode zu erstellen, fügen Sie **Bot-Token (xoxb-)** und **App-Token (xapp-)** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft beide Tokens bei Slack vor dem Speichern (Windows DPAPI, macOS-Schlüsselbund oder `0600`-Dateirechte unter Linux) und leert beide Felder sofort.
 3. Wählen Sie **Kopplungscode erstellen**, kopieren Sie den erzeugten Befehl `pair <CODE>` über **Befehl kopieren** und senden Sie ihn per Direktnachricht an die Slack-App. Jeder Code läuft nach **zehn Minuten** ab, erlaubt **zehn Versuche** und gilt **einmal**.
 4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread**, lassen Sie **Eigenen Slack-Thread erstellen** aktiviert, um jeden Agenten in einem eigenen Slack-Thread zu trennen, und wählen Sie **Thread verknüpfen**. Nutzen Sie **Test senden**, um die Zustellung zu prüfen; die Brücke zeigt **Bereit**, sobald sie verknüpft und aktiv ist.

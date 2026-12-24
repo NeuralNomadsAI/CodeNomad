@@ -1,5 +1,5 @@
 //! Step 3 (Direct thread link + private Telegram topic + test delivery) inside
-//! Settings -> Remote Access -> Telegram.
+//! Settings -> Chat -> Telegram.
 use super::{
     Action, Preferences, Remote, TelegramBridge, bridge::on_backend, bridge_state,
     chats_view::chat_display_name, is_bridge_ready, valid_bot_username,

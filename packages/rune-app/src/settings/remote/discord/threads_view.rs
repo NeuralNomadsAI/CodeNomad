@@ -1,4 +1,4 @@
-//! Step 3 (Direct thread link + test delivery) inside Settings -> Remote Access -> Discord.
+//! Step 3 (Direct thread link + test delivery) inside Settings -> Chat -> Discord.
 use super::{
     Action, DiscordBridge, Preferences, Remote, bridge::on_backend, bridge_state,
     channels_view::channel_display_name, is_bridge_ready,
