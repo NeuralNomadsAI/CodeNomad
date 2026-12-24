@@ -17,7 +17,6 @@
     "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "bun scripts/build-help.mjs",
     "test:help": "bun test --timeout 120000 ./scripts/test-help.mjs",
-    "test:missions-v3-native": "bun scripts/test-missions-v3-native.mjs",
     "test:native:automation": "bun scripts/test-automation-native.mjs",
     "test:native:event-relay": "bun scripts/test-native-event-relay.mjs",
     "test:native:git-degraded": "bun scripts/test-git-degraded-native.mjs",

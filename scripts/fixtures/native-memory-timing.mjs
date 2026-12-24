@@ -13,7 +13,7 @@ async function buildTimedMemoryPlugin(assets, samplesFile) {
     ...nativePluginBuild,
     entryPoint: entry,
     outfile: path.join(assets, "codenomad", "plugin.mjs"),
-    banner: `// CodeNomad plugin IDs: ["codenomad","codenomad.missions"]
+    banner: `// CodeNomad plugin IDs: ["codenomad"]
 import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);
 import { appendFileSync as appendMemoryTiming } from "node:fs"
 async function timeMemoryRead(sessionID, signal, read) {
