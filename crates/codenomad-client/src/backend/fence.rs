@@ -22,6 +22,10 @@ impl Backend {
                 .sse_hub()
                 .history_revision(&self.workspace, &self.session),
             transport: self.client.stream_drop_epoch(),
+            moved: self
+                .client
+                .sse_hub()
+                .move_revision(&self.workspace, &self.session),
             revoked: Arc::default(),
         }
     }
@@ -33,6 +37,7 @@ pub struct HistoryFence {
     location: u64,
     history: u64,
     transport: u64,
+    moved: u64,
     revoked: Arc<AtomicBool>,
 }
 
@@ -73,6 +78,15 @@ impl HistoryFence {
 
     pub fn is_current(&self) -> bool {
         self.placement_current() && self.history_current()
+    }
+
+    /// At most a lost connection closed this fence: nothing says the rows read under it changed,
+    /// so they may still be shown, without authority.
+    pub fn content_current(&self) -> bool {
+        let b = &self.backend;
+        self.history_current()
+            && self.moved == b.client.sse_hub().move_revision(&b.workspace, &b.session)
+            && !b.client.server_identity_mismatch()
     }
 
     pub fn matches_backend_connection(&self, candidate: &Backend) -> bool {

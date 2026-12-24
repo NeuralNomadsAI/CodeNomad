@@ -69,7 +69,7 @@ fn session_is_empty(s: &State) -> bool {
         && s.transcript_display.queue.items().is_empty()
 }
 
-fn awaiting_first_window(s: &State) -> bool {
+pub(super) fn awaiting_first_window(s: &State) -> bool {
     if s.reader
         .as_ref()
         .is_some_and(crate::chat::reader::Reader::has_empty_preview)
@@ -79,7 +79,6 @@ fn awaiting_first_window(s: &State) -> bool {
     s.phase == Phase::Loading
         || (s.messages.is_empty()
             && !s.history_error
-            && !s.stream_offline
             && s.phase != Phase::Failed
             && s.reader
                 .as_ref()

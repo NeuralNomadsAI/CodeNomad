@@ -186,7 +186,7 @@ impl PendingSelection {
             return None;
         }
         cold.fence
-            .is_current()
+            .content_current()
             .then(|| cold.warm.as_ref().map(|snap| (snap, &cold.candidate)))
             .flatten()
     }

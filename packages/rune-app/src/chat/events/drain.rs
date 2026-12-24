@@ -107,8 +107,16 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         && s.reader
             .as_ref()
             .is_some_and(chat::reader::Reader::has_fast_tail_preview);
+    // Rows which arrived live, or were sent, while the last messages were being read.
+    let preceding = !s.messages.is_empty()
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::reading_last_messages);
     if visible
-        && (s.messages.is_empty() || completing || upgrading_unhydrated && !scrolled_up)
+        && (s.messages.is_empty()
+            || completing
+            || preceding
+            || upgrading_unhydrated && !scrolled_up)
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
         && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
@@ -125,12 +133,32 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
         // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
         // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
         if completing {
-            // What arrived live since stays: only the rows already shown are replaced.
+            // What arrived live since stays: only a reply still unfinished is replaced, never by
+            // less than it shows, nor while the live reader writes to it.
             for row in rows {
-                if let Some(shown) = s.messages.iter_mut().find(|shown| shown.id == row.id) {
+                let live = s
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| reader.holds_live(&row.id));
+                if let Some(shown) = s.messages.iter_mut().find(|shown| shown.id == row.id)
+                    && !shown.completed
+                    && (row.completed || !live)
+                    && row.body.len() >= shown.body.len()
+                    && row.parts.len() >= shown.parts.len()
+                {
                     *shown = row;
                 }
             }
+        } else if preceding {
+            let mut live = std::mem::take(&mut s.messages);
+            for row in &mut rows {
+                if let Some(index) = live.iter().position(|shown| shown.id == row.id) {
+                    *row = live.remove(index);
+                }
+            }
+            rows.append(&mut live);
+            s.can_older = has_older;
+            s.messages = rows;
         } else {
             if upgrading_unhydrated && !s.messages.is_empty() {
                 let previous_rows = std::mem::take(&mut s.messages);

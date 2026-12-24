@@ -42,7 +42,6 @@ pub(super) fn can_prefetch_cold_selection(
     has_visit_step: bool,
     recovery: bool,
     same_as_active: bool,
-    unattested_stream_drop: bool,
     server_identity_mismatch: bool,
     supports_history_prefetch: bool,
 ) -> bool {
@@ -50,7 +49,6 @@ pub(super) fn can_prefetch_cold_selection(
         && !has_visit_step
         && !recovery
         && !same_as_active
-        && !unattested_stream_drop
         && !server_identity_mismatch
         && supports_history_prefetch
 }
@@ -325,7 +323,10 @@ fn spawn_cold_prefetch(
     goal_drain: Vec<codenomad_client::Receiver<()>>,
     prefetch_done: Option<codenomad_client::Sender<()>>,
 ) -> (Option<WindowPrefetch>, Option<FastTailPrefetch>) {
-    if !candidate.client.supports("history-prefetch") {
+    // Nothing is asked of a server not attested since the stream dropped; a copy still shows.
+    if !candidate.client.supports("history-prefetch")
+        || candidate.client.has_unattested_stream_drop()
+    {
         return (None, None);
     }
     let window_fence = fence.prefetched_window_fence();
@@ -430,7 +431,6 @@ fn choose_from_inner(
                 visit.is_some(),
                 recovery,
                 crate::workspace::active_session(s) == Some(id.as_str()),
-                b.client.has_unattested_stream_drop(),
                 b.client.server_identity_mismatch(),
                 b.client.supports("history-prefetch"),
             )

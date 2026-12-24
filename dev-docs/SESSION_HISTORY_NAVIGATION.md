@@ -414,7 +414,10 @@ it and finds the bookmark untouched. A bookmark on an older message gets no
 preview; rows a filter hides stay hidden. Once the window says nothing will ever
 read the history, the client stops retrying. It is asked again only when its
 rows are dropped or the user retries, and, for a reply it caught under way, when
-a failed read reports again: the live reader does not hold that row.
+a failed read reports again: the live reader does not hold that row. That reading
+replaces only an unfinished reply, never with less than is shown; rows which
+arrive or are sent while it is on its way come after it. When OpenCode answers
+again and the screen has no row, the same read does not wait for the window.
 
 Rows on screen stay until something replaces them: the window, another
 conversation, or the deletion of this one or its project. A preview whose fence closes

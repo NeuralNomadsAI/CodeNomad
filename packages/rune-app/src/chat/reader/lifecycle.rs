@@ -66,6 +66,8 @@ impl Reader {
         self.awaiting_manual_probe = ManualProbeWait::Idle;
         self.resume_manual_seq = None;
         self.reconciled_manual_scroll = false;
+        // A new demand: the live reader holds none of the rows on screen.
+        self.live_rows.clear();
         self.bookmark = current;
         self.drain();
         self.generation = self.request.publish(Some(target));
@@ -171,6 +173,7 @@ impl Reader {
         self.cached_preview = false;
         self.unhydrated_preview = false;
         self.tail_fallback = None;
+        self.live_rows = Default::default();
         self.installed = true;
         self.pending_placement = false;
         self.cold_initial = false;

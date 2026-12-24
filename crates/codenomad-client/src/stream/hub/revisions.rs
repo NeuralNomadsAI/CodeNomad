@@ -16,6 +16,9 @@ pub(super) struct LocationRevisions {
     history_overflow: u64,
     placement_workspace: HashMap<String, u64>,
     placement_gap: u64,
+    /// Workspace moves and stops only: a lost connection bumps the placement without them.
+    moved_workspace: HashMap<String, u64>,
+    moved_overflow: u64,
     overflow: u64,
     upstream_unhealthy: HashSet<String>,
     upstream_verified_healthy: HashSet<String>,
@@ -195,6 +198,29 @@ impl Hub {
         }
     }
 
+    fn bump_workspace_move(rev: &mut LocationRevisions, workspace: &str) {
+        if let Some(entry) = rev.moved_workspace.get_mut(workspace) {
+            *entry = entry.wrapping_add(1);
+        } else if rev.moved_workspace.len() < MAX_TRACKED_LOCATIONS {
+            rev.moved_workspace.insert(workspace.into(), 1);
+        } else {
+            rev.moved_overflow = rev.moved_overflow.wrapping_add(1);
+        }
+    }
+
+    /// Changes when the conversation moved or its workspace stopped, never on a lost connection.
+    pub(crate) fn move_revision(&self, workspace: &str, session: &str) -> u64 {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.moved_overflow
+            .wrapping_add(rev.moved_workspace.get(workspace).copied().unwrap_or(0))
+            .wrapping_add(
+                rev.session
+                    .get(&(workspace.into(), session.into()))
+                    .copied()
+                    .unwrap_or(0),
+            )
+    }
+
     fn bump_workspace_revision(rev: &mut LocationRevisions, workspace: &str) {
         if let Some(entry) = rev.workspace.get_mut(workspace) {
             *entry = entry.wrapping_add(1);
@@ -209,6 +235,7 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
         Self::bump_workspace_placement(&mut rev, workspace);
+        Self::bump_workspace_move(&mut rev, workspace);
         drop(rev);
         self.revoke_windows(workspace, None);
     }
@@ -217,6 +244,7 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
         Self::bump_workspace_placement(&mut rev, workspace);
+        Self::bump_workspace_move(&mut rev, workspace);
         rev.upstream_unhealthy.remove(workspace);
         rev.upstream_verified_healthy.remove(workspace);
         drop(rev);
@@ -294,6 +322,7 @@ impl Hub {
         } else {
             rev.overflow = rev.overflow.wrapping_add(1);
             rev.placement_gap = rev.placement_gap.wrapping_add(1);
+            rev.moved_overflow = rev.moved_overflow.wrapping_add(1);
         }
         drop(rev);
         self.revoke_windows(workspace, Some(session));

@@ -263,7 +263,7 @@ impl Cache {
                     .is_none_or(|ws| ws == candidate.workspace)
         })?;
         if let Some(fence) = entry.fence.as_ref() {
-            if !fence.matches_backend_connection(candidate) || !fence.is_current() {
+            if !fence.matches_backend_connection(candidate) || !fence.content_current() {
                 return None;
             }
         } else if entry.workspace.is_some() {
@@ -279,13 +279,15 @@ impl Cache {
     #[cfg(test)]
     pub(crate) fn get(&mut self, scope: &Scope) -> Option<Snapshot> {
         self.get_for_filter(scope, None)
+            .map(|(snapshot, _)| snapshot)
     }
 
+    /// The snapshot, and whether it is still authoritative: not across a lost connection.
     pub(crate) fn get_for_filter(
         &mut self,
         scope: &Scope,
         filter_header: Option<&str>,
-    ) -> Option<Snapshot> {
+    ) -> Option<(Snapshot, bool)> {
         let index = self.entries.iter().position(|entry| {
             scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
         })?;
@@ -293,19 +295,42 @@ impl Cache {
         if entry
             .fence
             .as_ref()
-            .is_some_and(|fence| !fence.is_current())
+            .is_some_and(|fence| !fence.content_current())
         {
             #[cfg(not(target_arch = "wasm32"))]
             self.disk.invalidated();
             return None;
         }
+        let current = entry.fence.as_ref().is_none_or(|fence| fence.is_current());
         let snapshot = entry
             .warm
             .clone()
             .filter(|snap| snap.filter_header.as_deref() == filter_header)
             .or_else(|| entry.disk.clone());
         self.entries.push_back(entry);
-        snapshot
+        snapshot.map(|snapshot| (snapshot, current))
+    }
+
+    /// Moves the reading position of a conversation kept here, its rows untouched.
+    pub(super) fn keep_position(
+        &mut self,
+        scope: &Scope,
+        bookmark: crate::chat::reading::Bookmark,
+    ) {
+        if let Some(warm) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.scope.same_session(scope))
+            .and_then(|entry| entry.warm.as_mut())
+            && match &bookmark {
+                crate::chat::reading::Bookmark::Latest => true,
+                crate::chat::reading::Bookmark::Message { id, .. } => {
+                    warm.messages.iter().any(|row| row.id == *id)
+                }
+            }
+        {
+            warm.bookmark = bookmark;
+        }
     }
 
     pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) {

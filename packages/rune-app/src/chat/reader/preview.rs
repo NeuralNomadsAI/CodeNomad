@@ -54,18 +54,43 @@ impl Reader {
         }
     }
 
-    /// The window gave up and the screen has no row: the preview of a conversation switch, once.
-    /// Not for a reader who was at an older message.
+    /// A conversation switch left the screen with no row and no read on its way.
+    pub(crate) fn want_last_messages(&mut self) {
+        self.read_again = true;
+    }
+
+    /// The screen has no row, and the window gave up or an earlier read was lost: the preview of a
+    /// conversation switch, once.
     pub(in crate::chat) fn read_last_messages(
         &mut self,
         backend: &crate::backend::Backend,
         wake: &codenomad_client::Wake,
     ) {
-        if !self.parked
-            || self.installed
+        if (self.parked || self.read_again) && !self.asked_last_messages && self.fast_tail.is_none()
+        {
+            self.ask_last_messages(backend, wake);
+        }
+    }
+
+    /// OpenCode answers again and the screen has no row: the last messages do not wait for the
+    /// window, whose placement proof can be slow. A read asked while it was away is dropped.
+    pub(in crate::chat) fn read_last_messages_on_reconnect(
+        &mut self,
+        backend: &crate::backend::Backend,
+        wake: &codenomad_client::Wake,
+    ) {
+        self.fast_tail = None;
+        self.ask_last_messages(backend, wake);
+    }
+
+    /// Not for a reader who was at an older message.
+    fn ask_last_messages(
+        &mut self,
+        backend: &crate::backend::Backend,
+        wake: &codenomad_client::Wake,
+    ) {
+        if self.installed
             || self.hidden
-            || self.asked_last_messages
-            || self.fast_tail.is_some()
             || !matches!(self.bookmark, Bookmark::Latest)
             || self.resuming_oldest()
         {
@@ -93,6 +118,22 @@ impl Reader {
         self.fast_tail_preview
     }
 
+    /// The last messages are still on their way; rows may arrive live before them.
+    pub(in crate::chat) fn reading_last_messages(&self) -> bool {
+        self.asked_last_messages && !self.fast_tail_preview && self.fast_tail.is_some()
+    }
+
+    /// The live reader holds this row and writes to it.
+    pub(in crate::chat) fn note_live_text(&mut self, id: &str) {
+        if !self.installed && !self.live_rows.contains(id) {
+            self.live_rows.insert(id.into());
+        }
+    }
+
+    pub(in crate::chat) fn holds_live(&self, id: &str) -> bool {
+        self.live_rows.contains(id)
+    }
+
     pub(crate) fn has_unhydrated_preview(&self) -> bool {
         self.unhydrated_preview
     }
@@ -103,11 +144,16 @@ impl Reader {
         has_visible: impl FnOnce(&[crate::history::Row]) -> bool,
     ) -> Option<(Vec<crate::history::Row>, bool)> {
         let pending = self.fast_tail.as_ref()?;
-        if self.installed
-            || pending.asked_at != (self.generation, self.connection.load(SeqCst))
+        if self.installed {
+            self.fast_tail = None;
+            return None;
+        }
+        // Outdated by a reconnection, or never answered: the empty screen asks once more.
+        if pending.asked_at != (self.generation, self.connection.load(SeqCst))
             || !pending.fence.boundary().is_current()
         {
             self.fast_tail = None;
+            self.read_again = true;
             return None;
         }
         let tail = match pending.response.try_recv() {
@@ -115,6 +161,7 @@ impl Reader {
             Ok(tail) => tail,
             Err(codenomad_client::TryRecvError::Closed) => {
                 self.fast_tail = None;
+                self.read_again = true;
                 return None;
             }
         };
@@ -284,6 +331,7 @@ impl Reader {
         self.tail_fallback = None;
         // The rows are going: the last messages may be read again.
         self.asked_last_messages = false;
+        self.live_rows.clear();
         self.provisional.take().is_some()
     }
 
@@ -362,18 +410,33 @@ impl Reader {
         false
     }
 
+    /// Rows kept in memory across a lost connection: shown, without authority.
+    pub(crate) fn mark_lost_preview(
+        &mut self,
+        boundary: &codenomad_client::backend::HistoryFence,
+        hydrated: bool,
+    ) -> bool {
+        self.cached_preview = boundary.content_current() && self.begin_preview(None);
+        self.unhydrated_preview = self.cached_preview && !hydrated;
+        self.cached_preview
+    }
+
     pub(in crate::chat) fn mark_initial_preview(
         &mut self,
         boundary: codenomad_client::backend::HistoryFence,
     ) -> bool {
-        if self.hidden || self.installed || !boundary.is_current() {
+        boundary.is_current() && self.begin_preview(Some(boundary))
+    }
+
+    fn begin_preview(&mut self, fence: Option<codenomad_client::backend::HistoryFence>) -> bool {
+        if self.hidden || self.installed {
             return false;
         }
         self.prefetched = None;
         self.fast_tail = None;
         self.fast_tail_preview = false;
         self.provisional_empty = false;
-        self.provisional = Some(Some(boundary));
+        self.provisional = Some(fence);
         // This preview supersedes any earlier one: the replaced watch must not expire it.
         // `mark_cached_preview` sets `cached_preview` again for a cached snapshot.
         self.provisional_window = None;

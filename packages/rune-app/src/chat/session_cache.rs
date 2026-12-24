@@ -118,12 +118,28 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
+/// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
+/// where it was read.
 pub(crate) fn remember(s: &mut State) {
+    if !save(s)
+        && !s.messages.is_empty()
+        && let Some(reader) = &s.reader
+        && let Some((scope, _)) = reader.snapshot_scope.as_deref()
+    {
+        let bookmark = reader.bookmark_at(
+            s.transcript_display.reading(),
+            s.tool_diff_preferences.history_bounds.get(),
+        );
+        s.session_snapshots.keep_position(scope, bookmark);
+    }
+}
+
+fn save(s: &mut State) -> bool {
     if s.history_detached
         || s.history_error
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
     {
-        return;
+        return false;
     }
     let Some((scope, fence)) = s
         .reader
@@ -131,7 +147,7 @@ pub(crate) fn remember(s: &mut State) {
         .filter(|reader| reader.has_visible_window() && !reader.provisional())
         .and_then(|reader| reader.snapshot_scope.as_deref())
     else {
-        return;
+        return false;
     };
     if fence.is_current()
         && let Some((_, workspace, session)) = s.transcript_display.scope()
@@ -170,7 +186,9 @@ pub(crate) fn remember(s: &mut State) {
             bookmark,
             filter_header,
         );
+        return true;
     }
+    false
 }
 
 pub(super) fn invalidate_current(s: &mut State) {

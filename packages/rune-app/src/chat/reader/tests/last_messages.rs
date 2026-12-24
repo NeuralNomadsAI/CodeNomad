@@ -25,6 +25,17 @@ fn given_up_on(
     session: &'static str,
     tails: &'static [&'static str],
 ) -> (State, ReadingLane, Arc<AtomicUsize>) {
+    let (mut state, lane, reads) = waiting_on(bookmark, session, tails);
+    fail(&mut state, &lane);
+    (state, lane, reads)
+}
+
+/// The same, still waiting for its window.
+fn waiting_on(
+    bookmark: Bookmark,
+    session: &'static str,
+    tails: &'static [&'static str],
+) -> (State, ReadingLane, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
     let listener = crate::platform::block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
@@ -34,6 +45,8 @@ fn given_up_on(
             let mut request = [0; 4096];
             let n = socket.read(&mut request).await.unwrap_or(0);
             let body = if String::from_utf8_lossy(&request[..n]).contains("/message?") {
+                // Slow enough for rows to arrive first.
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 tails[counted.fetch_add(1, SeqCst).min(tails.len() - 1)]
             } else {
                 session
@@ -55,7 +68,6 @@ fn given_up_on(
     let (mut reader, lane) = Reader::open();
     reader.bookmark = bookmark;
     state.reader = Some(reader);
-    fail(&mut state, &lane);
     (state, lane, reads)
 }
 
@@ -210,4 +222,57 @@ fn a_reader_at_an_older_message_gets_no_preview() {
     assert!(state.reader.as_ref().unwrap().fast_tail.is_none());
     assert!(state.messages.is_empty());
     assert_eq!(reads.load(SeqCst), 0);
+}
+
+#[test]
+fn rows_arriving_while_the_last_messages_are_read_come_after_them() {
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    for message in [
+        serde_json::json!({"id": "u1", "type": "user", "text": "question"}),
+        serde_json::json!({"id": "u9", "type": "user", "text": "next"}),
+    ] {
+        let message = crate::history::decode_message(&message).unwrap();
+        send(&mut state, &lane, Event::Message(message));
+    }
+    assert_eq!(shown(&state), ["u1", "u9"]);
+    poll_until(&mut state, answered);
+    assert_eq!(shown(&state), ["u1", "a1", "u9"]);
+}
+
+#[test]
+fn a_reading_never_shortens_a_reply() {
+    let (mut state, lane, reads) = given_up_on(Bookmark::Latest, SESSION, &[OPEN_TAIL]);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    let longer = serde_json::json!({"id": "a1", "type": "assistant", "content": [{"type": "text", "text": "answer so far"}]});
+    let longer = crate::history::decode_message(&longer).unwrap();
+    send(&mut state, &lane, Event::Message(longer));
+    fail(&mut state, &lane);
+    poll_until(&mut state, answered);
+    assert_eq!(reads.load(SeqCst), 2);
+    assert_eq!(text(&state.messages[1]), "answer so far");
+}
+
+#[test]
+fn a_conversation_never_seen_gets_its_last_messages_once_opencode_answers() {
+    let (mut state, lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    state.phase = Phase::Reconnecting;
+    state.stream_offline = true;
+    assert!(crate::chat::view::awaiting_first_window(&state));
+    send(&mut state, &lane, Event::UpstreamReady);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    assert_eq!(shown(&state), ["u1", "a1"]);
+}
+
+#[test]
+fn a_read_the_reconnection_outdated_is_made_again() {
+    let (mut state, lane, reads) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    let backend = state.transcript_display.messages.backend().unwrap().clone();
+    let (_answer, response) = codenomad_client::bounded(1);
+    let fence = backend.history_fence().prefetched_window_fence();
+    let reader = state.reader.as_mut().unwrap();
+    reader.prefetch_fast_tail(response, fence, None);
+    lane.connection.fetch_add(1, SeqCst);
+    poll_until(&mut state, |state| !state.messages.is_empty());
+    assert_eq!(shown(&state), ["u1", "a1"]);
+    assert_eq!(reads.load(SeqCst), 1);
 }
