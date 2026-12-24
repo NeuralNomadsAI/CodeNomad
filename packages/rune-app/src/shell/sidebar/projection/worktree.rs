@@ -59,49 +59,61 @@ fn worktree_dir_key(path: &str) -> Option<(bool, String)> {
         .map(|key| (path.starts_with('/'), key.into_owned()))
 }
 
-pub(super) fn build_worktree_label_map(
-    options: &[WorktreeOption],
-    project_path: Option<&str>,
-) -> HashMap<(bool, String), String> {
-    let mut labels = HashMap::with_capacity(options.len().saturating_mul(2) + 1);
+/// A checkout: the value identifying it in the filter, and its label, which two can share.
+#[derive(Clone, Copy)]
+pub(super) struct Checkout<'a> {
+    pub(super) value: &'a str,
+    label: &'a str,
+}
+
+pub(super) type Checkouts<'a> = HashMap<(bool, String), Checkout<'a>>;
+
+pub(super) fn build_checkouts<'a>(
+    options: &'a [WorktreeOption],
+    project_path: Option<&'a str>,
+) -> Checkouts<'a> {
+    let mut checkouts = HashMap::with_capacity(options.len().saturating_mul(2) + 1);
     for opt in options {
+        let checkout = Checkout {
+            value: &opt.value,
+            label: &opt.label,
+        };
         if let Some(key) = worktree_dir_key(&opt.host_directory) {
-            labels.entry(key).or_insert_with(|| opt.label.clone());
+            checkouts.entry(key).or_insert(checkout);
         }
         if let Some(svc) = opt.service_directory.as_deref()
             && let Some(key) = worktree_dir_key(svc)
         {
-            labels.entry(key).or_insert_with(|| opt.label.clone());
+            checkouts.entry(key).or_insert(checkout);
         }
     }
     if let Some(root) = project_path
         && let Some(key) = worktree_dir_key(root)
     {
-        labels
-            .entry(key)
-            .or_insert_with(|| t("sessionList.worktree.workspace").to_owned());
+        checkouts.entry(key).or_insert(Checkout {
+            value: root,
+            label: t("sessionList.worktree.workspace"),
+        });
     }
-    labels
+    checkouts
 }
 
-pub(super) fn worktree_label_for_dir(
-    worktree_labels: &HashMap<(bool, String), String>,
-    dir: &str,
-) -> String {
-    // A conversation in a subfolder belongs to the nearest checkout containing it.
-    if let Some((posix, key)) = worktree_dir_key(dir) {
-        let mut folder = key.as_str();
-        loop {
-            if let Some(label) = worktree_labels.get(&(posix, folder.to_owned())) {
-                return label.clone();
-            }
-            let Some((parent, _)) = folder.rsplit_once('/') else {
-                break;
-            };
-            folder = parent;
+/// The nearest checkout containing `dir`, so that a conversation in a subfolder belongs to it.
+pub(super) fn checkout_for_dir<'a>(checkouts: &Checkouts<'a>, dir: &str) -> Option<Checkout<'a>> {
+    let (posix, key) = worktree_dir_key(dir)?;
+    let mut folder = key.as_str();
+    loop {
+        if let Some(checkout) = checkouts.get(&(posix, folder.to_owned())) {
+            return Some(*checkout);
         }
+        folder = folder.rsplit_once('/')?.0;
     }
-    dir.to_owned()
+}
+
+pub(super) fn worktree_label_for_dir(checkouts: &Checkouts<'_>, dir: &str) -> String {
+    checkout_for_dir(checkouts, dir)
+        .map_or(dir, |checkout| checkout.label)
+        .to_owned()
 }
 
 pub(super) fn hash_worktree_options(options: &[WorktreeOption]) -> u64 {

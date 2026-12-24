@@ -17,7 +17,7 @@ fn worktree_label_map_matches_host_service_root_and_preserves_precedence() {
                 label: "Duplicate A".into(),
             },
         ];
-        let map = build_worktree_label_map(&options, Some(r"D:\Repo"));
+        let map = build_checkouts(&options, Some(r"D:\Repo"));
 
         // Matches host directory case/slash-insensitively on Windows paths, keeping first option.
         assert_eq!(worktree_label_for_dir(&map, r"d:/repo/WT-A/"), "Feature A");

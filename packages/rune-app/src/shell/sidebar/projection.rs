@@ -15,8 +15,10 @@ use std::{
     rc::Rc,
 };
 use unicode_normalization::UnicodeNormalization;
+use worktree::{
+    Checkouts, build_checkouts, checkout_for_dir, hash_worktree_options, worktree_label_for_dir,
+};
 pub(super) use worktree::{WorktreeOption, worktree_filter_options, worktree_matches_dir};
-use worktree::{build_worktree_label_map, hash_worktree_options, worktree_label_for_dir};
 
 /// Lower case without Latin accents, to match what was typed against a title. Only a Latin
 /// letter is taken apart: が, क़, שׁ and й are letters of their own.
@@ -266,7 +268,7 @@ fn collect_filter_candidates(
     children_map: &HashMap<String, Vec<ChildSession>>,
     meta_map: &HashMap<String, SessionMeta>,
     pending_input_ids: &HashSet<&str>,
-    worktree_labels: &HashMap<(bool, String), String>,
+    checkouts: &Checkouts<'_>,
     active_worktree: Option<&WorktreeOption>,
     archive_filter: ArchiveFilter,
     favorites_only: bool,
@@ -295,8 +297,9 @@ fn collect_filter_candidates(
     let archive_ok = archive_filter
         .constraint()
         .is_none_or(|want| want == archived);
-    let worktree_ok = active_worktree
-        .is_none_or(|wt| worktree_label_for_dir(worktree_labels, directory) == wt.label);
+    let worktree_ok = active_worktree.is_none_or(|wt| {
+        checkout_for_dir(checkouts, directory).is_some_and(|checkout| checkout.value == wt.value)
+    });
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
     let query_ok = filter.is_empty() || {
@@ -327,7 +330,7 @@ fn collect_filter_candidates(
         } else {
             0
         };
-        let worktree_label = worktree_label_for_dir(worktree_labels, directory);
+        let worktree_label = worktree_label_for_dir(checkouts, directory);
         let index = out.len();
         out.push(FilterCandidate {
             id: id.clone(),
@@ -351,7 +354,7 @@ fn collect_filter_candidates(
                 children_map,
                 meta_map,
                 pending_input_ids,
-                worktree_labels,
+                checkouts,
                 active_worktree,
                 archive_filter,
                 favorites_only,
@@ -583,8 +586,7 @@ fn compute_visible_rows(
         .flatten()
         .map(|row| row.id.as_str())
         .collect();
-    let worktree_labels =
-        build_worktree_label_map(worktree_options, project.map(|p| p.path.as_str()));
+    let checkouts = build_checkouts(worktree_options, project.map(|p| p.path.as_str()));
     let mut remote_visited = HashSet::new();
     let mut local_visited = HashSet::new();
     let mut matches = Vec::new();
@@ -596,7 +598,7 @@ fn compute_visible_rows(
             &children_map,
             &meta_map,
             &pending_input_ids,
-            &worktree_labels,
+            &checkouts,
             active_worktree,
             archive_filter,
             favorites_only,
