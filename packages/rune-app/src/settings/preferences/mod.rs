@@ -625,6 +625,11 @@ impl Preferences {
             && self.can_retry()
     }
 
+    /// The last read failed: the server is unreachable, not merely being rechecked.
+    pub(super) fn config_unreadable(&self) -> bool {
+        self.config.read_failed()
+    }
+
     pub(super) fn config_read_failed(&self) -> bool {
         self.config.read_failed() || self.transport_lost || self.authentication_required
     }

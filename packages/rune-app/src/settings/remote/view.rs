@@ -463,7 +463,7 @@ impl Remote {
         if !self.server.is_local() && !self.server.ready() {
             return page.child(self.server.status_card_view(&prefs, edit));
         }
-        if self.active_backend(&prefs).is_none() {
+        if self.shown_backend(&prefs).is_none() {
             let shared = shared.clone();
             return page.child(
                 layout::action_row()
@@ -477,10 +477,12 @@ impl Remote {
                     )),
             );
         }
+        // A server being rechecked keeps its cards, with their actions disabled.
+        let verified = self.active_backend(&prefs).is_some();
         let cards = [
-            self.telegram.view(shared, true, layers, access, edit),
-            self.discord.view(shared, true, layers, access, edit),
-            self.slack.view(shared, true, layers, access, edit),
+            self.telegram.view(shared, verified, layers, access, edit),
+            self.discord.view(shared, verified, layers, access, edit),
+            self.slack.view(shared, verified, layers, access, edit),
         ];
         if cards.iter().any(Option::is_some) {
             page.children(cards.into_iter().flatten().map(chrome::card))

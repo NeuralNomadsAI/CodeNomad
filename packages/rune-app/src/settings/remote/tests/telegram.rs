@@ -838,3 +838,59 @@ fn telegram_threads_failure_test_error_and_duplicate_labels_remain_resilient() {
         assert!(rt.find("remote-telegram-auto-mirror-ready").is_none());
     });
 }
+
+#[test]
+fn a_rechecked_server_keeps_its_cards_and_an_unreachable_one_shows_the_error() {
+    platform::block_on(async {
+        const TOKEN: &str = "123456:SYNTHETIC_TEST_TOKEN";
+        let server = MockServer::start(|method, path, _| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/telegram/status") => {
+                (200, "application/json", empty_telegram_status().to_string())
+            }
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+        let error = crate::strings::with_locale("en", || crate::strings::t("rune.connect_error"));
+        let mut rt = chat_runtime(&server.base);
+        pump(&mut rt, "bridges read", |s| {
+            s.remote.telegram.status_loaded()
+                && s.remote.discord.is_hidden()
+                && s.remote.slack.is_hidden()
+        })
+        .await;
+        click(&mut rt, "remote-telegram-disclosure");
+        rt.update(|s, _| s.remote.telegram.set_token_for_test(TOKEN));
+        rt.frame(0.02);
+
+        // The event stream drops: the card and what was typed stay, and nothing is sent.
+        rt.update(|s, _| s.shared.borrow_mut().mark_transport_lost());
+        pump(&mut rt, "server being rechecked", |_| true).await;
+        click(&mut rt, "remote-telegram-token-save");
+        assert_eq!(rt.state.remote.telegram.token_text(), TOKEN);
+        assert!(rt.find("remote-telegram-token-input").is_some());
+        assert!(!find_text(&rt.accessibility_json(), error));
+
+        rt.update(|s, _| s.shared.borrow_mut().clear_transport_lost_for_test());
+        pump(&mut rt, "read again once verified", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert_eq!(rt.state.remote.telegram.token_text(), TOKEN);
+        let log = server.log.lock().unwrap().clone();
+        assert!(!log.iter().any(|(method, _, _)| method != "GET"));
+
+        rt.update(|s, _| {
+            let mut prefs = s.shared.borrow_mut();
+            prefs.mark_transport_lost();
+            prefs.fixture_config_read_failed(true);
+        });
+        pump(&mut rt, "server unreachable", |_| true).await;
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+        assert!(find_text(&rt.accessibility_json(), error));
+    });
+}

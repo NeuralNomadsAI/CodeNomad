@@ -42,7 +42,7 @@ impl Remote {
             .starting
             .take_if(|start| !start.flight.2.is_empty() || start.flight.2.is_closed());
         let drained = self.drain_detached_mutations();
-        let backend_owned = self.active_backend(prefs).cloned();
+        let backend_owned = self.shown_backend(prefs).cloned();
         let backend = backend_owned.as_ref();
         let saved = !self.server.is_local();
         if saved {

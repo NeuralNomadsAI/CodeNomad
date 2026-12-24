@@ -199,7 +199,7 @@ impl<S: Service> Bridge<S> {
             let _ = S::take_dirty(prefs);
             self.close();
             self.owner = owner.map(str::to_owned);
-            if let Some(backend) = backend {
+            if let Some(backend) = backend.filter(|b| can_read(prefs, b)) {
                 self.refresh(prefs, backend, wake);
             }
             return true;

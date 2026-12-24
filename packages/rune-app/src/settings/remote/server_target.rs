@@ -36,6 +36,19 @@ impl Remote {
         }
     }
 
+    /// The backend whose bridge cards stay on screen: also while it is only being rechecked,
+    /// until a read fails. Nothing is asked of it before `active_backend` returns it again.
+    pub(super) fn shown_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        self.active_backend(prefs).or_else(|| {
+            let backend = if self.server.is_local() {
+                prefs.backend.as_ref()
+            } else {
+                self.server.backend()
+            };
+            backend.filter(|_| prefs.can_retry() && !prefs.config_unreadable())
+        })
+    }
+
     #[cfg(any(test, target_arch = "wasm32", mobile))]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
         self.poll_with_servers(prefs, ServersSupport::Unsupported, wake)
