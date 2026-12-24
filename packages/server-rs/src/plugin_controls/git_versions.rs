@@ -96,7 +96,7 @@ fn newest_generation(root: &Path) -> Option<PathBuf> {
 /// The folder OpenCode names after a Git spec: `git-<last segment>-<hash of the spec>`.
 fn key(spec: &str) -> String {
     let head = spec.split('#').next().unwrap_or(spec);
-    let decoded = percent_encoding::percent_decode_str(head).decode_utf8().map_or_else(|_| head.into(), |d| d);
+    let decoded = percent_encoding::percent_decode_str(head).decode_utf8().unwrap_or_else(|_| head.into());
     let repository = match decoded.len().checked_sub(4) {
         Some(end) if decoded.get(end..).is_some_and(|tail| tail.eq_ignore_ascii_case(".git")) => &decoded[..end],
         _ => &decoded[..],

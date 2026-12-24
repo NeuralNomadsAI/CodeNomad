@@ -6,10 +6,7 @@ use std::sync::LazyLock;
 
 /// The Playbook view reads the same file.
 static SOURCE: LazyLock<Source> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../playbooks/playbooks.json"
-    ))
-    .expect("playbooks.json")
+    serde_json::from_str(include_str!("../playbooks/playbooks.json")).expect("playbooks.json")
 });
 
 #[derive(Deserialize)]
