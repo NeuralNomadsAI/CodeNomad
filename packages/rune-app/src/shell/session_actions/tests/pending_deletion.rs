@@ -49,11 +49,11 @@ fn serve(answer: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -
                 let path = target.split('?').next().unwrap_or("");
                 let (status, body) = answer(method, path);
                 if status != 0 {
-                    let _ = write!(
-                        stream,
+                    let reply = format!(
                         "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
+                    let _ = stream.write_all(reply.as_bytes());
                 }
             });
         }

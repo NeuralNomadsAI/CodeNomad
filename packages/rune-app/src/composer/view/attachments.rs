@@ -15,7 +15,7 @@ pub(crate) fn device_chip(
     name: &str,
     mime: &str,
     bytes: usize,
-) -> (String, &'static rune::Icon) {
+) -> (String, workspace_tree::ActionGlyph) {
     let byte_count = bytes.to_string();
     let label = catalogue::format(
         locale,
