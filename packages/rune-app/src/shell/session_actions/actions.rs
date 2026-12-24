@@ -510,6 +510,34 @@ fn collect_deleted_subtree_with_captured(
     out
 }
 
+/// Leaves the shown conversation once OpenCode says it was deleted, as a deletion from the list does.
+pub(super) fn leave_deleted_conversation(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(id) = s.session_actions.deleted_elsewhere.as_ref() else {
+        return false;
+    };
+    // A switch, or a deletion from this window, is under way and comes first.
+    if s.screen.launcher().is_some_and(|l| l.pending)
+        || s.session_actions.deleting.contains(id)
+        || s.session_actions
+            .deleting_subtrees
+            .values()
+            .any(|ids| ids.contains(id))
+    {
+        return false;
+    }
+    let Some(id) = s.session_actions.deleted_elsewhere.take() else {
+        return false;
+    };
+    if s.screen.is_launcher() || workspace::active_session(s) != Some(id.as_str()) {
+        return false;
+    }
+    let Some((backend, _, _)) = active_scope(s) else {
+        return false;
+    };
+    apply_deleted_session(s, &backend, &id, None, tx);
+    true
+}
+
 pub(super) fn apply_deleted_session(
     s: &mut State,
     backend: &crate::backend::Backend,

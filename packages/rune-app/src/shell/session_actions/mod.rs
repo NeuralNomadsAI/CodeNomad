@@ -244,6 +244,8 @@ pub(crate) struct Host {
         Backend,
         Receiver<DeleteOutcome>,
     )>,
+    /// The shown conversation OpenCode says was deleted, until `poll` leaves it.
+    deleted_elsewhere: Option<String>,
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
@@ -271,6 +273,10 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn note_deleted_elsewhere(&mut self, session_id: &str) {
+        self.deleted_elsewhere = Some(session_id.to_owned());
+    }
+
     fn reset_scope(&mut self, next: Option<(String, String, u64)>) {
         // Switching projects keeps each one's expanded rows, as the web app does, and the active
         // session whose path it already opened, so a row the user folded since stays folded.
