@@ -64,7 +64,7 @@ Dans un onglet de projet de l’application de bureau, utilisez le microphone du
 
 ## Lire les messages à voix haute {#playback}
 
-1. Utilisez **Lire le message** sur un message, ou la même action sur un appel d’outil, lorsque TTS est disponible.
+1. Utilisez **Lire le message** sur un message, ou la même action sur un appel d’outil, lorsque TTS est disponible. Sans synthèse vocale sur le serveur, Windows et Android lisent avec la voix de l’appareil.
 2. Utilisez **Arrêter la lecture** sur la même commande pour l’arrêter ; démarrer une autre lecture arrête celle en cours.
 3. Changez la voix, le mode ou le format dans **Lecture**, ou le modèle dans **Identifiants API**, puis enregistrez.
 
@@ -76,7 +76,7 @@ Dans une session d'un serveur enregistré, Gemini Live et OpenAI Realtime s'exé
 
 Dans **Conversation**, choisissez un **Moteur de conversation** :
 
-- **Classique** nécessite seulement une lecture configurée dans un format compatible. Dans **Plus d'actions**, cochez **Mode conversation**, puis utilisez le bouton haut-parleur à côté de **Plus d'actions** pour le démarrer ou l’arrêter. CodeNomad lit le résumé `spoken` terminé de chaque réponse dans la session principale active. Le mode s’applique à l’onglet du projet jusqu’à ce que vous le décochiez ou rechargiez la page.
+- **Classique** nécessite seulement une voix : la [lecture](#playback) du serveur dans un format compatible ou, à défaut, la voix de l’appareil sous Windows et Android. Dans **Plus d'actions**, cochez **Mode conversation**, puis utilisez le bouton haut-parleur à côté de **Plus d'actions** pour le démarrer ou l’arrêter. CodeNomad lit le résumé `spoken` terminé de chaque réponse dans la session principale active. Le mode s’applique à l’onglet du projet jusqu’à ce que vous le décochiez ou rechargiez la page.
 - **Gemini Live** et **OpenAI Realtime** ont chacun leur **Clé API**, leur **Modèle** et une **Voix** facultative. Enregistrez les réglages du fournisseur choisi. Ouvrez la session cible, cochez **Mode conversation** dans **Plus d'actions**, activez le bouton haut-parleur à côté de **Plus d'actions**, puis choisissez **Accepter et démarrer** quand la boîte de dialogue du fournisseur s’affiche. Autorisez le microphone.
 
 Si le fournisseur devient indisponible pendant que la boîte de dialogue est ouverte, choisissez **Réglages vocaux** pour ouvrir la carte **Conversation**.
@@ -86,6 +86,14 @@ Le modèle vocal peut lire l’état de la session fixée au démarrage, la dern
 Le serveur autorise une seule conversation en direct à la fois par utilisateur connecté, ou par appareil appairé avec le Contrôle à distance. **Arrêter** coupe l’audio en laissant la transcription ouverte. Celle-ci reste en mémoire jusqu’à la fermeture de la fenêtre ; les demandes envoyées à l’agent restent dans la session. En démarrer une autre met fin à la première. La conversation s’arrête aussi après deux minutes sans parole, si la session cible change ou si vous fermez la fenêtre. Après une coupure réseau, par exemple du Wi-Fi à la 4G, elle se reconnecte seule et continue. Il n’y a pas de bascule vers un autre fournisseur.
 
 Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l’annulation de la réponse en cours. Avec Gemini Live, **Arrêter la lecture** coupe seulement le son sur cet appareil : Gemini peut poursuivre sa réponse et envoyer des demandes à l’agent.
+
+### Parler dans un fil direct {#direct-talk}
+
+Ouvrez un fil dans **Fil direct**, touchez le micro du champ de réponse et parlez. Après un court silence, vos mots sont envoyés à l’agent exactement comme vous les avez dits, et chaque nouveau message du fil est lu à voix haute ; parler met la lecture en pause. Après un simple bruit, elle reprend ; vos mots font sauter le reste du message en cours de lecture, et les suivants attendent que les vôtres soient envoyés. Touchez de nouveau le micro pour terminer. Quitter le fil ou lancer une autre fonction vocale, y compris un appel, y met aussi fin ; les mots pas encore envoyés restent dans le champ de réponse du fil. `Escape` abandonne d’abord les mots pas encore envoyés, puis arrête la lecture. Avec la saisie vocale de Windows, voyez plus bas.
+
+Aucun moteur de conversation n’intervient. Votre [moteur de dictée](#desktop-dictation) prend vos mots, comme dans la zone de saisie ; avec la dictée **Système**, un téléphone doit être sous Android 13 ou plus récent. Les messages sont lus avec la voix de [lecture](#playback) du serveur ou, s’il n’en a pas, avec la voix de l’appareil sous Windows et Android. Si rien ne peut prendre vos mots, les réglages Voix s’ouvrent.
+
+Avec la dictée **Système** sous Windows, le micro place le curseur dans le champ de réponse et ouvre la saisie vocale de Windows, qui y écrit vos mots : appuyez sur Entrée pour les envoyer, et fermez la saisie vocale depuis sa propre barre. Les nouveaux messages sont toujours lus à voix haute. Le son d’un haut-parleur peut être saisi dans le champ : préférez un casque. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
 
 ### Appeler depuis le Fil direct {#direct-call}
 

@@ -64,7 +64,7 @@ In a desktop project tab, use the composer's microphone for local or remote proj
 
 ## Read messages aloud {#playback}
 
-1. Use **Speak message** on a message, or the same action on a tool call, when TTS is available.
+1. Use **Speak message** on a message, or the same action on a tool call, when TTS is available. Without speech synthesis on the server, Windows and Android read with the device's voice.
 2. Use **Stop playback** on the same control to end it; starting another reading stops the current one.
 3. Change the voice, mode or format in **Playback**, or the model in **API credentials**, and save for subsequent requests.
 
@@ -76,7 +76,7 @@ In a saved server's session, Gemini Live and OpenAI Realtime run on that server 
 
 In **Conversation**, choose a **Conversation engine**:
 
-- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
+- **Classic** needs only a voice: the server's [playback](#playback) in a supported format or, without it, the device's voice on Windows and Android. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
 - **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, check **Conversation mode** under **More actions**, activate the speaker button next to **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
 
 If the provider becomes unavailable while the consent dialog is open, choose **Voice settings** to open the **Conversation** card.
@@ -86,6 +86,14 @@ The live voice model can read the fixed session's status, latest visible reply a
 The server allows one live conversation at a time per signed-in user, or per paired device with Remote Control. Use **Stop** to end audio and keep the transcript open. CodeNomad keeps the live transcript in memory until its window closes; requests sent to the agent remain ordinary session messages. Starting another one ends the first. Live voice also ends after two minutes without speech, when the target changes or when you close the window. After a network cut, for instance from Wi-Fi to 4G, it reconnects by itself and continues. There is no provider fallback.
 
 With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellation of the current reply. With Gemini Live, **Stop playback** only silences the reply on this device; Gemini can continue generating it and send requests to the agent.
+
+### Talk in a Direct thread {#direct-talk}
+
+Open a thread in **Direct**, tap the microphone in the reply field and speak. After a short silence your words are sent to the agent exactly as you said them, and each new message of the thread is read aloud; speaking pauses the reading. After a mere noise it resumes; your words skip the rest of the message being read, and the following ones wait until yours are sent. Tap the microphone again to end. Leaving the thread or starting another voice feature, including a call, also ends it; words not yet sent stay in the thread’s reply field. `Escape` first drops words not yet sent, then stops the reading. With Windows voice typing, see below.
+
+No conversation engine is involved. Your [dictation engine](#desktop-dictation) takes your words, as in the composer; with **System** dictation, a phone needs Android 13 or later. Messages are read with the server's [playback](#playback) voice, or with the device's voice on Windows and Android when the server has none. If nothing can take your words, the Voice settings open.
+
+With **System** dictation on Windows, the microphone puts the cursor in the reply field and opens Windows voice typing, which types your words there: press Enter to send them, and close voice typing from its own bar. New messages are still read aloud. A loudspeaker may be typed into the field, so prefer headphones; nothing new is read while the field holds unsent text.
 
 ### Call from Direct {#direct-call}
 

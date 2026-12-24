@@ -198,7 +198,7 @@ fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> Strin
         (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
         (Sender::Agent, _) => format!("[{}]", thread.title),
     };
-    truncate_chars(&format!("{header}\n{}", message.text), DISCORD_TEXT_CHAR_LIMIT)
+    truncate_chars(&format!("{header}\n{}", message.readable_text()), DISCORD_TEXT_CHAR_LIMIT)
 }
 
 fn backoff_duration(consecutive_errors: usize) -> Duration {

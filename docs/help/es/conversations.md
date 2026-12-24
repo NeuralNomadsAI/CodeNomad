@@ -81,6 +81,8 @@ Usa **+** y **−** para cambiar el zoom, y selecciona el porcentaje para ajusta
 
 Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjuntos: como máximo 20 MiB cada uno, 10 archivos y 20 MiB en total. Un archivo rechazado no se adjunta; revisa el aviso en lugar de suponer que toda la selección se adjuntó correctamente.
 
+Un hilo de **Directo** también admite archivos, con los mismos límites: pégalos o suéltalos en su campo de respuesta, o usa **Adjuntar archivo…**. Cuando falla un mensaje con archivos, su botón **Reintentar** aparece solo mientras la aplicación aún los conserva. Una imagen enviada aparece en su mensaje; selecciónala para ampliarla. Tras reiniciar o en otro dispositivo, el proyecto del hilo debe estar abierto; si no, solo se muestra el nombre del archivo.
+
 Elegir una habilidad retira el token `@query` y añade una etiqueta. Enviar borra esa selección del editor, no las instrucciones ya almacenadas por OpenCode con el mensaje enviado. Los mensajes históricos conservan las etiquetas de habilidades.
 
 Al enviar un mensaje, la conversación vuelve al final, aunque te hubieras desplazado hacia arriba. En el escritorio, enviar mueve el foco del teclado a la conversación, de modo que las flechas, las teclas de página y Espacio la desplazan; escribir un carácter vuelve al editor con ese carácter. **Borrar el texto del prompt** en **Más acciones** (por defecto **Ctrl/Cmd+K**) borra el borrador del editor.

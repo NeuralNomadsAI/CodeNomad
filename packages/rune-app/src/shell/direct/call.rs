@@ -19,7 +19,11 @@ use crate::{
     State,
     backend::Backend,
     composer::live_voice::{self, LivePhase, LiveStopReason, Owner},
-    platform, screen,
+    platform::{
+        self,
+        speech::live_audio::{live_audio_available, live_audio_supported},
+    },
+    screen,
     strings::t,
 };
 
@@ -36,7 +40,7 @@ fn active(s: &State) -> bool {
     s.shell.direct.call.setup.is_some() || s.direct_call.is_running()
 }
 
-fn hang_up(s: &mut State) {
+pub(super) fn hang_up(s: &mut State) {
     s.shell.direct.call.setup = None;
     s.direct_call.dismiss();
 }
@@ -49,16 +53,32 @@ fn toggle(s: &mut State, _: &mut Tx) {
     let Some(backend) = active_backend(s) else {
         return;
     };
+    // The button stays while a device is missing: the press asks again.
+    platform::speech::recheck_devices();
+    if !live_audio_available() {
+        live_voice::fail(s, Owner::Direct, missing_device());
+        return;
+    }
     let (tx, rx) = bounded(1);
     // Only one call at a time: the user is leaving the other one for this one.
     live_voice::dismiss(s);
     hang_up(s);
+    super::stop_talking(s);
     s.shell.direct.call.setup = Some(rx);
     let wake = s.wake.clone();
     platform::spawn(async move {
         let _ = tx.send(read_setup(&backend).await).await;
         wake();
     });
+}
+
+/// The device a press did not find.
+pub(super) fn missing_device() -> LiveStopReason {
+    if platform::speech::microphone_available() {
+        LiveStopReason::Device
+    } else {
+        LiveStopReason::MicrophoneUnavailable
+    }
 }
 
 /// The speech settings and the provider to call: the chosen one, else whichever has a key.
@@ -182,7 +202,7 @@ fn start(s: &mut State, backend: &Backend, engine: LiveVoiceEngine) {
 }
 
 pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
-    if active_backend(s).is_none() || !platform::speech::live_audio::live_audio_available() {
+    if active_backend(s).is_none() || !live_audio_supported() {
         return None;
     }
     let active = active(s);

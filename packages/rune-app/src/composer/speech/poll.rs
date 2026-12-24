@@ -98,6 +98,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             else {
                 return;
             };
+            platform::speech::probe_engines().await;
             if done.send(outcome).await.is_ok() {
                 wake();
             }

@@ -64,7 +64,7 @@ Masaüstü proje sekmesinde, yerel veya uzak projeler için yazma alanının mik
 
 ## Mesajları yüksek sesle oku {#playback}
 
-1. TTS kullanılabiliyorsa bir mesajda **Mesajı seslendir** eylemini veya bir araç çağrısında aynı eylemi kullanın.
+1. TTS kullanılabiliyorsa bir mesajda **Mesajı seslendir** eylemini veya bir araç çağrısında aynı eylemi kullanın. Sunucuda konuşma sentezi yoksa Windows ve Android cihazın sesiyle okur.
 2. Bitirmek için aynı kontrolde **Oynatmayı durdur** öğesini kullanın; başka bir okumayı başlatmak geçerli okumayı durdurur.
 3. Ses, mod veya formatı **Oynatma** kartında, modeli **API erişim bilgileri** bölümünde değiştirip kaydedin.
 
@@ -76,7 +76,7 @@ Kayıtlı bir sunucunun oturumunda Gemini Live ve OpenAI Realtime, o sunucuda on
 
 **Sohbet** kartında bir **Sohbet motoru** seçin:
 
-- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin ve başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
+- **Klasik** yalnızca bir ses gerektirir: sunucunun desteklenen bir formattaki [oynatması](#playback), o yoksa Windows ve Android’de cihazın sesi. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin ve başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
 - **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin, **Diğer eylemler** yanındaki hoparlör düğmesini etkinleştirin ve sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
 
 Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarları** ile sohbet kartını açın.
@@ -86,6 +86,14 @@ Ses modeli başta sabitlenen oturumun durumunu, görünür son yanıtı ve yakı
 Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleştirilmiş cihaz başına aynı anda bir canlı sohbete izin verir. **Durdur**, sesi kapatır ve sohbet dökümünü açık bırakır. Döküm, pencere kapanana kadar bellekte kalır; ajana gönderilen istekler oturum mesajı olarak kalır. Yeni bir sohbet başlatmak öncekini bitirir. İki dakika konuşulmadığında, hedef değiştiğinde veya pencere kapandığında da sohbet sona erer. Wi-Fi’den 4G’ye geçiş gibi bir ağ kesintisinden sonra kendiliğinden yeniden bağlanır ve sürer. Otomatik sağlayıcı değişimi yapılmaz.
 
 OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın iptal edilmesini ister. Gemini Live’da **Oynatmayı durdur** yalnızca bu cihazdaki sesi keser; Gemini yanıt üretmeye ve ajana istek göndermeye devam edebilir.
+
+### Doğrudan ileti dizisinde konuşun {#direct-talk}
+
+**Doğrudan** içinde bir ileti dizisi açın, yanıt alanındaki mikrofona dokunun ve konuşun. Kısa bir sessizlikten sonra sözleriniz söylediğiniz gibi ajana gönderilir ve dizinin her yeni mesajı yüksek sesle okunur; konuştuğunuzda okuma duraklar. Yalnızca bir gürültüyse okuma sürer; sözleriniz okunan mesajın kalanını atlar ve sonraki mesajlar sözleriniz gönderilene kadar bekler. Bitirmek için mikrofona yeniden dokunun. Diziden çıkmak veya arama dahil başka bir ses özelliğini başlatmak da bunu bitirir; henüz gönderilmemiş sözler dizinin yanıt alanında kalır. `Escape` önce henüz gönderilmemiş sözleri atar, sonra okumayı durdurur. Windows sesle yazma için aşağıya bakın.
+
+Konuşma motoru kullanılmaz. Sözlerinizi, ileti kutusunda olduğu gibi [dikte motorunuz](#desktop-dictation) alır; **Sistem** diktesinde telefonda Android 13 veya üzeri gerekir. Mesajlar sunucunun [oynatma](#playback) sesiyle, sunucuda yoksa Windows ve Android’de cihazın sesiyle okunur. Sözlerinizi alabilecek bir şey yoksa Ses ayarları açılır.
+
+Windows’ta **Sistem** diktesiyle mikrofon imleci yanıt alanına koyar ve Windows sesle yazmayı açar; sözlerinizi oraya yazar: göndermek için Enter’a basın, sesle yazmayı da kendi çubuğundan kapatın. Yeni mesajlar yine yüksek sesle okunur. Hoparlörün sesi alana yazılabilir, bu yüzden kulaklık tercih edin; alanda gönderilmemiş metin varken yeni bir şey okunmaz.
 
 ### Doğrudan içinden arama {#direct-call}
 

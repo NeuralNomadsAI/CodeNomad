@@ -141,7 +141,7 @@ fn a_shortcut_released_after_send_starts_nothing() {
     // The engine changed meanwhile: a release taken for a click would send Win+H, which fails here.
     drop(route);
     let _route = mock_dictation_route(DictationRoute::System);
-    mock_system_dictation(SystemDictation::VoiceTyping);
+    let _system = mock_system_dictation(SystemDictation::VoiceTyping);
     rt.key_up(chord);
     for _ in 0..8 {
         rt.frame(0.02);
