@@ -74,6 +74,7 @@ pub(in crate::worktrees) fn last_known_catalogue(
         return LastKnownLookup::None;
     }
     let cache = app.linked_events.lock().unwrap();
+    // Refuses only while the last probe is younger than `MAX_AGE` (10 s); after that, reads are no longer held back.
     let missing_git = [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
         cache.http_entries.get(&(w.id, lane)).is_some_and(|entry| {
             matches!(entry.value, Some(HttpSnapshot::MissingGit))
