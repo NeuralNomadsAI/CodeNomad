@@ -26,8 +26,8 @@ const SLICE_BYTES: i64 = 16 * 1024 * 1024;
 const SLICE_TIME: Duration = Duration::from_millis(40);
 /// Lets a write OpenCode is waiting to make go between two locks.
 const BETWEEN_SLICES: Duration = Duration::from_millis(30);
-/// How long a batch leaves the lock free before it tries a slice that ran out of time once more.
-const BEFORE_RETRY: Duration = Duration::from_millis(500);
+/// How long a batch leaves the lock free after a slow slice.
+const AFTER_SLOW: Duration = Duration::from_millis(500);
 
 /// What to remove from one answer.
 pub(super) struct Request<'a> {
@@ -75,25 +75,31 @@ pub(super) fn batch(
     requests: &[Request<'_>],
 ) -> Vec<Value> {
     let mut results = Vec::with_capacity(requests.len());
-    let mut retried = false;
+    // Slices in a row that took longer than the lock's limit. Two end the batch.
+    let mut slow = 0;
     while results.len() < requests.len() {
-        if !results.is_empty() {
+        if slow == 2 {
+            results.resize(requests.len(), blocked("maintenance_required"));
+            break;
+        }
+        // After a slow one, OpenCode's waiting writes pass first.
+        if slow > 0 {
+            std::thread::sleep(AFTER_SLOW);
+        } else if !results.is_empty() {
             std::thread::sleep(BETWEEN_SLICES);
         }
         let left = &requests[results.len()..];
         let asked = Instant::now();
-        match gate::locked(conn, marker, target, |conn| slice(conn, target, blobs_dir, left)) {
+        let done = gate::locked(conn, marker, target, |conn| slice(conn, target, blobs_dir, left));
+        slow = if asked.elapsed() >= gate::HELD { slow + 1 } else { 0 };
+        match done {
             Ok(applied) => {
-                retried = false;
                 let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
                 results.extend(applied.into_iter().map(|one| one.result));
                 reclaim(conn, blobs_dir, &released);
             }
-            // Out of time, so rolled back whole: once more, after OpenCode's turn.
-            Err(_) if !retried && asked.elapsed() >= gate::HELD => {
-                retried = true;
-                std::thread::sleep(BEFORE_RETRY);
-            }
+            // Out of time, so rolled back whole: once more.
+            Err(_) if slow == 1 => {}
             Err(reason) => results.resize(requests.len(), blocked(reason)),
         }
     }

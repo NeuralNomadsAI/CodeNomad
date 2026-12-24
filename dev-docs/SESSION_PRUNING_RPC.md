@@ -60,8 +60,9 @@ yet. Change both sides together; the tests' expected values are the plugin's
 answers and written rows on `cleanup/fixture.sql`. `cleanup/gate.rs` is the
 server's only write path: it proves the database with a value written for that
 write and holds it and the `claim-fence.ts` checks under `BEGIN IMMEDIATE`.
-A write that has held the lock for a second is rolled back, and a batch tries
-that slice once more before refusing the rest.
+A write still in its job after a second under the lock is rolled back. After a
+slice that took longer than that, a batch pauses, and it refuses the rest after
+two in a row.
 `cleanup/audited_*.sql` are the triggers and derived objects it accepts,
 generated from the plugin's `search-index.fixture.ts`. `cleanup/prune.rs` removes
 parts with `json_remove`, so kept parts keep their stored spelling, and writes
