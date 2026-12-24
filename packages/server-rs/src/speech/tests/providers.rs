@@ -257,12 +257,13 @@ async fn no_route_or_event_returns_a_key() {
         let reply = client.patch(&url).json(&body).send().await.unwrap();
         assert!(reply.status().is_success());
         clean(reply.text().await.unwrap());
+        // Read after each save: the next event replaces one still queued.
+        let mut published = 0;
+        while let crate::events::Next::Frame(frame) = h.app.events.pop(&events) {
+            published += usize::from(frame.contains("storage.configChanged"));
+            clean(frame.to_string());
+        }
+        assert_eq!(published, 1);
     }
-    let mut published = 0;
-    while let crate::events::Next::Frame(frame) = h.app.events.pop(&events) {
-        published += usize::from(frame.contains("storage.configChanged"));
-        clean(frame.to_string());
-    }
-    assert_eq!(published, 2);
     task.abort();
 }
