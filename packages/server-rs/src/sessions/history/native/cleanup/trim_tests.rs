@@ -7,7 +7,10 @@ use super::{
 };
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const BEFORE: &str = "14fb322c6d440af7df44b9ea42876429c676b73765090b8ff781a5c45aa661f7";
 const AFTER: &str = "977f3949a203b0faea7e9a528c4b539b76f0191d379933ebb34b2a52d7141c78";
@@ -111,6 +114,10 @@ fn a_refused_trim_leaves_the_history() {
         ("", other("b", 3, BEFORE), "conflict"),
         ("", other("a", 4, BEFORE), "conflict"),
         ("", other("a", 3, AFTER), "conflict"),
+        // Refused by the plugin's request schema.
+        ("", other("a", 0, BEFORE), "unavailable"),
+        ("", other("", 3, BEFORE), "unavailable"),
+        ("", other("a", 3, "A"), "unavailable"),
         ("UPDATE session_message SET data='{\"content\":[1]}' WHERE id='reply'", CONFIRMED, "conflict"),
         // A key the plugin does not list.
         (
@@ -166,15 +173,101 @@ fn a_commit_made_since_the_walk_has_it_made_again() {
     let before = left(&ours);
     assert_eq!(write(&mut ours, &marker(), &TARGET, None, &CONFIRMED, walked, false), Ok(None));
     assert_eq!(left(&ours), before);
-    // The last attempt walks under the lock, and sees the change.
+    // The last attempt walks again under the lock: this walk still shows what was confirmed, so only
+    // a new one can see the change.
+    other.execute("UPDATE session_message SET data='{\"content\":[]}' WHERE id='reply'", []).unwrap();
     let walked = walk(&ours, &TARGET).unwrap();
     other.execute("UPDATE session_message SET data='{\"content\":[2]}' WHERE id='reply'", []).unwrap();
-    let last = write(&mut ours, &marker(), &TARGET, None, &CONFIRMED, walked, true);
-    // A slow machine may run out of time first: either way nothing is removed.
-    assert!(matches!(last, Err("conflict" | "maintenance_required")), "{last:?}");
+    assert_eq!(write(&mut ours, &marker(), &TARGET, None, &CONFIRMED, walked, true), Err("conflict"));
     assert_eq!(left(&ours), before);
     drop((ours, other));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A commit that lands between the walk and the lock has the trim walk again and refuse.
+#[test]
+fn a_trim_overtaken_by_a_commit_walks_again() {
+    let dir = directory();
+    let path = dir.join("opencode.db");
+    let mut ours = Connection::open(&path).unwrap();
+    ours.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    ours.busy_timeout(Duration::from_secs(5)).unwrap();
+    build(&ours, true);
+    let before = left(&ours);
+    let other = Connection::open(&path).unwrap();
+    // Uncommitted while the first walk reads, so that walk matches what was confirmed.
+    other
+        .execute_batch("BEGIN IMMEDIATE; UPDATE session_message SET data='{\"content\":[1]}' WHERE id='reply'")
+        .unwrap();
+    let commit = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    assert_eq!(trim_it(&mut ours, None, &CONFIRMED), blocked("conflict"));
+    commit.join().unwrap();
+    assert_eq!(left(&ours), before);
+    drop(ours);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `idle` markers go with the exchanges they close, without being counted as messages.
+#[test]
+fn idle_markers_go_with_the_exchanges() {
+    let marked = "INSERT INTO session_message VALUES('done','t','idle',25,1,1,'{}'),('end','t','idle',210,1,1,'{}')";
+    // With and without messages to remove beside the marker.
+    for (change, count) in [("", 2), ("DELETE FROM session_message WHERE id IN ('old','obsolete')", 0)] {
+        let mut conn = database();
+        conn.execute_batch(marked).unwrap();
+        conn.execute_batch(change).unwrap();
+        let before = left(&conn);
+        let never = || false;
+        let source = Source { conn: &conn, split: true, blobs_dir: None, cancelled: &never };
+        let preview = trim::preview(&source, &TARGET).unwrap();
+        assert_eq!(preview["count"], json!(count));
+        let revision = preview["revision"].as_str().unwrap().to_owned();
+        let request = Request { keep_id: "rules", count, revision: &revision };
+        let answer = trim_it(&mut conn, None, &request);
+        if count == 0 {
+            assert_eq!(answer, blocked("unavailable"));
+            assert_eq!(left(&conn), before);
+        } else {
+            assert_eq!((&answer["status"], &answer["removedCount"]), (&json!("pruned"), &json!(count)));
+            let kept = left(&conn).0;
+            assert!(kept.starts_with("shell,rules,") && kept.ends_with(",summary,end"), "{kept}");
+        }
+    }
+}
+
+/// A receipt dropped without an error would leave a retry unanswered.
+#[test]
+fn a_receipt_silently_dropped_rolls_the_trim_back() {
+    let table = "DROP TABLE kv; CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER,
+         time_updated INTEGER, one INTEGER DEFAULT 1 UNIQUE ON CONFLICT IGNORE)";
+    // Without the other row, the same table takes the receipt.
+    for (row, expected) in [("", done()), ("INSERT INTO kv(key) VALUES('other')", blocked("unsupported_storage"))] {
+        let mut conn = database();
+        conn.execute_batch(table).unwrap();
+        conn.execute_batch(row).unwrap();
+        let before = left(&conn);
+        assert_eq!(trim_it(&mut conn, None, &CONFIRMED), expected);
+        assert_eq!(left(&conn) == before, !row.is_empty());
+    }
+}
+
+/// Past its limit under the lock, a trim removes nothing, however far it got.
+#[test]
+fn a_trim_past_its_time_under_the_lock_leaves_the_history() {
+    let mut conn = database();
+    let before = left(&conn);
+    conn.update_hook(Some(|_, _: &str, table: &str, _| {
+        if table == "kv" {
+            std::thread::sleep(Duration::from_millis(4100));
+        }
+    }))
+    .unwrap();
+    assert_eq!(trim_it(&mut conn, None, &CONFIRMED), blocked("maintenance_required"));
+    assert_eq!(left(&conn), before);
+    assert_eq!(text(&conn, "SELECT group_concat(key) FROM kv"), None);
 }
 
 /// A blob still named by a kept message or by another conversation must survive.

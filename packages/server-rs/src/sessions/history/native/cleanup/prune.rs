@@ -7,7 +7,8 @@ use super::{
         storage::{MAX_PARTS, detect_split_storage, verify_base_schema},
         window_rows::{bytes_expr, parts_sql},
     },
-    Selection, Source, Target, file_ref, gate, hex, mask_for_writing, plan, tool_items, unmask_lone_surrogates,
+    Selection, Source, Target, file_ref, gate, hex, is_hex64, is_id, mask_for_writing, plan, tool_items,
+    unmask_lone_surrogates,
 };
 use rusqlite::{Connection, OptionalExtension, Params, params, types::Value as Sql};
 use serde_json::{Value, json};
@@ -49,6 +50,24 @@ pub(super) fn blocked(reason: &str) -> Value {
     json!({ "status": "blocked", "reason": reason })
 }
 
+/// `PRUNE_BATCH_MAX`.
+const BATCH: usize = 512;
+
+/// `pruneRequestSchema`, `pruneAllRequestSchema` and one batch candidate: what the plugin refuses
+/// before it opens anything.
+fn valid(session: &str, request: &Request<'_>) -> bool {
+    let selected = match request.selection {
+        Selection::Indexes(indexes) => {
+            !indexes.is_empty()
+                && indexes.iter().all(|index| *index <= 100_000)
+                && indexes.iter().collect::<HashSet<_>>().len() == indexes.len()
+        }
+        Selection::All => true,
+        Selection::Only(only) => matches!(only, "tool" | "reasoning"),
+    };
+    selected && is_id(session) && is_id(request.message) && is_hex64(request.revision)
+}
+
 /// The plugin's `prune` and `pruneAll` RPCs.
 pub(super) fn message(
     conn: &mut Connection,
@@ -57,6 +76,9 @@ pub(super) fn message(
     blobs_dir: Option<&Path>,
     request: &Request<'_>,
 ) -> Value {
+    if !valid(target.session, request) {
+        return blocked("unavailable");
+    }
     match gate::locked(conn, marker, target, |conn| apply(conn, target, blobs_dir, request)) {
         Ok(applied) => {
             reclaim(conn, blobs_dir, &applied.released);
@@ -74,6 +96,11 @@ pub(super) fn batch(
     blobs_dir: Option<&Path>,
     requests: &[Request<'_>],
 ) -> Vec<Value> {
+    let named: HashSet<&str> = requests.iter().map(|request| request.message).collect();
+    if requests.len() > BATCH || named.len() != requests.len() || !requests.iter().all(|one| valid(target.session, one))
+    {
+        return vec![blocked("unavailable"); requests.len()];
+    }
     slices(requests.len(), |done| {
         let left = &requests[done..];
         let (applied, over) =
@@ -441,7 +468,9 @@ pub(super) fn reclaim(conn: &Connection, blobs_dir: Option<&Path>, hashes: &[Str
     if hashes.is_empty() {
         return;
     }
-    let Some(dir) = BlobStorage::inspect(conn, blobs_dir, &never).ok().and_then(|storage| storage.blobs_dir) else {
+    let storage =
+        BlobStorage::inspect(conn, blobs_dir, &never).ok().filter(|media| media.v2_blob && !media.v2_unsupported);
+    let Some(dir) = storage.and_then(|media| media.blobs_dir) else {
         return;
     };
     for hash in hashes.iter().filter(|hash| super::super::media::is_hex64(hash)).collect::<HashSet<_>>() {

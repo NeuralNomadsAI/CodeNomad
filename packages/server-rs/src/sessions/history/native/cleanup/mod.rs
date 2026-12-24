@@ -36,6 +36,11 @@ use std::{
     path::Path,
 };
 
+/// The plugin's `id` schema: 1 to 256 UTF-16 units.
+fn is_id(value: &str) -> bool {
+    (1..=256).contains(&value.encode_utf16().count())
+}
+
 /// The session a cleanup may touch: it must still be where the caller owns it.
 pub(super) struct Target<'a> {
     pub(super) session: &'a str,

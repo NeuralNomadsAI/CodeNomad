@@ -1,8 +1,8 @@
 //! A trim (`trim.ts`): one newest-first walk that digests the exact stored bodies and finds the
 //! oldest message kept, then one transaction that removes what is older.
 use super::{
-    super::{media::is_hex64, storage::detect_split_storage},
-    ReadError, Source, Target, audit, gate, hex, prune, storage_directory,
+    super::storage::detect_split_storage, ReadError, Source, Target, audit, gate, hex, is_hex64, is_id, prune,
+    storage_directory,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Value as Sql, types::ValueRef};
 use serde_json::{Value, json};
@@ -60,6 +60,14 @@ pub(super) fn history(
     blobs_dir: Option<&Path>,
     request: &Request<'_>,
 ) -> Value {
+    // `trimInput`: what the plugin refuses before it opens anything.
+    let valid = is_id(target.session)
+        && is_id(request.keep_id)
+        && is_hex64(request.revision)
+        && (1..=MAX_SEQ as u64).contains(&request.count);
+    if !valid {
+        return prune::blocked("unavailable");
+    }
     let mut walks = 0;
     loop {
         walks += 1;
