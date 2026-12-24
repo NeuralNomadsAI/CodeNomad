@@ -251,6 +251,8 @@ test('only the Missions fixture reads its three Mission maps',async()=>{
     p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
     assert.equal(p.allows('GET','/api/workspaces/one/missions/v3/summaries'),missions)
     for(const id of ['alpha','beta','gamma'])assert.equal(p.allows('GET',map(id)),missions)
+    for(const read of ['active','ses_actor/form','ses_actor/permission'])
+      assert.equal(p.allows('GET',`/workspaces/one/instance/api/session/${read}`),missions)
     assert(!p.allows('GET',map('other')))
     assert(!p.allows('POST',map('gamma'),{}))
     assert(!p.allows('GET',map('gamma').replace('/one/','/outside/')))

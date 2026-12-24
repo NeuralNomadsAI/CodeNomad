@@ -49,6 +49,13 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       await route.fulfill({json:{...meta,capabilities:[...new Set([...(meta.capabilities??[]),'missions'])]}})
       return true
     }
+    // The first step's conversation asks a question; its Mission shows it before it is opened.
+    const pending=path.match(/\/session\/ses_actor\/(permission|form)$/)?.[1]
+    if(pending){
+      await route.fulfill({json:{data:pending==='permission'?[]:[{id:'form-actor',sessionID:'ses_actor',title:'Question de la fiche',
+        fields:[{key:'choix',type:'string',title:'Choix'}]}]}})
+      return true
+    }
     if(path.endsWith('/missions/gamma/control')){
       await lifecycle.reply(route,gammaRevision,value=>{gammaRevision=value})
       return true
@@ -131,9 +138,9 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     await press('Gamma','treeitem')
     await tree.getByRole('treeitem',{name:'Gamma',exact:true,selected:true}).waitFor()
     const expand=messages['missionsPanel.row.expanderAriaLabel'].replace('{action}',messages['missionsPanel.row.expand']).replace('{title}','Gamma')
-    const disclosure=tree.getByRole('button',{name:expand,exact:true,expanded:false}).or(
-      tree.getByRole('button',{name:messages['sessionList.expand.withChildActivity'].replace('{action}',expand)
-        .replace('{activity}',messages['missionsPanel.row.childActivity.input']),exact:true,expanded:false}))
+    const disclosure=tree.getByRole('button',{name:messages['sessionList.expand.withChildActivity'].replace('{action}',expand)
+      .replace('{activity}',messages['missionsPanel.row.childActivity.input']),exact:true,expanded:false})
+    await disclosure.waitFor()
     await press(expand,'button',disclosure)
     await press(messages['missionsPanel.overview'])
     const overview=mirror.getByRole('region',{name:messages['missions.control.overview'],exact:true})

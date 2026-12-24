@@ -327,6 +327,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         // The forms refresh falls back to the workspace root when the previous worktree inventory disappears.
         if(smoke&&mobilePreferences&&this.restarting.has(scoped[1])&&scoped[2]==='form')
           return !query.size&&body==null
+        if(missions&&/^session\/(active|ses_actor\/(permission|form))$/.test(scoped[2])&&query.size===0)return true
         if(smoke&&scoped[2]==='session/active')return query.size===1&&query.get('paginated')==='1'
         if(smoke&&(/^session\/ses_(existing|another)\/message$/.test(scoped[2])||
           mobilePreferences&&menuPrompt===undefined&&scoped[2]==='session/ses_linked_next/message'&&body==null))
