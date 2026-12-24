@@ -26,7 +26,11 @@ pub(crate) struct Target {
 
 #[derive(Default)]
 pub(super) struct History {
+    /// A device of the browsed saved server. The primary host uses `shown`.
     pub selected: Option<String>,
+    /// Checked devices until the host confirms them in this device's snapshot.
+    shown: Option<Vec<String>>,
+    shown_unsent: bool,
     opening: Option<Target>,
     owner: Option<settings::ServerOwner>,
     pending: Vec<Value>,
@@ -100,30 +104,52 @@ fn device(l: &Launcher) -> &'static str {
     if paired(l) { "mobile" } else { "computer" }
 }
 
-/// Whose history Recent tabs shows. Like a browser, it starts with the device in use.
-pub(super) fn source(l: &Launcher) -> &str {
-    match l.device_tabs.selected.as_deref() {
-        Some(id) => id,
-        None if l.saved_server.is_none()
-            && saved_server::host(l).is_some_and(|host| supports_history(l, host)) =>
-        {
-            device(l)
-        }
-        None => "computer",
+/// The devices whose tabs Recent tabs lists. Like a browser, it starts with the one in use.
+/// Empty while browsing a saved server's own list.
+pub(super) fn shown(s: &State, l: &Launcher) -> Vec<String> {
+    if l.saved_server.is_some() {
+        return l.device_tabs.selected.iter().cloned().collect();
     }
+    let supported = saved_server::host(l).is_some_and(|host| supports_history(l, host));
+    let mut ids = l.device_tabs.shown.clone().unwrap_or_else(|| {
+        let prefs = s.settings.shared.borrow();
+        prefs
+            .saved(Owner::State)
+            .filter(|_| supported)
+            .and_then(|state| state["deviceTabs"][device(l)]["shown"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect()
+    });
+    if !ids.is_empty() {
+        let known = devices(s, l);
+        ids.retain(|id| id == "computer" || known.iter().any(|d| d.home && d.id == *id));
+    }
+    if ids.is_empty() {
+        ids.push(if supported { device(l) } else { "computer" }.into());
+    }
+    ids
 }
 
-pub(super) fn own_history(l: &Launcher) -> bool {
-    l.saved_server.is_none() && source(l) == device(l)
+/// Records the checked devices with this device's history. An empty list restores the default.
+pub(super) fn show(l: &mut Launcher, ids: Vec<String>) {
+    if let Some(owner) = saved_server::host(l).map(settings::ServerOwner::from_backend) {
+        l.device_tabs.bind(owner);
+    }
+    l.device_tabs.shown = Some(ids);
+    l.device_tabs.shown_unsent = true;
+    (l.wake)();
+}
+
+/// Rename and Remove act on this device's list, so they need it to be the only one shown.
+pub(super) fn own_history(s: &State, l: &Launcher) -> bool {
+    l.saved_server.is_none() && shown(s, l) == [device(l)]
 }
 
 pub(super) fn selection_available(s: &State, l: &Launcher) -> bool {
-    let home = l.saved_server.is_none();
-    l.device_tabs.selected.as_deref().is_none_or(|id| {
-        (home && id == "computer")
-            || devices(s, l)
-                .iter()
-                .any(|device| device.id == id && device.home == home)
+    l.device_tabs.selected.as_ref().is_none_or(|id| {
+        l.saved_server.is_some() && devices(s, l).iter().any(|d| !d.home && d.id == *id)
     })
 }
 
@@ -534,8 +560,8 @@ pub(crate) fn rename(s: &mut State, key: &str, name: &str) {
 
 pub(super) fn remove(s: &mut State, id: &str, tx: &mut Tx) {
     super::dismiss_recent_menu(s, tx);
-    if let Some(l) = s.screen.launcher_mut()
-        && own_history(l)
+    if s.screen.launcher().is_some_and(|l| own_history(s, l))
+        && let Some(l) = s.screen.launcher_mut()
         && let Some(owner) = saved_server::host(l).map(settings::ServerOwner::from_backend)
     {
         l.device_tabs.bind(owner);

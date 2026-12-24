@@ -125,6 +125,54 @@ fn recent_tabs_separate_opening_device_and_destination() {
     assert!(rows[0].open_tab_key.is_none());
 }
 
+#[test]
+fn checked_devices_share_one_list_with_the_latest_opening_of_each_tab() {
+    use launcher::device_tabs::key;
+    let phone = "01234567-1234-4321-8000-0123456789ab";
+    let tab = |path: &str, time: u64| {
+        let key = key("", "srv-1", path, false);
+        (
+            key.clone(),
+            serde_json::json!({"key":key,"profile":"","server":"srv-1","path":path,"time":time,"sidecar":false}),
+        )
+    };
+    let rows: serde_json::Map<_, _> = [tab("/shared", 9), tab("/phone", 5)].into_iter().collect();
+    let mut s = connected_home_state();
+    settings::fixture_state(
+        &mut s,
+        serde_json::json!({
+            "recentFolders": [
+                {"path": "/computer", "lastAccessed": 7},
+                {"path": "/shared", "lastAccessed": 1}
+            ],
+            "deviceTabs": {(phone): {"os": "android", "rows": rows}}
+        }),
+    );
+    let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let toggle = |rt: &mut Runtime<State>, id: &str| {
+        let (x, y) = rt.find(&format!("launcher-shown-{id}")).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        recent::collect_recent_entries(&rt.state)
+            .into_iter()
+            .map(|entry| (entry.path, entry.last_accessed.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let row = |path: &str, time| (path.to_owned(), time);
+    let computer = [row("/computer", 7), row("/shared", 1)];
+    assert_eq!(toggle(&mut rt, "computer"), computer, "one stays checked");
+    assert_eq!(
+        toggle(&mut rt, phone),
+        [row("/shared", 9), row("/computer", 7), row("/phone", 5)]
+    );
+    assert_eq!(
+        toggle(&mut rt, "computer"),
+        [row("/shared", 9), row("/phone", 5)]
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn remote_open_records_only_on_the_opening_computer() {

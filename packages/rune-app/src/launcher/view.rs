@@ -275,9 +275,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         launcher::saved_server::host(l).is_some_and(|host| host.client.supports("sidecars"));
     let devices = super::device_tabs::devices(s, l);
     let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
-    let selected_device = devices.iter().find(|device| {
-        super::device_tabs::source(l) == device.id && device.home == remote.is_none()
-    });
+    let shown = super::device_tabs::shown(s, l);
+    let selected_device = devices
+        .iter()
+        .find(|device| device.home == remote.is_none() && shown.contains(&device.id));
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
     let stacked_metrics = theme::measure_stacked(
@@ -297,6 +298,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             sidecars_supported,
             saved_servers: &saved_servers,
             phones,
+            shown: &shown,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,
@@ -313,6 +315,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             switch_blocked,
             saved_servers: &saved_servers,
             server_phones,
+            phones,
+            shown: &shown,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,

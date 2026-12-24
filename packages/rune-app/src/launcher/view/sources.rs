@@ -7,7 +7,7 @@ use crate::{
 };
 use codenomad_client::settings::servers::{RemoteServerProfile, same_destination};
 use rune::{El, Tx, col};
-use rune_theme_codenomad::{launcher as theme, layout::Layout};
+use rune_theme_codenomad::{launcher as theme, layout::Layout, selection_controls::Checkbox};
 use std::rc::Rc;
 
 pub(super) struct BrowseCard<'a> {
@@ -17,6 +17,7 @@ pub(super) struct BrowseCard<'a> {
     pub(super) sidecars_supported: bool,
     pub(super) saved_servers: &'a [RemoteServerProfile],
     pub(super) phones: &'a [launcher::device_tabs::Device],
+    pub(super) shown: &'a [String],
     pub(super) selected_device: Option<&'a launcher::device_tabs::Device>,
     pub(super) browse_folder_label: &'a str,
     pub(super) browse_folder_help: &'a str,
@@ -119,23 +120,50 @@ fn select_server(s: &mut State, profile: &RemoteServerProfile, browse: bool, tx:
     }
 }
 
+/// Lists this device's tabs along with those of the other checked devices.
+fn shown_checkbox(
+    scope: &Rc<()>,
+    l: &launcher::Launcher,
+    shown: &[String],
+    disabled: bool,
+    id: &str,
+    label: &str,
+) -> El {
+    let checked = l.saved_server.is_none() && shown.iter().any(|shown| shown == id);
+    let target = id.to_owned();
+    Checkbox::cell(
+        format!("{} · {label}", t("newInstanceLauncher.recentTitle")),
+        checked,
+    )
+    .disabled(disabled)
+    .locked(checked && shown.len() == 1)
+    .on_toggle_tx(switch_action(scope, l, move |s, tx| {
+        launcher::saved_server::toggle_device(s, &target, tx);
+    }))
+    .build()
+    .key(format!("launcher-shown-{id}"))
+}
+
 pub(super) fn device_row(
     scope: &Rc<()>,
     l: &launcher::Launcher,
+    shown: &[String],
     switch_blocked: bool,
     device: &launcher::device_tabs::Device,
 ) -> El {
     let id = device.id.clone();
     let home = device.home;
+    let disabled = switch_blocked || l.project.is_some();
     theme::source_row(
         &format!("launcher-device-{id}"),
+        home.then(|| shown_checkbox(scope, l, shown, disabled, &id, &device.label)),
         device_icon(device),
         &device.label,
         None,
         None,
-        launcher::device_tabs::source(l) == id,
+        home == l.saved_server.is_none() && shown.contains(&id),
         None,
-        switch_blocked || l.project.is_some(),
+        disabled,
         switch_action(scope, l, move |s, tx| {
             let Some(l) = s.screen.launcher() else { return };
             if !launcher::device_tabs::devices(s, l)
@@ -165,7 +193,8 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
         let count = Some(recent::format_item_count(
             1 + props.saved_servers.len() + props.phones.len(),
         ));
-        let local_selected = remote.is_none() && props.selected_device.is_none();
+        let local_selected = remote.is_none() && props.shown.iter().any(|id| id == "computer");
+        let only_local = local_selected && props.shown.len() == 1;
         let local_trailing = theme::source_folder_action(
             "browse-folders",
             props.browse_folder_label,
@@ -181,7 +210,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
                 }
             }),
         );
-        let local_help = if local_selected {
+        let local_help = if only_local {
             Some(settings::with_shortcut_label(
                 s,
                 &local_label,
@@ -195,8 +224,19 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
         } else {
             props.switch_blocked || l.project.is_some()
         };
+        let local_checkbox = (!props.phones.is_empty()).then(|| {
+            shown_checkbox(
+                props.scope,
+                l,
+                props.shown,
+                props.switch_blocked || l.project.is_some(),
+                "computer",
+                &local_label,
+            )
+        });
         let mut body = col().full_width().child(theme::source_row(
             "browse",
+            local_checkbox,
             local_icon,
             &local_label,
             None,
@@ -205,17 +245,10 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             Some(local_trailing),
             local_disabled,
             switch_action(props.scope, l, move |s, tx| {
-                let Some(l) = s.screen.launcher() else { return };
-                // A paired client starts on its own list, so the computer is an explicit choice.
-                let computer = launcher::device_tabs::paired(l).then_some("computer");
-                if l.saved_server.is_some() {
-                    if launcher::saved_server::use_home(s, tx) && computer.is_some() {
-                        launcher::saved_server::select_device(s, computer, tx);
-                    }
-                } else if launcher::device_tabs::source(l) != "computer" {
-                    launcher::saved_server::select_device(s, computer, tx);
-                } else {
+                if only_local {
                     launcher::browse(s, tx);
+                } else if launcher::saved_server::use_home(s, tx) {
+                    launcher::saved_server::select_device(s, Some("computer"), tx);
                 }
             }),
         ));
@@ -257,6 +290,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             let target = profile.clone();
             body = body.child(theme::source_row(
                 &row_key,
+                None,
                 &theme::SERVER,
                 &name,
                 Some(&a11y_label),
@@ -271,12 +305,9 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
         }
         (
             count,
-            body.children(
-                props
-                    .phones
-                    .iter()
-                    .map(|device| device_row(props.scope, l, props.switch_blocked, device)),
-            ),
+            body.children(props.phones.iter().map(|device| {
+                device_row(props.scope, l, props.shown, props.switch_blocked, device)
+            })),
         )
     };
     let browse_toolbar = server_add_supported(s, l)

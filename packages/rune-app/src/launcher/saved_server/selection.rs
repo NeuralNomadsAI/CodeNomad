@@ -1,4 +1,4 @@
-use super::super::{Launcher, State, TextEdit, Tx, connection, meta, remote_sidecars};
+use super::super::{Launcher, State, TextEdit, Tx, connection, device_tabs, meta, remote_sidecars};
 use super::{Selection, capture_connection, connect::connect_with, host::has_restorable_home};
 use codenomad_client::settings::servers::{RemoteServerProfile, same_destination};
 
@@ -260,20 +260,50 @@ fn clear_device_selection(l: &mut Launcher) {
     remote_sidecars::clear_retry(l);
 }
 
+/// Shows one device's tabs, or the default list.
 pub(in crate::launcher) fn select_device(s: &mut State, id: Option<&str>, tx: &mut Tx) {
-    let intent = current_intent(s);
-    let Some(l) = s.screen.launcher_mut().filter(|l| l.project.is_none()) else {
+    if let Some(l) = change_source(s, tx) {
+        if l.saved_server.is_some() {
+            l.device_tabs.selected = id.map(str::to_owned);
+        } else {
+            device_tabs::show(l, id.map(str::to_owned).into_iter().collect());
+        }
+    }
+}
+
+/// Adds or removes a device's tabs in Recent tabs. One device always stays shown.
+pub(in crate::launcher) fn toggle_device(s: &mut State, id: &str, tx: &mut Tx) {
+    let Some(l) = s.screen.launcher() else { return };
+    if l.saved_server.is_some() {
+        // The browsed server's list replaces the checked devices until one is chosen.
+        if use_home(s, tx) {
+            select_device(s, Some(id), tx);
+        }
         return;
-    };
+    }
+    let mut ids = device_tabs::shown(s, l);
+    match ids.iter().position(|shown| shown == id) {
+        Some(_) if ids.len() == 1 => return,
+        Some(index) => _ = ids.remove(index),
+        None => ids.push(id.to_owned()),
+    }
+    if let Some(l) = change_source(s, tx) {
+        device_tabs::show(l, ids);
+    }
+}
+
+fn change_source<'a>(s: &'a mut State, tx: &mut Tx) -> Option<&'a mut Launcher> {
+    let intent = current_intent(s);
+    let l = s.screen.launcher_mut().filter(|l| l.project.is_none())?;
     // Keep this server as the phone's host, but revoke its pending folder open.
     cancel_connection(l, &intent);
     if l.pending || l.managed_renewal.is_some() {
-        return;
+        return None;
     }
     clear_device_selection(l);
-    l.device_tabs.selected = id.map(str::to_owned);
     l.recent_query = Default::default();
     tx.instant();
+    Some(l)
 }
 
 fn current_intent(s: &State) -> String {

@@ -22,6 +22,8 @@ pub(super) struct RecentCard<'a> {
     pub(super) switch_blocked: bool,
     pub(super) saved_servers: &'a [RemoteServerProfile],
     pub(super) server_phones: &'a [launcher::device_tabs::Device],
+    pub(super) phones: &'a [launcher::device_tabs::Device],
+    pub(super) shown: &'a [String],
     pub(super) selected_device: Option<&'a launcher::device_tabs::Device>,
     pub(super) browse_folder_label: &'a str,
     pub(super) browse_folder_help: &'a str,
@@ -242,10 +244,30 @@ fn recent_list(
 
 pub(super) fn recent_card(s: &State, l: &launcher::Launcher, props: RecentCard<'_>) -> El {
     let remote = l.saved_server.as_ref();
-    let (source_icon, source_label) = if let Some(device) = props.selected_device {
-        (sources::device_icon(device), device.label.clone())
-    } else {
-        sources::source_display(s, l)
+    let (host_icon, host_label) = sources::source_display(s, l);
+    let computer = remote.is_none() && props.shown.iter().any(|id| id == "computer");
+    let (source_icon, source_label) = match props.selected_device {
+        Some(device) if remote.is_some() => (sources::device_icon(device), device.label.clone()),
+        Some(device) => {
+            let mut labels: Vec<_> = computer
+                .then_some(host_label.as_str())
+                .into_iter()
+                .collect();
+            labels.extend(
+                props
+                    .phones
+                    .iter()
+                    .filter(|device| props.shown.contains(&device.id))
+                    .map(|device| device.label.as_str()),
+            );
+            let icon = if computer {
+                host_icon
+            } else {
+                sources::device_icon(device)
+            };
+            (icon, labels.join(", "))
+        }
+        None => (host_icon, host_label.clone()),
     };
 
     // Right card: Recent tabs (or inline connecting/approval/sign-in controls for the selected
@@ -296,7 +318,7 @@ pub(super) fn recent_card(s: &State, l: &launcher::Launcher, props: RecentCard<'
             })
             .collect();
         let count = Some(recent::format_item_count(recents.len()));
-        let source_prefix = format!("{source_label} ·");
+        let source_prefix = format!("{host_label} ·");
         let recent_disabled =
             l.pending || props.waiting || l.connection.is_none() || l.authentication_required;
 
@@ -334,7 +356,7 @@ pub(super) fn recent_card(s: &State, l: &launcher::Launcher, props: RecentCard<'
                 .full_width()
                 .children(remote_err)
                 .children(props.server_phones.iter().map(|device| {
-                    sources::device_row(props.scope, l, props.switch_blocked, device)
+                    sources::device_row(props.scope, l, props.shown, props.switch_blocked, device)
                 }))
                 .child(content)
         } else if let Some(err) = remote_err {

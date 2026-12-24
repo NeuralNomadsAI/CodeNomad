@@ -33,6 +33,7 @@ pub fn source_folder_action<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn source_row<S: 'static>(
     key: &str,
+    leading: Option<El>,
     glyph: &'static Icon,
     label: &str,
     a11y_label: Option<&str>,
@@ -58,9 +59,10 @@ pub fn source_row<S: 'static>(
         (muted, t.color("text-primary"))
     };
     let has_trailing = trailing.is_some();
+    let composite = has_trailing || leading.is_some();
     let mut primary = ListRow::button(a11y_label.unwrap_or(label))
         .key(key)
-        .selection(if has_trailing || current {
+        .selection(if composite || current {
             RowSelection::Transparent
         } else {
             RowSelection::Menu
@@ -70,8 +72,12 @@ pub fn source_row<S: 'static>(
         .child(icon(glyph, icon_size).color(icon_color).a11y_hidden())
         .child(row_title(label, t.text(TextRole::Body), title_color))
         .on_press_tx(press);
-    if has_trailing {
-        primary = primary.remaining().padding_insets(pad_x, pad_y, gap, pad_y);
+    if composite {
+        let left = if leading.is_some() { gap } else { pad_x };
+        let right = if has_trailing { gap } else { pad_x };
+        primary = primary
+            .remaining()
+            .padding_insets(left, pad_y, right, pad_y);
     } else {
         primary = primary.padding(pad_x, pad_y);
     }
@@ -79,10 +85,10 @@ pub fn source_row<S: 'static>(
         primary = primary.help(tip);
     }
     let primary_el = primary.build_for(dark_mode).checked(current);
-    let Some(control) = trailing else {
+    if !composite {
         return primary_el;
-    };
-    selectable_row_shell(
+    }
+    let mut shell = selectable_row_shell(
         dark_mode,
         false,
         if disabled || current {
@@ -93,11 +99,18 @@ pub fn source_row<S: 'static>(
         RowDivider::None,
         false,
     )
-    .key(format!("{key}-row"))
-    .pr(t.space(Space::Sm).px())
-    .gap(t.space(Space::Xs).px())
-    .child(primary_el)
-    .child(control)
+    .key(format!("{key}-row"));
+    if let Some(checkbox) = leading {
+        shell = shell.pl(pad_x).child(checkbox);
+    }
+    shell = shell.child(primary_el);
+    if let Some(control) = trailing {
+        shell = shell
+            .pr(t.space(Space::Sm).px())
+            .gap(t.space(Space::Xs).px())
+            .child(control);
+    }
+    shell
 }
 
 /// Compact spinner row inside the right panel while a selected saved server connects.
@@ -185,6 +198,7 @@ mod tests {
                 crate::layout::render(cx, |_| {
                     source_row(
                         "studio",
+                        None,
                         &SERVER,
                         "Studio",
                         None,

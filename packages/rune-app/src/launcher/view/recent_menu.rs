@@ -21,7 +21,7 @@ pub(super) fn build_recent_menu(
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
-    if l.saved_server.is_none() && !launcher::device_tabs::own_history(l) {
+    if l.saved_server.is_none() && !launcher::device_tabs::own_history(s, l) {
         return (rune::el(), None);
     }
     let scope = s.input_scope.clone();

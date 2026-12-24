@@ -218,8 +218,11 @@ available. Both Recent tabs and the New tab launcher exclude registered temporar
 
 Like a browser, Recent tabs starts with the device in use: the primary computer locally, the
 caller's `mobile` snapshot on a paired client. The computer and other paired devices are
-separate Browse sources; their lists are never merged. A host without `device-tabs` starts with
-the computer. The opening device owns recent entries regardless of the selected source. Desktop local opens use `ui.recentFolders`
+separate Browse sources. Their checkboxes choose which lists Recent tabs combines; a tab listed by
+several devices appears once, at its latest opening. Clicking a name shows that device alone. The
+choice is saved as `shown` in the opening device's own `ui.deviceTabs` snapshot. Rename and Remove
+need the opening device to be the only one shown. A host without `device-tabs` starts with the
+computer. The opening device owns recent entries regardless of the selected source. Desktop local opens use `ui.recentFolders`
 and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
 primary host. The server maps the `mobile` key to the caller's pairing ID.
 Paired Android and iOS clients (native, browser or PWA) publish open folder

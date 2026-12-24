@@ -136,7 +136,7 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 In the tab bar, a server icon marks a remote project and an app window marks a SideCar.
 
-On a paired phone or browser, **Recent tabs** starts with the tabs opened from it. To see the host computer’s tabs or another device’s, select it in **Browse**.
+On a paired phone or browser, **Recent tabs** starts with the tabs opened from it. To see the host computer’s tabs or another device’s, select it in **Browse**. To list several devices together, check their boxes. Each device remembers its own choice.
 
 In **Browse**, the selected device’s name and icon use the theme’s accent color. The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom, below the divider.
 

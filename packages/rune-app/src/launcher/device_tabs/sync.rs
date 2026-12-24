@@ -12,6 +12,7 @@ impl History {
     fn retry_later(&mut self) {
         self.open = None;
         self.revision = None;
+        self.shown_unsent = self.shown.is_some();
         let trailing = std::mem::replace(&mut self.pending, std::mem::take(&mut self.sent));
         for row in trailing {
             self.queue(row);
@@ -57,6 +58,7 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             && host.client.supports("device-tab-windows"));
     if !publish_open
         && l.device_tabs.pending.is_empty()
+        && !l.device_tabs.shown_unsent
         && l.device_tabs.flight.is_none()
         && l.device_tabs.owns(host)
     {
@@ -77,6 +79,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             Ok(PatchOutcome::Applied(value)) => {
                 h.retry = None;
                 h.sent.clear();
+                if !h.shown_unsent {
+                    h.shown = None;
+                }
                 s.settings.shared.borrow_mut().apply_device_tabs(&value);
             }
             _ => {
@@ -141,6 +146,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             h.open = Some(open);
         }
+    }
+    if std::mem::take(&mut h.shown_unsent) {
+        patch["shown"] = json!(h.shown);
     }
     if h.pending.is_empty() && patch.as_object().is_some_and(|p| p.is_empty()) {
         if changed {

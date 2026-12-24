@@ -423,12 +423,12 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         }
     }
 
-    if l.saved_server.is_none() || l.device_tabs.selected.is_some() {
-        let source = super::device_tabs::source(l);
-        if source != "computer" {
-            entries.clear();
-        }
-        super::device_tabs::append(s, l, &mut entries, Some(source));
+    let shown = super::device_tabs::shown(s, l);
+    if !shown.is_empty() && !shown.iter().any(|id| id == "computer") {
+        entries.clear();
+    }
+    for id in &shown {
+        super::device_tabs::append(s, l, &mut entries, Some(id));
     }
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.
     entries.sort_by(|a, b| match (a.last_accessed, b.last_accessed) {
@@ -437,8 +437,37 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
+    if shown.len() > 1 {
+        merge_shown_devices(&mut entries);
+    }
 
     entries
+}
+
+/// Keeps the latest opening of a tab that several shown devices list.
+fn merge_shown_devices(entries: &mut Vec<RecentEntry>) {
+    let mut seen: HashMap<_, usize> = HashMap::with_capacity(entries.len());
+    let mut kept: Vec<RecentEntry> = Vec::with_capacity(entries.len());
+    for entry in entries.drain(..) {
+        let (profile, sidecar) = match &entry.kind {
+            RecentKind::Device(target) => (target.profile.clone(), target.sidecar),
+            RecentKind::Folder => (String::new(), false),
+            RecentKind::SideCar(_) => (String::new(), true),
+        };
+        let path = (!sidecar).then(|| path_index_key(&entry.path)).flatten();
+        let path = path.unwrap_or_else(|| (false, entry.path.clone()));
+        match seen.entry((profile, sidecar, path)) {
+            std::collections::hash_map::Entry::Occupied(first) => {
+                let first = &mut kept[*first.get()];
+                first.open_elsewhere |= entry.open_elsewhere && first.open_tab_key.is_none();
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(kept.len());
+                kept.push(entry);
+            }
+        }
+    }
+    *entries = kept;
 }
 
 #[cfg(test)]
