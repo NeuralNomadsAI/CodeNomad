@@ -25,8 +25,161 @@ fn renew_keeps_independent_holders_and_expiry_retargets() {
     assert_eq!(&*rx.borrow(), &["w-a"]);
     registry.views.remove(&first);
     registry.sync(now + HOLD);
+    assert_eq!(&*rx.borrow(), &["w-a"], "a conversation that ran keeps its attachment between two turns");
+    registry.sync(now + HOLD * 2);
     assert!(rx.borrow().is_empty());
     assert!(registry.sessions.is_empty());
+}
+
+#[test]
+fn a_kept_attachment_gives_its_place_oldest_first_and_closes_with_its_project() {
+    let mut registry = Registry::default();
+    let now = Instant::now();
+    let mut attached = Vec::new();
+    let mut hold = |registry: &mut Registry, session: &str, idle: bool| {
+        let id = Uuid::new_v4();
+        let mut view = target("w", session);
+        view.idle = idle;
+        registry.put(id, view, now, true).unwrap();
+        registry.sessions.entry(session.into()).or_insert_with(|| {
+            let (tx, rx) = watch::channel(Vec::new());
+            attached.push(rx);
+            tx
+        });
+        registry.sync(now);
+        id
+    };
+    let release = |registry: &mut Registry, id: Uuid| {
+        registry.views.remove(&id);
+        registry.sync(now);
+    };
+    let views: Vec<_> = (0..MAX_SESSIONS).map(|n| hold(&mut registry, &n.to_string(), false)).collect();
+    release(&mut registry, views[0]);
+    release(&mut registry, views[1]);
+    assert_eq!(registry.sessions.len(), MAX_SESSIONS);
+    let extra = hold(&mut registry, "extra", false);
+    assert!(!registry.sessions.contains_key("0") && registry.sessions.contains_key("1"));
+    // Two conversations taking turns do not take the place from each other while an older one is kept.
+    release(&mut registry, extra);
+    let back = hold(&mut registry, "0", false);
+    assert!(!registry.sessions.contains_key("1") && registry.sessions.contains_key("extra"));
+    release(&mut registry, back);
+    // One that was only looked at is not kept.
+    let seen = hold(&mut registry, "seen", true);
+    release(&mut registry, seen);
+    assert!(!registry.sessions.contains_key("seen"));
+    registry.close_without_project(|_| false);
+    assert_eq!(registry.sessions.len(), views.len() - 2, "views keep theirs, kept ones of a closed project go");
+}
+
+#[tokio::test]
+async fn an_attachment_outlives_its_views_and_is_never_reopened_without_one() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-kept");
+    let root = dunce::canonicalize(&dir).unwrap();
+    let app = app(&root, addr.port(), addr);
+    let workspace = crate::Workspace {
+        id: Uuid::new_v4(),
+        request_id: None,
+        path: root.clone(),
+        name: None,
+        status: "running",
+        proxy_path: String::new(),
+        binary_id: Default::default(),
+        binary_label: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({"directory":root}),
+        temporary: None,
+    };
+    let workspace_id = workspace.id.to_string();
+    app.inner.lock().unwrap().workspaces.push(workspace);
+    let (calls, mut trace) = mpsc::unbounded_channel::<(String, Value)>();
+    let ended = CancellationToken::new();
+    let end = ended.clone();
+    let daemon = Router::new()
+        .route("/api/info", get(|| async { Json(json!({"version":crate::opencode::admission::MINIMUM_VERSION})) }))
+        .route(
+            "/api/session/ses_kept",
+            get(move || {
+                let record = json!({"data":{"id":"ses_kept","location":{"directory":root}}});
+                async move { Json(record) }
+            }),
+        )
+        .route(
+            "/api/rpc/experimental.browser/{method}",
+            post(move |Path(method): Path<String>, Json(body): Json<Value>| {
+                let (calls, end) = (calls.clone(), end.clone());
+                async move {
+                    calls.send((method.clone(), body["input"].clone())).unwrap();
+                    match method.as_str() {
+                        // What OpenCode answers once it closed the attachment of a deleted or moved conversation.
+                        "attach" => {
+                            end.cancelled().await;
+                            Json(json!({"output":"closed"}))
+                        }
+                        "command" => Json(json!({"output":{"action":{"type":"tabs.list"}}})),
+                        _ => Json(json!({})),
+                    }
+                }
+            }),
+        );
+    let daemon = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
+    let endpoint = app.native.endpoint().unwrap();
+    let _source = app.native_browser.event_source(endpoint.clone());
+    let next = async |trace: &mut mpsc::UnboundedReceiver<(String, Value)>| {
+        tokio::time::timeout(Duration::from_secs(8), trace.recv()).await.unwrap().unwrap()
+    };
+    let view = || {
+        let id = Uuid::new_v4();
+        app.native_browser.acquire(&app, id, target(&workspace_id, "ses_kept"), false).unwrap();
+        id
+    };
+    let first = view();
+    let (method, attach) = next(&mut trace).await;
+    assert_eq!(method, "attach");
+    let control = |request: &str| json!({"type":"command","connectionID":attach["connectionID"],"requestID":request});
+    app.native_browser.release(first);
+    assert!(app.native_browser.registry.lock().unwrap().sessions.contains_key("ses_kept"));
+
+    // A call that precedes the lease is served by the view that arrives.
+    app.native_browser.control(&endpoint, &control("r1"));
+    assert_eq!(next(&mut trace).await.0, "command");
+    let second = view();
+    assert_eq!(next(&mut trace).await.0, "state");
+    let (method, result) = next(&mut trace).await;
+    assert_eq!((method.as_str(), &result["outcome"]["type"]), ("result", &json!("success")));
+    app.native_browser.release(second);
+    assert!(trace.try_recv().is_err(), "the same attachment serves both");
+
+    // With no view at all, the call is refused, and the attachment closes without a new one.
+    app.native_browser.control(&endpoint, &control("r2"));
+    assert_eq!(next(&mut trace).await.0, "command");
+    let (method, result) = next(&mut trace).await;
+    assert_eq!(method, "result");
+    assert!(result["outcome"].to_string().contains("No connected project on this computer"));
+    let closed = async || {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while app.native_browser.registry.lock().unwrap().sessions.contains_key("ses_kept") {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the attachment closes");
+    };
+    closed().await;
+    assert!(trace.try_recv().is_err());
+
+    let third = view();
+    assert_eq!(next(&mut trace).await.0, "attach");
+    app.native_browser.release(third);
+    ended.cancel();
+    closed().await;
+    assert!(trace.try_recv().is_err(), "an attachment OpenCode closed stays closed without a view");
+    daemon.abort();
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
