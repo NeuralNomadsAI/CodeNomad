@@ -33,6 +33,25 @@ fn settled_status(status: Option<&str>) -> bool {
     matches!(status, Some("active" | "failed" | "disabled" | "inactive" | "unloaded"))
 }
 
+/// Whether the folder's settled catalogue holds no `plugin` that could answer. One read, no wait.
+pub(in crate::sessions) async fn plugin_absent(
+    plugin: &str,
+    directory: &str,
+    request: reqwest::RequestBuilder,
+) -> bool {
+    let Ok(listed) = request.query(&[("location[directory]", directory)]).send().await else { return false };
+    if !listed.status().is_success() {
+        return false;
+    }
+    let Ok(catalogue) = crate::opencode::read_json(listed, 1024 * 1024).await else { return false };
+    let Some(rows) = catalogue["data"].as_array() else { return false };
+    catalogue["location"]["directory"] == directory
+        && match rows.iter().find(|row| row["id"] == plugin) {
+            Some(entry) => entry["state"]["status"].as_str().is_some_and(settled_non_active),
+            None => !rows.is_empty() && rows.iter().all(|row| settled_status(row["state"]["status"].as_str())),
+        }
+}
+
 pub(in crate::sessions) async fn await_plugin_with_mode(
     plugin: &str,
     directory: &str,

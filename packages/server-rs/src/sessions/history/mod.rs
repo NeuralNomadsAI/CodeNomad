@@ -79,6 +79,25 @@ pub(super) async fn rpc_with_limit(
     Ok((status, crate::opencode::read_bytes(response, limit).await?))
 }
 
+/// Why nothing will ever answer a history read at `directory`: the database cannot be read and no
+/// plugin is there to read it.
+async fn unanswerable(
+    app: &App,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    directory: &str,
+    deadline: tokio::time::Instant,
+) -> Option<&'static str> {
+    let cause = native::unreadable(app, endpoint, deadline).await?;
+    let request = app
+        .native
+        .client_for(endpoint)
+        .get(endpoint.url.join("/api/plugin").ok()?)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
+    let plugin = crate::sessions::pending::CODENOMAD_PLUGIN;
+    crate::sessions::pending::plugin_absent(plugin, directory, request).await.then_some(cause)
+}
+
 async fn project<T: Send + 'static>(
     work: impl FnOnce(CancellationToken) -> T + Send + 'static,
 ) -> Result<T, tokio::task::JoinError> {

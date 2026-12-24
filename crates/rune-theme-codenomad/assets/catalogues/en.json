@@ -609,6 +609,8 @@
   "history.technical": "Include tools and thinking",
   "history.text": "Text",
   "history.tool": "Tool",
+  "history.unreadable.otherSystem": "History can't be read: CodeNomad must run on the same system as OpenCode.",
+  "history.unreadable.unsupportedOpencode": "History can't be read: update CodeNomad for this OpenCode version.",
   "history.workspace": "Entire workspace",
   "hotkeys.action.app-tab": "App tab {index}",
   "hotkeys.action.aside-send": "Send side question",

@@ -609,6 +609,8 @@
   "history.technical": "Araçları ve düşünceleri dahil et",
   "history.text": "Metin",
   "history.tool": "Araç",
+  "history.unreadable.otherSystem": "Geçmiş okunamıyor: CodeNomad, OpenCode ile aynı sistemde çalışmalı.",
+  "history.unreadable.unsupportedOpencode": "Geçmiş okunamıyor: bu OpenCode sürümü için CodeNomad'ı güncelleyin.",
   "history.workspace": "Tüm çalışma alanı",
   "hotkeys.action.app-tab": "Uygulama sekmesi {index}",
   "hotkeys.action.aside-send": "Yan soru gönder",

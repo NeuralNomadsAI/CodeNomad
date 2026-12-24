@@ -87,6 +87,9 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 
 İptal edilmiş veya kısmi temizlikte başka silme başlatmadan önce ilerlemeyi/karar kayıtlarını okuyun. İptal gönderilmiş toplu işlemi geri almaz. Geçmişi OpenCode veritabanını düzenleyerek onarmayın.
 
+- **Geçmiş okunamıyor: CodeNomad, OpenCode ile aynı sistemde çalışmalı.** OpenCode WSL içinde veya başka bir bilgisayarda çalışıyor: CodeNomad'ı aynı sistemde çalıştırın.
+- **Geçmiş okunamıyor: bu OpenCode sürümü için CodeNomad'ı güncelleyin.** Bu OpenCode konuşmaları CodeNomad'ınızın okuyamadığı bir biçimde saklıyor: CodeNomad'ı güncelleyin.
+
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
 1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.

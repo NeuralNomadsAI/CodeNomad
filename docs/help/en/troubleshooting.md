@@ -87,6 +87,9 @@ Full-history search is not limited to the transcript rows currently loaded. A di
 
 For cancelled or partial cleanup, read its progress/receipts before starting another deletion. Cancelling does not undo an already dispatched batch. Do not repair history by editing the native database.
 
+- **History can't be read: CodeNomad must run on the same system as OpenCode.** OpenCode runs in WSL or on another computer: run CodeNomad in that same system.
+- **History can't be read: update CodeNomad for this OpenCode version.** This OpenCode stores conversations in a way your CodeNomad does not read: update CodeNomad.
+
 ## Logs and safe diagnostics {#diagnostics}
 
 1. Open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.

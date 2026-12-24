@@ -25,6 +25,7 @@ mod search_tool_tests;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
+mod unreadable;
 pub(crate) mod user_files;
 pub(crate) mod window;
 mod window_assemble;
@@ -65,6 +66,7 @@ use std::{
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
+pub(super) use unreadable::unreadable;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 pub(super) use window_filter::WindowFilter;
 use witness::{SessionWitness, check_after_updated, verify_session_row};

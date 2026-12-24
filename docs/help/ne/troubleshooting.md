@@ -87,6 +87,9 @@ full-history search हाल loaded transcript row मा सीमित छ�
 
 cancelled वा partial cleanup मा अर्को deletion अघि progress/receipt पढ्नुहोस्। cancel ले dispatched batch undo गर्दैन। native database सम्पादन गरी history मर्मत नगर्नुहोस्।
 
+- **इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।** OpenCode WSL वा अर्को कम्प्युटरमा चलिरहेको छ: CodeNomad त्यही प्रणालीमा चलाउनुहोस्।
+- **इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।** यो OpenCode ले तपाईंको CodeNomad ले पढ्न नसक्ने तरिकाले कुराकानी भण्डारण गर्छ: CodeNomad अद्यावधिक गर्नुहोस्।
+
 ## log र सुरक्षित निदान {#diagnostics}
 
 1. **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको ग्लोबल लगको अन्तिम बढीमा 128 KiB देखिन्छ। फेरि पढ्न **रिफ्रेस** छान्नुहोस्।

@@ -609,6 +609,8 @@
   "history.technical": "ツールと思考を含める",
   "history.text": "テキスト",
   "history.tool": "ツール",
+  "history.unreadable.otherSystem": "履歴を読み取れません。CodeNomad は OpenCode と同じシステムで実行する必要があります。",
+  "history.unreadable.unsupportedOpencode": "履歴を読み取れません。この OpenCode バージョンに対応するよう CodeNomad を更新してください。",
   "history.workspace": "ワークスペース全体",
   "hotkeys.action.app-tab": "アプリタブ {index}",
   "hotkeys.action.aside-send": "補足の質問を送信",

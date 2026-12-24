@@ -609,6 +609,8 @@
   "history.technical": "Inclure les outils et réflexions",
   "history.text": "Texte",
   "history.tool": "Outil",
+  "history.unreadable.otherSystem": "Historique illisible : CodeNomad doit tourner sur le même système qu'OpenCode.",
+  "history.unreadable.unsupportedOpencode": "Historique illisible : mettez CodeNomad à jour pour cette version d'OpenCode.",
   "history.workspace": "Workspace entier",
   "hotkeys.action.app-tab": "Onglet d’application {index}",
   "hotkeys.action.aside-send": "Envoyer une question à part",

@@ -4,11 +4,15 @@ use super::{Navigation, RPC_LIMIT, acquire_slot};
 use crate::sessions::history::{
     Recheck, RpcFailure,
     payload::{blocked, process_history_payload},
-    project, rpc_failure, rpc_with_limit,
+    project, rpc_failure, rpc_with_limit, unanswerable,
 };
-use axum::{http::StatusCode as Status, response::Response};
+use axum::{
+    Json,
+    http::StatusCode as Status,
+    response::{IntoResponse, Response},
+};
 use bytes::Bytes;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, SemaphorePermit};
 
 /// What the request holds while the plugin answers.
@@ -76,7 +80,21 @@ async fn prepare_readiness<'a>(navigation: &Navigation<'a>) -> Result<&'a str, R
     match navigation.placement.prepare_readiness_until(&read.app, &read.id, read.deadline).await {
         Ok(directory) => Ok(directory),
         Err(Recheck::Conflict) => Err(blocked("conflict")),
-        Err(_) => Err(blocked("unavailable")),
+        Err(_) => Err(unanswered(navigation).await),
+    }
+}
+
+/// Blocked because no plugin answered, with the cause when neither it nor the native reader ever can.
+async fn unanswered(navigation: &Navigation<'_>) -> Response {
+    let read = navigation.read;
+    let directory = navigation.placement.source()["location"]["directory"].as_str();
+    let cause = match directory {
+        Some(directory) => unanswerable(&read.app, &navigation.placement.endpoint, directory, read.deadline).await,
+        None => None,
+    };
+    match cause {
+        Some(cause) => Json(json!({"status":"blocked","reason":"unavailable","cause":cause})).into_response(),
+        None => blocked("unavailable"),
     }
 }
 
@@ -140,7 +158,7 @@ async fn call(navigation: &Navigation<'_>, held: &mut Held<'_>) -> Result<(&'sta
                 rpc_input = &read.input;
             }
             Some(_) if held.cached => prove_again(navigation, held).await?,
-            _ => return Err(blocked("unavailable")),
+            _ => return Err(unanswered(navigation).await),
         }
         recheck(navigation).await?;
         if held.mem.is_none() {

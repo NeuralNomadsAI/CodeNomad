@@ -609,6 +609,8 @@
   "history.technical": "Incluir herramientas y razonamiento",
   "history.text": "Texto",
   "history.tool": "Herramienta",
+  "history.unreadable.otherSystem": "No se puede leer el historial: CodeNomad debe ejecutarse en el mismo sistema que OpenCode.",
+  "history.unreadable.unsupportedOpencode": "No se puede leer el historial: actualiza CodeNomad para esta versión de OpenCode.",
   "history.workspace": "Todo el espacio de trabajo",
   "hotkeys.action.app-tab": "Pestaña de aplicación {index}",
   "hotkeys.action.aside-send": "Enviar pregunta aparte",

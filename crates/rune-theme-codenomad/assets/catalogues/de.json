@@ -609,6 +609,8 @@
   "history.technical": "Werkzeuge und Denkblöcke einbeziehen",
   "history.text": "Text",
   "history.tool": "Werkzeug",
+  "history.unreadable.otherSystem": "Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.",
+  "history.unreadable.unsupportedOpencode": "Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.",
   "history.workspace": "Gesamter Arbeitsbereich",
   "hotkeys.action.app-tab": "App-Tab {index}",
   "hotkeys.action.aside-send": "Nebenfrage senden",

@@ -87,6 +87,9 @@ La recherche dans tout l’historique ne se limite pas aux lignes de transcripti
 
 Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une autre suppression. Annuler ne défait pas un lot déjà envoyé. Ne réparez pas l’historique en modifiant la base native.
 
+- **Historique illisible : CodeNomad doit tourner sur le même système qu'OpenCode.** OpenCode tourne dans WSL ou sur un autre ordinateur : lancez CodeNomad dans ce même système.
+- **Historique illisible : mettez CodeNomad à jour pour cette version d'OpenCode.** Cet OpenCode enregistre les conversations d'une façon que votre CodeNomad ne sait pas lire : mettez CodeNomad à jour.
+
 ## Journaux et diagnostics sûrs {#diagnostics}
 
 1. Ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. La fenêtre affiche la fin du journal global de l’hôte d’exécution sélectionné (128 Kio au maximum). Choisissez **Actualiser** pour le relire.
