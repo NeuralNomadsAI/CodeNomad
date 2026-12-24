@@ -391,12 +391,25 @@ snapshot (live or disk copy) stays as painted until bind. If placement
 disagrees (404/403, changed placement or staged revert), the pending preview is
 cleared or trimmed on bind.
 
+A staged undo is known before that read: session lists carry it, and the
+[event hub](../crates/codenomad-client/src/stream/hub/revisions.rs) keeps it up
+to date from the revert events and from undo and redo here. The copy painted on
+click and the last messages painted during placement are cut there
+([`cut_at_undo`](../packages/rune-app/src/session_snapshot.rs)), and the cut copy
+stays at bind when the session confirms the same boundary. A copy saved under an
+undo keeps the boundary it was cut at, in the disk file too, and paints at once
+when the list carries the same one. Otherwise a copy without the boundary row
+proves nothing, since prompt IDs can be random: unless it was saved under a fence
+which still holds, it is not painted before the session read.
+
 After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
 [`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
 in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
 staged revert boundary, declining if outside the tail or if older history remains
 with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
-unhydrated disk stub. A disk stub the reader has scrolled up in waits for the
+unhydrated disk stub. When a staged undo leaves fewer than six of those rows, the
+last messages are read again, up to 100 of them. A message over 16 MiB is left
+out of the last messages; the others are shown. A disk stub the reader has scrolled up in waits for the
 full window. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
 lets the preview survive live SSE deltas while the reader stays provisional
 (`blocks_send`).
@@ -448,8 +461,12 @@ while the next one is refused. A copy saved under a fence which still holds, the
 last messages and a prefetched page are cut at a staged undo, so they are admitted
 as a window: the undo row need not be among their rows. Admission never reopens a
 window closed by a change. A copy read from disk or kept through a lost connection
-is not admitted: when a confirmed undo leaves none of its rows, it goes, and the
-confirmed rows come back or the last messages are read.
+is admitted only when the list and the session agree on the undo it was cut at.
+Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
+confirmed rows come back or the last messages are read. Admission gives no write:
+while the reader is provisional, undo, fork, edit and per-message cleanup are
+refused. Redo and the whole-conversation cleanup stay offered, being proven by the
+server: a window refused for an oversized message leaves the preview for good.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`

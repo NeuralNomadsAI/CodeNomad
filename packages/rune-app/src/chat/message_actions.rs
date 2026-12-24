@@ -42,6 +42,12 @@ use state::available;
 pub(crate) use state::has_authoritative_history;
 pub(in crate::chat) use state::{can_fork, can_revert};
 
+/// Whether the message menu offers its writes, fork and edit.
+#[cfg(test)]
+pub(crate) fn writes(s: &State) -> [bool; 3] {
+    [available(s), can_fork(s), can_revert(s)]
+}
+
 /// Entering Shell consumes `!` and can leave the text unchanged.
 pub(super) type DraftSnapshot = Box<dyn Fn(&State) -> bool>;
 

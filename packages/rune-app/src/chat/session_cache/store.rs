@@ -75,6 +75,7 @@ impl Cache {
             avail_tokens,
             bookmark,
             None,
+            None,
         );
     }
 
@@ -89,6 +90,7 @@ impl Cache {
         avail_tokens: Option<u64>,
         bookmark: crate::chat::reading::Bookmark,
         filter_header: Option<String>,
+        cut_at: Option<String>,
     ) {
         let mut warm_messages = Vec::new();
         let mut warm_bytes = 0;
@@ -130,6 +132,7 @@ impl Cache {
                 hydrated: true,
                 bookmark,
                 filter_header,
+                cut_at: cut_at.clone(),
             }
         });
 
@@ -170,6 +173,7 @@ impl Cache {
                 hydrated: false,
                 bookmark: crate::chat::reading::Bookmark::Latest,
                 filter_header: None,
+                cut_at,
             }
         });
 
@@ -270,10 +274,24 @@ impl Cache {
             return None;
         }
         let expected_filter = candidate.window_filter();
-        if let Some(warm) = entry.warm.as_ref() {
-            return (warm.hydrated && warm.filter_header == expected_filter).then(|| warm.clone());
+        let mut copy = match entry.warm.as_ref() {
+            Some(warm) => {
+                (warm.hydrated && warm.filter_header == expected_filter).then(|| warm.clone())?
+            }
+            None => entry
+                .disk
+                .clone()
+                .filter(|snap| !snap.messages.is_empty())?,
+        };
+        // Nothing undone is painted. Rows read under a fence which still holds were cut where they
+        // were read; any other copy shows where it ends by holding the boundary.
+        let vouched = entry.fence.as_ref().is_some_and(|fence| fence.is_current());
+        match candidate.known_undo() {
+            Some(id) if !vouched || copy.messages.iter().any(|row| row.id == id) => {
+                copy.cut_at_undo(&id).then_some(copy)
+            }
+            _ => Some(copy),
         }
-        entry.disk.clone().filter(|snap| !snap.messages.is_empty())
     }
 
     #[cfg(test)]

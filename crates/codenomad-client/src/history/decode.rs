@@ -206,14 +206,19 @@ pub(crate) fn decode_tail_messages(mut v: Value, limit: usize) -> Result<(Vec<Ro
         .as_array_mut()
         .filter(|rows| rows.len() <= limit)
         .ok_or("invalid message tail")?;
-    let mut window_bytes = 0usize;
+    let sizes = native
+        .iter_mut()
+        .map(stored_size)
+        .collect::<Result<Vec<_>>>()?;
+    // An oversized message is left out alone: the others are shown.
+    let mut fits = sizes.iter().map(|bytes| *bytes <= MESSAGE_BYTES);
+    native.retain(|_| fits.next() == Some(true));
+    let kept = sizes.iter().filter(|bytes| **bytes <= MESSAGE_BYTES);
+    if kept.sum::<usize>() > WINDOW_BYTES {
+        return Err("native message tail exceeds its bound".into());
+    }
     let mut seen_ids = HashSet::with_capacity(native.len());
-    for row in native.iter_mut() {
-        let bytes = stored_size(row)?;
-        window_bytes += bytes;
-        if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES {
-            return Err("native message tail exceeds its bound".into());
-        }
+    for row in native.iter() {
         let id = row["id"]
             .as_str()
             .filter(|id| valid_id(id))

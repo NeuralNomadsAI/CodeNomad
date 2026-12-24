@@ -315,6 +315,7 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
         None,
         crate::chat::reading::Bookmark::Latest,
         nothing.clone(),
+        None,
     );
     assert!(
         cache
@@ -671,6 +672,7 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
         None,
         at.clone(),
         filter.clone(),
+        None,
     );
     s.messages = vec![row("m1", "one".into())];
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();

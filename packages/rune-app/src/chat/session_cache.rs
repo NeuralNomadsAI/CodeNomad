@@ -186,6 +186,12 @@ fn save(s: &mut State) -> bool {
         let fence = fence.clone();
         let scope = scope.clone();
         let filter_header = shown_filter(s);
+        // Kept with the copy: read back from disk, it has no fence to say where it was cut.
+        let history = &s.transcript_display.messages;
+        let cut_at = history
+            .confirmed_revert()
+            .filter(|_| history.visible(&s.messages).len() == s.messages.len())
+            .map(str::to_owned);
         s.session_snapshots.save_filtered(
             scope,
             workspace,
@@ -195,6 +201,7 @@ fn save(s: &mut State) -> bool {
             avail,
             bookmark,
             filter_header,
+            cut_at,
         );
         return true;
     }
