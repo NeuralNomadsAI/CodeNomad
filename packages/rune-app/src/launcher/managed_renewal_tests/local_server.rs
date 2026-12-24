@@ -1,6 +1,17 @@
 //! A window whose local server is lost, replaced or not the one in use.
 use super::*;
 
+fn remote_selection(backend: Backend) -> saved_server::Selection {
+    saved_server::Selection::fixture_connected(
+        serde_json::from_value(serde_json::json!({
+            "id": "remote", "name": "LAN", "baseUrl": "https://lan.example",
+        }))
+        .unwrap(),
+        backend,
+        "srv-remote".into(),
+    )
+}
+
 fn saved_tab(s: &mut crate::State, session: &str) {
     let mut ui = crate::workspace::Ui::new();
     ui.fixture_hydrate(crate::workspace::Snapshot {
@@ -106,12 +117,59 @@ fn a_reopening_waits_for_the_job_in_flight() {
             l.managed_renewal.is_some()
         })
         .await;
-        let l = rt.state.screen.launcher().unwrap();
-        assert!(l.reopen_due && l.rebind_after_send.is_none());
+        let l = rt.state.screen.launcher_mut().unwrap();
+        assert_eq!(l.lost_projects.get("ws-old"), Some(&true));
+        assert!(l.rebind_after_send.is_none());
         assert!(!rt.state.screen.is_launcher());
+        // Another folder is on screen when the job ends: it is left alone.
+        let l = rt.state.screen.launcher_mut().unwrap();
+        l.project.as_mut().unwrap().id = "ws-other".into();
         job.send(Err("rune.list_error".into())).await.unwrap();
-        wait_launcher(&mut rt, &wake_notify, "reopening", |l| l.reopen_due).await;
+        wait_launcher(&mut rt, &wake_notify, "the job's end", |l| {
+            l.result.is_some()
+        })
+        .await;
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        let l = rt.state.screen.launcher_mut().unwrap();
+        assert!(!l.pending);
+        l.project.as_mut().unwrap().id = "ws-old".into();
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
         assert!(rt.state.screen.launcher().unwrap().pending);
+        server.abort();
+    });
+}
+
+#[test]
+fn a_replacement_stays_due_while_the_window_is_on_a_remote_server() {
+    crate::platform::block_on(async {
+        let (mut rt, _, server) = replaced_server_window().await;
+        let remote = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        rt.update(|s, tx| {
+            let l = s.screen.launcher_mut().unwrap();
+            l.saved_server = Some(remote_selection(remote.clone()));
+            l.connection = Some(remote.clone());
+            l.server_unavailable = true;
+            // Retry there is not about the local server.
+            assert!(!crate::launcher::retry_local_server(s));
+            let l = s.screen.launcher_mut().unwrap();
+            l.authentication_required = true;
+            crate::launcher::poll::apply_connected(
+                s,
+                remote.clone(),
+                None,
+                "srv-remote".into(),
+                None,
+                tx,
+            );
+        });
+        let l = rt.state.screen.launcher().unwrap();
+        assert!(l.lost_projects.is_empty());
+        let signals = l.host.as_ref().unwrap().signals();
+        assert!(signals.replaced.load(Ordering::SeqCst));
         server.abort();
     });
 }
@@ -172,14 +230,7 @@ fn a_window_on_a_remote_server_ignores_the_local_one() {
         let (mut l, _) = launcher_with_wake();
         l.connection = Some(remote.clone());
         l.host = Some(host);
-        l.saved_server = Some(saved_server::Selection::fixture_connected(
-            serde_json::from_value(serde_json::json!({
-                "id": "remote", "name": "LAN", "baseUrl": "https://lan.example",
-            }))
-            .unwrap(),
-            remote.clone(),
-            "srv-remote".into(),
-        ));
+        l.saved_server = Some(remote_selection(remote.clone()));
         // Nor does a refusal by the remote server.
         assert!(!l.start_managed_renewal(&remote));
         s.screen = crate::Screen::Chat {

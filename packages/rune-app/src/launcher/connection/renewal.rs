@@ -223,7 +223,11 @@ pub(in crate::launcher) fn poll_local_server(s: &mut State) -> bool {
 /// Retry after the local server stayed away. False when that is not why the window waits.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn retry_local_server(s: &mut State) -> bool {
-    let Some(l) = s.screen.launcher().filter(|l| l.server_unavailable) else {
+    let Some(l) = s
+        .screen
+        .launcher()
+        .filter(|l| l.server_unavailable && l.local_connection())
+    else {
         return false;
     };
     if let Some(host) = &l.host {

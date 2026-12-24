@@ -70,6 +70,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let mut relayed = stream::poll_catalogue_stream(s, tx);
+    // Before a deferred rebind, which would ask for the folder the server dropped.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        relayed |= reopen_lost(s);
+    }
     let loaded = crate::workspace::session_loaded(s);
     let deferred_rebind = s.screen.launcher().and_then(|l| {
         let id = l.rebind_after_send.as_ref()?;
@@ -101,17 +106,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if s.screen
-            .launcher()
-            .is_some_and(|l| l.reopen_due && !l.pending && !l.authentication_required)
-            && !s.status_permissions.writing()
-        {
-            if let Some(l) = s.screen.launcher_mut() {
-                l.reopen_due = false;
-            }
-            super::reopen_missing(s, true);
-            relayed = true;
-        }
         if connection::poll_local_server(s) {
             relayed = true;
         }
@@ -214,7 +208,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     l.pending = false;
     // The reopening that waited for this job is taken up by the next poll.
-    if l.reopen_due {
+    if l.lost_projects.values().any(|due| *due) {
         (l.wake)();
     }
     l.listing = false;
@@ -321,6 +315,37 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+/// Opens the folder on screen again if a replaced server dropped it. One kept waiting by a job, a
+/// write, a remote server or a background tab stays due.
+#[cfg(not(target_arch = "wasm32"))]
+fn reopen_lost(s: &mut State) -> bool {
+    if s.status_permissions.writing() || crate::workspace::active_workspace(s).is_none() {
+        return false;
+    }
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if l.pending || l.authentication_required || !l.local_connection() {
+        return false;
+    }
+    let due = l
+        .project
+        .as_ref()
+        .and_then(|project| l.lost_projects.get_mut(&project.id));
+    if !due.is_some_and(std::mem::take) {
+        return false;
+    }
+    l.rebind_after_send = None;
+    // The old server process's stream delivers nothing more.
+    s.incoming = None;
+    s.commands = None;
+    if s.composer.pending() {
+        crate::workspace::settle_unconfirmed_pending(s);
+    }
+    super::reopen_missing(s, true);
+    true
+}
+
 #[cfg(test)]
 pub(crate) fn apply_connected_for_test(s: &mut State, b: Backend, server_id: String, tx: &mut Tx) {
     apply_connected_with_meta(s, b, None, server_id, None, None, tx);
@@ -352,12 +377,13 @@ pub(super) fn apply_connected_with_meta(
     };
     let reauthenticated = std::mem::take(&mut l.authentication_required);
     l.server_unavailable = false;
+    // Kept for the local server: a window now on a remote one leaves it.
     #[cfg(not(target_arch = "wasm32"))]
-    let server_replaced = l
-        .host
-        .as_ref()
-        .is_some_and(crate::platform::LocalHost::take_server_replaced)
-        | std::mem::take(&mut l.reopen_due);
+    let server_replaced = reauthenticated
+        && l.local_connection()
+        && l.host
+            .as_ref()
+            .is_some_and(crate::platform::LocalHost::take_server_replaced);
     let live_ids: Option<HashSet<String>> = if reauthenticated {
         projects
             .as_ref()
@@ -457,25 +483,27 @@ pub(super) fn apply_connected_with_meta(
         if has_project && s.composer.pending() && s.incoming.is_none() {
             crate::workspace::settle_unconfirmed_pending(s);
         }
-        // A restarted server gives each folder a new ID: open it again, as Retry does. Unlisted
-        // projects count as new ones.
+        // A restarted server gives each folder a new ID: each is opened again, as Retry does, once
+        // on screen. Unlisted projects count as new ones.
         #[cfg(not(target_arch = "wasm32"))]
-        if server_replaced
-            && s.screen
-                .launcher()
-                .and_then(|l| l.project.as_ref())
-                .is_some_and(|project| {
-                    live_ids
-                        .as_ref()
-                        .is_none_or(|live| !live.contains(&project.id))
-                })
         {
-            if !job_pending && !s.status_permissions.writing() {
-                super::reopen_missing(s, true);
-            } else if let Some(l) = s.screen.launcher_mut() {
-                l.reopen_due = true;
+            if server_replaced {
+                let mut ids = crate::workspace::project_ids(s);
+                if let Some(l) = s.screen.launcher_mut() {
+                    ids.extend(l.project.as_ref().map(|project| project.id.clone()));
+                    ids.retain(|id| live_ids.as_ref().is_none_or(|live| !live.contains(id)));
+                    l.lost_projects.extend(ids.into_iter().map(|id| (id, true)));
+                }
             }
-            return;
+            let waiting = s.screen.launcher().is_some_and(|l| {
+                l.project
+                    .as_ref()
+                    .is_some_and(|project| l.lost_projects.get(&project.id) == Some(&true))
+            });
+            if waiting {
+                reopen_lost(s);
+                return;
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if !s.composer.pending()

@@ -95,7 +95,8 @@ fn renewals() -> &'static Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> {
 
 /// Run before this window gives up its place among the open ones: nothing more is started, and a
 /// server it is starting gets to publish itself, so that Quit Completely, here or in another
-/// window, finds it. Bounded under the 15 s a quitting window waits for the others.
+/// window, finds it, or is ended (`detached::rejoin`). Bounded under the 15 s a quitting window
+/// waits for the others.
 #[cfg(not(mobile))]
 pub(super) fn settle_server_starts() {
     let Ok(pending) = renewals().lock().map(|mut list| std::mem::take(&mut *list)) else {
@@ -104,7 +105,7 @@ pub(super) fn settle_server_starts() {
     for (stopping, _) in &pending {
         stopping.store(true, Ordering::SeqCst);
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(12);
     while Instant::now() < deadline && pending.iter().any(|(_, worker)| !worker.is_finished()) {
         std::thread::sleep(Duration::from_millis(25));
     }

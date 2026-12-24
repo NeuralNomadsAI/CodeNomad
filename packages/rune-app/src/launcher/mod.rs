@@ -271,8 +271,8 @@ pub struct Launcher {
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
-    /// The server was replaced while a job or a write was running: the folder is still to open.
-    reopen_due: bool,
+    /// Folders a replaced local server dropped, by workspace ID: true until opened again.
+    lost_projects: std::collections::HashMap<String, bool>,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -495,6 +495,10 @@ impl Launcher {
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
     }
+    /// Whether a replaced server dropped this workspace.
+    pub(crate) fn lost_project(&self, id: &str) -> bool {
+        self.lost_projects.contains_key(id)
+    }
     pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -685,7 +689,7 @@ impl Launcher {
             rebind_after_send: None,
             adopt_recovered_for: None,
             resume_after_job: false,
-            reopen_due: false,
+            lost_projects: Default::default(),
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,

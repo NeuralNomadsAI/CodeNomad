@@ -75,14 +75,15 @@ stops the server. OpenCode runs as a separate service and survives both.
 Each window watches `runtime.json` and `server.lock`
 ([`reattach.rs`](../packages/rune-app/src/platform/host/reattach.rs)) and
 attaches again when another server runs or its own died, then opens the tab's
-folder again under the conversation on screen.
+folder again under the conversation on screen, which keeps its reading place and
+draft. A background tab's folder opens again when the tab is shown.
 
 - A record whose lock is free for 1.5 s means the server died: the window starts
   one by the launch path, at most three times in two minutes, then shows Retry.
 - A removed record means a deliberate stop (Quit Completely, an update, a
   signal): the window starts nothing and joins the next server that appears.
-  A window closes its place only once a server it is starting is published, so
-  that Quit Completely finds it.
+  A closing window waits for a server it is starting to publish, so that Quit
+  Completely finds it, and ends one still unpublished after 7 s.
 - A running server of another version is joined. Only an application launch
   stops it.
 - A window on a remote server ignores all of this.

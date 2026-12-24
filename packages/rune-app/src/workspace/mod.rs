@@ -57,6 +57,8 @@ pub(crate) use state::mission_event;
 pub(crate) use state::poll_cached_notifications;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use state::profile_policy_changed;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use state::project_ids;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 #[cfg(all(test, not(target_arch = "wasm32")))]
