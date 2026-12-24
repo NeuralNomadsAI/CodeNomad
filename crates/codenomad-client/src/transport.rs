@@ -274,7 +274,8 @@ pub enum Event {
     Tool(String, std::sync::Arc<crate::content::Tool>),
     Done,
     AuthenticationRequired(Authentication),
-    Failed,
+    /// `true` when the cause is lasting: the history can never be read, and nothing waits for it.
+    Failed(bool),
     ConnectionLost,
     WorkspaceMissing,
     Reconnecting,

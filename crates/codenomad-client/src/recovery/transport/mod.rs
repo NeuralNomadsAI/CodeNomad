@@ -270,7 +270,7 @@ impl<'a> TransportLoop<'a> {
                     } else if self.attempts == 7 && self.reading.is_none() && !self.ever_opened {
                         // Only fail an unestablished direct transport; once established, SSE outages
                         // must not revoke HTTP send authority.
-                        publish(&self.out, &self.wake, Event::Failed).await;
+                        publish(&self.out, &self.wake, Event::Failed(false)).await;
                     }
                 }
             }
@@ -638,7 +638,7 @@ impl<'a> TransportLoop<'a> {
             std::mem::take(&mut self.pending_shells),
         )
         .await;
-        publish(&self.out, &self.wake, Event::Failed).await;
+        publish(&self.out, &self.wake, Event::Failed(false)).await;
         Ok(())
     }
 }

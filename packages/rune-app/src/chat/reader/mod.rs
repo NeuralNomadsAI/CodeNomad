@@ -115,6 +115,8 @@ pub(crate) struct Reader {
     pending_scroll: bool,
     gap: bool,
     parked: bool,
+    /// The history can never be read: the conversation is what is sent and received from now on.
+    unreadable: bool,
     activity: Option<(bool, u64)>,
     settling: bool,
     settled_inbox: Vec<String>,
@@ -211,6 +213,7 @@ impl Reader {
                 pending_scroll: false,
                 gap: false,
                 parked: false,
+                unreadable: false,
                 activity: None,
                 settling: false,
                 settled_inbox: Vec::new(),
@@ -269,14 +272,21 @@ impl Reader {
     }
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
-        self.cold_initial
-            || self.pending_placement
-            || (!self.installed && self.provisional.is_some())
-            || self.hidden
-            || self.gap
-            || self.parked
-            || self.settling
-            || (self.resume_pending && (!self.installed || !(stream_offline && self.offline_send)))
+        // Nothing is waited for when no window will ever come.
+        self.hidden
+            || !self.unreadable
+                && (self.cold_initial
+                    || self.pending_placement
+                    || (!self.installed && self.provisional.is_some())
+                    || self.gap
+                    || self.parked
+                    || self.settling
+                    || (self.resume_pending
+                        && (!self.installed || !(stream_offline && self.offline_send))))
+    }
+
+    pub(crate) fn unreadable(&self) -> bool {
+        self.unreadable
     }
 
     pub(crate) fn is_installed(&self) -> bool {
@@ -327,8 +337,8 @@ mod reconcile;
 mod sync;
 
 pub(crate) use lifecycle::{
-    follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume,
-    retry, suspend,
+    follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change,
+    release_position, resume, retry, suspend,
 };
 pub(super) use lifecycle::{refresh_after_message_action, refresh_window, suspend_unbound};
 pub(crate) use pages::install_page;

@@ -70,6 +70,8 @@ pub(super) struct Reader {
     pub(super) settlement_reads: u8,
     pub(super) dirty: bool,
     pub(super) parked: bool,
+    /// The history can never be read: live rows are all there is.
+    pub(super) unreadable: bool,
     pub(super) quiet: Instant,
     pub(super) generation: u64,
     pub(super) initial: bool,
@@ -110,6 +112,20 @@ impl Reader {
             || !self.owed_synthetics.is_empty()
     }
 
+    /// Notes text only a read can repair or settle; `false` once too much of it is due.
+    pub(super) fn owe_text(&mut self, id: &str, ordinal: usize) -> bool {
+        // No read will repair an unreadable history.
+        if self.unreadable {
+            return true;
+        }
+        let key = (id.to_owned(), ordinal);
+        if self.owed.len() >= 4096 && !self.owed.contains(&key) {
+            return false;
+        }
+        self.owed.insert(key);
+        true
+    }
+
     pub(super) fn schedule_repair(&mut self) -> bool {
         self.schedule_repair_at(Instant::now(), false)
     }
@@ -141,6 +157,58 @@ impl Reader {
         self.resident = rows;
     }
 
+    /// No window will follow: live events must not wait for one, and no read trims or repairs
+    /// what they add.
+    pub(super) fn live_without_window(&mut self) {
+        self.anchored = None;
+        self.unreadable = true;
+        self.owed.clear();
+        self.trim_unread();
+    }
+
+    /// Without a window, only the newest rows are kept, with the replies still under way.
+    pub(super) fn trim_unread(&mut self) {
+        /// Rows kept for the deltas still due.
+        const KEPT: usize = 64;
+        /// Half the budget, so the newest reply can still grow.
+        const BYTES: usize = history::MAX_BYTES / 2;
+        if !self.unreadable {
+            return;
+        }
+        let mut over = self.resident.len().saturating_sub(KEPT);
+        let mut bytes = history::RowTotals::of_rows(&self.resident).resident;
+        if over == 0 && bytes <= BYTES {
+            return;
+        }
+        let newest = self.resident.len().saturating_sub(1);
+        let mut rows = std::mem::take(&mut self.resident);
+        let mut index = 0;
+        rows.retain(|row| {
+            // Nothing repairs a reply under way which lost its row.
+            let dropped = index < newest && row.completed && (over > 0 || bytes > BYTES);
+            index += 1;
+            if dropped {
+                over = over.saturating_sub(1);
+                bytes = bytes.saturating_sub(history::RowTotals::of_row(row).resident);
+                self.known.remove(&row.id);
+            }
+            !dropped
+        });
+        self.replace_resident(rows);
+    }
+
+    /// Without a window, only live events say a reply is complete: `id`, or every one of them.
+    pub(super) fn settle_unread(&mut self, id: Option<&str>) {
+        if !self.unreadable {
+            return;
+        }
+        for row in &mut self.resident {
+            if !row.completed && id.is_none_or(|id| row.id == id) {
+                Arc::make_mut(row).completed = true;
+            }
+        }
+        self.trim_unread();
+    }
     pub(super) fn clear_resident(&mut self) {
         self.resident.clear();
         self.totals = history::RowTotals::default();
@@ -182,6 +250,7 @@ impl Reader {
             settlement_reads: 0,
             dirty: true,
             parked: false,
+            unreadable: false,
             quiet: Instant::now(),
             generation: 0,
             initial: true,
@@ -209,6 +278,8 @@ impl Reader {
 
     pub(super) fn stream_opened(&mut self, immediate: bool) {
         self.dirty = true;
+        // Another OpenCode or CodeNomad may answer.
+        self.unreadable = false;
         self.unpark();
         self.last_repair_at = None;
         self.quiet = Instant::now()
@@ -249,6 +320,7 @@ impl Reader {
                 self.settlement_reads = 0;
                 self.dirty = self.active_reader;
                 self.parked = false;
+                self.unreadable = false;
                 self.quiet = Instant::now();
                 self.clear_overlap();
                 self.streaming_reconcile = false;

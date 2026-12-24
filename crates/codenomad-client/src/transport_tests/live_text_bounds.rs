@@ -249,7 +249,7 @@ fn live_text_over_256k_stays_bounded_partial_without_disconnecting_sse() {
 
             let settled_rows = loop {
                 match events.recv().await.unwrap() {
-                    Event::ConnectionLost | Event::Failed => {
+                    Event::ConnectionLost | Event::Failed(_) => {
                         panic!("settling oversized live text must not disconnect or fail transport")
                     }
                     Event::Sync(page) if !page.running && page.rows.len() == 2 => break page.rows,
@@ -374,7 +374,7 @@ fn mixed_part_limit_repairs_text_and_keeps_streaming_on_the_same_connection() {
                         server.abort();
                         return;
                     }
-                    Event::Failed | Event::ConnectionLost | Event::Reconnecting => panic!("lost transport"),
+                    Event::Failed(_) | Event::ConnectionLost | Event::Reconnecting => panic!("lost transport"),
                     _ => {}
                 }
             }

@@ -949,3 +949,46 @@ fn deltas_already_in_a_snapshot_are_dropped_and_none_is_lost() {
     // New text that also occurs earlier waits for the next words instead of vanishing.
     assert_eq!(admit(&["the", " dog"]), "the dog");
 }
+
+#[test]
+fn without_a_window_only_the_newest_rows_are_held_and_nothing_is_owed() {
+    let mut reader = Reader::new();
+    reader.live_without_window();
+    for id in 0..5000 {
+        assert!(reader.owe_text(&format!("x{id}"), 0));
+    }
+    assert!(reader.owed.is_empty());
+    for id in 0..100 {
+        let id = format!("m{id}");
+        reader.known.insert(id.clone());
+        let row = decode_row(json!({"id": id, "type": "user", "text": "x"}));
+        assert!(reader.push_resident_checked(row));
+        reader.trim_unread();
+    }
+    assert_eq!((reader.resident.len(), reader.known.len()), (64, 64));
+    assert_eq!(reader.resident[0].id, "m36");
+}
+
+#[test]
+fn without_a_window_a_reply_under_way_keeps_its_row() {
+    let mut reader = Reader::new();
+    reader.live_without_window();
+    let reply = json!({"id": "a", "type": "assistant", "content": [], "time": {"created": 1}});
+    assert!(reader.push_resident_checked(decode_row(reply)));
+    let push = |reader: &mut Reader, id: String| {
+        let row = decode_row(json!({"id": id, "type": "user", "text": "x"}));
+        assert!(reader.push_resident_checked(row));
+        reader.trim_unread();
+    };
+    for id in 0..100 {
+        push(&mut reader, format!("m{id}"));
+    }
+    assert_eq!((reader.resident.len(), &*reader.resident[0].id), (64, "a"));
+
+    // A retried read does not forget that the history cannot be read.
+    reader.unpark();
+    reader.settle_unread(Some("a"));
+    push(&mut reader, "last".into());
+    assert_eq!(reader.resident.len(), 64);
+    assert_ne!(reader.resident[0].id, "a");
+}

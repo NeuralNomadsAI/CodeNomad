@@ -367,9 +367,9 @@ fn settled(s: &State) -> bool {
 
 pub(crate) fn has_authoritative_history(s: &State) -> bool {
     crate::launcher::pending_selection(s).is_none()
-        && s.reader
-            .as_ref()
-            .is_none_or(|reader| !reader.provisional() && !reader.reconnect_sync_pending())
+        && s.reader.as_ref().is_none_or(|reader| {
+            !reader.provisional() && !reader.reconnect_sync_pending() && !reader.unreadable()
+        })
 }
 
 #[cfg(test)]

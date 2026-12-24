@@ -144,12 +144,14 @@ pub(in crate::shell) fn can_undo(s: &State) -> bool {
 
 pub(in crate::shell) fn can_redo(s: &State) -> bool {
     s.transcript_display.messages.can_restore()
+        && crate::timeline::history_unreadable(s).is_none()
         && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy_for(s)
 }
 
 pub(in crate::shell) fn can_prune(s: &State) -> bool {
-    active_session_backend(s).is_some()
+    crate::timeline::history_unreadable(s).is_none()
+        && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy_for(s)
         && !super::prune_confirm_open(s)
 }

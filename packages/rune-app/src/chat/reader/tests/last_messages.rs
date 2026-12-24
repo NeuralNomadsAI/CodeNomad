@@ -43,11 +43,19 @@ fn waiting_on(
     crate::platform::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut request = [0; 4096];
-            let n = socket.read(&mut request).await.unwrap_or(0);
-            let body = if String::from_utf8_lossy(&request[..n]).contains("/message?") {
+            let mut n = socket.read(&mut request).await.unwrap_or(0);
+            // A posted body left unread would reset the connection under the reply.
+            let head = String::from_utf8_lossy(&request[..n]);
+            if head.starts_with("POST") && !head.contains("sessionID") {
+                n += socket.read(&mut request[n..]).await.unwrap_or(0);
+            }
+            let request = String::from_utf8_lossy(&request[..n]);
+            let body = if request.contains("/message?") {
                 // Slow enough for rows to arrive first.
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 tails[counted.fetch_add(1, SeqCst).min(tails.len() - 1)]
+            } else if request.contains("/session-history/window") {
+                r#"{"status":"blocked","reason":"unavailable","cause":"unsupported_opencode"}"#
             } else {
                 session
             };
@@ -74,7 +82,7 @@ fn waiting_on(
 fn fail(state: &mut State, lane: &ReadingLane) {
     let generation = lane.demand.current().generation;
     lane.events
-        .try_send((generation, 0, Event::Failed))
+        .try_send((generation, 0, Event::Failed(false)))
         .unwrap();
     poll_chat(state, 8);
 }
@@ -183,6 +191,67 @@ fn a_deleted_workspace_takes_the_last_messages_with_it() {
     assert!(state.messages.is_empty());
 }
 
+/// Ready to send what is typed, once the reader allows it.
+fn typing(state: &mut State) -> codenomad_client::Receiver<crate::transport::Command> {
+    state.phase = Phase::Ready;
+    state.draft = rune::TextEdit::new("next");
+    let (commands, sent) = codenomad_client::bounded(4);
+    state.commands = Some(commands);
+    sent
+}
+
+#[test]
+fn only_a_lasting_cause_lets_the_user_write() {
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    let _sent = typing(&mut state);
+    assert!(!crate::composer::can_send(&state));
+    send(&mut state, &lane, Event::Failed(true));
+    assert!(crate::composer::can_send(&state));
+    // Revert, fork, edit and cleanup still need the real history.
+    assert!(!crate::chat::message_actions::has_authoritative_history(
+        &state
+    ));
+    // A passing failure after it waits for a window again.
+    send(&mut state, &lane, Event::Failed(false));
+    assert!(!crate::composer::can_send(&state));
+}
+
+#[test]
+fn an_unreadable_history_refuses_undo_and_redo() {
+    use crate::composer::slash_builtin::{BuiltinKind, can_run};
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    let _sent = typing(&mut state);
+    let backend = state.transcript_display.messages.backend().unwrap().clone();
+    let target = serde_json::json!({"type": "latest"});
+    assert!(crate::platform::block_on(backend.page(target)).is_err());
+    send(&mut state, &lane, Event::Failed(true));
+    state.composer.picker.bind(backend);
+    assert!(can_run(&state, BuiltinKind::Compact));
+    assert!(!can_run(&state, BuiltinKind::Undo));
+    assert!(!can_run(&state, BuiltinKind::Redo));
+}
+
+#[test]
+fn a_prompt_sent_while_the_last_messages_are_read_comes_after_them() {
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    let _sent = typing(&mut state);
+    send(&mut state, &lane, Event::Failed(true));
+    let size = (900.0, 600.0);
+    let env = rune::Env::new(false, 1.0);
+    let mut runtime = rune::Runtime::new(state, crate::view, size, env);
+    runtime.update(|state, tx| crate::composer::send(state, tx, false));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut rows = Vec::new();
+    while rows.len() < 3 {
+        assert!(Instant::now() < deadline, "timed out: {rows:?}");
+        std::thread::sleep(Duration::from_millis(10));
+        runtime.update(|state, _| {
+            poll_chat(state, 8);
+            rows = shown(state).into_iter().map(str::to_owned).collect();
+        });
+    }
+    assert_eq!(rows[..2], ["u1", "a1"]);
+}
 #[test]
 fn the_last_messages_are_read_once_and_make_way_for_the_window() {
     let (mut state, lane, reads) = given_up(Bookmark::Latest);

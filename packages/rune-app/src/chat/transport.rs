@@ -206,7 +206,7 @@ async fn run_configured(
     #[cfg(feature = "test-support")]
     run_synthetic(out, input, wake).await;
     #[cfg(not(feature = "test-support"))]
-    publish(&out, &wake, Event::Failed).await;
+    publish(&out, &wake, Event::Failed(false)).await;
 }
 
 #[cfg(test)]
@@ -306,7 +306,7 @@ async fn run_bound(
     };
     if result.is_err() {
         eprintln!("Rune backend unavailable");
-        publish(&out, &wake, Event::Failed).await;
+        publish(&out, &wake, Event::Failed(false)).await;
     }
     drop(out);
     wake();

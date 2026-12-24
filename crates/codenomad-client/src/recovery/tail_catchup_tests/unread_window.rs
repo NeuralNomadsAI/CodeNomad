@@ -111,7 +111,7 @@ fn a_short_failure_keeps_the_reading_position() {
             loop {
                 let (_, _, event) = read.events.recv().await.unwrap();
                 match event {
-                    Event::Failed => panic!("a short failure must not reach the screen"),
+                    Event::Failed(_) => panic!("a short failure must not reach the screen"),
                     Event::ReaderSync { .. }
                     | Event::GuardedReaderSync { .. }
                     | Event::ReaderNavigation { .. } => break,
@@ -132,7 +132,7 @@ fn a_history_that_cannot_be_read_is_asked_for_once() {
         demand::Target::Latest,
         |_| (200, BLOCKED.to_owned()),
         async |read| {
-            while !matches!(read.events.recv().await.unwrap().2, Event::Failed) {}
+            while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
             assert!(read.backend.history_unreadable().is_some());
             let delta = json!({"sessionID": "session", "assistantMessageID": "a1", "delta": "x"});
             read.sse
@@ -151,6 +151,35 @@ fn a_history_that_cannot_be_read_is_asked_for_once() {
             while read.backend.history_unreadable().is_some() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+        },
+    ));
+}
+
+#[test]
+fn an_unreadable_history_still_delivers_what_is_live() {
+    run(open(
+        demand::Target::JumpLatest,
+        |_| (200, BLOCKED.to_owned()),
+        async |read| {
+            while !matches!(read.events.recv().await.unwrap().2, Event::Failed(_)) {}
+            // A reply already under way has no row here, so its text is lost; the next is not.
+            for (kind, id) in [
+                ("session.text.delta", "a1"),
+                ("session.step.started", "a2"),
+                ("session.text.started", "a2"),
+            ] {
+                let data = json!({"sessionID": "session", "assistantMessageID": id, "ordinal": 0, "delta": "x"});
+                read.sse.write_all(&sse_frame(kind, data)).await.unwrap();
+            }
+            let mut live = Vec::new();
+            while live.len() < 2 {
+                match read.events.recv().await.unwrap().2 {
+                    Event::Message(row) => live.push(row.id),
+                    Event::Text(id, _) => live.push(id),
+                    _ => {}
+                }
+            }
+            assert_eq!(live, ["a2", "a2"]);
         },
     ));
 }

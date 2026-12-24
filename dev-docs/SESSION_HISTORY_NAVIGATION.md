@@ -420,6 +420,14 @@ arrive or are sent while it is on its way come after it. When OpenCode answers
 again and the screen has no row, the same read does not wait for the window. A
 read lost to a reconnection or a failure is made once more, no further.
 
+With a lasting cause (`history_unreadable`), no window is coming and nothing
+waits for one: the user can send, queue, run commands and follow the replies
+live below the last messages. Revert, fork, edit, undo, redo and cleanup stay
+refused, since they need the real history. A lost connection or a passing
+failure waits for a window again. Until a window is read, or a new connection or
+conversation, the client keeps only the newest rows and the replies still under
+way.
+
 Rows on screen stay until something replaces them: the window, another
 conversation, or the deletion of this one or its project. A preview whose fence closes
 (reconnection, history change, stopped project) loses its authority, not its
