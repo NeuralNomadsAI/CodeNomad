@@ -509,3 +509,38 @@ fn an_undo_made_elsewhere_shows_no_undone_message_of_the_kept_page() {
         }
     });
 }
+
+/// Without a copy in memory the history is read again, in the same visit as after a restart.
+#[test]
+fn a_place_read_again_comes_back_to_the_pixel() {
+    // Prose alone, then reasoning and tool cards.
+    for session in ["ses-cold", "ses-rich"] {
+        crate::platform::block_on(async {
+            let (backend, _server, _frames) = ux_fixture(Gates::default()).await;
+            backend.attest_server().await.unwrap();
+            let mut rt = open(&backend, None);
+            let start = Instant::now();
+            choose(&mut rt, start, session).await;
+            for _ in 0..3 {
+                rt.wheel(700.0, 420.0, 120.0);
+                rt.frame(1.0 / 60.0);
+            }
+            run(&mut rt, start, 1200, 0.0).await;
+            let left = place(&rt);
+            assert!(left.1 < 0.0, "inside a row: {left:?}");
+
+            choose(&mut rt, start, "ses-a").await;
+            rt.state.session_snapshots.drop_rows("owned", session, None);
+            let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+            choose(&mut rt, start, session).await;
+            assert_eq!(place(&rt), left, "in the same visit");
+            drop(rt);
+
+            let mut rt = open(&backend, Some(&disk));
+            let start = Instant::now();
+            choose(&mut rt, start, "ses-a").await;
+            choose(&mut rt, start, session).await;
+            assert_eq!(place(&rt), left, "after a restart");
+        });
+    }
+}

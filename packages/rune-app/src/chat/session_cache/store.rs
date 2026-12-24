@@ -374,6 +374,13 @@ impl Cache {
             (entry.warm, entry.disk, entry.warm_bytes) = (None, None, 0);
             (entry.fence, entry.bytes) = (Some(fence.clone()), size_of::<Entry>());
         }
+        // At the end, a position alone says nothing.
+        if !older && entry.scope.placement.is_empty() {
+            self.entries.remove(index);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.disk.changed();
+            return;
+        }
         // An older page is not what to show at the end: the messages kept on disk are.
         if !older && entry.warm.as_ref().is_some_and(|warm| warm.ends_early) {
             entry.bytes = entry
@@ -404,18 +411,39 @@ impl Cache {
     pub(super) fn keep_position_only(
         &mut self,
         scope: &Scope,
-        workspace: &str,
+        workspace: Option<&str>,
         bookmark: crate::chat::reading::Bookmark,
     ) {
+        let message = matches!(bookmark, crate::chat::reading::Bookmark::Message { .. });
+        let mut same = self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope.same_session(scope));
+        // Asked at every sync: only a change is worth a write.
+        let unchanged = match (same.next(), same.next()) {
+            (None, _) => !message,
+            (Some(entry), None) => {
+                message
+                    && entry.scope.placement.is_empty()
+                    && entry
+                        .disk
+                        .as_ref()
+                        .is_some_and(|disk| disk.bookmark.near(&bookmark))
+            }
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
         self.entries
             .retain(|entry| !entry.scope.same_session(scope));
-        if matches!(bookmark, crate::chat::reading::Bookmark::Message { .. }) {
+        if message {
             self.insert(Entry {
                 scope: Scope {
                     placement: String::new(),
                     ..scope.clone()
                 },
-                workspace: Some(workspace.into()),
+                workspace: workspace.map(Into::into),
                 fence: None,
                 warm: None,
                 disk: Some(position_only(bookmark)),
@@ -427,26 +455,31 @@ impl Cache {
         self.disk.changed();
     }
 
-    /// The history of a conversation changed: its copies go, where it was read stays.
-    pub(crate) fn drop_rows(&mut self, workspace: &str, session: &str) {
-        let places: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.scope.session == session
-                    && entry.workspace.as_deref().is_none_or(|id| id == workspace)
-            })
-            .filter_map(|entry| {
-                let copy = entry.disk.as_ref().or(entry.warm.as_ref())?;
-                Some((entry.scope.clone(), copy.bookmark.clone()))
-            })
-            .collect();
-        self.remove_session(workspace, session);
-        for (scope, bookmark) in places {
-            self.keep_position_only(&scope, workspace, bookmark);
+    /// The history of a conversation changed: its copies go, where it was read stays. `read` is
+    /// the scope it is read under, which tells it from the same session of another server or folder.
+    pub(crate) fn drop_rows(&mut self, workspace: &str, session: &str, read: Option<&Scope>) {
+        let mut places = Vec::new();
+        self.entries.retain(|entry| {
+            let same = entry.scope.session == session
+                && read.is_none_or(|scope| scope.same_session(&entry.scope))
+                && entry.workspace.as_deref().is_none_or(|id| id == workspace);
+            if same && let Some(copy) = entry.disk.as_ref().or(entry.warm.as_ref()) {
+                let place = (
+                    entry.scope.clone(),
+                    entry.workspace.clone(),
+                    copy.bookmark.clone(),
+                );
+                places.push(place);
+            }
+            !same
+        });
+        self.trim_storage();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.disk.invalidated();
+        for (scope, workspace, bookmark) in places {
+            self.keep_position_only(&scope, workspace.as_deref(), bookmark);
         }
     }
-
     /// `true` when a copy from another placement was dropped.
     pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
         let before = self.entries.len();

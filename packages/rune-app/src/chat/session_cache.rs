@@ -226,8 +226,11 @@ fn shown_filter(s: &State) -> Option<String> {
 
 fn record(s: &mut State, place: Place) {
     if place.history_changed {
-        s.session_snapshots
-            .keep_position_only(&place.scope, &place.workspace, place.bookmark);
+        s.session_snapshots.keep_position_only(
+            &place.scope,
+            Some(&place.workspace),
+            place.bookmark,
+        );
         return;
     }
     if !place.with_rows {
@@ -267,12 +270,15 @@ fn record(s: &mut State, place: Place) {
     );
 }
 pub(super) fn invalidate_current(s: &mut State) {
+    let mut read = None;
     if let Some(reader) = &mut s.reader {
         reader.history_changed = true;
         reader.clear_sync_undo();
+        read = reader.snapshot_scope.as_deref().map(|(scope, _)| scope);
     }
     if let Some((_, workspace, session)) = s.transcript_display.scope() {
-        s.session_snapshots.drop_rows(workspace, session);
+        let read = read.filter(|scope| scope.session == session);
+        s.session_snapshots.drop_rows(workspace, session, read);
     }
 }
 

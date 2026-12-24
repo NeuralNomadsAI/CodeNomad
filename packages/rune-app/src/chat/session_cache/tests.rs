@@ -768,3 +768,45 @@ fn an_older_page_left_at_the_end_gives_way_to_the_messages_kept_on_disk() {
     assert!(copy.holds_place());
     assert_eq!(copy.messages[0].id, "m9");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inside() -> crate::chat::reading::Bookmark {
+    crate::chat::reading::Bookmark::Message {
+        id: "msg-1".into(),
+        offset: -4.0,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_change_of_history_drops_only_the_rows_of_the_conversation_read() {
+    let (here, elsewhere) = (scope("/checkout", "ses-a"), scope("/other", "ses-a"));
+    let mut written = Cache::default();
+    for scope in [&here, &elsewhere] {
+        let rows = [row("msg-1", "words".into())];
+        written.save(scope.clone(), "owned", None, &rows, false, None, inside());
+    }
+    // Read back from disk, an entry belongs to no workspace yet.
+    let mut cache = Cache::default();
+    cache.load_disk_bytes_for_test(&written.encode_disk_bytes_for_test());
+
+    cache.drop_rows("owned", "ses-a", Some(&here));
+    assert!(cache.get(&here).unwrap().messages.is_empty());
+    assert_eq!(cache.get(&elsewhere).unwrap().messages.len(), 1);
+    // Put back, its position is no more this workspace's than before.
+    assert!(cache.entries.iter().all(|entry| entry.workspace.is_none()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_position_already_kept_is_not_written_again() {
+    let mut cache = Cache::default();
+    let scope = scope("/checkout", "ses-a");
+    let latest = crate::chat::reading::Bookmark::Latest;
+    cache.keep_position_only(&scope, Some("owned"), latest);
+    assert_eq!(cache.disk_changes(), 0);
+    for _ in 0..3 {
+        cache.keep_position_only(&scope, Some("owned"), inside());
+    }
+    assert_eq!(cache.disk_changes(), 1);
+}

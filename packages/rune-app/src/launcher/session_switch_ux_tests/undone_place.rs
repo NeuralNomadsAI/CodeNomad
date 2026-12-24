@@ -123,10 +123,9 @@ fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
             assert!(rt.state.session_snapshots.retained_bytes() < 2048);
 
             // Opened again in the same visit: read from the server, and its rows are saved again.
-            // Without a copy in memory the offset in the message is not exact yet: the message is.
             choose(&mut rt, start, "ses-a").await;
             choose(&mut rt, start, "ses-cold").await;
-            assert_eq!(place(&rt).0, left.0);
+            assert_eq!(place(&rt), left);
             let now = rt.state.session_snapshots.encode_disk_bytes_for_test();
             let now = String::from_utf8_lossy(&now);
             assert!(now.contains(TEXTS[1]));
