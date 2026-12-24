@@ -1,10 +1,7 @@
 mod io;
 mod security;
 
-use super::{
-    AttachProbe, AttachState, SecondLaunch, dispatch_focus, format_attach_line,
-    parse_attach_response,
-};
+use super::dispatch_focus;
 use io::{connect_client, create_pipe, read_overlapped, write_overlapped};
 use security::{
     MutexGuard, OwnedHandle, create_event, object_names, peer_matches_current_user,
@@ -12,7 +9,7 @@ use security::{
 };
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -41,15 +38,12 @@ use windows_sys::Win32::{
 
 const CONNECT_DEADLINE: Duration = Duration::from_millis(1000);
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
-const RENEW_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn serve_client(
     pipe: HANDLE,
     stop_event: HANDLE,
     focus_existing: &AtomicBool,
-    attach_state: &Mutex<AttachState>,
     on_focus: &dyn Fn(),
-    on_renew: &dyn Fn() -> Option<AttachState>,
 ) {
     let mut client_pid = 0u32;
     // SAFETY: Queries the kernel-attested PID of the connected local pipe client.
@@ -62,29 +56,16 @@ fn serve_client(
     let Some(n) = read_overlapped(pipe, &mut req, Some(stop_event), IO_TIMEOUT) else {
         return;
     };
-    if req[..n].starts_with(b"RENEW\n") {
-        let state = on_renew().unwrap_or(AttachState::Inactive);
-        let reply = format_attach_line(&state);
-        if write_overlapped(pipe, reply.as_bytes(), Some(stop_event), IO_TIMEOUT) {
-            let mut eof = [0u8; 4];
-            let _ = read_overlapped(pipe, &mut eof, Some(stop_event), IO_TIMEOUT);
-        }
-        return;
-    }
-    let want_attach_only = if req[..n].starts_with(b"ASK\n") {
-        false
-    } else if req[..n].starts_with(b"ATTACH\n") {
+    // `ATTACH` and `RENEW` come from 2.0.7 windows: `OPEN` tells them to carry on alone.
+    let ask = if req[..n].starts_with(b"ASK\n") {
         true
+    } else if req[..n].starts_with(b"ATTACH\n") || req[..n].starts_with(b"RENEW\n") {
+        false
     } else {
         return;
     };
-    if want_attach_only || !focus_existing.load(Ordering::Acquire) {
-        let state = attach_state
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or(AttachState::Inactive);
-        let reply = format_attach_line(&state);
-        if write_overlapped(pipe, reply.as_bytes(), Some(stop_event), IO_TIMEOUT) {
+    if !ask || !focus_existing.load(Ordering::Acquire) {
+        if write_overlapped(pipe, b"OPEN\n", Some(stop_event), IO_TIMEOUT) {
             // Bounded wait for client close so reply is read before DisconnectNamedPipe.
             let mut eof = [0u8; 4];
             let _ = read_overlapped(pipe, &mut eof, Some(stop_event), IO_TIMEOUT);
@@ -112,13 +93,8 @@ fn serve_client(
     }
 }
 
-enum ConnectError {
-    Busy,
-    Unavailable,
-}
-
-fn connect_owner_pipe(scope_id: &str) -> Result<(OwnedHandle, u32), ConnectError> {
-    let (_, pipe_name) = object_names(scope_id).ok_or(ConnectError::Unavailable)?;
+fn connect_owner_pipe(scope_id: &str) -> Option<(OwnedHandle, u32)> {
+    let (_, pipe_name) = object_names(scope_id)?;
     let deadline = Instant::now() + CONNECT_DEADLINE;
     let pipe = loop {
         // SAFETY: `pipe_name` is NUL-terminated; SQOS_IDENTIFICATION prevents impersonation.
@@ -139,11 +115,9 @@ fn connect_owner_pipe(scope_id: &str) -> Result<(OwnedHandle, u32), ConnectError
         // SAFETY: Reads last Win32 error; OwnedHandle::new did not clobber it.
         let err = unsafe { GetLastError() };
         if err != ERROR_PIPE_BUSY {
-            return Err(ConnectError::Unavailable);
+            return None;
         }
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(ConnectError::Busy)?;
+        let remaining = deadline.checked_duration_since(Instant::now())?;
         let wait_ms = remaining.as_millis().clamp(1, 200) as u32;
         // SAFETY: `pipe_name` is NUL-terminated.
         unsafe {
@@ -155,89 +129,50 @@ fn connect_owner_pipe(scope_id: &str) -> Result<(OwnedHandle, u32), ConnectError
     if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut server_pid) } == 0
         || !peer_matches_current_user(server_pid)
     {
-        return Err(ConnectError::Unavailable);
+        return None;
     }
-    Ok((pipe, server_pid))
+    Some((pipe, server_pid))
 }
 
-pub fn query_attach(scope_id: &str) -> AttachProbe {
-    query_command(scope_id, b"ATTACH\n", IO_TIMEOUT)
-}
-
-pub fn request_renew(scope_id: &str) -> AttachProbe {
-    query_command(scope_id, b"RENEW\n", RENEW_TIMEOUT)
-}
-
-fn query_command(scope_id: &str, command: &[u8], read_timeout: Duration) -> AttachProbe {
-    let (pipe, _) = match connect_owner_pipe(scope_id) {
-        Ok(owner) => owner,
-        Err(ConnectError::Busy) if command == b"RENEW\n" => return AttachProbe::Wait,
-        Err(_) => return AttachProbe::None,
-    };
-    if !write_overlapped(pipe.raw(), command, None, IO_TIMEOUT) {
-        return AttachProbe::None;
-    }
-    let mut buf = [0u8; 512];
-    let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, read_timeout) else {
-        return AttachProbe::None;
-    };
-    let Ok(text) = std::str::from_utf8(&buf[..n]) else {
-        return AttachProbe::None;
-    };
-    parse_attach_response(text)
-}
-
-pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
-    if !allow_focus {
-        return match query_attach(scope_id) {
-            AttachProbe::Ready(target) => SecondLaunch::Attach(target),
-            AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
-        };
-    }
-    let Ok((pipe, server_pid)) = connect_owner_pipe(scope_id) else {
-        return SecondLaunch::Proceed;
+pub fn try_focus_existing(scope_id: &str) -> bool {
+    let Some((pipe, server_pid)) = connect_owner_pipe(scope_id) else {
+        return false;
     };
     if !write_overlapped(pipe.raw(), b"ASK\n", None, IO_TIMEOUT) {
-        return SecondLaunch::Proceed;
+        return false;
     }
     let mut buf = [0u8; 512];
     let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, IO_TIMEOUT) else {
-        return SecondLaunch::Proceed;
+        return false;
     };
     let Ok(text) = std::str::from_utf8(&buf[..n]) else {
-        return SecondLaunch::Proceed;
+        return false;
     };
-    if let Some(rest) = text.strip_prefix("FOCUS ") {
-        let Some(pid_text) = rest.lines().next() else {
-            return SecondLaunch::Proceed;
-        };
-        let Ok(announced_pid) = pid_text.trim().parse::<u32>() else {
-            return SecondLaunch::Proceed;
-        };
-        if announced_pid != server_pid {
-            return SecondLaunch::Proceed;
-        }
-        // SAFETY: Grants foreground rights strictly to the kernel-verified pipe server PID.
-        unsafe {
-            let _ = AllowSetForegroundWindow(server_pid);
-        }
-        if !write_overlapped(pipe.raw(), b"OK\n", None, IO_TIMEOUT) {
-            return SecondLaunch::Proceed;
-        }
-        let mut done = [0u8; 16];
-        let Some(done_len) = read_overlapped(pipe.raw(), &mut done, None, IO_TIMEOUT) else {
-            return SecondLaunch::Proceed;
-        };
-        return if done[..done_len].starts_with(b"DONE\n") {
-            SecondLaunch::FocusedExisting
-        } else {
-            SecondLaunch::Proceed
-        };
+    // Any other answer, including `ATTACH` from a 2.0.7 window, means: open a new window.
+    let Some(pid_text) = text
+        .strip_prefix("FOCUS ")
+        .and_then(|rest| rest.lines().next())
+    else {
+        return false;
+    };
+    let Ok(announced_pid) = pid_text.trim().parse::<u32>() else {
+        return false;
+    };
+    if announced_pid != server_pid {
+        return false;
     }
-    match parse_attach_response(text) {
-        AttachProbe::Ready(target) => SecondLaunch::Attach(target),
-        AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
+    // SAFETY: Grants foreground rights strictly to the kernel-verified pipe server PID.
+    unsafe {
+        let _ = AllowSetForegroundWindow(server_pid);
     }
+    if !write_overlapped(pipe.raw(), b"OK\n", None, IO_TIMEOUT) {
+        return false;
+    }
+    let mut done = [0u8; 16];
+    let Some(done_len) = read_overlapped(pipe.raw(), &mut done, None, IO_TIMEOUT) else {
+        return false;
+    };
+    done[..done_len].starts_with(b"DONE\n")
 }
 
 #[cfg(test)]
@@ -262,9 +197,7 @@ impl Coordinator {
     pub fn start(
         scope_id: &str,
         focus_existing: Arc<AtomicBool>,
-        attach_state: Arc<Mutex<AttachState>>,
         on_focus: impl Fn() + Send + 'static,
-        on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
     ) -> Option<Self> {
         let stop = Arc::new(create_event(true)?);
         let worker_stop = Arc::clone(&stop);
@@ -300,14 +233,7 @@ impl Coordinator {
                             continue;
                         }
                         Some(true) => {
-                            serve_client(
-                                pipe.raw(),
-                                worker_stop.raw(),
-                                &focus_existing,
-                                &attach_state,
-                                &on_focus,
-                                &on_renew,
-                            );
+                            serve_client(pipe.raw(), worker_stop.raw(), &focus_existing, &on_focus);
                             // SAFETY: Disconnect completed client before accepting the next one.
                             unsafe {
                                 DisconnectNamedPipe(pipe.raw());
