@@ -59,6 +59,8 @@ pub(super) struct ColdSelection {
     pub(super) fast_tail: Option<FastTailPrefetch>,
     pub(super) warm: Option<crate::session_snapshot::Snapshot>,
     pub(super) warm_from_cache: bool,
+    /// The warm copy was read from disk: it is painted once the session says where it is cut.
+    pub(super) warm_uncut: bool,
     pub(super) preview_suppressed: bool,
     pub(super) candidate: Backend,
     pub(super) fence: codenomad_client::backend::HistoryFence,
@@ -184,7 +186,7 @@ impl PendingSelection {
         cache_readable: bool,
     ) -> Option<(&crate::session_snapshot::Snapshot, &Backend)> {
         let cold = self.cold.as_ref()?;
-        if cold.warm_from_cache && !cache_readable {
+        if cold.warm_uncut || cold.warm_from_cache && !cache_readable {
             return None;
         }
         cold.fence
@@ -198,6 +200,7 @@ impl ColdSelection {
     pub(super) fn clear_warm(&mut self) {
         self.warm = None;
         self.warm_from_cache = false;
+        self.warm_uncut = false;
         self.preview_suppressed = true;
     }
 
@@ -220,7 +223,9 @@ impl ColdSelection {
             None => (None, None),
         };
         Some(ColdHistory {
-            shown: self.warm.filter(|_| self.fence.content_current()),
+            shown: self
+                .warm
+                .filter(|_| !self.warm_uncut && self.fence.content_current()),
             stamp,
             revert_boundary,
             window: self.window.filter(|_| reusable),
@@ -301,6 +306,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
             fast_tail: None,
             warm: None,
             warm_from_cache: false,
+            warm_uncut: false,
             preview_suppressed: false,
             candidate,
             fence,
@@ -448,6 +454,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
     snapshot.bookmark.restore(tx);
     cold.warm = Some(snapshot);
     cold.warm_from_cache = false;
+    cold.warm_uncut = false;
     true
 }
 

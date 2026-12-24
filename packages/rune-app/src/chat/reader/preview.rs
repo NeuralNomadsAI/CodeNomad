@@ -159,6 +159,7 @@ impl Reader {
     pub(crate) fn take_fast_tail(
         &mut self,
         backend: &crate::backend::Backend,
+        wake: &codenomad_client::Wake,
         has_visible: impl FnOnce(&[crate::history::Row]) -> bool,
     ) -> Option<(Vec<crate::history::Row>, bool)> {
         let pending = self.fast_tail.as_ref()?;
@@ -182,6 +183,16 @@ impl Reader {
             }
         };
         let pending = self.fast_tail.take()?;
+        // The boundary came with the bind and leaves too little of this tail: the last messages
+        // are read again, further back.
+        if let Some(boundary) = pending.revert_boundary.as_deref()
+            && tail.short_of_undo(Some(boundary))
+        {
+            self.ask_last_messages(backend, wake);
+            if self.fast_tail.is_some() {
+                return None;
+            }
+        }
         let (rows, has_older) =
             tail.apply_revert_and_publish(backend, pending.revert_boundary.as_deref())?;
         if has_older && !has_visible(&rows) {

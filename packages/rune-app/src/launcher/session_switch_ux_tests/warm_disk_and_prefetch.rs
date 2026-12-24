@@ -25,7 +25,7 @@ async fn settle_session(rt: &mut Runtime<State>, start: Instant, id: &str) {
 }
 
 #[test]
-fn disk_cached_session_paints_frame_zero_after_restart_and_preserves_reading_position_on_hydration()
+fn disk_cached_session_paints_once_read_after_restart_and_preserves_reading_position_on_hydration()
 {
     crate::platform::block_on(async {
         let gates = Gates::default();
@@ -59,7 +59,7 @@ fn disk_cached_session_paints_frame_zero_after_restart_and_preserves_reading_pos
         };
         settle_session(&mut rt, start, "ses-a").await;
 
-        // Hold placement, fast_tail and window so Frame 0 runs strictly from the disk copy.
+        // Hold placement, fast_tail and window so the screen runs strictly from the disk copy.
         let (release_placement, placement_gate) = bounded(1);
         let (release_tail, tail_gate) = bounded(1);
         let (release_window, window_gate) = bounded(1);
@@ -68,23 +68,15 @@ fn disk_cached_session_paints_frame_zero_after_restart_and_preserves_reading_pos
         *gates.window.lock().unwrap() = Some(window_gate);
 
         rt.update(|s, tx| super::super::choose(s, "ses-rich".into(), tx));
-        assert!(
-            super::super::pending_warm_preview(&rt.state).is_some_and(|(snap, _)| !snap.hydrated),
-            "disk-cached session must paint on Frame 0 as an unhydrated preview"
-        );
         rt.frame(1.0 / 60.0);
         assert!(
-            rt.find("history-loading-skeleton").is_none(),
-            "disk-cached session must not show a loading skeleton on Frame 0"
+            super::super::pending_warm_preview(&rt.state).is_none()
+                && rt.find("history-loading-skeleton").is_some(),
+            "a disk copy says nothing of an undo: it waits for the session"
         );
         assert!(
             rt.find("pending-composer-shell").is_some(),
             "sending must stay unavailable while placement is in flight"
-        );
-        let frame0_a11y = rt.accessibility_json().to_string();
-        assert!(
-            frame0_a11y.contains("rich assistant reply") || frame0_a11y.contains("rich user turn"),
-            "disk-cached prose must be visible immediately on Frame 0"
         );
 
         // Release placement while keeping fast_tail and window gated so the user can scroll up on
@@ -96,6 +88,12 @@ fn disk_cached_session_paints_frame_zero_after_restart_and_preserves_reading_pos
             assert!(Instant::now() < deadline, "placement did not bind ses-rich");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        rt.frame(1.0 / 60.0);
+        let painted = rt.accessibility_json().to_string();
+        assert!(
+            painted.contains("rich assistant reply") || painted.contains("rich user turn"),
+            "disk-cached prose must be visible once the session is read"
+        );
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -209,12 +207,12 @@ fn disk_cached_deleted_moved_or_reverted_session_is_cleared_after_fresh_read() {
         };
         settle_session(&mut rt, start, "ses-a").await;
 
-        // 1. Deleted session (404): disk preview shows on Frame 0, then clears on placement 404.
+        // 1. Deleted session (404): the disk copy goes on placement 404.
         gates.deleted.lock().unwrap().insert("ses-warm".into());
         let (release_placement, placement_gate) = bounded(1);
         *gates.placement.lock().unwrap() = Some(placement_gate);
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
-        assert!(super::super::pending_warm_preview(&rt.state).is_some());
+        assert!(super::super::pending_warm_preview(&rt.state).is_none());
         drop(release_placement);
         let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while super::super::pending_selection(&rt.state).is_some() {
@@ -240,7 +238,7 @@ fn disk_cached_deleted_moved_or_reverted_session_is_cleared_after_fresh_read() {
         let (release_placement, placement_gate) = bounded(1);
         *gates.placement.lock().unwrap() = Some(placement_gate);
         rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
-        assert!(super::super::pending_warm_preview(&rt.state).is_some());
+        assert!(super::super::pending_warm_preview(&rt.state).is_none());
         drop(release_placement);
         let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while super::super::pending_selection(&rt.state).is_some() {

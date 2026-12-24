@@ -467,7 +467,8 @@ fn peek_warm_session_serves_disk_entries_after_restart_and_after_pressure_evicti
     assert!(cache.evict_warm_under_pressure(usize::MAX) > 0);
     let after_evict = cache
         .peek_warm_session(&b1, "server", "/repo", "ses-disk")
-        .expect("evicted entry must still paint its prose disk stub on Frame 0");
+        .expect("evicted entry must still paint its prose disk stub on Frame 0")
+        .0;
     assert!(!after_evict.hydrated);
     assert_eq!(after_evict.messages[0].body, "Settled prose answer.");
 
@@ -487,7 +488,8 @@ fn peek_warm_session_serves_disk_entries_after_restart_and_after_pressure_evicti
     restarted.load_disk_bytes_for_test(&encoded);
     let from_disk = restarted
         .peek_warm_session(&other_ws, "server", "/repo", "ses-disk")
-        .expect("disk-loaded entry must paint on Frame 0 across ephemeral workspace IDs");
+        .expect("a disk-loaded entry must be found across ephemeral workspace IDs")
+        .0;
     assert!(!from_disk.hydrated);
     assert_eq!(from_disk.messages[0].body, "Settled prose answer.");
     assert!(
@@ -627,7 +629,7 @@ fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not
         frames.send(status("error")).await.unwrap();
         until(|| !read.placement_current()).await;
         let peek = cache.peek_warm_session(&backend, "server", "/repo", "ses-1");
-        assert_eq!(peek.map(|snap| snap.bookmark), Some(at.clone()));
+        assert_eq!(peek.map(|(snap, _)| snap.bookmark), Some(at.clone()));
         let hit = cache.get_for_filter(&scope("/repo", "ses-1"), None);
         assert!(hit.is_some_and(|(snap, current)| !current && snap.bookmark == at));
 

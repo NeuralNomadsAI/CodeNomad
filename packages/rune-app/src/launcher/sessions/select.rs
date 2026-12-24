@@ -107,6 +107,7 @@ pub(in crate::launcher) fn retry_cold_selection(
             fast_tail: None,
             warm,
             warm_from_cache: pending.warm_from_cache,
+            warm_uncut: pending.warm_uncut,
             preview_suppressed: pending.preview_suppressed,
             fence: candidate.history_fence(),
             candidate,
@@ -540,12 +541,16 @@ fn choose_from_inner(
                 &candidate,
                 &fence,
                 &wake,
-                warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
+                warm_preview.as_ref().is_some_and(|(snap, _)| snap.hydrated),
                 goal_drain.clone(),
                 prefetch_done,
             );
             (l.wake)();
             let warm_from_cache = warm_preview.is_some();
+            let warm_uncut = warm_preview
+                .as_ref()
+                .is_some_and(|(_, from_disk)| *from_disk);
+            let warm_preview = warm_preview.map(|(snap, _)| snap);
             (
                 Some(stamp_out),
                 Some(ColdSelection {
@@ -556,6 +561,7 @@ fn choose_from_inner(
                     fast_tail,
                     warm: warm_preview,
                     warm_from_cache,
+                    warm_uncut,
                     preview_suppressed: false,
                     candidate,
                     fence,

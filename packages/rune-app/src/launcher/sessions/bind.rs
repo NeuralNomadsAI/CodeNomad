@@ -435,7 +435,15 @@ fn hydrate_cold_preview(
     // Binding is nothing better than the rows already on screen for this conversation: they stay
     // when no copy can be read for the bound scope, unless another placement is proven.
     let cached_snapshot = cached_snapshot.or_else(|| {
-        let shown = cold.as_mut()?.shown.take()?;
+        let cold = cold.as_mut()?;
+        let mut shown = cold.shown.take()?;
+        // Last messages painted before the session was read may hold what is undone.
+        if !shown.hydrated
+            && let Some(boundary) = &cold.revert_boundary
+        {
+            let cut = shown.messages.iter().position(|row| row.id == *boundary)?;
+            shown.messages.truncate(cut);
+        }
         (may_restore && !moved).then_some((shown, true))
     });
     if let Some(reader) = &mut s.reader
@@ -504,10 +512,12 @@ fn hydrate_cold_preview(
             {
                 let (response, fence) = fast_tail.into_parts();
                 reader_mut.prefetch_fast_tail(response, fence, cold.revert_boundary);
-                if let Some((rows, has_older)) = reader_mut.take_fast_tail(bound_for_tail, |rows| {
-                    rows.iter()
-                        .any(|row| (hooks.row_has_visible_content)(s, row))
-                }) {
+                if let Some((rows, has_older)) =
+                    reader_mut.take_fast_tail(bound_for_tail, &s.wake, |rows| {
+                        rows.iter()
+                            .any(|row| (hooks.row_has_visible_content)(s, row))
+                    })
+                {
                     cut = true;
                     s.messages = rows;
                     s.can_older = has_older;
