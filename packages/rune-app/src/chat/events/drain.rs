@@ -102,6 +102,9 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
             ),
             chat::reading::Bookmark::Message { id, .. } if s.messages.iter().any(|row| row.id == id)
         );
+    if let Some(reader) = &mut s.reader {
+        reader.forget_finished_live(&s.messages);
+    }
     // Last messages already on screen are read again only to complete a reply.
     let completing = !s.messages.is_empty()
         && s.reader
@@ -153,7 +156,14 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
             let mut live = std::mem::take(&mut s.messages);
             for row in &mut rows {
                 if let Some(index) = live.iter().position(|shown| shown.id == row.id) {
-                    *row = live.remove(index);
+                    // Never over a longer or finished row just read.
+                    let shown = live.remove(index);
+                    if (shown.completed || !row.completed)
+                        && shown.body.len() >= row.body.len()
+                        && shown.parts.len() >= row.parts.len()
+                    {
+                        *row = shown;
+                    }
                 }
             }
             rows.append(&mut live);

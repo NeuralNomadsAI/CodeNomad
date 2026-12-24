@@ -80,6 +80,11 @@ pub(super) fn awaiting_first_window(s: &State) -> bool {
         || (s.messages.is_empty()
             && !s.history_error
             && s.phase != Phase::Failed
+            // Nothing comes for a gone workspace or a signed-out server.
+            && !s.phase.workspace_dead()
+            && !s.screen.launcher().is_some_and(|launcher| {
+                launcher.authentication_required && !launcher.renewing_managed_session()
+            })
             && s.reader
                 .as_ref()
                 .is_some_and(|reader| !reader.has_visible_window()))

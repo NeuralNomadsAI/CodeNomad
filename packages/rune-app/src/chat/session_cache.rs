@@ -121,17 +121,31 @@ fn warm_weight(row: &Row) -> usize {
 /// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
 /// where it was read.
 pub(crate) fn remember(s: &mut State) {
+    // An older page, a failed one or a copy not yet scrolled to its place says nothing about it.
     if !save(s)
         && !s.messages.is_empty()
+        && !s.history_detached
+        && !s.history_error
         && let Some(reader) = &s.reader
+        && !reader.has_pending_scroll()
         && let Some((scope, _)) = reader.snapshot_scope.as_deref()
     {
         let bookmark = reader.bookmark_at(
             s.transcript_display.reading(),
             s.tool_diff_preferences.history_bounds.get(),
         );
-        s.session_snapshots.keep_position(scope, bookmark);
+        let filter_header = shown_filter(s);
+        s.session_snapshots
+            .keep_position(scope, filter_header.as_deref(), bookmark);
     }
+}
+
+/// The filter of the rows on screen.
+fn shown_filter(s: &State) -> Option<String> {
+    s.reader
+        .as_ref()
+        .and_then(crate::chat::reader::Reader::installed_filter)
+        .unwrap_or_else(|| crate::settings::window_filter_header(s))
 }
 
 fn save(s: &mut State) -> bool {
@@ -171,11 +185,7 @@ fn save(s: &mut State) -> bool {
         );
         let fence = fence.clone();
         let scope = scope.clone();
-        let filter_header = s
-            .reader
-            .as_ref()
-            .and_then(crate::chat::reader::Reader::installed_filter)
-            .unwrap_or_else(|| crate::settings::window_filter_header(s));
+        let filter_header = shown_filter(s);
         s.session_snapshots.save_filtered(
             scope,
             workspace,

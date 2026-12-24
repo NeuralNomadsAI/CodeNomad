@@ -264,15 +264,30 @@ fn a_conversation_never_seen_gets_its_last_messages_once_opencode_answers() {
 }
 
 #[test]
-fn a_read_the_reconnection_outdated_is_made_again() {
-    let (mut state, lane, reads) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
-    let backend = state.transcript_display.messages.backend().unwrap().clone();
-    let (_answer, response) = codenomad_client::bounded(1);
-    let fence = backend.history_fence().prefetched_window_fence();
-    let reader = state.reader.as_mut().unwrap();
-    reader.prefetch_fast_tail(response, fence, None);
+fn a_lost_read_of_the_last_messages_is_made_once_more() {
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
     lane.connection.fetch_add(1, SeqCst);
     poll_until(&mut state, |state| !state.messages.is_empty());
     assert_eq!(shown(&state), ["u1", "a1"]);
-    assert_eq!(reads.load(SeqCst), 1);
+
+    let (mut state, lane, _) = given_up(Bookmark::Latest);
+    for _ in 0..3 {
+        lane.connection.fetch_add(1, SeqCst);
+        // One frame drops the outdated read, the next may ask again.
+        poll_chat(&mut state, 8);
+        poll_chat(&mut state, 8);
+    }
+    assert!(answered(&state));
+    assert!(state.messages.is_empty());
+}
+
+#[test]
+fn a_signed_out_server_leaves_no_loading_state() {
+    let (mut state, _lane, _) = waiting_on(Bookmark::Latest, SESSION, &[TAIL]);
+    state.phase = Phase::Reconnecting;
+    assert!(crate::chat::view::awaiting_first_window(&state));
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.authentication_required = true;
+    state.screen = crate::Screen::Launcher(Box::new(launcher));
+    assert!(!crate::chat::view::awaiting_first_window(&state));
 }

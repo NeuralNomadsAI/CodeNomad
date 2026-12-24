@@ -315,13 +315,17 @@ impl Cache {
     pub(super) fn keep_position(
         &mut self,
         scope: &Scope,
+        filter_header: Option<&str>,
         bookmark: crate::chat::reading::Bookmark,
     ) {
         if let Some(warm) = self
             .entries
             .iter_mut()
-            .find(|entry| entry.scope.same_session(scope))
+            .find(|entry| {
+                scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
+            })
             .and_then(|entry| entry.warm.as_mut())
+            && warm.filter_header.as_deref() == filter_header
             && match &bookmark {
                 crate::chat::reading::Bookmark::Latest => true,
                 crate::chat::reading::Bookmark::Message { id, .. } => {

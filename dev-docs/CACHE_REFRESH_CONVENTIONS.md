@@ -239,8 +239,9 @@ leave a conversation mid-history and return. Compare three moments:
    A lost connection (CodeNomad or OpenCode) does not remove a visited
    conversation: while `content_current()` holds, so no undo, pruning, move or
    stopped workspace was received, it returns with its position as a preview
-   without authority. Leaving it offline still records where it was read. Another
-   server, a new login or a lost pairing clears the cache.
+   without authority. Leaving it offline still records where it was read, only
+   from a screen showing that scope, placement and filter, scrolled to its place.
+   Another server, a new login or a lost pairing clears the cache.
 2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)
    is still provisional. Actions requiring live history wait for
    [synchronization](../packages/rune-app/src/chat/events/sync.rs), which can reuse unchanged rows.

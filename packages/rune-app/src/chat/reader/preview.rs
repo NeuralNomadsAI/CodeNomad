@@ -59,6 +59,15 @@ impl Reader {
         self.read_again = true;
     }
 
+    /// A read of them was lost: the empty screen asks once more, never again after that.
+    fn lose_last_messages(&mut self) {
+        self.fast_tail = None;
+        if !std::mem::replace(&mut self.retried_last_messages, true) {
+            self.asked_last_messages = false;
+            self.read_again = true;
+        }
+    }
+
     /// The screen has no row, and the window gave up or an earlier read was lost: the preview of a
     /// conversation switch, once.
     pub(in crate::chat) fn read_last_messages(
@@ -80,6 +89,7 @@ impl Reader {
         wake: &codenomad_client::Wake,
     ) {
         self.fast_tail = None;
+        self.retried_last_messages = false;
         self.ask_last_messages(backend, wake);
     }
 
@@ -109,6 +119,8 @@ impl Reader {
             {
                 let _ = send.try_send(tail);
             }
+            // A failed read is seen as closed by the frame this wakes.
+            drop(send);
             wake();
         });
         self.prefetch_fast_tail(receive, fence, None);
@@ -124,10 +136,16 @@ impl Reader {
     }
 
     /// The live reader holds this row and writes to it.
-    pub(in crate::chat) fn note_live_text(&mut self, id: &str) {
+    pub(in crate::chat) fn note_live(&mut self, id: &str) {
         if !self.installed && !self.live_rows.contains(id) {
             self.live_rows.insert(id.into());
         }
+    }
+
+    /// An entry leaves with its row, or once the reply is complete.
+    pub(in crate::chat) fn forget_finished_live(&mut self, rows: &[crate::history::Row]) {
+        self.live_rows
+            .retain(|id| rows.iter().any(|row| row.id == *id && !row.completed));
     }
 
     pub(in crate::chat) fn holds_live(&self, id: &str) -> bool {
@@ -148,20 +166,18 @@ impl Reader {
             self.fast_tail = None;
             return None;
         }
-        // Outdated by a reconnection, or never answered: the empty screen asks once more.
+        // Outdated by a reconnection or a change of the conversation.
         if pending.asked_at != (self.generation, self.connection.load(SeqCst))
             || !pending.fence.boundary().is_current()
         {
-            self.fast_tail = None;
-            self.read_again = true;
+            self.lose_last_messages();
             return None;
         }
         let tail = match pending.response.try_recv() {
             Err(codenomad_client::TryRecvError::Empty) => return None,
             Ok(tail) => tail,
             Err(codenomad_client::TryRecvError::Closed) => {
-                self.fast_tail = None;
-                self.read_again = true;
+                self.lose_last_messages();
                 return None;
             }
         };
@@ -331,6 +347,7 @@ impl Reader {
         self.tail_fallback = None;
         // The rows are going: the last messages may be read again.
         self.asked_last_messages = false;
+        self.retried_last_messages = false;
         self.live_rows.clear();
         self.provisional.take().is_some()
     }

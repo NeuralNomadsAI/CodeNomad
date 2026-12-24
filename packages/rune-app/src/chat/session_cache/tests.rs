@@ -651,3 +651,57 @@ fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not
         run.abort();
     });
 }
+
+#[test]
+fn only_the_screen_showing_a_saved_copy_moves_its_position() {
+    use crate::chat::{reader::Reader, reading::Bookmark};
+    let at = Bookmark::Message {
+        id: "m1".into(),
+        offset: -12.0,
+    };
+    let mut s = crate::init();
+    let filter = crate::settings::window_filter_header(&s);
+    let saved = scope("/repo", "ses-1");
+    s.session_snapshots.save_filtered(
+        saved.clone(),
+        "ws-1",
+        None,
+        &[row("m1", "one".into())],
+        false,
+        None,
+        at.clone(),
+        filter.clone(),
+    );
+    s.messages = vec![row("m1", "one".into())];
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let screen = |s: &mut crate::State, scope: Scope| {
+        let mut reader = Reader::fixture_open().0;
+        reader.snapshot_scope = Some(Box::new((scope, backend.history_fence())));
+        s.reader = Some(reader);
+        (s.history_detached, s.history_error) = (false, false);
+    };
+    let left_at = |s: &mut crate::State| {
+        super::remember(s);
+        let hit = s
+            .session_snapshots
+            .get_for_filter(&saved, filter.as_deref());
+        hit.map(|(snapshot, _)| snapshot.bookmark)
+    };
+
+    screen(&mut s, saved.clone());
+    s.history_detached = true;
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    screen(&mut s, saved.clone());
+    s.history_error = true;
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    screen(&mut s, saved.clone());
+    s.reader.as_mut().unwrap().anchor_in_place(Bookmark::Latest);
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    let mut moved = saved.clone();
+    moved.placement = "b".repeat(64);
+    screen(&mut s, moved);
+    assert_eq!(left_at(&mut s), Some(at));
+
+    screen(&mut s, saved.clone());
+    assert_eq!(left_at(&mut s), Some(Bookmark::Latest));
+}

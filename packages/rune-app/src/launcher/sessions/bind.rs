@@ -467,6 +467,7 @@ fn hydrate_cold_preview(
         if cold.selection
             && cold.fast_tail.is_none()
             && bound_for_tail.client.supports("history-prefetch")
+            && !bound_for_tail.client.has_unattested_stream_drop()
             && s.messages.is_empty()
             && !reader.has_empty_preview()
         {

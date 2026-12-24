@@ -417,7 +417,8 @@ rows are dropped or the user retries, and, for a reply it caught under way, when
 a failed read reports again: the live reader does not hold that row. That reading
 replaces only an unfinished reply, never with less than is shown; rows which
 arrive or are sent while it is on its way come after it. When OpenCode answers
-again and the screen has no row, the same read does not wait for the window.
+again and the screen has no row, the same read does not wait for the window. A
+read lost to a reconnection or a failure is made once more, no further.
 
 Rows on screen stay until something replaces them: the window, another
 conversation, or the deletion of this one or its project. A preview whose fence closes

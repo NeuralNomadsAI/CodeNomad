@@ -78,6 +78,8 @@ pub(crate) struct Reader {
     asked_last_messages: bool,
     /// A read of them was lost, or none was made.
     read_again: bool,
+    /// A lost read of them was already made again.
+    retried_last_messages: bool,
     /// Rows with live text before a window: a reading does not overwrite them.
     live_rows: std::collections::HashSet<String>,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
@@ -179,6 +181,7 @@ impl Reader {
                 fast_tail_preview: false,
                 asked_last_messages: false,
                 read_again: false,
+                retried_last_messages: false,
                 live_rows: Default::default(),
                 tail_fallback: None,
                 pending_placement: false,
