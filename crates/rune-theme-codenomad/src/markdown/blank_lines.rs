@@ -11,27 +11,28 @@ pub(super) fn keep(source: &str) -> String {
     let is_gap = |c: char| c.is_whitespace() || c == '>';
     let mut result = String::with_capacity(source.len());
     let mut last = 0;
-    let mut image = false;
+    let mut other_block = false;
     let mut quotes = 0usize;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
             Event::Start(Tag::BlockQuote(_)) => quotes += 1,
             Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
-            Event::Start(Tag::Paragraph) => image = false,
-            // Rune gives an image its own block: a line added after it would become a paragraph.
-            Event::Start(Tag::Image { .. }) => image = true,
-            Event::End(TagEnd::Paragraph) if !image => {
+            // Rune reads a table right under a line of text, where this parser sees a paragraph,
+            // and gives an image its own block: neither can take a line after it.
+            Event::Start(Tag::Paragraph) => other_block = source[range].lines().any(table_rule),
+            Event::Start(Tag::Image { .. }) => other_block = true,
+            Event::End(TagEnd::Paragraph) if !other_block => {
                 let end = range.start + source[range].trim_end().len();
                 if source[end..].trim_start_matches(is_gap).is_empty() {
                     continue;
                 }
-                // A line without `>` ends a quote, whose own margin then separates it.
+                // A line with fewer `>` ends a quote, whose own margin then separates it.
                 let blank_lines = source[end..]
                     .split('\n')
                     .skip(1)
                     .take_while(|line| {
                         line.trim_start_matches(is_gap).is_empty()
-                            && line.contains('>') == (quotes > 0)
+                            && line.matches('>').count() == quotes
                     })
                     .count();
                 result.push_str(&source[last..end]);
@@ -47,6 +48,14 @@ pub(super) fn keep(source: &str) -> String {
     }
     result.push_str(&source[last..]);
     result
+}
+
+fn table_rule(line: &str) -> bool {
+    line.contains('|')
+        && line.contains('-')
+        && line
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | '>') || c.is_whitespace())
 }
 
 /// The copied text without [`BLANK`]. Rune already puts one blank line between paragraphs, so
@@ -110,6 +119,9 @@ mod tests {
         assert_eq!(keep("1\n\n"), "1\n\n");
         assert_eq!(user("> 1\n>\n>\n> 2"), user("> 1\n> x\n> x\n> 2"));
         assert_eq!(keep("> 1\n\n> 2"), "> 1\n\n> 2");
+        assert_eq!(keep("> > 1\n>\n> 2"), "> > 1\n>\n> 2");
+        let table = "1\n| a | b |\n|---|---|\n| c | d |\n\n2";
+        assert_eq!(keep(table), table);
         let code = "```\n1\n\n\n2\n```";
         assert_eq!(keep(code), code);
     }
