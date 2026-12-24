@@ -126,10 +126,9 @@ fn an_older_codenomad_is_named_and_the_list_is_read_again_until_it_answers() {
     assert!(tree.contains("Close the older CodeNomad still open"));
     assert!(!tree.contains("mission-inventory-retry"));
 
-    answer(
-        &mut rt.state.0,
-        Ok(page("project", vec![summary("a", "Alpha")])),
-    );
+    rt.update(|s, _| {
+        answer(&mut s.0, Ok(page("project", vec![summary("a", "Alpha")])));
+    });
     rt.frame(0.02);
     let tree = rt.accessibility_json().to_string();
     assert!(!tree.contains("Close the older CodeNomad still open"));
