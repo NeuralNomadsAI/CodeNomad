@@ -15,6 +15,8 @@ mod prune_tests;
 #[cfg(test)]
 mod tests;
 mod trim;
+#[cfg(test)]
+mod trim_tests;
 
 use super::{
     js::{Js, canonical_object, mask_for_writing, unmask_lone_surrogates},
@@ -33,6 +35,11 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
+
+/// The plugin's `id` schema: 1 to 256 UTF-16 units.
+fn is_id(value: &str) -> bool {
+    (1..=256).contains(&value.encode_utf16().count())
+}
 
 /// The session a cleanup may touch: it must still be where the caller owns it.
 pub(super) struct Target<'a> {
