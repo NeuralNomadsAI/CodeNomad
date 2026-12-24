@@ -13,7 +13,6 @@ pub(super) struct PendingActivation {
     location_epoch: u64,
     name: String,
     scope: Scope,
-    enabled: bool,
     rx: Receiver<Result<ActivationResult, ActionError>>,
 }
 
@@ -65,7 +64,6 @@ fn settled_barrier_keeps_catalog_locked_until_local_activation_is_applied() {
             location_epoch: panel.location_epoch,
             name: "blender-plugin".into(),
             scope: Scope::Global,
-            enabled: false,
             rx,
         });
         // Model the frame where the barrier has settled but poll_writes missed the reply.
@@ -114,13 +112,6 @@ impl PluginsPanel {
             if !plugins::location_matches(&item.directory, &snap.directory) {
                 continue;
             }
-            let managed = snap
-                .configured_sources
-                .iter()
-                .any(|s| s.target == item.spec && s.managed_by_codenomad);
-            if managed {
-                continue;
-            }
             let loaded = snap.runtime.iter().any(|r| match &r.source {
                 plugins::RuntimeSource::Package { target, .. } => target == &item.spec,
                 _ => false,
@@ -145,7 +136,6 @@ impl PluginsPanel {
         plugin_id: String,
         scope: Scope,
         enabled: bool,
-        managed_by_codenomad: bool,
         wake: &rune::Waker,
     ) {
         if self.mutations_locked() || !self.visible || !self.expanded {
@@ -194,19 +184,12 @@ impl PluginsPanel {
             location_epoch: self.location_epoch,
             name: plugin_id.clone(),
             scope,
-            enabled,
             rx,
         });
         platform::spawn(async move {
-            let outcome = plugins::set_activation(
-                &backend,
-                &directory,
-                &plugin_id,
-                scope,
-                enabled,
-                managed_by_codenomad,
-            )
-            .await;
+            let outcome =
+                plugins::set_activation(&backend, &directory, &plugin_id, scope, enabled, false)
+                    .await;
             let status = outcome.as_ref().map(|_| ()).map_err(Clone::clone);
             let _ = tx.send(outcome).await;
             guard.finish(status);
@@ -216,7 +199,6 @@ impl PluginsPanel {
     pub(in crate::shell) fn apply_missions_activation(
         &mut self,
         backend: &Backend,
-        enabled: bool,
         outcome: Result<ActivationResult, ActionError>,
     ) {
         let same_workspace = self.backend.as_ref().is_some_and(|cur| {
@@ -245,18 +227,6 @@ impl PluginsPanel {
                         && (target.exists || reload_pending)
                         && target.expected_revision.is_none()
                 });
-                if enabled
-                    && reload_pending
-                    && snap
-                        .controls
-                        .iter()
-                        .any(|c| c.id == plugins::MISSIONS_PLUGIN_ID && c.managed_by_codenomad)
-                {
-                    self.runtime_unconfirmed
-                        .insert(plugins::MISSIONS_PLUGIN_ID.to_owned());
-                } else if !enabled {
-                    self.runtime_unconfirmed.remove(plugins::MISSIONS_PLUGIN_ID);
-                }
                 self.prune_loaded_installs(&snap);
                 self.revoke_consent();
                 self.snapshot = Some(snap);
@@ -456,17 +426,6 @@ impl PluginsPanel {
                             missing_revisions.then_some(pending.scope);
                         self.revision_retry_at = None;
                         self.revision_retries = 0;
-                        if pending.enabled
-                            && reload_pending
-                            && snap
-                                .controls
-                                .iter()
-                                .any(|c| c.id == pending.name && c.managed_by_codenomad)
-                        {
-                            self.runtime_unconfirmed.insert(pending.name.clone());
-                        } else if !pending.enabled {
-                            self.runtime_unconfirmed.remove(&pending.name);
-                        }
                         self.prune_loaded_installs(&snap);
                         self.revoke_consent();
                         self.snapshot = Some(snap);

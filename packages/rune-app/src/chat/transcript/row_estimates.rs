@@ -47,7 +47,9 @@ fn row_paints_visible(
     match row.role.as_str() {
         "user" | "compaction" | "system" => true,
         "shell" => {
-            row.parts.iter().any(|part| matches!(part, Part::Shell(_)))
+            row.parts
+                .iter()
+                .any(|part| matches!(part, Part::Shell(_) | Part::TooLarge))
                 || tools::shell_fallback(row).is_some()
         }
         _ => {
@@ -67,7 +69,7 @@ fn row_paints_visible(
                 }
                 let visible = match part {
                     Part::Text(body) => !body.text.trim().is_empty(),
-                    Part::Skill(_) | Part::File(_) => true,
+                    Part::Skill(_) | Part::File(_) | Part::TooLarge => true,
                     Part::Tool(tool) => match groups.as_mut() {
                         None => tools::visible(s, &row.id, tool),
                         Some((row_index, g, memo)) => {

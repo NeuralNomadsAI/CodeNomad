@@ -9,7 +9,7 @@ use super::{
     media_stream::{reserve_tight, target_capacity, write_json_bounded, write_message_with_media},
     project::ReadError,
     storage::MESSAGE_LIMIT,
-    user_files::{UserFilesProjection, project_stored_user_files},
+    user_files::{USER_MESSAGE_INPUT, UserFilesProjection, project_stored_user_files},
     window::{MAX_PLAIN_WIRE_BYTES, WINDOW_BYTES, WINDOW_DOM_PEAK_CAP},
     window_filter::{WindowFilter, strip_hidden_assistant_parts},
     window_rows::{MAX_MSG_DOM_BYTES, ReconstructOutcome, SelectedRow, parts_sql, reconstruct_row_json},
@@ -22,6 +22,12 @@ use std::{
 };
 
 const MESSAGE_BYTES: usize = MESSAGE_LIMIT as usize;
+
+/// Stored size above which a row is returned as a stand-in instead of read.
+pub(super) fn stored_limit(kind: &str, reference_files: bool) -> i64 {
+    // A user row read by reference leaves its files in place.
+    if reference_files && kind == "user" { USER_MESSAGE_INPUT } else { MESSAGE_LIMIT }
+}
 
 /// Why a window stops before it is complete.
 pub(super) enum Stop {
@@ -147,7 +153,10 @@ impl<'a> Projector<'a> {
             return Err(ReadError::Cancelled.into());
         }
         if self.boundary.contains(&row.seq) {
-            return self.shell(row);
+            return self.stand_in(row, false);
+        }
+        if row.bytes > stored_limit(&row.kind, self.reference_files) {
+            return self.stand_in(row, true);
         }
         let row_bytes = usize::try_from(row.bytes).unwrap_or(usize::MAX);
         let dom_budget = MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(held).saturating_sub(row_bytes));
@@ -157,7 +166,7 @@ impl<'a> Projector<'a> {
         if self.reference_files && row.kind == "user" {
             return self.user_files(row, dom_budget);
         }
-        if row.bytes < 0 || row.bytes > MESSAGE_LIMIT {
+        if row.bytes < 0 {
             return Err(Stop::Blocked("unsupported_storage"));
         }
         let (mut parsed, dom_used) = match reconstruct_row_json(
@@ -241,6 +250,8 @@ impl<'a> Projector<'a> {
             self.cancelled,
         ) {
             UserFilesProjection::Ok { data, float_count, dom_used } => (data, float_count, dom_used),
+            // Its text alone is over the limit.
+            UserFilesProjection::UnsupportedStorage if row.bytes > MESSAGE_LIMIT => return self.stand_in(row, true),
             UserFilesProjection::UnsupportedStorage => return Err(Stop::Blocked("unsupported_storage")),
             UserFilesProjection::Cancelled => return Err(ReadError::Cancelled.into()),
             UserFilesProjection::Fallback(c) => return Err(fallback(c)),
@@ -256,25 +267,40 @@ impl<'a> Projector<'a> {
         Ok(Projected { message, media: None, bytes, text_bytes: bytes, floats, usage_keys: false, dom_used })
     }
 
-    fn shell(&self, row: &SelectedRow) -> Result<Projected, Stop> {
-        let created = self.conn.query_row(
-            "SELECT json_extract(data,'$.time.created') FROM session_message WHERE session_id=? AND id=?",
+    /// A message with its place and times only, read without its content: the empty shell of a
+    /// hidden row, or with `too_large` the notice shown for an oversized one.
+    fn stand_in(&self, row: &SelectedRow, too_large: bool) -> Result<Projected, Stop> {
+        let times = self.conn.query_row(
+            "SELECT json_extract(data,'$.time.created'), json_extract(data,'$.time.completed') \
+             FROM session_message WHERE session_id=? AND id=?",
             rusqlite::params![self.session_id, row.id],
             |r| {
-                Ok(match r.get_ref(0)? {
-                    ValueRef::Integer(i) => json!(i),
-                    ValueRef::Real(f) => json!(f),
-                    _ => json!(0),
-                })
+                let number = |column| {
+                    Ok::<_, rusqlite::Error>(match r.get_ref(column)? {
+                        ValueRef::Integer(i) => Some(json!(i)),
+                        ValueRef::Real(f) => Some(json!(f)),
+                        _ => None,
+                    })
+                };
+                Ok((number(0)?, number(1)?))
             },
         );
-        let created = match created {
-            Ok(created) => created,
+        let (created, completed) = match times {
+            Ok(times) => times,
             Err(rusqlite::Error::QueryReturnedNoRows) => return Err(Stop::Blocked("conflict")),
             Err(_) if (self.cancelled)() => return Err(ReadError::Cancelled.into()),
             Err(_) => return Err(fallback("window_shell_query")),
         };
-        let mut message = json!({ "id": row.id, "type": "idle", "time": { "created": created } });
+        let mut message = json!({ "id": row.id, "type": "idle", "time": { "created": created.unwrap_or(json!(0)) } });
+        if too_large {
+            message["type"] = row.kind.clone().into();
+            message["tooLarge"] = true.into();
+            // The reader requires a user message's text.
+            message["text"] = "".into();
+            if let Some(completed) = completed {
+                message["time"]["completed"] = completed;
+            }
+        }
         let floats = check_and_normalize_json(&mut message).map_err(fallback)?;
         if !message.as_object().is_some_and(valid_window_message_fields) {
             return Err(fallback("window_message_schema"));

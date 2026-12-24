@@ -10,7 +10,6 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::Path as RoutePath,
     http::{HeaderMap, StatusCode as Status, header},
     routing::{get, post},
 };
@@ -152,57 +151,48 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
     let rpc_root = root.clone();
     let loc_root = root.clone();
 
-    let fake_opencode = Router::new()
-        .route(
-            "/api/location",
-            get(move || {
-                let loc = loc_root.clone();
-                async move { Json(json!({"directory": loc, "project": {"id": "proj_1", "canonical": loc}})) }
-            }),
-        )
-        .route(
-            "/api/plugin",
-            get(|| async { Json(json!({"data": [{"id": "codenomad.missions", "state": {"status": "active"}}]})) }),
-        )
-        .route("/api/experimental/automation", get(|| async { Json(json!({"data": []})) }))
-        .route(
-            "/api/rpc/codenomad.missions/{method}",
-            post(move |RoutePath(method): RoutePath<String>, Json(body): Json<Value>| {
-                let mut guard = rpc_state.lock().unwrap();
-                let output = match method.as_str() {
-                    "inventory" => {
-                        let offset = body["input"]["offset"].as_u64().unwrap_or(0) as usize;
-                        if let Some(target_id) = body["input"]["missionID"].as_str() {
-                            let rows: Vec<Value> = (0..guard.total)
-                                .map(|i| guard.doc(&rpc_root, i))
-                                .filter(|doc| doc["id"] == target_id)
-                                .collect();
-                            json!({"order": guard.order(), "total": rows.len(), "missions": rows})
-                        } else {
-                            let end = (offset + 50).min(guard.total);
-                            let rows: Vec<Value> = if offset < guard.total {
-                                (offset..end).map(|i| guard.doc(&rpc_root, i)).collect()
-                            } else {
-                                vec![]
-                            };
-                            json!({"order": guard.order(), "total": guard.total, "missions": rows})
-                        }
-                    }
-                    "control" => {
-                        rpc_controls.fetch_add(1, Ordering::SeqCst);
-                        let target_id = body["input"]["missionID"].as_str().unwrap();
-                        let idx: usize = target_id.strip_prefix("msn_").unwrap().parse().unwrap();
-                        let action = body["input"]["action"].as_str().unwrap();
-                        guard.revision_bump += 1;
-                        guard.paused_index = if action == "pause" { Some(idx) } else { None };
-                        let doc = guard.doc(&rpc_root, idx);
-                        json!({"affectedIDs": [target_id], "mission": doc})
-                    }
-                    other => panic!("unexpected Mission RPC {other}"),
-                };
-                async move { Json(json!({"output": output})) }
-            }),
-        );
+    let fake_opencode = Router::new().route(
+        "/api/location",
+        get(move || {
+            let loc = loc_root.clone();
+            async move { Json(json!({"directory": loc, "project": {"id": "proj_1", "canonical": loc}})) }
+        }),
+    );
+    let engine = move |method: &str, input: Value| {
+        let mut guard = rpc_state.lock().unwrap();
+        let output = match method {
+            "inventory" => {
+                let offset = input["offset"].as_u64().unwrap_or(0) as usize;
+                if let Some(target_id) = input["missionID"].as_str() {
+                    let rows: Vec<Value> = (0..guard.total)
+                        .map(|i| guard.doc(&rpc_root, i))
+                        .filter(|doc| doc["id"] == target_id)
+                        .collect();
+                    json!({"order": guard.order(), "total": rows.len(), "missions": rows})
+                } else {
+                    let end = (offset + 50).min(guard.total);
+                    let rows: Vec<Value> = if offset < guard.total {
+                        (offset..end).map(|i| guard.doc(&rpc_root, i)).collect()
+                    } else {
+                        vec![]
+                    };
+                    json!({"order": guard.order(), "total": guard.total, "missions": rows})
+                }
+            }
+            "control" => {
+                rpc_controls.fetch_add(1, Ordering::SeqCst);
+                let target_id = input["missionID"].as_str().unwrap();
+                let idx: usize = target_id.strip_prefix("msn_").unwrap().parse().unwrap();
+                let action = input["action"].as_str().unwrap();
+                guard.revision_bump += 1;
+                guard.paused_index = if action == "pause" { Some(idx) } else { None };
+                let doc = guard.doc(&rpc_root, idx);
+                json!({"affectedIDs": [target_id], "mission": doc})
+            }
+            other => panic!("unexpected Mission RPC {other}"),
+        };
+        (Status::OK, json!({"output": output}))
+    };
     let opencode_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let opencode_addr = opencode_listener.local_addr().unwrap();
     let opencode_task = tokio::spawn(async move { axum::serve(opencode_listener, fake_opencode).await.unwrap() });
@@ -226,6 +216,9 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
         files::watch::Watches::new(tx),
     );
     upstream_app.mission_reads = true;
+    let record = codenomad_missions::Store::in_memory().unwrap();
+    assert!(upstream_app.missions.set(Arc::new(crate::shared::panic_guard::Lock::new(record))).is_ok());
+    assert!(upstream_app.mission_script.set(Box::new(engine)).is_ok());
     upstream_app.inner.lock().unwrap().workspaces.push(Workspace {
         id: wid,
         path: root.clone(),

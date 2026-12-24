@@ -5,7 +5,6 @@ import {randomUUID} from 'node:crypto'
 import {args,privateManifest,requirePrivateCli,withNative} from './live-access.mjs'
 export async function seedRealHistory(native,manifest) {
   assert.equal(manifest.project,native.project)
-  assert(manifest.pluginActive,'history plugin must be active in the disposable Location')
   const transfer=(await native.read(`/api/experimental/session/${manifest.sessionID}/export`)).data
   assert.equal(transfer.messages.length,0,'seed only a newly created empty test session')
   const prefix=randomUUID().replaceAll('-','').slice(0,18)
@@ -15,14 +14,12 @@ export async function seedRealHistory(native,manifest) {
     permissions:[{action:'*',resource:'*',effect:'deny'}],time:{...transfer.info.time,idle:Date.now()}}
   const imported=(await native.read('/api/experimental/session/import',{method:'POST',body:JSON.stringify({info,messages,location:{directory:manifest.project}})})).data
   assert.deepEqual(imported.permissions,[{action:'*',resource:'*',effect:'deny'}])
-  const query=new URLSearchParams({'location[directory]':manifest.project})
-  const page=(await native.read(`/api/rpc/codenomad.session-pruning/window?${query}`,{method:'POST',body:JSON.stringify({input:{sessionID:imported.id,target:{kind:'latest'}}})})).output
-  assert.equal(page.status,'window');assert.equal(page.messages.length,200)
-  assert.equal(page.messages[0].id,messages[400].id)
+  const stored=(await native.read(`/api/experimental/session/${imported.id}/export`)).data.messages
+  assert.equal(stored.length,600);assert.equal(stored[400].id,messages[400].id)
   const next={profile:manifest.profile,project:manifest.project,sessionID:imported.id,info:imported,
-    pluginActive:manifest.pluginActive,seedIDs:messages.map(m=>m.id),seedCount:600}
+    seedIDs:messages.map(m=>m.id),seedCount:600}
   await writeFile(path.join(manifest.profile,'seeded.json'),JSON.stringify(next))
-  console.log(JSON.stringify({type:'REAL_HISTORY_SEEDED',rows:600,pageRows:200,permissions:'deny-all',manifest:path.join(manifest.profile,'seeded.json')}))
+  console.log(JSON.stringify({type:'REAL_HISTORY_SEEDED',rows:600,permissions:'deny-all',manifest:path.join(manifest.profile,'seeded.json')}))
   return {...native,...next}
 }
 if(args.includes('--seed')){

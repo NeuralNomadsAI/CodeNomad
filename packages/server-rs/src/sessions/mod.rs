@@ -36,17 +36,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::Shared;
 
-/// The history path's Location readiness (catalogue, then presence challenge), shared with Direct delivery.
-pub(crate) async fn prepare_location(
-    app: &Shared,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
-    directory: &str,
-    deadline: tokio::time::Instant,
-    still_valid: impl Fn() -> bool,
-) {
-    let _ = history::prepare(app, endpoint, directory, deadline, still_valid).await;
-}
-
 async fn api_not_found() -> Response {
     (Status::NOT_FOUND, Json(json!({ "message": "Not Found" }))).into_response()
 }

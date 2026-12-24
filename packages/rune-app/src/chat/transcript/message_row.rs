@@ -46,7 +46,8 @@ pub(super) fn build_message_with_groups(
             .next_if(|block| block.part == index)
             .map(|block| block.marker)
     };
-    if m.role == "shell" {
+    let too_large = m.parts.contains(&Part::TooLarge);
+    if m.role == "shell" && !too_large {
         let card = if let Some(shell) = m.parts.iter().find_map(|part| match part {
             Part::Shell(shell) => Some(shell),
             _ => None,
@@ -174,6 +175,23 @@ pub(super) fn build_message_with_groups(
             attachments::file_chip(s, file)
         }
     };
+
+    if too_large {
+        let notice = wrap_passage(
+            text(t("toolCall.output.tooLarge")).role("status"),
+            format!("too-large-{}", m.id),
+            None,
+            marker((!is_user).then_some(0)),
+        );
+        let block = if is_user {
+            transcript::message_card(m.id.clone(), true, make_header(false, &m.id)).child(notice)
+        } else {
+            let header = Some(make_header(true, &m.id));
+            transcript::message_block(m.id.clone())
+                .child(transcript::assistant_content_card(header).child(notice))
+        };
+        return (block, true);
+    }
 
     if is_user {
         let mut view = transcript::message_card(m.id.clone(), true, make_header(false, &m.id));
@@ -439,7 +457,8 @@ pub(super) fn build_message_with_groups(
             | Part::Shell(_)
             | Part::Skill(_)
             | Part::File(_)
-            | Part::PriorUsage(_) => {}
+            | Part::PriorUsage(_)
+            | Part::TooLarge => {}
         }
     }
     flush_content(&mut items, &mut pending_content, &mut streaming_segment);

@@ -156,7 +156,7 @@ fn image_calls(tool: &Value, seq: i64, part: usize, paths: &Paths, calls: &mut V
         let metadata = &state["metadata"];
         let status = status(&state["status"]);
         let stem = match metadata["path"].as_str() {
-            Some(path) if status == "completed" => Some(paths.norm(path)?),
+            Some(path) if status == "completed" => paths.norm(path).ok(),
             _ => None,
         };
         let job = metadata["jobID"].as_str().filter(|job| !crate::shared::js_trim(job).is_empty()).map(str::to_owned);
@@ -171,7 +171,7 @@ fn image_calls(tool: &Value, seq: i64, part: usize, paths: &Paths, calls: &mut V
             let status = status(&entry["status"]);
             let stem = match input["path"].as_str() {
                 Some(path) if status == "completed" && !home_relative(path) => {
-                    paths.resolve(path)?.map(|file| paths.stem_of(&file)).transpose()?
+                    paths.resolve(path).ok().flatten().and_then(|file| paths.stem_of(&file).ok())
                 }
                 _ => None,
             };

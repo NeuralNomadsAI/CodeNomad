@@ -11,9 +11,8 @@ Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust serve
 | Owner | Responsibilities |
 |---|---|
 | OpenCode | Sessions, messages, permission evaluation and settlement, Forms, Shell, instructions and PTYs |
-| Rust server | Logical workspaces, worktree authorization, Git, proxy, settings, permission block ownership, auth, speech, events and automation bridge |
+| Rust server | Logical workspaces, worktree authorization, Git, proxy, settings, permission block ownership, auth, speech, events, agent tools, Missions, stored history, memory and automation bridge |
 | Rune | App state, rendering and user interaction; platform adapters for windows, files, notifications and previews |
-| Bundled OpenCode plugins | Session pruning and history contracts, Missions, memory and automation |
 
 Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Application-host preview paths use an opaque sandbox. A saved-server SideCar on a per-token `*.preview.localhost` host retains its isolated origin with `allow-same-origin`. Local SideCars are trusted tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 

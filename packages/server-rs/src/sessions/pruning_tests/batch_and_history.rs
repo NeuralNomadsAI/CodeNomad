@@ -3,41 +3,6 @@ use crate::worktrees::fence;
 use super::*;
 
 #[tokio::test]
-async fn history_disconnect_cancels_both_upstream_reads_and_admits_the_next_session() {
-    let h = Harness::new(true).await;
-    let (started, finished) = {
-        let mut mock = h.mock.lock().unwrap();
-        mock.pause_rpc = true;
-        (mock.rpc_started.clone(), mock.rpc_finished.clone())
-    };
-    for action in ["window", "outline"] {
-        let start = |session: &str| {
-            let client = h.client.clone();
-            let url = h.url(&format!("/session-history/{action}"));
-            let mut input = json!({"sessionID":session});
-            if action == "window" {
-                input["target"] = json!({"kind":"latest"});
-            }
-            tokio::spawn(async move { client.post(url).json(&input).send().await })
-        };
-        let stale = start("ses_old");
-        tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
-        stale.abort();
-        let _ = stale.await;
-        tokio::time::timeout(Duration::from_secs(2), finished.notified())
-            .await
-            .expect("client disconnect must drop the pending native RPC");
-        let next = start("ses_new");
-        tokio::time::timeout(Duration::from_secs(2), started.notified())
-            .await
-            .expect("the next session must obtain the released history capacity");
-        next.abort();
-        let _ = next.await;
-        tokio::time::timeout(Duration::from_secs(2), finished.notified()).await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     let h = Harness::new(true).await;
     let rev_a = rev('a');
@@ -129,7 +94,7 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     assert_eq!(null_loc.json::<Value>().await.unwrap()["results"][0]["result"]["reason"], "unavailable");
     h.mock.lock().unwrap().session_location_null = false;
 
-    // 4. Schedule carrier refuses batch before RPC; deletion fence returns 409.
+    // 4. Schedule carrier refuses the batch; deletion fence returns 409.
     {
         let mut g = h.mock.lock().unwrap();
         g.writes.clear();

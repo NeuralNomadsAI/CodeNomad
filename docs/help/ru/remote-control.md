@@ -109,7 +109,6 @@ codenomad-rs serve --remote-control
 | Страницы SideCar и WebSocket (`/sidecars/`) | Туннель блокирует и страницы, и WebSocket. Браузер, сопряжённый по прямому HTTPS, может работать с ними, если на хосте включено [**Открывать SideCars по HTTPS**](browser-sidecars.md#register-sidecar) в **Настройки → SideCars**. |
 | Регистрация SideCar (`/api/sidecars`) | Доступно сопряжённым устройствам и локальным клиентам. |
 | Содержимое веб-предпросмотра | [Открытие браузера сессии](browser-sidecars.md#session-browser) |
-| Мост автоматизации | Для `/api/opencode-plugin/` используйте слушатель на loopback хоста. |
 | Обновления соединения до WebSocket | Доступны для веб-предпросмотра, а на сопряжённых устройствах — и для [голосовых разговоров в реальном времени](voice.md#conversation). |
 
 ## Ретранслятор и конфиденциальность {#relay-privacy}

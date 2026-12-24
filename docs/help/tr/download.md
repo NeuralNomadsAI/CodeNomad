@@ -22,7 +22,7 @@ Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssemb
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 
-Grafik arayüzü olmadan CodeNomad kurmak için platformunuza uygun arşivi indirin. Her arşiv `codenomad-rs`, web arayüzü ve eklentileri içerir.
+Grafik arayüzü olmadan CodeNomad kurmak için platformunuza uygun arşivi indirin. Her arşiv `codenomad-rs` ve web arayüzünü içerir.
 
 | Platform | İndirme |
 | --- | --- |

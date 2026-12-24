@@ -70,10 +70,21 @@ async fn fixture(
     (rt, ready, prompt)
 }
 
-async fn exercise(action: Action, fail: bool) {
+/// `too_large`: the window holds only the stand-in of a prompt too large to be sent.
+async fn exercise(action: Action, fail: bool, too_large: bool) {
     let http = Http::new().await;
     let (mut rt, ready, prompt) = fixture(&http, matches!(action, Action::EditShared)).await;
     let original = prompt["text"].as_str().unwrap();
+    if too_large {
+        rt.update(|s, _| {
+            s.messages = history::decode(json!({
+                "status":"window","latest":true,"older":null,"newer":null,
+                "messages":[{"id":"prompt","type":"user","time":{"created":1},"tooLarge":true,"text":""}]
+            }))
+            .unwrap()
+            .rows;
+        });
+    }
     let resident = rt.state.messages[0].body.len();
     rt.update(|s, tx| {
         if fail {
@@ -135,6 +146,15 @@ async fn exercise(action: Action, fail: bool) {
             Action::Edit | Action::EditShared => message_actions::poll(s, tx),
         });
     });
+    // Refused: nothing is reverted, whatever is read again afterwards.
+    let after = std::time::Duration::from_millis(80);
+    if fail && let Ok(request) = tokio::time::timeout(after, http.accept()).await {
+        assert!(
+            !request.header.starts_with("POST "),
+            "{action:?}: {}",
+            request.header
+        );
+    }
     let draft = &rt.state.draft.text;
     let expected = if fail { "draft" } else { original };
     assert!(
@@ -147,28 +167,42 @@ async fn exercise(action: Action, fail: bool) {
 
 #[test]
 fn palette_restores_full_prompt() {
-    platform::block_on(exercise(Action::Palette, false));
+    platform::block_on(exercise(Action::Palette, false, false));
 }
 
 #[test]
 fn slash_undo_restores_full_prompt() {
-    platform::block_on(exercise(Action::Slash, false));
+    platform::block_on(exercise(Action::Slash, false, false));
 }
 
 #[test]
 fn edit_menu_restores_full_prompt() {
-    platform::block_on(exercise(Action::Edit, false));
+    platform::block_on(exercise(Action::Edit, false, false));
 }
 
 #[test]
 fn edit_menu_restores_prompt_from_shared_window() {
-    platform::block_on(exercise(Action::EditShared, false));
+    platform::block_on(exercise(Action::EditShared, false, false));
 }
 
 #[test]
 fn failures_preserve_the_draft() {
     for action in [Action::Palette, Action::Slash, Action::Edit] {
-        platform::block_on(exercise(action, true));
+        platform::block_on(exercise(action, true, false));
+    }
+}
+
+#[test]
+fn undo_and_edit_of_a_too_large_prompt_read_its_stored_text() {
+    for action in [Action::Palette, Action::Edit] {
+        platform::block_on(exercise(action, false, true));
+    }
+}
+
+#[test]
+fn an_unreadable_too_large_prompt_is_not_reverted() {
+    for action in [Action::Palette, Action::Edit] {
+        platform::block_on(exercise(action, true, true));
     }
 }
 

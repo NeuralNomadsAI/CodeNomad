@@ -168,7 +168,7 @@ impl Reader<'_> {
             }
             Item::Image(image) => {
                 let file = match &image.name {
-                    Some(name) => self.paths.resolve(name)?,
+                    Some(name) => self.paths.resolve(name).unwrap_or_default(),
                     None => None,
                 };
                 let inside = file.as_deref().filter(|file| self.paths.inside(file).is_some());

@@ -44,19 +44,6 @@ pub fn developer(input: &Value) -> Result<Value> {
     }
 }
 
-pub fn browser(input: &Value) -> Result<Value> {
-    let value = object(input, "Browser input must be an object")?;
-    match value.get("action").and_then(Value::as_str) {
-        Some(action @ ("open" | "navigate")) => match value.get("url") {
-            Some(Value::String(url)) => Ok(json!({ "action": action, "url": url })),
-            _ => Err(format!("{action} requires url")),
-        },
-        Some("snapshot") => scope(value, "snapshot"),
-        Some("screenshot") => Ok(json!({ "action": "screenshot" })),
-        _ => page(value, "snapshot")?.ok_or_else(|| "Unsupported browser action".into()),
-    }
-}
-
 /// `inspectionScope`: an optional ref and a trimmed-non-empty query.
 fn scope(value: &Object, action: &str) -> Result<Value> {
     let mut out = json!({ "action": action });
@@ -263,14 +250,6 @@ mod tests {
         ] {
             assert_eq!(ok(json!({"action":"press","key":key}))["key"], key, "{key}");
         }
-        assert_eq!(
-            browser(&json!({"action":"open","url":"https://x.invalid"})).unwrap(),
-            json!({"action":"open","url":"https://x.invalid"})
-        );
-        assert_eq!(
-            browser(&json!({"action":"snapshot","query":"Save"})).unwrap(),
-            json!({"action":"snapshot","query":"Save"})
-        );
     }
 
     #[test]
@@ -337,12 +316,5 @@ mod tests {
             "wait timeout must be a whole number of milliseconds from 0 to 15000"
         );
         assert_eq!(refused(json!({"action":"nope"})), "Unsupported native automation action");
-        assert_eq!(browser(&Value::Null).unwrap_err(), "Browser input must be an object");
-        assert_eq!(browser(&json!({"action":"navigate"})).unwrap_err(), "navigate requires url");
-        assert_eq!(
-            browser(&json!({"action":"click"})).unwrap_err(),
-            "click requires ref: a ref from the latest snapshot"
-        );
-        assert_eq!(browser(&json!({"action":"restart"})).unwrap_err(), "Unsupported browser action");
     }
 }

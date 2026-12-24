@@ -209,7 +209,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
             }
         }
         let app_generation = status(&app, "connecting", None);
-        // Reacquire the shared daemon on every subscription and prepare its bundled plugins.
+        // Reacquire the shared daemon on every subscription.
         let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
         let endpoint = tokio::select! {
             biased;
@@ -228,12 +228,6 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 }
             },
         };
-        tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => return,
-            _ = app.native.wait_retired(&endpoint) => continue,
-            _ = tokio::time::timeout(Duration::from_secs(20), crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)) => {}
-        }
         let mut keep_connection = false;
         let mut disconnect_reason = String::from("Shared OpenCode event stream ended");
         let Ok(event_url) = endpoint.url.join("/api/event") else {
@@ -340,8 +334,6 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     connected = true;
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
-                    // Reference: bundled plugins are provisioned on every OpenCode connection.
-                    crate::bundled_plugins::lifecycle::connected();
                     crate::extensions::opencode_files::CHANGED.notify_one();
                     if let Some(stream) = event["data"]["stream"].as_str() {
                         followed = Some(stream.to_owned());

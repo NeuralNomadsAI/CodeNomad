@@ -1,5 +1,4 @@
-//! `tools.codenomad.session_search` as this server gives it: the plugin's definition, input, scope and words over the
-//! server's ranked search (`history/native/search`).
+//! `tools.codenomad.session_search` over the server's ranked search (`history/native/search`).
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -9,11 +8,9 @@ use tokio_util::sync::CancellationToken;
 use super::super::history;
 use crate::{Shared, opencode::Endpoint, worktrees::ownership};
 
-const DEFINITION: &str =
-    include_str!("../../../../opencode-plugins/src/opencode/session-pruning/session-search-tool.json");
+const DEFINITION: &str = include_str!("tool.json");
 const DEADLINE: Duration = Duration::from_secs(15);
 const READ: Duration = Duration::from_secs(4);
-/// The checks and the words below: keep in step with `session-pruning/history-ranked-service.ts`.
 const INVALID: &str = "Invalid session search input. Use query (1 to 200 characters), and optionally since and until (real dates, YYYY-MM-DD, since first), limit (1 to 20) and includeTechnical.";
 const UNAVAILABLE: &str = "Session search unavailable: unsupported_storage.";
 const MOVED: &str = "Session search caller location changed";
@@ -23,7 +20,7 @@ pub fn definition() -> Value {
     serde_json::from_str(DEFINITION).expect("the shared tool definition")
 }
 
-/// The text the plugin returns, or its error. `folder` is the one the call came to.
+/// The text the call returns, or its error. `folder` is the one the call came to.
 pub async fn call(
     app: &Shared,
     session: &str,
@@ -50,7 +47,6 @@ fn request(input: &Value) -> Result<Value, &'static str> {
     if request.keys().any(|field| !FIELDS.contains(&field.as_str())) {
         return Err(INVALID);
     }
-    // The plugin sets its own.
     request.remove("version");
     let query = request.get("query").and_then(Value::as_str);
     if !query.is_some_and(|query| (1..=200).contains(&query.encode_utf16().count())) {
@@ -81,7 +77,7 @@ struct Caller {
     project: String,
 }
 
-/// Where the conversation is now, checked as the plugin does and against the folders this server serves.
+/// Where the conversation is now, checked against the folders this server serves.
 async fn caller(app: &Shared, endpoint: &Endpoint, session: &str, folder: &str) -> Result<Caller, String> {
     let unread = || "Session search could not read the calling conversation".to_owned();
     let record = crate::opencode::session_record_with_timeout_at(app, endpoint, session, READ);
@@ -95,7 +91,7 @@ async fn caller(app: &Shared, endpoint: &Endpoint, session: &str, folder: &str) 
     let Some(directory) = directory.filter(|_| owned).map(str::to_owned) else {
         return Err("Session location is not owned".to_owned());
     };
-    // As the plugin, whose location is the folder it serves (`sameLocation`).
+    // The call is that of one folder.
     let served = super::location_of(app, endpoint, folder, READ).await.ok_or_else(unread)?;
     let project = served["project"]["id"].as_str().ok_or_else(unread)?.to_owned();
     if served["directory"] != directory.as_str() || record["projectID"] != project.as_str() {
@@ -119,8 +115,7 @@ async fn search(
     let turn = TURN.acquire().await;
     let directory = &before.directory;
     let asked = Instant::now();
-    let found =
-        history::native_search(app, &endpoint, "historyRanked", request, directory, project, deadline, true).await;
+    let found = history::native_search(app, &endpoint, "historyRanked", request, directory, project, deadline).await;
     drop(turn);
     let after = caller(app, &endpoint, session, folder).await?;
     if after.directory != before.directory || after.project != before.project {

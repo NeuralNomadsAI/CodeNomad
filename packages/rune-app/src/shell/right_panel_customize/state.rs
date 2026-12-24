@@ -10,7 +10,6 @@ use rune_theme_codenomad::{catalogue, status_panel, toggle_sweep::Sweep};
 
 pub(super) struct MissionsActivationFlight {
     pub(super) backend: Backend,
-    pub(super) enabled: bool,
     pub(super) rx: Receiver<Result<ActivationResult, ActionError>>,
 }
 
@@ -109,11 +108,8 @@ fn start_missions_activation(s: &mut State, backend: Backend, directory: String,
     let (tx, rx) = bounded(1);
     let wake = s.wake.clone();
     let req_backend = backend.clone();
-    s.status_services.customize.missions_activation = Some(MissionsActivationFlight {
-        backend,
-        enabled,
-        rx,
-    });
+    s.status_services.customize.missions_activation =
+        Some(MissionsActivationFlight { backend, rx });
     platform::spawn(async move {
         let outcome = plugins::set_activation(
             &req_backend,
@@ -180,11 +176,9 @@ pub(in crate::shell) fn poll(s: &mut State) -> bool {
                 true,
             );
         }
-        s.status_services.plugins.apply_missions_activation(
-            &flight.backend,
-            flight.enabled,
-            outcome,
-        );
+        s.status_services
+            .plugins
+            .apply_missions_activation(&flight.backend, outcome);
     }
     if let Some((q_backend, q_dir, q_enabled)) = s
         .status_services

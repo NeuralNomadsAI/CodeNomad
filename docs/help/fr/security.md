@@ -29,7 +29,7 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 ## Sessions navigateur et révocation {#sessions}
 
-L’application de bureau ouvre et renouvelle sa session sur son propre serveur local sans rien demander, même si un mot de passe serveur est défini. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer.
+L’application de bureau ouvre et renouvelle sa session sur son propre serveur local sans rien demander, même si un mot de passe serveur est défini. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer. Si ce serveur s'arrête de façon inattendue, la fenêtre le redémarre et reprend la conversation.
 
 La connexion locale crée une session serveur opaque en mémoire et un cookie `codenomad_session` (ou le nom configuré) avec `HttpOnly`, `SameSite=Lax` et `Path=/`. Le cookie distinct de l’appareil appairé porte aussi `Secure`. Le cookie local reste valable sept jours, même si le navigateur redémarre ; redémarrer le serveur invalide les sessions en mémoire. Réauthentifiez-vous sur place lorsqu’on vous le demande, plutôt que de renvoyer les opérations qui ont échoué.
 

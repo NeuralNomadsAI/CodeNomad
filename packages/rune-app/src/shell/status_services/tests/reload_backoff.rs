@@ -33,7 +33,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         let req = http.accept().await;
@@ -90,7 +89,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
         s.status_services.plugins.toggle_activation(
             "acme-plugin".into(),
             Scope::Global,
-            false,
             false,
             &s.wake,
         );
@@ -163,7 +161,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
             "acme-plugin".into(),
             Scope::Project,
             false,
-            false,
             &s.wake,
         );
         http.accept()
@@ -226,7 +223,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         http.accept()
@@ -267,7 +263,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
         s.status_services.plugins.toggle_activation(
             "acme-plugin".into(),
             Scope::Project,
-            false,
             false,
             &s.wake,
         );
@@ -325,7 +320,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         http.accept()
@@ -381,7 +375,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
         s.status_services.plugins.toggle_activation(
             "acme-plugin".into(),
             Scope::Project,
-            false,
             false,
             &s.wake,
         );
@@ -445,7 +438,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
         missions_snap.targets[0].expected_revision = None;
         s.status_services.plugins.apply_missions_activation(
             &backend,
-            true,
             Ok(codenomad_client::plugins::ActivationResult {
                 snapshot: missions_snap,
                 reload_pending: true,
@@ -481,7 +473,6 @@ fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
             "acme-plugin".into(),
             Scope::Project,
             true,
-            false,
             &s.wake,
         );
         http.accept()

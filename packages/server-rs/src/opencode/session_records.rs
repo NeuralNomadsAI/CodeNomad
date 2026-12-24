@@ -214,11 +214,6 @@ pub(crate) async fn session_location_checked(
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or(SessionLocationError::LookupFailed)
 }
 
-pub async fn verify_mutation(app: &App, id: &str, directory: &str, record: &Value) -> Result<(), Error> {
-    let endpoint = app.native.endpoint().ok_or_else(upstream_error)?;
-    verify_mutation_at(app, &endpoint, id, directory, record).await
-}
-
 pub(crate) async fn verify_mutation_at(
     app: &App,
     endpoint: &Arc<Endpoint>,

@@ -75,7 +75,6 @@ if ! command -v jq >/dev/null; then
         esac ;;
       -e) test -f "${!#}" ;;
       -c) echo '[]' ;;
-      .connections) echo 1 ;;
       -cn) if [[ $* == *healthy:true* ]]; then echo '{"healthy":true}'; else echo "$*"; fi ;;
       *) return 99 ;;
     esac
@@ -89,7 +88,6 @@ chmod +x "$CNRS_HOME/releases/A/codenomad-rs"
 cp -r "$CNRS_HOME/releases/A" "$CNRS_HOME/current"
 printf 'server:\n  serverId: %s\n' "$uuid" > "$CNRS_STATE/host.data/config.yaml"
 echo "$uuid" > "$CNRS_STATE/host.data/config.yaml.server-id"
-echo '{"state":"provisioned","pid":1234,"expected":1,"features":[{"feature":"codenomad","ready":true}],"connections":1}' > "$CNRS_STATE/host.data/plugin-provision.json"
 fail=0
 check() {
   if "$@"; then echo "PASS $scenario"; else echo "FAIL $scenario"; fail=1; fi

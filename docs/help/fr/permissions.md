@@ -100,6 +100,6 @@ Ouvrez **Statut → Permissions** et dépliez **Règles Toujours autoriser** pou
 1. Vérifiez l’indicateur de connexion et reconnectez-vous au même backend/projet.
 2. Laissez la récupération réconcilier les demandes natives en attente ; les demandes connues et brouillons restent conservés si la couverture est incomplète.
 
-Les échecs temporaires de récupération sont réessayés en arrière-plan sans créer de notification. Si le plugin OpenCode intégré ne peut pas lister les demandes en attente, un seul avis par backend s’affiche dans l’onglet du navigateur jusqu’à ce que la récupération réussisse.
+Les échecs temporaires de récupération sont réessayés en arrière-plan sans créer de notification.
 
-Une réponse incomplète n’est pas une file vide faisant autorité, et un avis de plugin indisponible n’autorise pas à répéter un prompt, une réponse ou une approbation. Recharger la configuration peut annuler des Forms/autorisations natifs ; ne l’utilisez pas comme bouton d’actualisation habituel des demandes. Voir [Dépannage](troubleshooting.md) et [Configuration d’OpenCode](opencode.md).
+Une réponse incomplète n’est pas une file vide faisant autorité. Recharger la configuration peut annuler des Forms/autorisations natifs ; ne l’utilisez pas comme bouton d’actualisation habituel des demandes. Voir [Dépannage](troubleshooting.md) et [Configuration d’OpenCode](opencode.md).

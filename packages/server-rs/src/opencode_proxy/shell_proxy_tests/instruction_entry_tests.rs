@@ -34,7 +34,6 @@ async fn a_change_during_a_write_never_runs_a_second_writer_beside_it() {
         *h.native.stall_route.lock().unwrap() = None;
         h.app.instructions.invalidate();
         drop(h.app.instructions.client_write(SESSION));
-        h.app.instructions.writes(SESSION, Some("other"));
         let after = sync(&h, second);
         tokio::time::sleep(Duration::from_millis(200)).await;
         release.notify_one();
@@ -52,10 +51,9 @@ async fn a_change_to_the_memory_entry_never_gives_the_guide_again() {
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
     h.app.automation_pins.attach_window_for_test();
     sync(&h, false).await.unwrap();
-    // Memory is switched on, a client writes its entry, then the plugin does.
+    // Memory is switched on, then a client writes its entry.
     h.app.instructions.invalidate();
     drop(h.app.instructions.client_write(SESSION));
-    h.app.instructions.writes(SESSION, Some("other"));
     sync(&h, true).await.unwrap();
     assert_eq!(h.native.memory_writes.lock().unwrap().len(), 2, "the memory entry is written again");
     assert_eq!(h.native.guide_puts.load(std::sync::atomic::Ordering::Relaxed), 1);

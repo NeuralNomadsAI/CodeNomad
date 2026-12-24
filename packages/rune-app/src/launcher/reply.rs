@@ -486,18 +486,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     && (s.screen.is_launcher() || selected.as_deref() != Some(id.as_str()))
             }) {
                 dismiss_origin_panel(s, dismiss, tx);
-                if stale_connection {
-                    select_again(
-                        s,
-                        id,
-                        sel.ticket,
-                        sel.close_mission_reader,
-                        sel.mission_navigation,
-                        tx,
-                    );
-                } else {
-                    sessions::await_answer(s, id, step, sel);
-                }
+                sessions::await_answer(s, id, step, sel, stale_connection, tx);
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;
@@ -658,18 +647,24 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 } else if matches!(key, "sessionList.reload.error" | "rune.create_error") {
                     notify_error(s, Category::Sessions, key);
                 }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    if key == "rune.restore_error" && !s.screen.is_launcher() {
+                // Opening again under a conversation on screen failed: Retry takes it up.
+                if key == "rune.restore_error" && !s.screen.is_launcher() {
+                    #[cfg(target_arch = "wasm32")]
+                    {
                         s.phase = Phase::RestoreFailed;
-                        s.status_permissions.detach();
-                        if let Some(agent) = s.agent.as_mut() {
-                            agent.mark_scope_missing();
-                        }
                     }
-                    if !crate::platform::pairing::required(s) {
-                        crate::platform::pairing::observe(s);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        s.phase = Phase::Failed;
                     }
+                    s.status_permissions.detach();
+                    if let Some(agent) = s.agent.as_mut() {
+                        agent.mark_scope_missing();
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                if !crate::platform::pairing::required(s) {
+                    crate::platform::pairing::observe(s);
                 }
             }
         }

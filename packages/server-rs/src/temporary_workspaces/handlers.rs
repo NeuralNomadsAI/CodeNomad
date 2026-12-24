@@ -394,7 +394,6 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
     let endpoint =
         app.native.acquire(deadline).await.map_err(|r| error(Status::SERVICE_UNAVAILABLE, &r.to_string()))?;
-    crate::bundled_plugins::lifecycle::prepare(&app, &endpoint).await;
 
     let inventory = list_sessions(&app, &endpoint, &service_directory).await?;
     if only_if_empty && !inventory.in_folder.is_empty() {

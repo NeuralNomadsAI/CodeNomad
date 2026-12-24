@@ -42,7 +42,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
         "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
-        "/api/opencode-plugin/",
         "/sidecars/",
         "/previews/",
         "/api/push/",

@@ -29,7 +29,7 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 ## Browser sessions and revocation {#sessions}
 
-The desktop app opens and renews its session on its own local server without asking, even when a server password is set. Drafts stay open. Check the outcome of an action before retrying it.
+The desktop app opens and renews its session on its own local server without asking, even when a server password is set. Drafts stay open. Check the outcome of an action before retrying it. If that server stops unexpectedly, the window starts it again and takes the conversation back up.
 
 Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name) with `HttpOnly`, `SameSite=Lax` and `Path=/`. The separate paired-device cookie also has `Secure`. The local cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 

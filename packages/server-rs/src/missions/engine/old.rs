@@ -48,7 +48,10 @@ pub(super) async fn read(
     let home = |doc: &Value| switch::text(doc, "projectCanonical").to_owned();
     let gone: BTreeSet<String> = documents.iter().map(home).filter(|home| !Path::new(home).is_dir()).collect();
     for home in &gone {
-        log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} wait there: this folder is not here"));
+        log_file::warn(
+            "missions",
+            &format!("The Missions of CodeNomad 1.x of {home} wait there: this folder is not here"),
+        );
     }
     let live = documents.iter().filter(|doc| recent && switch::moves(doc) && !gone.contains(&home(doc)));
     let live = live.map(|doc| switch::text(doc, "id").to_owned()).collect();
@@ -83,7 +86,8 @@ fn rows(database: &Path) -> rusqlite::Result<(Old, Option<i64>)> {
         return Ok(Default::default());
     }
     let old = switch::key("codenomad-missions/");
-    let mut find = db.prepare("SELECT substr(key, length(?1) + 1), value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
+    let mut find =
+        db.prepare("SELECT substr(key, length(?1) + 1), value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
     let rows = find.query_map([old], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     let mut find = db.prepare(
         "SELECT substr(key, length(?1) + 1), CASE WHEN json_valid(value) THEN value ->> 'migratedAt' END

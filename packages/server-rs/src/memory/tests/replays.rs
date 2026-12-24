@@ -4,11 +4,11 @@ use crate::memory::{
     git::MemoryGit,
     lock,
     model::{self, Code, Entry},
-    routes, service,
+    service,
     store::{Mutation, Namespace, Store, ordered_json},
     yaml,
 };
-use axum::{Json, Router, http::StatusCode, routing::get};
+use axum::{Json, Router, routing::get};
 use serde_json::json;
 use std::{
     fs,
@@ -183,13 +183,13 @@ async fn queued_project_save_rechecks_session_location_inside_the_lock() {
     let save = tokio::spawn(async move {
         let command = json!({"action":"save","scope":"project",
             "content":{"title":"Queued","type":"fact","text":"Never published."}});
-        routes::bridge(&app, "memory-input", "ses_queued", Some(command)).await
+        service::execute(&app, &command, service::Target::Session("ses_queued".into()), false, None).await
     });
     wait_for_memory_lock_candidate(&base).await;
     *location.lock().unwrap() = new;
     held.release().await.unwrap();
 
-    assert_eq!(save.await.unwrap().unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(save.await.unwrap().unwrap_err().code, Code::Conflict);
     assert!(!store.directory.join(".git").join("refs").join("heads").join("main").exists());
     assert!(!store.directory.join("projects").exists());
     upstream.abort();

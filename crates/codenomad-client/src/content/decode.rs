@@ -75,6 +75,11 @@ fn projection_metadata(v: &Value, parts: &[Value]) -> Option<ProjectionMetadata>
 }
 
 pub fn decode(v: &Value) -> Result<Vec<Part>> {
+    if v["tooLarge"] == true {
+        let mut parts = vec![Part::TooLarge];
+        parts.extend(projection_metadata(v, &[]).map(Part::PriorUsage));
+        return Ok(parts);
+    }
     if v["type"] == "user" {
         return user::decode(v);
     }

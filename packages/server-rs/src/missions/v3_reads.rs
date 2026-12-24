@@ -1,4 +1,4 @@
-//! One Mission in one answer, and its long texts one at a time. Both engines answer through the `document` RPC.
+//! One Mission in one answer, and its long texts one at a time, both from the `document` method of the engine.
 use super::{
     v2_compat::{read_document, receipts, task_key, truncate_utf16},
     v2_compat_calendars::project_launch_when,
@@ -88,9 +88,7 @@ fn step(doc: &Value, node: &Value) -> Value {
             "childMissionID", "createdAt", "updatedAt",
         ],
     );
-    // The plugin sends the length of a brief instead of the brief.
-    let brief = node["briefDescriptor"]["characters"].as_u64().or_else(|| node["brief"].as_str().map(units));
-    step["texts"] = texts([("brief", brief)]);
+    step["texts"] = texts([("brief", node["brief"].as_str().map(units))]);
     step["results"] = task_results(doc, node["key"].as_str().unwrap_or_default())
         .iter()
         .map(|result| {
@@ -139,7 +137,7 @@ mod tests {
                 { "id": "a", "key": "a", "kind": "task", "title": "A", "brief": long, "status": "completed",
                   "summary": long, "createdAt": 1, "updatedAt": 5, "blockedBy": [] },
                 { "id": "b", "key": "b", "kind": "task", "title": "B", "brief": "", "status": "ready",
-                  "briefDescriptor": { "characters": 70 }, "createdAt": 1, "updatedAt": 1, "blockedBy": ["a"] },
+                  "createdAt": 1, "updatedAt": 1, "blockedBy": ["a"] },
             ],
             "reports": [{ "id": "att_1", "nodeKey": "a", "sessionID": "ses_2", "outcome": "completed",
                 "summary": long, "evidence": ["seen"], "next": [], "createdAt": 5 }],
@@ -150,7 +148,7 @@ mod tests {
         assert_eq!(mission["launch"]["when"][0]["expression"], "0 8 * * *");
         assert_eq!(mission["texts"], json!({ "objective": 5000 }));
         assert_eq!(mission["plan"][0]["texts"], json!({ "brief": 5000 }));
-        assert_eq!(mission["plan"][1]["texts"], json!({ "brief": 70 }));
+        assert_eq!(mission["plan"][1]["texts"], json!({}));
         let results = mission["plan"][0]["results"].as_array().unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["sessionID"], "ses_2");
