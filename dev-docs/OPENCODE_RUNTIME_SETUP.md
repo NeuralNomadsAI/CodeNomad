@@ -8,8 +8,6 @@ On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api
 
 `packages/server-rs/src/opencode/admission.rs` rejects numeric release versions below **2.4.2** with or without build metadata (for example `2.4.1+build`) and numbered `0.0.0-beta-*` builds before schema recognition (`426`, `opencode_update_required`). The exact minimum uses the known contract. Remaining labels go through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the plugin pins and required behaviours.
 
-Saving a programmed Mission routes calendar creation and edits through the workspace-fenced `codenomad.missions` RPC (`packages/server-rs/src/missions/v2_compat/calendars.rs`, `packages/server-rs/src/missions/v3_rpc.rs`) to the bundled Missions plugin (`packages/opencode-plugins/src/missions-v3/schedule-sync.ts`), which lists and registers session-bound native Automations on the Mission's coordinator session via `ctx.experimental.automation`. See [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
-
 ## Opening a workspace
 
 Opening a folder in Rune ([`open_path`](../packages/rune-app/src/launcher/projects.rs)) sends `POST /api/workspaces` to [`workspaces::create`](../packages/server-rs/src/workspaces.rs), which calls [`Native::acquire`](../packages/server-rs/src/opencode/acquire.rs) with a 30-second [`daemon::TIMEOUT`](../packages/server-rs/src/opencode/daemon.rs) before checking `/api/location`.
