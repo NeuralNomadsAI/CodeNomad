@@ -11,7 +11,8 @@ use super::{
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, config::DbConfig, params};
 use std::{
-    path::{Path, PathBuf},
+    cell::Cell,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,12 +27,17 @@ const BUSY: Duration = Duration::from_secs(1);
 /// How long a prune may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
 pub(super) const HELD: Duration = Duration::from_secs(1);
 
+/// How long a write goes on while another server writes to the same database.
+const CONTENDED: Duration = Duration::from_secs(10);
+
 /// The value OpenCode stored for one write, and whether that OpenCode is still connected with its
 /// database file in place.
 pub(super) struct Marker {
     pub(super) value: String,
     pub(super) revision: i64,
     pub(super) unchanged: Box<dyn Fn() -> bool + Send>,
+    /// Set when the lock was taken or another value stored: the write is then worth trying again.
+    pub(super) contended: Cell<bool>,
 }
 
 /// The plugin's `blocked` reason for an SQLite failure.
@@ -44,6 +50,19 @@ pub(super) fn reason(error: rusqlite::Error) -> &'static str {
     }
 }
 
+/// Whether `conn` holds the value stored for this write. A later one is another server's, so the
+/// write is tried again; no value or an older one means the file is not the daemon's.
+fn holds(conn: &Connection, marker: &Marker) -> Result<(), &'static str> {
+    if proof::holds(conn, KEY, &marker.value, marker.revision) {
+        Ok(())
+    } else if proof::replaced(conn, KEY, marker.revision) {
+        marker.contended.set(true);
+        Err("maintenance_required")
+    } else {
+        Err("unsupported_storage")
+    }
+}
+
 /// What a write requires, inside its transaction. `Err` is the plugin's `blocked` reason.
 fn fence(conn: &Connection, marker: &Marker, target: &Target<'_>) -> Result<(), &'static str> {
     let databases: i64 =
@@ -51,10 +70,7 @@ fn fence(conn: &Connection, marker: &Marker, target: &Target<'_>) -> Result<(), 
     if databases != 1 || !audit::audited(conn).map_err(reason)? {
         return Err("unsupported_storage");
     }
-    // Another value: another server wrote since, so the user tries again.
-    if !proof::holds(conn, KEY, &marker.value, marker.revision) {
-        return Err("maintenance_required");
-    }
+    holds(conn, marker)?;
     verify_base_schema(conn).and_then(|()| detect_split_storage(conn)).map_err(|_| "unsupported_storage")?;
     // OpenCode commits its claim before a run starts, so this transaction either sees it or
     // excludes it until it ends. Never set or release it here: it also drives crash recovery.
@@ -107,7 +123,9 @@ pub(super) fn timed<T>(
 ) -> (Result<T, &'static str>, bool) {
     let begun = audit::references().and_then(|_| conn.execute_batch("BEGIN IMMEDIATE"));
     if let Err(error) = begun {
-        return (Err(reason(error)), false);
+        let refused = reason(error);
+        marker.contended.set(marker.contended.get() || refused == "maintenance_required");
+        return (Err(refused), false);
     }
     let started = Instant::now();
     // Stops a statement still running at the limit; the check below covers the rest of the job.
@@ -179,9 +197,7 @@ pub(super) fn opened(
 ) -> Result<Connection, &'static str> {
     let conn = open(path, file_id)?;
     // Only a file holding the value is recorded: another one must not take its place.
-    if !proof::holds(&conn, KEY, &marker.value, marker.revision) {
-        return Err("maintenance_required");
-    }
+    holds(&conn, marker)?;
     // On macOS and Linux a main file replaced under a running daemon is read through its old log,
     // which passes the proof.
     if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).pin(endpoint, path, file_id) {
@@ -191,24 +207,29 @@ pub(super) fn opened(
 }
 
 /// The session a write is for, owned for the blocking task.
-pub(super) struct Owner {
-    pub(super) session: String,
-    pub(super) directory: String,
-    pub(super) project: String,
+pub(crate) struct Owner {
+    pub(crate) session: String,
+    pub(crate) directory: String,
+    pub(crate) project: String,
 }
 
 /// Gives `job` this daemon's database, proven for one write. Whatever it writes to history goes
-/// through [`locked`] with the value and session given.
-pub(super) async fn write<T: Send + 'static>(
+/// through [`locked`] with the value and session given. Two servers can write at once: the one
+/// that finds the lock taken or another value stored runs `job` again with a new proof, for up to
+/// [`CONTENDED`]. Receipts make that safe. `job` is given what its last run returned. Once `wanted`
+/// says no, no further run starts. Returns what the last run returned, and why the write stopped
+/// if it ended before another one.
+pub(super) async fn write<T: Clone + Send + 'static>(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     owner: Owner,
-    job: impl FnOnce(&mut Connection, &Marker, &Target<'_>, Option<&Path>) -> T + Send + 'static,
-) -> Result<T, &'static str> {
+    wanted: impl Fn() -> bool + Send + Sync,
+    job: impl Fn(Option<T>, &mut Connection, &Marker, &Target<'_>, Option<&Path>) -> T + Send + Sync + 'static,
+) -> (Option<T>, Result<(), &'static str>) {
     // The key holds one value, kept until its transaction ends.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     if !app.native.current(endpoint) {
-        return Err("unavailable");
+        return (None, Err("unavailable"));
     }
     let endpoint_key = EndpointKey {
         url: endpoint.url.as_str().to_owned(),
@@ -216,33 +237,61 @@ pub(super) async fn write<T: Send + 'static>(
         version: endpoint.version.clone(),
         generation: app.native.generation(),
     };
-    let (path, blobs_dir, file_id): (PathBuf, Option<PathBuf>, FileIdentity) =
-        resolve_or_cached_candidate(app, endpoint, &endpoint_key).await.map_err(|_| "unsupported_storage")?;
+    let Ok((path, blobs_dir, file_id)) = resolve_or_cached_candidate(app, endpoint, &endpoint_key).await else {
+        return (None, Err("unsupported_storage"));
+    };
 
-    let one = ONE.lock().await;
-    let value = uuid::Uuid::new_v4().to_string();
-    let revision = tokio::time::timeout(proof::PROOF_LIMIT, proof::write(&app.native, endpoint, KEY, &value))
-        .await
-        .map_err(|_| "unavailable")?
-        .map_err(|cause| if cause == proof::NO_ROUTE { "unsupported_storage" } else { "unavailable" })?;
-    let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
-    let (database, proven) = (path.clone(), file_id.clone());
-    let unchanged = Box::new(move || {
-        native.current(&daemon)
-            && u32::try_from(daemon.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
-            && FileIdentity::read(&database).ok().as_ref() == Some(&proven)
-    });
-    let marker = Marker { value, revision, unchanged };
-    // Not cancelled with the request: the transaction commits or rolls back whole.
-    tokio::task::spawn_blocking(move || {
-        let _one = one;
-        if !(marker.unchanged)() {
-            return Err("unavailable");
+    let mut one = ONE.lock().await;
+    let (job, owner) = (Arc::new(job), Arc::new(owner));
+    let started = Instant::now();
+    let mut last = None;
+    loop {
+        // Asked after the wait for `ONE`, and again after the proof, which can take long.
+        if !wanted() {
+            return (last, Err("unavailable"));
         }
-        let mut conn = opened(&path, &file_id, &endpoint_key, &marker)?;
-        let target = Target { session: &owner.session, directory: &owner.directory, project: &owner.project };
-        Ok(job(&mut conn, &marker, &target, blobs_dir.as_deref()))
-    })
-    .await
-    .map_err(|_| "unavailable")?
+        let value = uuid::Uuid::new_v4().to_string();
+        let proven = tokio::time::timeout(proof::PROOF_LIMIT, proof::write(&app.native, endpoint, KEY, &value)).await;
+        let revision = match proven {
+            Ok(Ok(revision)) if wanted() => revision,
+            Ok(Err(cause)) if cause == proof::NO_ROUTE => return (last, Err("unsupported_storage")),
+            _ => return (last, Err("unavailable")),
+        };
+        let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
+        let (database, proven) = (path.clone(), file_id.clone());
+        let unchanged = Box::new(move || {
+            native.current(&daemon)
+                && u32::try_from(daemon.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
+                && FileIdentity::read(&database).ok().as_ref() == Some(&proven)
+        });
+        let marker = Marker { value, revision, unchanged, contended: Cell::new(false) };
+        let (job, owner, endpoint_key) = (Arc::clone(&job), Arc::clone(&owner), endpoint_key.clone());
+        let (path, blobs_dir, file_id) = (path.clone(), blobs_dir.clone(), file_id.clone());
+        let before = last.clone();
+        // Not cancelled with the request: the transaction commits or rolls back whole.
+        let ran = tokio::task::spawn_blocking(move || {
+            let run = || {
+                if !(marker.unchanged)() {
+                    return Err("unavailable");
+                }
+                let mut conn = opened(&path, &file_id, &endpoint_key, &marker)?;
+                let target = Target { session: &owner.session, directory: &owner.directory, project: &owner.project };
+                Ok(job(before, &mut conn, &marker, &target, blobs_dir.as_deref()))
+            };
+            let done = run();
+            (done, marker.contended.get(), one)
+        })
+        .await;
+        let Ok((done, contended, held)) = ran else {
+            return (last, Err("unavailable"));
+        };
+        let ended = done.map(|reply| last = Some(reply));
+        if !contended || started.elapsed() >= CONTENDED {
+            return (last, ended);
+        }
+        one = held;
+        // A random pause, so that two servers do not keep meeting.
+        let pause = 20 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
 }

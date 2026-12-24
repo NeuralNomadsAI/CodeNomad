@@ -46,6 +46,7 @@ mod window_tests;
 mod window_usage;
 pub(crate) mod witness;
 
+pub(crate) use cleanup::serve;
 pub(super) use layout::LayoutMode;
 
 use binding::{
@@ -287,6 +288,19 @@ pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpo
     Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
 }
 
+/// Names the database of `native`'s daemon, as discovery would.
+#[cfg(test)]
+pub(crate) fn name_test_database(native: &crate::opencode::Native, db_path: PathBuf) {
+    let endpoint = native.endpoint().expect("test endpoint");
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: native.generation(),
+    };
+    let found = CachedCandidate::Resolved { db_path, blobs_dir: None };
+    binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(key, found);
+}
 /// Drops/cancels a running SQLite statement via `rusqlite::InterruptHandle` if the request future
 /// is dropped (client disconnect, timeout, or daemon retirement).
 struct InterruptGuard {

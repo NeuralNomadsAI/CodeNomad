@@ -17,7 +17,9 @@ serve these methods of the bundled `codenomad` plugin, searches
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
-- `POST /api/workspaces/:id/session-history/prune` → `pruneBatch` or `pruneKindBatch`
+
+`POST /api/workspaces/:id/session-history/prune` (batch cleanup) is answered by the
+server itself; see [session content pruning](SESSION_PRUNING_RPC.md).
 
 Never expose generic RPC, caller-supplied SQL, a database filename, replacement
 content or a caller-selected directory. The normal daemon and plugin provisioning

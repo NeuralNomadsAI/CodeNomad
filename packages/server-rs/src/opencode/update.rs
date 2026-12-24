@@ -401,9 +401,9 @@ mod tests {
     #[test]
     fn recommendation_does_not_raise_the_minimum() {
         assert_eq!(RECOMMENDED_VERSION, "2.6.7");
-        assert_eq!(MINIMUM_VERSION, "2.4.2");
-        assert!(admission::below_minimum("2.4.1"));
-        assert!(!admission::below_minimum("2.4.2"));
+        assert_eq!(MINIMUM_VERSION, "2.4.3");
+        assert!(admission::below_minimum("2.4.2"));
+        assert!(!admission::below_minimum("2.4.3"));
         assert!(!admission::below_minimum(RECOMMENDED_VERSION));
     }
 

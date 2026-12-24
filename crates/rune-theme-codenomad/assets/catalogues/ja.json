@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "現在の処理が完了してから、クリーンアップを再試行してください。",
   "session.pruning.not_deletable": "このセッションの完了済みのツールと推論のみ削除できます。",
   "session.pruning.unavailable": "CodeNomadを開き直して再試行してください。",
-  "session.pruning.unsupported_storage": "クリーンアッププラグインがこのセッションのストレージを検証できませんでした。クリーンアップは拒否されました。",
+  "session.pruning.unsupported_storage": "CodeNomad はこのセッションのストレージを検証できませんでした。クリーンアップは拒否されました。",
   "sessionEvents.notify.done": "セッション「{label}」が終了しました",
   "sessionEvents.notify.needsInput": "セッション「{label}」が応答を待っています",
   "sessionEvents.notify.serverTitle": "{server} · {label}",

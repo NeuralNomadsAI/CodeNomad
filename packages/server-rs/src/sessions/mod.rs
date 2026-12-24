@@ -17,6 +17,7 @@ pub(crate) mod media;
 pub(crate) mod media_stream;
 pub mod pending;
 pub mod permission_mode;
+pub(crate) mod pruned;
 pub mod pruning;
 pub mod receipts;
 pub mod saved_permissions;

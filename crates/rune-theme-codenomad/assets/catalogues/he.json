@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "יש להמתין לסיום הפעולה הנוכחית ולנסות לנקות שוב.",
   "session.pruning.not_deletable": "ניתן להסיר רק כלים וחשיבה שהסתיימו בסשן זה.",
   "session.pruning.unavailable": "יש לפתוח את CodeNomad מחדש ולנסות שוב.",
-  "session.pruning.unsupported_storage": "תוסף הניקוי לא הצליח לאמת את האחסון של הסשן הזה. הניקוי נדחה.",
+  "session.pruning.unsupported_storage": "CodeNomad לא הצליח לאמת את האחסון של הסשן הזה. הניקוי נדחה.",
   "sessionEvents.notify.done": "הסשן “{label}” הסתיים",
   "sessionEvents.notify.needsInput": "הסשן “{label}” ממתין לתשובתך",
   "sessionEvents.notify.serverTitle": "{server} · {label}",

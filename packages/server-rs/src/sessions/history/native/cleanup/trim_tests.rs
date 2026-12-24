@@ -55,7 +55,7 @@ fn database() -> Connection {
 }
 
 fn marker() -> Marker {
-    Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true) }
+    Marker { value: "fresh".into(), revision: 7, unchanged: Box::new(|| true), contended: Default::default() }
 }
 
 const TARGET: Target<'static> = Target { session: "t", directory: "/repo", project: "p" };

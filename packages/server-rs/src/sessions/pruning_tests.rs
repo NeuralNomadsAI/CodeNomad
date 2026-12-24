@@ -72,12 +72,14 @@ struct NativeMock {
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
     session_gets: usize,
-    plugin_status: String,
-    plugin_polls: usize,
-    rpc_status: Status,
-    rpc_content_type: String,
+    session_project: String,
+    /// The daemon's database, which cleanup writes and `space/write` proves.
+    db: PathBuf,
+    /// Every value stored through `space/write`, with its space.
+    writes: Vec<(String, String)>,
+    pause_write: bool,
+    pause_location: bool,
     rpc_output: Option<Value>,
-    legacy_batch_cap: bool,
     pause_rpc: bool,
     rpc_started: Arc<Notify>,
     rpc_finished: Arc<Notify>,
@@ -86,6 +88,11 @@ struct NativeMock {
 }
 
 impl NativeMock {
+    /// The values stored to prove the database, which every write and first read makes.
+    fn proofs(&self) -> usize {
+        self.writes.iter().filter(|(space, _)| space == "codenomad.database-proof").count()
+    }
+
     fn new(dir: &str) -> Self {
         Self {
             workspace_root: dir.to_owned(),
@@ -103,12 +110,12 @@ impl NativeMock {
             move_on_get: None,
             session_gets: 0,
 
-            plugin_status: "active".into(),
-            plugin_polls: 0,
-            rpc_status: Status::OK,
-            rpc_content_type: "application/json".into(),
+            session_project: "prj_1".into(),
+            db: PathBuf::new(),
+            writes: Vec::new(),
+            pause_write: false,
+            pause_location: false,
             rpc_output: None,
-            legacy_batch_cap: false,
             pause_rpc: false,
             rpc_started: Arc::new(Notify::new()),
             rpc_finished: Arc::new(Notify::new()),
@@ -142,7 +149,18 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     if method == Method::GET && path == "/api/config" {
         return Json(json!([])).into_response();
     }
+    if method == Method::POST && path == "/api/experimental/space/write" {
+        return space_write(&mock, &body).await;
+    }
     if method == Method::GET && path == "/api/location" {
+        let paused = {
+            let g = mock.lock().unwrap();
+            g.pause_location.then(|| (g.rpc_started.clone(), g.rpc_release.clone()))
+        };
+        if let Some((started, release)) = paused {
+            started.notify_one();
+            release.notified().await;
+        }
         let root = mock.lock().unwrap().workspace_root.clone();
         let dir = if dir_param.is_empty() { root.clone() } else { dir_param };
         return Json(json!({
@@ -166,14 +184,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         return Status::NO_CONTENT.into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
-        let status = {
-            let mut g = mock.lock().unwrap();
-            g.plugin_polls += 1;
-            g.plugin_status.clone()
-        };
         return Json(json!({
             "location": { "directory": dir_param },
-            "data": [{ "id": "codenomad", "state": { "status": status } }]
+            "data": [{ "id": "codenomad", "state": { "status": "active" } }]
         }))
         .into_response();
     }
@@ -202,10 +215,10 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let p = json!({
                 "data": {
                     "id": sid,
-                    "projectID": "prj_1",
+                    "projectID": g.session_project,
                     "parentID": Value::Null,
                     "fork": Value::Null,
-                    "time": { "created": g.session_created },
+                    "time": { "created": g.session_created, "updated": g.session_created },
                     "location": loc,
                     "permissions": g.session_permissions,
                     "metadata": g.session_metadata,
@@ -221,23 +234,14 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
     {
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (legacy_cap, status, ct, out, pause, started, release, finished) = {
+        let (out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
                 directory: dir_param,
                 input: parsed["input"].clone(),
             });
-            (
-                g.legacy_batch_cap,
-                g.rpc_status,
-                g.rpc_content_type.clone(),
-                g.rpc_output.clone(),
-                g.pause_rpc,
-                g.rpc_started.clone(),
-                g.rpc_release.clone(),
-                g.rpc_finished.clone(),
-            )
+            (g.rpc_output.clone(), g.pause_rpc, g.rpc_started.clone(), g.rpc_release.clone(), g.rpc_finished.clone())
         };
         if pause {
             struct OnDrop(Arc<Notify>);
@@ -250,50 +254,55 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             started.notify_one();
             release.notified().await;
         }
-        if legacy_cap
-            && rpc_method == "pruneBatch"
-            && parsed["input"]["candidates"].as_array().is_some_and(|c| c.len() > 16)
-        {
-            return (
-                Status::BAD_REQUEST,
-                Json(json!({
-                    "_tag": "RpcError",
-                    "type": "rpc.invalid_input",
-                    "message": "Array must contain at most 16 element(s)"
-                })),
-            )
-                .into_response();
-        }
-        if !status.is_success() {
-            return raw_response(status, &ct, json!({ "error": "rpc failure" }).to_string());
-        }
-        let output = if legacy_cap && rpc_method == "pruneBatch" {
-            let results: Vec<Value> = parsed["input"]["candidates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|c| {
-                    let id = c["messageID"].as_str().unwrap_or_default();
-                    let removed = c["toolCount"].as_u64().unwrap_or(0) + c["reasoningCount"].as_u64().unwrap_or(0);
-                    json!({
-                        "messageID": id,
-                        "result": {
-                            "status": "pruned",
-                            "messageID": id,
-                            "revision": "b".repeat(64),
-                            "removedCount": removed,
-                        }
-                    })
-                })
-                .collect();
-            json!({ "results": results })
-        } else {
-            out.unwrap_or_else(|| json!({ "status": "blocked", "reason": "maintenance_required" }))
-        };
-        return raw_response(status, &ct, json!({ "output": output }).to_string());
+        let output = out.unwrap_or_else(|| json!({ "status": "blocked", "reason": "maintenance_required" }));
+        return Json(json!({ "output": output })).into_response();
     }
     (Status::NOT_FOUND, Json(json!({ "error": format!("unhandled {method} {path}") }))).into_response()
 }
+
+/// OpenCode's `space.write`, into the database the server then reads.
+async fn space_write(mock: &Arc<Mutex<NativeMock>>, body: &[u8]) -> Response {
+    let change = &serde_json::from_slice::<Value>(body).unwrap_or_default()["changes"][0];
+    let text = |field: &str| change[field].as_str().unwrap_or_default().to_owned();
+    let (space, key, value) = (text("space"), text("key"), text("value"));
+    let (db, paused) = {
+        let g = mock.lock().unwrap();
+        // Only a proof waits: the news of a committed cleanup is written too.
+        let pause = g.pause_write && space == "codenomad.database-proof";
+        (g.db.clone(), pause.then(|| (g.rpc_started.clone(), g.rpc_release.clone())))
+    };
+    if let Some((started, release)) = paused {
+        started.notify_one();
+        release.notified().await;
+    }
+    let revision: i64 = rusqlite::Connection::open(db)
+        .unwrap()
+        .query_row(
+            "INSERT INTO space(space,key,value,revision) VALUES(?1,?2,?3,1) \
+             ON CONFLICT(space,key) DO UPDATE SET value=excluded.value, revision=revision+1 RETURNING revision",
+            [&space, &key, &value],
+            |row| row.get(0),
+        )
+        .unwrap();
+    mock.lock().unwrap().writes.push((space.clone(), value));
+    Json(json!({ "spaces": [{ "space": space, "revision": revision, "cursor": "" }] })).into_response()
+}
+
+/// What a cleanup requires of the daemon's database.
+const SCHEMA: &str = "PRAGMA journal_mode=WAL;
+CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, directory TEXT NOT NULL,
+  revert TEXT, fork_session_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+  time_suspended INTEGER, time_compacting INTEGER);
+CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+  time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, owner_id TEXT);
+CREATE TABLE event(aggregate_id TEXT);
+CREATE TABLE space(space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL,
+  PRIMARY KEY(space, key));
+CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER);";
+
+/// An answer with a tool call at 0, a text at 1 and a reasoning at 2.
+const ANSWER: &str = r#"{"time":{"created":1,"completed":2},"content":[{"type":"tool","id":"c","name":"bash","state":{"status":"completed","input":{},"content":[]}},{"type":"text","text":"kept"},{"type":"reasoning","text":"thought"}]}"#;
 
 fn spawn_readiness_follower(
     lease: PathBuf,
@@ -341,18 +350,16 @@ fn spawn_readiness_follower(
     })
 }
 
-struct Harness {
+pub(crate) struct Harness {
     dir: TempDir,
     workspace_dir: PathBuf,
     workspace_id: String,
-    app: Shared,
+    pub(crate) app: Shared,
     mock: Arc<Mutex<NativeMock>>,
     server_addr: SocketAddr,
     base: String,
     client: reqwest::Client,
-    lease_path: PathBuf,
-    follower_enabled: Arc<AtomicBool>,
-    readiness_acks: Arc<AtomicUsize>,
+    db: PathBuf,
     _readiness: Option<bundled_plugins::lifecycle::TestReadinessGuard>,
     follower_task: tokio::task::JoinHandle<()>,
     native_task: tokio::task::JoinHandle<()>,
@@ -360,7 +367,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn new(skip_auth: bool) -> Self {
+    pub(crate) async fn new(skip_auth: bool) -> Self {
         let dir = TempDir::new("cn-pruning");
         let workspace_dir = dir.0.join("repo");
         let config_dir = dir.0.join("config");
@@ -372,9 +379,15 @@ impl Harness {
         let lease_path = leases_dir.join(format!("{}.lease", Uuid::new_v4()));
         fs::write(&lease_path, "{}").unwrap();
 
+        let db = dir.0.join("opencode.db");
+        rusqlite::Connection::open(&db).unwrap().execute_batch(SCHEMA).unwrap();
         let mock = Arc::new(Mutex::new(NativeMock::new(&workspace_dir.to_string_lossy())));
+        mock.lock().unwrap().db = db.clone();
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let native = Native::test_connection(native_listener.local_addr().unwrap());
+        // A write checks that the daemon's process is alive: this one.
+        let address = native_listener.local_addr().unwrap();
+        let native = Native::test_connection_with_identity(address, u64::from(std::process::id()), "2.6.7");
+        sessions::history::name_test_database(&native, db.clone());
         let mock_clone = mock.clone();
         let native_task = tokio::spawn(async move {
             axum::serve(native_listener, Router::new().fallback(any(fake_native)).with_state(mock_clone))
@@ -461,9 +474,7 @@ impl Harness {
             server_addr,
             base: format!("http://{server_addr}"),
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
-            lease_path,
-            follower_enabled,
-            readiness_acks,
+            db,
             _readiness: Some(readiness),
             follower_task,
             native_task,
@@ -477,6 +488,45 @@ impl Harness {
 
     fn path(&self, suffix: &str) -> String {
         format!("/api/workspaces/{}{suffix}", self.workspace_id)
+    }
+
+    fn database(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(&self.db).unwrap()
+    }
+
+    /// Gives a session of this workspace the answers `messages`.
+    fn seed(&self, session: &str, messages: &[&str]) {
+        let directory = self.workspace_dir.to_string_lossy();
+        let directory = if cfg!(windows) { directory.replace('\\', "/") } else { directory.into_owned() };
+        let conn = self.database();
+        conn.execute(
+            "INSERT OR IGNORE INTO session_v2(id,project_id,directory,time_created,time_updated) \
+             VALUES(?1,'prj_1',?2,1,1)",
+            [session, &directory],
+        )
+        .unwrap();
+        conn.execute("INSERT OR IGNORE INTO event_sequence VALUES(?1,NULL)", [session]).unwrap();
+        for message in messages {
+            conn.execute(
+                "INSERT INTO session_message SELECT ?1,?2,'assistant',count(*),1,1,?3 FROM session_message",
+                [message, session, ANSWER],
+            )
+            .unwrap();
+        }
+    }
+
+    /// The stored content of every answer: what a refused cleanup leaves as it was.
+    fn stored(&self) -> String {
+        let all = "SELECT coalesce(group_concat(data), '') FROM session_message";
+        self.database().query_row(all, [], |row| row.get(0)).unwrap()
+    }
+
+    /// The revision a preview shows of `message`.
+    async fn revision(&self, session: &str, message: &str) -> String {
+        let target = json!({ "sessionID": session, "messageID": message });
+        let request = self.client.post(self.url("/session-pruning/preview")).json(&target);
+        let preview: Value = request.send().await.unwrap().json().await.unwrap();
+        preview["revision"].as_str().unwrap_or_else(|| panic!("no preview: {preview}")).to_owned()
     }
 }
 

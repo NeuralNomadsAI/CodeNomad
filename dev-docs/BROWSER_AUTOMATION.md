@@ -1,6 +1,6 @@
 # Browser Automation
 
-CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the built-in `browser` skill from `opencode.browser`) through the session's desktop web preview, including while its conversation is in the background. The backend checks the daemon's version before attaching the tools; the minimum is OpenCode 2.4.2 (`packages/server-rs/src/native_browser/attachment.rs`, `packages/server-rs/src/opencode/admission.rs`).
+CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the built-in `browser` skill from `opencode.browser`) through the session's desktop web preview, including while its conversation is in the background. The backend checks the daemon's version before attaching the tools; the minimum is OpenCode 2.4.3 (`packages/server-rs/src/native_browser/attachment.rs`, `packages/server-rs/src/opencode/admission.rs`).
 
 ## Browser session instructions
 

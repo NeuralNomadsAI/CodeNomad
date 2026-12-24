@@ -167,6 +167,11 @@ fn stored(conn: &rusqlite::Connection, key: &str) -> Option<(Option<String>, i64
     .ok()
 }
 
+/// Whether a later [`write`] of `key` replaced the value stored at `revision`.
+pub(super) fn replaced(conn: &rusqlite::Connection, key: &str, revision: i64) -> bool {
+    stored(conn, key).is_some_and(|(_, at)| at > revision)
+}
+
 /// Whether `conn` holds what [`write`] had stored.
 pub(super) fn holds(conn: &rusqlite::Connection, key: &str, value: &str, revision: i64) -> bool {
     stored(conn, key).is_some_and(|(found, at)| at == revision && found.as_deref() == Some(value))

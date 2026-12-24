@@ -2568,7 +2568,7 @@
   "session.pruning.maintenance_required": "Wait for the current operation to finish, then retry cleanup.",
   "session.pruning.not_deletable": "Only completed tools and reasoning in this session can be removed.",
   "session.pruning.unavailable": "Reopen CodeNomad and retry.",
-  "session.pruning.unsupported_storage": "The cleanup plugin could not validate this session's storage. Cleanup was refused.",
+  "session.pruning.unsupported_storage": "CodeNomad could not validate this session's storage. Cleanup was refused.",
   "sessionEvents.notify.done": "Session “{label}” finished",
   "sessionEvents.notify.needsInput": "Session “{label}” needs your answer",
   "sessionEvents.notify.serverTitle": "{server} · {label}",
