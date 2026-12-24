@@ -181,6 +181,7 @@ fn part_keys(parts: &[Part]) -> Vec<String> {
             Part::Skill(s) => format!("skill:{}", s.id),
             Part::File(f) => format!("file:{}", f.id),
             Part::PriorUsage(_) => "prior_usage".into(),
+            Part::TooLarge => "too_large".into(),
         })
         .collect()
 }

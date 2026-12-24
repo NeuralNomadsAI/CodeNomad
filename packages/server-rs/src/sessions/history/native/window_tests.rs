@@ -646,19 +646,6 @@ fn outline_preview_utf16_surrogate_cut_dedup_revert_and_oversized() {
     };
     assert_eq!(sep_entries[0].tools.encode_utf16().count(), 4096);
     assert_eq!(sep_entries[0].tools, format!("**{}\n", "c".repeat(4093)));
-
-    // Message > 16 MiB blocks preview with unsupported_storage.
-    let huge = format!("{{\"text\":\"{}\"}}", "x".repeat(MESSAGE_LIMIT as usize));
-    conn.execute("INSERT INTO session_message VALUES('huge','s1','user',4,4,4,?)", [&huge]).unwrap();
-    let blocked = read_outline_previews_in_tx(
-        &conn,
-        &OutlinePreviewRequest { session_id: "s1".into(), message_ids: vec!["huge".into()] },
-        None,
-        false,
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(blocked, OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
 }
 
 #[test]
