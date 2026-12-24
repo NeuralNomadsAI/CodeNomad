@@ -18,7 +18,8 @@ pub async fn run(app: Shared, stop: CancellationToken) {
     let mut served = Vec::new();
     let mut links = Links::publishing(server(Vec::new()), app.link_listed.clone());
     loop {
-        let (tools, missions) = wanted(&app).await;
+        let (tools, missions, shared) = wanted(&app).await;
+        app.link_shared.store(shared, Ordering::Relaxed);
         if tools != served {
             links.replace(server(tools.clone()));
             served = tools;
@@ -60,21 +61,18 @@ pub async fn run(app: Shared, stop: CancellationToken) {
     }
 }
 
-/// The tools the settings have this server give, and whether Missions link their folders too.
-async fn wanted(app: &Shared) -> (Vec<Value>, bool) {
+/// The tools the settings have this server give, whether Missions link their folders too, and whether another server
+/// runs.
+async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
     let app = app.clone();
     // Settings and the bridge registry are files.
     let read = tokio::task::spawn_blocking(move || {
-        // With another server running, only the plugin finds which one owns a conversation.
-        if !crate::automation::alone() {
-            return (Vec::new(), false);
-        }
         let mut tools = vec![crate::direct::tool_definition(), crate::sessions::search_tool_definition()];
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
         }
         let missions = app.missions.get().is_some() && crate::mission_files::switched_on(&app);
-        (tools, missions)
+        (tools, missions, !crate::automation::alone())
     });
     read.await.unwrap_or_default()
 }

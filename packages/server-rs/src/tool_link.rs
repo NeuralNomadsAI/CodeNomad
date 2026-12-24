@@ -159,6 +159,10 @@ pub(crate) async fn before_send(app: &App, directory: &str, until: Instant) {
     let Some(endpoint) = app.native.endpoint() else { return };
     let linked = async {
         let Some(place) = place(app, directory).await else { return };
+        // With another server running, only the open projects are linked.
+        if place.window.is_none() && app.link_shared.load(Ordering::Relaxed) {
+            return;
+        }
         // Noted here: the send does not wait for the other conversations at work to be read.
         app.link_places.lock().unwrap().insert(directory.to_owned(), place);
         let mut folders = app.link_listed.subscribe();
@@ -185,6 +189,12 @@ pub(crate) fn shown(app: &Shared, directory: &str) {
             }
         });
     }
+}
+
+/// With another server running, whether the texts of the conversations of `directory` are this server's to write:
+/// only in an open project.
+pub(crate) async fn writes_for(app: &App, directory: &str) -> bool {
+    ownership::resolve_session_target(app, directory).await.is_some_and(|(window, _)| window.is_some())
 }
 
 /// `directory` with a conversation at work now. `None` when it is gone or this server does not serve it.
@@ -242,10 +252,12 @@ pub(crate) async fn recent(app: &App, endpoint: &Endpoint, stop: &CancellationTo
     lately(app)
 }
 
-/// [`recent`] without looking again.
+/// [`recent`] without looking again. With another server running, only the open projects: each serves its own.
 pub(crate) fn lately(app: &App) -> HashSet<String> {
+    let shared = app.link_shared.load(Ordering::Relaxed);
     let known = app.link_places.lock().unwrap();
-    let lately = known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT);
+    let lately =
+        known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT && (!shared || place.window.is_some()));
     lately.map(|(folder, _)| folder.clone()).collect()
 }
 

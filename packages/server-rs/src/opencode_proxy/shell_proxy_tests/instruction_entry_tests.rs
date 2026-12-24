@@ -60,3 +60,19 @@ async fn a_change_to_the_memory_entry_never_gives_the_guide_again() {
     assert_eq!(h.native.memory_writes.lock().unwrap().len(), 2, "the memory entry is written again");
     assert_eq!(h.native.guide_puts.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+#[tokio::test]
+async fn with_another_server_the_texts_are_written_in_open_projects_only() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("instruction-shared").await;
+    std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
+    h.app.link_shared.store(true, std::sync::atomic::Ordering::Relaxed);
+    let writes = || h.native.memory_writes.lock().unwrap().len();
+
+    sync(&h, true).await.unwrap();
+    assert_eq!(writes(), 1, "a folder of an open project");
+    h.app.inner.lock().unwrap().workspaces.clear();
+    h.app.instructions.invalidate();
+    sync(&h, true).await.unwrap();
+    assert_eq!(writes(), 1, "no open project");
+}

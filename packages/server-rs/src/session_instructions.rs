@@ -153,6 +153,11 @@ where
     let work = async {
         let slot = app.instructions.slot(endpoint, session);
         let mut held = slot.held.lock().await;
+        if app.link_shared.load(Relaxed) && !speaks(app, endpoint, session).await {
+            // What the other server writes meanwhile is unknown.
+            held.memory = None;
+            return;
+        }
         // Read before preparing: a change that comes during the write leaves it unknown to the next one.
         let changes = slot.changes.load(Relaxed);
         if held.seen != changes {
@@ -196,6 +201,15 @@ where
         tokio::join!(titles, guide);
     };
     let _ = tokio::time::timeout(BUDGET, work).await;
+}
+
+/// With another server running: whether this one writes for `session`, only in a conversation of an open project.
+async fn speaks(app: &App, endpoint: &Arc<Endpoint>, session: &str) -> bool {
+    let Ok(record) = crate::opencode::session_record_with_timeout_at(app, endpoint, session, BUDGET).await else {
+        return false;
+    };
+    let Some(directory) = record["location"]["directory"].as_str() else { return false };
+    crate::tool_link::writes_for(app, directory).await
 }
 
 /// Writes the entry `key`, or removes it with `None`.
@@ -244,11 +258,8 @@ async fn started(app: &Shared, endpoint: &Arc<Endpoint>, session: &str) {
         return;
     }
     let reading = app.clone();
-    // With another server running, only the plugin finds which one owns a conversation. A
-    // configuration that cannot be read leaves the entries as they are.
-    let enabled = tokio::task::spawn_blocking(move || {
-        crate::automation::alone().then(|| memory::enabled(&reading).ok()).flatten()
-    });
+    // A configuration that cannot be read leaves the entries as they are.
+    let enabled = tokio::task::spawn_blocking(move || memory::enabled(&reading).ok());
     let Ok(Some(enabled)) = enabled.await else { return };
     sync(app, endpoint, session, enabled, || async { true }).await;
 }
