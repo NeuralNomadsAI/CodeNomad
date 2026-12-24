@@ -166,6 +166,7 @@ pub(in crate::extensions) fn save(app: &App, records: &[Record]) -> Result<(), F
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
     crate::bundled_plugins::lifecycle::refresh_agents(agents_lease_for(records));
+    crate::extensions::opencode_files::CHANGED.notify_one();
     Ok(())
 }
 

@@ -322,6 +322,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::bundled_plugins::lifecycle::connected();
+                    crate::extensions::opencode_files::CHANGED.notify_one();
                     tokio::spawn(crate::direct::forms::reconcile(app.clone(), endpoint.clone()));
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
