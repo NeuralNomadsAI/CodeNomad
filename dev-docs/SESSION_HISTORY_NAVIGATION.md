@@ -71,10 +71,11 @@ too; pruning runs on the plugin.
      write, cannot hold it. The space `codenomad.database-proof` has one key,
      overwritten each time: one row, no deletion marker. One proof runs per
      daemon and file: it goes on when the request that started it stops waiting,
-     ends with its daemon, and every read asking meanwhile waits for it within
-     its own limit. While the plugin can answer instead, a window waits at most
-     3 s and searches, attachments and gallery reads at most 500 ms; otherwise a
-     read waits until its request's deadline. A 404 or 405 is remembered for the
+     ends with its daemon or after 30 s, and every read asking meanwhile waits
+     for it within its own limit; a navigation read holds no slot meanwhile.
+     While the plugin can answer instead, a window waits at most 3 s and
+     searches, attachments and gallery reads at most 500 ms; otherwise a read
+     waits until its request's deadline. A 404 or 405 is remembered for the
      daemon generation, apart from the resolved path, which `history::database`
      still returns; any other failure is retried by the next read. Two servers
      sharing one daemon can cover each other's value: a row at a later revision

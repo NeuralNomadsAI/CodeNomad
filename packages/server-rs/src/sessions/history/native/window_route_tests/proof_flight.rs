@@ -12,6 +12,49 @@ async fn prove(h: &RouteHarness, limit: u64) -> Result<(), &'static str> {
     proof::ensure(&h.app, &endpoint, &h.ep_key, &h.canonical_db, &file_id, deadline).await
 }
 
+#[tokio::test]
+async fn a_write_never_answered_is_given_up_and_the_next_request_writes_again() {
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = harness("lost-proof").await;
+    h.state.write_takes.store(3_600_000, Relaxed);
+    let time_passes = async {
+        while h.state.proof_writes.load(Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(proof::PROOF_LIMIT).await;
+        tokio::time::resume();
+    };
+    let (outcome, ()) = tokio::join!(prove(&h, 60), time_passes);
+    assert_eq!(outcome, Err("proof_expired"));
+    h.state.write_takes.store(0, Relaxed);
+    assert_eq!(prove(&h, 30).await, Ok(()));
+    assert_eq!(h.state.proof_writes.load(Relaxed), 2);
+}
+
+#[tokio::test]
+async fn windows_waiting_for_a_proof_hold_no_navigation_slot() {
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = harness("proof-slots").await;
+    h.state.write_takes.store(5000, Relaxed);
+    let window = |session: &str| {
+        let body = json!({ "sessionID": session, "target": { "kind": "latest" } });
+        let request = h.client.post(format!("{}/window", h.base)).json(&body);
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let other = async {
+        while h.state.proof_writes.load(Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::timeout(Duration::from_secs(3), window("ses_plugin")).await
+    };
+    let (first, second, other) = tokio::join!(window("ses_1"), window("ses_1"), other);
+    let other = other.expect("a slot is free");
+    assert_eq!(other["messages"][0]["text"], "from-plugin-fallback", "{other}");
+    assert_eq!(first["messages"][0]["text"], "hello native", "{first}");
+    assert_eq!(second["messages"][0]["text"], "hello native", "{second}");
+}
 async fn harness(label: &str) -> RouteHarness {
     RouteHarness::start(label, seed_default, vec![SessionReply { updated: 200, revert: None }]).await
 }

@@ -22,6 +22,9 @@ const SPACE: &str = "codenomad.database-proof";
 const KEY: &str = "database";
 /// The longest a window waits for a proof while the plugin can answer it instead.
 pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(3);
+/// The longest one proof lasts, write and read together: a lost answer or a read stuck on the disk would
+/// otherwise keep every later request on it.
+pub(super) const PROOF_LIMIT: Duration = Duration::from_secs(30);
 const NO_ROUTE: &str = "proof_route_missing";
 
 type Outcome = Result<(), &'static str>;
@@ -29,6 +32,12 @@ type Target = (EndpointKey, PathBuf, FileIdentity);
 
 /// The proofs under way, one per daemon and file.
 static UNDER_WAY: Mutex<Vec<(Target, watch::Receiver<Option<Outcome>>)>> = Mutex::new(Vec::new());
+
+/// Whether [`ensure`] has a proof to wait for.
+pub(super) fn waits(endpoint_key: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
+    let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
+    !cache.lacks_proof_route(endpoint_key) && !cache.contains(endpoint_key, path, file_id)
+}
 
 /// Binds `path` to this daemon, once per daemon generation and file. `Err` names why the read goes
 /// to the plugin. Those who ask while a proof is under way wait for that one, each until its `deadline`.
@@ -71,7 +80,7 @@ pub(super) async fn ensure(
     outcome
 }
 
-/// Runs one proof apart from the requests that wait for it, until its daemon goes away.
+/// Runs one proof apart from the requests that wait for it, until its daemon goes away or [`PROOF_LIMIT`].
 fn start(native: Native, daemon: Arc<Endpoint>, target: Target) -> watch::Receiver<Option<Outcome>> {
     let (done, proof) = watch::channel(None);
     tokio::spawn(async move {
@@ -79,7 +88,9 @@ fn start(native: Native, daemon: Arc<Endpoint>, target: Target) -> watch::Receiv
         let outcome = tokio::select! {
             biased;
             _ = native.wait_retired(&daemon) => Err("proof_cancelled"),
-            outcome = prove(&native, &daemon, &path, &file_id) => outcome,
+            outcome = tokio::time::timeout(PROOF_LIMIT, prove(&native, &daemon, &path, &file_id)) => {
+                outcome.unwrap_or(Err("proof_expired"))
+            }
         };
         {
             let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -104,7 +115,7 @@ async fn prove(native: &Native, daemon: &Arc<Endpoint>, path: &Path, file_id: &F
         let (file, id) = (path.to_path_buf(), file_id.clone());
         let cancel = CancellationToken::new();
         let interrupt = Arc::default();
-        // A proof dropped with its daemon stops its read.
+        // A dropped proof stops its read.
         let _guard = InterruptGuard { cancel: cancel.clone(), handle: Arc::clone(&interrupt) };
         let row = tokio::task::spawn_blocking(move || {
             in_snapshot(&connection, &endpoint, &file, &id, &cancel, &interrupt, |conn| Ok(stored(conn)))

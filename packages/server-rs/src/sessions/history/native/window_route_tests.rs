@@ -123,6 +123,13 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
     if path == "/api/config" || path == "/api/session" || path.starts_with("/api/session/ses_design_") {
         return images_conversation::fake_sessions(&state, req).await;
     }
+    // Without `time.updated` the native reader cannot witness it: the plugin reads it, with no proof.
+    if method == Method::GET && path == "/api/session/ses_plugin" {
+        return Json(json!({ "data": {
+            "id": "ses_plugin", "projectID": "prj_1", "location": { "directory": state.root }, "time": { "created": 1 }
+        } }))
+        .into_response();
+    }
     if method == Method::GET && path == "/api/session/ses_1" {
         let call = state.session_get_calls.fetch_add(1, Relaxed);
         let (updated, revert) = {
