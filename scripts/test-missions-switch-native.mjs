@@ -1,12 +1,13 @@
 // The Missions of the plugin move to the Rust server against a real OpenCode, while that server is killed twice
 // during the switch: a Mission at work ends with the new tools, one that waits for an answer goes on, the others keep
-// their state and calendar, documents the plugin itself ignored hold nothing, and nothing of it is left in OpenCode.
+// their state and calendar, documents the plugin itself ignored hold nothing, and every entry CodeNomad generated
+// leaves OpenCode while a plugin the user added stays.
 // With `broken` after the CLI, the project has a document the plugin cannot read, which makes it refuse every pause.
 // The plugin is the one of the release in RELEASE, built from that tag.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -34,16 +35,26 @@ function releasedPlugin() {
   } finally { rmSync(directory, { recursive: true, force: true }) }
 }
 
-// Where that release installed it: the bundle beside OpenCode's configuration folder, a shim in its plugins.
+// What CodeNomad generated there, and a plugin the user added beside it.
+const GENERATED = [["codenomad.ts", "codenomad", "desktopPlugin"], ["codenomad-missions.ts", "missions", "missionsPlugin"]]
+const USERS = "mine.ts"
+
+// Where that release installed them: the bundle beside OpenCode's configuration folder, a shim in its plugins.
 function install(config, bundle) {
   const data = path.join(path.dirname(config), ".codenomad", sha256(process.platform === "win32" ? config.toLowerCase() : config))
   const plugin = path.join(data, "codenomad", `${sha256(bundle)}.mjs`)
-  const presence = path.join(data, "missions", "presence")
-  for (const folder of [path.dirname(plugin), presence, path.join(config, "plugins")]) mkdirSync(folder, { recursive: true })
+  const plugins = path.join(config, "plugins")
+  for (const folder of [path.dirname(plugin), plugins]) mkdirSync(folder, { recursive: true })
   writeFileSync(plugin, bundle)
-  writeFileSync(path.join(config, "plugins", "codenomad-missions.ts"), "// Managed by CodeNomad: missions lifecycle v1\n" +
-    `import { missionsPlugin } from ${JSON.stringify(pathToFileURL(plugin).href)}\n` +
-    `export default missionsPlugin(${JSON.stringify(presence)})\n`)
+  for (const [name, feature, factory] of GENERATED) {
+    const presence = path.join(data, feature, "presence")
+    mkdirSync(presence, { recursive: true })
+    writeFileSync(path.join(plugins, name), `// Managed by CodeNomad: ${feature} lifecycle v1\n` +
+      `import { ${factory} } from ${JSON.stringify(pathToFileURL(plugin).href)}\n` +
+      `export default ${factory}(${JSON.stringify(presence)})\n`)
+  }
+  writeFileSync(path.join(plugins, USERS), 'export default { id: "fixture.mine", async setup() {} }\n')
+  return plugins
 }
 
 const bundle = releasedPlugin()
@@ -51,7 +62,7 @@ const model = { providerID: "fixture", id: "fixture" }
 const broken = process.argv[3] === "broken"
 const serverEnv = {}
 const calls = new Map()
-let switched = false, kills = 0, reads = 0, cut = false, refuse = false, toolCalls = 0, lastToolError = ""
+let switched = false, kills = 0, reads = 0, cut = false, refuse = false, toolCalls = 0, lastToolError = "", entries
 const work = `const m = await tools.missions.read({})
 if (!m.steps.length) {
   await tools.missions.plan({ set: [{ key: "fix", title: "Fix", role: "r", brief: "b" }] })
@@ -68,7 +79,7 @@ await withCodenomadRs({
   deferBackend: true,
   serverEnv,
   prepare: ({ configDirectory }) => {
-    install(configDirectory, bundle)
+    entries = install(configDirectory, bundle)
     // Nobody is there to allow the new tools.
     return { update: "disable", snapshots: false, automations: true,
       permissions: [{ action: "missions_*", resource: "*", effect: "ask" }] }
@@ -141,7 +152,11 @@ await withCodenomadRs({
   const turns = async sessionID => (await (await fixture.fetchNative(
     `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data
 
-  await until(async () => (await plugins()).includes("codenomad.missions"), "the plugin", 60_000, fixture.signal)
+  const loaded = async () => {
+    const ids = await plugins()
+    return ["codenomad.missions", "codenomad", "fixture.mine"].every(id => ids.includes(id))
+  }
+  await until(loaded, "both plugins of the release and the user's", 60_000, fixture.signal)
   const create = (mode, more) => rpc("create",
     { title: mode, objective: `MODE_${mode}_END`, profiles: { coordinator: { model } }, ...more })
   const atWork = await create("WORK", { start: true })
@@ -199,7 +214,9 @@ await withCodenomadRs({
   console.log("PASS a switch that cannot end says why, then ends")
   await until(async () => (await request("GET", "/v3")).ok, "the record", 30_000, fixture.signal)
   assert(!(await plugins()).includes("codenomad.missions"), "OpenCode unloaded the plugin")
-  assert((await plugins()).includes("codenomad"), "The other plugin stays")
+  await until(async () => !(await plugins()).includes("codenomad"), "the other plugin of the release leaves", 60_000, fixture.signal)
+  assert((await plugins()).includes("fixture.mine"), "The user's plugin stays")
+  assert.deepEqual(readdirSync(entries), [USERS], "Only the user's entry is left")
   assert.deepEqual(await rules(), [], "No calendar of the plugin is left")
 
   await until(async () => (await read(atWork.id)).status === "completed", "the end of the Mission at work", 120_000, fixture.signal)

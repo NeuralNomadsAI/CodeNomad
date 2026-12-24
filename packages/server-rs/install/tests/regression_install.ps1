@@ -227,6 +227,8 @@ exit 0
       $legacy = "$Root/state/opencode/native.db"
       Set-Text $legacy 'fixture'
       Add-Content "$Root/config/opencode.env" "OPENCODE_DB=$legacy"
+      # An environment of 2.0.7: the install has to rewrite it.
+      Add-Content "$Root/config/codenomad-rs.env" 'CNRS_PROVISION_PLUGINS=1'
       $files = @("$Root/opencode/current.txt","$Root/config/install.conf","$Root/config/opencode.env","$Root/config/codenomad-rs.env")
       $original = (Get-FileHash $files).Hash -join ','
       foreach ($key in 'port','hostname','current.txt','install.conf','opencode.env','codenomad-rs.env','daemon.sha256','backend.sha256','start','listen') {
