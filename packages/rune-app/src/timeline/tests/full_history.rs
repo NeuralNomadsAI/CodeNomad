@@ -16,6 +16,13 @@ fn key(rt: &mut Runtime<State>, key: Key) {
     rt.frame(0.016);
 }
 
+fn click(rt: &mut Runtime<State>, name: &str) {
+    let (x, y) = rt.find(name).unwrap_or_else(|| panic!("missing {name}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+}
+
 fn hover_history(rt: &mut Runtime<State>) {
     let [x, y, w, h] = rt.presented("history").unwrap().0;
     rt.pointer_move(x + w * 0.4, y + h * 0.5);
