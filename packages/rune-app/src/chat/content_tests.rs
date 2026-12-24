@@ -662,7 +662,12 @@ fn revealing_latest_prose_keeps_the_reader_at_the_cut() {
     let new = rt
         .elements()
         .into_iter()
-        .find(|e| e.text.as_deref() == Some("FIRST NEW PARAGRAPH"))
+        // The paragraph also holds the blank line typed after it.
+        .find(|e| {
+            e.text.as_deref().is_some_and(|text| {
+                text.trim_end_matches(['\n', '\u{200b}']) == "FIRST NEW PARAGRAPH"
+            })
+        })
         .unwrap();
     assert!(
         (new.rect[1] - y).abs() < 100.0,
