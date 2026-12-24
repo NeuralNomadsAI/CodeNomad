@@ -108,7 +108,7 @@ codenomad-rs serve --remote-control
 | 桌面远程窗口及窗口代理 | 仅限主机（`/api/remote-proxy/`）。 |
 | SideCar 页面和 WebSocket（`/sidecars/`） | 隧道会阻止两者。如果主机在 **设置 → SideCars** 中开启[**通过 HTTPS 打开 SideCars**](browser-sidecars.md#register-sidecar)，通过直连 HTTPS 配对的浏览器即可使用两者。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |
-| 网页预览内容 | [打开会话浏览器](browser-sidecars.md#session-browser) |
+| 网页预览内容 | **网页预览** 开启时，已配对设备可以使用。参见[打开会话浏览器](browser-sidecars.md#session-browser)。 |
 | WebSocket 升级 | 适用于网页预览，以及已配对设备上的[实时语音对话](voice.md#conversation)。 |
 
 ## 中继与隐私 {#relay-privacy}

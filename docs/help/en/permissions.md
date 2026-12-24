@@ -66,7 +66,7 @@ Once the details are loaded, **Allow Once** and **Always Allow** become availabl
 2. For decisions without a source message, open **Session permission decisions**.
 3. Keep choosing **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
 
-Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** and **Automatic decision** identify replies attributed to those sources. **Native decision** records a permission reply observed in OpenCode.
+Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** identifies replies given there; **Automatic decision** appears on older records. **Native decision** records a permission reply observed in OpenCode.
 
 Receipts are read-only CodeNomad annotations, not native messages or permission-rule editors. They are excluded from native full-history search, message copy and export. They cannot reconstruct decisions missed while CodeNomad was offline, and a successful tool result is not substituted for a missing receipt. Session deletion removes its receipts.
 

@@ -14,19 +14,13 @@ Les clients appairés utilisent le même formulaire et les mêmes commandes.
 
 Choisissez **Créer une mission** pour ouvrir le formulaire. Il remplace l’arborescence jusqu’à ce que vous choisissiez **Créer** ou **Annuler**. Une création confirmée sélectionne la mission ; si elle est refusée, le formulaire reste modifiable.
 
-Demandez à un agent dans toute conversation du projet, y compris un sous-agent ou un passage programmé, de préparer une Mission séparée, ponctuelle ou programmée. Sa conversation reste inchangée ; une nouvelle coordination est créée par défaut. Gardez le backend CodeNomad propriétaire disponible. Demander explicitement **Démarrer automatiquement** autorise le premier démarrage de cette nouvelle Mission ; la récupération lit le résultat d’origine. Les agents peuvent aussi lister, enregistrer, mettre en pause, reprendre et supprimer les Missions programmées du projet, y compris celles créées dans l’éditeur. Une action non confirmée conserve sa demande d’origine pour consulter son état en lecture seule.
+Vous pouvez aussi demander à un agent, dans toute conversation du projet, de créer une mission. Contrairement à une mission créée dans le formulaire, elle démarre aussitôt, sauf si elle est programmée : demandez à l’agent de ne pas la démarrer si vous voulez la vérifier d’abord. Une nouvelle conversation la coordonne, ou la conversation en cours si vous le demandez.
+
+Les agents peuvent aussi lister, lire, modifier, démarrer, mettre en pause, reprendre, arrêter et supprimer les missions du projet, y compris celles que vous avez créées dans le formulaire. Ils disposent de ces outils tant qu’un serveur CodeNomad est en marche.
 
 ### Configuration {#saved-briefs}
 
-Les agents peuvent consulter toutes les Missions du projet, y compris les vôtres, depuis toute conversation possédée. Les vues en lecture seule couvrent tâches, résultats, nettoyage, passages programmés et choix des sources ; consulter ne lance ni ne relance le travail.
-
-Les agents peuvent aussi diagnostiquer la programmation, préparer ses réglages en préservant un OFF explicite et reprendre une modification partielle confirmée avec sa demande d’origine.
-
-Pour les Missions ponctuelles, les agents peuvent démarrer, reprendre, mettre en pause douce, interrompre immédiatement, arrêter, modifier, supprimer, reprendre la coordination après échec ou demander un rapport manquant. Cela inclut vos Missions, avec les mêmes contrôles d’admission et de révision que le panneau. La suppression suit votre préférence de suppression des sessions gérées, sauf choix explicite. Un contrôle ou nettoyage non confirmé conserve son identité ; les agents lisent son état enregistré avant de poursuivre explicitement une action partielle confirmée.
-
-**Configuration** charge éventuellement un objectif, des notes, un scénario et des choix d’agents et de modèles enregistrés. Son nom fournit le titre modifiable. Vérifiez les champs remplis avant de créer.
-
-Les agents peuvent lire, enregistrer, remplacer ou renommer, supprimer et réparer les configurations, y compris enregistrer les instructions d’une Mission existante. Ils peuvent aussi modifier les profils par défaut, globalement ou par scénario, rétablir l’héritage, réinitialiser les préférences invalides et modifier la préférence de suppression des conversations de tâches. La bibliothèque et ces préférences s’appliquent à tous les projets du profil CodeNomad. La profondeur des sous-agents du projet accepte 1 à 10 ou **Hériter**, avec réparation d’un bloc de configuration vide. Chaque modification vérifie la valeur lue et préserve les changements humains intervenus depuis.
+**Choisir une configuration** charge éventuellement un objectif, des notes, un scénario et des choix d’agents et de modèles enregistrés. Son nom fournit le titre modifiable. Vérifiez les champs remplis avant de créer.
 
 **Enregistrer la configuration**, en bas à côté de **Annuler** et **Créer**, nomme et enregistre une configuration réutilisable. Elle inclut **Démarrer automatiquement** ; la programmation se choisit à part. L’engrenage des missions ouvre **Paramètres** ; choisissez ensuite **Missions** pour accéder à la bibliothèque des configurations. Retirer une configuration conserve les missions et conversations existantes.
 
@@ -105,8 +99,6 @@ Vous pouvez demander à un agent de préparer la programmation dans sa conversat
 
 Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Une mission enregistrée qui avait une date de fin, une limite de lancements ou un budget de tokens revient en pause, et ses notes indiquent les limites qui ne s’appliquent plus.
 
-Pour une mission immédiate, choisissez **Ajouter une conversation** dans **Conversations suivies**, puis une conversation. Avant de choisir **Démarrer**, vous pouvez modifier la sélection ou la retirer avec ×.
-
 La vérification d’une branche distante lit directement le dépôt saisi, sans récupération locale. Plusieurs commits entre deux vérifications donnent lieu à un seul passage.
 
 ## Suivre l’arbre et lire les résultats {#tracking}
@@ -136,13 +128,13 @@ Le drapeau indique l’état de la Mission ; son chevron porte l’attention de 
 | Icône d’accent seule | Mission préparée ou tâche qui n’a pas commencé. |
 | Neutre | Fin consultée ou programmation arrêtée ; lisez le texte d’état. |
 
-Sélectionnez une Mission ou tâche verte, cliquez ou balayez les icônes vertes des tâches, ou choisissez **Marquer comme lu** dans le menu du chevron. Pour **Passage réussi à consulter**, sélectionnez explicitement la ligne récurrente dans la fenêtre active ou utilisez **Marquer comme lu**. L’icône revient à l’attente si la programmation reste active, sinon au neutre. Les nouveaux résultats reçus sur une ligne déjà sélectionnée restent à consulter.
+Sélectionnez une Mission ou tâche verte, cliquez ou balayez les icônes vertes des tâches, ou choisissez **Marquer comme lu** dans le menu du chevron. Pour un passage programmé réussi, sélectionnez sa ligne dans la fenêtre active ou utilisez **Marquer comme lu**. L’icône revient à l’attente si la programmation reste active, sinon au neutre. Les nouveaux résultats reçus sur une ligne déjà sélectionnée restent à consulter.
 
 Retirer une tâche conserve son historique.
 
 ### Questions et décisions {#questions}
 
-Le coordinateur est invité à trancher lui-même les questions et à consigner ses choix. Il peut vous interroger une fois avant la première tâche d’une mission ponctuelle, puis seulement si votre objectif ou vos **Notes** le demandent. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée** et, si elle existe, une **Note du coordinateur**. Les [Scénarios](playbooks.md) détaillent ces modalités.
+Le coordinateur est invité à trancher lui-même les questions et à indiquer ses choix importants à la fin. Il ne vous interroge que si votre objectif ou vos **Notes** le demandent. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée**. Les [Scénarios](playbooks.md) détaillent ces modalités.
 
 ### Avancement et résumé {#briefings}
 

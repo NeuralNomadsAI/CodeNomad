@@ -51,7 +51,7 @@ For environment overrides, use **Advanced → Environment Variables**.
 2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.6.7**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
-When OpenCode is older than the minimum, opening a project shows both versions and offers **Open OpenCode Settings**.
+When OpenCode is older than the minimum, opening a project shows both versions and offers **Open OpenCode Settings**. After the update, the same message offers **Restart shared service**, then the project opens by itself.
 
 **Restart OpenCode service** is available under **Troubleshooting** and restarts immediately. It interrupts active work in every connected client and retains session history. **Reload OpenCode configuration** also runs immediately; it keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.
 
@@ -79,7 +79,7 @@ Pairing links are single-use and short-lived. Revoked or inactivity-expired devi
 
 - Added plugin failed or shows **Not confirmed** — Check the package name, version and registry access of the OpenCode host. Search the OpenCode log for the error reference in the plugin tooltip. **Not confirmed** also appears for a disabled plugin.
 - Installed extension missing — Enable it in panel customization.
-- **Full timeline unavailable** — Read the load error for `codenomad-session-pruning` in the OpenCode log.
+- **Full timeline unavailable** — Choose **Retry**.
 
 See [Providers](providers.md), [Integrations](integrations.md) and [Extensions](extensions.md).
 

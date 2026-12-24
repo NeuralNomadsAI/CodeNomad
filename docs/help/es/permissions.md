@@ -66,7 +66,7 @@ Una vez cargados los detalles, **Permitir una vez** y **Permitir siempre** pasan
 2. Para decisiones sin mensaje de origen, abre **Decisiones de permisos de la sesión**.
 3. Sigue eligiendo **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Si falla la lectura, elige **Reintentar**.
 
-Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** y **Decisión automática** identifican las respuestas atribuidas a esos orígenes. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
+Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** identifica las respuestas dadas allí; **Decisión automática** aparece en comprobantes antiguos. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
 
 Los comprobantes son anotaciones de solo lectura de CodeNomad, no mensajes nativos ni editores de reglas de permisos. Se excluyen de la búsqueda nativa en todo el historial, la copia de mensajes y la exportación. No pueden reconstruir decisiones perdidas mientras CodeNomad estaba sin conexión, y un resultado de herramienta correcto no sustituye un comprobante ausente. La eliminación de una sesión borra sus comprobantes.
 

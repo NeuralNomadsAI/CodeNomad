@@ -40,7 +40,7 @@ These are instructions. What an agent can actually do is decided by OpenCode's p
 
 ### Questions to you {#questions}
 
-The coordinator settles questions itself and records its choices in the notes. Before the first task of a one-time mission, it may ask you one group of questions. After that, it asks only if your objective or **Notes** request it. Tasks never ask you.
+The coordinator settles questions itself and states its important choices at the end. It asks you only if your objective or **Notes** request it. Tasks never ask you.
 
 Answer in the interruption dock, opened by selecting the red mission or task: only that counts as your answer. A reply typed in the chat is an ordinary message.
 

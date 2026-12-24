@@ -1,5 +1,5 @@
 use super::super::{CHILD_CONCURRENCY, fill_unknown_actors, observe, pending::pending};
-use super::mark;
+use super::task_mark;
 use crate::{files::test_http::Http, missions::detail::CancelToken, platform::reads::Reads};
 use codenomad_client::missions::{ActorState, RequestIdentity, TaskMark};
 use serde_json::json;
@@ -339,7 +339,7 @@ fn pending_reads_run_with_bounded_concurrency_preserving_order_and_errors() {
             }
         });
 
-        let tasks: Vec<TaskMark> = (1..=6).map(|i| mark(&format!("t{i}"), None)).collect();
+        let tasks: Vec<TaskMark> = (1..=6).map(|i| task_mark(&format!("t{i}"), None)).collect();
         let children: Vec<String> = (1..=6).map(|i| format!("ses_t{i}")).collect();
         let prior: HashMap<String, String> = (1..=6)
             .map(|i| (format!("t{i}"), format!("ses_t{i}")))
@@ -503,7 +503,7 @@ fn fill_unknown_actors_runs_pending_reads_concurrently_within_reads_budget_and_c
         });
 
         let marks: Vec<TaskMark> = (1..=6)
-            .map(|i| mark(&format!("k{i}"), Some(&format!("ses_a{i}"))))
+            .map(|i| task_mark(&format!("k{i}"), Some(&format!("ses_a{i}"))))
             .collect();
         let mut actors = HashMap::new();
         let (_cancel, signal) = CancelToken::new();

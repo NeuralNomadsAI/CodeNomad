@@ -639,7 +639,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     l.projects_stale = true;
                 }
                 l.error = Some(key);
-                super::opencode_update::record(l, &error);
+                super::opencode_update::record(l, &error, temporary_cleanup.is_some());
                 super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
                 if key == "rune.restore_error" {
                     crate::workspace::clear_failed_background_restore(s);
@@ -664,6 +664,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         agent.mark_scope_missing();
                     }
                 }
+                super::opencode_update::reread(s);
                 #[cfg(target_arch = "wasm32")]
                 if !crate::platform::pairing::required(s) {
                     crate::platform::pairing::observe(s);
@@ -672,6 +673,15 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
     }
     false
+}
+
+/// A project with no conversation to bind is ready; a conversation still on screen keeps its phase.
+fn show_empty(s: &mut State) {
+    if s.screen.is_launcher() {
+        s.phase = Phase::Ready;
+    }
+    crate::files::project_opened(s);
+    crate::workspace::restore_files_mode(s);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -740,13 +750,9 @@ fn finish_opened(
         Restored::Bound(..) => {}
         Restored::Missing(id, is_deleted) => {
             retire_session(s, &id, is_deleted);
-            crate::files::project_opened(s);
-            crate::workspace::restore_files_mode(s);
+            show_empty(s);
         }
-        Restored::Empty => {
-            crate::files::project_opened(s);
-            crate::workspace::restore_files_mode(s);
-        }
+        Restored::Empty => show_empty(s),
     }
     if !auth_required
         && stopped_meta.is_none()

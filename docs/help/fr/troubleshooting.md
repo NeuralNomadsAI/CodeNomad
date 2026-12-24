@@ -51,7 +51,7 @@ Pour modifier les variables d’environnement, utilisez **Avancé → Variables 
 2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.6.7**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
-Si OpenCode est plus ancien que le minimum, l’ouverture d’un projet affiche les deux versions et propose **Ouvrir les paramètres OpenCode**.
+Si OpenCode est plus ancien que le minimum, l’ouverture d’un projet affiche les deux versions et propose **Ouvrir les paramètres OpenCode**. Après la mise à jour, le même message propose **Redémarrer le service partagé**, puis le projet s’ouvre tout seul.
 
 **Redémarrer le service OpenCode**, sous **Dépannage**, redémarre immédiatement. Cette action interrompt les travaux des clients connectés et conserve l’historique des sessions. **Recharger la configuration OpenCode** s’exécute aussi immédiatement ; l’action conserve le processus, recrée les Locations chargées et annule les questions et permissions en attente. Prévoyez d’interrompre le travail avant d’utiliser l’une de ces commandes.
 
@@ -79,7 +79,7 @@ Les identifiants d’appareil révoqués ou expirés par inactivité nécessiten
 
 - Un plugin ajouté a échoué ou affiche **Non confirmé** — Vérifiez le nom du paquet, sa version et l’accès au registre depuis l’hôte OpenCode. Cherchez dans le journal d’OpenCode la référence d’erreur de l’infobulle du plugin. **Non confirmé** apparaît aussi pour un plugin désactivé.
 - Extension installée manquante — Activez-la dans la personnalisation du panneau.
-- **Timeline complète indisponible** — Lisez l’erreur de chargement de `codenomad-session-pruning` dans le journal OpenCode.
+- **Timeline complète indisponible** — Choisissez **Réessayer**.
 
 Voir [Fournisseurs](providers.md), [Intégrations](integrations.md) et [Extensions](extensions.md).
 

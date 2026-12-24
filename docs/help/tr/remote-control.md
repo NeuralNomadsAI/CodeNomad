@@ -108,7 +108,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
 | SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
-| Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
+| Web önizleme içeriği | **Web önizlemeleri** açıkken eşleştirilmiş cihazlar kullanabilir. Bkz. [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser). |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
 
 ## Aktarma ve gizlilik {#relay-privacy}

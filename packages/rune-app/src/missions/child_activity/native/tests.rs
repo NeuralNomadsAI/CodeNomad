@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 mod pending;
 
-fn mark(key: &str, actor: Option<&str>) -> TaskMark {
+fn task_mark(key: &str, actor: Option<&str>) -> TaskMark {
     TaskMark {
         id: format!("id-{key}"),
         key: key.into(),
@@ -93,7 +93,7 @@ fn a_verified_native_worker_without_declared_actor_propagates_work_and_input() {
                 reply_pending(&http, asks).await;
             }
         });
-        let task = mark("run", None);
+        let task = task_mark("run", None);
         let (_cancel, signal) = CancelToken::new();
         for (id, expected) in [
             ("ses_running", ActorState::Running),
@@ -161,7 +161,7 @@ fn a_new_child_without_a_coordinator_call_cannot_displace_a_linked_task() {
             request.reply(200, json!({"data":{"ses_new":true}})).await;
             reply_pending(&http, Some("ses_old")).await;
         });
-        let task = mark("run", None);
+        let task = task_mark("run", None);
         let children = ["ses_old".to_owned(), "ses_new".to_owned()];
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(
@@ -232,10 +232,10 @@ fn a_new_native_call_can_resume_either_child() {
                 // Both tasks can share a conversation: it is asked once.
                 reply_pending(&http, None).await;
             });
-            let mut tasks = vec![mark("run", None)];
+            let mut tasks = vec![task_mark("run", None)];
             let mut expected = HashMap::from([("run".into(), ActorState::Running)]);
             if distinct {
-                tasks.push(mark("other", None));
+                tasks.push(task_mark("other", None));
                 expected.insert("other".into(), ActorState::Running);
             }
             let children = ["ses_old".to_owned(), "ses_new".to_owned()];
@@ -342,7 +342,7 @@ fn child_reads_run_in_bounded_parallel_batches_and_coordinator_scan_caps_at_4_pa
             }
         });
 
-        let tasks: Vec<TaskMark> = (1..=8).map(|i| mark(&format!("t{i}"), None)).collect();
+        let tasks: Vec<TaskMark> = (1..=8).map(|i| task_mark(&format!("t{i}"), None)).collect();
         let children: Vec<String> = (1..=8).map(|i| format!("ses_t{i}")).collect();
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(

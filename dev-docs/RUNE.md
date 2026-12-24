@@ -505,6 +505,9 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
 - `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Native snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs; browser reload restores device attachments as missing. Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
+- On an older page, Send and Enter show the latest messages as **Latest** does and
+  keep the draft, its attachments and the caret; nothing is sent. Once there, the
+  composer applies as usual. Starting live voice goes there first.
 - [Line-range mentions](#which-bytes-does-a-line-mention-send) capture the selected text when the user activates a range in the file picker.
 - [Draft media mentions](#how-does-a-draft-media-mention-attach) list image, audio and video `Attachment::Device` items already attached to the current draft under the `@` picker's **Attachments** section without reading blobs or hitting the server.
 - `composer/recall/` keeps up to 100 resolved inputs in instance storage owned by the backend and exact directory, including linked checkouts. Reads start on focus after the visible transcript installs. Draft edits retain priority across refused or lost sends; cached command attempts cannot be replayed automatically.

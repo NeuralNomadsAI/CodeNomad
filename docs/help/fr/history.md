@@ -2,6 +2,8 @@
 
 L’historique enregistré, ce que la transcription affiche actuellement et le contexte compacté du modèle sont distincts. Préférez la navigation ou le filtrage avant toute suppression.
 
+La lecture de l’historique et le nettoyage exigent que CodeNomad tourne sur le même système qu’OpenCode. Si OpenCode tourne dans WSL ou sur un autre ordinateur, exécutez-y aussi CodeNomad.
+
 ## Rechercher dans tout l’historique {#full-history-search}
 
 1. Ouvrez **Rechercher dans l'historique du chat** dans l’en-tête de conversation, ou utilisez son raccourci configuré (**Ctrl/Cmd+F** par défaut).
@@ -93,6 +95,6 @@ Le nettoyage automatique et **Nettoyer les sessions** suppriment uniquement les 
 
 Supprimer une session ferme son aperçu web. Les aperçus des autres serveurs restent ouverts, même si deux sessions ont le même identifiant.
 
-Si une conversation disparaît pendant le nettoyage, retrouvez son texte non envoyé et ses pièces jointes dans le composeur de nouvelle conversation du projet. Utilisez **Changer de brouillon** pour ouvrir un brouillon enregistré sans écraser celui en cours. La récupération fonctionne aussi à la réouverture du projet.
+Si une conversation disparaît pendant le nettoyage, retrouvez son texte non envoyé et ses pièces jointes dans le composeur de nouvelle conversation du projet. La récupération fonctionne aussi à la réouverture du projet.
 
 La suppression retire des conversations, pas des commits Git, et n’annule pas les effets sur le système de fichiers ou les services externes. Si le nettoyage ne réussit qu’en partie, les sessions déjà supprimées le restent. Vérifiez la liste restante et les erreurs avant de réessayer. Voir [Conversations](conversations.md) pour les bifurcations/annulations et [Projets](projects.md) pour supprimer des dossiers temporaires ou worktrees.

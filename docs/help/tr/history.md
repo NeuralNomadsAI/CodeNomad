@@ -2,6 +2,8 @@
 
 Saklanan geçmiş, konuşma dökümünün şu anda görüntüledikleri ve modelin sıkıştırılmış bağlamı ayrıdır. Herhangi bir şeyi silmeden önce gezinmeyi veya filtrelemeyi seçin.
 
+Geçmişi okuma ve temizleme yalnızca CodeNomad, OpenCode ile aynı sistemde çalışıyorsa mümkündür. OpenCode WSL'de veya başka bir bilgisayarda çalışıyorsa CodeNomad'ı da orada çalıştırın.
+
 ## Tüm geçmişi ara {#full-history-search}
 
 1. Konuşma başlığında **Sohbet geçmişinde ara** öğesini açın veya yapılandırılmış kısayolunu (varsayılan **Ctrl/Cmd+F**) kullanın.
@@ -93,6 +95,6 @@ Otomatik temizleme ve **Session'ları Temizle** komutu yalnızca boş, etkin olm
 
 Bir oturum silindiğinde o oturumun web önizlemesi kapanır. İki oturumun kimliği aynı olsa bile diğer sunuculardaki önizlemeler açık kalır.
 
-Temizlik sırasında bir konuşma kaybolursa gönderilmemiş metni ve ekleri projenin yeni konuşma yazma alanında bulabilirsiniz. Geçerli taslağın üzerine yazmadan kayıtlı bir taslağı açmak için **Taslağı değiştir** seçeneğini kullanın. Projeyi yeniden açtığınızda da taslağı kurtarabilirsiniz.
+Temizlik sırasında bir konuşma kaybolursa gönderilmemiş metni ve ekleri projenin yeni konuşma yazma alanında bulabilirsiniz. Projeyi yeniden açtığınızda da taslağı kurtarabilirsiniz.
 
 Silme konuşmaları kaldırır; Git commitlerini kaldırmaz ve dosya sistemi/harici etkileri geri almaz. Temizlik kısmen başarılı olursa silinmiş oturumlar silinmiş kalır. Yeniden denemeden önce kalan listeyi ve hataları inceleyin. Çatallama/geri alma için [Konuşmalar](conversations.md), geçici klasör veya çalışma ağacı silme için [Projeler](projects.md) sayfalarına bakın.

@@ -108,7 +108,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
 | SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
-| Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
+| Web preview content | Available to paired devices while **Web previews** is on. See [Open a session browser](browser-sidecars.md#session-browser). |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
 ## Relay and privacy {#relay-privacy}

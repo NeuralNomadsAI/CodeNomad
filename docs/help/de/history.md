@@ -2,6 +2,8 @@
 
 Gespeicherter Verlauf, aktuell angezeigter Gesprächsverlauf und komprimierter Modellkontext sind getrennte Dinge. Wählen Sie Navigation oder Filter, bevor Sie etwas löschen.
 
+Um den Verlauf zu lesen und zu bereinigen, muss CodeNomad auf demselben System laufen wie OpenCode. Läuft OpenCode in WSL oder auf einem anderen Computer, betreiben Sie CodeNomad auch dort.
+
 ## Gesamten Verlauf durchsuchen {#full-history-search}
 
 1. Öffnen Sie **Chat-Verlauf durchsuchen** im Unterhaltungskopf oder verwenden Sie das zugewiesene Tastenkürzel (standardmäßig **Ctrl/Cmd+F**).
@@ -93,6 +95,6 @@ Die automatische Bereinigung und **Sitzungen bereinigen** löschen nur nachweisl
 
 Beim Löschen einer Sitzung schließt sich ihre Webvorschau. Vorschauen auf anderen Servern bleiben geöffnet, auch wenn zwei Sitzungen dieselbe ID haben.
 
-Wenn eine Unterhaltung beim Bereinigen verschwindet, finden Sie ihren Entwurf und ihre Anhänge im Eingabefeld für eine neue Unterhaltung im Projekt. Mit **Entwurf wechseln** öffnen Sie einen gespeicherten Entwurf, ohne den aktuellen zu überschreiben. Das gilt auch beim erneuten Öffnen des Projekts.
+Wenn eine Unterhaltung beim Bereinigen verschwindet, finden Sie ihren Entwurf und ihre Anhänge im Eingabefeld für eine neue Unterhaltung im Projekt. Das gilt auch beim erneuten Öffnen des Projekts.
 
 Löschen entfernt Unterhaltungen, keine Git-Commits, und macht keine Dateisystem-/externen Auswirkungen rückgängig. Bei teilweise erfolgreicher Bereinigung bleiben bereits gelöschte Sitzungen gelöscht. Prüfen Sie vor dem Wiederholen die verbleibende Liste und Fehler. Siehe [Unterhaltungen](conversations.md) zu Forks/Rücknahme und [Projekte](projects.md) zum Löschen temporärer Ordner oder Worktrees.

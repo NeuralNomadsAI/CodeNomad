@@ -500,6 +500,8 @@ pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
         }
     } else {
         codenomad_client::stream::probe_stale();
+        // OpenCode may have been updated or restarted meanwhile.
+        crate::launcher::opencode_update::reread(s);
     }
 }
 

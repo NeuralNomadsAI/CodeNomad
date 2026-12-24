@@ -41,7 +41,7 @@ Pour les problèmes de pilotes graphiques Linux ou de lancement FUSE, voir [Grap
 
 | Prérequis | Où il doit être disponible | Exigence actuelle |
 | --- | --- | --- |
-| CLI OpenCode | Hôte d’exécution sélectionné, y compris la distribution WSL choisie le cas échéant | Minimum **2.6.7**. Les versions plus récentes ou personnalisées passent une validation des contrats plutôt qu’une interdiction des versions non testées. |
+| CLI OpenCode | Hôte d’exécution sélectionné, y compris la distribution WSL choisie le cas échéant | Minimum **2.6.7**. Les versions plus récentes ou personnalisées sont acceptées si elles fournissent ce dont CodeNomad a besoin. La lecture de l’historique et le nettoyage exigent CodeNomad sur le même système qu’OpenCode. |
 | Git | `PATH` du compte du backend CodeNomad | Requis pour l’identité des dépôts, les opérations Git et les worktrees. Non fourni avec CodeNomad. |
 | Dossier de travail | Disque accessible au backend | Dossier physique explicitement ouvert, pas un dossier local à l’appareil déduit par un navigateur distant ou un téléphone. |
 | Chaîne d’outils de compilation *(compilations depuis les sources uniquement)* | Hôte de compilation | Rust `1.99.1`, Git et le Bun embarqué dans OpenCode épinglé dans `.opencode-bun` pour les scripts d’empaquetage et d’aide ; voir [Compiler depuis les sources](support.md#build-from-source). Les versions de bureau, les binaires autonomes `codenomad-rs` et les compilations depuis les sources ne nécessitent ni Node.js ni npm. |
@@ -68,4 +68,4 @@ Pour les ports, les adresses d’écoute et TLS, consultez l’[accès direct](r
 
 ## Passer de CodeNomad 1.x à 2.0 {#upgrade-v1}
 
-CodeNomad 2.0 reprend vos onglets et votre configuration sans supprimer vos données et migre automatiquement les Missions vers le format v3. Sur Windows, le programme d’installation 2.0 remplace proprement une installation 1.x existante et ses raccourcis ; supprimez manuellement une éventuelle archive portable 1.x une fois CodeNomad 2.0 lancé.
+CodeNomad 2 reprend vos onglets et votre configuration sans supprimer vos données. À partir de la 2.1, vos Missions sont automatiquement déplacées vers le serveur CodeNomad. Sur Windows, le programme d’installation remplace proprement une installation 1.x existante et ses raccourcis ; supprimez manuellement une éventuelle archive portable 1.x une fois CodeNomad 2 lancé.

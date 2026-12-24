@@ -18,7 +18,7 @@ Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en
 ## Inicializar una contraseña persistente {#bootstrap}
 
 1. Inicia localmente sin un valor de contraseña de ejecución. Para inicializar en loopback sin configurar antes un certificado, usa `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. En el equipo del backend, abre `/auth/token` en la **Local Connection URL** indicada y envía el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
+2. En el equipo del backend, abre `<Local Connection URL>/auth/token#<token>` en un navegador. Usa la **Local Connection URL** indicada y sustituye `<token>` por el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. El token es válido durante 60 segundos. No compartas esa salida.
 3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
 4. Elige **Configurar contraseña**, rellena **Nueva contraseña** y **Confirmar contraseña** con al menos ocho caracteres y elige **Guardar contraseña**.
 5. La próxima vez, omite `--generate-token` y usa la contraseña por HTTP de bucle local. Para HTTPS remoto, configura [TLS y emparejamiento](remote-access.md).

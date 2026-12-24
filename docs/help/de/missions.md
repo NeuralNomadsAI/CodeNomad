@@ -14,19 +14,13 @@ Gekoppelte Clients verwenden dasselbe Formular und dieselben Bedienelemente.
 
 Wählen Sie **Mission erstellen**, um das Formular zu öffnen. Es ersetzt den Baum, bis Sie **Erstellen** oder **Abbrechen** wählen. Eine bestätigte Erstellung wählt die Mission aus; wird sie abgelehnt, bleibt das Formular bearbeitbar.
 
-Bitten Sie einen Agenten in jeder Projektunterhaltung, auch einen Unteragenten oder geplanten Lauf, eine separate einmalige oder geplante Mission vorzubereiten. Seine Unterhaltung bleibt unverändert; standardmäßig wird eine neue Koordinator-Unterhaltung erstellt. Halten Sie das zuständige CodeNomad-Backend verfügbar. **Automatisch starten** erlaubt den ersten Start dieser neuen Mission; die Wiederherstellung liest das ursprüngliche Ergebnis. Agenten können außerdem die geplanten Missionen dieses Projekts auflisten, speichern, pausieren, fortsetzen und löschen, auch die im Editor erstellten. Unbestätigte Aktionen behalten ihre ursprüngliche Anfrage zur schreibgeschützten Statusabfrage.
+Sie können auch in jeder Projektunterhaltung einen Agenten bitten, eine Mission zu erstellen. Anders als eine im Formular erstellte startet sie sofort, außer sie hat einen Zeitplan: Bitten Sie den Agenten, sie noch nicht zu starten, wenn Sie sie zuerst prüfen möchten. Eine neue Unterhaltung koordiniert sie, oder die aktuelle, wenn Sie das verlangen.
+
+Agenten können die Missionen des Projekts außerdem auflisten, lesen, ändern, starten, pausieren, fortsetzen, stoppen und löschen, auch die, die Sie im Formular erstellt haben. Diese Werkzeuge haben sie, solange ein CodeNomad-Server läuft.
 
 ### Konfiguration {#saved-briefs}
 
-Agenten können aus jeder zugehörigen Unterhaltung alle Missionen des Projekts lesen, auch Ihre. Schreibgeschützte Ansichten zeigen Aufgaben, Ergebnisse, Bereinigung, geplante Durchläufe und Quellenauswahl; das Lesen startet oder wiederholt keine Arbeit.
-
-Agenten können die Zeitplanung prüfen, ihre Einstellungen unter Beibehaltung eines ausdrücklichen OFF vorbereiten und bestätigte Teiländerungen mit der ursprünglichen Anfrage fortsetzen.
-
-Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, sofort unterbrechen, stoppen, bearbeiten, löschen, die Koordination nach einem Fehler fortsetzen oder einen fehlenden Bericht anfordern. Das gilt auch für Ihre Missions, mit denselben Zulassungs- und Revisionsprüfungen wie im Panel. Beim Löschen gilt Ihre Einstellung für verwaltete Sitzungen, sofern Sie nichts anderes angeben. Unbestätigte Aktionen und Bereinigungen behalten ihre ursprüngliche Identität; vor dem ausdrücklichen Fortsetzen einer bestätigten Teilaktion lesen Agenten den gespeicherten Status.
-
-**Konfiguration** lädt gespeichertes Ziel, Notizen, Playbook und Profile. Der Name wird zum bearbeitbaren Titel. Prüfen Sie die Felder.
-
-Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profilstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
+**Konfiguration auswählen** lädt bei Bedarf gespeichertes Ziel, Notizen, Playbook und die Wahl von Agenten und Modellen. Der Name wird zum bearbeitbaren Titel. Prüfen Sie vor dem Erstellen die ausgefüllten Felder.
 
 **Konfiguration speichern** unten neben **Abbrechen** und **Erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Sie enthält **Automatisch starten**; die Zeitplanung wird getrennt gewählt. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
 
@@ -105,8 +99,6 @@ Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterh
 
 Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter **Gespeicherte Zeitplanung**, bis Sie ihn ausdrücklich ersetzen. Eine gespeicherte Mission mit Enddatum, Startlimit oder Token-Budget kommt pausiert zurück, und ihre Notizen nennen die Grenzen, die nicht mehr gelten.
 
-Wählen Sie für eine sofortige Mission unter **Verfolgte Gespräche** die Schaltfläche **Gespräch hinzufügen** und dann eine Unterhaltung. Ändern Sie vor **Starten** bei Bedarf die Auswahl oder entfernen Sie sie mit ×.
-
 Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne lokalen Fetch. Mehrere Commits zwischen zwei Prüfungen lösen einen einzigen Durchlauf aus.
 
 ## Baum und Ergebnisse {#tracking}
@@ -136,13 +128,13 @@ Die Flagge zeigt den Missionszustand, der Chevron den Handlungsbedarf ihrer Aufg
 | Akzentsymbol allein | Vorbereitete Mission oder noch nicht gestartete Aufgabe. |
 | Neutral | Abschluss wurde geprüft oder Zeitplan gestoppt. Lesen Sie den Statustext. |
 
-Auswahl oder Klick/Streichen über grüne Aufgabensymbole bestätigt Ergebnisse; das Chevron-Menü bietet **Als gelesen markieren**. Bei **Erfolgreicher Durchlauf zum Ansehen** wählen Sie die wiederkehrende Zeile im aktiven Fenster ausdrücklich aus oder nutzen **Als gelesen markieren**. Bei aktiver Zeitplanung kehrt das Symbol zum Warten zurück, sonst zu neutral. Neue Ergebnisse in einer bereits ausgewählten Zeile bleiben ungelesen.
+Auswahl oder Klick/Streichen über grüne Aufgabensymbole bestätigt Ergebnisse; das Chevron-Menü bietet **Als gelesen markieren**. Nach einem erfolgreichen geplanten Durchlauf wählen Sie seine Zeile im aktiven Fenster aus oder nutzen **Als gelesen markieren**. Bei aktiver Zeitplanung kehrt das Symbol zum Warten zurück, sonst zu neutral. Neue Ergebnisse in einer bereits ausgewählten Zeile bleiben ungelesen.
 
 Zurückgezogene Aufgaben bleiben im Verlauf.
 
 ### Fragen und Entscheidungen {#questions}
 
-Der Koordinator soll Fragen selbst klären und seine Entscheidungen festhalten. Er darf Sie einmal vor der ersten Aufgabe einer einmaligen Mission fragen, danach nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Siehe [Playbooks](playbooks.md).
+Der Koordinator soll Fragen selbst klären und seine wichtigen Entscheidungen am Ende nennen. Er fragt Sie nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt**. Siehe [Playbooks](playbooks.md).
 
 ### Fortschritt und Zusammenfassung {#briefings}
 

@@ -6,6 +6,8 @@ mod focus;
 pub(crate) mod form_view;
 #[cfg(test)]
 mod form_view_tests;
+#[cfg(test)]
+mod form_work;
 pub(crate) mod forms;
 mod forms_sync;
 mod permission_diff;

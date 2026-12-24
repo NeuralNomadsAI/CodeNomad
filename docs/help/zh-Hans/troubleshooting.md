@@ -51,7 +51,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 2. 缺少必需运行时时，使用受支持安装/更新操作。当前最低版本：**2.6.7**。
 3. 已安装 CLI 与运行服务不同时，显式决定是否重启共享服务。
 
-当 OpenCode 低于最低版本时，打开项目会显示两个版本，并提供 **打开 OpenCode 设置**。
+当 OpenCode 低于最低版本时，打开项目会显示两个版本，并提供 **打开 OpenCode 设置**。更新后，同一条消息会提供 **重启共享服务**，随后项目会自动打开。
 
 **故障排查** 下的 **重启 OpenCode 服务** 会立即重启。重启会中断所有已连接客户端的工作，并保留会话历史。**重新加载 OpenCode 配置** 也会立即执行；它会保留进程、重建已加载的位置，并取消待处理的问题和权限请求。执行任一操作前，请安排工作中断。
 
@@ -79,7 +79,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 - 添加的插件失败或显示**未确认** — 检查 OpenCode 主机上的软件包名称、版本和注册表访问。用插件提示中的错误编号搜索 OpenCode 日志。停用的插件也会显示**未确认**。
 - 已安装扩展缺失 — 在面板自定义中启用它。
-- **完整时间线暂不可用** — 在 OpenCode 日志中查看 `codenomad-session-pruning` 的加载错误。
+- **完整时间线暂不可用** — 选择**重试**。
 
 参阅[提供商](providers.md)、[集成](integrations.md)和[扩展](extensions.md)。
 

@@ -40,7 +40,7 @@ Bunlar talimattır. Bir ajanın gerçekte ne yapabileceğini, ajanının ve proj
 
 ### Size sorulan sorular {#questions}
 
-Koordinatör soruları kendisi çözer ve seçimlerini notlara kaydeder. Tek seferlik bir görevin ilk işinden önce size sorularını bir kez toplu olarak sorabilir. Sonrasında yalnızca hedefiniz veya **Notlar** bunu isterse sorar. İşler size asla sormaz.
+Koordinatör soruları kendisi çözer ve önemli seçimlerini sonunda belirtir. Size yalnızca hedefiniz veya **Notlar** bunu isterse sorar. İşler size asla sormaz.
 
 Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yalnızca bu sizin yanıtınız sayılır. Sohbete yazılan bir yanıt sıradan bir mesajdır.
 
