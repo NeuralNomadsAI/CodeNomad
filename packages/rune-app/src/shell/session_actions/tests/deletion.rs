@@ -147,7 +147,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     rt2.update(|s, tx| {
         fixture_favorites(s, &["first"]);
-        apply_deleted_session(s, &backend2, &backend2.workspace, "first", tx);
+        apply_deleted_session(s, &backend2, &backend2.workspace, "first", Vec::new(), tx);
     });
     let bind_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < bind_deadline {
@@ -207,7 +207,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     // Simulate an already in-flight DELETE completing while streaming: must detach and move to "second".
     rt3.update(|s, tx| {
-        apply_deleted_session(s, &backend3, &backend3.workspace, "first", tx);
+        apply_deleted_session(s, &backend3, &backend3.workspace, "first", Vec::new(), tx);
     });
     let stream_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < stream_deadline {
@@ -341,6 +341,8 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         }],
     );
 
+    // Never answered: the sender outlives the test.
+    let (_unanswered, other) = codenomad_client::bounded(1);
     rt.update(|s, tx| {
         crate::gallery::shell::fixture(s);
         let mut ui = workspace::Ui::new();
@@ -383,7 +385,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.session_actions.expanded.insert("ses_parent".into());
         s.session_actions.expanded.insert("ses_survivor".into());
         // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
-        s.session_actions.deleting.insert("ses_deleting".into());
+        super::under_way(s, "ses_deleting", true, &backend, other.clone());
         request_delete(s, "ses_parent".into(), "Parent".into(), None, tx);
         super::super::actions::confirm_delete(s, tx);
     });
@@ -395,7 +397,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         });
         rt.frame(1.0 / 60.0);
         if workspace::active_session(&rt.state) == Some("ses_survivor")
-            && rt.state.session_actions.delete_writes.is_empty()
+            && rt.state.session_actions.deletions.len() == 1
         {
             break;
         }
@@ -465,12 +467,13 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         let _ = workspace::bound(s, &bound);
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
-        s.session_actions.deleting.clear();
+        s.session_actions.deletions.clear();
         super::super::actions::apply_deleted_session(
             s,
             &backend,
             &project.id,
             "ses_lone_parent",
+            Vec::new(),
             tx,
         );
     });

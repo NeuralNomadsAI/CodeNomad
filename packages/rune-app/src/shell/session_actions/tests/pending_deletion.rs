@@ -2,7 +2,7 @@
 use super::super::{
     actions::confirm_delete, fixture_favorites, poll, request_bulk_delete, request_delete,
 };
-use super::state_with_sessions;
+use super::{state_with_sessions, under_way, waiting};
 use crate::{State, catalog::Session, shell::sidebar::visible_session_ids, strings, workspace};
 use rune::{Env, Runtime};
 use std::{
@@ -100,16 +100,21 @@ fn rows(ids: &[&str]) -> Vec<Session> {
         .collect()
 }
 
+/// Takes in what has arrived, then lets the background tasks run.
+fn tick(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| {
+        let _ = crate::launcher::poll(s, tx);
+        let _ = poll(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    thread::sleep(Duration::from_millis(5));
+}
+
 fn run_until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !done(&rt.state) {
         assert!(Instant::now() < deadline, "the deletion did not settle");
-        rt.update(|s, tx| {
-            let _ = crate::launcher::poll(s, tx);
-            let _ = poll(s, tx);
-        });
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
+        tick(rt);
     }
 }
 
@@ -141,7 +146,7 @@ fn a_row_is_hidden_until_the_answer_and_a_refusal_puts_it_back_in_place() {
     assert_eq!(visible_session_ids(&rt.state), ["first", "third"]);
 
     gate.open();
-    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     assert_eq!(visible_session_ids(&rt.state), ["first", "second", "third"]);
     assert_eq!(rt.state.notifications.queued_messages().len(), 1);
 }
@@ -187,7 +192,7 @@ fn the_shown_conversation_is_left_once_and_neither_the_event_nor_the_answer_move
     });
     // The answer arrives while the neighbour is still loading.
     answer.open();
-    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     load.open();
     run_until(&mut rt, |s| workspace::active_session(s) == Some("second"));
     assert_eq!(rt.state.notifications.navigation_ticket(), ticket);
@@ -242,11 +247,11 @@ fn a_bulk_deletion_hides_every_row_and_a_slow_or_refused_one_holds_no_other() {
     });
     assert!(visible_session_ids(&rt.state).is_empty());
 
-    run_until(&mut rt, |s| s.session_actions.delete_writes.len() == 1);
+    run_until(&mut rt, |s| s.session_actions.deletions.len() == 1);
     assert_eq!(visible_session_ids(&rt.state), ["ses_2"]);
 
     gate.open();
-    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     assert_eq!(visible_session_ids(&rt.state), ["ses_2"]);
     assert_eq!(rt.state.notifications.queued_messages().len(), 1);
 }
@@ -256,9 +261,9 @@ fn a_lost_answer_is_settled_by_reading_the_conversation() {
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let base = serve(move |method, path| match (method, session_id(path)) {
         ("DELETE", _) => (0, String::new()),
-        // OpenCode is away for the first read.
+        // A busy server tells nothing about the conversation.
         ("GET", "second") if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
-            (502, "{}".into())
+            (429, "{}".into())
         }
         ("GET", "second") => gone("second"),
         _ => (200, r#"{"data":[]}"#.into()),
@@ -266,7 +271,146 @@ fn a_lost_answer_is_settled_by_reading_the_conversation() {
     let mut rt = runtime(state_with_sessions(&base));
 
     delete(&mut rt, "second");
-    run_until(&mut rt, |s| s.session_actions.delete_writes.is_empty());
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     assert_eq!(visible_session_ids(&rt.state), ["first"]);
     assert!(rt.state.notifications.queued_messages().is_empty());
+}
+
+/// The shown conversation is `session`, in chat.
+fn show(s: &mut State, session: &str) {
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    backend.workspace = project.id;
+    backend.session = session.into();
+    let _ = workspace::bound(s, &backend);
+    s.screen.show_chat();
+    s.phase = crate::Phase::Ready;
+}
+
+#[test]
+fn deleting_the_conversation_being_opened_goes_to_its_neighbour() {
+    let load = Gate::default();
+    let loaded = load.clone();
+    let base = serve(move |method, path| match (method, session_id(path)) {
+        ("DELETE", _) => (204, String::new()),
+        (_, "second") => {
+            loaded.wait();
+            record("second", "second")
+        }
+        (_, "third") => record("third", "third"),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    s.screen.launcher_mut().unwrap().sessions = rows(&["first", "second", "third"]);
+    show(&mut s, "first");
+    let mut rt = runtime(s);
+    rt.update(|s, tx| crate::launcher::choose(s, "second".into(), tx));
+
+    delete(&mut rt, "second");
+    run_until(&mut rt, |s| workspace::active_session(s) == Some("third"));
+    load.open();
+    // The dropped selection's answer arrives now.
+    for _ in 0..20 {
+        tick(&mut rt);
+    }
+    assert_eq!(workspace::active_session(&rt.state), Some("third"));
+}
+
+#[test]
+fn a_parent_waits_until_it_is_known_what_became_of_its_child() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let requests = sent.clone();
+    let base = serve(move |method, path| {
+        let id = session_id(path);
+        requests.lock().unwrap().push(format!("{method} {id}"));
+        match (method, id) {
+            ("DELETE", _) => (204, String::new()),
+            ("GET", "child") => gone("child"),
+            _ => (200, r#"{"data":[]}"#.into()),
+        }
+    });
+    let mut s = state_with_sessions(&base);
+    let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let (answer, outcome) = codenomad_client::bounded(1);
+    under_way(&mut s, "child", true, &backend, outcome);
+    waiting(&mut s, "parent", "child", &backend);
+    waiting(&mut s, "child", "child", &backend);
+    // The family's order: the child first, its parent behind.
+    s.session_actions.deletions.pop();
+    let _ = answer.try_send(super::super::DeleteOutcome::Unknown);
+    let mut rt = runtime(s);
+    rt.update(|s, tx| {
+        let _ = poll(s, tx);
+    });
+    assert_eq!(rt.state.session_actions.deletions.len(), 2);
+    assert!(rt.state.being_deleted("parent"));
+
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    let sent = sent.lock().unwrap();
+    let writes: Vec<&str> = sent
+        .iter()
+        .map(String::as_str)
+        .filter(|r| r.ends_with("child") || r.ends_with("parent"))
+        .collect();
+    assert_eq!(writes, ["GET child", "DELETE parent"]);
+    assert!(rt.state.notifications.queued_messages().is_empty());
+}
+
+#[test]
+fn a_deletion_ending_in_another_project_moves_nothing_there_and_keeps_the_draft() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let base = serve(move |method, _| match method {
+        "DELETE" => {
+            held.wait();
+            (204, String::new())
+        }
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    workspace::opened(&mut s, &project);
+    show(&mut s, "second");
+    s.draft = rune::edit::TextEdit::new("unsent");
+    workspace::draft_changed(&mut s, &mut rune::Tx::default());
+    show(&mut s, "first");
+    s.draft = rune::edit::TextEdit::new("");
+    workspace::draft_changed(&mut s, &mut rune::Tx::default());
+    let mut rt = runtime(s);
+
+    delete(&mut rt, "second");
+    rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+        let other = crate::catalog::Project {
+            id: "other".into(),
+            path: "/other".into(),
+            ..project.clone()
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.project = Some(other.clone());
+        l.sessions = rows(&["kept"]);
+        workspace::opened(s, &other);
+        let _ = poll(s, tx);
+        fixture_favorites(s, &["kept"]);
+    });
+    let ticket = rt.state.notifications.navigation_ticket();
+    let listed = visible_session_ids(&rt.state);
+    assert_eq!(listed, ["kept"]);
+
+    gate.open();
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), listed);
+    assert_eq!(rt.state.notifications.navigation_ticket(), ticket);
+    assert!(rt.state.session_actions.favorites.contains("kept"));
+    let drafts = workspace::fixture_drafts(&rt.state, &project.path);
+    assert_eq!(
+        drafts,
+        [(
+            workspace::NO_SESSION_DRAFT_ID.to_owned(),
+            "unsent".to_owned()
+        )]
+    );
 }

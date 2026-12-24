@@ -90,6 +90,7 @@ pub(in crate::launcher) fn retry_cold_selection(
         return;
     };
     let id = pending.id.clone();
+    let target = id.clone();
     let (stamp_out, stamp) = bounded(1);
     // The copy on screen outlives the retry, unless its content changed meanwhile.
     let warm = pending.warm.filter(|_| pending.fence.content_current());
@@ -115,6 +116,7 @@ pub(in crate::launcher) fn retry_cold_selection(
         close_mission_reader,
         mission_navigation,
         rebinding_failed,
+        target,
     });
     l.launch_job("sessionList.reload.error", true, async move {
         let started = Instant::now();
@@ -574,6 +576,7 @@ fn choose_from_inner(
         close_mission_reader,
         mission_navigation,
         rebinding_failed: recovery,
+        target: candidates.first().map(|c| c.0.clone()).unwrap_or_default(),
     });
     l.launch_job("sessionList.reload.error", true, async move {
         wait_goal_drain(goal_drain).await;

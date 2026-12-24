@@ -108,6 +108,8 @@ pub(super) struct PendingSelection {
     pub(super) close_mission_reader: bool,
     pub(super) mission_navigation: Option<MissionNavigation>,
     pub(super) rebinding_failed: bool,
+    /// The conversation it opens.
+    pub(super) target: String,
 }
 
 #[derive(Default)]
@@ -309,6 +311,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
         close_mission_reader: false,
         mission_navigation: None,
         rebinding_failed: false,
+        target: id.into(),
     });
 }
 
@@ -472,11 +475,19 @@ pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::
     {
         return;
     }
+    cancel_opening(s, tx);
+}
+
+/// Drops the selection under way, a reconnection of the shown conversation included.
+pub(crate) fn cancel_opening(s: &mut State, tx: &mut rune::Tx) {
     let cancelled = s
         .screen
         .launcher_mut()
         .and_then(Launcher::cancel_pending_selection);
-    if cancelled.is_some() {
+    if let Some(cancelled) = cancelled {
+        if cancelled.rebinding_failed && s.phase == crate::Phase::Reconnecting {
+            s.phase = crate::Phase::Failed;
+        }
         s.renew_scope();
         let hooks = s.transcript_display.launcher_hooks();
         (hooks.restore_reading_position)(s, tx);

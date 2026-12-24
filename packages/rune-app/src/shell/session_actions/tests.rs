@@ -45,18 +45,32 @@ fn under_way(
     backend: &Backend,
     outcome: codenomad_client::Receiver<super::DeleteOutcome>,
 ) {
-    let project = s.screen.launcher().unwrap().project.clone().unwrap();
-    s.session_actions.deleting.insert(id.into());
-    s.session_actions
-        .delete_writes
-        .push(super::deletion::Write {
-            id: id.into(),
-            project,
-            title: id.into(),
-            bulk,
-            backend: backend.clone(),
-            outcome,
-        });
+    let launcher = s.screen.launcher().unwrap();
+    let project = launcher.project.clone().unwrap();
+    let owner = super::deletion::scope_of(launcher).unwrap();
+    s.session_actions.deletions.push(super::deletion::Deletion {
+        id: id.into(),
+        hidden: vec![id.into()],
+        owner,
+        project,
+        backend: backend.clone(),
+        title: id.into(),
+        batch: bulk.then(|| super::deletion::Batch {
+            number: 1,
+            family: id.into(),
+        }),
+        confirmed: None,
+        stage: super::deletion::Stage::Sent(outcome),
+    });
+}
+
+/// A deletion of the same bulk still waiting behind `family`'s.
+fn waiting(s: &mut State, id: &str, family: &str, backend: &Backend) {
+    let (_, outcome) = codenomad_client::bounded(1);
+    under_way(s, id, true, backend, outcome);
+    let deletion = s.session_actions.deletions.last_mut().unwrap();
+    deletion.stage = super::deletion::Stage::Waiting;
+    deletion.batch.as_mut().unwrap().family = family.into();
 }
 
 fn chat_runtime_with_sidebar(base: &str) -> Runtime<State> {

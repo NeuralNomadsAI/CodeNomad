@@ -22,7 +22,7 @@ pub(crate) fn is_archived(s: &State, session_id: &str) -> bool {
 
 pub(crate) fn archive_disabled(s: &State, session_id: &str) -> bool {
     s.session_actions.archiving.contains(session_id)
-        || s.session_actions.deleting.contains(session_id)
+        || s.being_deleted(session_id)
         || active_scope(s).is_none()
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn delete_disabled(s: &State, session_id: &str) -> bool {
     let Some((backend, project, _)) = active_scope(s) else {
         return true;
     };
-    if s.session_actions.deleting.contains(session_id) {
+    if s.being_deleted(session_id) {
         return true;
     }
     let Some(active) =
@@ -58,7 +58,7 @@ pub(crate) fn delete_disabled(s: &State, session_id: &str) -> bool {
 }
 
 pub(crate) fn rename_disabled(s: &State, session_id: &str) -> bool {
-    s.session_actions.deleting.contains(session_id) || active_scope(s).is_none()
+    s.being_deleted(session_id) || active_scope(s).is_none()
 }
 
 pub(crate) fn toggle_favorite(s: &mut State, session_id: String, tx: &mut Tx) {
@@ -339,7 +339,11 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     // The list as it stands tells which conversation comes next.
     let visible = crate::shell::sidebar::visible_session_ids(s);
     let selected: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let mut families: Vec<(String, Vec<deletion::Request>)> = Vec::new();
+    let Some(owner) = s.screen.launcher().and_then(deletion::scope_of) else {
+        return;
+    };
+    s.session_actions.batches += 1;
+    let number = s.session_actions.batches;
     let mut started = Vec::new();
     for session_id in &ids {
         if delete_disabled(s, session_id) {
@@ -362,59 +366,56 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
         };
         blank_cleanup::abort_for_session(s, session_id);
         s.session_actions.selected_sessions.remove(session_id);
-        let subtree = collect_deleted_subtree(s, session_id);
-        s.session_actions.deleting.insert(session_id.clone());
-        s.session_actions
-            .deleting_subtrees
-            .insert(session_id.clone(), subtree);
+        let hidden = collect_deleted_subtree(s, session_id);
         let title = confirmed
             .as_ref()
             .map_or_else(|| label.clone(), |(_, title, _)| title.clone());
-        let (done, outcome) = bounded(1);
         // Selected conversations of one family keep their order.
-        let mut family = session_id.clone();
-        let mut parent = backend.session_parent_id(&project, session_id);
-        let mut seen = HashSet::new();
-        while let Some(id) = parent {
-            if !seen.insert(id.clone()) {
-                break;
+        let batch = is_bulk.then(|| {
+            let mut family = session_id.clone();
+            let mut parent = backend.session_parent_id(&project, session_id);
+            let mut seen = HashSet::new();
+            while let Some(id) = parent {
+                if !seen.insert(id.clone()) {
+                    break;
+                }
+                parent = backend.session_parent_id(&project, &id);
+                if selected.contains(id.as_str()) {
+                    family = id;
+                }
             }
-            parent = backend.session_parent_id(&project, &id);
-            if selected.contains(id.as_str()) {
-                family = id;
-            }
-        }
-        let request = deletion::Request {
+            deletion::Batch { number, family }
+        });
+        s.session_actions.deletions.push(deletion::Deletion {
             id: session_id.clone(),
-            confirmed,
-            done,
-        };
-        match families.iter_mut().find(|(root, _)| *root == family) {
-            Some((_, requests)) => requests.push(request),
-            None => families.push((family, vec![request])),
-        }
-        s.session_actions.delete_writes.push(deletion::Write {
-            id: session_id.clone(),
+            hidden,
+            owner: owner.clone(),
             project: project.clone(),
-            title,
-            bulk: is_bulk,
             backend: backend.clone(),
-            outcome,
+            title,
+            batch,
+            confirmed,
+            stage: deletion::Stage::Waiting,
         });
         started.push(session_id.clone());
     }
-    let holds_shown = workspace::active_session(s).and_then(|shown| {
-        started.iter().find(|id| {
-            s.session_actions.deleting_subtrees[*id]
-                .iter()
-                .any(|child| child == shown)
+    // The conversation shown, or being opened, and the deletion that takes it.
+    let on_screen = [
+        workspace::active_session(s),
+        s.screen.launcher().and_then(launcher::Launcher::opening),
+    ];
+    let holds_shown = started.iter().find(|id| {
+        s.session_actions.deletions.iter().any(|d| {
+            d.id == **id
+                && d.hidden
+                    .iter()
+                    .any(|h| on_screen.contains(&Some(h.as_str())))
         })
     });
     if let Some(root) = holds_shown.or(started.last()).cloned() {
         deletion::leave(s, &root, &visible, &HashSet::new(), return_focus, tx);
     }
-    let families = families.into_iter().map(|(_, requests)| requests).collect();
-    deletion::send(backend, project, families, s.wake.clone());
+    deletion::start(s);
     tx.instant();
 }
 
@@ -510,7 +511,7 @@ pub(super) fn leave_deleted_conversation(s: &mut State, tx: &mut Tx) -> bool {
         workspace::schedule_catalogue_refresh(s);
         return false;
     }
-    apply_deleted_session(s, &backend, &project.id, &id, tx);
+    apply_deleted_session(s, &backend, &project.id, &id, Vec::new(), tx);
     true
 }
 
@@ -520,13 +521,9 @@ pub(super) fn apply_deleted_session(
     backend: &crate::backend::Backend,
     project_id: &str,
     session_id: &str,
+    captured: Vec<String>,
     tx: &mut Tx,
 ) {
-    let captured = s
-        .session_actions
-        .deleting_subtrees
-        .remove(session_id)
-        .unwrap_or_default();
     let deleted_ids = collect_deleted_subtree_with_captured(s, session_id, captured);
     let deleted_set: HashSet<&str> = deleted_ids.iter().map(String::as_str).collect();
     let source = backend.into();
@@ -561,7 +558,7 @@ pub(super) fn apply_deleted_session(
         crate::launcher::clear_pending_warm_preview(s, Some(id));
         workspace::recover_missing_session_draft(s, id);
     }
-    let batch_done = s.session_actions.deleting.is_empty();
+    let batch_done = !deletion::any_shown(s);
     if let Some(l) = s.screen.launcher_mut() {
         l.sessions.retain(|r| !deleted_set.contains(r.id.as_str()));
         l.linked

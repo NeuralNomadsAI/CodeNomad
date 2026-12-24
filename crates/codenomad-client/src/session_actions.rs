@@ -345,24 +345,16 @@ impl Backend {
             .await
     }
 
-    /// What became of a deletion that did not answer with success: gone only if OpenCode says the
-    /// conversation is not found. `Err` while neither the server nor OpenCode can be asked.
+    /// What became of a deletion that did not answer with success: gone if OpenCode says the
+    /// conversation is not found, still there if it can be read (or is located elsewhere).
+    /// Any other answer tells nothing and is an `Err`.
     pub async fn session_is_gone(&self, project: &Project, session_id: &str) -> Result<bool> {
         let Err(error) = self.read_session_parent(project, session_id).await else {
             return Ok(false);
         };
-        if let Some(missing) = error.downcast_ref::<crate::catalog::SessionMissing>() {
-            return Ok(missing.is_deleted());
-        }
-        match error.downcast_ref::<reqwest::Error>() {
-            Some(failed)
-                if failed.status().is_none_or(|status| {
-                    status.is_server_error() || status == reqwest::StatusCode::UNAUTHORIZED
-                }) =>
-            {
-                Err(error)
-            }
-            _ => Ok(false),
+        match error.downcast_ref::<crate::catalog::SessionMissing>() {
+            Some(missing) => Ok(missing.is_deleted()),
+            None => Err(error),
         }
     }
 

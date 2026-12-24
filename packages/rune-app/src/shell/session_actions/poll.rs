@@ -1,6 +1,6 @@
 use super::{
     FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
-    actions::{apply_deleted_session, apply_renamed_title, leave_deleted_conversation},
+    actions::{apply_renamed_title, leave_deleted_conversation},
     active_scope, cursor_fingerprint, deletion, favorites_retry_delay,
     filters::{
         archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
@@ -16,7 +16,7 @@ use crate::{
         handle_unauthorized,
         notifications::{self, Category},
     },
-    strings::{locale, t},
+    strings::t,
     workspace,
 };
 use codenomad_client::{
@@ -24,7 +24,6 @@ use codenomad_client::{
     session_actions::{FavoritesReadError, classify_favorites_read_error, is_unauthorized},
 };
 use rune::Tx;
-use rune_theme_codenomad::catalogue;
 use std::collections::HashSet;
 
 fn favorites_offline(s: &State) -> bool {
@@ -329,91 +328,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         );
     }
 
-    // Poll delete writes.
-    let mut single_delete_failed = Vec::new();
-    let mut delete_failed = false;
-    let mut deleted = Vec::new();
-    let mut remaining_del = Vec::new();
-    for mut write in std::mem::take(&mut s.session_actions.delete_writes) {
-        let outcome = match write.outcome.try_recv() {
-            Ok(outcome) => outcome,
-            Err(TryRecvError::Closed) => super::DeleteOutcome::Failed,
-            Err(TryRecvError::Empty) => {
-                remaining_del.push(write);
-                continue;
-            }
-        };
-        changed = true;
-        match outcome {
-            super::DeleteOutcome::Deleted => deleted.push(write),
-            super::DeleteOutcome::Unknown => {
-                deletion::ask_again(s, &mut write);
-                remaining_del.push(write);
-            }
-            // The row comes back: nothing of it was erased.
-            outcome => {
-                s.session_actions.deleting.remove(&write.id);
-                s.session_actions.deleting_subtrees.remove(&write.id);
-                match outcome {
-                    super::DeleteOutcome::Unauthorized => {
-                        unauthorized_backend = unauthorized_backend.or(Some(write.backend));
-                    }
-                    super::DeleteOutcome::Failed => {
-                        delete_failed = true;
-                        if write.bulk {
-                            s.session_actions.bulk_delete_failed += 1;
-                        } else {
-                            single_delete_failed.push(write.title);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    s.session_actions.delete_writes = remaining_del;
-    for write in deleted {
-        s.session_actions.deleting.remove(&write.id);
-        apply_deleted_session(s, &write.backend, &write.project.id, &write.id, tx);
-    }
+    changed |= deletion::poll(s, tx, &mut unauthorized_backend);
     changed |= leave_deleted_conversation(s, tx);
-    if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
-        s.session_actions.delete_refresh_pending = false;
-        if let Some(l) = s.screen.launcher_mut() {
-            l.search_results.invalidate();
-        }
-        workspace::schedule_catalogue_refresh(s);
-    }
-    if delete_failed {
-        // The list read settles what the failure leaves open.
-        workspace::schedule_catalogue_refresh(s);
-    }
-    for title in single_delete_failed {
-        notifications::emit_outcome(
-            s,
-            Category::Sessions,
-            Some(title).filter(|title| !title.is_empty()),
-            t("sessionList.delete.error"),
-            true,
-        );
-    }
-    // One notice for a batch, once all its deletions have ended.
-    if s.session_actions.bulk_delete_failed > 0
-        && !s.session_actions.delete_writes.iter().any(|w| w.bulk)
-    {
-        let failed = std::mem::take(&mut s.session_actions.bulk_delete_failed);
-        let count_text = failed.to_string();
-        let message = catalogue::format(
-            locale(),
-            if failed == 1 {
-                "sessionList.bulkDelete.error.one"
-            } else {
-                "sessionList.bulkDelete.error.other"
-            },
-            &[("count", &count_text)],
-        );
-        notifications::emit_outcome(s, Category::Sessions, None, message, true);
-    }
     // Non-blocking background pagination (never sets `l.pending` or locks the sidebar).
     let current_epoch = s.screen.launcher().map_or(0, |l| l.listing_epoch);
     if s.session_actions.auto_page_epoch != current_epoch {
