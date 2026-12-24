@@ -187,7 +187,48 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
     Ok(ParsedStatus { status, extras })
 }
 
+/// What a folder refused for an outdated OpenCode still waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Service {
+    /// OpenCode is still to be installed or updated.
+    Update,
+    /// This installed release is recent enough: only the running service is behind.
+    Restart(String),
+    /// Folders open again.
+    Ready,
+}
+
+impl Service {
+    fn of(parsed: &ParsedStatus) -> Self {
+        let extras = &parsed.extras;
+        match extras.service_state.as_deref() {
+            Some("ready" | "restart_available") => Self::Ready,
+            Some("stopped") if extras.raw_state == "ready" => Self::Ready,
+            _ if extras.raw_state == "ready" && extras.prominent_restart() => {
+                Self::Restart(parsed.status.current.clone().unwrap_or_default())
+            }
+            _ => Self::Update,
+        }
+    }
+}
+
+/// The shared service as the server sees it, without asking the registry.
+pub(crate) async fn read_service(backend: &Backend) -> Option<Service> {
+    let status = read_status(backend, Some("local")).await.ok()?;
+    Some(Service::of(&status))
+}
+
+/// The Restart of Settings, asked for from the refusal itself.
+pub(crate) async fn restart_service(backend: &Backend) -> Option<Service> {
+    let status = run_service_action(backend, ServiceAction::Restart).await;
+    Some(Service::of(&status.ok()?))
+}
+
 pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<ParsedStatus> {
+    read_status(backend, recheck.then_some("recheck")).await
+}
+
+async fn read_status(backend: &Backend, flag: Option<&str>) -> Result<ParsedStatus> {
     let mut request = backend
         .client
         .get(format!("{}api/opencode/update", backend.base));
@@ -199,8 +240,8 @@ pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<Par
     {
         request = request.fetch_cache_no_store();
     }
-    if recheck {
-        request = request.query(&[("recheck", "1")]);
+    if let Some(flag) = flag {
+        request = request.query(&[(flag, "1")]);
     }
     let response = check_relayed_response(backend, request.send().await?, false).await?;
     parse_status(read_json(response).await?)
@@ -223,6 +264,51 @@ pub(super) async fn run_service_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installed_update_leaves_only_the_restart() {
+        let of = |state: &str, service: &str| {
+            Service::of(
+                &parse_status(json!({"state": state, "serviceState": service,
+                    "currentVersion": "2.6.7", "canRestart": true}))
+                .unwrap(),
+            )
+        };
+        assert_eq!(
+            of("ready", "restart_required"),
+            Service::Restart("2.6.7".into())
+        );
+        assert_eq!(of("update_required", "restart_required"), Service::Update);
+        assert_eq!(of("update_required", "stopped"), Service::Update);
+        assert_eq!(of("ready", "stopped"), Service::Ready);
+        assert_eq!(of("ready", "ready"), Service::Ready);
+    }
+
+    #[test]
+    fn a_failed_release_lookup_keeps_the_offered_update() {
+        let status = |extra: Value| {
+            let mut data = json!({"state": "update_required", "currentVersion": "2.4.2",
+                "binaryPath": "/bin/opencode"});
+            data.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_status(data).unwrap()
+        };
+        let mut panel = super::super::Status::default();
+        panel.set_parsed_status(
+            Some(status(
+                json!({"latestVersion": "2.6.7", "canUpgrade": true}),
+            )),
+            false,
+        );
+        panel.set_parsed_status(
+            Some(status(json!({"checkError": "update_check_failed"}))),
+            true,
+        );
+        let shown = panel.value.unwrap();
+        assert!(shown.check_failed && shown.can_upgrade);
+        assert_eq!(shown.latest.as_deref(), Some("2.6.7"));
+    }
 
     #[test]
     fn parses_connect_restart_reload_and_incompatibility_flags() {

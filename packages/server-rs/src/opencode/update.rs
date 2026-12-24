@@ -370,10 +370,19 @@ where
     status
 }
 
-/// `GET /api/opencode/update`: an explicit recheck refreshes the installation plan's cached probes.
+/// `GET /api/opencode/update`: an explicit recheck refreshes the installation plan's cached probes,
+/// and `local` leaves the registry alone for a client that only waits for the service to change.
 pub async fn status(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> Json<Value> {
-    let force = query.iter().filter(|(key, _)| key == "recheck").map(|(_, value)| value.as_str()).eq(["1"]);
-    Json(status_value(&app, force).await)
+    let flag = |name: &str| query.iter().filter(|(key, _)| key == name).map(|(_, value)| value.as_str()).eq(["1"]);
+    if !flag("local") {
+        return Json(status_value(&app, flag("recheck")).await);
+    }
+    let plan = install::plan::plan(false).await;
+    let mut status = status_value_with(&app, plan, || async { None }).await;
+    if let Some(fields) = status.as_object_mut() {
+        fields.remove("checkError");
+    }
+    Json(status)
 }
 
 #[cfg(test)]

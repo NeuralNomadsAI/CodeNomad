@@ -123,14 +123,33 @@ impl Status {
 
     fn set_legacy_status(&mut self, reply: Option<OpenCodeStatus>) {
         self.failed = reply.is_none();
-        if let Some(reply) = reply {
+        if let Some(mut reply) = reply {
             #[cfg(mobile)]
             {
                 self.service_unconfirmed = false;
             }
+            self.keep_offer(&mut reply);
             self.value = Some(reply);
             self.extras = None;
         }
+    }
+
+    /// A release lookup that fails says nothing about the update already offered: its button stays.
+    fn keep_offer(&self, next: &mut OpenCodeStatus) {
+        let Some(offered) = self.value.as_ref().filter(|offered| {
+            next.check_failed
+                && offered.can_upgrade
+                && offered.binary_path == next.binary_path
+                && offered.current == next.current
+        }) else {
+            return;
+        };
+        next.can_upgrade = true;
+        next.latest.clone_from(&offered.latest);
+        next.legacy_replacement
+            .clone_from(&offered.legacy_replacement);
+        next.needs_shared_installation = offered.needs_shared_installation;
+        next.foreign_installation = offered.foreign_installation;
     }
 
     pub(super) fn set_parsed_status(
@@ -139,7 +158,7 @@ impl Status {
         explicit_recheck: bool,
     ) {
         self.failed = reply.is_none();
-        if let Some(parsed) = reply {
+        if let Some(mut parsed) = reply {
             #[cfg(mobile)]
             {
                 self.service_unconfirmed = false;
@@ -148,6 +167,10 @@ impl Status {
                 && !parsed.status.check_failed
                 && parsed.extras.raw_state != "error"
                 && parsed.extras.service_state.as_deref() != Some("error");
+            if parsed.status.check_failed {
+                self.feedback = None;
+            }
+            self.keep_offer(&mut parsed.status);
             self.value = Some(parsed.status);
             self.extras = Some(parsed.extras);
             if clean {

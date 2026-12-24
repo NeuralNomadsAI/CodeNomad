@@ -307,7 +307,7 @@ fn scroll_capture_debounces_active_scroll_and_flushes_on_boundary() {
 }
 
 #[test]
-fn a_restored_tab_refused_for_an_outdated_opencode_can_try_again() {
+fn a_restored_tab_refused_for_an_outdated_opencode_comes_back_by_itself() {
     let http = Http::attested("restore-server", &[]);
     crate::platform::block_on(async {
         let mut s = crate::init();
@@ -348,13 +348,25 @@ fn a_restored_tab_refused_for_an_outdated_opencode_can_try_again() {
             !s.screen.launcher().unwrap().pending
         });
 
-        let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
-        rt.frame(0.0);
-        rt.frame(0.02);
-        let (x, y) = rt.find("launcher-opencode-retry").expect("Retry");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.04);
+        // The watch reports the restarted service: nothing to click.
+        let status = http.accept().await;
+        assert!(
+            status
+                .header
+                .starts_with("GET /api/opencode/update?local=1 "),
+            "{}",
+            status.header
+        );
+        status
+            .reply(
+                200,
+                serde_json::json!({"state": "ready", "serviceState": "stopped"}),
+            )
+            .await;
+        crate::files::test_http::wait_woken(&woken, timeout, "the retry", || {
+            let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+            s.screen.launcher().unwrap().pending
+        });
         let second = http.accept().await;
         assert!(
             second.header.starts_with("POST /api/workspaces "),

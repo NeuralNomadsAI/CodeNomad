@@ -261,7 +261,7 @@ pub struct Launcher {
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
-    opencode_update: Option<opencode_update::Outdated>,
+    opencode_update: Option<opencode_update::Refusal>,
     pub creation_uncertain: bool,
     pub creation_uncertain_linked: Option<String>,
     pub openings: crate::workspace::opening::Openings,
