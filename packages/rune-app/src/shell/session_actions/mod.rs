@@ -241,6 +241,7 @@ pub(crate) struct Host {
     batches: u64,
     batch_failures: HashMap<u64, usize>,
     delete_refresh_pending: bool,
+    /// The shown conversation OpenCode says was deleted, until `poll` leaves it.
     deleted_elsewhere: Option<String>,
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,

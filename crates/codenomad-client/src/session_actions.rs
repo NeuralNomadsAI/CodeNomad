@@ -11,6 +11,35 @@ use std::collections::HashSet;
 /// the connection, which TCP keepalive watches; this cap only frees a task nothing else would.
 const DELETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// The deletion was refused and nothing was deleted: there is nothing to read back.
+#[derive(Debug)]
+pub struct DeleteRefused;
+
+impl std::fmt::Display for DeleteRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the deletion was refused")
+    }
+}
+
+impl std::error::Error for DeleteRefused {}
+
+/// Passes an answer on, unless it is a 4xx no started deletion can end in.
+async fn unless_refused(response: reqwest::Response) -> Result<reqwest::Response> {
+    let status = response.status();
+    if !status.is_client_error() || matches!(status.as_u16(), 401 | 404 | 408 | 429) {
+        return Ok(response);
+    }
+    // The saved-server relay answers 403 `auth` on its own, also after forwarding a request.
+    if status == reqwest::StatusCode::FORBIDDEN
+        && crate::backend::read_json_limited(response, 4096)
+            .await
+            .is_ok_and(|body| body["error"] == "auth")
+    {
+        return Err("the relay dropped the deletion's answer".into());
+    }
+    Err(DeleteRefused.into())
+}
+
 /// Returns true when a session action HTTP error came from HTTP 401 Unauthorized.
 pub fn is_unauthorized(err: &(dyn std::error::Error + 'static)) -> bool {
     err.downcast_ref::<reqwest::Error>()
@@ -320,7 +349,7 @@ impl Backend {
         archived: bool,
     ) -> Result<()> {
         if !valid_id(session_id) {
-            return Err("invalid session id".into());
+            return Err(DeleteRefused.into());
         }
         let response = self
             .client
@@ -330,7 +359,7 @@ impl Backend {
             ))
             .send()
             .await?;
-        let data = read_json(response).await?;
+        let data = read_json(unless_refused(response).await?).await?;
         let row = &data["data"];
         if row["id"].as_str() != Some(session_id)
             || !row["location"]["directory"]
@@ -339,7 +368,7 @@ impl Backend {
             || row["title"].as_str().unwrap_or_default() != title
             || row["time"]["archived"].is_null() == archived
         {
-            return Err("session changed since confirmation".into());
+            return Err(DeleteRefused.into());
         }
         self.delete_session_at(project, session_id, Some(directory))
             .await
@@ -370,7 +399,7 @@ impl Backend {
         directory: Option<&str>,
     ) -> Result<()> {
         if !valid_id(session_id) {
-            return Err("invalid session id".into());
+            return Err(DeleteRefused.into());
         }
         let request = self
             .client
@@ -383,7 +412,7 @@ impl Backend {
             Some(directory) => request.query(&[("directory", directory)]),
             None => request,
         };
-        require_success(request.send().await?)?;
+        require_success(unless_refused(request.send().await?).await?)?;
         self.client
             .remove_session_archived_flag(&project.id, session_id);
         self.client.remove_session_node(&project.id, session_id);

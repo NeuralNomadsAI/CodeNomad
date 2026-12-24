@@ -276,6 +276,25 @@ fn a_lost_answer_is_settled_by_reading_the_conversation() {
     assert!(rt.state.notifications.queued_messages().is_empty());
 }
 
+#[test]
+fn a_refusal_needs_no_second_read_unlike_the_relays_own_403() {
+    let base = serve(move |method, path| match (method, session_id(path)) {
+        // The saved-server relay, after forwarding the request.
+        ("DELETE", "first") => (403, r#"{"error":"auth"}"#.into()),
+        ("DELETE", _) => (403, "{}".into()),
+        ("GET", "first") => gone("first"),
+        ("GET", "second") => (403, "{}".into()),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut rt = runtime(state_with_sessions(&base));
+
+    delete(&mut rt, "second");
+    delete(&mut rt, "first");
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["second"]);
+    assert_eq!(rt.state.notifications.queued_messages().len(), 1);
+}
+
 /// The shown conversation is `session`, in chat.
 fn show(s: &mut State, session: &str) {
     let project = s.screen.launcher().unwrap().project.clone().unwrap();

@@ -11,7 +11,10 @@ use crate::{
     strings::{locale, t},
     workspace::{self, ProjectScope},
 };
-use codenomad_client::{Receiver, TryRecvError, bounded, session_actions::is_unauthorized};
+use codenomad_client::{
+    Receiver, TryRecvError, bounded,
+    session_actions::{DeleteRefused, is_unauthorized},
+};
 use rune::Tx;
 use rune_theme_codenomad::catalogue;
 use std::{collections::HashSet, time::Duration};
@@ -452,7 +455,8 @@ async fn delete(
     match sent {
         Ok(()) => DeleteOutcome::Deleted,
         Err(err) if is_unauthorized(err.as_ref()) => DeleteOutcome::Unauthorized,
-        // A refusal and a lost answer look alike from here: the conversation itself tells.
+        Err(err) if err.is::<DeleteRefused>() => DeleteOutcome::Failed,
+        // A lost or unclear answer: the conversation itself tells.
         Err(_) => ask(backend, project, id).await,
     }
 }
