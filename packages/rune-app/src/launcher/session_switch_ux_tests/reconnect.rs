@@ -231,16 +231,7 @@ fn copy_older_than_the_undo(from_disk: bool) {
                     .is_some_and(|reader| reader.provisional()),
             "the kept copy was not shown"
         );
-        while rt
-            .state
-            .transcript_display
-            .messages
-            .confirmed_revert()
-            .is_none()
-        {
-            assert!(Instant::now() < deadline, "the undo was not read");
-            frame(&mut rt, start).await;
-        }
+        undo_is_read(&mut rt, start).await;
         for _ in 0..20 {
             frame(&mut rt, start).await;
         }
@@ -258,6 +249,21 @@ fn copy_older_than_the_undo(from_disk: bool) {
             "no one asked for the last messages"
         );
     });
+}
+
+/// The conversation on screen knows where its undo cuts it.
+async fn undo_is_read(rt: &mut Runtime<State>, start: Instant) {
+    let deadline = Instant::now() + SETTLE_DEADLINE;
+    while rt
+        .state
+        .transcript_display
+        .messages
+        .confirmed_revert()
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "the undo was not read");
+        frame(rt, start).await;
+    }
 }
 
 /// The session list, as read at start, says where an undo cuts `id`.
@@ -379,6 +385,10 @@ fn saved_copy_and_a_listed_undo(copy: Copy, saved_under_it: bool) {
             list_says_undone(&backend, &gates, "ses-warm", "warm-20").await;
         }
         open(&mut rt, start, "ses-warm").await;
+        if saved_under_it {
+            // The copy kept on leaving holds the boundary only once it is read.
+            undo_is_read(&mut rt, start).await;
+        }
         open(&mut rt, start, "ses-a").await;
         if copy != Copy::Memory {
             let boundary = saved_under_it.then_some("warm-20");
