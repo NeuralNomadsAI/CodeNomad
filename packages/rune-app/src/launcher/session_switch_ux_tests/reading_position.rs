@@ -139,6 +139,146 @@ fn an_older_page_comes_back_after_another_conversation_and_after_a_restart() {
     });
 }
 
+/// Frames of the application, `wheel` pixels of scrolling before each.
+async fn run(rt: &mut Runtime<State>, start: Instant, millis: u64, wheel: f32) {
+    let until = Instant::now() + Duration::from_millis(millis);
+    while Instant::now() < until {
+        if wheel != 0.0 {
+            rt.wheel(700.0, 420.0, wheel);
+        }
+        rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+        rt.frame(1.0 / 60.0);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[test]
+fn the_file_is_written_once_the_view_is_still_and_somewhere_new() {
+    crate::platform::block_on(async {
+        let (backend, _server, frames) = ux_fixture(Gates::default()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-rich").await;
+        let native = |kind: &str, data: serde_json::Value| {
+            serde_json::json!({"type": "instance.event", "instanceId": "owned",
+                "event": {"type": kind, "created": 1_700_000_100_000u64, "data": data}})
+        };
+        let reply = |delta: Option<&str>| {
+            let mut data = serde_json::json!(
+                {"sessionID": "ses-rich", "assistantMessageID": "rich-live", "ordinal": 0});
+            if let Some(delta) = delta {
+                data["delta"] = delta.into();
+                native("session.text.delta", data)
+            } else {
+                native("session.text.started", data)
+            }
+        };
+        let before = rt.state.session_snapshots.disk_changes();
+
+        // An answer streams under a reader at the end.
+        let step = serde_json::json!({"sessionID": "ses-rich", "assistantMessageID": "rich-live"});
+        frames
+            .send(native("session.step.started", step))
+            .await
+            .unwrap();
+        frames.send(reply(None)).await.unwrap();
+        for _ in 0..40 {
+            frames
+                .send(reply(Some("more of the answer. ")))
+                .await
+                .unwrap();
+            run(&mut rt, start, 40, 0.0).await;
+        }
+        assert!(
+            rt.state.messages.iter().any(|row| row.id == "rich-live"),
+            "the answer must have streamed"
+        );
+        assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+        assert_eq!(
+            rt.state.session_snapshots.disk_changes(),
+            before,
+            "an answer streaming under a reader at the end writes nothing"
+        );
+
+        run(&mut rt, start, 1_200, 12.0).await;
+        assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+        assert_eq!(
+            rt.state.session_snapshots.disk_changes(),
+            before,
+            "nothing is written while the view moves"
+        );
+        run(&mut rt, start, 1_500, 0.0).await;
+        assert_eq!(
+            rt.state.session_snapshots.disk_changes(),
+            before + 1,
+            "the place where the view stopped is written once"
+        );
+    });
+}
+
+#[test]
+fn a_reader_who_came_back_to_the_end_stays_there() {
+    crate::platform::block_on(async {
+        let (backend, _server, _frames) = ux_fixture(Gates::default()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        // Too short to scroll: a wheel turn there is not a place.
+        choose(&mut rt, start, "ses-usage-b").await;
+        run(&mut rt, start, 200, 180.0).await;
+        run(&mut rt, start, 800, 0.0).await;
+        choose(&mut rt, start, "ses-rich").await;
+        run(&mut rt, start, 300, 180.0).await;
+        run(&mut rt, start, 800, 0.0).await;
+        assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+        run(&mut rt, start, 600, -600.0).await;
+        run(&mut rt, start, 800, 0.0).await;
+        assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+        let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        drop(rt);
+
+        let mut rt = open(&backend, Some(&disk));
+        let start = Instant::now();
+        for id in ["ses-rich", "ses-usage-b"] {
+            choose(&mut rt, start, id).await;
+            let bounds = rt.state.tool_diff_preferences.history_bounds.get();
+            let reader = rt.state.reader.as_ref().unwrap();
+            assert_eq!(
+                reader.bookmark_at(rt.state.transcript_display.reading(), bounds),
+                Bookmark::Latest,
+                "{id} must still follow its end"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_history_unreadable_around_the_saved_place_shows_the_last_messages() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-rich").await;
+        run(&mut rt, start, 300, 180.0).await;
+        run(&mut rt, start, 800, 0.0).await;
+        let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        drop(rt);
+
+        gates.unreadable_around.store(true, SeqCst);
+        let mut rt = open(&backend, Some(&disk));
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-a").await;
+        rt.update(|s, tx| super::super::choose(s, "ses-rich".into(), tx));
+        pump_until(&mut rt, start, "no message shown", |s| {
+            crate::workspace::active_session(s) == Some("ses-rich") && !s.messages.is_empty()
+        })
+        .await;
+    });
+}
+
 #[test]
 fn a_position_scrolled_to_is_recorded_without_leaving_the_conversation() {
     crate::platform::block_on(async {

@@ -30,6 +30,8 @@ struct Gates {
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
     paged: Arc<std::sync::atomic::AtomicBool>,
+    /// The history around an anchor cannot be read.
+    unreadable_around: Arc<std::sync::atomic::AtomicBool>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
     restarted: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -409,6 +411,13 @@ async fn ux_fixture(
                             newer = json!({"kind": "after", "messageID": rows[end - 1]["id"]});
                         }
                         rows = rows[start..end].to_vec();
+                    }
+                    if gates
+                        .unreadable_around
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        && request.body["target"]["kind"] == "around"
+                    {
+                        newer = json!("not a cursor");
                     }
                     let value = if outline {
                         json!({"status": "outline", "rows": []})

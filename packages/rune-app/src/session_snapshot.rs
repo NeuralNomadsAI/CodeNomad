@@ -9,6 +9,16 @@ pub(crate) enum Bookmark {
 }
 
 impl Bookmark {
+    /// The same place on screen: a view within a pixel of it has not moved.
+    pub(crate) fn near(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Message { id, offset }, Self::Message { id: to, offset: at }) => {
+                id == to && (offset - at).abs() < 1.0
+            }
+            _ => self == other,
+        }
+    }
+
     pub(crate) fn restore(&self, tx: &mut Tx) {
         tx.instant();
         match self {

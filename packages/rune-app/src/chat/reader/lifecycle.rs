@@ -126,6 +126,7 @@ impl Reader {
     pub(crate) fn resume_place(&mut self, place: Bookmark, reading: &Reading, shown: bool) {
         self.resume_watching(place, reading);
         self.pending_scroll = shown;
+        self.opening_place = !shown;
     }
 
     pub(crate) fn reuse_search_resume(
@@ -182,6 +183,7 @@ impl Reader {
         self.tail_fallback = None;
         self.live_rows = Default::default();
         self.installed = true;
+        self.opening_place = false;
         self.read_again = false;
         self.unreadable = false;
         self.pending_placement = false;

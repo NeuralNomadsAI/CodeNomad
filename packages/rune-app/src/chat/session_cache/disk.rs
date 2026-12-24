@@ -14,11 +14,18 @@ pub(super) struct Disk {
     dirty: bool,
     loading: Option<Receiver<Vec<Entry>>>,
     saving: Option<Receiver<()>>,
+    /// How many times the file was marked for writing.
+    #[cfg(test)]
+    pub(super) changes: usize,
 }
 
 impl Disk {
     pub(super) fn changed(&mut self) {
         self.dirty = true;
+        #[cfg(test)]
+        {
+            self.changes += 1;
+        }
     }
 
     pub(super) fn invalidated(&mut self) {

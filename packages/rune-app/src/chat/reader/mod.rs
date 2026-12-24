@@ -113,6 +113,8 @@ pub(crate) struct Reader {
     offline_send: bool,
     reconnect_sync_pending: bool,
     pending_scroll: bool,
+    /// A conversation is opened on its saved place, with no row on screen yet.
+    opening_place: bool,
     gap: bool,
     parked: bool,
     /// The history can never be read: the conversation is what is sent and received from now on.
@@ -211,6 +213,7 @@ impl Reader {
                 offline_send: false,
                 reconnect_sync_pending: false,
                 pending_scroll: false,
+                opening_place: false,
                 gap: false,
                 parked: false,
                 unreadable: false,

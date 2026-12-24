@@ -138,6 +138,10 @@ pub(crate) fn remember(s: &mut State) {
             s.transcript_display.reading(),
             s.tool_diff_preferences.history_bounds.get(),
         );
+        // An older page not yet measured has no end to speak of.
+        if s.history_detached && bookmark == crate::chat::reading::Bookmark::Latest {
+            return;
+        }
         let filter_header = shown_filter(s);
         s.session_snapshots.keep_position(
             scope,
@@ -166,7 +170,7 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
     let seen = &mut s.session_snapshots.seen;
     if seen
         .as_ref()
-        .is_none_or(|(at, last, _)| at != session || *last != place)
+        .is_none_or(|(at, last, _)| at != session || !last.near(&place))
     {
         *seen = Some((session.to_owned(), place, Some(now + PLACE_SETTLE)));
         tx.wake_after(std::time::Duration::from_secs_f64(PLACE_SETTLE));
@@ -174,7 +178,11 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         && due.is_some_and(|due| now >= due)
     {
         *due = None;
-        remember(s);
+        if let Some((scope, _)) = reader.snapshot_scope.as_deref()
+            && s.session_snapshots.moved(scope, &place)
+        {
+            remember(s);
+        }
     }
 }
 /// The filter of the rows on screen.

@@ -676,6 +676,7 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
     );
     s.messages = vec![row("m1", "one".into())];
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.transcript_display.bind(&backend.base, "ws-1", "ses-1");
     let screen = |s: &mut crate::State, scope: Scope| {
         let mut reader = Reader::fixture_open().0;
         reader.snapshot_scope = Some(Box::new((scope, backend.history_fence())));

@@ -17,6 +17,11 @@ impl Cache {
         }
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn disk_changes(&self) -> usize {
+        self.disk.changes
+    }
+
     #[cfg(test)]
     pub(crate) fn entry_count(&self) -> usize {
         self.entries.len()
@@ -334,6 +339,17 @@ impl Cache {
         })
     }
 
+    /// Whether the reader is elsewhere than the position kept: nothing else is worth a write.
+    pub(super) fn moved(&self, scope: &Scope, to: &crate::chat::reading::Bookmark) -> bool {
+        let kept = self.entries.iter().find(|entry| {
+            scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
+        });
+        match kept.and_then(|entry| entry.disk.as_ref().or(entry.warm.as_ref())) {
+            Some(snapshot) => !snapshot.bookmark.near(to),
+            None => *to != crate::chat::reading::Bookmark::Latest,
+        }
+    }
+
     /// Moves the reading position of a conversation, its rows untouched. One whose rows cannot be
     /// kept, read on an older page, keeps the position alone.
     pub(super) fn keep_position(
@@ -387,6 +403,11 @@ impl Cache {
             (entry.warm, entry.disk, entry.warm_bytes) = (None, None, 0);
             (entry.fence, entry.bytes) = (Some(fence.clone()), size_of::<Entry>());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let written = entry
+            .disk
+            .as_ref()
+            .is_some_and(|disk| disk.bookmark == bookmark);
         if let Some(warm) = &mut entry.warm {
             warm.bookmark = bookmark.clone();
         }
@@ -396,7 +417,9 @@ impl Cache {
             None => return,
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.disk.changed();
+        if !written {
+            self.disk.changed();
+        }
     }
     /// `true` when a copy from another placement was dropped.
     pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
