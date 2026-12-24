@@ -1,4 +1,4 @@
-//! Native Missions v3 HTTP routes: thin validated proxy over `codenomad.missions` RPCs.
+//! Missions v3 HTTP routes: validated requests to the engine.
 use super::{
     inventory,
     v2_compat::truncate_utf16,
@@ -17,8 +17,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// The engine's playbook summaries (`codenomad.missions` `playbooks` RPC shape), derived from the same contract
-/// the Playbook view reads.
+/// The playbook summaries, derived from the same contract the Playbook view reads.
 static V3_PLAYBOOKS_JSON: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let contract: Value = serde_json::from_str(super::v2_compat::NATIVE_PLAYBOOKS).unwrap_or_default();
     let playbooks: Vec<Value> = contract["playbooks"]

@@ -58,6 +58,9 @@ pub struct App {
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
     /// Why the Missions the plugin paused for this server are not in its record yet.
     pub missions_held: Lock<Option<String>>,
+    /// Scripted answers of the Mission engine, for the tests of the HTTP routes.
+    #[cfg(test)]
+    pub mission_script: std::sync::OnceLock<Box<dyn Fn(&str, Value) -> (Status, Value) + Send + Sync>>,
     /// Conversations that started to work since the tool links last looked where they are.
     pub link_callers: Lock<HashSet<String>>,
     /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
@@ -306,6 +309,8 @@ impl App {
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             missions: Default::default(),
             missions_held: Default::default(),
+            #[cfg(test)]
+            mission_script: Default::default(),
             link_callers: Default::default(),
             link_places: Default::default(),
             link_served: Default::default(),

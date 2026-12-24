@@ -148,10 +148,11 @@ pub fn provision_plugins() -> Option<String> {
 pub fn writes_opencode_files() -> bool {
     serve() || env::var_os("CNRS_PROVISION_PLUGINS").is_some()
 }
-/// This server takes over the Missions of the plugin, unless `CODENOMAD_MISSIONS_ENGINE=plugin`. A fixture or a debug
-/// build asks for it, so that trying one never moves the Missions of the installed application.
+/// A server without `missions.sqlite` creates it, taking over the Missions an older CodeNomad left in its OpenCode
+/// plugin. A fixture or a debug build asks for it with `CODENOMAD_MISSIONS_ENGINE=server`, so that trying one never
+/// moves the Missions of the installed application.
 pub fn server_missions() -> bool {
-    env::var("CODENOMAD_MISSIONS_ENGINE").map_or(serve() && !cfg!(debug_assertions), |engine| engine == "server")
+    (serve() && !cfg!(debug_assertions)) || env::var("CODENOMAD_MISSIONS_ENGINE").as_deref() == Ok("server")
 }
 pub fn native_parent() -> bool {
     env::var("CODENOMAD_NATIVE_PARENT").as_deref() == Ok("1")
