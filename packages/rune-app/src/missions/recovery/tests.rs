@@ -3,7 +3,7 @@ use crate::{
     files::test_http::{Http, wait},
     platform::reads::Reads,
 };
-use codenomad_client::missions::Task;
+use codenomad_client::missions::{MissionMap, Task};
 use serde_json::json;
 
 fn header(status: &str, revision: u64) -> MapHeader {
@@ -47,12 +47,12 @@ fn recovery_posts_the_coordinator_and_retries_the_same_native_identity() {
             }),
         );
         panel.selected = Some("mission".into());
-        panel.detail.snapshot = Some(super::super::detail::Snapshot {
+        panel.detail.snapshot = Some(super::super::detail::Snapshot::new(MissionMap {
             header: header("failed", 7),
-            tasks: Rc::new(super::super::task_rows::TaskRows::new(vec![task()])),
-            reports: Default::default(),
-            end: 1,
-        });
+            tasks: vec![task()],
+            reports: Vec::new(),
+            through: 1.0,
+        }));
         let mut recovery = Recovery::default();
         let lifecycle = Lifecycle::default();
         let (source, _) = panel.control_source("tab").unwrap();
