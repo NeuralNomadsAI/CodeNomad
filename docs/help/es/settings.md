@@ -84,7 +84,7 @@ La disposición integrada pertenece a la ventana. La [casilla Misiones](missions
 ## Detalle de la transcripción y tamaño del editor {#transcript-composer}
 
 1. Abre el popup **Contenido de los mensajes** de la conversación para elegir los valores de detalle de la transcripción. Los preajustes son **Nada**, **Mínimo**, **Equilibrado** y **Todo**; los cambios individuales producen **Personalizado**.
-2. Muestra u oculta cada fila con su botón de ojo y expándela o colápsala con su botón de flecha. En **Grupos de herramientas**, **Desactivado** muestra una tarjeta por llamada; **Colapsado** y **Expandido** determinan el estado inicial de los grupos.
+2. Muestra u oculta cada fila con su botón de ojo y expándela o colápsala con su botón de flecha. En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por separado o usa la flecha para abrir los grupos de forma predeterminada.
 3. En **General**, marca **Mostrar la cronología de mensajes**, **Colocar las flechas de primer/último mensaje bajo la cronología**, **Dividir los diffs de las llamadas a herramientas** y **Poner en cola los prompts enviados** (pone en cola los prompts enviados mientras una sesión trabaja en lugar de dirigirla) según necesites.
 4. Cambia el tamaño del editor con su control; los borradores largos se desplazan dentro del campo.
 

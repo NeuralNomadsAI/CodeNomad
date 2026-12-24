@@ -483,7 +483,7 @@ impl Remote {
             self.slack.view(shared, true, layers, access, edit),
         ];
         if cards.iter().any(Option::is_some) {
-            page.children(cards.into_iter().flatten())
+            page.children(cards.into_iter().flatten().map(chrome::card))
         } else if self.telegram.hidden_unavailable
             && self.discord.hidden_unavailable
             && self.slack.hidden_unavailable
