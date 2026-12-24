@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_CACHED_BINDINGS: usize = 8;
+/// Tests run many daemons at once in one process: none may push out the database another named.
+const MAX_CACHED_BINDINGS: usize = if cfg!(test) { 256 } else { 8 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct EndpointKey {

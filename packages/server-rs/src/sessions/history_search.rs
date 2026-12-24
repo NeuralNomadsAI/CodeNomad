@@ -390,10 +390,15 @@ impl Scope<'_> {
         extra_fences: &[Arc<AtomicBool>],
         location: Option<Value>,
     ) -> Option<Call> {
-        let project = self.project(&owned.directory, source, location);
         let (directory, deadline) = (&owned.directory, self.deadline);
-        let native =
-            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline, false).await;
+        // A cleanup's list is read here or nowhere: no plugin answers it.
+        let native = if input["purpose"] == "prune" {
+            let token = input["cursor"].as_str().map(str::to_owned);
+            Some(history::cleanup::list(self.app, &self.endpoint, source?.1, token, deadline).await?)
+        } else {
+            let project = self.project(directory, source, location);
+            history::native_search(self.app, &self.endpoint, method, input, directory, project, deadline, false).await
+        };
         let mut output = match native {
             Some(output) => output,
             None => {

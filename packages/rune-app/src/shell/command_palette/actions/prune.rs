@@ -21,10 +21,18 @@ use rune::Tx;
 use rune_theme_codenomad::{catalogue, shell::command_palette as theme};
 use std::rc::Rc;
 
-fn prune_failure(s: &mut State, scope: &Rc<()>, body: String, return_focus: Option<String>) {
+const FAILED_TITLE: &str = "commands.removeSessionTechnicalParts.failed.title";
+
+fn prune_failure(
+    s: &mut State,
+    scope: &Rc<()>,
+    title: &'static str,
+    body: String,
+    return_focus: Option<String>,
+) {
     s.transcript_display
         .messages
-        .report_session_prune_error(scope, body, return_focus);
+        .report_session_prune_error(scope, title, body, return_focus);
 }
 
 pub(crate) fn run_remove_technical_parts(s: &mut State, return_focus: Option<String>, tx: &mut Tx) {
@@ -148,7 +156,7 @@ pub(super) fn poll_scan(
                             "commands.removeSessionTechnicalParts.scanSkipped",
                             &[("count", &skipped)],
                         );
-                        prune_failure(s, &scope, body, return_focus);
+                        prune_failure(s, &scope, FAILED_TITLE, body, return_focus);
                     } else {
                         with_locale(loc, || {
                             notifications::emit(
@@ -204,7 +212,7 @@ pub(super) fn poll_scan(
                     PruneScanError::Failed(detail) if !detail.trim().is_empty() => detail,
                     _ => t("session.pruning.unavailable").to_owned(),
                 });
-                prune_failure(s, &scope, body, return_focus);
+                prune_failure(s, &scope, FAILED_TITLE, body, return_focus);
             }
             true
         }
@@ -302,7 +310,13 @@ pub(super) fn poll_apply(
                 }
                 let local = !current || unauthorized || outcome.trim_unconfirmed;
                 if !local && (outcome.error.is_some() || outcome.failed > 0) {
-                    prune_failure(s, &scope, lines.join("\n"), return_focus);
+                    // History already removed is not a failed removal.
+                    let heading = if outcome.trimmed > 0 {
+                        "commands.removeSessionTechnicalParts.label"
+                    } else {
+                        FAILED_TITLE
+                    };
+                    prune_failure(s, &scope, heading, lines.join("\n"), return_focus);
                 } else {
                     if !lines.is_empty() {
                         let source = if title.is_empty() {
