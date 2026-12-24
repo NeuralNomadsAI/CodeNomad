@@ -82,7 +82,9 @@ export function packageStandaloneServer({ serverExe, publicDir, outPath }) {
       writeFileSync(tmp, bytes)
     } else {
       // GNU tar reads a drive letter in the archive name as `host:file`: name it from its folder.
-      execFileSync("tar", ["-czf", `./${path.basename(tmp)}`, "-C", path.resolve(stage), binName, "public", "plugins"], {
+      // bsdtar would add macOS metadata entries to the archive.
+      const bare = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : []
+      execFileSync("tar", [...bare, "-czf", `./${path.basename(tmp)}`, "-C", path.resolve(stage), binName, "public", "plugins"], {
         cwd: path.dirname(absOut),
         windowsHide: true,
       })
