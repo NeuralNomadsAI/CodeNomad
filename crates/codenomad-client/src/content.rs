@@ -61,6 +61,8 @@ pub enum Part {
     Skill(Skill),
     File(File),
     PriorUsage(ProjectionMetadata),
+    /// A message too large to serve: its place is kept, its content is not sent.
+    TooLarge,
 }
 
 /// Window provenance kept outside the native fragment list.

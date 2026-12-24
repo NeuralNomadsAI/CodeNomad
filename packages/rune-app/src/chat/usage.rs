@@ -80,6 +80,10 @@ fn response_total_in(
         if row.role != "assistant" {
             continue;
         }
+        // A step too large to be sent leaves the sum unknown, as on the server.
+        if row.parts.contains(&Part::TooLarge) {
+            return None;
+        }
         let parts = row.display_parts();
         let projection = row.projection();
         if i == index && projection.is_some_and(|p| p.separated_answer) {

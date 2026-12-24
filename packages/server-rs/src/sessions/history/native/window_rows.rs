@@ -198,10 +198,8 @@ pub(super) fn select_side(
             ValueRef::Null => 0,
             _ => return Err(ReadError::Fallback("window_bytes_col")),
         };
-        if single_pass {
-            if row_bytes > MESSAGE_LIMIT {
-                return Ok(ScanStatus::BlockedUnsupported);
-            }
+        // An oversized row is returned as a stand-in, so it takes nothing from the window.
+        if single_pass && row_bytes <= MESSAGE_LIMIT {
             match scan_bytes.checked_add(row_bytes) {
                 Some(total) if total <= WINDOW_BYTES as i64 => *scan_bytes = total,
                 _ => return Ok(ScanStatus::BlockedUnsupported),

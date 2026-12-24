@@ -241,7 +241,6 @@ pub(super) fn read_headers_chunk(
         let Some(mut time_updated) = SqlScalar::from_value_ref(tu_ref) else {
             return HeaderRead::Error("non_integer_time_updated");
         };
-        let limit = if kind == "user" { USER_WINDOW_INPUT } else { MESSAGE_LIMIT };
         let Some(mut row_bytes) = bytes_opt else {
             return HeaderRead::BlockedUnsupported;
         };
@@ -271,9 +270,6 @@ pub(super) fn read_headers_chunk(
                     _ => return HeaderRead::Error("non_integer_time_updated"),
                 };
             }
-        }
-        if row_bytes > limit {
-            return HeaderRead::BlockedUnsupported;
         }
         let Some(kind) = message_type(&kind) else {
             return HeaderRead::Error("unknown_message_type");

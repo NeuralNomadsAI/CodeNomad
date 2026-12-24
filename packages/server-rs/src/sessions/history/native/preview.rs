@@ -95,10 +95,7 @@ fn unique_ids(ids: &[String]) -> Vec<&str> {
 fn stored_message<'r>(row: &'r Row<'_>, split: bool) -> Supported<(bool, &'r str)> {
     let kind: String = row.get(0).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
     let bytes: Option<i64> = row.get(1).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
-    let Some(bytes) = bytes else {
-        return Ok(None);
-    };
-    if bytes > MESSAGE_LIMIT {
+    if bytes.is_none() {
         return Ok(None);
     }
     let (has_parts, data_col) = if split {
@@ -235,6 +232,10 @@ fn message_preview(
     split: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Supported<PreviewEntry> {
+    // Too large to read: nothing to preview, and the other messages keep theirs.
+    if row.get::<_, Option<i64>>(1).is_ok_and(|bytes| bytes.is_some_and(|bytes| bytes > MESSAGE_LIMIT)) {
+        return Ok(Some(PreviewEntry { id: id.to_owned(), text: String::new(), tools: String::new() }));
+    }
     let Some((has_parts, raw_data)) = stored_message(row, split)? else {
         return Ok(None);
     };

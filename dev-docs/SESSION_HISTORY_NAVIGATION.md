@@ -39,8 +39,12 @@ database.
   `window_assemble.rs`, `window_usage.rs`): selection holds only the kept rows'
   headers; each returned row is projected once to measure it and once to write it,
   so one message is held at a time. An assistant or `idle` row whose stored data,
-  or one of its parts, exceeds 16 MiB leaves the read unanswered before the filter
-  parses it.
+  or one of its parts, exceeds 16 MiB is shown without the filter parsing it.
+- **Oversized messages**: the native reader never refuses a page for one row over
+  16 MiB (a user row read by reference: over 44 MiB, or whose text alone is over
+  16 MiB). The window returns its `id`, `type`, `time` and `tooLarge: true`,
+  without content; the outline keeps its entry, its preview is empty, and Rune
+  shows **Content too large to display.** in its place.
 - **Candidate path**: resolved from the daemon's
   frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
   `OPENCODE_DB`, `OPENCODE_DISABLE_CHANNEL_DB`) and the channel derived from
@@ -398,7 +402,7 @@ Otherwise, when a confirmed undo leaves none of its rows, it goes, and the
 confirmed rows come back or the last messages are read. Admission gives no write:
 while the reader is provisional, undo, fork, edit and per-message cleanup are
 refused. Redo and the whole-conversation cleanup stay offered, being proven by the
-server: a window refused for an oversized message leaves the preview for good.
+server: a window the server keeps refusing leaves the preview for good.
 
 Cold prefetch runs only before a reader installs. A session move drops
 prefetches, retrying once via `retry_cold_selection` on `!placement_current()`

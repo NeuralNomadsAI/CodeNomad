@@ -117,16 +117,20 @@ pub(super) fn read_outline_held(
 
     let mut headers_stmt = conn.prepare(&headers_sql(split, "session_id=?")).map_err(|_| map_sql("headers_prepare"))?;
     let msg_sql = if !split {
-        "SELECT id,type,seq,CASE WHEN type='assistant' THEN data END AS data \
-         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        format!(
+            "SELECT id,type,seq,CASE WHEN type='assistant' AND octet_length(data)<={MESSAGE_LIMIT} THEN data END AS data \
+             FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        )
     } else {
-        "SELECT id,session_id,type,seq,\
-           CASE WHEN type='assistant' THEN data END AS data,\
-           octet_length(data) AS data_bytes,\
-           CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
-         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        format!(
+            "SELECT id,session_id,type,seq,\
+             CASE WHEN type='assistant' AND octet_length(data)<={MESSAGE_LIMIT} THEN data END AS data,\
+             octet_length(data) AS data_bytes,\
+             CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
+             FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+        )
     };
-    let mut msg_stmt = conn.prepare(msg_sql).map_err(|_| map_sql("msg_prepare"))?;
+    let mut msg_stmt = conn.prepare(&msg_sql).map_err(|_| map_sql("msg_prepare"))?;
     let mut parts_stmt = if split {
         Some(
             conn.prepare(&format!(
@@ -286,6 +290,19 @@ fn check_row_bounds(id: &str, seq: i64) -> Result<(), ReadError> {
     Ok(())
 }
 
+/// The entry of a reply too large to read: one text block holds its place.
+fn oversized_entry(
+    id: String,
+    seq: i64,
+    kind: String,
+    mode: super::layout::LayoutMode,
+    kinds_buf: &mut String,
+    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+) -> RowProjection {
+    let notice = [RawPart::Text { non_blank: true, ordinary: true }];
+    RowProjection::Entry(build_assistant_entry(id, seq, kind, false, mode, &notice, kinds_buf, tool_names_by_idx))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn project_row(
     conn: &Connection,
@@ -310,8 +327,10 @@ fn project_row(
         if kind != "assistant" {
             return Ok(RowProjection::Entry(non_assistant_entry(id, seq, kind)));
         }
-        let ValueRef::Text(raw_bytes) = row.get_ref(3).map_err(|_| ReadError::Fallback("msg_col"))? else {
-            return Err(ReadError::Fallback("inline_data_not_text"));
+        let raw_bytes = match row.get_ref(3).map_err(|_| ReadError::Fallback("msg_col"))? {
+            ValueRef::Text(bytes) => bytes,
+            ValueRef::Null => return Ok(oversized_entry(id, seq, kind, mode, kinds_buf, tool_names_by_idx)),
+            _ => return Err(ReadError::Fallback("inline_data_not_text")),
         };
         let Ok(raw_str) = std::str::from_utf8(raw_bytes) else {
             return Err(ReadError::Fallback("invalid_utf8"));
@@ -358,7 +377,7 @@ fn project_row(
         return Ok(RowProjection::BlockedUnsupported);
     };
     if data_bytes > MESSAGE_LIMIT {
-        return Ok(RowProjection::BlockedUnsupported);
+        return Ok(oversized_entry(id, seq, kind, mode, kinds_buf, tool_names_by_idx));
     }
     let ValueRef::Text(raw_bytes) = row.get_ref(4).map_err(|_| ReadError::Fallback("msg_col"))? else {
         return Ok(RowProjection::BlockedUnsupported);
@@ -417,14 +436,11 @@ fn project_row(
         let ValueRef::Text(p_data_b) = prow.get_ref(4).map_err(|_| ReadError::Fallback("parts_col"))? else {
             return Ok(RowProjection::BlockedUnsupported);
         };
-        let pb_len = p_data_b.len() as i64;
-        if pb_len > MESSAGE_LIMIT {
-            return Ok(RowProjection::BlockedUnsupported);
+        // The stand-in needs no part: stop as soon as the message is over the limit.
+        part_bytes_sum = part_bytes_sum.saturating_add(p_data_b.len() as i64);
+        if data_bytes.saturating_add(part_bytes_sum).saturating_add(part_count) > MESSAGE_LIMIT {
+            return Ok(oversized_entry(id, seq, kind, mode, kinds_buf, tool_names_by_idx));
         }
-        let Some(next_sum) = part_bytes_sum.checked_add(pb_len) else {
-            return Ok(RowProjection::BlockedUnsupported);
-        };
-        part_bytes_sum = next_sum;
         let Ok(p_data_str) = std::str::from_utf8(p_data_b) else {
             return Ok(RowProjection::BlockedUnsupported);
         };
@@ -441,11 +457,7 @@ fn project_row(
         }
     }
 
-    if part_count > 0
-        && (data_bytes.saturating_add(part_bytes_sum).saturating_add(part_count) > MESSAGE_LIMIT
-            || !parsed.content_is_array
-            || !parsed.all_tail_objects)
-    {
+    if part_count > 0 && (!parsed.content_is_array || !parsed.all_tail_objects) {
         return Ok(RowProjection::BlockedUnsupported);
     }
     if part_count == 0 && parsed.content_is_object {
