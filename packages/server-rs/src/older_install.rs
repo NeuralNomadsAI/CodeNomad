@@ -26,17 +26,25 @@ pub async fn leave_local(app: &Shared, missions: bool) -> Result<(), String> {
     blocking(move || {
         let recorded = fs::read(&record).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         let recorded = recorded.and_then(|doc| doc["discovery"].as_str().map(PathBuf::from));
-        for folder in recorded.into_iter().chain([default_folder()]) {
-            if opencode_folder::allowed(&folder) {
-                remove(&folder, missions)?;
-            }
-        }
-        match fs::remove_file(&record) {
-            Err(err) if missions && err.kind() != io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
+        clean(&record, recorded.into_iter().chain([default_folder()]), missions)
     })
     .await
+}
+
+/// One folder that cannot be cleaned does not keep the others. The record stays until the Missions entry left too:
+/// it names the folder where that entry is.
+fn clean(record: &Path, folders: impl Iterator<Item = PathBuf>, missions: bool) -> io::Result<()> {
+    let mut cleaned = Ok(());
+    for folder in folders.filter(|folder| opencode_folder::allowed(folder)) {
+        cleaned = cleaned.and(remove(&folder, missions));
+    }
+    if missions && cleaned.is_ok() {
+        match fs::remove_file(record) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+    }
+    cleaned
 }
 
 async fn blocking(work: impl FnOnce() -> io::Result<()> + Send + 'static) -> Result<(), String> {
@@ -139,6 +147,15 @@ mod tests {
         fs::write(plugins.join("codenomad.ts"), &edited).unwrap();
         remove(&root, true).unwrap();
         assert_eq!(fs::read_to_string(plugins.join("codenomad.ts")).unwrap(), edited);
+
+        // The record stays while the Missions entry does.
+        let record = root.join(RECORD);
+        fs::write(&record, "{}").unwrap();
+        fs::write(plugins.join("codenomad.ts"), &ours[0].1).unwrap();
+        clean(&record, [root.clone()].into_iter(), false).unwrap();
+        assert!(record.exists() && !plugins.join("codenomad.ts").exists());
+        clean(&record, [root.clone()].into_iter(), true).unwrap();
+        assert!(!record.exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::nofollow::read_regular_nofollow;
+
 fn temporary(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
@@ -44,19 +46,9 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         match fs::remove_dir(path) {
             Ok(()) => fs::rename(&temp, path),
-            // Another writer repaired the name meanwhile.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound
-                        | io::ErrorKind::NotADirectory
-                        | io::ErrorKind::DirectoryNotEmpty
-                        | io::ErrorKind::AlreadyExists
-                ) =>
-            {
-                Ok(())
-            }
-            Err(e) => Err(e),
+            // Another writer can have repaired the name meanwhile, with these bytes or with others.
+            Err(e) if read_regular_nofollow(path, bytes.len()).is_none_or(|held| held != bytes) => Err(e),
+            Err(_) => Ok(()),
         }
     })();
     let _ = fs::remove_file(&temp);

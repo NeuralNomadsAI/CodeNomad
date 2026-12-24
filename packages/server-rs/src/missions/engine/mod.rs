@@ -88,16 +88,24 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             *missions == holds && last.as_ref().map(Arc::as_ptr) == endpoint.as_ref().map(Arc::as_ptr)
         });
         if crate::config::server_missions() && !cleared && Instant::now() >= retire_at {
-            let mut left = older_install::leave_local(&app, holds).await;
-            if let Some(endpoint) = &endpoint {
-                left = left.and(older_install::leave(&app, endpoint, holds).await);
-            }
-            match left {
-                Ok(()) => retired = Some((holds, endpoint)),
-                Err(err) => {
-                    log_file::warn("missions", &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"));
-                    retire_at = Instant::now() + RETRY;
+            // An older CodeNomad still running would lose, mid-session, what its plugin gives it.
+            if tokio::task::spawn_blocking(crate::automation::alone).await.unwrap_or(false) {
+                let mut left = older_install::leave_local(&app, holds).await;
+                if let Some(endpoint) = &endpoint {
+                    left = left.and(older_install::leave(&app, endpoint, holds).await);
                 }
+                match left {
+                    Ok(()) => retired = Some((holds, endpoint)),
+                    Err(err) => {
+                        log_file::warn(
+                            "missions",
+                            &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"),
+                        );
+                        retire_at = Instant::now() + RETRY;
+                    }
+                }
+            } else {
+                retire_at = Instant::now() + RETRY;
             }
         }
         if engine.is_none() && present(&app) && !waits(&open_held) {
