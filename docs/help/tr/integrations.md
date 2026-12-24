@@ -25,10 +25,6 @@ OAuth gerektiren sunucular **Giriş gerekli** durumunu gösterir. OpenCode sunuc
 
 ## Eklentileri Genel veya Proje kapsamında etkinleştirin {#plugins}
 
-CodeNomad tarafından yönetilen eklentiler, normal eklenti listesinin ve bu listedeki etkinleştirme, güncelleme ve kaldırma denetimlerinin dışında tutulur.
-
-**CodeNomad eklentileri ilgilenmenizi gerektiriyor** için ayrıntıları **i** ile açın. Devre dışı bir eklenti **Yeniden etkinleştir** sunar; kullanmadan önce gösterilen yapılandırma kapsamını kontrol edin.
-
 1. [Eklentiyi ekleyin](#plugin-sources) veya OpenCode yapılandırmasında bildirin; daha sonra **Durum → Eklentiler** öğesini açın.
 2. Kaynağı, çalışma zamanı hatasını ve yapılandırma hedefi ayrıntılarını incelemek için adının üzerine gelin veya odaklanın.
 3. **Genel** veya **Proje** öğesini bilinçli olarak değiştirin. Yazmayı bekleyin ve durum belirsizse **Plugin denetimlerini yenile** öğesini kullanın.
@@ -51,7 +47,7 @@ Bir eklentiyi kaldırmak için adının yanındaki menüyü açıp **Genel kapsa
 
 Eklentinin kodu OpenCode içinde sizin izinlerinizle çalışır. Bir **Proje** girdisi, o klasör OpenCode'da her açıldığında çalışır ve OpenCode masaüstü uygulaması bölümleri olan paketler bunları yalnızca **Genel** kapsamdan yükler; böyle bir paket başka yerde bildirildiğinde araç ipucu bunu belirtir. Yerel yollar, yapılandırma değişkenleri ve eklenti kimlikleri burada reddedilir: yerel eklentileri yapılandırma dosyasında bildirin. Bu Location için geçerli bir yapılandırmada zaten bildirilmiş bir paket, sürümü, aralığı veya biçimi ne olursa olsun reddedilir.
 
-Kurulu paketin sürümü eklenti adının yanında görünür. Git eklentilerinde ayrıntılar commit'i içerir; sürüm kullanılamıyorsa adın yanında yedi karakterlik commit görünür. Ayrıntıları, **Güncelleme mevcut** bilgisini ve başarısız bir kurulumda hatayı OpenCode günlüğündeki referansıyla görmek için adın üzerine gelin veya odaklanın.
+Kurulu paketin sürümü eklenti adının yanında görünür. Git eklentilerinde orada sürüm yerine yedi karakterlik commit görünür ve ayrıntılar commit'i içerir. Ayrıntıları, **Güncelleme mevcut** bilgisini ve başarısız bir kurulumda hatayı OpenCode günlüğündeki referansıyla görmek için adın üzerine gelin veya odaklanın.
 
 ## Becerileri ekleyin {#skills}
 

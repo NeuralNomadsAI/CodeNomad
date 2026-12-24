@@ -118,7 +118,7 @@ pub fn document(
         "direct-attachments",
         "server-shutdown",
     ];
-    if config::serve() || bench::missions_run() {
+    if config::answers_missions() || bench::missions_run() {
         capabilities.push("missions");
     }
     let self_update = crate::host::upgrade::capability();

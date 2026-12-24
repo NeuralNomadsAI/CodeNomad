@@ -453,13 +453,7 @@ fn discover_sibling_server_works_in_macos_app_bundle_with_resources_layout() {
     let macos = app.join("Contents").join("MacOS");
     let resources = app.join("Contents").join("Resources");
     fs::create_dir_all(&macos).unwrap();
-    fs::create_dir_all(resources.join("plugins").join("memory")).unwrap();
     fs::create_dir_all(resources.join("public")).unwrap();
-    fs::write(
-        resources.join("plugins").join("memory").join("plugin.mjs"),
-        b"",
-    )
-    .unwrap();
     fs::write(
         resources.join("public").join("index.html"),
         b"<!doctype html>",

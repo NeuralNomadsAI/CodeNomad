@@ -1,6 +1,4 @@
-//! Native read-only SQLite `window` reader mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts` for plain
-//! `window`, `windowUserFilesV1` and `windowFilteredV1`.
+//! Native read-only SQLite `window` reader for plain `window`, `windowUserFilesV1` and `windowFilteredV1`.
 use super::{
     media::{LimitCheck, check_limit},
     media_stream::{push_bytes_bounded, reserve_tight},
@@ -9,7 +7,7 @@ use super::{
     user_files::USER_FILES_REFERENCE,
     window_assemble::Assembler,
     window_filter::WindowFilter,
-    window_project::{Projector, Stop, fallback, within},
+    window_project::{Projector, Stop, fallback, stored_limit, within},
     window_rows::{ScanStatus, SelectedRow, select_side, trim_reference_budget},
     window_scan::{FilterScan, FilteredSelection},
     window_usage::PriorUsage,
@@ -24,7 +22,7 @@ pub(super) const WINDOW_BYTES: usize = 24 * 1024 * 1024;
 /// Byte length of the plugin RPC envelope wrapper `{"output":` + `}` used by
 /// `navigation-store.ts` when checking `WINDOW_BYTES` for reference and filtered windows.
 const RPC_OUTPUT_WRAPPER_BYTES: usize = 11;
-/// Matches `rpc_limit` in `history/mod.rs` so plain windows never exceed the plugin HTTP ceiling.
+/// Matches `WINDOW_LIMIT` in `history/navigation.rs`, the memory reserved for a window.
 pub(super) const MAX_PLAIN_WIRE_BYTES: usize = 24 * 1024 * 1024 + 64 * 1024;
 /// Combined cap on `out.capacity() + row bytes / single-message DOM` matching the
 /// 32 MiB + 64 KiB `HistoryWindow` reservation (leaving ~8 MiB for slow streaming responses).
@@ -190,15 +188,13 @@ fn anchor_sequence(
     }
 }
 
-/// Refuses stored rows too large to serve; a filtered window measures its total after projection.
+/// Refuses a window whose stored rows are together too large to serve; a filtered window measures
+/// its total after projection.
 fn check_stored_size(rows: &[SelectedRow], req: &WindowRequest, shells: &HashSet<i64>) -> Result<(), Stop> {
     let mut ordinary_bytes: i64 = 0;
     for row in rows {
-        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) {
+        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) || row.bytes > MESSAGE_LIMIT {
             continue;
-        }
-        if row.bytes > MESSAGE_LIMIT {
-            return Err(Stop::Blocked("unsupported_storage"));
         }
         if req.filter.is_none() {
             match ordinary_bytes.checked_add(row.bytes) {
@@ -306,7 +302,9 @@ fn build_window(
         let (count, first, last) = (rows.len(), rows.first().map(|r| r.seq), rows.last().map(|r| r.seq));
         // A filtered window strips assistant rows before measuring them.
         let cost = |row: &SelectedRow| {
-            let free = (req.filter.is_some() && row.kind == "assistant") || shells.contains(&row.seq);
+            let free = (req.filter.is_some() && row.kind == "assistant")
+                || shells.contains(&row.seq)
+                || row.bytes > stored_limit(&row.kind, req.reference_files);
             if free { 0 } else { row.bytes }
         };
         rows = trim_reference_budget(rows, &req.target, sequence, &cost).map_err(Stop::Blocked)?;

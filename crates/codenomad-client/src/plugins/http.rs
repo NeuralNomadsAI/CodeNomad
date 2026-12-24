@@ -152,7 +152,7 @@ pub async fn set_activation(
     plugin_id: &str,
     scope: Scope,
     enabled: bool,
-    managed_by_codenomad: bool,
+    missions: bool,
 ) -> std::result::Result<ActivationResult, ActionError> {
     if !valid_id(&backend.workspace)
         || !crate::absolute_server_path(directory)
@@ -166,7 +166,8 @@ pub async fn set_activation(
         "scope": scope.as_str(),
         "enabled": enabled,
     });
-    if managed_by_codenomad {
+    // The server switches its own Missions for this marker.
+    if missions {
         body["managedBy"] = json!("codenomad");
     }
     let response = backend

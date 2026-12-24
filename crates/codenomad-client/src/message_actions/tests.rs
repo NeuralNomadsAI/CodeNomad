@@ -13,7 +13,7 @@ use tokio::{
 fn user_text_refuses_another_prompt_or_a_changed_suffix() {
     let expected = Sha256::digest(b"prefix:original").into();
     let row = json!({"id":"m","type":"user","sessionID":"s","text":"prefix:original"});
-    let read = |value| verified_user_text(value, "s", "m", expected);
+    let read = |value| verified_user_text(value, "s", "m", Some(expected));
     assert_eq!(read(row.clone()).unwrap(), "prefix:original");
     for invalid in [
         Value::Null,

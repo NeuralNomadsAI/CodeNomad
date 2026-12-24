@@ -6,9 +6,9 @@
 
 ## ホストを準備する {#prerequisites}
 
-1. サーバーの完全なアーカイブを展開するか、[ソースからビルド](support.md#build-from-source)して `public/`（WebAssembly UI）と `plugins/`（同梱の OpenCode プラグイン）を `codenomad-rs` と同じディレクトリに置きます。`codenomad-rs` の実行に、ホスト上の Node.js ランタイムは不要です。
+1. サーバーの完全なアーカイブを展開するか、[ソースからビルド](support.md#build-from-source)して `public/`（WebAssembly UI）を `codenomad-rs` と同じディレクトリに置きます。`codenomad-rs` の実行に、ホスト上の Node.js ランタイムは不要です。
 2. **バックエンドプロセスの PATH** に Git を配置します。WSL 内だけの Git では Windows バックエンドの要件を満たしません。
-3. OpenCode をインストールまたは選択します。必須の最低バージョンは **2.4.3** です（**2.6.7** 推奨）。[OpenCode のセットアップ](opencode.md)を参照してください。
+3. OpenCode をインストールまたは選択します。必須の最低バージョンは **2.6.7** です。[OpenCode のセットアップ](opencode.md)を参照してください。
 4. サーバーを起動するフォルダーを選ぶか、`--workspace-root` を明示します。
 
 Git がない場合、会話は明示的に開いた物理フォルダー内だけで利用でき、Git とワークツリー操作は失敗します。Git をインストールし、PATH 変更後にバックエンドを再起動してください。ワークスペースルートは開く／参照する範囲の制限であり、エージェント実行の制限ではありません。[セキュリティ](security.md)を参照してください。
@@ -81,7 +81,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |
 
-`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。ポータブルアーカイブから展開したサーバーには `--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用します。更新は実行ファイルと、同じディレクトリ内の `public/` と `plugins/` を置き換えます。サーバーの稼働中でも `--check` は実行できます。更新を適用する前にサーバーを停止し、適用後に起動し直してください。どちらのモードにもビルド時に埋め込まれた更新用公開鍵（`TAURI_UPDATER_PUBKEY`）が必要で、鍵がないソースビルドや未署名の Preview ビルドは確認前に終了します。安定版にはマニフェストの分離署名 `latest-rune.json.sig` が必須で、プレリリースでは存在する場合に検証します。すべての更新チャンネルで、インストール前にアーカイブの署名を検証します。
+`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。ポータブルアーカイブから展開したサーバーには `--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用します。更新は実行ファイルと、同じディレクトリ内の `public/` を置き換えます。サーバーの稼働中でも `--check` は実行できます。更新を適用する前にサーバーを停止し、適用後に起動し直してください。どちらのモードにもビルド時に埋め込まれた更新用公開鍵（`TAURI_UPDATER_PUBKEY`）が必要で、鍵がないソースビルドや未署名の Preview ビルドは確認前に終了します。安定版にはマニフェストの分離署名 `latest-rune.json.sig` が必須で、プレリリースでは存在する場合に検証します。すべての更新チャンネルで、インストール前にアーカイブの署名を検証します。
 
 ### 追加の配備用環境変数 {#deployment-environment}
 
@@ -122,6 +122,6 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 
 CodeNomad のデータを分離するには、`--config` に別のディレクトリを指定します。同じディレクトリにある名前の異なる YAML ファイルは `state.yaml`、`instances/`、`auth.json`、`remote-control-devices.json` を共有します。OpenCode のストレージは引き続き共有されます。**設定 → 情報 → 更新 → アップデートチャネル** はアプリ内に表示される更新候補を切り替えます。スタンドアロンの `upgrade` コマンドは、チャンネル引数、有効な `CODENOMAD_UPDATE_FEED`、インストール済みバージョンのラベルの順で参照します。
 
-ポータブルサーバーを手動で更新するには、実行中のプロセスを停止します。同じリリースの `codenomad-rs` バイナリと `public/`、`plugins/` ディレクトリにまとめて置き換えるか、同じソースリビジョンから 3 つとも再ビルドします。目的の設定とフラグでサーバーを起動し直してください。共有 OpenCode サービスは現在のバージョンで稼働し続けます。[署名付きユーザーサービスとしてインストールした場合](../../../packages/server-rs/install/README.md)は、複数のリリースを並行して配置するサービス用の更新手順を使います。使用中のリリースとロールバック先は変更せず、これらのディレクトリ内で上書き更新や手動の置き換えを行わないでください。
+ポータブルサーバーを手動で更新するには、実行中のプロセスを停止します。同じリリースの `codenomad-rs` バイナリと `public/` ディレクトリにまとめて置き換えるか、同じソースリビジョンから両方を再ビルドします。目的の設定とフラグでサーバーを起動し直してください。共有 OpenCode サービスは現在のバージョンで稼働し続けます。[署名付きユーザーサービスとしてインストールした場合](../../../packages/server-rs/install/README.md)は、複数のリリースを並行して配置するサービス用の更新手順を使います。使用中のリリースとロールバック先は変更せず、これらのディレクトリ内で上書き更新や手動の置き換えを行わないでください。
 
 デスクトップと Android の保守は[更新](updates.md)、ソースビルドコマンドは[ソースからビルドする](support.md#build-from-source)、プロバイダープランの使用量は[プロバイダー](providers.md)を参照してください。

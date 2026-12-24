@@ -1,5 +1,4 @@
-//! Read-only media blob projection and JSON serialization-fidelity helpers mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/media-blob.ts` (read side only).
+//! Read-only media blob projection and JSON serialization-fidelity helpers.
 use super::{binding::validate_local_blobs_dir, storage::MAX_SAFE_INTEGER};
 use crate::fs_util::nofollow::{handle_identity, open_nofollow};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -25,7 +24,7 @@ pub(super) enum LimitCheck {
 }
 
 /// Checks `measured` against `limit`, flagging an ambiguity band proportional to the number of
-/// non-integer floats so borderline size decisions fall back to the plugin rather than diverge.
+/// non-integer floats so borderline size decisions are refused.
 pub(super) fn check_limit(measured: usize, limit: usize, float_count: usize) -> LimitCheck {
     let slack = float_count.saturating_mul(FLOAT_LENGTH_SLACK);
     if measured > limit {
@@ -274,7 +273,7 @@ pub(super) enum DiskBlobOpen {
 
 /// Opens `<blobs_dir>/<hash>` once without following a link at the entry and without blocking on
 /// a FIFO, verifies on the opened handle that it is a regular file, and reads its size from that
-/// handle. Any link, non-regular entry, or non-NotFound I/O error falls back to the plugin.
+/// handle. Any link, non-regular entry, or non-NotFound I/O error gives no answer.
 pub(super) fn open_disk_blob_handle(blobs_dir: &Path, hash: &str) -> DiskBlobOpen {
     if !is_hex64(hash) {
         return DiskBlobOpen::Missing;

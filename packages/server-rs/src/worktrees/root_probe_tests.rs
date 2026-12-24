@@ -329,11 +329,9 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 
     for workspaces in [vec![nested.clone(), root.clone()], vec![root, nested]] {
         h.app.inner.lock().unwrap().workspaces = workspaces;
-        let response = REQUEST
-            .scope(("memory-root", h.trace.clone()), crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None))
-            .await
-            .unwrap();
-        assert_eq!(response.0["result"]["available"], true);
+        let owned =
+            REQUEST.scope(("memory-root", h.trace.clone()), crate::memory::session_target(&h.app, "ses_linked"));
+        assert!(owned.await.is_ok());
     }
     assert_eq!(h.git_runs("memory-root"), 0);
     assert_eq!(h.native_calls("native GET /api/worktree"), 0);
@@ -341,40 +339,35 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 }
 
 #[tokio::test]
-async fn memory_context_allows_closed_workspace_and_rejects_missing_folder_before_capability_or_storage() {
+async fn memory_allows_a_closed_workspace_and_rejects_a_missing_folder_before_storage() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("memory-context-closed", false, false).await;
     std::fs::write(h._dir.0.join("config.yaml"), "server:\n  memoryEnabled: true\n").unwrap();
     // Keep capability discovery cold, so it would be visible to the native fixture.
     h.app.inner.lock().unwrap().generation = u64::MAX;
-    let saved = crate::memory::bridge(
-        &h.app,
-        "memory-input",
-        "ses_linked",
-        Some(json!({
-            "action": "save", "scope": "global",
-            "content": {"title": "Pending deletion", "type": "fact", "text": "Test memory."}
-        })),
-    )
+    let call = async |input: Value| {
+        crate::memory::tool_call(&h.app, "ses_linked", &input, tokio_util::sync::CancellationToken::new()).await
+    };
+    let saved = call(json!({
+        "action": "save", "scope": "global", "title": "Pending deletion", "type": "fact", "text": "Test memory."
+    }))
     .await
     .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
     // A storage read would recover this admitted delete.
-    let file = format!("global/{}.md", saved.0["result"]["id"].as_str().unwrap());
+    let file = format!("global/{}.md", saved["id"].as_str().unwrap());
     let memory = h._dir.0.join("memory");
     let journal = memory.join(".transaction.json");
     let pending = json!({"version": 1, "id": Uuid::new_v4(), "file": file, "content": null}).to_string();
     std::fs::write(&journal, &pending).unwrap();
     h.app.inner.lock().unwrap().workspaces.clear();
 
-    // Closing the workspace must not break an in-scope live session's memory probe.
-    let probe = crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None).await.unwrap().0;
-    assert_eq!(probe["result"]["available"], true);
+    // Closing the workspace must not break an in-scope live session's memory.
+    assert!(crate::memory::session_target(&h.app, "ses_linked").await.is_ok());
 
-    // Removing the session's folder rejects memory-context before capability discovery or journal recovery.
+    // Removing the session's folder rejects a call before capability discovery or journal recovery.
     std::fs::remove_dir_all(&h.ws.path).unwrap();
-    let (status, Json(body)) = crate::memory::bridge(&h.app, "memory-context", "ses_linked", None).await.unwrap_err();
-    assert_eq!(status, Status::BAD_REQUEST);
-    assert_eq!(body["code"], "invalid");
+    assert!(call(json!({ "action": "list", "scope": "global" })).await.is_err());
     assert_eq!(h.native_calls("native GET /openapi.json"), 0);
     assert_eq!(std::fs::read_to_string(journal).unwrap(), pending);
     assert!(memory.join(file).exists());

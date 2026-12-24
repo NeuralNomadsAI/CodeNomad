@@ -6,7 +6,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 use std::time::Duration;
 
 use super::{
@@ -15,9 +17,6 @@ use super::{
     user_files,
 };
 use crate::{Error, Shared, auth::Principal, error, worktrees::fence};
-
-#[cfg(test)]
-mod revert_tests;
 
 pub(super) const URI_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) const MESSAGE_LIMIT: usize = 16 * 1024 * 1024;
@@ -233,7 +232,7 @@ async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>)
             .map_err(|failure| if failure.0 == Status::CONFLICT { failure } else { unavailable() })
     };
     let session = latest().await?;
-    // An undo cancelled during the message read needs no plugin lookup.
+    // An undo cancelled during the message read needs no lookup.
     if session["revert"].is_null() {
         return Ok(());
     }
@@ -260,36 +259,9 @@ async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>)
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let input = json!({"sessionID":r.session,"messageIDs":[r.message]});
-    // Read from the local database when that gives the plugin's answer, else ask the plugin.
-    let native = history::native_outline_preview(app, &placement.endpoint, &session, &input, deadline).await;
-    let output = match native {
-        Some(output) => output,
-        None => {
-            history::prepare(app, &placement.endpoint, directory, deadline, current).await.ok_or_else(unavailable)?;
-            recheck().await?;
-            // Two 4096-unit excerpts and the ID fit even when every UTF-16 unit is JSON-escaped.
-            let (status, body) = history::rpc_with_limit(
-                app,
-                &placement.endpoint,
-                directory,
-                "outlinePreview",
-                &input,
-                Duration::from_secs(10),
-                64 * 1024,
-            )
-            .await
-            .map_err(|_| unavailable())?;
-            let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&body);
-            if status != Status::OK || !super::media_stream::json_node_count_within(body, 64) {
-                return Err(unavailable());
-            }
-            let mut reply: Value = serde_json::from_slice(body).map_err(|_| unavailable())?;
-            if reply["_tag"] == "RpcError" {
-                return Err(unavailable());
-            }
-            reply["output"].take()
-        }
-    };
+    let output = history::native_outline_preview(app, &placement.endpoint, &session, &input, deadline)
+        .await
+        .ok_or_else(unavailable)?;
     if !contracts::valid(contracts::get("outlinePreview", true), &output) || output["status"] != "previews" {
         return Err(unavailable());
     }

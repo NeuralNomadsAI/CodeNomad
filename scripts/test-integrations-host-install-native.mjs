@@ -51,7 +51,7 @@ try {
   host = await startFakeHost({ leaky: true })
   catalog = await startCatalog(ids)
   const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
-  await withCodenomadRs({ cli: process.argv[2], plugins: false, genericKernel: true, catalog: catalog.url, onNativeRequest: audit.observe,
+  await withCodenomadRs({ cli: process.argv[2], genericKernel: true, catalog: catalog.url, onNativeRequest: audit.observe,
     afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const plugins = []

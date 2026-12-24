@@ -42,7 +42,7 @@ impl FilterScan<'_> {
         if (self.cancelled)() { ReadError::Cancelled } else { ReadError::Fallback(cause) }
     }
 
-    /// The keep expression, `2` for a row too large to evaluate within the reader's memory bound.
+    /// The keep expression. A row too large to evaluate within the reader's memory bound is shown.
     fn keep_sql(&self) -> String {
         let mut oversized = format!("type IN ('assistant','idle') AND octet_length(data)>{MESSAGE_LIMIT}");
         if self.split {
@@ -51,7 +51,7 @@ impl FilterScan<'_> {
                  AND p.session_id=session_message.session_id AND octet_length(p.data)>{MESSAGE_LIMIT})"
             ));
         }
-        format!("CASE WHEN {oversized} THEN 2 ELSE {} END", self.filter.keep_sql(self.split))
+        format!("CASE WHEN {oversized} THEN 1 ELSE {} END", self.filter.keep_sql(self.split))
     }
 
     fn side(
@@ -105,9 +105,6 @@ impl FilterScan<'_> {
                 _ => return Err(ReadError::Fallback("window_bytes_col")),
             };
             let keep: i64 = row.get(4).map_err(col)?;
-            if keep == 2 {
-                return Err(ReadError::Fallback("window_filter_row_oversized"));
-            }
             let selected = SelectedRow { id: row.get(0).map_err(col)?, kind: row.get(1).map_err(col)?, seq, bytes };
             if keep == 1 || must == Some(seq) {
                 if side.rows.len() >= limit {

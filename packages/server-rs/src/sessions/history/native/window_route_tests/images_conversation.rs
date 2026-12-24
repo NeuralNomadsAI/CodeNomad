@@ -110,7 +110,7 @@ async fn panel_call(h: &RouteHarness, method: &str) -> Value {
 }
 
 #[tokio::test]
-async fn the_last_created_design_root_of_the_location_is_found_without_the_plugin() {
+async fn the_last_created_design_root_of_the_location_is_found() {
     let _pool_guard = super::super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h = start("images-found", seed_neighbours).await;
     prove(&h).await;
@@ -119,7 +119,6 @@ async fn the_last_created_design_root_of_the_location_is_found_without_the_plugi
     let opened = panel_call(&h, "conversation.open").await;
     assert_eq!(opened, json!({ "opened": true, "created": false, "sessionID": "ses_design" }));
     assert!(h.state.created.lock().unwrap().is_empty());
-    assert_eq!(h.state.rpc_calls.load(Relaxed), 0);
 }
 
 #[tokio::test]

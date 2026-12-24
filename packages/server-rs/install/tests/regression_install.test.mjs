@@ -27,7 +27,7 @@ for (const serial of [42n, 9007199254740992n, 9007199254740993n, max - 1n, max])
     current = serial
     requested = undefined
     process.argv = ["bun", "next-release.mjs", "--trust", "mock-trust", "--binary", "mock-binary",
-      "--plugins", "mock-plugins", "--out", "mock-out", "--tool", "mock-verifier", "--key", "mock-key"]
+      "--out", "mock-out", "--tool", "mock-verifier", "--key", "mock-key"]
     const result = import(`../next-release.mjs?serial=${serial}`)
     if (serial === max) {
       await expect(result).rejects.toThrow(/serial/)

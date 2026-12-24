@@ -52,23 +52,15 @@ Agent lists return `{ entries }` with headers; reads return `{ entry }` with `en
 
 ## Native tool
 
-`tools.codenomad.memory` reaches OpenCode by two paths with one definition (`packages/opencode-plugins/src/memory/tool.json`), one set of errors and one storage service: the bundled plugin, and the server itself over `client-mcp`. While both serve a folder, OpenCode keeps one registration.
+The server gives `tools.codenomad.memory` (`list`, `read`, `save`, `delete`) in Code Mode over `client-mcp` (`packages/server-rs/src/agent_tools.rs` on `tool_link.rs`), with the definition in [`memory/tool.json`](../packages/server-rs/src/memory/tool.json). It gives [`direct`](DIRECT_CHANNEL.md#the-agent-tool), [`session_search`](SESSION_HISTORY_QUERIES.md#agent-search-tool), and `memory` while memory is enabled, under the name `codenomad`: a changed list takes new links. It links each folder where a conversation worked in the last 30 minutes, in an open project or in another folder the server serves. While the server runs Missions, it also links the folders Missions link, which OpenCode holds loaded anyway. A prompt or command the server forwards, a Direct reply and a voice request link their folder first and wait until OpenCode lists the tools: at most 5 seconds, a quarter of the time left to a proxied send, then they go anyway. Nothing waits for a linked folder, for one that cannot be linked (gone, not served, being deleted, or a link that just failed), or while there is no OpenCode. Opening a conversation in the app (its `window` read with `x-codenomad-history-placement`) counts its folder as worked in, so the link is usually there before the next send; session lists, searches and other reads link nothing. A turn started elsewhere, such as from OpenCode's TUI, links within one three-second check, so its first request can precede the tools.
 
-The server's path is `packages/server-rs/src/agent_tools.rs` on `tool_link.rs`. It gives [`direct`](DIRECT_CHANNEL.md#the-tool-without-the-plugin), [`session_search`](SESSION_HISTORY_QUERIES.md#the-tool-without-the-plugin), and `memory` while memory is enabled, under the name `codenomad`: a changed list takes new links. It links each folder where a conversation worked in the last 30 minutes, in an open project or in another folder the server serves. While the server runs Missions, it also links the folders Missions link, which OpenCode holds loaded anyway. A prompt or command the server forwards, a Direct reply and a voice request link their folder first and wait until OpenCode lists the tools: at most 5 seconds, a quarter of the time left to a proxied send, then they go anyway. Nothing waits for a linked folder, for one that cannot be linked (gone, not served, being deleted, or a link that just failed), or while there is no OpenCode. Opening a conversation in the app (its `window` read with `x-codenomad-history-placement`) counts its folder as worked in, so the link is usually there before the next send; session lists, searches and other reads link nothing. A turn started elsewhere, such as from OpenCode's TUI, links within one three-second check, so its first request can precede the tools; the plugin covers that request.
+While another running server advertises an automation bridge, each server links the folders of its open projects only, and writes the memory titles and the preview guide only in conversations of its open projects. Servers of one configuration folder read the same memory and setting, so they write the same bytes, which OpenCode ignores when unchanged. Two servers with different configuration folders on one OpenCode, the same project open in both, may replace each other's titles.
 
-While another running server advertises an automation bridge, each server links the folders of its open projects only, and writes the memory titles and the preview guide only in conversations of its open projects. Servers of one configuration folder read the same memory and setting, so they write the same bytes, which OpenCode ignores when unchanged. Two servers with different configuration folders on one OpenCode, the same project open in both, may replace each other's titles. The plugin wants one owner: it removes the titles of such a conversation at each prompt.
-
-The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is the plugin's JSON after one space, so that OpenCode hands a script a text and not an object. Both paths refuse a result over 512 KiB with the same words. OpenCode asks the `codenomad_memory` permission for this path.
-
-`packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `tools.codenomad.memory` (`list`, `read`, `save`, `delete`) in Code Mode under namespace `codenomad` while a live backend lease requests memory. `packages/server-rs/src/bundled_plugins/lifecycle/lease.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
+The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is JSON after one space, so that OpenCode hands a script a text and not an object. A result over 512 KiB is refused. OpenCode asks the `codenomad_memory` permission.
 
 Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
 
-`packages/opencode-plugins/src/opencode/automation-plugin.ts` probes the authenticated loopback bridge for exactly one backend that owns the session. The Rust bridge in `packages/server-rs/src/memory/routes.rs` checks ownership for `memory-probe` and again for the actual operation. Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write.
-
-The backend includes `"memory": true` in the unified `codenomad` JSON lease (`{"version":1,…}`) when memory is requested, omitting it (or writing an empty lease when no `codenomad` feature is requested) when unavailable or disabled. Tool cancellation fences bridge discovery and dispatch, and a dropped bridge request cancels its write up to the journal; an admitted storage transaction follows journal recovery. Enablement changes are picked up by the plugin's presence cycle.
-
-For a plugin running inside WSL, shared bridge discovery can include the Windows registration directory. The plugin resolves it with cancellable interop commands, caches a successful path, and retries failed discovery on later cancellable calls. The receiving backend still verifies native session ownership.
+The server checks session ownership again for the actual operation (`packages/server-rs/src/memory/tool.rs`). Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write. Tool cancellation cancels a write up to the journal; an admitted storage transaction follows journal recovery.
 
 ## Session instruction synchronization
 
@@ -89,11 +81,9 @@ writes it for the server:
 
 The server remembers what it last wrote for 512 conversations, and an unchanged
 entry makes no request. It forgets on a settings change, a client write through
-the proxy, a new OpenCode connection, or a different value handed to the plugin;
-a removal made by anything else stands until the titles change or the server
-restarts. The plugin's [native prompt hook](#native-child-session-admission)
-writes the same key and text before the first model request. The two-second memory
-budget is advisory; the caller's ownership and connection fences remain mandatory.
+the proxy or a new OpenCode connection; a removal made by anything else stands
+until the titles change or the server restarts. The two-second memory budget is
+advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
 
@@ -118,42 +108,13 @@ with the text `Run bun run build.`.
 - **B needs the text**: Even before that refresh, B can call
   `tools.codenomad.memory({action:"read",scope:"project",query:"Build"})`
   for the [committed text and revision](../packages/server-rs/src/memory/service.rs).
-  The [tool fixture](../scripts/test-memory-tool-native.mjs) checks reads by
-  exact ID and title. `list` includes safe headers even for omitted titles.
+  `list` includes safe headers even for omitted titles.
 
-For a [native child](../scripts/test-memory-instructions-native.mjs), look for
-the child's own instruction entry. Child prompts and
-[Mission prompts](../packages/opencode-plugins/src/missions-v3/runtime-instruction.ts)
-sent through `ctx.session.prompt` use the [prompt hook](#native-child-session-admission).
-[Synthetic continuations](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
-use `ctx.session.synthetic` and bypass that hook; the server writes the entry as
-the conversation starts working.
+A native child gets its own instruction entry as it starts working.
 
 ### Optional native instructions capability
 
 The Rust backend checks `server.memoryEnabled` before looking up instruction support. Disabled memory prepares removal of the named entry regardless of the cached capability; dispatch still checks ownership. With memory enabled, the backend checks the authenticated `/openapi.json` for GET on `/api/experimental/session/{sessionID}/instructions/entries` and PUT/DELETE on the `/{key}` item. A valid document can confirm support or absence; authentication and unavailable results remain retryable. Authoritative outcomes are retained by connection generation. An unsupported result on the enabled path keeps the saved preference and skips instruction synchronization.
-
-### Native child-session admission
-
-The presence-owned memory plugin
-([desktop-plugin.ts](../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts))
-registers only a `prompt` session hook when `session.hook`,
-`session.instructions.entry.put` and `session.instructions.entry.remove` are
-callable. This registration check is separate from the backend's OpenAPI check.
-The hook covers prompts started outside the proxy; it requests `memory-context`
-for the event's own `sessionID` and awaits the named put or remove within its
-two-second budget. It stays registered while the backend is present to clear
-stale memory context on disablement. A transport or ownership failure can trigger
-best-effort cleanup while normal admission continues.
-
-The bridge verifies session ownership before preparing `memory-context`. With one
-registered backend,
-[bridge-services.ts](../packages/opencode-plugins/src/opencode/automation/bridge-services.ts)
-sends the context request directly; with multiple backends it probes for exactly
-one owner. The server checks exact opened roots before resolving worktree
-inventory. Discovery, publication and cleanup share the hook's two-second budget.
-Content-free warnings distinguish retrieval timeout from instruction publication
-timeout or failure and cleanup failure.
 
 ## Preferences review, editing and badges
 
@@ -289,7 +250,3 @@ General and returning starts a fresh visit.
 
 - `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml memory` covers storage, recovery, identity, rules, HTTP admission and instructions.
 - `cargo +1.99.1 test --manifest-path packages/rune-app/Cargo.toml memory` covers Preferences state, write fencing and consultation marks.
-- `bun run --cwd packages/opencode-plugins build` builds the unified `codenomad/plugin.mjs` payload.
-- `bun test ./packages/opencode-plugins/src/opencode/memory/desktop-plugin.test.ts` exercises tool registration, native prompt hooks and stale-key cleanup.
-- `bun scripts/test-memory-instructions-native.mjs <absolute-opencode-cli>` uses an isolated daemon, a loopback provider and a stand-in memory hook to verify native instruction delivery on a child's first and resumed prompts. The synthetic-turn check covers the browser guide.
-- `bun run test:native:memory-tool -- <absolute-opencode-cli>` exercises the shipped tool and hook through the [isolated Rust fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings), including ten timed first-child context calls and bridge failures.

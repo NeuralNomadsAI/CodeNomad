@@ -41,11 +41,9 @@ struct MockState {
     project_file: PathBuf,
     extra_docs: Vec<Value>,
     runtime: Vec<Value>,
-    versions_rpc: Vec<Value>,
     config_delay: Duration,
     config_calls: usize,
     plugin_calls: usize,
-    versions_rpc_calls: usize,
 }
 
 fn parse_jsonc_file(path: &Path) -> Option<Value> {
@@ -86,11 +84,6 @@ async fn fake_native(
         let mut s = state.lock().unwrap();
         s.plugin_calls += 1;
         return (Status::OK, Json(json!({ "data": s.runtime }))).into_response();
-    }
-    if method == Method::POST && path == "/api/rpc/codenomad.plugin-versions/list" {
-        let mut s = state.lock().unwrap();
-        s.versions_rpc_calls += 1;
-        return (Status::OK, Json(json!({ "output": s.versions_rpc }))).into_response();
     }
     Status::NOT_FOUND.into_response()
 }
@@ -140,11 +133,9 @@ impl Harness {
             project_file: project_file.clone(),
             extra_docs: Vec::new(),
             runtime: Vec::new(),
-            versions_rpc: Vec::new(),
             config_delay: Duration::ZERO,
             config_calls: 0,
             plugin_calls: 0,
-            versions_rpc_calls: 0,
         }));
 
         let native_router = Router::new().fallback(any(fake_native)).with_state(mock.clone());
@@ -289,19 +280,14 @@ async fn plugin_controls_read_and_patch_preserve_jsonc_and_enforce_rules() {
                 "state": { "status": "active" }
             }),
         ];
-        s.versions_rpc = vec![json!({
-            "target": "github:org/gitplug#main",
-            "revision": git_rev,
-            "version": "2.4.1"
-        })];
     }
 
-    // 1. GET snapshot returns runtime (with Git manifest version), configured sources/rules,
+    // 1. GET snapshot returns runtime (a Git package shows its short revision), configured sources/rules,
     // controls (including orphan), and expectedRevision for both consistent targets.
     let get_url = format!("{}?directory={}", h.url("/plugin-controls"), encode_q(&project));
     let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
     let git_rt = snap["runtime"].as_array().unwrap().iter().find(|r| r["id"] == "org.gitplug").unwrap();
-    assert_eq!(git_rt["source"]["version"], "2.4.1");
+    assert_eq!(git_rt["source"]["version"], git_rev[..7]);
     assert_eq!(git_rt["source"]["revision"], git_rev);
     assert_eq!(git_rt["features"]["gui"], true);
 
@@ -875,7 +861,7 @@ async fn audit_prefs_remove_preserves_project_object_named_like_plugin_id() {
 }
 
 #[tokio::test]
-async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
+async fn plugin_sources_avoid_redundant_reads() {
     let h = Harness::new(false).await;
     let project = h.project_dir.to_string_lossy().into_owned();
     let rev40 = "0123456789abcdef0123456789abcdef01234567";
@@ -885,21 +871,14 @@ async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
         "source": { "type": "package", "target": "git+https://example.com/team/repo.git", "version": rev40 },
         "state": { "status": "active" }
     })];
-    h.mock.lock().unwrap().versions_rpc = vec![json!({
-        "target": "git+https://example.com/team/repo.git",
-        "revision": rev40,
-        "version": "1.2.3"
-    })];
 
     let reset = |mock: &Arc<Mutex<MockState>>| {
         let mut s = mock.lock().unwrap();
         s.config_calls = 0;
         s.plugin_calls = 0;
-        s.versions_rpc_calls = 0;
     };
 
-    // POST /plugin-sources reads /api/plugin once, /api/config twice (pre-check + under-queue commit),
-    // and never calls the unused codenomad.plugin-versions display RPC.
+    // POST /plugin-sources reads /api/plugin once, /api/config twice (pre-check + under-queue commit).
     reset(&h.mock);
     let add = h
         .client
@@ -917,10 +896,9 @@ async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
         let s = h.mock.lock().unwrap();
         assert_eq!(s.plugin_calls, 1, "POST /plugin-sources must read /api/plugin once");
         assert_eq!(s.config_calls, 2, "POST /plugin-sources must read /api/config at most twice");
-        assert_eq!(s.versions_rpc_calls, 0, "POST /plugin-sources must skip unused plugin-versions RPC");
     }
 
-    // GET /plugin-controls still resolves Git manifest versions once and issues expectedRevision.
+    // GET /plugin-controls issues expectedRevision.
     reset(&h.mock);
     let snap: Value = h
         .client
@@ -936,7 +914,6 @@ async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
         let s = h.mock.lock().unwrap();
         assert_eq!(s.config_calls, 1);
         assert_eq!(s.plugin_calls, 1);
-        assert_eq!(s.versions_rpc_calls, 1);
     }
     let global_rev =
         snap["targets"].as_array().unwrap().iter().find(|t| t["scope"] == "global").unwrap()["expectedRevision"]
@@ -944,7 +921,7 @@ async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
             .unwrap()
             .to_owned();
 
-    // DELETE /plugin-sources skips the unused codenomad.plugin-versions display RPC.
+    // DELETE /plugin-sources reads each once.
     reset(&h.mock);
     let del = h
         .client
@@ -964,6 +941,5 @@ async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
         let s = h.mock.lock().unwrap();
         assert_eq!(s.config_calls, 1);
         assert_eq!(s.plugin_calls, 1);
-        assert_eq!(s.versions_rpc_calls, 0, "DELETE /plugin-sources must skip unused plugin-versions RPC");
     }
 }

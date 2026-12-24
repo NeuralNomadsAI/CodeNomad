@@ -48,7 +48,7 @@ Sahip olunan bir çalışma ağacı veya konuşma yerleşimi doğrulanamıyorsa,
 Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri** bölümünü kullanın.
 
 1. **Ayarlar → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
-2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.3**; önerilen/doğrulanan sürüm: **2.6.7**.
+2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.6.7**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
 
 OpenCode alt sınırdan eskiyse proje açıldığında iki sürüm de gösterilir ve **OpenCode Ayarlarını Aç** sunulur.

@@ -1,5 +1,4 @@
-//! The Mission as the application reads it: the document shape of the plugin (`missions-v3/schema.ts`), so the same
-//! views show Missions of both engines.
+//! The Mission as the application reads it.
 use crate::agent::{latest, waiting};
 use crate::model::*;
 use crate::store::{Result, Scheduled, Store};

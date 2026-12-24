@@ -44,7 +44,7 @@ fn envelope_sql() -> String {
 }
 
 /// One row per scanned message: its type, and for an assistant step its usage as JSON text,
-/// `0` for an inline step too large to read within the memory bound.
+/// `NULL` for a step too large to read within the memory bound.
 fn skipped_sql(split: bool, where_clause: &str, gap: &str) -> String {
     let split_parts = if split {
         " UNION ALL SELECT p.ordinal-9007199254740992,p.type,CASE WHEN p.type IN ('text','file','reasoning') THEN p.data END \
@@ -86,11 +86,8 @@ fn skipped_sql(split: bool, where_clause: &str, gap: &str) -> String {
         text = non_blank_text_sql("data", true),
     );
     // A split envelope is already `NULL` above the limit.
-    let usage = if split {
-        read
-    } else {
-        format!("CASE WHEN octet_length(candidate.data)>{MESSAGE_LIMIT} THEN 0 ELSE {read} END")
-    };
+    let usage =
+        if split { read } else { format!("CASE WHEN octet_length(candidate.data)<={MESSAGE_LIMIT} THEN {read} END") };
     let table = if split {
         format!(
             "(SELECT raw.id AS id,raw.session_id AS session_id,raw.type AS type,raw.seq AS seq,{} AS codenomad_envelope \
@@ -246,7 +243,7 @@ impl PriorUsage<'_> {
                 let text = match row.get_ref(2).map_err(|_| ReadError::Fallback("window_usage_col"))? {
                     ValueRef::Text(text) => text,
                     ValueRef::Null => return summary(gap),
-                    _ => return Err(ReadError::Fallback("window_usage_row_oversized")),
+                    _ => return Err(ReadError::Fallback("window_usage_col")),
                 };
                 let usage: Map<String, Value> =
                     serde_json::from_slice(text).map_err(|_| ReadError::Fallback("window_usage_json"))?;

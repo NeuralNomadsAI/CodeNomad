@@ -2,7 +2,7 @@
 use super::{
     super::{
         database,
-        lookup::{proven_by, read_proven_or_cause},
+        lookup::{proven, read_proven_or_cause},
         project::ReadError,
         witness::SessionWitness,
     },
@@ -91,7 +91,7 @@ async fn proven_read(
     if database(app, endpoint).await.is_err() {
         return Some(prune::blocked("unsupported_storage"));
     }
-    let proven = proven_by(app, endpoint, "cleanup", deadline, false).await?;
+    let proven = proven(app, endpoint, "cleanup", deadline).await?;
     let blobs_dir = proven.blobs_dir.clone();
     let done = read_proven_or_cause(app, endpoint, proven, "cleanup", move |conn, split, cancelled| {
         let source = Source { conn, split, blobs_dir: blobs_dir.as_deref(), cancelled };

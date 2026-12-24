@@ -17,11 +17,11 @@ use tokio::time::Instant;
 use super::{now, old};
 use crate::{
     App, Error, Shared,
-    bundled_plugins::lifecycle,
     fs_util::{node_path::Style, private_io::write_private},
     host::log_file,
     mission_files::{self, FILE},
     missions::v3_rpc,
+    older_install,
     opencode_wire::{Endpoint, read_json},
     plugin_controls::matches_selector,
     sessions::history,
@@ -46,6 +46,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
+    older_install::refuse_beside_older(app).await?;
     let database = database(app, endpoint).await?;
     let mut options = std::fs::File::options();
     let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
@@ -59,7 +60,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let other = !taken.is_empty() && !owns(&taken, &app.data);
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
-        lifecycle::retire_missions(app, endpoint).await?;
+        older_install::leave(app, endpoint, true).await?;
         mission_files::switch_off(app, &format!("The Missions of this OpenCode run in {taken}"))
             .map_err(|err| err.to_string())?;
         let data = app.data.clone();
@@ -72,7 +73,6 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     }
     let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
     mark.map_err(|err| err.to_string())?;
-    lifecycle::prepare(app, endpoint).await;
     let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
     let known: BTreeMap<String, bool> = match tokio::fs::read(&file).await {
@@ -100,7 +100,9 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         if let Err(why) = survey(app, endpoint, [home.clone()].into(), &mut rules).await {
             log_file::warn("missions", &format!("The Missions of CodeNomad 1.x of {home} arrive paused: {why}"));
             let here = old.documents.iter().filter(|doc| text(doc, "projectCanonical") == home);
-            here.for_each(|doc| drop(old.live.remove(text(doc, "id"))));
+            for doc in here {
+                old.live.remove(text(doc, "id"));
+            }
             old_homes.remove(&home);
         }
     }
@@ -170,7 +172,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         homes.extend(inner.workspaces.iter().filter_map(|open| open.location["directory"].as_str().map(str::to_owned)));
     }
 
-    lifecycle::retire_missions(app, endpoint).await?;
+    older_install::leave(app, endpoint, true).await?;
     for home in &homes {
         left(app, endpoint, home).await?;
     }
@@ -250,7 +252,8 @@ fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usi
 pub(super) async fn database(app: &App, endpoint: &Arc<Endpoint>) -> Result<PathBuf, String> {
     match crate::bench::fixture_root() {
         Some(root) => Ok(root.join("fixture.db")),
-        None => history::database(app, endpoint)
+        // Another file would give no Mission, and this server would record that there are none.
+        None => history::proven_database(app, endpoint)
             .await
             .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})")),
     }

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # health.sh [timeout seconds, default 45]
 # The running service must be the binary of releases/<current>, answer an
-# authenticated /api/meta with the persisted serverId and report its bundled
-# plugins provisioned by this very process. Prints one JSON line; exit 1 otherwise.
+# authenticated /api/meta with the persisted serverId. Prints one JSON line; exit 1 otherwise.
 source "$(dirname "$0")/common.sh"
 if ! has_identity_tool; then
   jq -cn --arg reason "installed cnrs-release lacks identity support: rerun install.sh ... --verifier <cnrs-release>" \
@@ -37,13 +36,9 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   server=$(jq -r .serverId <<<"$meta")
   identity=$("$VERIFIER" identity "$CNRS_STATE" "$CNRS_CONFIG/codenomad-rs.env" systemd 2>/dev/null) &&
     [ -n "$identity" ] && [ "$server" = "$identity" ] || { reason="serverId missing or differs from configuration"; continue; }
-  status=$CNRS_STATE/host.data/plugin-provision.json
-  [ -f "$status" ] && jq -e --argjson pid "$pid" '.state=="provisioned" and .pid==$pid and (.features|length)==.expected' "$status" >/dev/null \
-    || { reason="bundled plugins not provisioned"; continue; }
   jq -cn --arg version "$(linked_version current)" --arg serverVersion "$(jq -r .serverVersion <<<"$meta")" --arg serverId "$server" --argjson pid "$pid" \
-    --argjson plugins "$(jq -c '[.features[]|{feature,sha256,provider,ready}]' "$status")" --argjson connections "$(jq .connections "$status")" \
     --arg remoteUrl "$(jq -r '.remoteUrl // ""' <<<"$meta")" --arg tlsFingerprint "$(jq -r '.tlsFingerprint // ""' <<<"$meta")" \
-    '{healthy:true,$version,$serverVersion,$serverId,$pid,$remoteUrl,$tlsFingerprint,$connections,$plugins}'
+    '{healthy:true,$version,$serverVersion,$serverId,$pid,$remoteUrl,$tlsFingerprint}'
   exit 0
 done
 jq -cn --arg reason "$reason" --arg version "$(linked_version current || echo none)" '{healthy:false,$version,$reason}'

@@ -74,7 +74,7 @@ async fn generic_latest_hint_replaces_the_previous_one_in_both_directions() {
         for hours in [72, 1, 72] {
             let result = decision(&h, generic_error(hours)).await;
             if hours == 1 {
-                assert_eq!(result["decision"], "retry", "{provider}");
+                assert_eq!(result["decision"], "wait", "{provider}");
                 assert!((HOUR - 10_000..=HOUR + 45_000).contains(&result["delayMs"].as_u64().unwrap()));
             } else {
                 assert_eq!(result["decision"], "stop", "{provider}");
@@ -209,7 +209,7 @@ async fn confirm_undated_usage_stops_retry_only_for_a_full_counter() {
 #[tokio::test]
 async fn confirm_preflight_survives_503_and_uses_only_the_matching_lagging_meter() {
     for hint in [None, Some(72 * HOUR)] {
-        for (session, expected) in [(96, "retry"), (20, "stop")] {
+        for (session, expected) in [(96, "wait"), (20, "stop")] {
             let h = setup(CLAUDE, SONNET).await;
             let start = now_ms();
             reply(
@@ -228,7 +228,7 @@ async fn confirm_preflight_survives_503_and_uses_only_the_matching_lagging_meter
             reply(&h, "A", 503, json!({}));
             let result = decision(&h, json!({"type":"provider.quota","retryAfterMs":hint})).await;
             assert_eq!(result["decision"], expected, "session {session}, hint {hint:?}");
-            if expected == "retry" {
+            if expected == "wait" {
                 assert!((HOUR - 10_000..=HOUR + 45_000).contains(&result["delayMs"].as_u64().unwrap()));
             }
         }

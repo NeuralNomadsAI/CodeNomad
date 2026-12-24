@@ -2,22 +2,22 @@
 // projects never opened since or gone, a server killed halfway, then a record made without them by an earlier version.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { projectTokenFor, stableToken } from "../packages/opencode-plugins/src/missions-v3/schema.ts"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const serverEnv = { CODENOMAD_MISSIONS_ENGINE: "server" }
 const calendarCode = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
 let cut = false, killed = false, reads = 0, refused
+const stableToken = value => createHash("sha256").update(value).digest("hex").slice(0, 24)
 const encoded = [..."codenomad.missions"].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join("")
 
 await withCodenomadRs({
   cli: process.argv[2],
-  plugins: true,
   missions: true,
   deferBackend: true,
   serverEnv,
@@ -67,7 +67,7 @@ await withCodenomadRs({
   }
   const createdAt = Date.now() - 86_400_000
   const seed = ({ id: projectID, canonical }, id, launch = { when: [] }) => write(db => {
-    const token = projectTokenFor(projectID, canonical)
+    const token = stableToken(`${projectID}\0${canonical}`)
     const put = (key, value) => db.prepare("INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)")
       .run(`plugin:${encoded}:codenomad-missions/${key}`, JSON.stringify(value), createdAt, createdAt)
     const shared = { version: 1, projectID, projectCanonical: canonical, createdAt }

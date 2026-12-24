@@ -72,20 +72,15 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 
 ## Mid-turn quota recovery and reset wait
 
-- The bundled `codenomad` plugin (`registerQuotaRetryHook` in `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts`, wired by `opencode/codenomad/plugin.ts`) registers OpenCode's `session.hook("retry")` when the runtime exposes it. On OpenCode's usage-limit error types (`provider.quota`, `provider.free-limit`, `provider.go-limit`, `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit`, `provider.budget-limit`, `provider.model-budget-limit`) or quota-exhausted HTTP 429 failures, it calls the single owning CodeNomad backend over the authenticated loopback bridge (`mode: "quota-probe"` / `"quota-retry"` in `packages/server-rs/src/automation/mod.rs` and `packages/server-rs/src/provider_usage/quota_recovery.rs`) within an 18-second budget, failing open to OpenCode's default retry policy on transport or ownership errors.
-- Serialized on the same per-connection gate, `quota_recovery.rs` checks whether another session already rotated the integration to a usable account after the failing step started (returning a 250 ms retry without falsely marking the new account), marks the exhausted credential for its applicable model/family scope, and rotates to an available candidate when **Auto-select account** is enabled for that integration.
+`turn_recovery.rs` reads quota refusals off the event stream; `claude-agent` rotates its own configuration directories. When a turn stops on a quota refusal, CodeNomad restarts the conversation once at the announced reset, within 26 hours. A provider with an account adapter (`ADAPTERS`) does so with **Auto-select account** on, and restarts at once when another account can serve. A provider without one, built-in or plugin such as `agy-agent`, does so without any setting, dated by its Usage reading or the error.
 
-### Refusals the hook did not handle
-
-`turn_recovery.rs` reads them off the event stream, with **Auto-select account** on; a pause the hook was asked about is left alone.
-
+- Serialized on the same per-connection gate, `quota_recovery.rs` checks whether another session already rotated the integration to a usable account after the failing step started (without falsely marking the new account), marks the exhausted credential for its applicable model/family scope, and rotates to an available candidate. A quota refusal (`provider.quota`, `provider.free-limit`, `provider.go-limit`, `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit`, `provider.budget-limit`, `provider.model-budget-limit`) or a quota-exhausted HTTP 429 qualifies.
 - `session.retry.scheduled`: a quota refusal changes account as above, without setting a delay; a rate limit leaves the account only if it is spent.
 - `session.execution.failed` on a quota refusal: the account is changed, then `session.synthetic` (ID `<failed step>_quota`, so OpenCode accepts it once) restarts the turn. The conversation's provider, model and integration are noted before the change: on another model by the end, it gets no restart and no wait.
-- No restart for a subagent, a Mission conversation (store.drives, or the plugin's `codenomad.mission` session metadata when this server holds no Missions), a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
-- Only the integrations in `ADAPTERS`: `claude-agent` rotates its own configuration directories.
-- When every account is full, the server computes the hook's time (`Ask::Stopped`: earliest announced reset, at most 26 hours, plus the margin and per-session stagger) and `quota_wait.rs` holds it: one timer, rows in `quota-waits.json` in the server's data. The event stream only changes memory; the timer task reads and writes the file.
+- No restart for a subagent, a Mission conversation (store.drives, or the `codenomad.mission` session metadata when this server holds no Missions), a conversation where anything followed the failure, after a restart that made no progress, or when no other account can take over.
+- When every account is full, the server computes the restart time (`Ask::Stopped`: earliest announced reset, at most 26 hours, plus the margin and per-session stagger) and `quota_wait.rs` holds it: one timer, rows in `quota-waits.json` in the server's data. The event stream only changes memory; the timer task reads and writes the file.
 - A stop, a send, an archive, a deletion or an account switch this server did not ask for is counted (`Waits::mark`): one arriving while the refusal is handled or the restart prepared still cancels it, and is asked again right before the message leaves.
-- At the time, the send admission check reads the accounts once (`Checked`). The turn restarts when an account can serve or the active one cannot be read, since the plugin reads nothing at its time. With all still full it waits for the next reset. A busy or unreachable check, or an announced reset already past, is tried again after one minute, then twice as long each time, 30 minutes at most. One conversation is tried per turn of the timer, the earliest first. Auto-select off, another model, no adapter or an archived conversation drops the row, as does a time more than 26 hours old.
+- At the time, the send admission check reads the accounts once (`Checked`). The turn restarts when an account can serve or the active one cannot be read. With all still full it waits for the next reset. A busy or unreachable check, or an announced reset already past, is tried again after one minute, then twice as long each time, 30 minutes at most. One conversation is tried per turn of the timer, the earliest first. Without an adapter, that check is a fresh Usage reading, and an unreadable one restarts. Another model or an archived conversation drops the row, as does a time more than 26 hours old, and Auto-select off for an adapter provider.
 - The restart carries `metadata.waited`: it may follow an immediate restart that got nowhere, never another restart at a reset. Its ID comes from the failed step, so two servers sharing a data folder cannot restart one refusal twice. The server announces every row as `storage.stateChanged` with owner `quotaWaits`, replayed to each new event subscriber; the application shows it as the quota notice (`shell/retry.rs`) while the conversation is idle and no live retry runs, and **Cancel** there sends `DELETE /api/quota-waits/{session}`. The conversation stays idle in the list, tabs and notifications.
 
 ### A quota resets during the Usage read
@@ -93,7 +88,7 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 In the [timing tests](../packages/server-rs/src/provider_usage/quota_scope_time_tests.rs),
 account A has an hour left to wait. B resets one second after the lookup
 starts. Reading Usage for A takes two seconds. With exhaustion confirmed,
-the next retry is due **two seconds after the read finishes**: B's wait
+the next restart is due **two seconds after the read finishes**: B's wait
 has elapsed and only the short retry margin remains.
 
 1. **Before reading Usage**, [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs)
@@ -111,13 +106,11 @@ has elapsed and only the short retry margin remains.
    the start and preserves those crossed during the read, whichever account
    recovered first.
 
-The [retry hook](../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts)
-uses OpenCode's timer to preserve the live turn. With neither confirmed
-failure nor exhaustion in the active reading, an unknown wait or one under
-60 seconds leaves OpenCode's policy in charge. Otherwise an unknown wait
-or one over 26 hours stops retries. For a scheduled retry, add two seconds
-below one minute; longer waits add 15 seconds plus up to 30 seconds of
-stagger based on the session ID.
+With neither confirmed failure nor exhaustion in the active reading, an unknown
+wait or one under 60 seconds sets no restart time; an unknown wait or one over 26
+hours sets none either. For a scheduled restart, add two seconds below one minute;
+longer waits add 15 seconds plus up to 30 seconds of stagger based on the session
+ID.
 
 ## Reactive quota marks
 
@@ -162,7 +155,7 @@ compares fresh quota with
   `premium_interactions` on Copilot) or a full window explaining it
   (`incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_google`).
 
-For **retries during a turn**, follow [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs).
+For **refusals during a turn**, follow [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs).
 In the [Copilot fixture](../packages/server-rs/src/provider_usage/quota_join/reconciliation.rs),
 repeated `429` errors with usage reads returning `503` yield `keep`. After
 measuring `0%` remaining on the chat counter, the next matching error yields
@@ -174,4 +167,4 @@ manual switch, trace `QuotaMarks::manual_change` in the
 
 - Keep native credential export on the backend. Display enrichment and quotas never write or activate credentials. Cache display snapshots by consumed credential/settings identity. Send admission and refusals read the active account anew; only step checks and the search past a first usable account reuse a reading, for one minute. Keep one account choice (`selection/rotate.rs`).
 - Plugin quotas feed the display and the reset wait, never account rotation. Eligible provider IDs outside the built-in registry are 1-100 ASCII letters, digits, `.`, `_` or `-` without `..`. For eligible IDs, the server verifies ownership and placement, then calls `provider-usage.<providerID>/read` with just the authorized `location[directory]` and optional `modelId` as selectors (`packages/server-rs/src/provider_usage/plugin.rs`). It rechecks placement before returning a plugin result or continuing to any Codex alias probe or built-in credential/settings lookup (`packages/server-rs/src/provider_usage/mod.rs`). Keep the 256 KiB response bound, maximum 16 windows, window keys of at most 64 UTF-16 units without control characters or reserved Object prototype names (including before `:`), trimmed `providerName` and `valueLabel` strings of at most 128 UTF-16 units without control characters, numeric bounds and complementary percentages. A recognized missing-method error or an absent route permits the Codex alias probe. An absent route is a non-JSON 404 or a parsed JSON 404 without a `LocationNotFoundError`, `SessionNotFoundError`, `RpcError` or `RpcInternalError` tag. Malformed JSON 404s and 404s with those tags fail the read. An expired plugin read deadline, malformed successful reply or recognized plugin-error response yields a redacted unavailable reading. Connection retirement and unrecognized transport failures return HTTP 503.
-- Account and quota regressions: `packages/server-rs/src/provider_usage/selection_tests.rs`, `packages/server-rs/src/provider_usage/quota_recovery_tests.rs`, `packages/opencode-plugins/src/opencode/memory/desktop-plugin.test.ts` and `packages/rune-app/src/settings/providers/tests/manager.rs`. The `provider-usage` and `provider-account-selection` [native fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures) use isolated daemon storage, synthetic credentials and loopback quota responses.
+- Account and quota regressions: `packages/server-rs/src/provider_usage/selection_tests.rs`, `packages/server-rs/src/provider_usage/quota_recovery_tests.rs` and `packages/rune-app/src/settings/providers/tests/manager.rs`. The `provider-usage` and `provider-account-selection` [native fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures) use isolated daemon storage, synthetic credentials and loopback quota responses.

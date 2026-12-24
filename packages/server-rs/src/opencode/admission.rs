@@ -1,5 +1,5 @@
 //! Admission of a discovered daemon (`runtime-support.ts`, `compatibility/negotiate.ts`): a minimum
-//! release, then for any other version than the reviewed minimum its declared HTTP contract.
+//! release, then its declared HTTP contract.
 use std::{fmt, time::Duration};
 
 use reqwest::Client;
@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::daemon::Endpoint;
 
-pub const MINIMUM_VERSION: &str = "2.4.3";
+pub const MINIMUM_VERSION: &str = "2.6.7";
 
 /// Why no connection: an unsupported daemon (HTTP 426 on workspace creation) or any other failure.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,9 +21,7 @@ impl fmt::Display for Refusal {
             Refusal::Failed(message) => f.write_str(message),
             Refusal::Unsupported { actual, reason } => {
                 let why = match *reason {
-                    "native_contract" => format!(
-                        "requires the background subagent report contract, native image generation, replay, Code Mode job ordering, Mission Automations, the browser permission check and the space write route of {MINIMUM_VERSION}"
-                    ),
+                    "native_contract" => format!("requires OpenCode {MINIMUM_VERSION} or later"),
                     "session_environment" => "requires PUT /api/session/{sessionID}/environment with variables".into(),
                     _ => "does not expose the canonical session, permission, Form and inbox API contract".into(),
                 };
@@ -60,21 +58,12 @@ pub struct Capabilities {
     pub session_import: bool,
 }
 
-/// `assertSupportedOpenCode`, then for any other version than the reviewed minimum the declared
-/// HTTP contract (`negotiateRuntime`): read only, never a trial write.
+/// `assertSupportedOpenCode`, then the declared HTTP contract (`negotiateRuntime`): read only, never a
+/// trial write.
 pub async fn inspect(client: &Client, endpoint: &Endpoint) -> Result<Capabilities, Refusal> {
     let unsupported = |reason| Refusal::Unsupported { actual: endpoint.version.clone(), reason };
     if below_minimum(&endpoint.version) {
         return Err(unsupported("native_contract"));
-    }
-    if endpoint.version == MINIMUM_VERSION {
-        return Ok(Capabilities {
-            reload: true,
-            automation_run: false,
-            job_cancel: true,
-            automation_update: false,
-            session_import: true,
-        });
     }
     let target = endpoint.url.join("/openapi.json").map_err(|_| Refusal::Failed("Missing OpenCode contract".into()))?;
     let response = client

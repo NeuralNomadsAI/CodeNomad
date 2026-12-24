@@ -1,7 +1,6 @@
 # health.ps1 -Root <folder> [-TimeoutSeconds 45]
 # The running backend must be releases\<current>\codenomad-rs.exe, answer an
-# authenticated /api/meta with the persisted serverId and report its bundled
-# plugins provisioned by this very process. Prints one JSON line; exit 1 otherwise.
+# authenticated /api/meta with the persisted serverId. Prints one JSON line; exit 1 otherwise.
 param([Parameter(Mandatory)][string]$Root, [int]$TimeoutSeconds = 45)
 . (Join-Path $PSScriptRoot 'common.ps1')
 $L = Get-Layout $Root
@@ -49,13 +48,9 @@ while ([DateTime]::UtcNow -lt $deadline) {
   if ($LASTEXITCODE -or !$identity -or $identity -cne $meta.PSObject.Properties['serverId']?.Value) {
     $reason = 'serverId missing or differs from configuration'; continue
   }
-  $statusFile = Join-Path $L.State 'host.data\plugin-provision.json'
-  $status = if (Test-Path $statusFile) { Get-Content -Raw $statusFile | ConvertFrom-Json }
-  if (!$status -or $status.state -ne 'provisioned' -or $status.pid -ne $id -or @($status.features).Count -ne $status.expected) { $reason = 'bundled plugins not provisioned'; continue }
   $field = { param($name) $p = $meta.PSObject.Properties[$name]; if ($p) { "$($p.Value)" } else { '' } }
-  [ordered]@{ healthy = $true; version = $version; serverVersion = $meta.serverVersion; serverId = $meta.serverId; pid = $id; connections = $status.connections
-    remoteUrl = & $field 'remoteUrl'; tlsFingerprint = & $field 'tlsFingerprint'
-    plugins = @($status.features | ForEach-Object { [ordered]@{ feature = $_.feature; sha256 = $_.sha256; provider = $_.provider; ready = $_.ready } }) } |
+  [ordered]@{ healthy = $true; version = $version; serverVersion = $meta.serverVersion; serverId = $meta.serverId; pid = $id
+    remoteUrl = & $field 'remoteUrl'; tlsFingerprint = & $field 'tlsFingerprint' } |
     ConvertTo-Json -Compress -Depth 5
   exit 0
 }

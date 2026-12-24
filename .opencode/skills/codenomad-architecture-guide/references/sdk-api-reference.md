@@ -1,6 +1,6 @@
 # Native OpenCode V2 Client Reference
 
-Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses authenticated HTTP. For each native call, consult the existing caller, wire route, upstream API schema and installed official declarations; use `packages/server-rs/src/opencode/allowlist.txt` to see the reviewed proxy surface. The JavaScript packages pinned by `packages/opencode-plugins/package.json` serve the bundled integrations.
+Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses authenticated HTTP. For each native call, consult the existing caller, wire route, upstream API schema and installed official declarations; use `packages/server-rs/src/opencode/allowlist.txt` to see the reviewed proxy surface.
 
 ## Used Native APIs
 

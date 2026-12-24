@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install.sh <release folder> --public-key <release.pub> --verifier <cnrs-release>
-#   [--port N] [--daemon-port N] [--plugins 1|<list>] [--https-bind IP:PORT --https-name NAME] [--test-markers DIR]
+#   [--port N] [--daemon-port N] [--https-bind IP:PORT --https-name NAME]
 # Idempotent first install of the user services. A later release goes through
 # update.sh; running install.sh again only rewrites identical units and keeps
 # secrets, identity, devices and the current release. The public key is pinned
@@ -11,12 +11,11 @@ source "$(dirname "$0")/common.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || die "usage: install.sh <release> --public-key <pub> --verifier <cnrs-release> [options]"
 release=$1; shift
-port='' daemon_port='' plugins='' bind='' name='' markers='' key='' verifier=''
+port='' daemon_port='' bind='' name='' key='' verifier=''
 while [ $# -gt 0 ]; do
   case $1 in
     --port) port=$2; shift 2 ;;
     --daemon-port) daemon_port=$2; shift 2 ;;
-    --plugins) plugins=$2; shift 2 ;;
     --public-key) key=$2; shift 2 ;;
     --verifier)
       case $2 in
@@ -26,7 +25,6 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --https-bind) bind=$2; shift 2 ;;
     --https-name) name=$2; shift 2 ;;
-    --test-markers) markers=$2; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -95,7 +93,6 @@ for kv in "HOME=$oc" "TMPDIR=$oc/tmp" "XDG_DATA_HOME=$oc/data" "XDG_CONFIG_HOME=
 done
 sed -i '/^XDG_STATE_HOME=/d;/^OPENCODE_DB=/d' "$daemon_env"
 grep -q '^OPENCODE_SERVER_PASSWORD=' "$daemon_env" || set_key "$daemon_env" OPENCODE_SERVER_PASSWORD "$(secret)"
-[ -z "$markers" ] || { set_key "$daemon_env" CNRS_TEST_PLUGIN_MARKERS "$markers"; mkdir -p "$markers"; }
 mkdir -p "$oc/tmp"
 db=$oc/data/opencode/opencode.db
 if [ -f "$oc/native.db" ] && [ ! -f "$db" ]; then
@@ -120,9 +117,10 @@ fi
 # The backend finds (or starts) the daemon through its CLI, which reads the daemon's profile.
 sed -i '/^CNRS_OPENCODE_SERVICE_FILE=/d' "$rust_env"
 for key in $profile; do set_key "$rust_env" "$key" "$(sed -n "s/^$key=//p" "$daemon_env")"; done
-[ -n "$plugins" ] || plugins=$(sed -n "s/^CNRS_PROVISION_PLUGINS=//p" "$rust_env" 2>/dev/null || true)
-set_key "$rust_env" CNRS_PROVISION_PLUGINS "${plugins:-1}"
-set_key "$rust_env" CNRS_PLUGIN_PROFILE_ROOT "$oc"
+sed -i '/^CNRS_PROVISION_PLUGINS=/d;/^CNRS_PLUGIN_ASSETS=/d;/^CNRS_PLUGIN_PROFILE_ROOT=/d' "$rust_env"
+# The files this server writes in the configuration of its own OpenCode.
+set_key "$rust_env" CNRS_WRITE_OPENCODE_FILES 1
+set_key "$rust_env" CNRS_OPENCODE_PROFILE_ROOT "$oc"
 if [ -n "$bind" ]; then
   [ -n "$name" ] || die "--https-bind needs --https-name"
   set_key "$rust_env" CNRS_HTTPS_BIND "$bind"

@@ -4,13 +4,16 @@ import {randomUUID} from 'node:crypto'
 import {appendFile} from 'node:fs/promises'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {FixtureStore} from './fixture-store.mjs'
+import {fixtureDatabase} from './fixture-database.mjs'
 import {responseFor,textStream} from './fixture-response.mjs'
 
 const model={id:'fixture',providerID:'fixture',name:'Fixture',limit:{context:100000,output:4096},cost:[],variants:[]}
 
 /// Listens on loopback and answers `password`'s Basic credentials; every request path goes to
-/// the `requests` file, with `404` in front of the ones it does not answer.
-export async function syntheticOpenCode({project,password,requests}) {
+/// the `requests` file, with `404` in front of the ones it does not answer. The conversations are
+/// also written to `database`, inside `root`, for the server to read.
+export async function syntheticOpenCode({project,password,requests,root}) {
+  const database=fixtureDatabase(root)
   const records=new Map(),stores=new Map(),streams=new Set()
   const add=(id,title,count)=>{
     const row={id,title,projectID:'global',location:{directory:project},time:{created:1,busy:0,idle:1}}
@@ -62,6 +65,7 @@ export async function syntheticOpenCode({project,password,requests}) {
       }
       const raw=Buffer.concat(chunks,bytes).toString('utf8')
       const directory=url.searchParams.get('location[directory]')??project
+      for(const [id,record] of records)database.sync(record,stores.get(id).rows)
       if(url.pathname==='/api/event'){
         note(200);res.writeHead(200,{'content-type':'text/event-stream'})
         res.write(`data: ${JSON.stringify({id:'connected',type:'server.connected',created:Date.now(),data:{}})}\n\n`)
@@ -73,7 +77,7 @@ export async function syntheticOpenCode({project,password,requests}) {
       // The server reads the project's Git itself once the native worktree list names it.
       if(url.pathname==='/api/worktree'&&req.method==='GET')return json([{directory:project}])
       if(url.pathname==='/api/worktree/refresh')return empty()
-      if(url.pathname==='/api/plugin')return json({location:{directory},data:[{id:'codenomad',state:{status:'active'}}]})
+      if(url.pathname==='/api/plugin')return json({location:{directory},data:[]})
       if(url.pathname==='/api/session'&&req.method==='GET')return json({data:[...records.values()],cursor:{}})
       if(url.pathname==='/api/session'&&req.method==='POST'){
         let body
@@ -88,20 +92,7 @@ export async function syntheticOpenCode({project,password,requests}) {
       if(url.pathname==='/api/model/default')return json({data:model})
       if(url.pathname==='/api/agent')return json({data:[{id:'build',name:'Build',mode:'primary'},{id:'plan',name:'Plan',mode:'primary'}]})
       if(['/api/mcp','/api/command'].includes(url.pathname))return json({location:{directory},data:[]})
-      if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})
-      if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)){
-        let payload
-        try{payload=parseObject(raw)}catch{return json({error:'Invalid JSON body'},400)}
-        const input=payload.input
-        if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.sessionID!=='string'||!input.target||typeof input.target!=='object'){
-          return json({error:'Invalid window input'},400)
-        }
-        const store=stores.get(input.sessionID)
-        if(!store)return json({output:{status:'blocked',reason:'session_missing'}})
-        const window=store.window(input.target)
-        if(url.pathname.endsWith('windowUserFilesV1')&&window.status==='window')window.userFiles='reference-v1'
-        return json({output:window})
-      }
+      if(url.pathname==='/api/experimental/space/write')return json(database.write(raw))
       const instructionMatch=url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/([a-z0-9._-]+)$/i)
       if(instructionMatch&&['PUT','DELETE'].includes(req.method)&&records.has(instructionMatch[1])){
         if(req.method==='PUT'){
@@ -156,6 +147,7 @@ export async function syntheticOpenCode({project,password,requests}) {
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   return {
     origin:`http://127.0.0.1:${server.address().port}/`,
-    close:()=>new Promise(resolve=>{closed=true;for(const stream of streams)stream.destroy();streams.clear();server.close(resolve)}),
+    database:database.file,
+    close:()=>new Promise(resolve=>{closed=true;for(const stream of streams)stream.destroy();streams.clear();database.close();server.close(resolve)}),
   }
 }

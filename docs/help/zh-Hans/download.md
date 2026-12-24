@@ -22,7 +22,7 @@
 
 ## 独立 Rust 服务器 {#standalone-server}
 
-若要无界面安装 CodeNomad，请下载对应平台的归档包。每个归档包都包含 `codenomad-rs`、网页界面和插件。
+若要无界面安装 CodeNomad，请下载对应平台的归档包。每个归档包都包含 `codenomad-rs` 和网页界面。
 
 | 平台 | 下载 |
 | --- | --- |

@@ -1,9 +1,8 @@
-//! What panel scripts ask of a session: the bundled `codenomad.session-pruning` plugin's methods,
-//! the image gallery and the Images conversation.
+//! What panel scripts ask of a session: the image gallery and the Images conversation.
 use std::{sync::Arc, time::Duration};
 
 use axum::http::StatusCode as Status;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::Instant;
 
 use super::{Action, fetch_session, is_json_content_type, prove_ownership, read_session_directory};
@@ -13,40 +12,24 @@ use crate::{
     sessions::images_conversation::images_conversation,
 };
 
-/// One fixed method of the bundled pruning plugin for a panel script: at the directory of a
-/// session this workspace owns when `session_id` names one, else at the workspace's own.
+/// `images`, `imageRead` or `imageReference` in a session this workspace owns.
 pub(crate) async fn panel_method(
     app: &App,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    session_id: Option<&str>,
+    session_id: &str,
     method: &str,
     input: &Value,
-    limit: usize,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Value, ()> {
-    // One deadline for finding the folder, reading natively and asking the plugin.
-    let deadline = Instant::now() + timeout;
-    let remaining = || deadline.saturating_duration_since(Instant::now());
-    let (directory, session) =
-        tokio::time::timeout_at(deadline, panel_target(app, workspace, endpoint, session_id, timeout))
-            .await
-            .map_err(|_| ())??;
-    // Read from the local database when that gives the plugin's answer, else ask the plugin.
-    if matches!(method, "images" | "imageRead" | "imageReference")
-        && let Some(session) = &session
-    {
-        let native = crate::sessions::history::native_images(app, endpoint, session, method, input, deadline);
-        if let Some(output) = tokio::time::timeout_at(deadline, native).await.map_err(|_| ())? {
-            return Ok(output);
-        }
-    }
-    if remaining().is_zero() {
-        return Err(());
-    }
-    panel_output(send_panel_rpc(app, endpoint, &directory, method, input, remaining()).await?, limit).await
+    let read = async {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        let (_, session) = panel_target(app, workspace, endpoint, Some(session_id), timeout).await?;
+        let session = session.ok_or(())?;
+        crate::sessions::history::native_images(app, endpoint, &session, method, input, deadline).await.ok_or(())
+    };
+    tokio::time::timeout_at(deadline, read).await.map_err(|_| ())?
 }
-
 /// The Images conversation of the folder a panel script is at, `session_id`'s when it names one:
 /// `mode` is `lookup`, `open` or `new`.
 pub(crate) async fn panel_images_conversation(
@@ -144,33 +127,4 @@ async fn panel_target(
         .as_str()
         .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
     Ok((directory, None))
-}
-
-async fn send_panel_rpc(
-    app: &App,
-    endpoint: &Endpoint,
-    directory: &str,
-    method: &str,
-    payload: &Value,
-    timeout: Duration,
-) -> Result<reqwest::Response, ()> {
-    let url = endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?;
-    app.native
-        .client
-        .post(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)])
-        .json(&json!({ "input": payload }))
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|_| ())
-}
-
-async fn panel_output(response: reqwest::Response, limit: usize) -> Result<Value, ()> {
-    if response.status() != Status::OK {
-        return Err(());
-    }
-    let body: Value = serde_json::from_slice(&opencode::read_bytes(response, limit).await?).map_err(|_| ())?;
-    body.get("output").cloned().ok_or(())
 }

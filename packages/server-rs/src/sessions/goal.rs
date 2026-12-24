@@ -18,7 +18,10 @@ use crate::{
     worktrees::{fence, ownership},
 };
 
+/// OpenCode's own plugin.
 const PLUGIN: &str = "opencode.goal";
+/// How long an empty `GET /api/plugin` catalogue (`[]`) is waited on while a cold Location activates.
+const EMPTY_CATALOGUE_WAIT: Duration = Duration::from_millis(500);
 const MAX_REPLY: usize = 512 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -55,6 +58,51 @@ fn valid_session(id: &str) -> bool {
 
 fn unavailable() -> Value {
     json!({"status":"unavailable"})
+}
+
+/// Whether the folder's catalogue has OpenCode's goal plugin active: read again while it loads,
+/// and given up once the catalogue settles without it.
+async fn goal_plugin_active(
+    directory: &str,
+    deadline: Instant,
+    request: impl Fn() -> Option<reqwest::RequestBuilder>,
+) -> bool {
+    let settled_non_active = |status: &str| matches!(status, "failed" | "disabled" | "inactive" | "unloaded");
+    let mut empty_deadline: Option<Instant> = None;
+    loop {
+        let left =
+            empty_deadline.map_or(deadline, |limit| deadline.min(limit)).saturating_duration_since(Instant::now());
+        let Some(request) = request().filter(|_| !left.is_zero()) else { return false };
+        let Ok(listed) = request.query(&[("location[directory]", directory)]).timeout(left).send().await else {
+            return false;
+        };
+        if !listed.status().is_success() {
+            return false;
+        }
+        let Ok(catalogue) = opencode::read_json(listed, 1024 * 1024).await else { return false };
+        let Some(rows) = catalogue["data"].as_array().filter(|_| catalogue["location"]["directory"] == directory)
+        else {
+            return false;
+        };
+        if let Some(entry) = rows.iter().find(|row| row["id"] == PLUGIN) {
+            match entry["state"]["status"].as_str() {
+                Some("active") => return true,
+                Some(status) if settled_non_active(status) => return false,
+                _ => empty_deadline = None,
+            }
+        } else if rows.is_empty() {
+            empty_deadline.get_or_insert_with(|| Instant::now() + EMPTY_CATALOGUE_WAIT);
+        } else if rows.iter().all(|row| {
+            row["state"]["status"].as_str().is_some_and(|status| status == "active" || settled_non_active(status))
+        }) {
+            return false;
+        } else {
+            empty_deadline = None;
+        }
+        let left =
+            empty_deadline.map_or(deadline, |limit| deadline.min(limit)).saturating_duration_since(Instant::now());
+        tokio::time::sleep(Duration::from_millis(50).min(left)).await;
+    }
 }
 
 async fn read_goal(app: &Shared, id: &str, session_id: &str, deadline: Instant) -> Result<Value, crate::Error> {
@@ -122,22 +170,15 @@ async fn read_goal(app: &Shared, id: &str, session_id: &str, deadline: Instant) 
         };
 
         let Ok(plugin_url) = endpoint.url.join("/api/plugin") else { return Ok(unavailable()) };
-        if super::pending::poll_plugin_until_mode(
-            PLUGIN,
-            directory,
-            deadline,
-            super::pending::PluginPollMode::Builtin,
-            || {
-                live().then(|| {
-                    app.native
-                        .client_for(&endpoint)
-                        .get(plugin_url.clone())
-                        .basic_auth("opencode", Some(&endpoint.password))
-                })
-            },
-        )
+        if !goal_plugin_active(directory, deadline, || {
+            live().then(|| {
+                app.native
+                    .client_for(&endpoint)
+                    .get(plugin_url.clone())
+                    .basic_auth("opencode", Some(&endpoint.password))
+            })
+        })
         .await
-        .is_err()
             || !revalidate().await
         {
             return Ok(unavailable());

@@ -221,7 +221,14 @@ fn opencode_data_dir(env: &[(String, String)]) -> Option<PathBuf> {
     Some(home_from_env(env)?.join(".local").join("share").join("opencode"))
 }
 
-/// Mirrors `pruningDatabasePath` in `packages/opencode-plugins/.../database-path.ts` using the
+pub(super) fn opencode_cache_dir(env: &[(String, String)]) -> Option<PathBuf> {
+    if let Some(xdg) = env_lookup(env, "XDG_CACHE_HOME") {
+        return is_local_absolute_str(xdg).then(|| PathBuf::from(xdg).join("opencode"));
+    }
+    Some(home_from_env(env)?.join(".cache").join("opencode"))
+}
+
+/// Where OpenCode puts its database, from the
 /// daemon's frozen environment and channel. A set non-local `XDG_DATA_HOME` or a rooted,
 /// UNC, WSL or drive-relative `OPENCODE_DB` is refused outright rather than falling back.
 pub(super) fn database_path_from_env(env: &[(String, String)], channel: &str) -> Option<PathBuf> {

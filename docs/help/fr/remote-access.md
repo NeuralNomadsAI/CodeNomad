@@ -83,7 +83,7 @@ Le proxy doit présenter aux clients un certificat de confiance pour `code.examp
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 
-Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
+Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
 
 Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux et aux appareils appairés. Les aperçus web (`/previews/`) exigent un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Pour gérer les serveurs, voir [Enregistrer un serveur distant](#saved-servers).
 

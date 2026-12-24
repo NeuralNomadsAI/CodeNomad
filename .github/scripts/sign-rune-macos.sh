@@ -127,8 +127,8 @@ for bin in codenomad codenomad-rs; do
     exit 1
   fi
 done
-if [[ ! -d "${APP}/Contents/Resources/plugins" || ! -d "${APP}/Contents/Resources/public" ]]; then
-  echo "Missing Contents/Resources/{plugins,public} in ${ARCH_LABEL} bundle" >&2
+if [[ ! -d "${APP}/Contents/Resources/public" ]]; then
+  echo "Missing Contents/Resources/public in ${ARCH_LABEL} bundle" >&2
   exit 1
 fi
 
@@ -264,14 +264,11 @@ fi
 ARCHIVE="${RELEASE_DIR}/CodeNomad-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad.app"
 
-SERVER_STAGE="$(mktemp -d)"
-cp "${APP}/Contents/MacOS/codenomad-rs" "${SERVER_STAGE}/codenomad-rs"
-chmod 755 "${SERVER_STAGE}/codenomad-rs"
-cp -R "${APP}/Contents/Resources/public" "${SERVER_STAGE}/public"
-cp -R "${APP}/Contents/Resources/plugins" "${SERVER_STAGE}/plugins"
 SERVER_ARCHIVE="${RELEASE_DIR}/CodeNomad-Server-macos-${ARCH_LABEL}-${VERSION}.tar.gz"
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$SERVER_ARCHIVE" -C "$SERVER_STAGE" codenomad-rs public plugins
-rm -rf "$SERVER_STAGE"
+COPYFILE_DISABLE=1 node scripts/rune/package-server.mjs \
+  --server-exe "${APP}/Contents/MacOS/codenomad-rs" \
+  --public-dir "${APP}/Contents/Resources/public" \
+  --out "$SERVER_ARCHIVE"
 read -r SERVER_ARCHIVE_SHA256 _ < <(shasum -a 256 "$SERVER_ARCHIVE")
 echo "server_sha256=${SERVER_ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
 

@@ -36,7 +36,6 @@ async fn what_the_list_names_the_prune_removes_without_the_plugin() {
     assert_eq!(candidates.len(), 2);
     prune_all(&h, "ses_list", &candidates).await;
     assert!(listed(&h, "ses_list").await.is_empty());
-    assert!(h.mock.lock().unwrap().calls.is_empty());
 
     // Why nothing can be read reaches the client.
     h.database().execute_batch("CREATE TABLE session_part(unknown TEXT)").unwrap();

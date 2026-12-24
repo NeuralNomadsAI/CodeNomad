@@ -49,7 +49,7 @@ pub(in crate::extensions) static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 /// The lease `extension-agents.ts` reads at most this much of.
-const AGENTS_LEASE_LIMIT: usize = 1024 * 1024 - 64;
+const AGENTS_LIMIT: usize = 1024 * 1024 - 64;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -211,19 +211,8 @@ pub(in crate::extensions) fn runnable(record: &Record) -> bool {
         && record.plugin_id.as_deref().is_none_or(super::super::script_plugin_data::valid_plugin_id)
 }
 
-/// The session-pruning lease content carrying the agent and skill files of every enabled package
-/// holding `AGENTS` (`extension-agents.ts`), in store order: the first file of a path wins, and a
-/// package that would overflow the lease is left out. No such package, or an unreadable store: empty.
-pub(super) fn agents_lease_for(rows: &[Record]) -> String {
-    let files = agent_files_for(rows);
-    if files.is_empty() { String::new() } else { lease(&files) }
-}
-
-fn lease(files: &serde_json::Map<String, Value>) -> String {
-    json!({"version":1,"opencode":files}).to_string()
-}
-
-/// The files of `agents_lease_for`, by path under `opencode/`.
+/// The agent and skill files of every enabled package holding `AGENTS`, by path under `opencode/`, in store order:
+/// the first file of a path wins, and a package that would overflow the limit is left out.
 pub(super) fn agent_files_for(rows: &[Record]) -> serde_json::Map<String, Value> {
     let mut files = serde_json::Map::new();
     for row in rows {
@@ -236,7 +225,7 @@ pub(super) fn agent_files_for(rows: &[Record]) -> serde_json::Map<String, Value>
                 next.entry(path.to_owned()).or_insert_with(|| Value::String(text.clone()));
             }
         }
-        if lease(&next).len() <= AGENTS_LEASE_LIMIT {
+        if Value::Object(next.clone()).to_string().len() <= AGENTS_LIMIT {
             files = next;
         }
     }

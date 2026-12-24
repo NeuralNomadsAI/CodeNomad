@@ -686,12 +686,5 @@ pub fn stdout_line(text: &str) {
     let _ = writeln!(out, "{text}").and_then(|_| out.flush());
 }
 
-static PLUGIN_LEASE_SYNC: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
-/// Shared wake signal for the bundled plugin lease sync loop.
-pub fn plugin_lease_sync() -> &'static tokio::sync::Notify {
-    &PLUGIN_LEASE_SYNC
-}
-
 #[cfg(test)]
 mod tests;

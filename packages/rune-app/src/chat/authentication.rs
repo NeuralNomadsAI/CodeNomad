@@ -124,7 +124,8 @@ fn start_managed_renewal_flight(
                 backend.client.require_attestation();
                 attest(backend, expected_server.as_deref(), None).await
             }
-            Ok(crate::platform::ManagedRenewal::Transient) => {
+            Ok(crate::platform::ManagedRenewal::Transient)
+            | Ok(crate::platform::ManagedRenewal::Unavailable) => {
                 Reply::Failed("authRecovery.unavailable")
             }
             Ok(crate::platform::ManagedRenewal::Denied) | Err(_) => Reply::Required,

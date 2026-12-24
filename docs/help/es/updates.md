@@ -35,10 +35,10 @@ La instalación de escritorio guarda el estado de las ventanas, cierra las del p
 
 1. Identifica cómo ejecutas `codenomad-rs` (binario de versión o compilación desde el código fuente) y guarda el trabajo que dependa de ese backend.
 2. Detén el proceso `codenomad-rs` en ejecución con su control habitual de proceso o servicio.
-3. Sustituye el binario `codenomad-rs` y los dos directorios contiguos, `public/` y `plugins/`, por los del mismo archivo del servidor. Para compilar, consulta [Compilar desde el código fuente](support.md#build-from-source).
+3. Sustituye el binario `codenomad-rs` y el directorio contiguo `public/` por los del mismo archivo del servidor. Para compilar, consulta [Compilar desde el código fuente](support.md#build-from-source).
 4. Reinicia `codenomad-rs` con la misma ruta `--config` y las mismas opciones de autenticación y TLS; consulta [Servidor independiente](server.md).
 
-En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el binario, la interfaz web y los plugins incluidos. El canal se toma primero del argumento, luego de `CODENOMAD_UPDATE_FEED` y, si no, de la versión instalada. **Canal de actualizaciones** en los ajustes controla las versiones ofrecidas en la aplicación. Consulta [Servidor autónomo](server.md).
+En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el binario y la interfaz web. El canal se toma primero del argumento, luego de `CODENOMAD_UPDATE_FEED` y, si no, de la versión instalada. **Canal de actualizaciones** en los ajustes controla las versiones ofrecidas en la aplicación. Consulta [Servidor autónomo](server.md).
 
 ## Mantener separado el mantenimiento de OpenCode {#opencode-separate}
 

@@ -126,11 +126,8 @@ async fn client_disconnect_keeps_locks_held_until_detached_work_completes() {
     let src2 = root.join("app2");
     for (dir, tag) in [(&src1, "v1"), (&src2, "v2")] {
         std::fs::create_dir_all(dir.join("public")).unwrap();
-        std::fs::create_dir_all(dir.join("plugins").join("codenomad")).unwrap();
         std::fs::write(dir.join("codenomad-rs"), format!("bin-{tag}")).unwrap();
         std::fs::write(dir.join("public").join("index.html"), format!("<html>{tag}</html>")).unwrap();
-        std::fs::write(dir.join("plugins").join("codenomad").join("plugin.mjs"), format!("export default '{tag}';"))
-            .unwrap();
     }
 
     let serial = Arc::new(tokio::sync::Mutex::new(()));
@@ -344,10 +341,8 @@ async fn contended_lock_from_staged_copy_leaves_unit_unchanged_in_refresh() {
     let src = root.join("app");
     let xdg = root.join("xdg");
     std::fs::create_dir_all(src.join("public")).unwrap();
-    std::fs::create_dir_all(src.join("plugins").join("codenomad")).unwrap();
     std::fs::write(src.join("codenomad-rs"), b"v1").unwrap();
     std::fs::write(src.join("public").join("index.html"), "<html>v1</html>").unwrap();
-    std::fs::write(src.join("plugins").join("codenomad").join("plugin.mjs"), "export default 1;").unwrap();
 
     // Another process holds .stage.lock while staging a newer version.
     let held = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5)).unwrap();

@@ -638,12 +638,10 @@ to eligible root creation through the proxy
 (`packages/server-rs/src/opencode_proxy/mutation/body.rs`) and the Images
 broker. For Images Open/New, the fixed RPC helper supplies the Supervised
 rules when configured (`packages/server-rs/src/sessions/pruning_panel.rs`).
-Mission coordinator root sessions created by the bundled Missions plugin
-(`packages/opencode-plugins/src/missions-v3/runtime.ts`) use
-`MISSION_SESSION_PERMISSIONS` (`execute *` and `codenomad_mission_tick *`
-allow rules in `packages/opencode-plugins/src/missions-v3/runtime-format.ts`),
-independent of `ui.settings.newConversationPermissions`. Forks keep native
-copied rules.
+Coordinator conversations created for a Mission
+(`packages/server-rs/src/missions/engine/open.rs`) allow Code Mode and the
+Mission tools, independent of `ui.settings.newConversationPermissions`. Forks
+keep native copied rules.
 The ownership, projection and event code is in
 `packages/server-rs/src/sessions/permission_mode/`.
 

@@ -4,7 +4,7 @@ import childProcess from "node:child_process"
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
+import { resolveOpencodeBun } from "./opencode-bun.mjs"
 
 const arg = process.argv[2]
 if (!arg) {

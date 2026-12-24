@@ -1,4 +1,4 @@
-//! Why this daemon's database can never be read, for a history answer no plugin can give either.
+//! Why this daemon's database can never be read, for a history answer it cannot give.
 use super::{
     BlockingError, InterruptGuard,
     binding::EndpointKey,
@@ -51,7 +51,9 @@ pub(crate) async fn unreadable(
 /// The `cause` a client is told for a fallback of the reader that cannot pass by itself.
 fn cause(fallback: &str) -> Option<&'static str> {
     match fallback {
-        "non_local_or_unattested_endpoint" | "no_local_daemon_lifecycle" | "wsl_daemon" => Some("other_system"),
+        "non_local_or_unattested_endpoint" | "no_local_daemon_lifecycle" | "wsl_daemon"
+        // The database is named elsewhere than on a local disk.
+        | "candidate_path_unavailable" | "candidate_not_local_regular_file" => Some("other_system"),
         "unknown_channel" | "unknown_session_schema" | "unknown_message_schema" | "unexpected_base_schema" => {
             Some("unsupported_opencode")
         }

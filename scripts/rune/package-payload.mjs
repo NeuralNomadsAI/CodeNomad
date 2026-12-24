@@ -2,8 +2,6 @@ import { createHash } from "node:crypto"
 import { lstatSync, readFileSync } from "node:fs"
 import path from "node:path"
 
-export const REQUIRED_PLUGIN_FEATURES = ["codenomad"]
-
 function fileSize(file) {
   const info = lstatSync(file, { throwIfNoEntry: false })
   if (!info) return 0
@@ -18,10 +16,6 @@ function matchesDigest(file, size, sha256) {
 
 // Inspect the staged copies: these are the bytes both packagers actually ship.
 export function assertServerPayload(stageDir, files, hasPublic) {
-  for (const feature of REQUIRED_PLUGIN_FEATURES) {
-    const plugin = `plugins/${feature}/plugin.mjs`
-    if (!fileSize(path.join(stageDir, plugin))) throw new Error(`Missing required plugin payload: ${plugin}`)
-  }
   if (!hasPublic) return
 
   const dir = path.join(stageDir, "public")

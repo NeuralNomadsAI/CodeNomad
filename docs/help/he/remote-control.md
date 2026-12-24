@@ -109,7 +109,6 @@ codenomad-rs serve --remote-control
 | דפי SideCar וחיבורי WebSocket ‏(`/sidecars/`) | המנהרה חוסמת את שניהם. דפדפן שצומד ב־HTTPS ישיר יכול להשתמש בהם כשהמארח מפעיל את [**פתיחת SideCars דרך HTTPS**](browser-sidecars.md#register-sidecar) ב־**הגדרות → SideCars**. |
 | רישום SideCar ‏(`/api/sidecars`) | זמין למכשירים מצומדים וללקוחות מקומיים. |
 | תוכן תצוגה מקדימה של אתר | [פתיחת דפדפן לסשן](browser-sidecars.md#session-browser) |
-| גשר אוטומציה | השתמשו במאזין המקומי של המארח עבור `/api/opencode-plugin/`. |
 | שדרוגי WebSocket | זמינים לתצוגות מקדימות של אתרים, ובמכשירים מצומדים גם ל[שיחות קוליות בזמן אמת](voice.md#conversation). |
 
 ## ממסר ופרטיות {#relay-privacy}

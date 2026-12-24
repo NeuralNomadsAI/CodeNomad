@@ -6,7 +6,6 @@ import path from 'node:path'
 import {parseArgs} from 'node:util'
 import {privateEnvironment} from './private-profile.mjs'
 import {clientBinary,serverBinary,requireTestSupport} from './fixture-binaries.mjs'
-import {preparePruning} from '../../../scripts/perf/pruning.mjs'
 import {privatePath} from '../../../scripts/perf/isolation.mjs'
 import {fixtureChildPid,spawnFixtureChild,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
@@ -44,7 +43,7 @@ await mkdir(baseEnv.ProgramData)
 const logs={},stdouts={},children=[],proxies=[],ownedIDs=[],stages=[],requests=[]
 const proof={root,project,opencode:values.opencode,ownedIDs,stages,requests,cleanup:[],result:'failed',
   binaries:{rune:createHash('sha256').update(await readFile(rune)).digest('hex'),rust:createHash('sha256').update(await readFile(rust)).digest('hex')}}
-let pruning,native,server,client,failure,rustPassword,attested,rustFetch
+let native,server,client,failure,rustPassword,attested,rustFetch
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const group=process.platform!=='win32'
 function launch(name,binary,args,childEnv,cwd=root,redact=[]){
@@ -111,7 +110,6 @@ const untrackSignalCleanup=onFixtureSignal(async()=>{
 },undefined,{beforeChildren:true})
 try{
   await ensurePrivateGitRepo(project,root,baseEnv)
-  pruning=await preparePruning(root,config,baseEnv)
   const daemon=launch('opencode',opencodeExecutable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],opencodeEnv,project,[opencodePassword])
   const endpoint=await origin(daemon)
   const opencodePid=await fixtureChildPid(daemon.child)
@@ -120,7 +118,6 @@ try{
   native=OpenCode.make({baseUrl:endpoint,fetch:(url,init)=>send(new Request(url,init))})
   const info=await native.server.info()
   proof.nativeVersion=info.version
-  await pruning.activate({project,url:endpoint,authorization:opencodeAuthorization,send},()=>assert.equal(daemon.child.exitCode,null))
   const create=async title=>{
     const session=await native.session.create({title,location:{directory:project},permissions})
     ownedIDs.push(session.id);assert.equal(session.location.directory,project);assert.deepEqual(session.permissions,permissions)
@@ -138,7 +135,6 @@ try{
   const long=await native.experimental.session.import({info:{...exported.info,id:importedID,title:'Rune native stored-history test',
     permissions,time:{...exported.info.time,idle:now}},messages,location:{directory:project}})
   assert.equal(long.id,importedID);await assertExport(long.id,messages)
-  await pruning.window(long.id)
   const empty=await create('Rune native empty-session test')
   for(let i=0;i<201;i++)await create(`Rune newer empty session ${String(i).padStart(3,'0')}`)
   const first=await native.session.list({directory:project,limit:200})
@@ -206,7 +202,6 @@ finally{
   for(const relay of proxies)await relay.close()
   try{await rustFetch?.close()}catch(error){errors.push(error)}
   try{await attested?.close()}catch(error){errors.push(error)}
-  try{await pruning?.close()}catch(error){errors.push(error)}
   for(const entry of children.slice().reverse())if(group||entry.child.exitCode===null&&entry.child.signalCode===null)
     try{await stopFixtureChild(entry.child,entry.stopped,1_000,2_000,{group,startedBy:entry.startedBy})}catch(error){errors.push(error)}
   const secrets=[opencodePassword,rustPassword].filter(Boolean)

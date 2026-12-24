@@ -20,6 +20,8 @@ pub(crate) fn finish_desktop_exit() {
 pub(crate) fn on_fast_exit() {
     platform::window_placement::save();
     #[cfg(not(mobile))]
+    platform::settle_server_starts();
+    #[cfg(not(mobile))]
     platform::window_restore::finish();
     platform::data_profiles::finish_relaunch();
     platform::finish();
@@ -101,6 +103,8 @@ pub(crate) fn run_app() {
     if cfg!(target_os = "android") {
         return;
     }
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    platform::settle_server_starts();
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     platform::window_restore::finish();
     #[cfg(not(target_arch = "wasm32"))]

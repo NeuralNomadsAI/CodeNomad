@@ -48,7 +48,7 @@ Si un worktree détenu ou l’emplacement d’une conversation ne peut être vé
 Pour modifier les variables d’environnement, utilisez **Avancé → Variables d'environnement**.
 
 1. Ouvrez **Paramètres → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
-2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.3** ; version recommandée/qualifiée : **2.6.7**.
+2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.6.7**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
 Si OpenCode est plus ancien que le minimum, l’ouverture d’un projet affiche les deux versions et propose **Ouvrir les paramètres OpenCode**.

@@ -105,7 +105,7 @@ fn an_interrupted_write_leaves_a_file_still_known_as_ours() {
     let mut saved = Vec::new();
     f.run_while("a", &[(AGENT, "new")], |_| saved = fs::read(&ledger).unwrap()).unwrap();
     let record: Value = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(record["written"][AGENT], json!([artifact::sha256_hex(b"new"), artifact::sha256_hex(b"old")]));
+    assert_eq!(record["written"][AGENT], json!([sha256_hex(b"new"), sha256_hex(b"old")]));
     // As a crash before the replacement would leave them.
     fs::write(&ledger, &saved).unwrap();
     f.write(AGENT, "old");
