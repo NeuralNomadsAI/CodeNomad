@@ -348,8 +348,8 @@ fn a_restored_tab_refused_for_an_outdated_opencode_comes_back_by_itself() {
             !s.screen.launcher().unwrap().pending
         });
 
-        // A service that stays stopped ends the wait too: the folder is tried, nothing to click.
-        for _ in 0..5 {
+        // The old service is read, then the restarted one: nothing to click.
+        for (service, daemon) in [("restart_required", "2.4.2"), ("ready", "2.6.7")] {
             let status = http.accept().await;
             assert!(
                 status
@@ -358,12 +358,19 @@ fn a_restored_tab_refused_for_an_outdated_opencode_comes_back_by_itself() {
                 "{}",
                 status.header
             );
+            while woken.try_recv().is_ok() {}
             status
                 .reply(
                     200,
-                    serde_json::json!({"state": "ready", "serviceState": "stopped"}),
+                    serde_json::json!({"state": "ready", "serviceState": service,
+                        "currentVersion": "2.6.7", "daemonVersion": daemon}),
                 )
                 .await;
+            if service == "restart_required" {
+                woken.recv_timeout(timeout).unwrap();
+                let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+                crate::shell::notifications::focus_changed(&mut s, true, &mut rune::Tx::default());
+            }
         }
         crate::files::test_http::wait_woken(&woken, timeout, "the retry", || {
             let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());

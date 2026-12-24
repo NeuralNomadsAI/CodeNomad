@@ -30,7 +30,7 @@ use rune::col;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use rune_theme_codenomad::layout::Layout;
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
-pub(crate) use service::{Service, read_service, restart_service};
+pub(crate) use service::{Restart, Restarted, Service, read_service};
 use std::{cell::RefCell, rc::Rc};
 pub(super) use view::view;
 
@@ -75,6 +75,8 @@ pub(super) struct Status {
     queued_action: Option<ServiceAction>,
     confirm: Option<ConfirmState>,
     action_error: bool,
+    /// A service action or an install was out at the last step.
+    acting: bool,
     feedback: Option<Feedback>,
     authority: Option<String>,
     trailing: Option<bool>,

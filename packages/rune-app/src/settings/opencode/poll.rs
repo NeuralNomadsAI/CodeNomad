@@ -233,40 +233,11 @@ impl Status {
         self.feedback = None;
         self.flight = None;
         self.trailing = None;
-        let (sender, receiver) = bounded(1);
-        let (cancel, cancelled) = bounded(1);
+        let (cancel, reply) = service::spawn_action(backend, action, wake.clone());
         self.service_flight = Some(ServiceFlight {
             action,
             _cancel: cancel,
-            reply: receiver,
-        });
-        let backend = backend.clone();
-        let relayed = backend.client.relayed();
-        let wake = wake.clone();
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
-        platform::spawn(async move {
-            #[cfg(mobile)]
-            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
-                .await
-                .is_err()
-            {
-                if sender.send(Err(None)).await.is_ok() {
-                    wake();
-                }
-                return;
-            }
-            if let Some(result) = platform::reads::cancellable(
-                &cancelled,
-                service::run_service_action(&backend, action),
-            )
-            .await
-            {
-                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
-                if sender.send(mapped).await.is_ok() {
-                    wake();
-                }
-            }
+            reply,
         });
         true
     }
@@ -382,6 +353,13 @@ impl Status {
         {
             prefs.announced_update = Some(version.clone());
             prefs.notification_update = Some(version.clone());
+            if let Some(wake) = &prefs.main_wake {
+                wake();
+            }
+        }
+        let acting = self.service_flight.is_some() || self.active_install(prefs).busy();
+        if std::mem::replace(&mut self.acting, acting) && !acting {
+            prefs.opencode_actions += 1;
             if let Some(wake) = &prefs.main_wake {
                 wake();
             }

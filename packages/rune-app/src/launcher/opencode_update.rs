@@ -1,23 +1,26 @@
 //! A folder that does not open, or does not come back, because OpenCode must be updated first.
-//! While the refusal shows, the shared service is watched: the folder is tried again, once, as soon
-//! as it can open.
+//! While the refusal shows, the shared service is read again each time it can have changed, and the
+//! folder is tried again once the running service is seen going from too old to recent enough.
 use super::Launcher;
 use crate::{Phase, State, backend::Backend, platform, settings, strings};
-use codenomad_client::{Receiver, bounded, catalog::CreationRefused};
+use codenomad_client::{
+    Receiver, TryRecvError, bounded, catalog::CreationRefused,
+    settings::servers::RemoteAdmissionError,
+};
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, catalogue,
     feedback::inline_error,
     layout::{self, Layout},
     settings as chrome,
 };
-use std::{error::Error, fmt, rc::Rc, time::Duration};
+use std::{error::Error, fmt, rc::Rc};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 
 /// `Launcher::error` while the OpenCode update is what the folder needs.
 const KEY: &str = "rune.opencode_update_required";
-const WATCH: Duration = Duration::from_secs(2);
-/// Reads in a row that find nothing running before the folder is tried anyway: more than a restart.
-const STOPPED_READS: u8 = 5;
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -47,14 +50,23 @@ enum Refused {
 }
 
 pub(super) struct Refusal {
-    outdated: Outdated,
     refused: Refused,
+    /// The shared service as last read: by the refusal itself, then by each status.
     service: settings::Service,
-    watch: Option<Receiver<settings::Service>>,
-    restart: Option<Receiver<Option<settings::Service>>>,
+    /// The running service was read too old, and no retry has followed that yet.
+    behind: bool,
+    read: Option<Receiver<settings::Service>>,
+    restart: Option<settings::Restart>,
     restart_failed: bool,
-    /// Already tried again by itself: a second refusal waits for Retry.
-    retried: bool,
+    /// Settings at the last step: whether they were open, and their ended OpenCode actions.
+    settings: Option<(bool, u64)>,
+}
+
+impl Refusal {
+    fn saw(&mut self, service: settings::Service) {
+        self.behind |= service.is_behind();
+        self.service = service;
+    }
 }
 
 /// What a failed job reports: its label, and nothing of the error but an OpenCode refusal.
@@ -85,99 +97,153 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
         Refused::Folder(l.folder.text.clone())
     };
     l.opencode_update = Some(Refusal {
-        outdated: outdated.clone(),
         refused,
-        service: settings::Service::Update,
-        watch: l
+        service: settings::Service::Outdated {
+            version: Some(outdated.installed.clone()),
+            minimum: outdated.minimum.clone(),
+            running: false,
+        },
+        behind: false,
+        read: l
             .connection
             .clone()
-            .map(|backend| watch(backend, l.wake.clone())),
+            .map(|backend| read(backend, l.wake.clone())),
         restart: None,
         restart_failed: false,
-        retried: l.opencode_update.as_ref().is_some_and(|last| last.retried),
+        settings: None,
     });
     l.error = Some(KEY);
 }
 
-/// Reports each change of the shared service until the refusal is dropped.
-fn watch(backend: Backend, wake: rune::Waker) -> Receiver<settings::Service> {
+fn read(backend: Backend, wake: rune::Waker) -> Receiver<settings::Service> {
     let (out, input) = bounded(1);
     platform::spawn(async move {
-        let (mut last, mut stopped) = (None, 0);
-        while !out.is_closed() {
-            let seen = match settings::read_service(&backend).await {
-                Some(settings::Service::Stopped) => {
-                    stopped += 1;
-                    (stopped >= STOPPED_READS).then_some(settings::Service::Ready)
-                }
-                seen => {
-                    stopped = 0;
-                    seen
-                }
-            };
-            if let Some(seen) = seen.filter(|seen| last.as_ref() != Some(seen)) {
-                if out.send(seen.clone()).await.is_err() {
-                    return;
-                }
-                last = Some(seen);
-                wake();
-            }
-            platform::sleep(WATCH).await;
+        if let Some(service) = settings::read_service(&backend).await
+            && out.send(service).await.is_ok()
+        {
+            wake();
         }
     });
     input
 }
 
-pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let free = !s.status_permissions.writing() && crate::workspace::input_ready(s);
-    let Some(l) = s.screen.launcher_mut() else {
+/// Reads the service again while a refusal shows. A newer read replaces one still out.
+pub(crate) fn reread(s: &mut State) {
+    let Some(l) = s.screen.launcher_mut().filter(|l| l.error == Some(KEY)) else {
+        return;
+    };
+    let (backend, wake) = (l.connection.clone(), l.wake.clone());
+    if let (Some(backend), Some(refusal)) = (backend, l.opencode_update.as_mut()) {
+        refusal.read = Some(read(backend, wake));
+    }
+}
+
+/// Takes in the status read and the Restart's answer.
+fn receive(s: &mut State) -> bool {
+    let Some(refusal) = s
+        .screen
+        .launcher_mut()
+        .and_then(|l| l.opencode_update.as_mut())
+    else {
         return false;
     };
-    if l.error != Some(KEY) {
-        // Kept while a retry is out, so that a second refusal is not retried again by itself.
-        if !l.pending {
-            l.opencode_update = None;
+    let mut changed = false;
+    match refusal.read.as_ref().map(Receiver::try_recv) {
+        Some(Ok(service)) => {
+            refusal.read = None;
+            refusal.saw(service);
+            if refusal.restart.is_none() {
+                s.settings.shared.borrow_mut().refusal_restart_unconfirmed = false;
+            }
+            changed = true;
         }
-        return false;
+        Some(Err(TryRecvError::Closed)) => refusal.read = None,
+        Some(Err(TryRecvError::Empty)) | None => {}
     }
-    let pending = l.pending;
-    let Some(refusal) = &mut l.opencode_update else {
-        return false;
-    };
-    let changed = refusal.receive();
-    // Not while its own Restart is still out.
-    let wait = refusal.retried || refusal.restart.is_some() || pending || !free;
-    if refusal.service != settings::Service::Ready || wait {
+    let Some(outcome) = refusal
+        .restart
+        .as_ref()
+        .and_then(settings::Restart::outcome)
+    else {
         return changed;
+    };
+    refusal.restart = None;
+    match outcome {
+        settings::Restarted::Done(Some(service)) => {
+            // A read sent before the answer is older than it.
+            refusal.read = None;
+            refusal.saw(service);
+            s.settings.shared.borrow_mut().refusal_restart_unconfirmed = false;
+        }
+        settings::Restarted::Done(None) => reread(s),
+        settings::Restarted::Relay(RemoteAdmissionError::Unauthorized) => {
+            if let Some(backend) = s.screen.launcher().and_then(|l| l.connection.clone()) {
+                settings::authentication_required(s, &backend);
+            }
+        }
+        settings::Restarted::Relay(_) | settings::Restarted::Failed => {
+            refusal.restart_failed = true;
+            reread(s);
+        }
     }
-    refusal.retried = true;
-    let refused = refusal.refused.clone();
-    retry(s, refused, tx);
     true
 }
 
-impl Refusal {
-    fn receive(&mut self) -> bool {
-        let mut changed = false;
-        if let Some(seen) = self.watch.as_ref().and_then(|watch| watch.try_recv().ok()) {
-            self.service = seen;
-            changed = true;
+/// The restored conversation stayed on screen, under its failure.
+fn failed_screen(s: &State) -> bool {
+    let failed = s.phase == Phase::Failed;
+    #[cfg(target_arch = "wasm32")]
+    let failed = failed || s.phase == Phase::RestoreFailed;
+    failed
+}
+
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if s.screen.launcher().is_none_or(|l| l.error != Some(KEY)) {
+        // Kept while its own retry is out.
+        let out = s.temporary.in_flight();
+        if let Some(l) = s.screen.launcher_mut()
+            && !l.pending
+            && !out
+            && l.opencode_update.take().is_some()
+        {
+            s.settings.shared.borrow_mut().refusal_restart_unconfirmed = false;
         }
-        let Some(reply) = &self.restart else {
-            return changed;
-        };
-        let result = match reply.try_recv() {
-            Ok(result) => result,
-            Err(_) if reply.is_closed() => None,
-            Err(_) => return changed,
-        };
-        self.restart = None;
-        self.restart_failed = result.is_none();
-        if let Some(service) = result {
-            self.service = service;
-        }
-        true
+        return false;
     }
+    let seen = (
+        settings::is_preferences_open(s),
+        s.settings.shared.borrow().opencode_actions,
+    );
+    let moved = s
+        .screen
+        .launcher_mut()
+        .and_then(|l| l.opencode_update.as_mut())
+        .and_then(|refusal| refusal.settings.replace(seen))
+        .is_some_and(|(open, actions)| (open && !seen.0) || actions != seen.1);
+    if moved {
+        reread(s);
+    }
+    let changed = receive(s);
+    // Under a conversation, a retry reconnects: it needs the failed screen and no send pending.
+    let free = !s.status_permissions.writing()
+        && crate::workspace::input_ready(s)
+        && !s.temporary.in_flight()
+        && (s.screen.is_launcher() || failed_screen(s) && !s.composer.pending());
+    let Some(l) = s.screen.launcher_mut() else {
+        return changed;
+    };
+    let pending = l.pending;
+    let Some(refusal) = &mut l.opencode_update else {
+        return changed;
+    };
+    let ready = matches!(refusal.service, settings::Service::Ready(_));
+    if !(free && !pending && ready && refusal.behind && refusal.restart.is_none()) {
+        return changed;
+    }
+    refusal.behind = false;
+    let refused = refusal.refused.clone();
+    retry(s, refused, tx);
+    true
 }
 
 fn refused(l: &Launcher) -> Option<&Refusal> {
@@ -196,18 +262,26 @@ pub(super) fn announcement(s: &State, key: &'static str) -> String {
     }
 }
 
-/// The launcher's failure as a sentence.
+/// The launcher's failure as a sentence: for a refusal, what was last read.
 fn message(l: &Launcher, key: &'static str) -> String {
-    match refused(l) {
-        Some(refusal) => rune_theme_codenomad::catalogue::format(
-            strings::locale(),
-            KEY,
-            &[
-                ("version", &refusal.outdated.installed),
-                ("minimum", &refusal.outdated.minimum),
-            ],
-        ),
-        None => strings::t(key).into(),
+    let Some(refusal) = refused(l) else {
+        return strings::t(key).into();
+    };
+    let format = |name, params: &[(&str, &str)]| catalogue::format(strings::locale(), name, params);
+    match &refusal.service {
+        settings::Service::Outdated {
+            version: Some(version),
+            minimum,
+            ..
+        } => format(KEY, &[("version", version), ("minimum", minimum)]),
+        settings::Service::Outdated { version: None, .. } => {
+            strings::t("settings.opencode.setup.missing").into()
+        }
+        settings::Service::Restart { version, .. }
+        | settings::Service::Stopped(version)
+        | settings::Service::Ready(version) => {
+            format("rune.opencode_installed", &[("version", version)])
+        }
     }
 }
 
@@ -217,40 +291,6 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
     let Some(refusal) = refused(l) else {
         return Some(inline_error(message(l, key)));
     };
-    let notice = col().full_width().separate(Space::Xs);
-    if let settings::Service::Restart(version) = &refusal.service {
-        return Some(restart_notice(notice, refusal, version, scope));
-    }
-    let settings = chrome::primary_action(
-        strings::t("app.launchError.openAdvancedSettings"),
-        false,
-        crate::screen::action(scope, settings::open_opencode),
-    )
-    .key("launcher-opencode-update");
-    let again = refusal.refused.clone();
-    let retry = chrome::secondary_action_tx(
-        strings::t("sessionList.loadError.retry"),
-        l.pending,
-        crate::screen::action_tx(scope, move |s, tx| retry(s, again.clone(), tx)),
-    )
-    .key("launcher-opencode-retry");
-    Some(
-        notice.child(inline_error(message(l, key))).child(
-            layout::action_row()
-                .key("launcher-opencode-actions")
-                .children([settings, retry]),
-        ),
-    )
-}
-
-/// The update is installed: what is left is the Restart of Settings, with its warning.
-fn restart_notice(notice: El, refusal: &Refusal, version: &str, scope: &Rc<()>) -> El {
-    let restarting = refusal.restart.is_some();
-    let installed = rune_theme_codenomad::catalogue::format(
-        strings::locale(),
-        "rune.opencode_installed",
-        &[("version", version)],
-    );
     let line = |value: String| {
         text(value)
             .text_role(TextRole::Small)
@@ -258,33 +298,62 @@ fn restart_notice(notice: El, refusal: &Refusal, version: &str, scope: &Rc<()>) 
             .wrap()
             .role("status")
     };
-    let mut notice = notice
-        .child(line(installed).key("launcher-opencode-installed"))
-        .child(
-            line(strings::t("settings.opencode.setup.restartRequired").into())
-                .key("launcher-opencode-warning"),
-        );
-    if restarting {
-        notice = notice.child(
-            line(strings::t("settings.opencode.setup.progress.restart").into())
-                .key("launcher-opencode-progress"),
-        );
-    } else if refusal.restart_failed {
-        notice = notice.child(
-            inline_error(strings::t("settings.opencode.setup.actionFailed"))
-                .key("launcher-opencode-failed"),
-        );
+    let state = match refusal.service {
+        settings::Service::Outdated { .. } => inline_error(message(l, key)),
+        _ => line(message(l, key)),
+    };
+    let mut notice = col()
+        .full_width()
+        .separate(Space::Xs)
+        .child(state.key("launcher-opencode-state"));
+    if matches!(refusal.service, settings::Service::Restart { .. }) {
+        let warning = line(strings::t("settings.opencode.setup.restartRequired").into());
+        notice = notice.child(warning.key("launcher-opencode-warning"));
     }
-    let button = chrome::primary_action(
-        strings::t("settings.opencode.setup.restart"),
-        restarting,
-        crate::screen::action(scope, restart),
+    let restarting = refusal.restart.is_some();
+    if restarting {
+        let progress = line(strings::t("settings.opencode.setup.progress.restart").into());
+        notice = notice.child(progress.key("launcher-opencode-progress"));
+    } else if refusal.restart_failed {
+        let failed = inline_error(strings::t("settings.opencode.setup.actionFailed"));
+        notice = notice.child(failed.key("launcher-opencode-failed"));
+    }
+    let again = refusal.refused.clone();
+    let retry = chrome::secondary_action_tx(
+        strings::t("sessionList.loadError.retry"),
+        l.pending,
+        crate::screen::action_tx(scope, move |s, tx| retry(s, again.clone(), tx)),
     )
-    .key("launcher-opencode-restart");
-    notice.child(
-        layout::action_row()
-            .key("launcher-opencode-actions")
-            .child(button),
+    .key("launcher-opencode-retry");
+    let actions = match refusal.service {
+        settings::Service::Restart {
+            restartable: true, ..
+        } => vec![
+            chrome::primary_action(
+                strings::t("settings.opencode.setup.restart"),
+                restarting,
+                crate::screen::action(scope, restart),
+            )
+            .key("launcher-opencode-restart"),
+        ],
+        settings::Service::Outdated { .. } | settings::Service::Restart { .. } => vec![
+            chrome::primary_action(
+                strings::t("app.launchError.openAdvancedSettings"),
+                false,
+                crate::screen::action(scope, settings::open_opencode),
+            )
+            .key("launcher-opencode-update"),
+            retry,
+        ],
+        // Opening the folder starts a stopped service.
+        settings::Service::Stopped(_) | settings::Service::Ready(_) => vec![retry],
+    };
+    Some(
+        notice.child(
+            layout::action_row()
+                .key("launcher-opencode-actions")
+                .children(actions),
+        ),
     )
 }
 
@@ -292,36 +361,24 @@ fn restart(s: &mut State) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
+    let wake = l.wake.clone();
     let (Some(backend), Some(refusal)) = (l.connection.clone(), l.opencode_update.as_mut()) else {
         return;
     };
     if refusal.restart.is_some() {
         return;
     }
-    let (out, reply) = bounded(1);
-    refusal.restart = Some(reply);
+    refusal.restart = Some(settings::Restart::start(backend, wake));
     refusal.restart_failed = false;
-    let wake = l.wake.clone();
-    platform::spawn(async move {
-        if out
-            .send(settings::restart_service(&backend).await)
-            .await
-            .is_ok()
-        {
-            wake();
-        }
-    });
+    s.settings.shared.borrow_mut().refusal_restart_unconfirmed = true;
 }
 
 /// The same notice with a conversation that stayed on screen while its folder was refused.
 pub(crate) fn above_conversation(s: &State) -> Option<El> {
-    let failed = s.phase == Phase::Failed;
-    #[cfg(target_arch = "wasm32")]
-    let failed = failed || s.phase == Phase::RestoreFailed;
     let l = s
         .screen
         .launcher()
-        .filter(|l| failed && refused(l).is_some())?;
+        .filter(|l| failed_screen(s) && refused(l).is_some())?;
     failure(l, &s.input_scope)
 }
 
@@ -331,22 +388,25 @@ fn retry(s: &mut State, refused: Refused, tx: &mut Tx) {
         crate::retry_connection(s, tx);
         return;
     }
-    let clear = |s: &mut State| {
-        if let Some(l) = s.screen.launcher_mut() {
-            l.error = None;
-        }
-    };
+    // The restore runs again only for a tab without a failure on screen.
+    if let Some(l) = s.screen.launcher_mut() {
+        l.error = None;
+    }
     match refused {
-        // The restore runs again only for a tab without a failure on screen.
-        Refused::Restore => {
-            clear(s);
-            crate::workspace::resume(s, tx);
-        }
+        Refused::Restore => crate::workspace::resume(s, tx),
         Refused::Temporary => {
-            clear(s);
             let create = s.temporary.create_fn();
             create(s, tx);
         }
         Refused::Folder(folder) => super::projects::open_path(s, folder, tx),
+    }
+    // Nothing went out: the notice stays what there is to click.
+    let out = s.temporary.in_flight();
+    if let Some(l) = s.screen.launcher_mut()
+        && l.error.is_none()
+        && !l.pending
+        && !out
+    {
+        l.error = Some(KEY);
     }
 }

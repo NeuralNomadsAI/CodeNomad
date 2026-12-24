@@ -1,12 +1,15 @@
 //! OpenCode service status metadata and lifecycle actions (`GET /api/opencode/update`,
 //! `POST /api/opencode/service` for Connect, Restart, and Reload configuration).
-use crate::backend::Backend;
+use super::StatusReply;
+use crate::{backend::Backend, platform};
 use codenomad_client::{
+    Receiver, Sender, TryRecvError,
     backend::read_json,
+    bounded,
     history::Result,
     settings::{
         LegacyReplacement, OpenCodeStatus, parse_legacy_replacement,
-        servers::check_relayed_response,
+        servers::{RemoteAdmissionError, check_relayed_response, relay_error},
     },
 };
 use serde_json::{Value, json};
@@ -187,46 +190,124 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
     Ok(ParsedStatus { status, extras })
 }
 
-/// What a folder refused for an outdated OpenCode still waits for.
+/// The shared service as last read, for a folder refused because of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Service {
-    /// OpenCode is still to be installed or updated.
-    Update,
-    /// This installed release is recent enough: only the running service is behind.
-    Restart(String),
-    /// The installed release is recent enough and nothing runs: a restart is between its stop and
-    /// its start, or the service was stopped.
-    Stopped,
-    /// Folders open again.
-    Ready,
+    /// No recent enough release to use: the installed one, or a running one that lacks the contract.
+    Outdated {
+        version: Option<String>,
+        minimum: String,
+        running: bool,
+    },
+    /// A recent enough release is installed: the running service is behind.
+    Restart { version: String, restartable: bool },
+    /// Recent enough and nothing runs: opening a folder starts it.
+    Stopped(String),
+    /// Recent enough and running.
+    Ready(String),
 }
 
 impl Service {
-    fn of(parsed: &ParsedStatus) -> Self {
-        let extras = &parsed.extras;
-        match extras.service_state.as_deref() {
-            Some("ready" | "restart_available") => Self::Ready,
-            Some("stopped") if extras.raw_state == "ready" => Self::Stopped,
-            _ if extras.raw_state == "ready" && extras.prominent_restart() => {
-                Self::Restart(parsed.status.current.clone().unwrap_or_default())
+    /// The running service was seen too old: seeing it recent enough later is what a restart does.
+    pub(crate) fn is_behind(&self) -> bool {
+        matches!(
+            self,
+            Self::Restart { .. } | Self::Outdated { running: true, .. }
+        )
+    }
+
+    /// `None` when the server could not tell.
+    fn of(parsed: &ParsedStatus) -> Option<Self> {
+        let (status, extras) = (&parsed.status, &parsed.extras);
+        let installed = status.current.clone();
+        let ready = extras.raw_state == "ready";
+        Some(match extras.service_state.as_deref() {
+            Some("ready" | "restart_available") => {
+                Self::Ready(status.running.clone().or(installed).unwrap_or_default())
             }
-            _ => Self::Update,
-        }
+            Some("error") => return None,
+            Some("restart_required") if ready => Self::Restart {
+                version: installed.unwrap_or_default(),
+                restartable: extras.can_restart,
+            },
+            Some("stopped") | None if ready => Self::Stopped(installed.unwrap_or_default()),
+            service => Self::Outdated {
+                // An installed release that is recent enough leaves the running one to blame.
+                version: status.running.clone().filter(|_| ready).or(installed),
+                minimum: status.minimum.clone().unwrap_or_default(),
+                running: matches!(service, Some("restart_required" | "incompatible")),
+            },
+        })
     }
 }
 
 /// The shared service as the server sees it, without asking the registry.
 pub(crate) async fn read_service(backend: &Backend) -> Option<Service> {
-    let status = read_status(backend, Some("local")).await.ok()?;
-    Some(Service::of(&status))
+    Service::of(&read_status(backend, Some("local")).await.ok()?)
 }
 
 /// The Restart of Settings, asked for from the refusal itself.
-pub(crate) async fn restart_service(backend: &Backend) -> Option<Service> {
-    let status = run_service_action(backend, ServiceAction::Restart).await;
-    Some(Service::of(&status.ok()?))
+pub(crate) struct Restart {
+    _cancel: Sender<()>,
+    reply: Receiver<StatusReply>,
 }
 
+pub(crate) enum Restarted {
+    Done(Option<Service>),
+    /// The saved server the request is relayed through refused it.
+    Relay(RemoteAdmissionError),
+    Failed,
+}
+
+impl Restart {
+    pub(crate) fn start(backend: Backend, wake: rune::Waker) -> Self {
+        let (_cancel, reply) = spawn_action(backend, ServiceAction::Restart, wake);
+        Self { _cancel, reply }
+    }
+
+    pub(crate) fn outcome(&self) -> Option<Restarted> {
+        match self.reply.try_recv() {
+            Ok(Ok(parsed)) => Some(Restarted::Done(Service::of(&parsed))),
+            Ok(Err(admission)) => Some(admission.map_or(Restarted::Failed, Restarted::Relay)),
+            Err(TryRecvError::Closed) => Some(Restarted::Failed),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
+/// Runs a service action: Settings and a folder refusal send it the same way.
+pub(super) fn spawn_action(
+    backend: Backend,
+    action: ServiceAction,
+    wake: rune::Waker,
+) -> (Sender<()>, Receiver<StatusReply>) {
+    let (sender, receiver) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let relayed = backend.client.relayed();
+    #[cfg(mobile)]
+    let marker_gen = platform::storage::android_startup_generation();
+    platform::spawn(async move {
+        #[cfg(mobile)]
+        if platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+            .await
+            .is_err()
+        {
+            if sender.send(Err(None)).await.is_ok() {
+                wake();
+            }
+            return;
+        }
+        if let Some(result) =
+            platform::reads::cancellable(&cancelled, run_service_action(&backend, action)).await
+        {
+            let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+            if sender.send(mapped).await.is_ok() {
+                wake();
+            }
+        }
+    });
+    (cancel, receiver)
+}
 pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<ParsedStatus> {
     read_status(backend, recheck.then_some("recheck")).await
 }
@@ -269,24 +350,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_installed_update_leaves_only_the_restart() {
+    fn a_status_reads_as_what_a_refused_folder_waits_for() {
         let of = |state: &str, service: &str| {
             Service::of(
                 &parse_status(json!({"state": state, "serviceState": service,
-                    "currentVersion": "2.6.7", "canRestart": true}))
+                    "currentVersion": "2.6.7", "daemonVersion": "2.4.2",
+                    "minimumVersion": "2.6.7", "canRestart": true}))
                 .unwrap(),
             )
         };
+        let restart = of("ready", "restart_required").unwrap();
         assert_eq!(
-            of("ready", "restart_required"),
-            Service::Restart("2.6.7".into())
+            restart,
+            Service::Restart {
+                version: "2.6.7".into(),
+                restartable: true
+            }
         );
-        assert_eq!(of("update_required", "restart_required"), Service::Update);
-        assert_eq!(of("update_required", "stopped"), Service::Update);
-        assert_eq!(of("ready", "stopped"), Service::Stopped);
-        assert_eq!(of("ready", "ready"), Service::Ready);
+        assert!(restart.is_behind());
+        assert!(
+            of("update_required", "restart_required")
+                .unwrap()
+                .is_behind()
+        );
+        assert!(!of("update_required", "stopped").unwrap().is_behind());
+        assert_eq!(
+            of("ready", "stopped"),
+            Some(Service::Stopped("2.6.7".into()))
+        );
+        assert_eq!(of("ready", "ready"), Some(Service::Ready("2.4.2".into())));
+        assert_eq!(of("ready", "error"), None);
     }
-
     #[test]
     fn a_failed_release_lookup_keeps_the_offered_update() {
         let status = |extra: Value| {

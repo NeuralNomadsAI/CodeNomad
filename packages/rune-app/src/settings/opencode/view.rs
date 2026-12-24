@@ -56,12 +56,15 @@ pub(in crate::settings) fn view<S: 'static>(
             "settings.opencode.setup.serviceError",
         )));
     }
-    let failure = install.error(active_backend).or(status
-        .action_error
-        .then_some("settings.opencode.setup.actionFailed"));
-    if let Some(error) =
-        failure.filter(|error| !unchecked || *error != "settings.opencode.setup.actionFailed")
-    {
+    // Without the registry, a failed update is the lookup's sentence below; a failed Restart or
+    // Reload is still said.
+    let failure = install
+        .error(active_backend)
+        .filter(|error| !unchecked || *error != "settings.opencode.setup.actionFailed")
+        .or(status
+            .action_error
+            .then_some("settings.opencode.setup.actionFailed"));
+    if let Some(error) = failure {
         card = card.child(rune_theme_codenomad::feedback::inline_error(t(error)));
     }
     let mut primary_actions = Vec::new();
