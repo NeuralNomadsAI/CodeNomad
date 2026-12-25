@@ -409,8 +409,11 @@ Rune retains the draft and reading anchor when rebinding a verified move.
 After an acknowledged move response, releasing the UI hold requires a
 complete native-project inventory, an exact placement read for the selected
 session, and activity reads covering the directories of both the surviving
-affected members and the current family. A lost acknowledgement leaves the
-family held in that window; never replay the move to infer its outcome
+affected members and the current family. When the move left no event stream
+vouching for the server, the client attests it again before accepting those
+reads; only a failed attestation or read asks the user to retry. A lost
+acknowledgement leaves the family held in that window; never replay the move
+to infer its outcome
 (`packages/rune-app/src/launcher/placement.rs`,
 `packages/rune-app/src/git/binding.rs`).
 

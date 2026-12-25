@@ -455,6 +455,72 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
     }
 }
 
+/// Moves `ses-1` once its event stream has ended; `/api/meta` then answers `server`.
+fn move_after_the_stream_ended(server: &'static str) -> launcher::placement::Placement {
+    let moved = std::cell::Cell::new(false);
+    let ended = Arc::new(AtomicBool::new(false));
+    let answers_as_server = ended.clone();
+    let (base, _, _guard) = mock_router(
+        move |line| {
+            if line.contains("/api/meta") {
+                let id = if answers_as_server.load(Ordering::SeqCst) {
+                    server
+                } else {
+                    "server-a"
+                };
+                let meta = serde_json::json!({"serverId":id,"apiContract":1});
+                return ("200 OK", meta.to_string());
+            }
+            if line.contains("/api/events") {
+                return ("200 OK", ": connected\n\n".into());
+            }
+            ("200 OK", creation_reply(line, &moved).to_string())
+        },
+        16,
+    );
+    let s = ready_state_with_server(&base, sample_trees());
+    let (backend, project, _) = active_scope(&s).unwrap();
+    platform::block_on(async {
+        backend.attest_server().await.unwrap();
+        let (out, events) = bounded(8);
+        codenomad_client::stream::start(backend.clone(), 1, out, Default::default());
+        crate::files::test_http::wait(async {
+            while !matches!(
+                events.recv().await.unwrap(),
+                codenomad_client::recovery::Input::Closed(1)
+            ) {}
+        })
+        .await;
+        assert!(backend.client.has_unattested_stream_drop());
+        ended.store(true, Ordering::SeqCst);
+        let origin = launcher::placement::server(&backend);
+        launcher::placement::move_family(
+            origin,
+            &backend,
+            &project,
+            "ses-1",
+            "root",
+            "wt-new",
+            |_| {},
+        )
+        .await
+        .unwrap()
+    })
+}
+
+#[test]
+fn a_move_that_ended_its_event_stream_is_confirmed_by_the_same_server_alone() {
+    use launcher::placement::Placement;
+    assert!(matches!(
+        move_after_the_stream_ended("server-a"),
+        Placement::Verified { confirmed: true, actual, .. } if actual == "wt-new"
+    ));
+    assert!(matches!(
+        move_after_the_stream_ended("server-b"),
+        Placement::Held(_, hold) if hold.answered
+    ));
+}
+
 #[test]
 fn projects_create_uncertain_move_holds_session() {
     check_uncertain_move(false);

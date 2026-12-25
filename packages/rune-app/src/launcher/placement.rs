@@ -150,7 +150,7 @@ pub(crate) async fn move_family(
     if answered
         && let Ok((bound, title, actual)) =
             reconcile(backend, project, id, &native, &mut affected, protect).await
-        && can_reconcile(&bound)
+        && vouched(&bound).await
     {
         return Ok(Placement::Verified {
             bound,
@@ -167,6 +167,12 @@ pub(crate) async fn move_family(
             answered,
         },
     ))
+}
+
+/// A move ends the conversation's event stream. When no other one vouches for the server, it is asked
+/// again who it is rather than leaving that to the user.
+async fn vouched(backend: &Backend) -> bool {
+    can_reconcile(backend) || backend.attest_server().await.is_ok() && can_reconcile(backend)
 }
 
 async fn inventory(backend: &Backend, project: &Project, native: &str) -> Result<Vec<Member>> {
