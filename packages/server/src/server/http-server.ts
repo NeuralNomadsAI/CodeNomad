@@ -17,7 +17,7 @@ import { ServerMeta } from "../api-types.js"
 import type { SettingsService } from "../settings/service.js"
 import type { SideCarManager } from "../sidecars/manager.js"
 import type { SpeechService } from "../speech/service.js"
-import type { StarGuardJwtHandler } from "../auth/starguard-jwt.js"
+import { readStarGuardToken, type StarGuardJwtHandler } from "../auth/starguard-jwt.js"
 import { VoiceModeManager } from "../plugins/voice-mode.js"
 import { WorkspaceManager } from "../workspaces/manager.js"
 import cors from "@fastify/cors"
@@ -131,19 +131,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     const handler = deps.starGuardJwtHandler
     if (!handler?.isEnabled()) return false
 
-    let token: string | null = null
-    const authHeader = Array.isArray(request.headers.authorization)
-      ? request.headers.authorization[0]
-      : request.headers.authorization
-    if (authHeader?.startsWith("Bearer ")) {
-      token = authHeader.slice("Bearer ".length).trim()
-    }
-
-    if (!token) {
-      const query = request.query as { token?: string; starguard_token?: string } | undefined
-      token = query?.starguard_token?.trim() || query?.token?.trim() || null
-    }
-
+    const token = readStarGuardToken(request)
     if (!token) return false
     const payload = await handler.verify(token)
     if (!payload) return false

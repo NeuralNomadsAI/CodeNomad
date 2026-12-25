@@ -1,30 +1,13 @@
 /** Who can list, open and change StarGuard tasks over HTTP. */
-import { Database } from "bun:sqlite"
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import Fastify from "fastify"
 import { SignJWT } from "jose"
-import { Kysely, SqliteDialect } from "kysely"
 import { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import { sqliteDb } from "./sqlite-db"
 
-const sqlite = new Database(":memory:")
+const { sqlite, db } = sqliteDb()
 sqlite.run(`CREATE TABLE "TokiDAPPTask" (id TEXT, sessionId TEXT, userId TEXT, title TEXT, status TEXT, assignedToUserId TEXT,
   createdAt TEXT, updatedAt TEXT, completedAt TEXT)`)
-const bind = (params: readonly unknown[]) => params.map((p) => (p instanceof Date ? p.toISOString() : p)) as any[]
-const db = new Kysely<any>({
-  dialect: new SqliteDialect({
-    database: {
-      close: () => {},
-      prepare: (sql: string) => {
-        const statement = sqlite.prepare(sql)
-        return {
-          reader: /^select/i.test(sql),
-          all: (params: readonly unknown[]) => statement.all(...bind(params)),
-          run: (params: readonly unknown[]) => statement.run(...bind(params)),
-        }
-      },
-    } as any,
-  }),
-})
 const real = await import("../../lib/db")
 mock.module("../../lib/db", () => ({ ...real, getTokidappDb: () => db }))
 const { registerTokidappDirectTasksRoutes } = await import("../routes/tokidapp-direct-tasks")

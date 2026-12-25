@@ -1,8 +1,9 @@
-import type { FastifyInstance } from "fastify"
+import type { FastifyInstance, FastifyRequest } from "fastify"
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
-import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
+import { readStarGuardToken, type StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { addLocalRecording, getLocalRecordings } from "./local-recordings"
-import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession } from "../../lib/tokidapp-queries"
+import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession, mayAnswerApproval } from "../../lib/tokidapp-queries"
 import fs from "fs"
 import { getTokidappSocket, tokidappSessionId } from "../ws-socket-registry"
 import { getWorkflowDefinitions } from "./tokidapp-workflows"
@@ -11,7 +12,7 @@ import os from "os"
 import path from "path"
 import { resolveVoiceWsUrl } from "../../lib/tokidapp/voice-ws-url"
 import { isDestructiveVoiceTool } from "../../plugins/tokidapp/concierge/voice-tool-guard"
-import { submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
+import { APPROVAL_REFUSED, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { z } from "zod"
 
 // ── Routes ────────────────────────────────────────────────────
@@ -334,10 +335,21 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     }
   })
 
+  // The server lets in owners' sessions and any valid token, so only a token can belong to someone else
+  const mayDecide = async (request: FastifyRequest, id: string) => {
+    const token = readStarGuardToken(request)
+    const payload = token ? await starGuardJwtHandler?.verify(token) : null
+    return !payload || isOwnerIdentity(payload) || mayAnswerApproval(id, payload.userId)
+  }
+
   app.post("/api/tokidapp/approvals/:id/approve", async (request, reply) => {
     try {
       const { id } = request.params as Record<string, string>
       const { comment } = (request.body || {}) as Record<string, string>
+      if (!(await mayDecide(request, id))) {
+        reply.code(403)
+        return { error: APPROVAL_REFUSED }
+      }
       const success = await submitApprovalDecision(id, "approve", comment)
       if (!success) {
         reply.code(409)
@@ -354,6 +366,10 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     try {
       const { id } = request.params as Record<string, string>
       const { comment } = (request.body || {}) as Record<string, string>
+      if (!(await mayDecide(request, id))) {
+        reply.code(403)
+        return { error: APPROVAL_REFUSED }
+      }
       const success = await submitApprovalDecision(id, "reject", comment)
       if (!success) {
         reply.code(409)

@@ -20,6 +20,8 @@ export interface ApprovalRequest {
   createdAt: string
 }
 
+export const APPROVAL_REFUSED = "Only the person asked, or the owner of this CodeNomad, can answer this approval."
+
 export interface ApprovalDecision {
   approvalId: string
   decision: 'approve' | 'reject'

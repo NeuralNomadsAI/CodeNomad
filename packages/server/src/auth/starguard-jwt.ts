@@ -1,4 +1,5 @@
 import { jwtVerify, type JWTPayload } from "jose"
+import type { FastifyRequest } from "fastify"
 import type { Logger } from "../logger"
 
 export interface StarGuardPayload extends JWTPayload {
@@ -6,6 +7,15 @@ export interface StarGuardPayload extends JWTPayload {
   walletAddress: string
   role: string
   email?: string
+}
+
+/** The StarGuard token a request carries, in the Authorization header or the query. */
+export function readStarGuardToken(request: FastifyRequest): string | null {
+  const header = request.headers.authorization
+  const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : ""
+  if (token) return token
+  const query = request.query as { token?: string; starguard_token?: string } | undefined
+  return query?.starguard_token?.trim() || query?.token?.trim() || null
 }
 
 export class StarGuardJwtHandler {

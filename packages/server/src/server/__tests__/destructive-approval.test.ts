@@ -219,7 +219,7 @@ describe("owner-only actions", () => {
 
   const texts = ["/deploy", "/commit x", "deploy now", "rollback now", "/verify latest", "/solidity compile", "/bridge status",
     "/sidecar status", "/codenomad status", "read change.txt", "generate a page", "spawn an agent",
-    "investigate the router", "/analyze", "/task", "/task list", "show tasks"]
+    "investigate the router", "/analyze", "/task", "/task list", "show tasks", "assign task abc to me@example.com"]
   for (const text of texts) {
     test(`"${text}" is refused to a guest`, async () => {
       const sent: any[] = []
@@ -299,7 +299,7 @@ describe("owner-only actions", () => {
 
     const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: guest }
     const names = ["investigate_codebase", "capture_git_diff", "search_obsidian_vault", "read_obsidian_note", "search_wiki", "read_wiki_page",
-      "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status"]
+      "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status", "assign_task"]
     for (const run of [executeTool, executeDeepgramTool]) {
       for (const name of names) expect(await run(name, "{}", config)).toContain("Only the owner")
     }

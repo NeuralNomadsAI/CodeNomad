@@ -38,6 +38,8 @@ const OWNER_TOOLS: ReadonlySet<string> = new Set([
   // Task lists show everyone's tasks
   "list_tasks",
   "check_task_status",
+  // StarGuard is not told who is asking, so it would assign anyone's task
+  "assign_task",
   // Agents act on these tasks with their own tools
   "nomadworks_invoke",
   "create_task",

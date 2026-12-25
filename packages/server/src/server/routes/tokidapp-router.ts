@@ -538,6 +538,7 @@ export async function routeMessage(
     const result = await listTasks(content, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "9", tool: "list_tasks", status: "complete", summary: result }))
   } else if (lower.includes("assign task") || lower.includes("assign to")) {
+    if (!ownerMay("assign_task")) return
     send(JSON.stringify({ type: "tool_call", id: "10", tool: "assign_task", status: "running", summary: "Assigning task..." }))
     const result = await assignTask(content, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "10", tool: "assign_task", status: "complete", summary: result }))

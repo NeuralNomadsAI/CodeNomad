@@ -3,11 +3,12 @@
  * interactive prompts: the messages the TokiDAPP and voice sockets have in common.
  */
 import { isWsTransportSessionKey, resolveStarworldSessionId, sendOrchestratorStateForSession, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
-import type { WsSocketRef } from "../ws-socket-registry"
+import { getUserIdFromSessionId, type WsSocketRef } from "../ws-socket-registry"
+import { mayAnswerApproval } from "../../lib/tokidapp-queries"
 import { bridge } from "./nomadworks-bridge"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
-import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
+import { APPROVAL_REFUSED, resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { approveDestructive, OWNER_ONLY_MESSAGE } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 
@@ -60,6 +61,14 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
     ;(async () => {
       const decision = msg.decision as string
       if (decision === "approve" || decision === "reject") {
+        // A failed lookup counts as a no
+        const allowed = ctx.isOwner
+          || await mayAnswerApproval(String(msg.approvalId), getUserIdFromSessionId(sessionId) ?? "").catch(() => false)
+        if (!allowed) {
+          socketRef.send(JSON.stringify({ type: "error", content: APPROVAL_REFUSED }))
+          return
+        }
+
         resolveApproval(
           msg.approvalId as string,
           decision === "approve" ? "approved" : "rejected",

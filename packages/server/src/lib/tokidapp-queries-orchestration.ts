@@ -169,6 +169,19 @@ export async function findApprovalById(id: string) {
     .executeTakeFirst()
 }
 
+/** Whether a chat user who is not an owner may decide this approval: it was assigned to them, or to nobody in their own workflow. */
+export async function mayAnswerApproval(id: string, userId: string): Promise<boolean> {
+  const db = getTokidappDb()
+  const approval = await db.selectFrom('TokiDAPPApprovalRequest as a')
+    .leftJoin('TokiDAPPOrchestratorSession as o', 'o.id', 'a.orchestratorId')
+    .leftJoin('TokiDAPPSession as s', 's.id', 'o.sessionId')
+    .where('a.id', '=', id)
+    .select(['a.assignedToUserId', 's.userId'])
+    .executeTakeFirst()
+  if (!approval) return false
+  return (approval.assignedToUserId ?? approval.userId) === userId
+}
+
 export async function createApproval(data: {
   id: string
   orchestratorId: string

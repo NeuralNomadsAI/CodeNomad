@@ -2,6 +2,9 @@ import type { FastifyInstance } from "fastify"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { getTokidappDb } from "../../lib/db"
 import { requireAuth } from "./tokidapp-direct-helpers"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
+import { mayAnswerApproval } from "../../lib/tokidapp-queries"
+import { APPROVAL_REFUSED } from "../../plugins/tokidapp/orchestrator/approval-queue"
 
 export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   // ── Causal Graph (GET — list) ───────────────────────────────
@@ -166,6 +169,11 @@ export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, star
     if (!existing) {
       reply.code(404)
       return { error: "Not found" }
+    }
+
+    if (!isOwnerIdentity(auth) && !(await mayAnswerApproval(id, auth.userId))) {
+      reply.code(403)
+      return { error: APPROVAL_REFUSED }
     }
 
     if (existing.status !== "PENDING") {
