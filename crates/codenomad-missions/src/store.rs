@@ -197,7 +197,7 @@ impl Store {
             "SELECT mission.id, pass.id, mission.session,
                (SELECT count(*) {recent} AND sent IS NOT NULL AND failures = 0),
                coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
-               (SELECT min(sent) FROM turn WHERE turn.pass = pass.id),
+               (SELECT min(prepared) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL),
                {AT_WORK}
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
              WHERE mission.status = ?1 ORDER BY coalesce(resumed, pass.started), pass.started, pass.id",

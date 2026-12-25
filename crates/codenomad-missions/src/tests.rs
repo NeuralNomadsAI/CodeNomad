@@ -833,7 +833,7 @@ fn a_pass_opens_once_before_anything_else() {
 
     store.confirm_turn(&first.message, 8).unwrap();
     let run = store.running().unwrap().remove(0);
-    assert_eq!((run.session, run.opened), (Some(session), Some(8)));
+    assert_eq!((run.session, run.opened), (Some(session), Some(3)));
 }
 
 /// A relaunched Mission carries on from its results; a calendar only keeps what was left to do.

@@ -179,7 +179,8 @@ pub struct Running {
     pub mission: String,
     pub pass: String,
     pub session: Option<String>,
-    /// When the coordinator was sent the opening of this pass.
+    /// When the opening of this pass was prepared, once the coordinator received it. `sent` can come late, after a lost
+    /// answer.
     pub opened: Option<i64>,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
