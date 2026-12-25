@@ -120,7 +120,7 @@ pub enum RunState {
     Stopped,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Summary {
     pub id: String,
     pub parent_id: Option<String>,
