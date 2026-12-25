@@ -65,27 +65,27 @@ impl<'a> Tab<'a> {
     pub(super) async fn refresh(&mut self, owners: &[String]) {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let session = self.session;
-        let order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
+        let order: Vec<_> = windows.iter().map(|window| window.id).collect();
         let parent = legacy;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
-            .map(|(id, window)| (Some(id), Some(window)))
-            .chain(parent.then_some((None, None)))
+            .map(|candidate| (Some(candidate.id), candidate.local, Some(candidate.window)))
+            .chain(parent.then_some((None, true, None)))
             .enumerate()
-            .map(|(rank, (id, window))| async move {
+            .map(|(rank, (id, local, window))| async move {
                 let result = if let Some(window) = &window {
                     window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await
                 } else {
                     native_preview("browser.probe", session, json!({"workspaceIDs":owners}), PROBE).await
                 };
-                (id, rank, window.map_or(0, |window| window.last_used()), result)
+                (id, rank, (window.map_or(0, |window| window.last_used()), local), result)
             })
             .collect();
         let mut next = None;
         let mut admitted = Vec::new();
         let mut missing_probe = false;
         let mut parent_admitted = false;
-        while let Some((id, rank, last_used, result)) = probes.next().await {
+        while let Some((id, rank, used, result)) = probes.next().await {
             let Ok(value) = result else {
                 missing_probe = true;
                 continue;
@@ -98,7 +98,9 @@ impl<'a> Tab<'a> {
             if value["hasPreview"] == true || value["available"] == true {
                 let available = value["available"] == true
                     && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512);
-                let priority = (available, value["activePreview"] == true, last_used, Reverse(rank));
+                // The agent stays in the window it works in, then prefers this computer's: a preview
+                // opened on another one is a copy, with fewer tools and without the sign-ins.
+                let priority = (available, used, value["activePreview"] == true, Reverse(rank));
                 if next.as_ref().is_none_or(|(best, _, _)| priority > *best) {
                     next = Some((priority, id, value));
                 }
@@ -214,8 +216,8 @@ impl<'a> Tab<'a> {
         } else {
             self.window
         };
-        let chosen = id.and_then(|id| windows.iter().find(|(candidate, _)| *candidate == id));
-        if let Some((_, window)) = chosen {
+        let chosen = id.and_then(|id| windows.iter().find(|candidate| candidate.id == id));
+        if let Some(super::Candidate { window, .. }) = chosen {
             let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});
             if !opening {
                 params["target"] = json!(self.target);

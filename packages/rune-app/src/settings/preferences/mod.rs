@@ -80,7 +80,7 @@ pub(crate) struct Preferences {
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
     pub(crate) sidecars: super::sidecars::SharedSideCars,
-    pub(super) sidecar_request: Option<super::opencode::remote::Target>,
+    pub(super) server_request: Option<super::opencode::remote::Target>,
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,

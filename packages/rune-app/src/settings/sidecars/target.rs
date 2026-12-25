@@ -145,7 +145,7 @@ impl SideCarsSection {
         if active
             && !self.busy()
             && !prefs.managed_sidecars().settings_mutation_active.get()
-            && let Some(target) = prefs.sidecar_request.take()
+            && let Some(target) = prefs.server_request.take()
         {
             self.choose(prefs, target);
             changed = true;

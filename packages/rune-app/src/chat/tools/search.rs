@@ -93,8 +93,8 @@ pub(super) fn view(s: &State, output: &str) -> Option<El> {
                     .child(
                         Button::link(result.title)
                             .navigation_link(true)
-                            .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
-                                crate::links::open_external(&result.url, tx);
+                            .on_press_tx(screen::action_tx(&s.input_scope, move |s, tx| {
+                                crate::chat::links::follow(s, &result.url, tx);
                             }))
                             .build(),
                     )

@@ -8,17 +8,14 @@ pub fn link_menu<S: 'static>(
     point: (f32, f32),
     open: &str,
     copy: &str,
-    help: Option<String>,
     look: crate::layout::PopupMenuLook,
     pick: impl FnOnce(&mut S, Option<&str>, &mut rune::Tx) + 'static,
 ) {
     use rune::{PopupItem, PopupMenu};
-    let mut menu = PopupMenu::new().style(look.into_style());
-    if let Some(help) = help {
-        menu = menu.item(PopupItem::new("link-help", help).enabled(false));
-    }
     tx.popup_menu(
-        menu.item(PopupItem::new("open", open))
+        PopupMenu::new()
+            .style(look.into_style())
+            .item(PopupItem::new("open", open))
             .item(PopupItem::new("copy-link", copy)),
         point,
         pick,

@@ -25,6 +25,19 @@ pub(crate) fn header_toggle(s: &State, touch: bool) -> Option<El> {
     ))
 }
 
+/// Why the page is not there, with the way to its setting when Remote Access keeps previews off.
+pub(super) fn failure(error: &str) -> El {
+    let off = codenomad_client::previews::PreviewError::Off.i18n_key();
+    if error != t(off) {
+        return rune_theme_codenomad::feedback::error_banner("web-preview-error", error);
+    }
+    let settings = layout::button_tx(t("settings.nav.remote"), false, |s: &mut State, _| {
+        crate::settings::open_project_remote(s);
+    })
+    .key("web-preview-open-remote-access");
+    theme::status_card(error, None, vec![settings])
+}
+
 #[cfg(test)]
 pub(crate) fn view(s: &State) -> El {
     view_with_toolbar(s, false)
@@ -286,7 +299,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     )))]
     let strip = None;
     let content = if let Some(error) = entry.error.as_deref() {
-        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
+        failure(error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

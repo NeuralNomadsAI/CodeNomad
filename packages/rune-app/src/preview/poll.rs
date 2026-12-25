@@ -67,6 +67,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Some(Ok(Ok(created))) => {
                 let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
                 let resolved = created.resolved_proxy_url(&flight.backend.base);
+                let mut moved = false;
                 let accepted = if let Some(entry) = s.preview.sessions.get_mut(&session_id)
                     && entry.proxy_request_id == flight.request_id
                     && created.session_id == session_id
@@ -84,10 +85,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         entry.bridge = created.bridge.clone();
                     }
                     entry.proxy_backend = Some(flight.backend.clone());
+                    if flight.host_page && created.target_url != entry.target_url {
+                        entry.adopt_host_page(created.target_url.clone());
+                        moved = true;
+                    }
                     true
                 } else {
                     false
                 };
+                if moved {
+                    s.preview.note_history_changed(&session_id);
+                }
                 if !accepted {
                     if let Some(entry) = s.preview.sessions.get_mut(&session_id)
                         && entry.proxy_request_id == flight.request_id
