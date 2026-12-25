@@ -108,7 +108,7 @@ fn parked_held_session(
     let lease = Lease {
         id: lease_id,
         params: json!({ "sessionID": session }),
-        binding: session_backend,
+        holder: (tab.to_owned(), session_backend),
         view: View::Main,
         page: page.clone(),
         registration: format!("reg-{session}"),
@@ -259,7 +259,7 @@ fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
     };
     s.preview
         .native_browser_hold
-        .seed_passive_hold_for_test(&tab, fifth_backend);
+        .seed_passive_hold_for_test(&tab, fifth_backend.clone());
     let (reply_tx, reply_rx) = bounded(1);
     bridge
         .delivery
@@ -270,7 +270,7 @@ fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
                 "sessionID": "ses_4",
                 "command": { "action": "open", "url": "https://example.test/4" },
             }),
-            binding: None,
+            holder: (tab.clone(), fifth_backend),
             expires: Instant::now() + Duration::from_secs(30),
             cancelled: Arc::new(|| false),
             reply: reply_tx,
@@ -343,7 +343,7 @@ fn start_history(
     let request = Request {
         method: "browser.execute".into(),
         params: json!({"sessionID":backend.session, "target":s.preview.platform.document().witness(), "command":{"action":action}}),
-        binding: Some(backend.clone()),
+        holder: (super::super::active_tab_key(s), backend.clone()),
         expires: Instant::now() + Duration::from_secs(30),
         cancelled: Arc::new(|| false),
         reply,
@@ -677,7 +677,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
         .try_send(Message::Request(Request {
             method: "browser.execute".into(),
             params: json!({"sessionID":session, "command":{"action":"open","url":url}}),
-            binding: Some(backend.clone()),
+            holder: (tab.clone(), backend.clone()),
             expires: Instant::now() + Duration::from_secs(30),
             cancelled: Arc::new(|| false),
             reply,
@@ -712,7 +712,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
             .try_send(Message::Request(Request {
                 method: "browser.probe".into(),
                 params: json!({"sessionID":session}),
-                binding: Some(backend.clone()),
+                holder: (tab.clone(), backend.clone()),
                 expires: Instant::now() + Duration::from_secs(5),
                 cancelled: Arc::new(|| false),
                 reply,
@@ -803,7 +803,7 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
                     request: Request {
                         method: "browser.execute".into(),
                         params: json!({ "sessionID": "ses_flight" }),
-                        binding: None,
+                        holder: (tab.clone(), backend.clone()),
                         expires: Instant::now() - Duration::from_secs(1),
                         cancelled: Arc::new(|| false),
                         reply: reply_tx,
@@ -851,11 +851,12 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     child.document_mut().url = "https://child.test/".into();
     let child_target = child.document().witness();
     s.preview.platform.popups.push(child);
+    let holder = (super::super::active_tab_key(&s), backend.clone());
 
     let routed = route(
         &s,
         &json!({ "sessionID": backend.session, "target": child_target }),
-        Some(&backend),
+        &holder,
     );
     assert!(matches!(
         routed,
@@ -866,7 +867,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let malformed = route(
         &s,
         &json!({ "sessionID": backend.session, "target": "malformed-without-colon" }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(malformed.err(), Some("Browser preview target changed"));
 
@@ -875,7 +876,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let missing = route(
         &s,
         &json!({ "sessionID": backend.session, "target": child_target }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(missing.err(), Some("Browser preview target changed"));
 
@@ -893,7 +894,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let proxied_child = route(
         &s,
         &json!({ "sessionID": backend.session, "target": second_target }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(proxied_child.err(), Some("Browser preview target changed"));
 

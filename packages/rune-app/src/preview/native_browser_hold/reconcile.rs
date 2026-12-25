@@ -49,45 +49,35 @@ fn scoped_backend(project: &Backend, session: &str) -> Backend {
     }
 }
 
-/// Recheck the live occurrence, including between hold reconciliation and command dispatch.
-/// A tab's hold serves that tab's page only; among several, one with an open page and then the
-/// active tab come first.
+/// The binding of the hold serving a docked page. Rechecks the live occurrence, including
+/// between hold reconciliation and command dispatch.
 pub(in crate::preview) fn docked_target(
     s: &State,
-    session: &str,
+    page: &PreviewKey,
     accepts: impl Fn(&Backend) -> bool,
-) -> Option<(Backend, String)> {
+) -> Option<Backend> {
+    let session = page.session.as_str();
     if super::super::active_session_id(s).as_deref() == Some(session) && s.placement_pending() {
         return None;
     }
-    let active_tab = super::super::active_tab_key(s);
     s.preview
         .native_browser_hold
         .0
         .iter()
-        .filter_map(|(tab, hold)| {
-            let active = hold.0.as_ref()?;
-            let live = active.backend.session == session
-                && accepts(&active.backend)
-                && !super::super::detached::is_detached(s, &PreviewKey::new(tab.as_str(), session))
+        .filter(|(tab, _)| *tab == page.tab)
+        .filter_map(|(_, hold)| hold.0.as_ref())
+        .map(|active| &active.backend)
+        .find(|held| {
+            held.session == session
+                && accepts(held)
                 && s.workspace
                     .iter()
                     .flat_map(|ui| ui.browser_projects(s))
-                    .any(|(key, backend)| {
-                        key == tab
-                            && same_target(&scoped_backend(&backend, session), &active.backend)
-                    });
-            live.then(|| (active.backend.clone(), tab.clone()))
+                    .any(|(key, project)| {
+                        key == page.tab && same_target(&scoped_backend(&project, session), held)
+                    })
         })
-        .max_by_key(|(_, tab)| {
-            let page = PreviewKey::new(tab.as_str(), session);
-            let open = s
-                .preview
-                .sessions
-                .get(&page)
-                .is_some_and(|entry| entry.open);
-            (open, *tab == active_tab)
-        })
+        .cloned()
 }
 
 pub(crate) fn sync(s: &mut State) {
@@ -197,7 +187,8 @@ pub(crate) fn sync(s: &mut State) {
             s,
             &PreviewKey::new(tab.as_str(), backend.session.as_str()),
         );
-        hold.sync(Some(backend), delivery.clone(), (idle, has_preview));
+        let served = delivery.clone().map(|delivery| (tab.clone(), delivery));
+        hold.sync(Some(backend), served, (idle, has_preview));
         next.push((tab, hold));
     }
     s.preview.native_browser_hold.0 = next;

@@ -121,51 +121,86 @@ fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
     crate::workspace::bound(&mut s, &next);
     s.composer.picker.bind(next);
     sync(&mut s);
-    assert!(docked_target(&s, session, |_| true).is_none());
+    assert!(docked_target(&s, &page, |_| true).is_none());
 }
 
-/// Two tabs of one folder have their own workspace, hence their own hold. The second is active.
+/// Two tabs showing one conversation of one workspace, each with its own hold. The second is
+/// active.
 fn two_held_tabs() -> State {
     let mut s = shown("http://127.0.0.1:9/");
     s.phase = crate::Phase::Ready;
-    let first = target(&s).unwrap();
+    let backend = target(&s).unwrap();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
     crate::workspace::new_tab(&mut s, &mut rune::Tx::default());
-    let project = crate::catalog::Project {
-        id: "ws-2".into(),
-        path: "/project".into(),
-        temporary: false,
-    };
-    let mut second = first.clone();
-    second.workspace = project.id.clone();
     let launcher = s.screen.launcher_mut().unwrap();
-    launcher.connection = Some(second.clone());
+    launcher.connection = Some(backend.clone());
     launcher.project = Some(project.clone());
     crate::workspace::opened(&mut s, &project);
-    crate::workspace::bound(&mut s, &second);
+    crate::workspace::bound(&mut s, &backend);
+    s.composer.picker.bind(backend.clone());
     s.show_chat();
     let holds = &mut s.preview.native_browser_hold;
-    holds.seed_passive_hold_for_test("tab-0", first);
-    holds.seed_passive_hold_for_test("tab-1", second);
+    holds.seed_passive_hold_for_test("tab-0", backend.clone());
+    holds.seed_passive_hold_for_test("tab-1", backend);
     s
 }
 
 #[test]
-fn a_closed_preview_does_not_come_before_the_active_tab() {
+fn each_tab_hold_serves_its_own_page_of_a_conversation() {
     let mut s = two_held_tabs();
-    let closed = crate::preview::SessionPreview::new("https://example.test/".into(), false);
-    let page = crate::preview::PreviewKey::new("tab-0", "ses_first");
-    s.preview.sessions.insert(page, closed);
-    let served = docked_target(&s, "ses_first", |_| true);
-    assert_eq!(served.map(|(_, tab)| tab).as_deref(), Some("tab-1"));
+    let backend = target(&s).unwrap();
+    let pages = ["tab-0", "tab-1"].map(|tab| super::super::PreviewKey::new(tab, "ses_first"));
+    let entry = super::super::SessionPreview::new("http://localhost:3000/".into(), false);
+    s.preview.sessions.insert(pages[1].clone(), entry);
+    // The background tab keeps its hold through the reconciliations of the other one.
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    s.preview
+        .native_browser_hold
+        .set_recent_activity_for_test("ses_first", Some(until));
+    let bridge = super::super::native_browser_bridge::Bridge::attach(s.wake.clone());
+    let delivery = bridge.delivery();
+    s.preview.native_browser_bridge = Some(bridge);
+    let mut rt = rune::Runtime::new(
+        s,
+        |_, _| rune::el(),
+        (960.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.update(super::super::detached::detach_active);
+    assert!(super::super::detached::is_detached(&rt.state, &pages[1]));
+    for page in &pages {
+        let command = serde_json::json!({
+            "method": "browser.execute",
+            "deadline": u64::MAX,
+            "params": {
+                "sessionID": "ses_first",
+                "command": {"action": "open", "url": format!("http://localhost:3000/{}", page.tab)},
+            },
+        });
+        let (_stop, stopped) = bounded(1);
+        let mut answer =
+            std::pin::pin!(delivery.from_relay(&page.tab, &backend, &command, stopped));
+        // The first poll sends the command; the application serves it on its next turn.
+        platform::block_on(std::future::poll_fn(|cx| {
+            let _ = answer.as_mut().poll(cx);
+            std::task::Poll::Ready(())
+        }));
+        rt.update(|s, tx| {
+            let _ = super::super::native_browser_bridge::poll(s, tx);
+        });
+    }
+    for page in &pages {
+        assert_eq!(
+            rt.state.preview.sessions[page].target_url,
+            format!("http://localhost:3000/{}", page.tab)
+        );
+    }
 }
 
-#[test]
-fn each_tab_hold_serves_its_own_page_of_a_conversation() {
-    let s = two_held_tabs();
-    for (tab, workspace) in [("tab-0", "ws-1"), ("tab-1", "ws-2")] {
-        let served = docked_target(&s, "ses_first", |b| b.workspace == workspace);
-        assert_eq!(served.map(|(_, tab)| tab).as_deref(), Some(tab));
-    }
+/// The docked binding serving the first tab's page of `session`.
+fn first_tab_target(s: &State, session: &str) -> Option<Backend> {
+    let page = super::super::PreviewKey::new("tab-0", session);
+    docked_target(s, &page, |_| true)
 }
 
 #[test]
@@ -226,7 +261,7 @@ fn background_activity_keeps_its_hold_and_switching_releases_an_unused_one() {
         let (mission, body) = request(&listener).await;
         assert_eq!(body["sessionId"], "ses_mission");
         assert_eq!(body["idle"], false);
-        let (mut second, _) = docked_target(&s, "ses_mission", |_| true).unwrap();
+        let mut second = first_tab_target(&s, "ses_mission").unwrap();
         second.session = "ses_second".into();
         crate::workspace::bound(&mut s, &second);
         s.composer.picker.bind(second);
@@ -242,11 +277,11 @@ fn background_activity_keeps_its_hold_and_switching_releases_an_unused_one() {
             .find(|(_, body)| body["sessionId"] == "ses_second")
             .unwrap()
             .0;
-        assert!(docked_target(&s, "ses_mission", |_| true).is_some());
-        assert!(docked_target(&s, "ses_first", |_| true).is_none());
-        assert!(docked_target(&s, "ses_unknown", |_| true).is_none());
+        assert!(first_tab_target(&s, "ses_mission").is_some());
+        assert!(first_tab_target(&s, "ses_first").is_none());
+        assert!(first_tab_target(&s, "ses_unknown").is_none());
         s.stream_offline = true;
-        assert!(docked_target(&s, "ses_mission", |_| true).is_none());
+        assert!(first_tab_target(&s, "ses_mission").is_none());
         sync(&mut s);
         let mut releases = Vec::new();
         for _ in 0..2 {

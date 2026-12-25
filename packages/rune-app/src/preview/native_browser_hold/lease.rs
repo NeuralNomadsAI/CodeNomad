@@ -36,7 +36,7 @@ impl ViewHold {
     pub(super) fn sync(
         &mut self,
         desired: Option<Backend>,
-        delivery: Option<Delivery>,
+        delivery: Option<(String, Delivery)>,
         status: (bool, bool),
     ) {
         if let Some((active, _)) = self
@@ -91,16 +91,17 @@ pub(super) async fn serve(
     backend: &Backend,
     id: &str,
     stopped: Receiver<()>,
-    delivery: Option<Delivery>,
+    delivery: Option<(String, Delivery)>,
 ) {
     let mut consecutive_errors: u32 = 0;
     while !stopped.is_closed() {
         match next_native_browser_request(backend, id).await {
             Ok(Some(command)) if !stopped.is_closed() => {
                 consecutive_errors = 0;
-                if let (Some(request), Some(delivery)) = (command["id"].as_str(), &delivery) {
+                if let (Some(request), Some((tab, delivery))) = (command["id"].as_str(), &delivery)
+                {
                     let result = delivery
-                        .from_relay(backend, &command, stopped.clone())
+                        .from_relay(tab, backend, &command, stopped.clone())
                         .await;
                     if !stopped.is_closed() {
                         let _ = answer_native_browser_request(backend, id, request, result).await;

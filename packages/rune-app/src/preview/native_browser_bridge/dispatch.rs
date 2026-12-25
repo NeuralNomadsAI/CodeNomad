@@ -20,9 +20,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
     let mut stale = Work::default();
     let work = match &step {
         // A refused request keeps the stale slot and is answered below.
-        PageStep::Begin {
-            params, binding, ..
-        } => route(s, params, binding.as_ref())
+        PageStep::Begin { params, holder, .. } => route(s, params, holder)
             .ok()
             .map(|(_, _, page)| bridge.pages.entry(page).or_default()),
         PageStep::Check { lease, .. }
@@ -39,7 +37,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
     match step {
         PageStep::Begin {
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             reply,
@@ -48,7 +46,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview request expired".into()));
                 return;
             }
-            let (backend, view, page) = match route(s, &params, binding.as_ref()) {
+            let (backend, view, page) = match route(s, &params, &holder) {
                 Ok(target) => target,
                 Err(message) => {
                     let _ = reply.try_send(Err(message.into()));
@@ -90,7 +88,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             work.lease = Some(Lease {
                 id,
                 params,
-                binding: backend.clone(),
+                holder,
                 view,
                 page,
                 registration,
@@ -328,20 +326,14 @@ fn describe(host: &PlatformHost) -> serde_json::Value {
         "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
 }
 
-pub(super) fn dispatch(
-    s: &mut State,
-    tx: &mut Tx,
-    bridge: &mut Bridge,
-    mut request: Request,
-) -> bool {
-    let (backend, view, page) = match route(s, &request.params, request.binding.as_ref()) {
+pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
+    let (backend, view, page) = match route(s, &request.params, &request.holder) {
         Ok(target) => target,
         Err(message) => {
             request.answer(Err(message.into()));
             return false;
         }
     };
-    request.binding = Some(backend.clone());
     let work = bridge.pages.entry(page.clone()).or_default();
     let empty = Document::default();
     let doc = platform(s, &view, &page).map_or(&empty, PlatformHost::document);

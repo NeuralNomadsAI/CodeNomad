@@ -31,8 +31,7 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         // The native guest can move during an outstanding page operation or navigation.
         // Routing still checks the binding, registration and document at completion.
         if let Some(mut flight) = work.flight.take() {
-            if let Ok((_, view, _)) =
-                route(s, &flight.request.params, flight.request.binding.as_ref())
+            if let Ok((_, view, _)) = route(s, &flight.request.params, &flight.request.holder)
                 && view.same_target_class(&flight.view)
             {
                 flight.view = view;
@@ -43,7 +42,7 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if let Some(mut lease) = work.lease.take() {
-            if let Ok((_, view, _)) = route(s, &lease.params, Some(&lease.binding))
+            if let Ok((_, view, _)) = route(s, &lease.params, &lease.holder)
                 && view.same_target_class(&lease.view)
             {
                 lease.view = view;
@@ -108,9 +107,8 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
 }
 
 pub(super) fn lease_valid(s: &State, lease: &Lease, allow_changed: bool) -> bool {
-    let owned = route(s, &lease.params, Some(&lease.binding)).is_ok_and(|(backend, view, page)| {
+    let owned = route(s, &lease.params, &lease.holder).is_ok_and(|(backend, view, page)| {
         view == lease.view
-            && page == lease.page
             && is_target(s, &view, &page)
             && preview_connection_matches(s, &page, &backend)
     });
@@ -256,11 +254,11 @@ pub(super) fn preview_connection_matches(s: &State, page: &PreviewKey, backend: 
 }
 
 pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
-    let current = route(s, &flight.request.params, flight.request.binding.as_ref()).ok();
+    let current = route(s, &flight.request.params, &flight.request.holder).ok();
     if !flight.request.live()
         || !current
             .as_ref()
-            .is_some_and(|(_, view, page)| *view == flight.view && *page == flight.page)
+            .is_some_and(|(_, view, _)| *view == flight.view)
     {
         flight
             .request

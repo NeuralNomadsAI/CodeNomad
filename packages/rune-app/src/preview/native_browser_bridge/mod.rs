@@ -1,4 +1,4 @@
-//! Private parent-channel requests for Rune's session-owned native previews.
+//! Hold-channel commands for Rune's native previews, each for the page of its hold's tab.
 mod dispatch;
 mod document;
 mod poll;
@@ -13,7 +13,7 @@ use poll::allows_workspace;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -34,6 +34,8 @@ use crate::{State, backend::Backend};
 const CAPACITY: usize = 32;
 type Reply = Result<Value, String>;
 type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
+/// The tab and binding of the hold that received a command.
+type Holder = (String, Backend);
 
 enum Message {
     Request(Request),
@@ -43,7 +45,7 @@ enum Message {
 enum PageStep {
     Begin {
         params: Value,
-        binding: Option<Backend>,
+        holder: Holder,
         expires: Instant,
         cancelled: Cancelled,
         reply: Sender<Result<(u64, PageBegin), String>>,
@@ -81,7 +83,7 @@ enum PageStep {
 struct Request {
     method: String,
     params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
     reply: Sender<Reply>,
@@ -100,20 +102,10 @@ impl Request {
 #[derive(Clone)]
 pub(super) struct Delivery(Sender<Message>, Wake);
 
-static CHANNEL: Mutex<Option<Delivery>> = Mutex::new(None);
-
-pub(crate) fn accept(method: &str, params: Value, expires: Instant, cancelled: Cancelled) -> Reply {
-    let delivery = CHANNEL
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("Browser preview window is unavailable")?;
-    crate::platform::block_on(submit(&delivery, method, params, None, expires, cancelled))
-}
-
 impl Delivery {
     pub(super) async fn from_relay(
         &self,
+        tab: &str,
         backend: &Backend,
         command: &Value,
         stopped: Receiver<()>,
@@ -133,7 +125,7 @@ impl Delivery {
             self,
             method,
             command["params"].clone(),
-            Some(backend.clone()),
+            (tab.to_owned(), backend.clone()),
             expires,
             Arc::new(move || stopped.is_closed()),
         )
@@ -145,7 +137,7 @@ async fn submit(
     delivery: &Delivery,
     method: &str,
     mut params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
 ) -> Reply {
@@ -164,7 +156,7 @@ async fn submit(
             sender,
             wake,
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             dropped,
@@ -177,7 +169,7 @@ async fn submit(
         .try_send(Message::Request(Request {
             method: method.to_owned(),
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             reply,
@@ -196,7 +188,7 @@ struct BridgeRunner {
     sender: Sender<Message>,
     wake: Wake,
     params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
     dropped: Arc<AtomicBool>,
@@ -247,7 +239,7 @@ impl PageRunner for BridgeRunner {
             .round_trip(
                 PageStep::Begin {
                     params: self.params.clone(),
-                    binding: self.binding.clone(),
+                    holder: self.holder.clone(),
                     expires: self.expires,
                     cancelled: self.cancelled.clone(),
                     reply,
@@ -366,7 +358,7 @@ struct Work {
 struct Lease {
     id: u64,
     params: Value,
-    binding: Backend,
+    holder: Holder,
     view: View,
     page: PreviewKey,
     registration: String,
@@ -453,15 +445,15 @@ impl View {
     }
 }
 
-/// The request's binding, view and page: the floating window serves its page first.
+/// The request's binding, view and page, always the page of the holder's tab.
 /// Never falls back to the root view if `params["target"]` names a missing, malformed, or
 /// proxied child registration.
 fn route(
     s: &State,
     params: &Value,
-    binding: Option<&Backend>,
+    holder: &Holder,
 ) -> Result<(Backend, View, PreviewKey), &'static str> {
-    let Some((backend, root, page)) = root_route(s, params, binding) else {
+    let Some((backend, root, page)) = root_route(s, params, holder) else {
         return Err("No connected desktop window has the owning project tab");
     };
     if let Some(raw_target) = params.get("target").filter(|v| !v.is_null()) {
@@ -500,23 +492,20 @@ fn route(
 fn root_route(
     s: &State,
     params: &Value,
-    binding: Option<&Backend>,
+    (tab, bound): &Holder,
 ) -> Option<(Backend, View, PreviewKey)> {
     let session = params["sessionID"].as_str()?;
+    let page = PreviewKey::new(tab.as_str(), session);
     let matches = |b: &Backend| {
         b.session == session
             && allows_workspace(params, &b.workspace)
-            && binding.map_or_else(
-                || !b.client.relayed(),
-                |bound| native_browser_hold::same_target(bound, b),
-            )
+            && native_browser_hold::same_target(bound, b)
     };
-    if let Some(backend) = super::detached::hold_target(s).filter(matches) {
-        let page = s.preview.detached.as_ref()?.page.clone();
+    if s.preview.detached.as_ref().is_some_and(|d| d.page == page) {
+        let backend = super::detached::hold_target(s).filter(matches)?;
         return Some((backend, View::Floating, page));
     }
-    native_browser_hold::docked_target(s, session, matches)
-        .map(|(b, tab)| (b, View::Main, PreviewKey::new(tab, session)))
+    native_browser_hold::docked_target(s, &page, matches).map(|b| (b, View::Main, page))
 }
 
 fn platform<'a>(s: &'a State, view: &View, page: &PreviewKey) -> Option<&'a PlatformHost> {
@@ -577,11 +566,8 @@ fn is_target(s: &State, view: &View, page: &PreviewKey) -> bool {
 impl Bridge {
     pub(super) fn attach(wake: Wake) -> Self {
         let (sender, inbox) = bounded(CAPACITY);
-        let delivery = Delivery(sender, wake);
-        *CHANNEL.lock().unwrap() = Some(delivery.clone());
-        crate::platform::host::register_browser_bridge(accept);
         Self {
-            delivery,
+            delivery: Delivery(sender, wake),
             inbox,
             pages: HashMap::new(),
             next_lease: 0,
@@ -601,18 +587,5 @@ impl Bridge {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
         !self.pages.is_empty()
-    }
-}
-
-impl Drop for Bridge {
-    fn drop(&mut self) {
-        self.inbox.close();
-        let mut channel = CHANNEL.lock().unwrap();
-        if channel
-            .as_ref()
-            .is_some_and(|delivery| delivery.0.is_closed())
-        {
-            channel.take();
-        }
     }
 }
