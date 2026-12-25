@@ -1,10 +1,12 @@
-//! A folder that does not open, or does not come back, because OpenCode must be updated first.
-//! While the refusal shows, the shared service is read again each time it can have changed, and the
-//! folder is tried again once the running service is seen going from too old to recent enough.
+//! A folder that does not open, or does not come back, because OpenCode must be installed or updated
+//! first. While the refusal shows, the shared service is read again each time it can have changed, and
+//! the folder is tried again once OpenCode is installed, or once the running service is seen going from
+//! too old to recent enough.
 use super::Launcher;
 use crate::{Phase, State, backend::Backend, platform, settings, strings};
 use codenomad_client::{
-    Receiver, Sender, TryRecvError, bounded, catalog::CreationRefused,
+    Receiver, Sender, TryRecvError, bounded,
+    catalog::{CreationRefused, RefusedOpenCode},
     settings::servers::RemoteAdmissionError,
 };
 use rune::{El, Tx, col, text};
@@ -19,7 +21,7 @@ use std::{error::Error, fmt, rc::Rc};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-/// `Launcher::error` while the OpenCode update is what the folder needs.
+/// `Launcher::error` while OpenCode is what the folder needs.
 const KEY: &str = "rune.opencode_update_required";
 
 type BoxError = Box<dyn Error + Send + Sync>;
@@ -29,18 +31,17 @@ type Read = (Sender<()>, Receiver<settings::Service>);
 
 /// A failed job's label, with the OpenCode refusal that caused it.
 #[derive(Clone, Debug)]
-pub(super) struct Outdated {
+pub(super) struct NeedsOpenCode {
     label: &'static str,
-    installed: String,
-    minimum: Option<String>,
+    opencode: RefusedOpenCode,
 }
 
-impl fmt::Display for Outdated {
+impl fmt::Display for NeedsOpenCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.label)
     }
 }
-impl Error for Outdated {}
+impl Error for NeedsOpenCode {}
 
 /// What was refused.
 #[derive(Clone)]
@@ -56,8 +57,10 @@ pub(super) struct Refusal {
     refused: Refused,
     /// The shared service as last read: by the refusal itself, then by each status.
     service: settings::Service,
-    /// The running service was read too old, and no retry has followed that yet.
+    /// The service was read missing or too old, and no retry has followed that yet.
     behind: bool,
+    /// OpenCode was read missing: once installed, opening the folder starts it.
+    missing: bool,
     read: Option<Read>,
     restart: Option<settings::Restart>,
     restart_failed: bool,
@@ -68,6 +71,7 @@ pub(super) struct Refusal {
 impl Refusal {
     fn saw(&mut self, service: settings::Service) {
         self.behind |= service.is_behind();
+        self.missing |= service == settings::Service::Missing;
         self.service = service;
     }
 }
@@ -76,23 +80,19 @@ impl Refusal {
 pub(super) fn job_error(label: &'static str, error: BoxError) -> BoxError {
     match error
         .downcast_ref::<CreationRefused>()
-        .and_then(|refused| refused.opencode_update.clone())
+        .and_then(|refused| refused.opencode.clone())
     {
-        Some((installed, minimum)) => Box::new(Outdated {
-            label,
-            installed,
-            minimum,
-        }),
+        Some(opencode) => Box::new(NeedsOpenCode { label, opencode }),
         None => label.into(),
     }
 }
 
-/// Makes the update the launcher's failure when the job failed for that reason.
+/// Makes OpenCode the launcher's failure when the job failed for that reason.
 pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
-    let Some(outdated) = error.downcast_ref::<Outdated>() else {
+    let Some(needs) = error.downcast_ref::<NeedsOpenCode>() else {
         return;
     };
-    let refused = if outdated.label == "rune.restore_error" {
+    let refused = if needs.label == "rune.restore_error" {
         Refused::Restore
     } else if temporary {
         Refused::Temporary
@@ -105,14 +105,17 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
         last.refused = refused;
         return;
     }
-    let version = outdated.installed.clone();
-    let service = match outdated.minimum.clone() {
-        Some(minimum) => settings::Service::Outdated {
+    let service = match needs.opencode.clone() {
+        RefusedOpenCode::Missing => settings::Service::Missing,
+        RefusedOpenCode::Outdated {
+            installed: version,
+            minimum: Some(minimum),
+        } => settings::Service::Outdated {
             version,
             minimum,
             running: false,
         },
-        None => settings::Service::Unusable {
+        RefusedOpenCode::Outdated { minimum: None, .. } => settings::Service::Unusable {
             said: "settings.opencode.setup.update_required",
             running: false,
         },
@@ -121,6 +124,7 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
         refused,
         service,
         behind: false,
+        missing: false,
         read: None,
         restart: None,
         restart_failed: false,
@@ -271,7 +275,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(refusal) = &mut l.opencode_update else {
         return changed;
     };
-    let ready = matches!(refusal.service, settings::Service::Ready(_));
+    let ready = match refusal.service {
+        settings::Service::Ready(_) => true,
+        settings::Service::Stopped(_) => refusal.missing,
+        _ => false,
+    };
     if !(free && !pending && ready && refusal.behind && refusal.restart.is_none()) {
         return changed;
     }
@@ -304,6 +312,7 @@ fn message(l: &Launcher, key: &'static str) -> String {
     };
     let format = |name, params: &[(&str, &str)]| catalogue::format(strings::locale(), name, params);
     match &refusal.service {
+        settings::Service::Missing => strings::t("settings.opencode.setup.missing").into(),
         settings::Service::Outdated {
             version, minimum, ..
         } => format(KEY, &[("version", version), ("minimum", minimum)]),
@@ -330,9 +339,9 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
             .role("status")
     };
     let state = match refusal.service {
-        settings::Service::Outdated { .. } | settings::Service::Unusable { .. } => {
-            inline_error(message(l, key))
-        }
+        settings::Service::Missing
+        | settings::Service::Outdated { .. }
+        | settings::Service::Unusable { .. } => inline_error(message(l, key)),
         _ => line(message(l, key)),
     };
     let mut notice = col()
@@ -369,7 +378,8 @@ pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
             )
             .key("launcher-opencode-restart"),
         ],
-        settings::Service::Outdated { .. }
+        settings::Service::Missing
+        | settings::Service::Outdated { .. }
         | settings::Service::Unusable { .. }
         | settings::Service::Restart { .. } => vec![
             chrome::primary_action(

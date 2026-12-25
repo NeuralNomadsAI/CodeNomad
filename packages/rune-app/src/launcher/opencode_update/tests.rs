@@ -3,7 +3,7 @@ use crate::{
     files::test_http::{Http, Request, wait_woken, wake_channel},
     launcher, shell,
 };
-use codenomad_client::catalog::CreationRefused;
+use codenomad_client::catalog::{CreationRefused, RefusedOpenCode};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 use std::{sync::mpsc, time::Duration};
@@ -232,6 +232,35 @@ fn a_second_folder_has_its_own_retry() {
 }
 
 #[test]
+fn a_folder_refused_without_opencode_reopens_once_it_is_installed() {
+    let http = Http::attested("update-server", &[]);
+    platform::block_on(async {
+        let mut w = Window::new(http);
+        w.rt.update(|s, tx| {
+            s.screen.launcher_mut().unwrap().folder = rune::TextEdit::new("/repo");
+            launcher::open(s, tx);
+        });
+        let request = w.expect("POST /api/workspaces ").await;
+        let refusal = json!({"error": "opencode_update_required", "reason": "missing"});
+        request.reply(426, refusal).await;
+        w.refused();
+        assert!(w.shows("launcher-opencode-update"));
+        let request = w.expect(STATUS).await;
+        request.reply(200, json!({"state": "missing"})).await;
+        w.until("the status", |rt| {
+            let l = rt.state.screen.launcher().unwrap();
+            l.opencode_update.as_ref().is_some_and(|r| r.read.is_none())
+        });
+        // The installation of Settings leaves the service stopped: opening the folder starts it.
+        w.rt.update(|s, _| s.settings.shared.borrow_mut().opencode_actions += 1);
+        w.step();
+        w.read("stopped").await;
+        let again = w.expect("POST /api/workspaces ").await;
+        assert_eq!(again.body["path"], "/repo");
+    });
+}
+
+#[test]
 fn a_retry_that_cannot_start_leaves_the_notice() {
     let mut s = crate::init();
     s.screen = crate::Screen::Launcher(Box::new(launcher::Launcher::fixture()));
@@ -239,7 +268,7 @@ fn a_retry_that_cannot_start_leaves_the_notice() {
     // Without a server, no temporary folder can be asked for.
     l.connection = None;
     let refused = CreationRefused {
-        opencode_update: Some(("2.4.2".into(), Some("2.6.7".into()))),
+        opencode: Some(RefusedOpenCode::Missing),
     };
     record(l, &job_error("rune.open_error", Box::new(refused)), true);
     let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));

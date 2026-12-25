@@ -51,6 +51,8 @@ For environment overrides, use **Advanced → Environment Variables**.
 2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.6.7**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
+When OpenCode is not installed, opening a project says so and offers **Open OpenCode Settings**. Choose **Install and start OpenCode** there, then the project opens by itself.
+
 When OpenCode is older than the minimum, opening a project shows both versions and offers **Open OpenCode Settings**. After the update, the same message offers **Restart shared service**, then the project opens by itself.
 
 **Restart OpenCode service** is available under **Troubleshooting** and restarts immediately. It interrupts active work in every connected client and retains session history. **Reload OpenCode configuration** also runs immediately; it keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.

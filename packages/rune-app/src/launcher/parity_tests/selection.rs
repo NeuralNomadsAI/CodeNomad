@@ -65,7 +65,7 @@ fn the_update_notice_shows_above_a_conversation_kept_on_screen() {
     let mut s = crate::init();
     crate::gallery::shell::fixture(&mut s);
     let refused = codenomad_client::catalog::CreationRefused {
-        opencode_update: Some(("2.4.2".into(), Some("2.6.7".into()))),
+        opencode: Some(codenomad_client::catalog::RefusedOpenCode::Missing),
     };
     launcher::opencode_update::record(
         s.screen.launcher_mut().unwrap(),

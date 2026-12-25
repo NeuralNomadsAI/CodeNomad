@@ -193,6 +193,8 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
 /// The shared service as last read, for a folder refused because of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Service {
+    /// Nothing is installed.
+    Missing,
     /// The installed release is below the minimum.
     Outdated {
         version: String,
@@ -210,11 +212,13 @@ pub(crate) enum Service {
 }
 
 impl Service {
-    /// The running service was seen too old: seeing it recent enough later is what a restart does.
+    /// Nothing was installed, or the running service was seen too old: seeing a recent enough one
+    /// later is what an installation or a restart does.
     pub(crate) fn is_behind(&self) -> bool {
         matches!(
             self,
-            Self::Restart { .. }
+            Self::Missing
+                | Self::Restart { .. }
                 | Self::Outdated { running: true, .. }
                 | Self::Unusable { running: true, .. }
         )
@@ -245,7 +249,7 @@ impl Service {
                             running,
                         });
                     }
-                    "missing" => "settings.opencode.setup.missing",
+                    "missing" => return Some(Self::Missing),
                     "error" => "settings.opencode.setup.error",
                     // Recent enough, and the running service lacks what CodeNomad needs.
                     _ => "settings.opencode.setup.update_required",
@@ -395,17 +399,16 @@ mod tests {
         );
         assert_eq!(of("ready", "ready"), Some(Service::Ready("2.4.2".into())));
         assert_eq!(of("ready", "error"), None);
+        assert_eq!(of("missing", ""), Some(Service::Missing));
         for (state, service, said) in [
             ("ready", "incompatible", "update_required"),
             ("error", "", "error"),
-            ("missing", "", "missing"),
         ] {
             assert_eq!(
                 of(state, service),
                 Some(Service::Unusable {
                     said: match said {
                         "error" => "settings.opencode.setup.error",
-                        "missing" => "settings.opencode.setup.missing",
                         _ => "settings.opencode.setup.update_required",
                     },
                     running: service == "incompatible",
