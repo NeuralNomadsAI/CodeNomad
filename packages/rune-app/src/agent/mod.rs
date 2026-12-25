@@ -268,7 +268,7 @@ pub struct Ui {
     catalog_generation: u64,
     catalog_directory: Option<String>,
     /// The lists were carried through a reattachment and the new server has not placed them yet.
-    lists_kept: bool,
+    lists_kept: Option<String>,
     models_directory: Option<String>,
     agents_directory: Option<String>,
     providers_directory: Option<String>,
@@ -622,7 +622,7 @@ impl Ui {
             providers_reading: false,
             catalog_generation: 0,
             catalog_directory: None,
-            lists_kept: false,
+            lists_kept: None,
             models_directory: None,
             agents_directory: None,
             providers_directory: None,
@@ -703,6 +703,10 @@ impl Ui {
             || !self.known
             || (!self.online && !stream_disconnected)
             || self.stopping
+    }
+    /// Agents are listed which were not read for this folder, as after a reattachment.
+    pub(crate) fn agents_unread(&self) -> bool {
+        !self.agents.is_empty() && self.agents_directory != self.catalog_directory
     }
     /// A read is in flight, after which the conversation may say otherwise.
     pub(crate) fn refreshing(&self) -> bool {

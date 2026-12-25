@@ -258,7 +258,7 @@ impl Ui {
             replacement.models = std::mem::take(&mut self.models);
             replacement.agents = std::mem::take(&mut self.agents);
             replacement.provider_names = std::mem::take(&mut self.provider_names);
-            replacement.lists_kept = true;
+            replacement.lists_kept = self.catalog_directory.take().or(self.lists_kept.take());
             replacement.mark_unread();
         } else {
             self.retain_edit_provenance();
@@ -515,7 +515,7 @@ impl Ui {
         self.selectable_agents_for(self.is_child)
     }
     pub fn choose_agent_with_model(&mut self, id: String, model: Option<serde_json::Value>) {
-        if self.model_locked() {
+        if self.model_locked() || self.agents_unread() {
             return;
         }
         if !self.selectable_agents().iter().any(|entry| entry.id == id) {
@@ -683,9 +683,10 @@ impl Ui {
             return;
         }
         let dir_changed = self.catalog_directory != catalog_dir;
-        // Without a folder, the lists kept through a reattachment belong to nothing.
-        let orphaned = std::mem::take(&mut self.lists_kept) && catalog_dir.is_none();
-        if dir_changed || orphaned {
+        // Lists kept through a reattachment stay until the new read replaces them, under their
+        // own folder only.
+        let kept = self.lists_kept.take();
+        if kept.or_else(|| self.catalog_directory.clone()) != catalog_dir {
             self.models.clear();
             self.agents.clear();
             self.provider_names.clear();

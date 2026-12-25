@@ -246,8 +246,12 @@ fn commit_agent_choice(
     focus_visible: bool,
     tx: &mut Tx,
 ) -> bool {
-    // While locked, the menu stays and nothing is chosen.
-    if !tx.key_repeat() && agent_can_open(s) {
+    // While locked, or before the list is read again, the menu stays and nothing is chosen.
+    let unread = s
+        .agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::agents_unread);
+    if !tx.key_repeat() && agent_can_open(s) && !unread {
         s.composer.agent_picker = None;
         s.composer.agent_search = TextEdit::new("");
         if let Some(id) = chosen {

@@ -572,8 +572,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         && let Some(agent) = s.agent.as_mut()
         && agent.known
         && agent.online
-        && agent.current_agent.is_none()
-        && agent.agents.is_empty()
+        && (agent.current_agent.is_none() && agent.agents.is_empty() || agent.agents_unread())
     {
         agent.request_agents_once(now, tx);
     }
