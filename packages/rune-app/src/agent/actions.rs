@@ -149,12 +149,15 @@ impl Ui {
     }
 
     pub(super) fn can_reply_permission(&self, permission: &Permission, decision: &str) -> bool {
+        if self.awaits_read(false, &permission.id) {
+            return false;
+        }
         match decision {
             "reject" => self.can_reject_permission(),
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
-                    && permission.detail.is_none()
+                    && permission_diff::detail_reviewed(self, permission)
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
@@ -174,6 +177,49 @@ impl Ui {
             && self.online
             && !self.permissions_lane.busy
             && !self.permissions_lane.reconciling
+    }
+
+    /// Whether a reason for denying can be written, which a reconnection must not interrupt.
+    pub(super) fn can_write_reason(&self) -> bool {
+        !self.scope_missing && !self.permissions_lane.busy && !self.permissions_lane.reconciling
+    }
+
+    /// Marks the requests a reauthentication kept on screen as not read yet.
+    pub(super) fn mark_unread(&mut self) {
+        let own = |session: &str| session == self.handle.session_id;
+        self.unread = self
+            .forms
+            .iter()
+            .filter(|f| match &f.owner {
+                crate::agent_api::FormOwner::Session => false,
+                crate::agent_api::FormOwner::OtherSession(sid) => !sid.is_empty() && !own(sid),
+                // Only what a scan can list again.
+                crate::agent_api::FormOwner::Global(at) => {
+                    at.as_ref().is_some_and(|at| !at.directory.is_empty())
+                }
+            })
+            .map(|f| ((true, f.id.clone()), false))
+            .chain(
+                self.permissions
+                    .iter()
+                    .map(|p| ((false, p.id.clone()), self.is_own_permission(p))),
+            )
+            .collect();
+    }
+
+    /// Kept across a reauthentication and not read since. The conversation's own forms are
+    /// covered by their lane's lock.
+    pub(super) fn awaits_read(&self, form: bool, id: &str) -> bool {
+        let index = if form {
+            &self.external_form_ids
+        } else {
+            &self.external_permission_ids
+        };
+        match self.unread.get(&(form, id.to_owned())) {
+            None => false,
+            Some(true) => !self.permissions_lane.known,
+            Some(false) => !index.values().any(|ids| ids.contains(id)),
+        }
     }
 
     pub fn reply_permission(&mut self, id: String, decision: &str) -> bool {
@@ -334,7 +380,10 @@ impl Ui {
             }
             Action::Permission(..) => {}
             Action::Answer(_, _, _, _, _) | Action::Cancel(_, _) => {
-                if self.forms_locked() {
+                let (Action::Answer(id, ..) | Action::Cancel(id, _)) = &action else {
+                    return;
+                };
+                if self.forms_locked() || self.awaits_read(true, id) {
                     return;
                 }
                 let (settled_id, owner) = match &action {

@@ -128,13 +128,12 @@ export async function journeyBrowser(host, web, report, executablePath){
     const response=(method,pattern)=>page.waitForResponse(r=>r.request().method()===method&&r.ok()&&pattern.test(new URL(r.url()).pathname))
     const left='window.menu.leftPanel', right='window.menu.rightPanel'
     const preview=()=>button(`${label('filesPanel.viewer')} · ${filename}`)
+    const browse=named('region',label('folderSelection.browseMenu.title'))
     await step('launch',async()=>{
       await boot()
-      await button(label('folderSelection.servers.dialog.connect')).waitFor()
+      await browse.waitFor()
     })
     await step('open-project',async()=>{
-      await press(button(label('folderSelection.servers.dialog.connect')))
-      const browse=named('region',label('folderSelection.browseMenu.title'))
       const fsLoad=target=>page.waitForResponse(r=>{
         const url=new URL(r.url())
         return r.request().method()==='GET'&&r.ok()&&url.pathname==='/api/filesystem'
@@ -273,11 +272,9 @@ export async function journeyBrowser(host, web, report, executablePath){
       const back=button(label('gitPanel.backChat'))
       if(await back.count())await press(back)
       // A browser reload closes the renderer and retains this tab's sessionStorage for restoration.
-      await page.reload({waitUntil:'domcontentloaded',timeout:60000})
-      await button(label('folderSelection.servers.dialog.connect')).waitFor()
       const restored=page.waitForResponse(r=>r.ok()&&r.url().endsWith('/session-history/window')&&r.request().postDataJSON()?.sessionID===id)
       void restored.catch(()=>{})
-      await press(button(label('folderSelection.servers.dialog.connect')))
+      await page.reload({waitUntil:'domcontentloaded',timeout:60000})
       await restored
       await named('heading',title).waitFor()
       await text(reply).waitFor()

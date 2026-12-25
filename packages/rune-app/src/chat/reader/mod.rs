@@ -67,16 +67,28 @@ pub(crate) struct Reader {
     generation: u64,
     prefetched: Option<Box<PrefetchedWindow>>,
     fast_tail: Option<Box<FastTailWindow>>,
-    provisional: Option<codenomad_client::backend::HistoryFence>,
+    /// `Some(None)`: its fence closed, and the rows it showed are still on screen.
+    provisional: Option<Option<codenomad_client::backend::HistoryFence>>,
     provisional_window: Option<Box<codenomad_client::backend::WindowFence>>,
     provisional_empty: bool,
     cached_preview: bool,
     unhydrated_preview: bool,
     fast_tail_preview: bool,
+    /// The last messages were asked for once, the window having given up.
+    asked_last_messages: bool,
+    /// A read of them was lost, or none was made.
+    read_again: bool,
+    /// A lost read of them was already made again.
+    retried_last_messages: bool,
+    /// Rows with live text before a window: a reading does not overwrite them.
+    live_rows: std::collections::HashSet<String>,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(crate) pending_placement: bool,
     cold_initial: bool,
     first_draw: Option<rune::Live<[f32; 4]>>,
+    /// The history changed under the reader: until the conversation is opened again, only where it
+    /// is read gets recorded.
+    pub(crate) history_changed: bool,
     pub(crate) snapshot_scope: Option<
         Box<(
             super::session_cache::Scope,
@@ -104,8 +116,12 @@ pub(crate) struct Reader {
     offline_send: bool,
     reconnect_sync_pending: bool,
     pending_scroll: bool,
+    /// A conversation is opened on its saved place, with no row on screen yet.
+    opening_place: bool,
     gap: bool,
     parked: bool,
+    /// The history can never be read: the conversation is what is sent and received from now on.
+    unreadable: bool,
     activity: Option<(bool, u64)>,
     settling: bool,
     settled_inbox: Vec<String>,
@@ -124,6 +140,8 @@ struct FastTailWindow {
     response: Receiver<codenomad_client::backend::PrefetchedTailPage>,
     fence: codenomad_client::backend::WindowFence,
     revert_boundary: Option<String>,
+    /// The demand and connection it was asked for.
+    asked_at: (u64, u64),
 }
 
 impl Reader {
@@ -168,10 +186,15 @@ impl Reader {
                 cached_preview: false,
                 unhydrated_preview: false,
                 fast_tail_preview: false,
+                asked_last_messages: false,
+                read_again: false,
+                retried_last_messages: false,
+                live_rows: Default::default(),
                 tail_fallback: None,
                 pending_placement: false,
                 cold_initial: false,
                 first_draw: None,
+                history_changed: false,
                 snapshot_scope: None,
                 cached_context_avail: None,
                 selection_suspended: false,
@@ -194,8 +217,10 @@ impl Reader {
                 offline_send: false,
                 reconnect_sync_pending: false,
                 pending_scroll: false,
+                opening_place: false,
                 gap: false,
                 parked: false,
+                unreadable: false,
                 activity: None,
                 settling: false,
                 settled_inbox: Vec::new(),
@@ -254,14 +279,28 @@ impl Reader {
     }
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
-        self.cold_initial
-            || self.pending_placement
-            || (!self.installed && self.provisional.is_some())
-            || self.hidden
-            || self.gap
-            || self.parked
-            || self.settling
-            || (self.resume_pending && (!self.installed || !(stream_offline && self.offline_send)))
+        // Nothing is waited for when no window will ever come.
+        self.hidden
+            || !self.unreadable
+                && (self.cold_initial
+                    || self.pending_placement
+                    || (!self.installed && self.provisional.is_some())
+                    || self.gap
+                    || self.parked
+                    || self.settling
+                    || (self.resume_pending
+                        && (!self.installed || !(stream_offline && self.offline_send))))
+    }
+
+    /// Whether the rows on screen cannot be forked after or edited from. Both name one message, so
+    /// a window short of the end, or a read of the end that failed or is not settled, holds back a
+    /// send but not them. A window being read again may be out of date.
+    pub(crate) fn blocks_message_actions(&self) -> bool {
+        self.hidden || self.cold_initial || self.resume_pending || (self.parked && !self.installed)
+    }
+
+    pub(crate) fn unreadable(&self) -> bool {
+        self.unreadable
     }
 
     pub(crate) fn is_installed(&self) -> bool {
@@ -312,8 +351,8 @@ mod reconcile;
 mod sync;
 
 pub(crate) use lifecycle::{
-    follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume,
-    retry, suspend,
+    follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change,
+    release_position, resume, retry, suspend,
 };
 pub(super) use lifecycle::{refresh_after_message_action, refresh_window, suspend_unbound};
 pub(crate) use pages::install_page;

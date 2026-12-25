@@ -1,189 +1,174 @@
 # Missionen
 
-Eine Mission verbindet ein Ziel, eine Koordinator-Unterhaltung, Aufgaben und Ergebnisse. Öffnen Sie **Missionen** im rechten Panel.
+Eine Mission ist für Arbeit, die für eine Unterhaltung zu groß ist. Sie geben ein Ziel vor, ein Koordinator-Agent teilt es in Aufgaben für andere Agenten auf und berichtet, wenn die Arbeit erledigt ist.
 
-Der Tab **Missionen** erscheint, wenn der aktuelle Arbeitsbereich ihn unterstützt. Falls die Liste nicht geladen wird, wählen Sie **Erneut versuchen**.
-
-## Missionen ein- oder ausblenden {#activation}
-
-Aktivieren Sie unter **Rechtes Panel anpassen** das Kästchen **Missionen**, um den Tab einzublenden. Deaktivieren Sie es und bestätigen Sie, um ihn auszublenden. Das schaltet Missionen auch auf dem verbundenen CodeNomad-Server aus: Agenten verlieren die Missionswerkzeuge, und keine Runde und kein geplanter Lauf startet, bis Sie das Kästchen wieder aktivieren. Inzwischen ausgefallene Läufe werden dann einmal nachgeholt. Nichts wird gelöscht oder pausiert. Schlägt die Änderung fehl, bleibt die gewählte Sichtbarkeit erhalten. **Zurücksetzen** ändert nur das Layout.
+Zum Beispiel lief eine Mission „Offline-Modus hinzufügen“ mit zehn Aufgaben, vier davon parallel. Sie bat um eine Berechtigung, `npm run preview` auszuführen, und fügte eine Korrekturaufgabe hinzu, als die Prüfung einen Fehler fand.
 
 ## Eine Mission erstellen {#create}
 
-Gekoppelte Clients verwenden dasselbe Formular und dieselben Bedienelemente.
+1. Öffnen Sie im rechten Panel **Missionen** und wählen Sie **Mission erstellen**.
+2. Schreiben Sie unter **Ziel**, welches Ergebnis Sie möchten und wie es geprüft wird.
+3. Aktivieren Sie **Automatisch starten** und wählen Sie dann **Erstellen**.
 
-Wählen Sie **Mission erstellen**, um das Formular zu öffnen. Es ersetzt den Baum, bis Sie **Erstellen** oder **Abbrechen** wählen. Eine bestätigte Erstellung wählt die Mission aus; wird sie abgelehnt, bleibt das Formular bearbeitbar.
+Alles andere hat eine Vorgabe. Sie können auch [Optionen setzen](#mission-instructions) oder die Mission [nach Zeitplan ausführen](#daily-schedules).
 
-Bitten Sie einen Agenten in jeder Projektunterhaltung, auch einen Unteragenten oder geplanten Lauf, eine separate einmalige oder geplante Mission vorzubereiten. Seine Unterhaltung bleibt unverändert; standardmäßig wird eine neue Koordinator-Unterhaltung erstellt. Halten Sie das zuständige CodeNomad-Backend verfügbar. **Automatisch starten** erlaubt den ersten Start dieser neuen Mission; die Wiederherstellung liest das ursprüngliche Ergebnis. Agenten können außerdem die geplanten Missionen dieses Projekts auflisten, speichern, pausieren, fortsetzen und löschen, auch die im Editor erstellten. Unbestätigte Aktionen behalten ihre ursprüngliche Anfrage zur schreibgeschützten Statusabfrage.
+Sie können auch in einer beliebigen Unterhaltung des Projekts einen Agenten bitten, eine Mission zu erstellen. Sie startet sofort, außer sie hat einen Zeitplan: Bitten Sie den Agenten, sie noch nicht zu starten, wenn Sie sie zuerst prüfen möchten. Sie erhält eine eigene Unterhaltung oder verwendet auf Wunsch die aktuelle. Agenten können die Missionen des Projekts außerdem auflisten, ändern, pausieren, fortsetzen, stoppen und löschen.
 
-### Konfiguration {#saved-briefs}
+## Die Mission starten {#automatic-start}
 
-Agenten können aus jeder zugehörigen Unterhaltung alle Missionen des Projekts lesen, auch Ihre. Schreibgeschützte Ansichten zeigen Aufgaben, Ergebnisse, Bereinigung, geplante Durchläufe und Quellenauswahl; das Lesen startet oder wiederholt keine Arbeit.
+Ist **Automatisch starten** aus, was die Voreinstellung ist, wartet die Mission als **Vorbereitet**. Prüfen Sie sie, wählen Sie sie aus und wählen Sie **Starten**.
 
-Agenten können die Zeitplanung prüfen, ihre Einstellungen unter Beibehaltung eines ausdrücklichen OFF vorbereiten und bestätigte Teiländerungen mit der ursprünglichen Anfrage fortsetzen.
+Kann CodeNomad eine Erstellung nicht bestätigen, wählen Sie **Status prüfen**, bevor Sie es erneut versuchen.
 
-Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, sofort unterbrechen, stoppen, bearbeiten, löschen, die Koordination nach einem Fehler fortsetzen oder einen fehlenden Bericht anfordern. Das gilt auch für Ihre Missions, mit denselben Zulassungs- und Revisionsprüfungen wie im Panel. Beim Löschen gilt Ihre Einstellung für verwaltete Sitzungen, sofern Sie nichts anderes angeben. Unbestätigte Aktionen und Bereinigungen behalten ihre ursprüngliche Identität; vor dem ausdrücklichen Fortsetzen einer bestätigten Teilaktion lesen Agenten den gespeicherten Status.
+## Die Mission verfolgen {#tracking}
 
-**Konfiguration** lädt gespeichertes Ziel, Notizen, Playbook und Profile. Der Name wird zum bearbeitbaren Titel. Prüfen Sie die Felder.
+Die Liste zeigt die neuesten Missionen zuerst; mit **Missionen filtern** finden Sie eine. Klicken Sie auf eine Mission, um ihre Aufgaben zu sehen. Ist sie ausgewählt:
 
-Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profilstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
+- **Zusammenfassung** zeigt, was erreicht wurde, die Hindernisse und den Schlussbericht des Koordinators.
+- **Knotenansicht**, oben in der Zusammenfassung, zeichnet die Aufgaben als Graph, jede unter denen, von denen sie abhängt. Klicken Sie auf eine Aufgabe, um sie zu lesen.
+- **Unterhaltung öffnen** zeigt den Koordinator. Dort können Sie ihm schreiben.
+- Wählen Sie bei einer Aufgabe **Unterhaltung der Aufgabe öffnen**.
 
-**Konfiguration speichern** unten neben **Abbrechen** und **Erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Sie enthält **Automatisch starten**; die Zeitplanung wird getrennt gewählt. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
+In der Knotenansicht zeigt eine Aufgabe, an der gearbeitet wird, „Zugewiesen“. „Als Nächstes“ kann starten, „Wartet“ hängt von einer anderen Aufgabe ab, und „Zurückgezogen“ wurde aus dem Plan genommen.
 
-Um eine gespeicherte Konfiguration zu ersetzen, verwenden Sie ihren Namen und wählen **Ersetzen**. Tragen mehrere Konfigurationen diesen Namen, laden Sie zuerst die gewünschte. Mit einem neuen Namen speichern Sie eine Kopie, solange in der Bibliothek Platz ist.
+Lädt die Liste nicht, wählen Sie **Erneut versuchen**.
 
-### Ziel, Titel und Notizen {#mission-instructions}
+## Der Mission antworten {#questions}
 
-- **Ziel**: Das gewünschte Ergebnis und seine Prüfung.
-- **Titel**: Name im Baum. Bei einer leeren Mission stammt er aus dem ersten Satz des Ziels (bis 60 Zeichen) und ist bearbeitbar.
-- **Notizen**: Optionaler Kontext, Einschränkungen oder zusätzliche Anweisungen für die Agenten.
+Eine Mission stellt Ihnen unterwegs keine Fragen, außer ihr **Ziel** oder ihre **Notizen** verlangen es. Der Koordinator entscheidet und nennt Ihnen am Ende die wichtigen Entscheidungen.
 
-### Optionen und Playbook {#playbooks}
+Die Agenten der Mission können trotzdem eine [Berechtigung](permissions.md) brauchen. Wählen Sie die Mission oder die wartende Aufgabe aus, um die Anfrage zu öffnen, und beantworten Sie sie.
 
-**Playbook** wählt die Arbeitsweise; [Playbooks](playbooks.md) beschreibt Rollen und Schritte. Auswahl: Flexible Mission, Fehlersuche, Erkundung, Produktumsetzung, Zwei Modelle vergleichen.
+Eine Entscheidungsaufgabe sagt, ob Sie oder der Koordinator entschieden haben. Wählen Sie sie aus, um Ergebnis und Belege zu lesen.
 
-Native Berechtigungen gelten weiterhin. Commits, Pushes, Pull Requests und Änderungen an Tickets benötigen einen ausdrücklichen Auftrag für diese Handlung im Ziel oder in den Notizen.
+## Pausieren oder beenden {#controls-recovery}
 
-### Tiefe der Unteragenten {#profiles}
+Verwenden Sie die Schaltflächen über der Liste:
 
-**Tiefe der Unteragenten** gilt für alle OpenCode-Unterhaltungen des Projekts. **Erben** oder 1–10 wird sofort gespeichert. Das **ⓘ** zeigt beobachtete effektive Tiefe, Berechtigungen und Konfigurationspfade. Wenn die wirksame geerbte Tiefe bekannt ist, zeigt die Auswahl **Erben ({depth})**.
+- **Pausieren** lässt die laufende Arbeit zu Ende gehen und startet nichts Neues. Wählen Sie **Fortsetzen**, um weiterzumachen.
+- **Jetzt unterbrechen**, unter **Weitere Aktionen**, stoppt die laufenden Unterhaltungen sofort. Prüfen Sie, was halb erledigt zurückblieb.
+- **Mission endgültig stoppen** beendet die Mission nach Ihrer Bestätigung. Eine während eines Laufs gestoppte geplante Mission startet nicht wieder.
+- **Zeitplanung endgültig stoppen**, zwischen zwei Läufen, beendet den Zeitplan. Die Mission bleibt in der Liste.
 
-Die Informationen zur Unteragententiefe nennen die wirksame Quelle unter **OpenCode-Konfigurationsdatei:**.
+Wenn Sie eine Mission pausieren oder stoppen, werden auch die von ihr gestarteten Untermissionen pausiert oder gestoppt.
 
-Eine Projekttiefe erlaubt außerdem Unteragenten, innerhalb dieser Tiefe selbst zu delegieren, und überschreibt dabei unterstützte General-Beschränkungen anderer Konfigurationsdateien. **Erben** entfernt die hinzugefügte Regel. Speichern lädt OpenCode nicht neu und ändert keine laufenden Unterhaltungen.
+Wird eine Aktion nicht bestätigt, wählen Sie **Status prüfen**, statt einen Ersatz zu erstellen. Eine fehlgeschlagene Mission kann **Unterbrochene Mission wiederherstellen** anbieten.
 
-### Agenten und Modelle {#agents-models}
+## Die Optionen festlegen {#mission-instructions}
 
-Klappen Sie **Agenten und Modelle** auf, um je Rolle eine Zeile mit **Agent** / **Modell** / **Denken** zu bearbeiten. Eingeklappt zeigt die Zusammenfassung weiterhin die gewählten Optionen. Beim Erstellen gelten zunächst die Vorgaben aus **Einstellungen → Missionen**; Änderungen im Formular gelten für diese Mission.
+- **Titel**: optional, bis zu 60 Zeichen. Ohne Titel zeigt die Liste den ersten Satz des Ziels.
+- **Notizen**: Kontext für den Koordinator. Eine Grenze, die jede Aufgabe einhalten muss, gehört ins **Ziel**.
+- **Übergeordnete Mission**: macht diese zu einer [Untermission](playbooks.md#sub-missions).
 
-Legen Sie Vorgaben für **Alle Missionen** oder ein bestimmtes Playbook fest. Jede Änderung wird sofort gespeichert. Die Modelllisten folgen den Sichtbarkeits- und Favoriteneinstellungen der Auswahlliste in der Unterhaltung; ein gespeichertes Modell außerhalb der Liste bleibt ausgewählt.
+Um eine Mission später zu ändern, wählen Sie **Weitere Aktionen → Ausgewählte Mission bearbeiten** und dann **Speichern**.
 
-**Zwei Modelle vergleichen** benötigt unterschiedliche Modelle für A und B. Eine andere Denken-Stufe reicht nicht. Der Gutachter verwendet ohne eigene Auswahl das Koordinatormodell; A oder B als Gutachter kann verzerren.
+### Ein Playbook wählen {#playbooks}
 
-[Die Zeitplanung einer Mission](missions.md#native-scheduling) erfordert einen explizit gewählten Agenten und ein Modell für den Koordinator und jede Playbook-Rolle.
+**Playbook** ist die Arbeitsweise des Koordinators: standardmäßig **Flexible Mission**, sonst **Fehlersuche**, **Erkundung**, **Produktumsetzung** oder **Zwei Modelle vergleichen**. Siehe [Playbooks](playbooks.md).
 
-### Automatisch starten {#automatic-start}
+Aufgaben erhalten die Anweisung, nicht zu committen, nicht zu pushen, keine Pull Requests zu öffnen und keine Issues zu ändern, außer das **Ziel** verlangt es. Das ist eine Anweisung, keine Sperre: Was Agenten tun können, entscheiden die [Berechtigungen](permissions.md).
 
-**Automatisch starten** steht außerhalb der Zeitplanung und ist standardmäßig aus. Ausgeschaltet erstellt es eine pausierte Mission für späteres ▶ Starten. Eingeschaltet fordert es den Start nach bestätigter Erstellung mit den üblichen Prüfungen und automatischer Vorbereitung der Zeitplanung an.
+### Agenten und Modelle wählen {#agents-models}
 
-Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vor einem erneuten Versuch **Status prüfen** bei der erstellten Mission.
+Öffnen Sie **Agenten und Modelle**, um für jede Rolle **Agent**, **Modell** und die Stufe **Denken** festzulegen.
 
-### Autonomie des Koordinators {#coordinator-goal}
+- Ihre Vorgaben legen Sie unter **Einstellungen → Missionen** fest, für **Alle Missionen** oder für ein Playbook. Sie gelten für neue Missionen.
+- Die Wahl für den Koordinator gilt, wenn seine Unterhaltung erstellt wird. Um sie später zu ändern, verwenden Sie die Auswahlfelder dieser Unterhaltung.
+- **Zwei Modelle vergleichen** braucht zwei verschiedene Modelle. Der blinde Gutachter verwendet das Modell des Koordinators, wenn Sie kein anderes wählen.
 
-Missionen laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen.
+### Eine Konfiguration speichern {#saved-briefs}
 
-## Zeitplanung {#daily-schedules}
+**Konfiguration speichern** behält Ziel, Notizen, Playbook, Agenten und **Automatisch starten**, nicht den Zeitplan. **Konfiguration auswählen** füllt das Formular mit einer gespeicherten.
 
-Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts, mit dem Grund unter fehlgeschlagenen Läufen, sofern aufgezeichnet). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. Über die [Symbolleiste](#controls-recovery) können Sie die Mission pausieren, fortsetzen oder stoppen.
+Um eine zu aktualisieren, speichern Sie unter demselben Namen und wählen **Ersetzen**. Entfernen können Sie Konfigurationen unter **Einstellungen → Missionen**.
 
-### Kriterien {#native-scheduling}
+### Tiefe der Unteragenten begrenzen {#profiles}
 
-Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Zeitplan** und startet mit **Jeden Tag** um `09:00` (`0 9 * * *` unter **Cron-Ausdruck**).
+Unter **Einstellungen → Missionen** legt **Tiefe der Unteragenten** fest, wie viele Ebenen von Unteragenten Agenten starten können. Das gilt für alle OpenCode-Unterhaltungen des Projekts, nicht nur für Missionen.
 
-Wählen Sie eine Wiederholungsvorlage (**Jeden Tag**, **Alle N Stunden**, **Alle N Minuten**, **Ausgewählte Wochentage** oder **Tag jedes Monats**), um **Cron-Ausdruck** auszufüllen, oder bearbeiten Sie **Cron-Ausdruck** direkt (**Erweitert (cron)**). **Tag jedes Monats** überspringt Monate, die den gewählten Tag nicht haben. **Gespeicherte Zeitzone (IANA)** wird bei einem Zeitplan immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird. **Einmal, an einem Datum** startet die Mission ein einziges Mal, am eingegebenen **Datum** zur eingegebenen Uhrzeit in der Zeitzone des Zeitplans; diese Vorlage lässt sich nicht mit einer Ereignisbedingung kombinieren.
+Wählen Sie **Erben** oder eine Zahl bis 10. Die Wahl wird sofort gespeichert, und laufende Unterhaltungen ändern sich nicht. Eine Zahl erlaubt außerdem General-Unteragenten, bis zu dieser Tiefe eigene zu starten, selbst wenn eine andere Konfigurationsdatei das verbietet. Die Info-Schaltfläche zeigt die wirksame Tiefe und die beteiligten Dateien.
 
-**Kriterium hinzufügen** fügt eine weitere Zeitplan-Zeile hinzu. Über die Typauswahl einer Zeile wechseln Sie zwischen **Zeitplan** und Ereigniskriterien; ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
+## Nach Zeitplan ausführen {#daily-schedules}
 
-Die Zeitplanung läuft, solange der CodeNomad-Server läuft und OpenCode verfügbar ist.
+Eine Mission kann immer wieder laufen oder dann, wenn sich in einem Projekt etwas ändert.
 
-### Ereignisse und Kombinationen {#scheduling-conditions}
+1. Wählen Sie im Formular unter **Starten, wenn** die Option **Zeitplan**. Der Zeitplan ist zunächst jeden Tag um 09:00 Uhr.
+2. Ändern Sie den Zeitplan, aktivieren Sie **Automatisch starten** und wählen Sie dann **Erstellen**.
 
-Drücken Sie bei **Repository-Aktivität** die Anbieter-Schaltfläche, um GitHub, GitLab und Gitea durchzugehen, und die Ereignis-Schaltfläche für geöffnete oder zusammengeführte Pull-/Merge-Requests und neue Issues. Geben Sie unter **Git** den Hostnamen und unter **Repository** `owner/repository` ein. **Autor (optional)** akzeptiert Namen wie `dependabot[bot]`.
+Ist **Automatisch starten** aktiviert, wartet die Mission auf ihren ersten Termin. Ist es aus, wird sie pausiert erstellt.
 
-Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem Computer, auf dem der CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind. Öffentliche Repositorys sind anonym zugänglich; selbst gehostete Dienste erfordern eine CLI-Anmeldung bei diesem Host. Separate GitHub-Kriterien decken neue Pull-Requests, Issues, Benachrichtigungen und Dependabot-Warnungen ab. Benachrichtigungen und Warnungen nutzen angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) bzw. [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Der Lesestatus bleibt erhalten; behobene oder verworfene Warnungen werden erfasst. Lassen Sie **GitHub-Repository (optional)** für Benachrichtigungen des gesamten Kontos leer.
+Sie bleibt eine Zeile in der Liste und behält eine Koordinator-Unterhaltung. Wählen Sie sie aus, um den nächsten Start, **Frühere Läufe** (die letzten 20, mit dem Grund eines Fehlschlags), **Pausieren**, **Fortsetzen** und **Ausgewählte Mission bearbeiten** zu sehen.
 
-Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** genau einen relativen Pfad zum Projekt ein. Das einzeilige Feld entfernt eingefügte Zeilenumbrüche. Fügen Sie für jede Datei ein eigenes Kriterium hinzu.
+Der Computer und der CodeNomad-Server müssen laufen. Siehe [Was weiterläuft](#lifetime).
 
-- **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
-- **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem gespeicherten Prüfpunkt dieses Zeitplans geändert haben.
+### Wählen, wann sie startet {#native-scheduling}
 
-Im Formular erstellte reine Ereignis-Zeitpläne prüfen führende Ereignisse alle 15 Minuten (gespeicherte Zeitpläne können einen anderen Takt verwenden). Die erste geplante Prüfung legt die Referenz fest, sodass Änderungen vor dieser Prüfung ohne Start in die Referenz einfließen; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
+Zur Wahl stehen **Jeden Tag**, **Alle N Stunden**, **Alle N Minuten**, **Ausgewählte Wochentage**, **Tag jedes Monats**, **Einmal, an einem Datum** und **Erweitert (cron)**.
 
-### Zähler und Verlauf {#scheduling-limits}
+- Prüfen Sie **Gespeicherte Zeitzone (IANA)**: Zunächst ist Ihre lokale eingetragen.
+- **Tag jedes Monats** überspringt Monate, die diesen Tag nicht haben.
+- **Einmal, an einem Datum** lässt sich nicht mit einem Ereignis kombinieren.
+- **Kriterium hinzufügen** ergänzt einen weiteren Zeitplan oder ein weiteres Ereignis.
 
-Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Unter **Vorhandene Sitzung** wählen Sie ein geeignetes Hauptgespräch aus dem geöffneten Checkout aus; die Mission verwendet die Location dieses Gesprächs. Jeder Start verwendet das Koordinatorprofil und behält Verlauf und Berechtigungen bei. Die Missionssteuerung wirkt auch auf bereits laufende Arbeit in diesem Gespräch. Mehrere Missionen können dasselbe Gespräch nutzen: Sie arbeiten dort nacheinander. Wird ein Start fällig, während der vorherige noch arbeitet oder pausiert ist, wartet er auf dessen Ende.
+### Bei einem Ereignis starten {#scheduling-conditions}
 
-Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterhaltung vorzubereiten. Die Durchläufe warten, bis die Unterhaltung inaktiv ist.
+Wählen Sie als Art eines Kriteriums ein Ereignis:
 
-Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter **Gespeicherte Zeitplanung**, bis Sie ihn ausdrücklich ersetzen. Eine gespeicherte Mission mit Enddatum, Startlimit oder Token-Budget kommt pausiert zurück, und ihre Notizen nennen die Grenzen, die nicht mehr gelten.
+- **Änderung expliziter Dateien**: Dateien des Projekts, ein Pfad pro Zeile, bis zu 128.
+- **Neue Commits auf einem lokalen Branch** oder **Neue Commits auf einem Remote-Branch**.
+- **Repository-Aktivität**: ein neuer oder gemergter Pull Request (Merge Request) oder ein neues Issue auf GitHub, GitLab oder Gitea.
+- **Neuer GitHub-Pull-Request**, **Neues GitHub-Issue**, **Neue GitHub-Benachrichtigung** oder **Neue Dependabot-Warnung**.
 
-Wählen Sie für eine sofortige Mission unter **Verfolgte Gespräche** die Schaltfläche **Gespräch hinzufügen** und dann eine Unterhaltung. Ändern Sie vor **Starten** bei Bedarf die Auswahl oder entfernen Sie sie mit ×.
+Ereignisse allein werden alle 15 Minuten geprüft. Ein Ereignis nach einem Zeitplan ist dessen Bedingung („wenn“): Zu jedem Termin startet die Mission nur, wenn sich etwas geändert hat. Kriterien gleicher Art sind mit „oder“ verknüpft.
 
-Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne lokalen Fetch. Mehrere Commits zwischen zwei Prüfungen lösen einen einzigen Durchlauf aus.
+Die erste Prüfung hält nur den aktuellen Stand fest, sodass frühere Änderungen nichts auslösen.
 
-## Baum und Ergebnisse {#tracking}
+Um eine Forge zu lesen, verwendet CodeNomad `gh`, `glab` oder `tea` auf dem Computer, auf dem der Server läuft. Öffentliche Repositorys auf github.com, gitlab.com, codeberg.org und gitea.com lassen sich ohne diese Programme lesen. GitHub-Benachrichtigungen und Dependabot-Warnungen brauchen ein angemeldetes `gh` mit Zugriff darauf.
 
-Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert die Missionen schon beim Laden, die neuesten zuerst.
+### Läufe, Warten und Grenzen {#scheduling-limits}
 
-Das Auge schaltet **Zusammenfassung** im zentralen Lesebereich um und folgt bei aktivierter Ansicht Ihrer Auswahl. Wählen Sie die Mission und **Unterhaltung öffnen**, um zum Koordinator zu wechseln. Wählen Sie eine Aufgabe und, sofern verfügbar, **Unterhaltung der Aufgabe öffnen**, um zu ihrer Unterhaltung zu wechseln. Auch der Unterhaltungsmodus folgt Ihrer Auswahl. Jeder Modus deaktiviert den anderen. Klicken Sie erneut auf die aktive Schaltfläche, um die automatische Anzeige zu beenden. **Weitere Aktionen** (⋯) enthält die verfügbaren Befehle zum Unterbrechen, Speichern der Konfiguration und Bearbeiten.
+Unter **Koordinator-Sitzung** gibt **Neue Sitzung** der Mission eine eigene Unterhaltung. **Vorhandene Sitzung** nutzt eine des Projekts, die ihren Verlauf, ihr Modell und ihre Berechtigungen behält. Missionen, die sich eine Unterhaltung teilen, kommen nacheinander dran.
 
-Oben im Lesebereich zeigt **Knotenansicht** die Mission als Graph: ein Knoten pro Aufgabe, mit einem Pfeil von jeder Aufgabe zu den Aufgaben, die von ihr abhängen. Aufgaben ohne Verbindung zu anderen stehen am Ende. Knoten erscheinen und ändern ihren Status, während die Mission läuft. Klicken Sie auf einen Knoten, um die Aufgabe zu lesen, oder auf den Knoten einer Untermission, um deren eigenen Graphen zu sehen. Von einer Aufgabe bringt Sie **Knotenansicht** zum Graphen zurück. Die Ansicht ändert nichts an der Mission.
+- Läufe überschneiden sich nie. Ein Start, der fällig wird, während die Mission arbeitet oder pausiert ist, wartet auf das Ende dieses Laufs.
+- Starts, die verpasst wurden, während der Server gestoppt war, werden einmal nachgeholt. Termine, die verstrichen sind, während Sie die Mission pausiert hatten, werden übersprungen, außer bei einem einmaligen Start.
+- Jeder Start plant die Arbeit neu und behält die noch unerledigten Aufgaben.
 
-Auswahl, aufgeklappte Abschnitte und Leseansicht gehören zu jedem Projekt-Tab und werden mit ihm wiederhergestellt. Mehrere Tabs desselben Projekts können unterschiedliche Berichte lesen oder in einem einen Bericht und im anderen die Unterhaltung, eine Datei oder eine Webvorschau bereithalten. Das Öffnen oder Schließen einer Leseansicht ändert nur diesen Tab; Missionsarbeit und Lesebestätigungen abgeschlossener Ergebnisse bleiben innerhalb des Fensters gemeinsam.
+Ein Zeitplan, den das Formular nicht darstellen kann, erscheint als **Gespeicherte Zeitplanung** und bleibt unverändert, bis Sie ihn ersetzen.
 
-Missionen und die Aufgaben der ausgewählten Mission werden automatisch geladen. Schlägt die Aktualisierung fehl, bleibt die letzte Liste sichtbar. Wählen Sie **Erneut versuchen**.
+## Die Markierungen verstehen {#status-colours}
 
-### Farben und Zustände {#status-colours}
+Die Zeile einer Mission sagt, wo sie steht: „In Arbeit“, „Pausiert“, „Vorbereitet“, „Wartet auf geplanten Durchlauf“, „Unterbrochen“, „Abgeschlossen“, „Fehlgeschlagen“ oder „Gestoppt“. Eine geplante Mission hat ein Wiederholungssymbol.
 
-Die Flagge zeigt den Missionszustand, der Chevron den Handlungsbedarf ihrer Aufgaben. Wiederkehrende Einträge haben ein Wiederholungssymbol.
+Um die Markierung einer fertigen Aufgabe zu entfernen, wählen Sie sie aus oder wählen Sie **Als gelesen markieren**.
 
-| Farbe und Form | Bedeutung |
-| --- | --- |
-| Rot | Eine Frage oder Berechtigung braucht Ihre Antwort. Wählen Sie die Mission oder Aufgabe, um den Anfragenbereich zu öffnen. |
-| Gelb | Laufende native Arbeit wurde beobachtet. |
-| Orangefarbenes Pausensymbol | Pausiert bis zur Fortsetzung. |
-| Orangefarbenes Warndreieck | Unterbrochen; eine Aktion setzt die Arbeit fort. |
-| Grün | Eine Mission, Aufgabe oder ein erfolgreicher geplanter Lauf wartet in diesem Fenster auf Prüfung. |
-| Sanduhr in Akzentfarbe | **Wartet auf geplanten Durchlauf**: Der nächste Startzeitpunkt ist bestätigt. Die Farbe folgt der Palette. |
-| Akzentsymbol allein | Vorbereitete Mission oder noch nicht gestartete Aufgabe. |
-| Neutral | Abschluss wurde geprüft oder Zeitplan gestoppt. Lesen Sie den Statustext. |
+## Die Berichte lesen {#briefings}
 
-Auswahl oder Klick/Streichen über grüne Aufgabensymbole bestätigt Ergebnisse; das Chevron-Menü bietet **Als gelesen markieren**. Bei **Erfolgreicher Durchlauf zum Ansehen** wählen Sie die wiederkehrende Zeile im aktiven Fenster ausdrücklich aus oder nutzen **Als gelesen markieren**. Bei aktiver Zeitplanung kehrt das Symbol zum Warten zurück, sonst zu neutral. Neue Ergebnisse in einer bereits ausgewählten Zeile bleiben ungelesen.
+**Zusammenfassung** listet die festgehaltenen Ergebnisse, die gemeldeten Hindernisse und den Schlussbericht auf. Eine geplante Mission ergänzt **Frühere Läufe**.
 
-Zurückgezogene Aufgaben bleiben im Verlauf.
+## Wenn sich eine Mission selbst pausiert {#coordinator-goal}
 
-### Fragen und Entscheidungen {#questions}
+Die Zahl der Runden ist nicht begrenzt. CodeNomad pausiert eine Mission, wenn Sie ihren Koordinator unterbrechen oder nach fünf Runden ohne Fortschritt. Nach einer fehlgeschlagenen Runde versucht CodeNomad es nach 1, 4, 16 und 64 Minuten erneut und pausiert dann. Wählen Sie **Fortsetzen**, um weiterzumachen.
 
-Der Koordinator soll Fragen selbst klären und seine Entscheidungen festhalten. Er darf Sie einmal vor der ersten Aufgabe einer einmaligen Mission fragen, danach nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Siehe [Playbooks](playbooks.md).
+## Früheren Kontext mitgeben {#context-flow}
 
-### Fortschritt und Zusammenfassung {#briefings}
+Eine neue Mission kennt Ihre anderen Unterhaltungen nicht. Schreiben Sie das Wichtige in **Ziel** oder **Notizen**.
 
-Öffnen Sie **Zusammenfassung** im zentralen Lesebereich, um erfasste Ergebnisse, gemeldete Hindernisse und die Abschlusszusammenfassung des Koordinators zu lesen, oder wählen Sie **Unterhaltung öffnen**, um dem Koordinator direkt zu schreiben.
+### Agenten frühere Unterhaltungen durchsuchen lassen {#context-search}
 
-## Kontext und Ergebnisse {#context-flow}
+Während CodeNomad läuft, können Agenten die gespeicherten Unterhaltungen des Projekts durchsuchen. Bitten Sie darum, wenn frühere Schlussfolgerungen wichtig sind.
 
-Neue Missionen und Durchläufe haben eigene Pläne. Übertragen Sie nützliche Ergebnisse ins Ziel oder in Notizen.
+## Was weiterläuft {#lifetime}
 
-### Frühere Unterhaltungen suchen {#context-search}
+Missionen laufen weiter, wenn Sie ein Projekt oder alle Fenster schließen, solange der Computer eingeschaltet bleibt. **Einstellungen → Allgemein → Computer wach halten, solange CodeNomad läuft** verhindert außerdem den Ruhezustand zwischen geplanten Läufen.
 
-Bei laufendem CodeNomad können Agenten gespeicherte Projektunterhaltungen suchen. Bitten Sie darum, wenn frühere Schlussfolgerungen wichtig sind; vollständiger Kontext wird nicht automatisch geerbt.
+Wird der CodeNomad-Server gestoppt, beendet ein bereits arbeitender Agent seine Runde. Die Mission läuft weiter, sobald der Server zurück ist, und was Sie pausiert oder gestoppt haben, bleibt so. Zum Wechsel zurück auf eine frühere Version siehe [Updates](updates.md).
 
-## Schließen und Neustarts {#lifetime}
+## Eine Mission löschen {#cleanup}
 
-Ein Projekt oder alle Fenster zu schließen stoppt Missionen nicht: Der CodeNomad-Server führt ihre Runden und Zeitpläne weiter. Stoppt der Server selbst, beendet ein bereits arbeitender Agent seine Runde, und die Missionen laufen weiter, sobald der Server zurück ist; inzwischen ausgefallene geplante Läufe werden einmal nachgeholt. Was Sie pausiert oder gestoppt haben, bleibt so.
+Wählen Sie die Mission aus, dann **Ausgewählte Mission löschen…**, und bestätigen Sie. Das stoppt ihre Arbeit und entfernt auch ihre Untermissionen. **Nicht mehr fragen** überspringt die Rückfrage, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren.
 
-Wenn Sie zu einer CodeNomad-Version zurückkehren, in der Missionen noch nicht im Server liefen, kommen sie im Stand der Aktualisierung zurück, normalerweise pausiert: Prüfen Sie sie und setzen Sie diejenigen fort, die weiterlaufen sollen.
+Die Unterhaltungen der Mission bleiben erhalten. Um die von CodeNomad dafür erstellten samt Untersitzungen zu löschen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** unter **Einstellungen → Missionen**. Eine Unterhaltung, die Sie selbst ausgewählt haben oder die eine andere unfertige Mission verwendet, bleibt erhalten.
 
-Eine laufende einmalige Mission weist ihre Aufgaben weiter zu und stellt deren Berichte zu, auch wenn kein CodeNomad-Fenster das Projekt geöffnet hat. In CodeNomad geänderte Umgebungsvariablen und Berechtigungseinstellungen gelten für diese Unterhaltungen wieder, sobald das Projekt geöffnet ist.
+## Missionen ein- oder ausblenden {#activation}
 
-## Pause, Stopp und unbestätigte Aktionen {#controls-recovery}
-
-⏸ **Pausieren** lässt aktive Unterhaltungen ihre laufenden Schritte abschließen. Neue Schritte und geplante Starts warten, bis Sie ▶ **Fortsetzen** wählen. **Jetzt unterbrechen** fordert eine sofortige Unterbrechung an. Werkzeugwirkungen können nach einer Unterbrechung fortbestehen; prüfen Sie Teilergebnisse.
-
-■ **Mission endgültig stoppen** beendet nach Bestätigung den laufenden Durchlauf und setzt den Status der Mission auf **Gestoppt**. Bei einem geplanten Durchlauf werden auch die aktiven Zeitpläne entfernt und alle weiteren Starts abgesagt.
-
-Zwischen Durchläufen entfernt ■ **Zeitplanung endgültig stoppen** nach Bestätigung den Zeitplan. Die Mission bleibt in der Liste.
-
-Behalten Sie unbestätigte Originalanfragen: Solange die Ansicht eines nativen Zeitplans oder der Editor geöffnet ist, liest CodeNomad sie automatisch erneut bis zur Klärung und wiederholt nur eine exakt aufgezeichnete Teilvorbereitung selbstständig. Nutzen Sie **Status prüfen** für Steuerungen einmaliger Missionen und **Missionskarte aktualisieren** für eine gewöhnliche einmalige Erstellung, wenn angeboten; erstellen Sie keine Ersatzaktion.
-
-Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Mission wiederherstellen** anbieten. Bei geeigneten Aufgaben lässt sich ein fehlender Bericht anfordern.
-
-## Bearbeiten, löschen und Unterhaltungen bereinigen {#cleanup}
-
-Die Aufgabenunterhaltungs-Bereinigung ist eine Option einmaliger Missionen. Das Löschen nativer Zeitpläne erhält ihre Unterhaltungen.
-
-Wählen Sie **Weitere Aktionen → Ausgewählte Mission bearbeiten**. Das Erstellungsformular zeigt Titel, Ziel, Notizen, übergeordnete Mission, Playbook, Agenten, Modelle und Denkstufen. Sie können Zeitpläne hinzufügen, ändern oder entfernen und zwischen Durchläufen den automatischen Start steuern. Die Unterhaltung des Koordinators bleibt erhalten. Speichern aktualisiert dieselbe Mission.
-
-Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
-
-Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Unterhaltungen von Koordinatoren, wiederverwendete oder geteilte Unterhaltungen und Unterhaltungen mit ungeklärter Zuordnung bleiben erhalten. **Gespräche bereinigen** zeigt die ausstehende Bereinigung und Befehle für erneute Versuche an. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.
+Deaktivieren Sie unter **Rechtes Panel anpassen** das Kontrollkästchen **Missionen** und bestätigen Sie. Das schaltet Missionen auf dem Server aus: Nichts wird gestartet, und Agenten verlieren die Missionswerkzeuge. Es wird nichts gelöscht. Aktivieren Sie es wieder, um dort weiterzumachen, wo Sie waren.

@@ -115,9 +115,10 @@ pub fn document(
         "session-goals",
         "session-import",
         "speech",
+        "direct-attachments",
         "server-shutdown",
     ];
-    if config::serve() || bench::missions_run() {
+    if config::answers_missions() || bench::missions_run() {
         capabilities.push("missions");
     }
     let self_update = crate::host::upgrade::capability();
@@ -200,6 +201,7 @@ mod tests {
         "provider-usage",
         "service-usage",
         "speech",
+        "direct-attachments",
         "previews",
         "sidecars",
         "remote-control",
@@ -372,6 +374,7 @@ mod tests {
             .merge(crate::native_browser::routes())
             .merge(crate::sidecars::routes())
             .merge(crate::speech::routes())
+            .merge(crate::direct::routes())
             .merge(crate::usage::routes())
             .merge(crate::provider_usage::routes())
             .merge(crate::opencode::routes())
@@ -406,6 +409,7 @@ mod tests {
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("history-prefetch", reqwest::Method::POST, "/api/workspaces/missing/session-history/window"),
             ("session-goals", reqwest::Method::GET, "/api/workspaces/missing/sessions/ses_1/goal"),
+            ("session-import", reqwest::Method::POST, "/api/workspaces/missing/sessions/import"),
             ("background-shells", reqwest::Method::GET, "/api/workspaces/missing/background-shells?directory=/x"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
             ("previews", reqwest::Method::POST, "/api/previews"),
@@ -428,6 +432,7 @@ mod tests {
                 "/api/workspaces/missing/sessions/ses_1/permission-mode",
             ),
             ("speech", reqwest::Method::GET, "/api/speech/capabilities"),
+            ("direct-attachments", reqwest::Method::GET, "/api/direct/threads"),
             ("server-shutdown", reqwest::Method::POST, crate::service::SHUTDOWN_PATH),
         ];
         let probed: HashSet<&str> = probes.iter().map(|(cap, _, _)| *cap).collect();

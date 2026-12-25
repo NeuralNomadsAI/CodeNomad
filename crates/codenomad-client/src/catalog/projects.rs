@@ -3,8 +3,21 @@ use super::{Backend, Project, Result, read_json, valid_id};
 use futures_lite::StreamExt;
 use serde_json::{Value, json};
 
-#[derive(Debug)]
-pub struct CreationRefused;
+#[derive(Debug, Default)]
+pub struct CreationRefused {
+    /// Set when OpenCode is what must be dealt with first.
+    pub opencode: Option<RefusedOpenCode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusedOpenCode {
+    Missing,
+    /// Must be updated, with the minimum release when its own is what is refused.
+    Outdated {
+        installed: String,
+        minimum: Option<String>,
+    },
+}
 impl std::fmt::Display for CreationRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("workspace creation refused before publication")
@@ -13,6 +26,34 @@ impl std::fmt::Display for CreationRefused {
 impl std::error::Error for CreationRefused {}
 
 async fn creation_response(response: reqwest::Response) -> Result<Value> {
+    // The server refuses an OpenCode it cannot work with before publishing anything.
+    if response.status() == reqwest::StatusCode::UPGRADE_REQUIRED {
+        // `super::read_json` rejects an error status before reading what it says.
+        let data = crate::backend::read_json(response).await?;
+        if data["error"] != "opencode_update_required" {
+            return Err("workspace creation rejected with uncertain ownership".into());
+        }
+        let version = |key: &str| {
+            data[key]
+                .as_str()
+                .filter(|v| !v.is_empty() && v.len() <= 64 && !v.contains(char::is_control))
+                .map(str::to_owned)
+        };
+        let by_release = data["reason"]
+            .as_str()
+            .is_none_or(|reason| reason == "native_contract");
+        let opencode = if data["reason"] == "missing" {
+            Some(RefusedOpenCode::Missing)
+        } else {
+            version("actualVersion")
+                .zip(version("minimumVersion"))
+                .map(|(installed, minimum)| RefusedOpenCode::Outdated {
+                    installed,
+                    minimum: by_release.then_some(minimum),
+                })
+        };
+        return Err(CreationRefused { opencode }.into());
+    }
     if response.status() != reqwest::StatusCode::BAD_REQUEST {
         return read_json(response).await;
     }
@@ -37,7 +78,7 @@ async fn creation_response(response: reqwest::Response) -> Result<Value> {
             | "Workspace directory is being removed"
             | "Workspace manager is shutting down"
     ) {
-        return Err(CreationRefused.into());
+        return Err(CreationRefused::default().into());
     }
     Err("workspace creation rejected with uncertain ownership".into())
 }
@@ -46,7 +87,7 @@ impl Backend {
     /// Creates an independent occurrence; the request retains cleanup ownership until released.
     pub async fn create_project(&self, path: &str, request_id: &str) -> Result<Project> {
         if !crate::server_path::absolute(path) {
-            return Err(CreationRefused.into());
+            return Err(CreationRefused::default().into());
         }
         let request_id = claim(request_id)?;
         let data = creation_response(

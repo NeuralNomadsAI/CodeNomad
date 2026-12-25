@@ -53,7 +53,7 @@ pub(super) fn approval_blocks_switch(l: &launcher::Launcher) -> bool {
     }
 }
 
-pub(super) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
+pub(in crate::launcher) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
     l.saved_server.is_some()
         && (approval_active(l)
             || l.connection.is_none()
@@ -89,9 +89,7 @@ fn connect_controls(
 ) -> El {
     let scope = s.input_scope.clone();
     let mut content = col().full_width().separate(Space::Sm);
-    if let Some(error) = l.error {
-        content = content.child(rune_theme_codenomad::feedback::inline_error(t(error)));
-    }
+    content = content.children(launcher::opencode_update::failure(l, &scope));
     if saved_server::secrets(l) {
         if supports_pairing_link(&selected.profile.base_url) {
             content = content.child(text(t("remoteBrowse.pairingLink"))).child(

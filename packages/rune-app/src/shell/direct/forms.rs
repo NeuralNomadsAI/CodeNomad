@@ -59,6 +59,22 @@ impl Forms {
         self.sending.contains_key(form)
     }
 
+    #[cfg(test)]
+    pub(super) fn sending_for_test(
+        &mut self,
+        form: &str,
+        thread: &str,
+        rx: Receiver<Result<DirectThread, Error>>,
+    ) {
+        let thread = thread.to_owned();
+        self.sending.insert(form.into(), Sending { thread, rx });
+    }
+
+    /// Answers on their way belong to the former connection; what is typed stays.
+    pub(super) fn drop_flights(&mut self) {
+        self.sending.clear();
+    }
+
     pub(super) fn is_composing(&self) -> bool {
         self.drafts
             .values()
@@ -119,6 +135,9 @@ fn form(card: &FormCard) -> Form {
 
 /// Answers the form with its drafts, or dismisses it.
 fn submit(s: &mut State, thread: &str, id: &str, dismiss: bool, tx: &mut Tx) {
+    if s.shell.direct.unread.contains(thread) {
+        return;
+    }
     let forms = &mut s.shell.direct.forms;
     if forms.is_sending(id) {
         return;
@@ -198,6 +217,7 @@ pub(super) fn view(s: &State, thread: &str, card: &FormCard, scope: &Rc<()>) -> 
     let forms = &s.shell.direct.forms;
     let form = forms.pending.iter().find(|form| form.id == card.id)?;
     let sending = forms.is_sending(&form.id);
+    let unread = s.shell.direct.unread.contains(thread);
     let (fields, can_answer) = agent_form_view::direct_fields(scope, form, &forms.drafts, sending);
     let act = |dismiss: bool| {
         let (thread, id) = (thread.to_owned(), form.id.clone());
@@ -218,12 +238,12 @@ pub(super) fn view(s: &State, thread: &str, card: &FormCard, scope: &Rc<()>) -> 
         fields,
         error,
         form_controls::form_actions_row(
-            layout::button_tx(t("formRequest.cancel"), sending, act(true))
+            layout::button_tx(t("formRequest.cancel"), sending || unread, act(true))
                 .key(format!("direct-form-cancel-{}", form.id)),
             form_controls::primary_button_tx(
                 &format!("direct-form-submit-{}", form.id),
                 submit_label,
-                sending || !can_answer,
+                sending || unread || !can_answer,
                 act(false),
             ),
         ),

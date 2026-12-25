@@ -32,6 +32,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= super::speech::poll(s, tx);
     changed |= super::live_voice::poll(s, tx);
     changed |= super::slash_builtin::poll(s, tx);
+    changed |= super::actions::return_focus(s, tx);
     changed | action_menu::poll(s, state, tx) | crate::chat::reading::poll_jump(s, tx)
 }
 

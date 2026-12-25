@@ -137,6 +137,7 @@ impl TransportLoop<'_> {
                             self.reader.totals,
                             history::RowTotals::of_rows(&self.reader.resident)
                         );
+                        self.reader.trim_unread();
                         reader_event(
                             self.reading,
                             self.reader.generation,
@@ -169,6 +170,7 @@ impl TransportLoop<'_> {
                     )
                     .await;
                 }
+                self.reader.settle_unread(Some(id));
             }
             "session.text.started" | "session.text.delta" | "session.text.ended" => {
                 let Some(Event::Text(_, event)) = crate::wire::decode_native(native) else {
@@ -204,11 +206,8 @@ impl TransportLoop<'_> {
                     );
                 }
                 if !ok {
-                    if let Some(ordinal) = ordinal
-                        && (self.reader.owed.len() < 4096
-                            || self.reader.owed.contains(&(id.into(), ordinal)))
-                    {
-                        self.reader.owed.insert((id.into(), ordinal));
+                    if let Some(ordinal) = ordinal {
+                        self.reader.owe_text(id, ordinal);
                     }
                     self.reader.request_latest_resync();
                 } else {
@@ -217,17 +216,11 @@ impl TransportLoop<'_> {
                             self.reader.owed.remove(&(id.into(), ordinal));
                         }
                     }
-                    if matches!(fit, TextFit::Repair | TextFit::Settlement) {
-                        if let Some(ordinal) = ordinal {
-                            if self.reader.owed.len() >= 4096
-                                && !self.reader.owed.contains(&(id.into(), ordinal))
-                            {
-                                return Step::Return(
-                                    Err("text repair target limit reached".into()),
-                                );
-                            }
-                            self.reader.owed.insert((id.into(), ordinal));
-                        }
+                    if matches!(fit, TextFit::Repair | TextFit::Settlement)
+                        && let Some(ordinal) = ordinal
+                        && !self.reader.owe_text(id, ordinal)
+                    {
+                        return Step::Return(Err("text repair target limit reached".into()));
                     }
                     if fit == TextFit::Repair {
                         self.reader.schedule_repair();
@@ -426,6 +419,7 @@ impl TransportLoop<'_> {
                     super::super::reader::EXECUTION_SETTLEMENT_ATTEMPTS;
                 self.reader.execution_ended_at = native["created"].as_u64().filter(|&at| at > 0);
                 self.reader.last_repair_at = None;
+                self.reader.settle_unread(None);
                 if !self.reader.inbox.is_empty() || self.reader.has_inbox_flight() {
                     self.reader.schedule_inbox_sync(Duration::from_millis(100));
                 }
@@ -454,6 +448,9 @@ impl TransportLoop<'_> {
                 self.reader.quiet = Instant::now() + Duration::from_millis(100);
             }
             "session.compaction.ended" | "session.compaction.failed" | "session.step.failed" => {
+                if kind == "session.step.failed" {
+                    self.reader.settle_unread(Some(id));
+                }
                 self.reader.streaming_reconcile = false;
                 self.reader.unpark();
                 self.reader.dirty = true;

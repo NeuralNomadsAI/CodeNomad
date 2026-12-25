@@ -22,7 +22,7 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
 - Cross-bridge isolation (`packages/server-rs/src/direct/bridge_common.rs`): human replies originating from any external bridge (`telegram:`, `discord:`, `slack:`) are never mirrored out to another external bridge. Inbound Telegram explicit replies (`reply_to_message`) require matching `(chat_id, message_thread_id, telegram_message_id)` so cross-topic replies fail closed without leaking prompts across threads.
 - `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
 - State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::TelegramStatusUpdated` and `PreferencesWatch::take_telegram_status_updated` to refresh the UI live. For a saved server selected in Settings, which sends the window no events, a Telegram, Discord or Slack card rechecks every three seconds while its pairing code is active (`poll_bridges` in `packages/rune-app/src/settings/remote/poll.rs`).
-- **Settings → Remote Access → Telegram** opens automatically when configured or enabled. The [card](../packages/rune-app/src/settings/remote/telegram/view.rs) stays hidden when status returns `404` or `403`. The [save handler](../packages/rune-app/src/settings/remote/bridge/sync.rs) clears the token field after a successful token update. The [form test](../packages/rune-app/src/settings/remote/tests/telegram.rs) checks the submitted value and the empty field after confirmation.
+- **Settings → Chat → Telegram** opens automatically when configured or enabled. The [card](../packages/rune-app/src/settings/remote/telegram/view.rs) stays hidden when status returns `404` or `403`. The [save handler](../packages/rune-app/src/settings/remote/bridge/sync.rs) clears the token field after a successful token update. The [form test](../packages/rune-app/src/settings/remote/tests/telegram.rs) checks the submitted value and the empty field after confirmation.
 - Any connected client can issue or cancel a pairing code ([chats_view.rs](../packages/rune-app/src/settings/remote/telegram/chats_view.rs)), link Direct threads to dedicated private Telegram topics and send test messages ([threads_view.rs](../packages/rune-app/src/settings/remote/telegram/threads_view.rs)), and manage optional controls (enable/pause, auto-mirror, default chat, paired chats, replace token, remove bot) inside **Advanced**. Removing the bot or unpairing a chat requires confirmation.
 
 ## Did the topic bind to the intended thread?
@@ -122,7 +122,7 @@ these two updates:
 2. The user redeems the new code. The next status contains the paired chat
    and no active challenge. The card offers to unpair that chat.
 
-## Native Settings UI (`Settings -> Remote Access -> Telegram`)
+## Native Settings UI (`Settings -> Chat -> Telegram`)
 
 The disclosure renders a compact status badge (`Ready`, `Error`, `Paused`, `Connecting`, or `Connected`) even while collapsed so broken or paused bridges remain visible. Inside the disclosure, setup follows three steps:
 

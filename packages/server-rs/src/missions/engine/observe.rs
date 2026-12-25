@@ -65,20 +65,26 @@ pub(super) async fn directory(
 }
 
 /// The reads that follow `stop`, in the order `Observed` requires. Any missing answer is an error: never guess idle.
+/// A command started before the pass was `opened` is not its work, and can last forever, such as a server.
 pub(super) async fn rest(
     app: &App,
     endpoint: &Endpoint,
     cancel: &CancellationToken,
     session: &str,
     stop: Option<Stop>,
+    opened: Option<i64>,
 ) -> Result<Observed, Unread> {
+    let earlier = |job: &Value| {
+        let started = job["time"]["started"].as_i64();
+        job["kind"] == "shell" && opened.is_none_or(|opened| started.is_some_and(|started| started < opened))
+    };
     let jobs_path = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
     let jobs = read(app, endpoint, cancel, session, &jobs_path)
         .await?
         .as_array()
         .ok_or_else(|| unexpected(&jobs_path))?
         .iter()
-        .filter(|job| job["status"].as_str().is_none_or(|status| status == "running"))
+        .filter(|job| job["status"].as_str().is_none_or(|status| status == "running") && !earlier(job))
         .count();
     let inbox_path = format!("/api/session/{session}/inbox");
     let inbox = read(app, endpoint, cancel, session, &inbox_path)

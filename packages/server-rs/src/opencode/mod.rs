@@ -27,14 +27,13 @@ use axum::{
     http::StatusCode as Status,
     routing::{get, post},
 };
-use serde_json::Value;
 use tokio::time::Instant;
 
 pub use admission::Refusal;
-pub(crate) use connection::send_idempotent_with_retry;
 pub use connection::{ConnectionGuard, Native, adopt_configured_binary};
 #[cfg(test)]
 pub(crate) use connection::{is_connect_transport_error, is_stale_reused_socket_error};
+pub(crate) use connection::{send_idempotent_with_retry, without_idle_limit};
 pub use daemon::Endpoint;
 pub(crate) use session_records::{
     SessionLocationError, probe_session_record, session_location_before, session_location_checked,
@@ -42,7 +41,7 @@ pub(crate) use session_records::{
 };
 pub use session_records::{
     session_location_at, session_record, session_record_at, session_record_list_at, session_record_media_at,
-    session_record_media_raw_at, session_record_opaque_at, session_record_with_timeout_at, verify_mutation,
+    session_record_media_raw_at, session_record_opaque_at, session_record_with_timeout_at,
 };
 
 pub(crate) use crate::opencode_wire::{GlobalConfigError, proof_read, read_bytes};
@@ -150,14 +149,6 @@ pub struct NativeBody;
 /// `session-access-contract.ts` of the reference.
 pub const SESSION_LOCATED_ELSEWHERE: &str = "session_located_elsewhere";
 pub const SESSION_PLACEMENT_HEADER: &str = "x-codenomad-session-placement";
-
-pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
-    status == Status::BAD_REQUEST
-        && body.as_object().is_some_and(|o| o.len() == 3)
-        && body["_tag"] == "RpcError"
-        && matches!(body["type"].as_str(), Some("rpc.method_not_found" | "rpc.unavailable"))
-        && body["message"].as_str().is_some_and(|s| !s.is_empty() && s.len() <= 4096)
-}
 
 /// The first directory in the native configuration catalogue is the daemon's global discovery root.
 pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {

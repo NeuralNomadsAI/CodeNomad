@@ -1,5 +1,10 @@
-//! Native Missions v3 HTTP routes: thin validated proxy over `codenomad.missions` RPCs.
-use super::v3_rpc::{call_rpc, valid_id};
+//! Missions v3 HTTP routes: validated requests to the engine.
+use super::{
+    v2_compat::truncate_utf16,
+    v2_compat_calendars::launch_count,
+    v3_reads,
+    v3_rpc::{call_rpc, valid_id},
+};
 use crate::{Error, Shared, error};
 use axum::{
     Json, Router,
@@ -11,11 +16,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// The engine's playbook summaries (`codenomad.missions` `playbooks` RPC shape), derived from the same contract
-/// the Playbook view reads.
+/// The summaries of the playbooks the Playbook view reads.
 static V3_PLAYBOOKS_JSON: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let contract: Value = serde_json::from_str(super::v2_compat::NATIVE_PLAYBOOKS).unwrap_or_default();
-    let playbooks: Vec<Value> = contract["playbooks"]
+    let playbooks: Vec<Value> = super::v2_compat::PLAYBOOKS["playbooks"]
         .as_array()
         .map(|list| {
             list.iter()
@@ -33,7 +36,10 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/missions/v3/playbooks", get(playbooks))
         .route("/api/workspaces/{id}/missions/v3", get(list).post(create))
+        .route("/api/workspaces/{id}/missions/v3/summaries", get(summaries))
         .route("/api/workspaces/{id}/missions/v3/{mission}", get(get_one).patch(update).delete(delete_one))
+        .route("/api/workspaces/{id}/missions/v3/{mission}/map", get(v3_reads::map))
+        .route("/api/workspaces/{id}/missions/v3/{mission}/text", get(v3_reads::text))
         .route("/api/workspaces/{id}/missions/v3/{mission}/control", post(control))
 }
 
@@ -48,6 +54,38 @@ async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json
         return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
     }
     Ok(Json(output))
+}
+
+/// Every Mission of the project in one answer, the newest first, without its steps and long texts.
+async fn summaries(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
+    let (opened, output) = call_rpc(&app, &wid, "summaries", json!({}), false).await?;
+    let missions = output["missions"].as_array().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission list"))?;
+    if !missions.iter().all(|mission| opened.owns_doc(mission)) {
+        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
+    }
+    let missions: Vec<_> = missions.iter().map(summary).collect();
+    Ok(Json(json!({ "projectID": opened.project, "missions": missions })))
+}
+
+pub(super) fn summary(mission: &Value) -> Value {
+    let runs = mission["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let ended = runs.iter().rev().map(|run| &run["status"]).find(|status| *status != "running" && *status != "skipped");
+    json!({
+        "id": mission["id"],
+        "parentID": mission["parentID"],
+        "title": mission["title"],
+        "excerpt": truncate_utf16(mission["objective"].as_str().unwrap_or_default(), 1004),
+        "status": mission["status"],
+        "scheduled": mission["scheduled"] == true,
+        // Whether a pass is open, paused or not, and how the latest ended one went.
+        "open": mission["stopPending"] == true || runs.iter().any(|run| run["status"] == "running"),
+        "lastOutcome": ended,
+        "passes": launch_count(mission),
+        "steps": mission["taskCount"],
+        "sessionID": mission["sessionID"],
+        "revision": mission["revision"],
+        "updatedAt": mission["updatedAt"],
+    })
 }
 
 async fn get_one(
@@ -150,7 +188,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn playbook_summaries_come_from_the_generated_contract() {
+    fn a_summary_tells_the_open_pass_from_the_latest_ended_one() {
+        let mission = json!({
+            "id": "msn_1", "parentID": null, "title": "T", "objective": "O".repeat(2000), "status": "paused",
+            "scheduled": true, "launches": 40, "taskCount": 3, "sessionID": "ses_1", "revision": 7, "updatedAt": 9,
+            "runs": [{ "status": "failed" }, { "status": "skipped" }, { "status": "running" }],
+        });
+        let mut expected = json!({
+            "id": "msn_1", "parentID": null, "title": "T", "excerpt": "O".repeat(1004), "status": "paused",
+            "scheduled": true, "open": true, "lastOutcome": "failed", "passes": 40, "steps": 3, "sessionID": "ses_1",
+            "revision": 7, "updatedAt": 9,
+        });
+        assert_eq!(summary(&mission), expected);
+        let mut draft = mission;
+        draft["runs"] = json!([{ "status": "skipped" }]);
+        draft["launches"] = Value::Null;
+        expected["passes"] = json!(0);
+        expected["open"] = json!(false);
+        expected["lastOutcome"] = Value::Null;
+        assert_eq!(summary(&draft), expected);
+    }
+
+    #[test]
+    fn playbook_summaries_come_from_the_playbooks_of_the_engine() {
         let summaries: Value = serde_json::from_str(&V3_PLAYBOOKS_JSON).unwrap();
         let ids: Vec<&str> =
             summaries["playbooks"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();

@@ -146,27 +146,29 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
 
     let save = json!({"action":"save","scope":"project",
         "content":{"title":"Build","type":"fact","text":"Run npm test."}});
-    let send = |command| routes::bridge(&app, "memory-input", "ses_memory", Some(command));
+    let send = async |command: Value| {
+        service::execute(&app, &command, service::Target::Session("ses_memory".into()), false, None).await
+    };
     let result = send(save.clone()).await;
     let committed = fs::read_to_string(&head).expect("the project save reached the Git branch");
-    let ack = result.expect("a committed save succeeds even when the native session becomes unavailable").0;
+    let ack = result.expect("a committed save succeeds even when the native session becomes unavailable");
 
     // Even an identical retry still needs live ownership before it can return a receipt.
-    assert_eq!(send(save.clone()).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(send(save.clone()).await.unwrap_err().code, Code::Unreadable);
     fail_after_commit.store(false, Ordering::Relaxed);
-    assert_eq!(send(save.clone()).await.unwrap().0, ack);
+    assert_eq!(send(save.clone()).await.unwrap(), ack);
     assert_eq!(fs::read_to_string(&head).unwrap(), committed);
 
     let mut edit = save;
-    edit["id"] = ack["result"]["id"].clone();
-    edit["revision"] = ack["result"]["revision"].clone();
+    edit["id"] = ack["id"].clone();
+    edit["revision"] = ack["revision"].clone();
     edit["content"]["text"] = json!("Run cargo test.");
-    let edited = send(edit.clone()).await.unwrap().0;
+    let edited = send(edit.clone()).await.unwrap();
     let committed = fs::read_to_string(&head).unwrap();
-    assert_eq!(send(edit.clone()).await.unwrap().0, edited);
+    assert_eq!(send(edit.clone()).await.unwrap(), edited);
     assert_eq!(fs::read_to_string(&head).unwrap(), committed);
     edit["content"]["text"] = json!("Stale change");
-    assert_eq!(send(edit.clone()).await.unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(send(edit.clone()).await.unwrap_err().code, Code::Conflict);
 
     // The working copy alone cannot prove that the requested change was committed.
     let path =
@@ -174,7 +176,7 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
     let mut uncommitted = yaml::decode_entry(&fs::read_to_string(&path).unwrap()).unwrap();
     uncommitted.text = edit["content"]["text"].as_str().unwrap().to_owned();
     fs::write(path, yaml::encode_entry(&uncommitted).unwrap()).unwrap();
-    assert_eq!(send(edit).await.unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(send(edit).await.unwrap_err().code, Code::Conflict);
     assert_eq!(fs::read_to_string(&head).unwrap(), committed);
 
     upstream.abort();

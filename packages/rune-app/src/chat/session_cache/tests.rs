@@ -315,6 +315,8 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
         None,
         crate::chat::reading::Bookmark::Latest,
         nothing.clone(),
+        None,
+        false,
     );
     assert!(
         cache
@@ -325,7 +327,7 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
     assert!(
         cache
             .get_for_filter(&scope("/repo", "ses-1"), nothing.as_deref())
-            .is_some_and(|snap| snap.hydrated),
+            .is_some_and(|(snap, _)| snap.hydrated),
         "matching window filter must hit hydrated warm snapshot"
     );
     backend.set_window_filter(None);
@@ -338,7 +340,7 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
     assert!(
         cache
             .get_for_filter(&scope("/repo", "ses-1"), None)
-            .is_some_and(|snap| !snap.hydrated),
+            .is_some_and(|(snap, _)| !snap.hydrated),
         "mismatched warm filter falls back to prose-only disk stub instead of stripped warm snapshot"
     );
 }
@@ -530,4 +532,278 @@ impl Cache {
             crate::chat::reading::Bookmark::Latest,
         );
     }
+}
+
+/// An OpenCode whose event stream writes each frame it is given.
+async fn events() -> (Backend, codenomad_client::Sender<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut backend =
+        Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    backend.workspace = "ws-1".into();
+    backend.session = "ses-1".into();
+    let (frames, queued) = codenomad_client::bounded::<String>(8);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let queued = queued.clone();
+            tokio::spawn(async move {
+                let mut request = [0; 4096];
+                let n = socket.read(&mut request).await.unwrap_or(0);
+                if String::from_utf8_lossy(&request[..n]).starts_with("GET /api/events") {
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    while let Ok(frame) = queued.recv().await {
+                        let data = format!("data: {frame}\n\n");
+                        let _ = socket.write_all(data.as_bytes()).await;
+                    }
+                } else {
+                    let body = r#"{"apiContract":1,"serverId":"test","data":{"id":"ses-1"}}"#;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                }
+            });
+        }
+    });
+    (backend, frames)
+}
+
+async fn until(done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[test]
+fn a_lost_connection_keeps_a_conversation_and_an_undo_keeps_only_its_position() {
+    use crate::chat::reading::Bookmark;
+    crate::platform::block_on(async {
+        let (backend, frames) = events().await;
+        let (out, _events) = codenomad_client::bounded(64);
+        let (_commands, input) = codenomad_client::bounded(4);
+        let run = tokio::spawn(crate::transport::run_backend(
+            backend.clone(),
+            out,
+            input,
+            std::sync::Arc::new(|| {}),
+        ));
+        let status = |status: &str| {
+            format!(r#"{{"type":"instance.eventStatus","instanceId":"ws-1","status":"{status}"}}"#)
+        };
+        let connected =
+            r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"server.connected"}}"#;
+        frames.send(status("connected")).await.unwrap();
+        frames.send(connected.into()).await.unwrap();
+        until(|| {
+            backend
+                .history_fence()
+                .prefetched_window_fence()
+                .is_current()
+        })
+        .await;
+
+        let at = Bookmark::Message {
+            id: "m1".into(),
+            offset: -12.0,
+        };
+        let mut cache = Cache::default();
+        let rows = [row("m1", "one".into()), row("m2", "two".into())];
+        let save = |cache: &mut Cache, fence| {
+            cache.save(
+                scope("/repo", "ses-1"),
+                "ws-1",
+                Some(fence),
+                &rows,
+                false,
+                None,
+                at.clone(),
+            );
+        };
+
+        let read = backend.history_fence();
+        save(&mut cache, read.clone());
+        frames.send(status("error")).await.unwrap();
+        until(|| !read.placement_current()).await;
+        let peek = cache.peek_warm_session(&backend, "server", "/repo", "ses-1");
+        assert_eq!(peek.map(|snap| snap.bookmark), Some(at.clone()));
+        let hit = cache.get_for_filter(&scope("/repo", "ses-1"), None);
+        assert!(hit.is_some_and(|(snap, current)| !current && snap.bookmark == at));
+
+        let undone = backend.history_fence();
+        save(&mut cache, undone.clone());
+        frames.send(status("connected")).await.unwrap();
+        let undo = r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.revert.staged","data":{"sessionID":"ses-1"}}}"#;
+        frames.send(undo.into()).await.unwrap();
+        frames.send(status("error")).await.unwrap();
+        until(|| !undone.placement_current()).await;
+        assert!(
+            cache
+                .peek_warm_session(&backend, "server", "/repo", "ses-1")
+                .is_none()
+        );
+        let hit = cache.get_for_filter(&scope("/repo", "ses-1"), None);
+        assert!(hit.is_some_and(|(snap, _)| snap.messages.is_empty() && snap.bookmark == at));
+        run.abort();
+    });
+}
+
+#[test]
+fn only_the_screen_showing_a_saved_copy_moves_its_position() {
+    use crate::chat::{reader::Reader, reading::Bookmark};
+    let at = Bookmark::Message {
+        id: "m1".into(),
+        offset: -12.0,
+    };
+    let mut s = crate::init();
+    let filter = crate::settings::window_filter_header(&s);
+    let saved = scope("/repo", "ses-1");
+    s.session_snapshots.save_filtered(
+        saved.clone(),
+        "ws-1",
+        None,
+        &[row("m1", "one".into())],
+        false,
+        None,
+        at.clone(),
+        filter.clone(),
+        None,
+        false,
+    );
+    s.messages = vec![row("m1", "one".into())];
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.transcript_display.bind(&backend.base, "ws-1", "ses-1");
+    let screen = |s: &mut crate::State, scope: Scope| {
+        let mut reader = Reader::fixture_open().0;
+        reader.snapshot_scope = Some(Box::new((scope, backend.history_fence())));
+        s.reader = Some(reader);
+        (s.history_detached, s.history_error) = (false, false);
+    };
+    let left_at = |s: &mut crate::State| {
+        super::remember(s);
+        let hit = s
+            .session_snapshots
+            .get_for_filter(&saved, filter.as_deref());
+        hit.map(|(snapshot, _)| snapshot.bookmark)
+    };
+
+    screen(&mut s, saved.clone());
+    s.history_detached = true;
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    screen(&mut s, saved.clone());
+    s.history_error = true;
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    screen(&mut s, saved.clone());
+    s.reader.as_mut().unwrap().anchor_in_place(Bookmark::Latest);
+    assert_eq!(left_at(&mut s), Some(at.clone()));
+    let mut moved = saved.clone();
+    moved.placement = "b".repeat(64);
+    screen(&mut s, moved);
+    assert_eq!(left_at(&mut s), Some(at));
+
+    screen(&mut s, saved.clone());
+    assert_eq!(left_at(&mut s), Some(Bookmark::Latest));
+}
+
+#[test]
+fn an_answer_still_being_written_is_kept_where_the_reader_stopped_on_it() {
+    let at = crate::chat::reading::Bookmark::Message {
+        id: "reply".into(),
+        offset: -12.0,
+    };
+    // Still being written.
+    let reply: Row = Message {
+        completed: false,
+        ..(*row("reply", "so far".into())).clone()
+    }
+    .into();
+    let mut cache = Cache::default();
+    cache.save(
+        scope("/repo", "ses-1"),
+        "ws-1",
+        None,
+        &[row("prompt", "go".into()), reply],
+        false,
+        None,
+        at.clone(),
+    );
+    let copy = cache.get(&scope("/repo", "ses-1")).unwrap();
+    assert!(copy.holds_place(), "it is shown at once on coming back");
+    assert_eq!(copy.bookmark, at);
+}
+
+#[test]
+fn an_older_page_left_at_the_end_gives_way_to_the_messages_kept_on_disk() {
+    use crate::chat::reading::Bookmark;
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let fence = backend.history_fence();
+    let target = scope("/repo", "ses-1");
+    let at = Bookmark::Message {
+        id: "m1".into(),
+        offset: 0.0,
+    };
+    let mut cache = Cache::default();
+    for (id, place, older) in [("m9", Bookmark::Latest, false), ("m1", at, true)] {
+        cache.save_filtered(
+            target.clone(),
+            "ws-1",
+            Some(fence.clone()),
+            &[row(id, id.into())],
+            true,
+            None,
+            place,
+            None,
+            None,
+            older,
+        );
+    }
+    cache.keep_position(&target, "ws-1", &fence, Bookmark::Latest);
+    let (copy, _) = cache.get_for_filter(&target, None).unwrap();
+    assert!(copy.holds_place());
+    assert_eq!(copy.messages[0].id, "m9");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inside() -> crate::chat::reading::Bookmark {
+    crate::chat::reading::Bookmark::Message {
+        id: "msg-1".into(),
+        offset: -4.0,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_change_of_history_drops_only_the_rows_of_the_conversation_read() {
+    let (here, elsewhere) = (scope("/checkout", "ses-a"), scope("/other", "ses-a"));
+    let mut written = Cache::default();
+    for scope in [&here, &elsewhere] {
+        let rows = [row("msg-1", "words".into())];
+        written.save(scope.clone(), "owned", None, &rows, false, None, inside());
+    }
+    // Read back from disk, an entry belongs to no workspace yet.
+    let mut cache = Cache::default();
+    cache.load_disk_bytes_for_test(&written.encode_disk_bytes_for_test());
+
+    cache.drop_rows("owned", "ses-a", Some(&here));
+    assert!(cache.get(&here).unwrap().messages.is_empty());
+    assert_eq!(cache.get(&elsewhere).unwrap().messages.len(), 1);
+    // Put back, its position is no more this workspace's than before.
+    assert!(cache.entries.iter().all(|entry| entry.workspace.is_none()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_position_already_kept_is_not_written_again() {
+    let mut cache = Cache::default();
+    let scope = scope("/checkout", "ses-a");
+    let latest = crate::chat::reading::Bookmark::Latest;
+    cache.keep_position_only(&scope, Some("owned"), latest);
+    assert_eq!(cache.disk_changes(), 0);
+    for _ in 0..3 {
+        cache.keep_position_only(&scope, Some("owned"), inside());
+    }
+    assert_eq!(cache.disk_changes(), 1);
 }

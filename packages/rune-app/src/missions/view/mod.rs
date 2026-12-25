@@ -7,23 +7,18 @@ use self::{
     detail::{collapsed_detail, detail, mission_row_state, row_description},
     toolbar::build_selection_toolbar,
 };
-use super::{
-    directory::{Kind, Panel},
-    one_time_view::ModelAccess,
-    questions::OpenQuestion,
-};
+use super::{directory::Panel, one_time_view::ModelAccess, questions::OpenQuestion};
 use crate::strings::{locale, t};
 #[cfg(test)]
 use codenomad_client::missions::{Status, Summary};
-use rune::{El, Tx, edit::TextEdit, text};
+use rune::{El, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space,
     button::Button,
     catalogue, feedback,
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     search_field::{FieldSize, SearchField},
-    section_header::{self, HeaderScale},
     shell::notices::sidebar::{self, SessionBadgeKind},
 };
 use std::{any::Any, rc::Rc};
@@ -96,7 +91,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
     let search = t("missionsPanel.picker.search");
-    let partial = ui.has_more(Kind::Summaries);
     let scoped = Scoped {
         owner,
         scope: ui.scope.clone(),
@@ -250,7 +244,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         body = body.child(editor_el);
     }
     body = body.child(list);
-    if ui.covered(Kind::Summaries) && !shown {
+    if ui.covered() && !shown {
         let empty = if ui.summaries.is_empty() {
             mtheme::empty_state(
                 t("missions.control.empty.title"),
@@ -261,14 +255,14 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         };
         body = body.child(empty);
     }
-    // Selected mission pinned off-page still shows its detail below the loaded page;
+    // A selected Mission the list does not hold yet still shows its detail below it;
     // a selected descendant hidden under a collapsed ancestor keeps live callouts and any open editor visible.
-    let selected_on_page = ui
+    let selected_listed = ui
         .selected
         .as_deref()
         .is_some_and(|sel| ui.summaries.iter().any(|row| row.id == sel));
     if !selected_mounted && ui.selected.is_some() {
-        if !selected_on_page {
+        if !selected_listed {
             body = body.child(mtheme::selected_detail_shell().child(detail(
                 ui,
                 scoped.clone(),
@@ -284,78 +278,30 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             body = body.child(mtheme::selected_detail_shell().child(collapsed));
         }
     }
-    // Mirrors MissionControl.tsx (`cleanupPending`): only pending cleanups belong in the
-    // right panel; settled cleanup history stays in the overview reader.
-    let pending_cleanups: Vec<_> = ui
-        .cleanups
-        .iter()
-        .filter(|cleanup| cleanup.pending > 0 || cleanup.document_pending == Some(true))
-        .collect();
-    if !pending_cleanups.is_empty() {
-        let mut cleanups = mtheme::section_band()
-            .role("region")
-            .label(t("missions.progress.cleanupHistory"))
-            .child(section_header::heading(
-                t("missions.progress.cleanupHistory"),
-                HeaderScale::Panel,
-            ));
-        for cleanup in &pending_cleanups {
-            let counts = catalogue::format(
-                locale(),
-                "missions.cleanup.counts",
-                &[
-                    ("removed", &cleanup.removed.to_string()),
-                    ("retained", &cleanup.retained.to_string()),
-                    ("pending", &cleanup.pending.to_string()),
-                ],
-            );
-            let mut row = mtheme::inset_box()
-                .key(format!(
-                    "mission-cleanup-{}-{}",
-                    cleanup.mission_id, cleanup.deletion_id
-                ))
-                .child(
-                    text(&cleanup.objective)
-                        .text_role(TextRole::Small)
-                        .wrap_anywhere(),
-                )
-                .child(text(&counts).text_role(TextRole::Small).wrap_anywhere());
-            if cleanup.document_pending == Some(true) {
-                row = row.child(mtheme::callout(
-                    t("missions.cleanup.documentPending"),
-                    CalloutTone::Info,
-                    "status",
-                ));
-            }
-            let retry_owner = scoped.clone();
-            let retry_item = (**cleanup).clone();
-            row = row.child(
-                layout::action_row().child(
-                    Button::ghost(t("missionsPanel.reader.retry"))
-                        .disabled(ui.one_time.busy)
-                        .on_press_tx(move |state, tx| {
-                            if let Some(panel) = retry_owner.get(state).0 {
-                                panel.retry_cleanup(&retry_item);
-                                tx.instant();
-                            }
-                        })
-                        .key(format!(
-                            "mission-cleanup-retry-{}-{}",
-                            cleanup.mission_id, cleanup.deletion_id
-                        ))
-                        .build(),
-                ),
-            );
-            cleanups = cleanups.child(row);
-        }
-        body = body.child(cleanups);
-    }
-    let directory_failed = ui.failed(Kind::Summaries) || ui.failed(Kind::Cleanups);
-    let reading = ui.busy(Kind::Summaries) || ui.busy(Kind::Cleanups) || ui.calendars.busy_read();
-    if directory_failed || ui.calendars.failed {
+    let directory_failed = ui.failed();
+    let reading = ui.busy() || ui.calendars.busy_read();
+    if ui.outdated() {
+        // Retrying cannot help until that server is updated.
+        body = body.child(mtheme::callout(
+            t("missions.control.error.outdatedServer"),
+            CalloutTone::Warning,
+            "alert",
+        ));
+    } else if ui.held().is_some_and(|held| held.older) {
+        // Nothing to press: the panel reads again until that CodeNomad is closed.
+        body = body.child(mtheme::callout(
+            t("missions.control.error.olderRunning"),
+            CalloutTone::Warning,
+            "alert",
+        ));
+    } else if directory_failed || ui.calendars.failed {
         let retry = scoped.clone();
         let reason = t("missions.control.error.title");
-        if !ui.loaded(Kind::Summaries) && directory_failed {
+        // The server's own words, when it gives any.
+        let detail = ui
+            .held()
+            .map_or_else(|| reason.to_string(), |held| held.reason.clone());
+        if !ui.loaded() && directory_failed {
             body = body.child(mtheme::callout(reason, CalloutTone::Danger, "alert"));
         }
         body = body.child(
@@ -374,25 +320,22 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                     })
                     .key("mission-inventory-retry")
                     .build()
-                    .description(reason)
-                    .help(reason),
+                    .description(detail.clone())
+                    .help(detail),
             ),
         );
-    } else if !shown && (ui.busy(Kind::Summaries) || partial) {
+    } else if !shown && ui.busy() {
         body = body.child(feedback::status_note(t("missions.control.loading")));
     }
     let refresh = scoped.clone();
     let toolbar_scoped = scoped.clone();
-    let mut field = layout::hinted_field(&ui.filter, search)
+    let field = layout::hinted_field(&ui.filter, search)
         .label(search)
         .input_mode(rune::InputMode::Search)
         .autofill(rune::Autofill::Off);
-    if partial {
-        field = field.description(t("missionsPanel.pages.searchLoaded"));
-    }
     let search_scoped = scoped.clone();
     let clear_scoped = scoped.clone();
-    let mut search_field = SearchField::boxed(
+    let field = SearchField::boxed(
         field.on_edit(move |s: &mut S| {
             let (panel, fallback) = search_scoped.get(s);
             panel.map_or(fallback, |panel| &mut panel.filter)
@@ -410,11 +353,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                 tx.focus("missions-search", tx.focus_visible());
             }
         },
-    );
-    if partial {
-        search_field = search_field.input_help(t("missionsPanel.pages.searchLoaded"));
-    }
-    let field = search_field.build();
+    )
+    .build();
     let create_scoped = scoped.clone();
     let create_btn = mtheme::toolbar_icon_button(
         &mtheme::PLUS,
@@ -514,13 +454,11 @@ mod tests {
         let make_summary = |updated_at: f64| Summary {
             id: "mis_1".into(),
             parent_id: None,
-            root_id: None,
             title: None,
             objective: "Check".into(),
             status: Status::Completed,
             run_state: None,
             coordinator_session_id: "ses_1".into(),
-            actor_count: 1,
             updated_at,
             revision: 1,
             finish_sequence: None,

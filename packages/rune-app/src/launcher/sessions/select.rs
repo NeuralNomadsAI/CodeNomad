@@ -1,15 +1,16 @@
 //! Session selection, visit history navigation, cold prefetching, and occurrence fences.
 use super::{
     super::{
-        Backend, Instant, Launcher, Reply, State, Tx, bounded,
+        Backend, Launcher, State, Tx, bounded,
         selection::{
-            ColdSelection, FastTailPrefetch, MissionNavigation, PendingSelection, WindowPrefetch,
-            cancel_pending_selection_for_active, pending_warm_preview,
+            Answer, ColdSelection, FastTailPrefetch, MissionNavigation, PendingSelection,
+            WindowPrefetch, cancel_pending_selection_for_active, pending_warm_preview,
         },
     },
     lifecycle::{active_rebinding_failed, can_change_session, can_rebind},
+    unanswered::open_first,
 };
-use crate::{Phase, catalog::SessionMissing};
+use crate::Phase;
 use codenomad_client::missions::RequestIdentity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +43,6 @@ pub(super) fn can_prefetch_cold_selection(
     has_visit_step: bool,
     recovery: bool,
     same_as_active: bool,
-    unattested_stream_drop: bool,
     server_identity_mismatch: bool,
     supports_history_prefetch: bool,
 ) -> bool {
@@ -50,7 +50,6 @@ pub(super) fn can_prefetch_cold_selection(
         && !has_visit_step
         && !recovery
         && !same_as_active
-        && !unattested_stream_drop
         && !server_identity_mismatch
         && supports_history_prefetch
 }
@@ -85,6 +84,35 @@ pub(in crate::launcher) fn retry_cold_selection(
         l.error = Some("sessionList.reload.error");
         return;
     }
+    read_placement_again(
+        s,
+        pending,
+        None,
+        dismiss,
+        ticket,
+        close_mission_reader,
+        mission_navigation,
+        rebinding_failed,
+        true,
+    );
+}
+
+/// Reads the placement of a shown selection once more, keeping the copy on screen.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn read_placement_again(
+    s: &mut State,
+    pending: ColdSelection,
+    step: Option<usize>,
+    dismiss: Option<u64>,
+    ticket: u64,
+    close_mission_reader: bool,
+    mission_navigation: Option<MissionNavigation>,
+    rebinding_failed: bool,
+    retried: bool,
+) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
     let (Some(b), Some(p)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
@@ -92,7 +120,11 @@ pub(in crate::launcher) fn retry_cold_selection(
         return;
     };
     let id = pending.id.clone();
-    let (_, stamp) = bounded(1);
+    let target = id.clone();
+    let (stamp_out, stamp) = bounded(1);
+    let (report, unanswered) = bounded(1);
+    // The copy on screen outlives the retry, unless its content changed meanwhile.
+    let warm = pending.warm.filter(|_| pending.fence.content_current());
     let occurrence = l.next_selection_occurrence();
     let connection_generation = l.connection_generation;
     l.pending_selection = Some(PendingSelection {
@@ -105,27 +137,33 @@ pub(in crate::launcher) fn retry_cold_selection(
             stamp,
             window: None,
             fast_tail: None,
-            warm: None,
-            warm_from_cache: false,
-            preview_suppressed: false,
+            warm,
+            warm_from_cache: pending.warm_from_cache,
+            preview_suppressed: pending.preview_suppressed,
+            undo: pending.undo,
             fence: candidate.history_fence(),
             candidate,
-            retried: true,
+            retried,
         }),
         close_mission_reader,
         mission_navigation,
         rebinding_failed,
+        target,
+        answer: Some(Answer::Report(unanswered)),
     });
-    l.launch_job("sessionList.reload.error", true, async move {
-        let started = Instant::now();
-        let (bound, session, slug) = b.bind_session_placed(&p, &id, false).await?;
-        Ok(Reply::Selected(
+    l.launch_job(
+        "sessionList.reload.error",
+        true,
+        open_first(
+            b,
+            p,
+            vec![(id, step)],
+            Some(stamp_out),
             occurrence,
-            vec![],
-            Some((bound, session.title, None, started, slug)),
             dismiss,
-        ))
-    });
+            report,
+        ),
+    );
 }
 
 pub fn choose(s: &mut State, id: String, tx: &mut Tx) {
@@ -248,13 +286,20 @@ pub(crate) fn choose_mission_conversation(
     }
 }
 
-pub(in crate::launcher) fn retry_mission_conversation(
+/// Selects `id` on the connection that replaced the one the finished job asked.
+pub(in crate::launcher) fn select_again(
     s: &mut State,
     id: String,
     ticket: Option<u64>,
+    close_mission_reader: bool,
     mission_navigation: Option<MissionNavigation>,
+    tx: &mut Tx,
 ) {
-    choose_from_inner(s, vec![(id, None)], None, ticket, true, mission_navigation);
+    if close_mission_reader {
+        choose_from_inner(s, vec![(id, None)], None, ticket, true, mission_navigation);
+    } else {
+        choose_destination(s, id, ticket, tx);
+    }
 }
 
 pub(in crate::launcher) fn reveal_mission_question(
@@ -278,6 +323,16 @@ pub(in crate::launcher) fn reveal_mission_question(
 
 pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
     if ticket.is_some_and(|t| t != s.notifications.navigation_ticket()) {
+        return;
+    }
+    // A goal that asks again on each step joins the wait; a click (no ticket) asks now.
+    if ticket.is_some()
+        && s.screen.launcher().is_some_and(|l| {
+            l.pending_selection
+                .as_ref()
+                .is_some_and(|pending| pending.awaited() && pending.target == id)
+        })
+    {
         return;
     }
     let abort = s.workspace_hooks.abort_blank_cleanup_for_session;
@@ -325,7 +380,10 @@ fn spawn_cold_prefetch(
     goal_drain: Vec<codenomad_client::Receiver<()>>,
     prefetch_done: Option<codenomad_client::Sender<()>>,
 ) -> (Option<WindowPrefetch>, Option<FastTailPrefetch>) {
-    if !candidate.client.supports("history-prefetch") {
+    // Nothing is asked of a server not attested since the stream dropped; a copy still shows.
+    if !candidate.client.supports("history-prefetch")
+        || candidate.client.has_unattested_stream_drop()
+    {
         return (None, None);
     }
     let window_fence = fence.prefetched_window_fence();
@@ -394,6 +452,8 @@ fn choose_from_inner(
     close_mission_reader: bool,
     mission_navigation: Option<MissionNavigation>,
 ) {
+    // Before `recovery`, which describes the candidate that will be opened.
+    candidates.retain(|(id, _)| !s.being_deleted(id));
     let recovery = candidates
         .first()
         .is_some_and(|(id, step)| step.is_none() && can_rebind(s, id));
@@ -430,7 +490,6 @@ fn choose_from_inner(
                 visit.is_some(),
                 recovery,
                 crate::workspace::active_session(s) == Some(id.as_str()),
-                b.client.has_unattested_stream_drop(),
                 b.client.server_identity_mismatch(),
                 b.client.supports("history-prefetch"),
             )
@@ -504,6 +563,18 @@ fn choose_from_inner(
             s.session_snapshots
                 .peek_warm_session(candidate, server, &p.path, &row.id)
         });
+    // The history around an older place is read once bound: the latest window would be dropped.
+    let older = warm_preview.as_ref().is_some_and(|snap| {
+        matches!(
+            snap.bookmark,
+            crate::session_snapshot::Bookmark::Message { .. }
+        )
+    });
+    // A copy which cannot open at the saved place would show other messages, then jump.
+    let elsewhere = warm_preview
+        .as_ref()
+        .is_some_and(|snap| !snap.holds_place());
+    let warm_preview = warm_preview.filter(|_| !elsewhere);
     let ticket = ticket.unwrap_or_else(|| s.notifications.navigation_ticket());
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -532,14 +603,18 @@ fn choose_from_inner(
             let fence = candidate.history_fence();
             let (stamp_out, stamp) = bounded(1);
             let wake = l.wake.clone();
-            let (window, fast_tail) = spawn_cold_prefetch(
-                &candidate,
-                &fence,
-                &wake,
-                warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
-                goal_drain.clone(),
-                prefetch_done,
-            );
+            let (window, fast_tail) = if older {
+                (None, None)
+            } else {
+                spawn_cold_prefetch(
+                    &candidate,
+                    &fence,
+                    &wake,
+                    warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
+                    goal_drain.clone(),
+                    prefetch_done,
+                )
+            };
             (l.wake)();
             let warm_from_cache = warm_preview.is_some();
             (
@@ -552,7 +627,8 @@ fn choose_from_inner(
                     fast_tail,
                     warm: warm_preview,
                     warm_from_cache,
-                    preview_suppressed: false,
+                    preview_suppressed: elsewhere,
+                    undo: candidate.known_undo(),
                     candidate,
                     fence,
                     retried: false,
@@ -561,6 +637,7 @@ fn choose_from_inner(
         }
         None => (None, None),
     };
+    let (report, unanswered) = bounded(1);
     l.pending_selection = Some(PendingSelection {
         occurrence,
         ticket,
@@ -569,34 +646,12 @@ fn choose_from_inner(
         close_mission_reader,
         mission_navigation,
         rebinding_failed: recovery,
+        target: candidates.first().map(|c| c.0.clone()).unwrap_or_default(),
+        answer: Some(Answer::Report(unanswered)),
     });
     l.launch_job("sessionList.reload.error", true, async move {
         wait_goal_drain(goal_drain).await;
-        let mut missing = Vec::new();
-        for (id, step) in candidates {
-            let started = Instant::now();
-            match b.bind_history_selection_with_revert(&p, &id, false).await {
-                Ok((bound, session, slug, proof, revert_boundary)) => {
-                    if let Some(stamp) = &stamp {
-                        let _ = stamp.try_send((proof, revert_boundary));
-                    }
-                    return Ok(Reply::Selected(
-                        occurrence,
-                        missing,
-                        Some((bound, session.title, step, started, slug)),
-                        dismiss,
-                    ));
-                }
-                Err(err) if err.is::<SessionMissing>() => missing.push((
-                    id,
-                    err.downcast_ref::<SessionMissing>()
-                        .is_some_and(|reason| reason.is_deleted()),
-                )),
-                Err(err) if missing.is_empty() => return Err(err),
-                Err(_) => break,
-            }
-        }
-        Ok(Reply::Selected(occurrence, missing, None, dismiss))
+        open_first(b, p, candidates, stamp, occurrence, dismiss, report).await
     });
     if cancelled_rebinding && s.phase == Phase::Reconnecting {
         s.phase = Phase::Failed;
@@ -616,9 +671,11 @@ fn choose_from_inner(
 }
 
 pub fn can_visit(s: &State, back: bool) -> bool {
-    s.screen
-        .launcher()
-        .is_some_and(|l| l.visits.steps(back, shown(s)).next().is_some())
+    s.screen.launcher().is_some_and(|l| {
+        l.visits
+            .steps(back, shown(s))
+            .any(|(_, id)| !s.being_deleted(id))
+    })
 }
 
 pub fn visit(s: &mut State, back: bool) {

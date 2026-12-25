@@ -77,7 +77,6 @@ pub(super) fn item_authorized(
                 )
                 .is_some_and(|owner| owner.chain == *chain)
         }
-        #[cfg(test)]
         PreviewOrigin::Standalone => true,
     }
 }
@@ -628,6 +627,7 @@ fn view_on_platform_with_owner(
             mime,
             error_text,
             false,
+            None,
             Some((
                 t("messageItem.attachment.enlarge"),
                 anchor.clone(),

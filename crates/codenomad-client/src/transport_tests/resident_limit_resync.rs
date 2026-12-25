@@ -161,7 +161,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             loop {
                 match events.recv().await.unwrap() {
                     Event::Sync(page) if page.rows.len() == 5 => break,
-                    Event::ConnectionLost | Event::Failed => {
+                    Event::ConnectionLost | Event::Failed(_) => {
                         panic!("initial load must not fail or disconnect")
                     }
                     _ => continue,
@@ -208,7 +208,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
 
             let synced = loop {
                 match events.recv().await.unwrap() {
-                    Event::ConnectionLost | Event::Failed => {
+                    Event::ConnectionLost | Event::Failed(_) => {
                         panic!(
                             "text delta crossing MAX_BYTES must resync instead of killing transport"
                         )
@@ -239,7 +239,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
 
             let settled_rows = loop {
                 match events.recv().await.unwrap() {
-                    Event::ConnectionLost | Event::Failed => {
+                    Event::ConnectionLost | Event::Failed(_) => {
                         panic!("settlement must not disconnect transport")
                     }
                     Event::Sync(page) if !page.running => break page.rows,
@@ -633,7 +633,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             loop {
                 match events.recv().await.unwrap() {
                     Event::Sync(page) if page.rows.len() == 5 => break,
-                    Event::ConnectionLost | Event::Failed => panic!("initial load failed"),
+                    Event::ConnectionLost | Event::Failed(_) => panic!("initial load failed"),
                     _ => continue,
                 }
             }
@@ -663,7 +663,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             sse.flush().await.unwrap();
             let synced = loop {
                 match events.recv().await.unwrap() {
-                    Event::ConnectionLost | Event::Failed => {
+                    Event::ConnectionLost | Event::Failed(_) => {
                         panic!("reasoning rollback must not kill transport")
                     }
                     Event::Reasoning(_, _) => {

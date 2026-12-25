@@ -42,6 +42,7 @@ percent-encoding = "2"
 rune = { workspace = true }
 rune-theme-codenomad = { workspace = true }
 serde_json = "1"
+unicode-normalization = "0.1"
 url = "2"
 
 [dev-dependencies]
@@ -59,7 +60,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-tokio = { version = "1", features = ["io-util"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "ios"))'.dependencies]
 sonora = "0.3"
@@ -70,6 +71,8 @@ tempfile = "3"
 [target.'cfg(target_os = "windows")'.dependencies]
 codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
 codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
+# Renamed: the application has its own modules called `windows`.
+windows-media = { package = "windows", version = "0.62.2", features = ["Media_Core", "Media_SpeechSynthesis", "Storage_Streams"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 libc = "0.2"

@@ -16,8 +16,8 @@ retains the plan and promotion records so a rerun can verify the published asset
 digests and recover the Windows signing result without republishing. Updater artifacts
 use `scripts/rune/updater-artifacts.mjs`.
 
-`build-rune-web` in `.github/workflows/reusable-rune-release.yml` packages the web bundle and server
-plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
+`build-rune-web` in `.github/workflows/reusable-rune-release.yml` packages the web bundle
+for all desktop jobs. The desktop matrix publishes the Windows x64 setup
 executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
 Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
 `ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks

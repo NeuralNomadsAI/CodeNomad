@@ -1,172 +1,156 @@
 # Conversations
 
-Messages render Markdown, Unicode LaTeX math, code, diffs and supported tool-result images. Inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX math render as readable Unicode typography while leaving currency amounts, shell variables and code untouched. Multi-file patches show per-file changes up to the display limit; copying the tool output includes all files. **Message content** changes visibility without deleting stored parts; [History](history.md#operation-reference) distinguishes display controls from cleanup.
+A conversation is where you ask an agent for something and follow its work. It belongs to one folder and keeps its own agent, model and draft. The app also calls it a session.
 
-Reasoning and tool headers show how long each step took, counting live while it runs; durations under one second are not shown. When **Tokens** is shown in **Message content** (the **Everything** preset shows it), each agent message ends with one token and cost line after its final text. That line adds up the message and the messages holding the tools and reasoning that its **Remove tools and reasoning from this response** action covers, within the loaded transcript; expand it for reasoning and cache counts.
+## Start or reopen a conversation {#navigate-conversations}
 
-## Mermaid diagrams {#mermaid}
+- To start one, choose **New session**. It begins with your default agent and permissions.
+- To reopen one, select it under **Sessions**. If the list is long, use **Search sessions…**.
 
-Wide flowcharts can switch to a top-down layout to fit the available width.
+A conversation you do not see may belong to another folder or worktree, or be [archived](#archive).
 
-Fenced `mermaid` and `mmd` blocks render as native diagrams as complete lines arrive. If a line cannot be drawn, the last valid diagram can stay visible until the block closes. Use **Show source** / **Show diagram** in the code header; Copy keeps the source text. Architecture, kanban and packet diagrams show their source. Rendering is local and network-disabled, with a 50,000-character and 500-edge limit.
+## Write and attach {#drafts-attachments}
 
-## Find and navigate conversations {#navigate-conversations}
+Write in the message field and press Enter to send. Use Shift+Enter for a new line. Your draft stays with its conversation when you switch.
 
-1. Select a row under **Sessions**, or use **New session** to start a parent conversation.
-2. Click a parent's chevron to expand or collapse its subsessions while keeping their badges intact. Expanded or collapsed, the chevron shows its descendants' most urgent state: needing input, working, compacting or idle; its accessible label counts them. Right-click it and choose **Mark as read** to clear the **Idle** and **Interrupted** badges of the conversation and all its subsessions at once.
-3. Use **Search sessions…**, **Main sessions** / **Subsessions**, the worktree filter and **Activity**, **Name** or **Worktree** sorting to narrow the list. In search results, drag across the rows' checkboxes to select or clear several conversations at once.
-4. Use the sidebar's **Back** and **Forward** to revisit conversations you displayed.
+- **Files and images from this device**: paste them, drop them, or choose **More actions → Attach file…**. Up to 10 files and 20 MiB in total.
+- **Files of the project**: type `@` and part of the name. Add `#10-25` to attach only those lines.
+- **An agent or a skill**: type `@` and its name.
+- **Part of a message**: select the text, right-click, then choose **Add as quote** or **Add as code**.
 
-Click an **Idle** or **Interrupted** badge (**Clear**) to acknowledge it without opening the conversation, or press Enter/Space while it is focused. With a mouse or pen, press a badge and drag across others to clear several; touch drags keep scrolling. Working and pending input/permission indicators stay visible. Viewing clears **Idle**; **Interrupted** requires an explicit clear gesture. Acknowledgements are saved with this window's session state; a new interruption shows the badge again.
+Check the attachments above your text before sending. If a file is refused, a notice says why and the others stay.
 
-Normal browsing is hierarchical; search/filter results are flat entries with each conversation's own identity and worktree. In **Settings → General**, **Automatically expand subsessions** is enabled by default. Visible branches in the selected conversation open when subsessions start working, compacting or awaiting input. Disable the option to keep activity from opening branches; manual expansion and explicit navigation remain available. Open branches, including automatically opened ones, are saved for restoration.
+### Details about drafts and files {#draft-details}
 
-Back/Forward is a per-project-tab, per-window visit history, not list order. The palette's **Previous Session** / **Next Session** instead cycle the visible list.
+- Drafts stay on this device. With **Restore previous state** on, the desktop app also brings back their files and images after a restart.
+- `@` also finds the images, audio and video already attached to the draft and inserts a marker such as `[Image #1]`, so you can say which one you mean.
+- After `@file#10-25`, **Tab** completes the name only and **Shift+Enter** inserts the path without the text. A file can be read up to 5 MiB.
+- Click **Enlarge image** to zoom in on an image. The arrow keys show the next one and **Esc** closes it.
+- **More actions → Clear prompt text** empties the draft.
 
-## Keep conversations in favorites {#favorites}
+## Change the agent, model or thinking {#agent-model-thinking}
 
-Hover over or focus a session row to reveal its actions. On touch, the actions are visible without hovering. Use the star button or, when space is tight, open **More actions** (⋯) and choose **Add to favorites** or **Remove from favorites**.
+Use the selectors below the message field. You can change them at any time: the choice applies from your next message, and the conversation continues with its history.
 
-In the tree, requests needing your input come first. Favorites move ahead of other sessions at the same level under the same parent. Each branch keeps its expanded or collapsed state. In search, **Activity** prioritizes matching favorites, including subsessions when shown. **Name** and **Worktree** use their own order.
+- **Agent**: how it works. Plan and Build, for example, are agents.
+- **Model**: only the models you kept visible in [Providers](providers.md#models) appear.
+- **Thinking**: how long the model reasons, when it offers a choice. New subagents use the same level unless they have their own model.
 
-In session search, choose **Favorites only**. **Show … hidden matches** enables both session types without changing the search, worktree or other filters. **Reset** restores the default filters and sort.
+## Send while the agent works {#follow-ups}
 
-Windows on the same CodeNomad backend share favorites for the same opened folder. Session cleanup keeps favorites and their ancestors; you can still delete them explicitly.
+You do not have to wait. A message sent during the work shows as **Steering**: the agent takes it into account as it goes.
 
-## Export a conversation {#export-conversation}
+To have it handled after the current work instead, choose **More actions → Queue message**, or press Alt+Enter (Cmd+Shift+Return on macOS). To make this the default, turn on **Queue sent prompts** in **Settings → General**; the same shortcut then steers.
 
-Open the conversation, then choose **Export conversation (JSON)** in the **Command Palette**. **Partially redact sensitive data** starts checked. IDs, subpaths and permissions may remain visible. Review the file before sharing it. If you clear this option, the file can include private messages, commands and secrets.
+While a message waits, you can copy, edit or remove it, or change it from one to the other.
 
-Choose **Export**, then select a destination or, on the web, choose **Download JSON**. The file contains the messages OpenCode has finished recording, including those outside the visible history. In-progress replies, shell commands and compactions are omitted. Exports over 32 MiB are refused.
+To stop the agent, press Esc twice or choose **Stop session**. What it already did stays done.
 
-## Import a conversation {#import-conversation}
+## Undo, redo or fork {#fork-errors}
 
-Choose **Import a conversation…** in the **Command Palette**, then an exported JSON file. The conversation opens in the current project with your own settings for new conversations: the permissions, agent and model saved in the file are ignored. A conversation you already have is left unchanged. Files over 32 MiB are refused.
+- **Undo** goes back to before one of your messages. Choose **Undo changes up to here (deletes messages)** on that message, or type `/undo` for the last one. Its text returns to the message field so you can change it.
+- **Redo** restores what you undid, until you send a new message: choose **Redo Last Message** or type `/redo`. It also puts the files back as they were before the undo, so later edits to them are lost.
+- **Fork** starts a new conversation from a point you choose and leaves the original alone. Choose **Fork after this message**.
 
-## Archive and restore {#archive}
+**Undo also restores files.** Every file that changed while the agent worked after that message, whoever changed it, returns to its earlier state. Anything you or another conversation changed in it since is lost too. To go back without touching any file, use a fork.
 
-Choose **Archive session** in a session row's actions to keep its history while removing its idle branch from normal browsing. The selected conversation and conversations with running work or pending questions remain reachable. Archiving does not stop work, delete messages or change subsessions' own archive flags.
+This needs a Git repository. In a folder without Git, files stay as they are. So do files that Git ignores and new files over 2 MiB.
 
-Open **Search sessions…** and choose **Archived sessions** or **All sessions** to find archived conversations. Rows show **Archived** and offer **Restore session**. Enable **Subsessions** to find children independently, including children beneath an archived parent. **Unarchived sessions** filters by each conversation's own flag. Restore an archived ancestor to bring its idle branch back into normal browsing.
+A fork copies the conversation, not the files: both conversations work in the same folder. To separate their files, use a [worktree](projects.md#select-create-worktree).
 
-## Choose Agent, Model and Thinking {#agent-model-thinking}
+## When a reply fails or stops {#failed-reply}
 
-1. Use the composer footer's agent and model selectors before sending.
-2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use. The level belongs to the conversation across tabs. New subagents inherit it unless they have their own model.
-3. Send the next prompt and check the response's agent/model metadata when diagnosing a result.
+- **Retrying**, with a countdown: OpenCode is trying again on its own. Wait, or stop the session.
+- **Send failed**: your text is still in the message field. Read the error, then send again.
+- **Reconnecting**: CodeNomad is catching up. Nothing is sent twice.
+- **Keep as draft**: CodeNomad could not confirm that your message arrived. Choose it to check. You can send again once CodeNomad has confirmed that OpenCode never received it.
 
-A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. Subagent profiles are marked with a **subagent** badge in the agent selector and the `@` picker. The selectors' tooltips show their shortcuts.
+An agent that failed may already have changed files. Look at [Files](files.md) before you ask again.
 
-These are execution choices for subsequent sends, not edits to earlier responses. Reading an old timeline passage does not replace the composer's current choices with historical metadata. Model visibility, favorites and provider connections are managed in [Providers](providers.md).
+## Use commands {#commands-shell}
 
-## Drafts and attachments {#drafts-attachments}
+Type `/` to see the available commands:
 
-Select message text and right-click the selection. On a phone, the actions appear automatically. **Add as quote** and **Add as code** insert the text at the draft cursor or replace the selected part of the draft. **Copy** puts just the selected text on the clipboard.
+- `/compact`: summarize the conversation to free up context. Earlier messages stay readable.
+- `/undo` and `/redo`: go back, then forward again.
+- `/btw`: [ask a question on the side](#side-question).
+- `/goal` and `/automation`: [keep going until a result](#goal), or [run later](#automations), when your OpenCode offers them.
+- Your own [custom commands](integrations.md).
 
-With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
+### Run a shell command yourself {#shell-mode}
 
-Hover over an image attachment to preview it, or use **Enlarge image** on an image attachment or tool image to open it at a larger size.
-Use **+** and **−** to zoom, and select the percentage to fit the image to the window. At fit scale, use **←** and **→** to move between images in the same response or attachment group. **Esc** resets the zoom first, then closes the preview.
+Type `!` in the empty message field, then your command. It runs at once in the conversation's folder, and its output joins the conversation. Press Esc to leave without running anything.
 
-1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.
-2. Choose **Attach file…** in the composer's **More actions** menu, or drop or paste, for files from this device; or type `@` to select project files, agents or skills.
-3. Review the attachment chips and remove anything not intended for the next send.
+### Ask on the side with /btw {#side-question}
 
-| Input | Source and effect |
-| --- | --- |
-| Device attachment | Picker, drop or clipboard reads bytes from the device running the UI; this is not a server path. Type `@` to reference image, audio or video attachments already in the current draft under **Attachments**, inserting a marker such as `[Image #1]` without duplicating the attachment |
-| Project `@` reference | Resolves in the conversation's project/Location on the backend, including its worktree. Appending `#7` or `#10-25` and selecting the result attaches a UTF-8 text snapshot of those lines (up to 5 MiB read, counted in the attachment budget); **Tab** completes without reading and **Shift+Enter** keeps the path only |
-| Agent mention | Attaches the selected agent reference rather than changing past messages |
-| Skill | Searches the Location's skills by name/description and attaches a removable skill selection |
+Send `/btw` and your question while the agent works. The answer opens in its own window and does not become part of the conversation. The model answers from the conversation but cannot use tools or change files. Copy what you want to keep: the window is cleared when you go to another conversation.
 
-Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
+## Keep working toward a goal {#goal}
 
-Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
+Send `/goal` and the result you want, for example `/goal Make every test pass`. The agent continues, turn after turn, until OpenCode judges that the goal is met.
 
-Sending a message returns the conversation to the end, even if you had scrolled up. On desktop, sending moves keyboard focus to the conversation, so arrows, paging and Space scroll it; typing a character returns to the composer with that character. **Clear prompt text** in **More actions** (default **Ctrl/Cmd+K**) clears the composer's draft.
+**Status** shows the goal, its progress and buttons to pause, resume or clear it. OpenCode also pauses it when you stop the session, when a run fails or no longer makes progress, when it reaches its maximum number of rounds, or when OpenCode restarts. Resume it to continue.
 
-Drafts are client-side working state, not shared native messages. Startup restoration can retain supported composer state, but do not treat an unsent draft or attachment as a backup or assume it appears on another device. Save important text before clearing startup data or closing a client whose restore policy is disabled; see [Desktop](desktop.md).
+For longer work shared between several agents, use a [Mission](missions.md).
 
-## Open files from replies {#open-files-from-replies}
+## Run something later or repeatedly {#automations}
 
-1. Agent replies link project files with relative and absolute paths.
-2. A path written as plain text or inside inline code becomes a link too when the conversation's worktree is known to contain the file — file names in any writing system included; missing paths stay plain text. In the desktop app, for a project on this computer, folders become links too.
-3. A plain click opens the linked file in the file preview, read from the conversation’s worktree.
-4. In the desktop app, for a project on this computer, the file preview keeps the text files and images it can show. Folders, other files (videos, PDFs…), paths outside the worktree and `file:` links open with your system, as Ctrl/Cmd-click and middle-click always do; an error appears if they cannot be opened.
-5. Elsewhere, modified clicks (Ctrl/Cmd-click, Shift-click, middle-click) and links outside the session's worktree keep normal link behavior.
+Ask the agent, or use `/automation`, for example to check a build every hour. The result arrives in this conversation.
 
-## Commands and Shell mode {#commands-shell}
+**Status** lists the conversation's automations. From there you can run one now, pause it, change it or delete it. Those that run a command or wait for an event are changed through the agent.
 
-1. Type `/` and select a custom command, then supply its arguments. To use an existing draft as the arguments, type `/` at the start and choose the command. The text after the cursor stays in place.
-2. For a direct shell command, type `!` at the start of an empty composer — or while reading the conversation with an empty composer — to focus it and enter **Shell mode**.
-3. Send the command. The command and its output appear in the conversation like an agent shell call. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
+An automation belongs to one conversation. For repeated work that needs a plan and several agents, use a [scheduled Mission](missions.md#daily-schedules).
 
-Only known slash-command names take the custom-command route; unknown `/text` is an ordinary prompt. File/image attachments are not sent through that command route and remain available for a later prompt; pasted text used in arguments is resolved into the arguments.
+## See what runs in the background {#background-jobs}
 
-Shell mode runs a native session shell request, not a request for the model to suggest a command. It can change files and start processes on the execution host. Profile environment settings apply before the next prompt, custom command or shell request; they do not restart an existing service. See [Integrations](integrations.md) and [OpenCode setup](opencode.md).
+Open **Status** in the right panel:
 
-## Steer, Queue and edit follow-ups {#follow-ups}
+- **Background Jobs**: subagents, images and videos in progress for this conversation. Select one for its details, or choose **Stop**.
+- **Background Shells**: commands still running in this folder, such as a development server. Click one to read its output. **Stop and remove** ends the command.
 
-1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
-2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).
-3. In the prompt queue, use **Copy**, **Steer now**, **Move to queue**, **Edit queued prompt** or **Remove queued prompt** while the entry is still pending. A prompt CodeNomad has not yet handed to OpenCode offers the same actions except editing.
+To free an agent that is waiting for a long command, press Ctrl+B (Cmd+B on macOS): the command continues in the background.
 
-| Delivery | Effect |
-| --- | --- |
-| Steer | Native steering input for the ongoing execution |
-| Queue | Native queued follow-up, held for subsequent processing |
+## Open the files an agent mentions {#open-files-from-replies}
 
-At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
+Click a file name in a reply to read it beside the conversation. In the desktop app, Ctrl+click (Cmd+click on macOS) opens it with your system instead, for a project on this computer. So do folders and files that CodeNomad cannot show.
 
-If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft**. CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
+## Organize your conversations {#organize}
 
-## Ask a side question with /btw {#side-question}
+### Read the list {#session-list}
 
-1. Send `/btw your question` in an existing conversation, or `/btw` to open the side-question window.
-2. Read the answer, use **Copy answer**, or choose **Cancel question** while it is pending.
-3. Close the window when finished.
+An agent can hand part of its work to a subagent, which gets its own conversation below the first one. Click the chevron to show or hide these subsessions.
 
-This is one separate model request using the session context. It does not run a tool loop, take actions or append its question/answer to the conversation. File/image attachments stay in the composer; pasted text used in the question is included as text.
+- Conversations marked **Working**, and those being compacted, are busy.
+- A conversation that needs your answer comes first in the list.
+- **Idle** means the agent finished since you last looked. Opening the conversation clears the badge.
+- **Interrupted** means the work stopped before its end. Click the badge to clear it.
 
-The side-question window floats as a non-modal overlay over the conversation without shifting the composer; press **Escape** to close it, and send `/btw` again to reopen the last answer without another model request. Closing cancels a pending side request without interrupting the main session. Leaving the active conversation clears this ephemeral window; copy anything you need first.
+To clear many badges, drag across them with the mouse, or right-click a chevron and choose **Mark as read**.
 
-## Keep working toward a goal with /goal {#goal}
+You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Name** or **Worktree**. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
 
-1. Send `/goal` followed by an objective, for example `/goal Make every test pass`. The session keeps working, turn after turn, until OpenCode's goal reviewer decides the objective is met.
-2. While the conversation has a goal, **Status** shows it on one line above **Tokens**: its state (**Active**, **Paused** or **Complete**), the objective and the rounds used out of the allowed maximum. Hover or focus the objective to read it whole, with the reason for the last change, such as why the goal paused or was met.
-3. Use **Pause goal** or **Resume goal** on that line, or send `/goal pause` or `/goal resume`. Use **Clear goal** or `/goal clear` to remove the goal.
+Subsessions open in the list when they start working. To keep them closed, turn off **Automatically expand subsessions** in **Settings → General**.
 
-A goal belongs to its conversation: subsessions and forks start without one. OpenCode also pauses a goal itself when you stop the session, when a run fails, when it stops making progress, at its round limit or when the service restarts; resume it to continue. Pausing or clearing does not undo work already done. Without a goal, or with an OpenCode service that has no goal support, the line does not appear.
+### Favorites {#favorites}
 
-## Track session automations with /automation {#automations}
+Hover over a conversation and choose the star. Favorites come first in the list, and cleanup keeps them.
 
-1. Create or manage scheduled or event-driven automations in a conversation with `/automation` (or through the agent's automation tools).
-2. While the conversation has automations, **Status** lists them above **Tokens** (below **Goal** when one is set): each row shows its state (**Active**, **Paused** or **Done**), name, next run or schedule, and run count. Completed automations stay folded under **Done (N)** until expanded.
-3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Run now** (for active timed automations when supported by OpenCode), **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly. While a run is in progress, the row shows **Running** and hides **Run now**.
-4. **Edit automation** changes the name, schedule, prompt and expiry of a timed prompt automation, keeping its history. Write times like `2027-01-31T09:00` or `in 8 hours`, and empty **Expires** to remove the expiry. Shell, code and event-triggered automations are changed through the agent. If the automation changed meanwhile, nothing is saved.
+### Archive {#archive}
 
-Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
+Choose **Archive session** to remove a conversation from the list without deleting anything. To find it again, open **Search sessions…**, choose **Archived sessions**, then **Restore session**.
 
-## Follow session background jobs {#background-jobs}
+### Export {#export-conversation}
 
-1. Open **Status** in the right panel while a conversation is active and expand **Background Jobs**, separate from worktree **Background Shells**.
-2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover, focus, press `Enter` or `Space`, or tap a row to read its full bounded details.
-3. When more than 32 jobs are listed, use **Previous page** and **Next page** to browse every entry. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
+Open the command palette and choose **Export conversation (JSON)**. **Partially redact sensitive data** is on: it hides much, not everything, so read the file before you share it. A reply still being written is left out.
 
-A running row has a **Stop** button that stops that job without a confirmation; the row then shows the state OpenCode reports. The button is absent when OpenCode cannot cancel jobs. The section starts collapsed, loads only after you expand it for the active conversation, collapses again when you switch conversations, refreshes on job update events while expanded, shows **No background jobs.** when none are present and shows **Retry** if a temporary read fails. If an OpenCode service does not expose the jobs route, the section stays hidden.
+### Import {#import-conversation}
 
-## Fork, undo and recover a failed run {#fork-errors}
+Choose **Import a conversation…** in the command palette, then the exported file. It opens in the current project with your own permissions, agent and model. Files are limited to 32 MiB both ways.
 
-Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+## What messages show {#message-display}
 
-1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact.
-2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
-3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
+Replies show formatted text, code, diffs, images and mathematics. Reasoning and tools show how long they took. To see more or less detail, use **Message content**: it hides, it never deletes. Its **Everything** preset adds the tokens and cost of each reply.
 
-Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Revert is not merely navigation. Review file effects and the undo boundary before continuing; use a fork when you want an alternative discussion without rewriting the original path.
+### Diagrams {#mermaid}
 
-A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
-
-**Reconnecting** can mean CodeNomad is restoring the event stream or refreshing conversation history. In an already-loaded conversation, you can send ordinary messages while the transcript catches up after reconnection, unless an older-page request was in flight at disconnect. Actions that use the transcript, such as `/undo`, wait for the refresh. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, [check it with **Keep as draft**](#follow-ups). An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
-
-Autosave may drop the oldest unconfirmed prompt or command receipts for closed conversations. A dropped receipt no longer blocks sending after a restart.
+Agents can draw diagrams with Mermaid. Choose **Show source** to read the text behind one. Diagrams are drawn on your device. Very large ones, and the architecture, kanban and packet types, show their source only.

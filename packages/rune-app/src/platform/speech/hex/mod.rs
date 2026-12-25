@@ -92,6 +92,14 @@ mod tests {
         fs::write(&file, b"{corrupt-json").unwrap();
         assert_eq!(preference::read_preference(&file), Err(()));
 
+        // A `system` choice without its mark was saved by the removed SAPI engine.
+        fs::write(
+            &file,
+            format!(r#"{{"version":1,"engine":"system","revision":"{rev}"}}"#),
+        )
+        .unwrap();
+        assert_eq!(preference::read_preference(&file), Err(()));
+
         fs::write(
             &file,
             format!(r#"{{"version":1,"engine":"api","revision":"{rev}"}}"#),

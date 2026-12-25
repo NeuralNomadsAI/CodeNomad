@@ -368,3 +368,31 @@ fn live_shell_sync_updates_running_command_to_completed_output() {
     assert!(tree_done.contains("Completed"));
     assert!(!tree_done.contains("Running"));
 }
+
+#[test]
+fn an_oversized_message_shows_a_notice_between_the_others() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.messages = [
+        json!({ "id": "asked", "type": "user", "time": { "created": 1 }, "text": "Make it long." }),
+        // The server's stand-in for a reply too large to serve.
+        json!({ "id": "huge", "type": "assistant", "time": { "created": 2, "completed": 3 }, "tooLarge": true, "text": "" }),
+        json!({ "id": "after", "type": "assistant", "time": { "created": 4, "completed": 5 },
+            "content": [{ "type": "text", "text": "Still here." }] }),
+    ]
+    .into_iter()
+    .map(|row| crate::history::decode_message(&row).unwrap().into())
+    .collect();
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| rune_theme_codenomad::layout::render(cx, |_| render_messages(s)),
+        (1100.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+
+    let tree = rt.accessibility_json().to_string();
+    let at = |text: &str| tree.find(text).unwrap_or_else(|| panic!("missing {text}"));
+    assert!(at("Make it long.") < at("Content too large to display."));
+    assert!(at("Content too large to display.") < at("Still here."));
+}

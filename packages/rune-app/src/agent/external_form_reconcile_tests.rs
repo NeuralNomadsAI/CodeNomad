@@ -608,7 +608,7 @@ fn assert_external_draft_reconciled_after_renewal(
     if rebind {
         ui.rebind(handle);
     } else {
-        ui.reauthenticate(handle);
+        ui.reauthenticate(handle, false);
     }
     assert!(ui.forms.is_empty() && ui.permissions.is_empty());
     assert!(ui.external_form_ids.is_empty() && ui.external_permission_ids.is_empty());

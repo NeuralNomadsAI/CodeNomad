@@ -1,6 +1,6 @@
-use super::{header_with, header_with_reports, slice_reply, spawn_http, task_and_report};
+use super::{header_with, header_with_reports, spawn_http, task_and_report, text_reply};
 use crate::{files::test_http::wait, missions::directory::Panel, platform::reads::Reads};
-use codenomad_client::{Wake, bounded, missions::content_digest};
+use codenomad_client::{Wake, bounded};
 use rune::{Env, Runtime};
 use serde_json::json;
 use std::sync::{
@@ -11,86 +11,28 @@ use std::sync::{
 #[test]
 fn runtime_renders_overview_navigates_to_task_and_closes() {
     crate::platform::block_on(async {
-        let objective_digest = content_digest("Mission objective markdown");
         let brief_requests = Arc::new(AtomicUsize::new(0));
         let artifact_requests = Arc::new(AtomicUsize::new(0));
         let brief_c = brief_requests.clone();
         let artifact_c = artifact_requests.clone();
         let backend = spawn_http(move |params| {
-            let kind = params.get("kind").map(String::as_str).unwrap_or_default();
             let field = params.get("field").map(String::as_str).unwrap_or_default();
-            match (kind, field) {
-                ("mission", "objective") => slice_reply(
-                    5,
-                    "mission",
-                    "objective",
-                    json!({}),
-                    &content_digest("Mission objective markdown"),
-                    "Mission objective markdown",
-                    0,
-                    60_000,
-                    false,
-                ),
-                ("task", "brief") => {
+            let owner = (
+                params.get("step").map(String::as_str),
+                params.contains_key("result"),
+            );
+            match (field, owner) {
+                ("objective", (None, false)) => text_reply(5, "Mission objective markdown"),
+                ("brief", (Some("task-a"), false)) => {
                     brief_c.fetch_add(1, Ordering::SeqCst);
-                    slice_reply(
-                        5,
-                        "task",
-                        "brief",
-                        json!({ "taskKey": params.get("taskKey").cloned().unwrap_or_default() }),
-                        &content_digest("Task brief!!"),
-                        "Task brief!!",
-                        0,
-                        60_000,
-                        false,
-                    )
+                    text_reply(5, "Task brief!!")
                 }
-                ("report", "summary") => slice_reply(
-                    5,
-                    "report",
-                    "summary",
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &content_digest("All passed!"),
-                    "All passed!",
-                    0,
-                    60_000,
-                    false,
-                ),
-                ("report", "evidence") => slice_reply(
-                    5,
-                    "report",
-                    "evidence",
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &content_digest("[\"cargo test ok\"]"),
-                    "[\"cargo test ok\"]",
-                    0,
-                    60_000,
-                    true,
-                ),
-                ("report", "next") => slice_reply(
-                    5,
-                    "report",
-                    "next",
-                    json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                    &content_digest("[\"ship it!\"]"),
-                    "[\"ship it!\"]",
-                    0,
-                    60_000,
-                    true,
-                ),
-                ("report", "artifact") => {
+                ("summary", (None, true)) => text_reply(5, "All passed!"),
+                ("evidence", (None, true)) => text_reply(5, json!(["cargo test ok"])),
+                ("next", (None, true)) => text_reply(5, json!(["ship it!"])),
+                ("artifact", (None, true)) => {
                     artifact_c.fetch_add(1, Ordering::SeqCst);
-                    slice_reply(
-                        5,
-                        "report",
-                        "artifact",
-                        json!({ "reportId": params.get("reportId").cloned().unwrap_or_default() }),
-                        &content_digest("{\"artifactMarker\":true}"),
-                        "{\"artifactMarker\":true}",
-                        0,
-                        60_000,
-                        true,
-                    )
+                    text_reply(5, json!({ "artifactMarker": true }))
                 }
                 _ => (404, json!({})),
             }
@@ -125,11 +67,10 @@ fn runtime_renders_overview_navigates_to_task_and_closes() {
             "msn_1",
             5,
             json!({
-                "objective": { "characters": 26, "digest": objective_digest },
+                "objective": { "characters": 26 },
             }),
             vec![task_a, task_b],
             vec![rep_a, rep_b],
-            None,
         ));
         panel.selected = Some("msn_1".into());
         panel.reader.open_overview("msn_1".into());
@@ -261,26 +202,13 @@ fn pagination_controls_and_hidden_panel_keep_reader_alive() {
         let page_one_marker = "START_MARKER_PAGE_ONE ";
         let page_two_marker = " END_MARKER_PAGE_TWO";
         let full = format!("{page_one_marker}{}{page_two_marker}", "word ".repeat(2200));
-        let digest = content_digest(&full);
         let total_units = full.encode_utf16().count();
-        let d_c = digest.clone();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_c = requests.clone();
         let full_c = full.clone();
-        let backend = spawn_http(move |params| {
-            let offset = params
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            slice_reply(
-                2,
-                "mission",
-                "objective",
-                json!({}),
-                &d_c,
-                &full_c,
-                offset,
-                6000,
-                false,
-            )
+        let backend = spawn_http(move |_| {
+            requests_c.fetch_add(1, Ordering::SeqCst);
+            text_reply(2, full_c.as_str())
         })
         .await;
 
@@ -293,7 +221,7 @@ fn pagination_controls_and_hidden_panel_keep_reader_alive() {
         panel.detail.snapshot = Some(header_with(
             "msn_1",
             2,
-            json!({ "objective": { "characters": total_units, "digest": digest } }),
+            json!({ "objective": { "characters": total_units } }),
             vec![],
         ));
         panel.selected = Some("msn_1".into());
@@ -382,6 +310,17 @@ fn pagination_controls_and_hidden_panel_keep_reader_alive() {
                 .to_string()
                 .contains("START_MARKER_PAGE_ONE")
         );
+
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let (x, y) = rt
+            .find("mission-reader-copy-objective")
+            .expect("copy button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(clipboard.text().map(|text| text.to_string()), Some(full));
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     });
 }
 

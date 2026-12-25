@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
 import { runNativeFixture, fixtureChildState, observeFixtureReload } from "./native-fixture-diagnostics.mjs"
-import { projectFailureSQL } from "./native-fixture-sql-projection.mjs"
 import { channel } from "node:diagnostics_channel"
 
 for (const mode of ["complete", "early-zero", "early-seven", "throw", ...(typeof globalThis.Bun === "undefined" ? ["unsettled-import"] : [])]) {
@@ -58,12 +57,6 @@ test("malformed JSONL after completed invalidates a zero-exit receipt", async ()
     assert.equal(result.completed, false)
     assert.equal(result.exitCode, 1)
   } finally { await rm(directory, { recursive: true, force: true }) }
-})
-
-test("SQL diagnostics retain blocked but omit unknown document states", () => {
-  const project = state => projectFailureSQL({ document: { state } }).document.state
-  assert.equal(project("blocked"), "blocked")
-  assert.equal(project("arbitrary text"), null)
 })
 
 test("failure before fixture creation is captured instead of reported as success", async () => {

@@ -237,18 +237,21 @@ pub(crate) fn blockquote_frame(
 pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
     let accent = PROSE_ACCENT.with(std::cell::Cell::get);
     let style = codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight);
-    // Thread messages match Solid's `* { margin: 0 }` on `<p>` so consecutive paragraphs in
-    // one message advance by one line (~20 px) without a blank gap, leaving `codenomad_markdown_style`
-    // (Markdown file preview) untouched.
+    // Half a line separates the paragraphs of a reply; a sent message draws its own blank lines
+    // (`blank_lines`). `codenomad_markdown_style` (Markdown file preview) keeps its margin.
     // Thread lists match Solid `.markdown-body ul, .markdown-body ol` (`padding-inline-start: 1.5rem`
     // = 24 px per level, ~23 px level 1 / ~46 px level 2), leaving `codenomad_markdown_style` untouched.
     // rune-kit's `table_frame` and `table_outline(Some(_))` hardcode `radius(6.0)`; clearing
     // the rounded outline via `table_outline(None)` keeps thread Markdown tables square (`0.0`)
     // with header fill and horizontal/vertical grid rules (upgrade to explicit `table_radius(0.0)`
     // if rune-kit adds one), leaving `codenomad_markdown_style` untouched.
+    let paragraph_gap = match accent {
+        ProseAccent::Assistant => 10.0,
+        ProseAccent::User => 0.0,
+    };
     let style = Box::new(
         (*style)
-            .paragraph_margin(0.0, 0.0)
+            .paragraph_margin(0.0, paragraph_gap)
             .list(24.0, 4.0)
             .table_outline(None),
     );

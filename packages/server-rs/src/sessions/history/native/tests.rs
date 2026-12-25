@@ -6,10 +6,7 @@ use super::{
     layout::{LayoutMode, OutlineRequest, OutlineResult},
     project::{ReadError, read_outline_in_tx},
     storage::{MAX_SAFE_INTEGER, StorageError, detect_split_storage, open_readonly, verify_base_schema},
-    witness::{
-        MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix, verify_message_head,
-        verify_session_row,
-    },
+    witness::{SessionWitness, check_after_updated, verify_session_row},
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -165,13 +162,6 @@ fn outline_matches_recorded_plugin_results_in_inline_and_split_layouts() {
             false,
             "s1",
             None,
-            LayoutMode::Basic,
-            r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":""},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read"},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read"}],"checkpoints":[{"after":-1,"through":7,"digest":"5a75c4fc990f30a637c1d26c0d8873ddd53312eee7204ad56a24c8f63fe5ea21","changed":true}],"total":7,"cursor":null}"#.to_owned(),
-        ),
-        (
-            false,
-            "s1",
-            None,
             LayoutMode::Layout,
             r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1,"layout":"TR"},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2,"layout":"T"},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪","layout":"XXXX"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":"","layout":"XX"},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read","layout":"T-TX","omitted":{"reasoning":0,"text":0,"continues":true}},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read","layout":"X-X","omitted":{"reasoning":1,"text":0,"continues":false}}],"checkpoints":[{"after":-1,"through":7,"digest":"931eba1325ab12a89fed60b9f26a08114d102cc19eb61f945a2e447df01d5cbf","changed":true}],"total":7,"cursor":null}"#.to_owned(),
         ),
@@ -190,13 +180,6 @@ fn outline_matches_recorded_plugin_results_in_inline_and_split_layouts() {
             Some("r3"),
             LayoutMode::Tools,
             r#"{"status":"outline","entries":[{"id":"r1","seq":1,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"},{"id":"r2","seq":2,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"}],"checkpoints":[{"after":-1,"through":2,"digest":"c0e7b3d1b3f81f374750b5fd143558353bc4bc0f1cb2ea0c6804bbfbdeab3561","changed":true}],"total":2,"cursor":null}"#.to_owned(),
-        ),
-        (
-            true,
-            "s1",
-            None,
-            LayoutMode::Basic,
-            r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":""},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read"},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read"}],"checkpoints":[{"after":-1,"through":7,"digest":"d513e7d9227d55f9681bbb7901c38c12ebe6a9c82b7f204ed8569713129f7f6a","changed":true}],"total":7,"cursor":null}"#.to_owned(),
         ),
         (
             true,
@@ -260,15 +243,6 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     assert_eq!(boundary, None);
     assert_eq!(db_updated, 250);
     assert!(check_after_updated(db_updated, &json!({"time": {"updated": 260}})));
-    assert!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "user".into() })
-            .is_ok()
-    );
-
-    // Staged revert on the first message: Empty passes when boundary hides all rows, fails without boundary.
-    assert!(verify_message_head(&ro, "s1", Some("m1"), &MessageHeadWitness::Empty).is_ok());
-    assert_eq!(verify_message_head(&ro, "s1", None, &MessageHeadWitness::Empty), Err("head_non_empty_mismatch"));
-
     // Restored backup / stale copy / wrong identity or directory -> rejected.
     assert!(!check_after_updated(db_updated, &json!({"time": {"updated": 240}})));
     witness.time_updated = 300;
@@ -283,14 +257,6 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     wrong_dir.directory = "/other-repo".into();
     assert_eq!(verify_session_row(&ro, &wrong_dir), Err("session_row_mismatch"));
 
-    assert_eq!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m99".into(), kind: "assistant".into() }),
-        Err("head_missing_in_db")
-    );
-    assert_eq!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "assistant".into() }),
-        Err("head_type_mismatch")
-    );
     drop(ro);
 
     // Replacing the file changes file identity and invalidates the binding cache; lasting vs transient causes.
@@ -412,7 +378,7 @@ fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
         .unwrap();
     assert!(matches!(read_outline_in_tx(&db_seq, &req, None, false, &|| false), Err(ReadError::Fallback(_))));
 
-    // Split JSON rejected by serde_json (lone UTF-16 surrogate in parsed text) but valid in SQLite -> Fallback (not blocked).
+    // A lone UTF-16 surrogate, which serde_json alone refuses, is read.
     let db_surr = mk(true);
     db_surr
         .execute(
@@ -420,19 +386,7 @@ fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
             [r#"{"content":[{"type":"text","text":"\uD800"}]}"#],
         )
         .unwrap();
-    assert_eq!(
-        read_outline_in_tx(&db_surr, &req, None, true, &|| false).unwrap_err(),
-        ReadError::Fallback("serde_json_mismatch")
-    );
-
-    // Truncated >64 KiB newest-message prefix still extracts id & type (even cut mid-UTF-8).
-    let prefix =
-        format!(r#"{{"data":[{{"id":"msg_big","type":"assistant","content":[{{"text":"{}"#, "é".repeat(40_000));
-    assert_eq!(
-        parse_message_head_prefix(&prefix.as_bytes()[..65_535], false),
-        Some(MessageHeadWitness::Head { id: "msg_big".into(), kind: "assistant".into() })
-    );
-    assert_eq!(parse_message_head_prefix(br#"{"data":[]}"#, true), Some(MessageHeadWitness::Empty));
+    assert!(read_outline_in_tx(&db_surr, &req, None, true, &|| false).is_ok());
 }
 
 #[test]

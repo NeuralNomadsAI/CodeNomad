@@ -1,13 +1,36 @@
 use crate::{
     files::test_http::{Http, wait},
-    missions::{detail::Snapshot, directory::Panel, task_rows::TaskRows},
+    missions::{detail::Snapshot, directory::Panel},
     platform::reads::Reads,
 };
-use codenomad_client::{Wake, bounded, missions::MapHeader};
+use codenomad_client::{Wake, bounded, missions::MissionMap};
 #[cfg(not(target_arch = "wasm32"))]
 use rune::{Env, Runtime};
 use serde_json::json;
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::sync::Arc;
+
+fn goal_snapshot() -> Snapshot {
+    let header = serde_json::from_value(json!({
+        "root": {
+            "id": "msn_goal",
+            "projectID": "project",
+            "projectCanonical": "/fixture",
+            "title": "Goal Mission",
+            "excerpt": "Keep coordinating",
+            "template": "custom",
+            "status": "active",
+            "coordinatorSessionId": "ses_coord_goal",
+            "revision": 1,
+        }
+    }))
+    .unwrap();
+    Snapshot::new(MissionMap {
+        header,
+        tasks: vec![],
+        reports: vec![],
+        through: 1.0,
+    })
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -39,61 +62,8 @@ fn overview_always_renders_coordinator_goal_line() {
         });
         let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
 
-        let build_snapshot = |legacy_goal_false: bool| {
-            let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
-            let mut root = json!({
-                "version": 1,
-                "id": "msn_goal",
-                "projectID": "project",
-                "projectCanonical": "/fixture",
-                "title": "Goal Mission",
-                "excerpt": "Keep coordinating until complete",
-                "template": "custom",
-                "status": "active",
-                "coordinatorSessionId": "ses_coord_goal",
-                "revision": 1,
-                "createdAt": 1,
-                "updatedAt": 1,
-                "historyTruncated": false,
-                "bodies": {},
-            });
-            if legacy_goal_false {
-                root["coordinatorGoal"] = json!(false);
-            }
-            let header: MapHeader = serde_json::from_value(json!({
-                "root": root,
-                "collections": {
-                    "actors": descriptor,
-                    "history": descriptor,
-                    "reports": descriptor,
-                },
-                "tasks": {
-                    "page": {
-                        "order": "a".repeat(43),
-                        "offset": 0,
-                        "end": 0,
-                        "total": 0,
-                        "counts": {},
-                        "reports": 0,
-                    },
-                    "pins": [],
-                    "reportPins": [],
-                    "version": "b".repeat(43),
-                }
-            }))
-            .unwrap();
-            Snapshot {
-                header,
-                tasks: Rc::new(TaskRows::new(vec![])),
-                reports: HashMap::new(),
-                end: 0,
-                attention_end: 0,
-            }
-        };
-
-        // 1. Even if a legacy header carries `coordinatorGoal: false`, overview still fetches
-        // the coordinator session goal and renders SessionGoalLine.
-        panel.detail.snapshot = Some(build_snapshot(true));
+        // 1. Overview fetches the coordinator session goal and renders SessionGoalLine.
+        panel.detail.snapshot = Some(goal_snapshot());
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(
             &panel.backend,
@@ -156,9 +126,9 @@ fn overview_always_renders_coordinator_goal_line() {
         assert!(a11y.contains("Finish all mission tasks cleanly"));
         assert!(a11y.contains("Round 2 of 20"));
 
-        // 2. Snapshot without coordinatorGoal keeps rendering the goal line and updates live on SessionGoalChanged.
+        // 2. A new snapshot keeps rendering the goal line, updated live on SessionGoalChanged.
         rt.update(|p, _| {
-            p.detail.snapshot = Some(build_snapshot(false));
+            p.detail.snapshot = Some(goal_snapshot());
             p.on_goal_changed(
                 "ws_1",
                 "ses_coord_goal",
@@ -212,51 +182,7 @@ fn coordinator_goal_commands_omit_unrelated_chat_session_directory_and_surface_e
             let _ = wake_tx.try_send(());
         });
         let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
-        let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
-        let header: MapHeader = serde_json::from_value(json!({
-            "root": {
-                "version": 1,
-                "id": "msn_goal",
-                "projectID": "project",
-                "projectCanonical": "/fixture",
-                "title": "Goal Mission",
-                "excerpt": "Keep coordinating",
-                "template": "custom",
-                "status": "active",
-                "coordinatorSessionId": "ses_coord_goal",
-                "revision": 1,
-                "createdAt": 1,
-                "updatedAt": 1,
-                "historyTruncated": false,
-                "bodies": {},
-            },
-            "collections": {
-                "actors": descriptor,
-                "history": descriptor,
-                "reports": descriptor,
-            },
-            "tasks": {
-                "page": {
-                    "order": "a".repeat(43),
-                    "offset": 0,
-                    "end": 0,
-                    "total": 0,
-                    "counts": {},
-                    "reports": 0,
-                },
-                "pins": [],
-                "reportPins": [],
-                "version": "b".repeat(43),
-            }
-        }))
-        .unwrap();
-        panel.detail.snapshot = Some(Snapshot {
-            header,
-            tasks: Rc::new(TaskRows::new(vec![])),
-            reports: HashMap::new(),
-            end: 0,
-            attention_end: 0,
-        });
+        panel.detail.snapshot = Some(goal_snapshot());
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(
             &panel.backend,
@@ -403,51 +329,7 @@ fn coordinator_goal_recovers_after_suspend_unavailable_and_cancels_read_on_rebin
             Reads::default(),
             wake,
         );
-        let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
-        let header: MapHeader = serde_json::from_value(json!({
-            "root": {
-                "version": 1,
-                "id": "msn_goal",
-                "projectID": "project",
-                "projectCanonical": "/fixture",
-                "title": "Goal Mission",
-                "excerpt": "Keep coordinating",
-                "template": "custom",
-                "status": "active",
-                "coordinatorSessionId": "ses_coord_goal",
-                "revision": 1,
-                "createdAt": 1,
-                "updatedAt": 1,
-                "historyTruncated": false,
-                "bodies": {},
-            },
-            "collections": {
-                "actors": descriptor,
-                "history": descriptor,
-                "reports": descriptor,
-            },
-            "tasks": {
-                "page": {
-                    "order": "a".repeat(43),
-                    "offset": 0,
-                    "end": 0,
-                    "total": 0,
-                    "counts": {},
-                    "reports": 0,
-                },
-                "pins": [],
-                "reportPins": [],
-                "version": "b".repeat(43),
-            }
-        }))
-        .unwrap();
-        panel.detail.snapshot = Some(Snapshot {
-            header,
-            tasks: Rc::new(TaskRows::new(vec![])),
-            reports: HashMap::new(),
-            end: 0,
-            attention_end: 0,
-        });
+        panel.detail.snapshot = Some(goal_snapshot());
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(
             &panel.backend,

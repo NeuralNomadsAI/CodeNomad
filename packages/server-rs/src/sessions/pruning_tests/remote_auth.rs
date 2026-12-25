@@ -59,55 +59,29 @@ async fn remote_control_origin_csrf_method_and_local_auth_guards() {
 
     let remote_url = |suffix: &str| format!("{remote_base}/api/workspaces/{}{suffix}", h.workspace_id);
 
-    // Admitted paired browser POST with matching Origin on all 3 pruning routes: verify receipts & RPC count.
-    h.mock.lock().unwrap().calls.clear();
-    h.mock.lock().unwrap().rpc_output =
-        Some(json!({ "status": "preview", "revision": rev_a, "liveMutation": false, "parts": [] }));
-    let r = h
-        .client
-        .post(remote_url("/session-pruning/preview"))
-        .header(header::HOST, host)
-        .header(header::ORIGIN, origin)
-        .header(header::COOKIE, &cookie)
-        .json(&json!({ "sessionID": "ses_remote", "messageID": "m" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), Status::OK);
-    assert_eq!(r.json::<Value>().await.unwrap()["status"], "preview");
-
-    h.mock.lock().unwrap().rpc_output =
-        Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }));
-    let r = h
-        .client
-        .post(remote_url("/session-pruning/prune"))
-        .header(header::HOST, host)
-        .header(header::ORIGIN, origin)
-        .header(header::COOKIE, &cookie)
-        .json(&json!({ "sessionID": "ses_remote", "messageID": "m", "revision": rev_a, "indexes": [0] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), Status::OK);
-    assert_eq!(r.json::<Value>().await.unwrap()["status"], "pruned");
-
-    h.mock.lock().unwrap().rpc_output = Some(json!({
-        "results": [{ "messageID": "m", "result": { "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 } }]
-    }));
-    let r = h
-        .client
-        .post(remote_url("/session-history/prune"))
-        .header(header::HOST, host)
-        .header(header::ORIGIN, origin)
-        .header(header::COOKIE, &cookie)
-        .json(&json!({ "sessionID": "ses_remote", "candidates": [{ "messageID": "m", "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), Status::OK);
-    assert_eq!(r.json::<Value>().await.unwrap()["results"][0]["result"]["status"], "pruned");
-    assert_eq!(h.mock.lock().unwrap().calls.len(), 3);
-
+    // Admitted paired browser POST with matching Origin on all 3 pruning routes.
+    h.seed("ses_remote", &["m", "m2"]);
+    let post = |suffix: &str, body: Value| {
+        let request = h
+            .client
+            .post(remote_url(suffix))
+            .header(header::HOST, host)
+            .header(header::ORIGIN, origin)
+            .header(header::COOKIE, &cookie)
+            .json(&body);
+        async move {
+            let r = request.send().await.unwrap();
+            assert_eq!(r.status(), Status::OK);
+            r.json::<Value>().await.unwrap()
+        }
+    };
+    let preview = post("/session-pruning/preview", json!({ "sessionID": "ses_remote", "messageID": "m" })).await;
+    let revision = preview["revision"].as_str().unwrap();
+    let body = json!({ "sessionID": "ses_remote", "messageID": "m", "revision": revision, "indexes": [0] });
+    assert_eq!(post("/session-pruning/prune", body).await["status"], "pruned");
+    let candidate = json!({ "messageID": "m2", "revision": revision, "toolCount": 1, "reasoningCount": 1 });
+    let batch = post("/session-history/prune", json!({ "sessionID": "ses_remote", "candidates": [candidate] })).await;
+    assert_eq!(batch["results"][0]["result"]["status"], "pruned");
     // Missing or foreign Origin -> 403 CSRF rejection.
     for bad_origin in [None, Some("https://evil.example")] {
         let mut req = h

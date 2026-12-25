@@ -1,98 +1,77 @@
-# Geçmiş, arama ve temizleme
+# Geçmiş, arama ve temizlik
 
-Saklanan geçmiş, konuşma dökümünün şu anda görüntüledikleri ve modelin sıkıştırılmış bağlamı ayrıdır. Herhangi bir şeyi silmeden önce gezinmeyi veya filtrelemeyi seçin.
+Daha önce söylenen her şeyi bulun, oraya atlayın ve ihtiyaç duymadıklarınızı temizleyin. İçeriği gizlemek, sıkıştırmak ve silmek [üç farklı şeydir](#operation-reference).
 
-## Tüm geçmişi ara {#full-history-search}
+Geçmişi okumak ve temizlik yapmak için CodeNomad'ın OpenCode ile aynı sistemde çalışması gerekir. OpenCode WSL'de veya başka bir bilgisayarda çalışıyorsa CodeNomad'ı da orada çalıştırın.
 
-1. Konuşma başlığında **Sohbet geçmişinde ara** öğesini açın veya yapılandırılmış kısayolunu (varsayılan **Ctrl/Cmd+F**) kullanın.
-2. **Tüm oturum** veya **Tüm çalışma alanı** öğesini seçin ve bir arama terimi girin.
-3. Okunabilir metnin yanı sıra teknik içeriğe de ihtiyacınız varsa **Araçları ve düşünceleri dahil et** öğesini etkinleştirin.
-4. Bir alıntı seçin. **Tüm oturum** kapsamında en yeni sonuçlar önce gösterilir. Daha eski eşleşmeleri görmek için **Sonraki sonuçlar** öğesini kullanın.
+## Eski mesajlarda arayın {#full-history-search}
 
-**Tüm oturum**, saklanan geçmişte büyük/küçük harfe duyarsız tam ifade arar. **Tüm çalışma alanı**, açık projenin yetkili dizin ve çalışma ağaçlarında en fazla altı terimle arama yapıp en iyi 40 sonucu tek listede sıralar. Her konuşmanın en iyi eşleşmesi önce gelir; başlıklar ve güncel çalışma ağacı etiketleri sıralamayı korur. Terimler alıntılarda ve **Oturumda aç** sonrasında hedef konuşmada vurgulanır. Okunabilir metin ve isteğe bağlı araçlar ile düşünceler aranır.
+1. Konuşmanın üstündeki **Sohbet geçmişinde ara** düğmesini açın veya Ctrl+F'ye basın (macOS'ta Cmd+F).
+2. Bu konuşma için **Tüm oturum**, proje için **Tüm çalışma alanı** seçeneğini seçin.
+3. En az üç karakter yazın, sonra bir sonuç seçin.
 
-Konuşma sayfaları gruplar geldikçe **Bu sayfa: … sonuç · … mesaj tarandı** bilgisini gösterir. Proje araması **En iyi sonuçlar: …** ile kısmi tarama veya hariç tutulan dizinlere ilişkin kısa bildirimler gösterir. Sıralanmış arama çalışma ortamında yoksa **Tüm oturum** kullanın. Atlanan mesajlar bildirilir; yeni mesajlar için yeniden arayın.
+Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dahil et** seçeneğini açın. Başka bir konuşmadaki sonuç bir önizleme açar: oraya gitmek için **Oturumda aç** seçeneğini seçin.
 
-Proje taraması her konumdaki en yeni en fazla 16.384 kayıtlı mesajdan başlar. **Daha eskiyi ara**, listeyi sonraki eski pencerenin en iyi sonuçlarıyla değiştirir. Bildirim, projenin her konumunda yeniden eskiye incelenen aralığı gösterir. Sıralama yalnızca o pencere içinde geçerlidir. Sorgu, kapsam veya teknik içerik değişikliği, aramayı kapatma ya da oturumdan ayrılma pencereyi sıfırlar. Yeni arama yeni mesajları da içerir.
+### Ayrıntılar ve sınırlar {#search-details}
 
-Arama penceresinin süresi dolarsa veya geçmiş değişirse **Yeni arama başlat**, aynı sorgu ve seçeneklerle en yeni mesajlardan başlar.
+- **Tüm oturum** tam ifadeyi, en yeniden başlayarak bulur. **Sonraki sonuçlar** daha eskileri gösterir.
+- **Tüm çalışma alanı**, en fazla altı sözcük kullanarak projeden ve worktree'lerinden en fazla 40 sonucu sıralar. Her klasörün en yeni 16.384 mesajına bakar; **Daha eskiyi ara** daha eskilere bakar.
+- **Yeni arama başlat** görürseniz arama güncelliğini yitirmiştir: onu seçin.
 
-## Sonuçları açın ve zaman çizelgesini kullanın {#timeline-navigation}
+## Uzun bir konuşmada atlayın {#timeline-navigation}
 
-1. Çevresindeki pasaja atlamak için geçerli oturum arama sonucunu seçin.
-2. Söz konusu mesajın ayrı bir önizlemesini açmak için başka bir oturumdan bir sonuç seçin; o konuşmaya isabetin olduğu yerde gitmek için **Oturumda aç** öğesini kullanın.
-3. **Mesaj zaman çizelgesi** bölümünde bir alıntı için işaretçinin üzerine gelin veya odaklanın, ardından gezinmek için onu seçin: bloğu en üste gelir ve siz kaydırana kadar işaretçi vurgulu kalır; sonra vurgu, konuşmanın en üstündeki bloğu izler. Saklanan geçmişin uçlarına dönmek için ilk/en son mesaj oklarını kullanın. Oklar konuşmanın üzerinde yüzer; **Genel** bölümünde **İlk/en son mesaj oklarını zaman çizelgesinin altına yerleştir** etkinse zaman çizelgesinin altında, **Mesaj gönder** öğesinin sağındaki köşede dururlar ve bulunduğunuz ucun oku soluk görünür.
+**Mesaj zaman çizelgesi** tüm konuşmayı gösterir. Bir alıntı görmek için işaretin üzerine gelin, oraya gitmek için tıklayın. Oklar ilk ve son mesaja götürür.
 
-Zaman çizelgesi, konuşma dökümü yalnızca sınırlı bir pasaj içerdiğinde bile tam oturum yapısını temsil eder. Atlamalar, araya giren her mesajı getirmek yerine hedefi yükler. Diğer oturum arama önizlemeleri o oturumun tüm metnini yüklemez veya onu seçmez; konuşmayı yalnızca **Oturumda aç** değiştirir.
+- Araç işaretleri **Mesaj içeriği** ayarını izler: gizli bir aracın, izin beklemiyorsa işareti yoktur.
+- Daraltılmış bir araç grubunun tek bir işareti vardır.
+- Konuşma çok dar olduğunda zaman çizelgesi gizlenir.
+- Okları zaman çizelgesinin altına taşımak için **Ayarlar → Genel** bölümünde **İlk/en son mesaj oklarını zaman çizelgesinin altına yerleştir** seçeneğini kullanın.
 
-Araç işaretçileri **Mesaj içeriği** ayarlarını izler: orada gizlenen bir araç türünün işaretçisi olmaz (**Hiçbir şey** ile hiç işaretçi olmaz); izin bekleyen bir araç bunun istisnasıdır. Yalnızca araç çalıştıran bir adım, boş bir ajan işaretçisi olmadan yalnızca araç işaretçilerini gösterir.
+## Gizleyin, sıkıştırın veya silin {#operation-reference}
 
-Konuşma çok dar olduğunda (420 CSS pikselinin altında) zaman çizelgesi gizlenir; orada arama ve konuşma dökümü kontrollerini kullanın. Kaydedilen görünürlük tercihi, bu duyarlı değişiklik nedeniyle silinmez.
-
-Daraltılmış araç grubu zaman çizelgesinde ilk aracın simgesiyle tek bir işaret olarak görünür. Her aracın kendi simgesini görmek için grubu genişletin.
-
-## Doğru geçmiş işlemini seçin {#operation-reference}
-
-Arama, seçilen daraltılmış sonucu açar. Sonuç gizliyse **Mesaj içeriği** bölümünde türünü veya araç girdilerini gösterip sonucu yeniden seçin. Başka bir oturumdaki gizli sonuç, geçerli konuşmayı açık bırakır.
-
-| Operasyon | Nerede | Kapsam ve sonuç |
+| Amaç | Kullanın | Ne olur |
 | --- | --- | --- |
-| Görüntü filtreleme | **Mesaj içeriği** veya **Ayarlar → Sohbet** | Paylaşılan konuşma dökümü görüntüleme tercihleri; içeriği silmeden gizler / daraltır |
-| Sıkıştırma | Palet **Session'ı Sıkıştır** | Teknik çıktının silinmesi değil, seçilen oturum için yerel özet/bağlam sıkıştırması |
-| Tek yanıtlı temizleme | Mesaj **Diğer eylemler → Bu yanıttan araçları ve akıl yürütmeyi kaldır** | Uygun tamamlanmış teknik parçaları kalıcı olarak kaldırır; son metni korur |
-| Oturumun teknik temizliği | Palet **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** | Akıl yürütmeyi, araçları veya eski mesajları kaldır |
-| Oturumu sil | Oturum satırı **Session'ı sil** veya seçilen oturumun silinmesi | Onaylandıktan sonra yerel konuşmayı ve onun alt oturumlarını/geçmişini yinelemeli olarak siler; geri alma yok |
-| Session'ları Temizle | Komut paleti | Görüntüleme veya bağlam boyutu ayarı değil, daha kapsamlı oturum silme |
+| Daha az okumak | **Mesaj içeriği** | Gizler veya daraltır. Hiçbir şey silinmez. |
+| Bağlamda yer açmak | [**Oturumu Sıkıştır**](#compact-session) | Model için özetler. Eski mesajlar okunabilir kalır. |
+| Tek bir yanıtın teknik çıktısını kaldırmak | **Diğer eylemler → Bu yanıttan araçları ve akıl yürütmeyi kaldır** | Kalıcı olarak silinir. Son metin kalır. |
+| Tüm bir konuşmayı temizlemek | [**Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**](#technical-cleanup) | Kalıcı olarak silinir. |
+| Bir konuşmayı kaldırmak | [**Oturumu sil**](#delete-scrub) | Kalıcı olarak silinir. |
 
-**Mesaj içeriği** konuşmalar genelinde geçerlidir. Üst kısmından veya **Ayarlar → Sohbet** bölümünden bir hazır ayar (**Hiçbir şey**, **Minimal**, **Dengeli** veya **Her şey**) seçin, ardından satırları tek tek ayarlayın; **Mesaj içeriği** hazır ayar menüsü bundan sonra **Özel** gösterir. Başka bir hazır ayar seçmek bu satırları korur: onlara dönmek için yeniden **Özel** seçin. Araçları gizlemek araçları devre dışı bırakmaz, izinleri değiştirmez veya saklanan çıktıyı kaldırmaz. Arayüzün akıcı kalması için çok büyük mesajlar atlanan bölümün yerinde **… tane daha göster** kontrolünü gösterir; çok uzun metin veya araç çıktısı ise **Tümünü göster** ile birlikte **Bu mesajın akıcı kalması için … karakter daha gizlendi** satırında durur; çok fazla içerik kaldığında **Tümünü göster** yerine **… tane daha göster** görünür ve bu birkaç adım gerektirebilir. İkisini de açmak yalnızca görüntülemeyi etkiler ve silinmiş içeriği kurtarmaz. Birden fazla satırı tek seferde ayarlamak için göz veya ok düğmelerinin üzerinde sürükleyin: ilk ayrıldığınız düğme değişir ve aynı sütunda üzerinden geçtiğiniz her düğme onun yeni durumunu alır. Konuşma, düğmeyi bıraktığınızda güncellenir.
+**Mesaj içeriği** tüm konuşmalara uygulanır. **Hiçbir şey**, **Minimal**, **Dengeli** veya **Her şey** seçeneğini seçin, sonra her satırı ayarlayın. **Araç grupları** araç çağrılarını bir araya toplar. Çok uzun bir mesaj veya çıktı ekranda kesilir: **Tümünü göster** veya **{count} tane daha göster** onu açar.
 
-**Araç grupları** satırında her çağrıyı ayrı göstermek için göz düğmesini kapatın veya grupları varsayılan olarak açmak için ok düğmesini kullanın. Her araç türünün kendi görünürlük ayarı geçerliliğini korur. **Her şey** grupları varsayılan olarak açar; diğer hazır ayarlarda gruplar daraltılmış kalır.
+## Bağlamın ne kadar dolu olduğunu kontrol edin {#context-usage}
 
-## Bağlam kullanımını inceleyin {#context-usage}
+**Bağlam kullanımı** penceresini açmak için konuşmanın üstündeki bağlam göstergesine tıklayın. **Yenile** yeniden okur.
 
-1. Etkin bir konuşma seçin, ardından **Bağlam kullanımı** penceresini açmak için konuşma başlığındaki bağlam göstergesini seçin.
-2. İsteğe bağlı yeni bir anlık görüntü okumak için **Yenile**, devam eden okumayı durdurmak için **İptal** düğmesini kullanın. Pencereyi kapatıp odağı göstergeye döndürmek için **Esc** tuşuna basın veya **Bağlam kullanımını kapat** seçeneğini seçin.
+- **Pencere**: son istemin boyutu ve modelin sınırı.
+- **Tahmini dağılım**: bağlamı yaklaşık olarak neyin doldurduğu.
+- **Önbellek ve sıkıştırma**: önbellekten okunanlar.
+- **Son adımlar**: boyutun nasıl değiştiği.
 
-CodeNomad bağlam kullanımını yalnızca **Bağlam kullanımı** penceresini açtığınızda veya yenilediğinizde okur; pencere kapalıyken arka planda okuma yapmaz.
+OpenCode'unuz bu rakamları vermiyorsa pencere bunu söyler.
 
-- **Pencere**, son model turundan gelen **Ölçülen son istem** değerini, çıktı ve akıl yürütme tokenlarını, varsa sıkıştırma eşiğini ve rezervi gösterir. Model bir sınır bildirmediğinde **Bağlam sınırı** **Bilinmiyor** olarak görünür.
-- **Tahmini dağılım**, yaklaşık token paylarını kategorilere göre gruplar ve tahmini toplamı gösterir. Ölçülen istem tokenları ile tahmini kategori toplamları farklı hesaplanır ve farklılık gösterebilir.
-- **Önbellek ve sıkıştırma**, önbellek okuma, yazma, önbelleksiz girdi, ıska sayısı ve sıkıştırma durumunu özetler.
-- **Son adımlar**, sınırlı istem boyutu gelişimini ve sıkıştırma veya kırpma sonrası negatif düşüşler dahil işaretli adım değişimlerini çizer.
+## Bir konuşmayı sıkıştırın {#compact-session}
 
-Bu görünüm istem metni, dosya yolu veya araç gövdesi yüklemez. Bağlı OpenCode çalışma zamanı veya sunucu bu özelliği desteklemiyorsa **Bağlam kullanımı** bunu boş bir oturumdan ayrı olarak bildirir.
-
-## Bir oturumu sıkıştırın {#compact-session}
-
-1. Amaçlanan konuşmayı seçin.
-2. Komut paletinden **Session'ı Sıkıştır** öğesini çalıştırın.
-3. Yeniden denemeye karar vermeden önce yerel sıkıştırma sonucunu bekleyin veya **Sıkıştırma başarısız** öğesini inceleyin.
-
-Sıkıştırma, OpenCode’un oturumu sürdürmek için kullandığı bağlamı değiştirir. Daha önce kaydedilen mesajlara tüm geçmişte arama ve teknik temizleme üzerinden erişilebilir.
+Komut paletini açıp **Oturumu Sıkıştır** komutunu çalıştırın veya `/compact` yazın. Ajan bir özetten devam eder. Önceki mesajlar aranabilir kalır. **Sıkıştırma başarısız** görünürse yeniden denemeden önce nedenini okuyun.
 
 ## Araçları ve akıl yürütmeyi kaldırın {#technical-cleanup}
 
-Etkin talimat güncellemeleri ve OpenCode’un saklanan bir özetin bağlamını yeniden oluşturması için gereken eski yazışmalar korunur. Bu nedenle kalan geçmiş 64 MB’ı aşabilir.
+Bu işlem verileri kalıcı olarak silerek ağır bir konuşmayı küçültür. Geri alınamaz.
 
-1. Tek yanıtlı eylemi seçin veya seçilen oturum için **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** öğesini çalıştırın.
-2. Oturum temizliğinde **Akıl yürütme** ve **Araçlar** varsayılan olarak seçilidir. Birinin veya her ikisinin işaretini kaldırabilirsiniz.
-3. **En son 64 MB’tan önceki tüm mesajlar** varsayılan olarak kapalıdır. Seçerseniz sorular ve yanıtlar dahil eski yazışmalar önce silinir. Son 64 MB, temizlikten önce kayıtlı mesajlar ve parçaları üzerinden hesaplanır. Sınırdaki soru ve yanıt birlikte korunur. Sayıyı kontrol edip **Kaldır** ile onaylayın.
+1. Komut paletinden **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** komutunu çalıştırın.
+2. **Akıl yürütme** ve **Araçlar** işaretli kalsın veya birinin işaretini kaldırın.
+3. **Kaldır** seçeneğini seçin.
 
-Kalan geçmişte sıkıştırma öncesi dahil yalnızca seçilen tamamlanmış parçalar kaldırılır. Son metin korunur. Eksik, değişmiş veya OpenCode tarafından okunduğunda eklerle birlikte 16 MB’ı aşan mesajlar atlanır veya reddedilir.
+**En son 64 MB’tan önceki tüm mesajlar** varsayılan olarak kapalıdır. Açmak, istemleriniz dahil daha eski yazışmaları da siler. Onaylamadan önce mesaj sayısını kontrol edin.
 
-Silme geri alınamaz. Sonraki bir grup başarısız olursa önceki silmeler geçerli kalır.
+Son yanıtlar kalır. Tamamlanmamış, değiştirilmiş veya çok büyük (16 MB üstü) mesajlar atlanır. OpenCode'un özetini korumak için ihtiyaç duyduğu veriler kalır; bu yüzden 64 MB'tan fazlası kalabilir. Sonraki bir adım başarısız olursa silinmiş olanlar silinmiş kalır.
 
-## Oturumları silme ve temizleme {#delete-scrub}
+## Konuşmaları silin ve temizleyin {#delete-scrub}
 
-Üst oturumu silmek tüm alt oturumlarını ve geçmişlerini de siler. Onaylamadan önce konuşma ailesini inceleyin. Görev uzmanı temizliği farklıdır: alt oturumları olan oturumları korur.
+**Oturumu sil**, onayınızdan sonra bir konuşmayı ve alt oturumlarını kaldırır. Geri alınamaz. Yalnızca listeden çıkarmak için [arşivleyin](conversations.md#archive).
 
-1. Tam olarak hangi konuşmanın gitmesi gerektiğini bildiğinizde belirli bir satırın **Session'ı sil**'sini tercih edin.
-2. Daha kapsamlı bakım için **Session'ları Temizle** öğesini çalıştırın ve **Session'ları Derin Temizle** onayını okuyun.
+Boş konuşmaları kaldırmak için komut paletinden **Oturumları Temizle** komutunu çalıştırın. Yalnızca boş, etkin olmayan ve alt oturumu bulunmayan konuşmaları kaldırır, favorileri korur. CodeNomad bunu bir konuşma oluşturduğunuzda da yapar; [Ayarlar](settings.md#advanced) bölümünden kapatabilirsiniz.
 
-Otomatik temizleme ve **Session'ları Temizle** komutu yalnızca boş, etkin olmayan ve alt oturumu bulunmadığı doğrulanan oturumları siler. Favoriler ve üst oturumları başka bir klasörde işaretlenmiş olsa da korunur.
+Gönderilmemiş metni olan bir konuşma temizlenirse metni ve dosyaları yeni bir konuşmanın mesaj alanında bulursunuz.
 
-Bir oturum silindiğinde o oturumun web önizlemesi kapanır. İki oturumun kimliği aynı olsa bile diğer sunuculardaki önizlemeler açık kalır.
-
-Temizlik sırasında bir konuşma kaybolursa gönderilmemiş metni ve ekleri projenin yeni konuşma yazma alanında bulabilirsiniz. Geçerli taslağın üzerine yazmadan kayıtlı bir taslağı açmak için **Taslağı değiştir** seçeneğini kullanın. Projeyi yeniden açtığınızda da taslağı kurtarabilirsiniz.
-
-Silme konuşmaları kaldırır; Git commitlerini kaldırmaz ve dosya sistemi/harici etkileri geri almaz. Temizlik kısmen başarılı olursa silinmiş oturumlar silinmiş kalır. Yeniden denemeden önce kalan listeyi ve hataları inceleyin. Çatallama/geri alma için [Konuşmalar](conversations.md), geçici klasör veya çalışma ağacı silme için [Projeler](projects.md) sayfalarına bakın.
+Konuşmaları silmek commitleri veya dosya değişikliklerini geri almaz. Geri dönmek için [geri alma](conversations.md#fork-errors) bölümüne bakın.

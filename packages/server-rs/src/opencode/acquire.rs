@@ -121,7 +121,7 @@ impl Native {
         }
         let generation = self.inner.generation.load(Ordering::SeqCst);
         let Some(lifecycle) = self.inner.lifecycle.read().unwrap().clone() else { return Ok(None) };
-        let Some(found) = lifecycle.discover(deadline).await.map_err(Refusal::Failed)? else { return Ok(None) };
+        let Some(found) = lifecycle.discover(deadline).await? else { return Ok(None) };
         let capabilities = tokio::time::timeout_at(deadline, admission::inspect(self.client_for(&found), &found))
             .await
             .map_err(|_| Refusal::Failed("Timed out validating the running OpenCode daemon".into()))??;
@@ -234,16 +234,12 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                             }
                         }
                         Err(err) => {
-                            return if is_active_flight(inner, flight_id) {
-                                Err(Refusal::Failed(err))
-                            } else {
-                                Ok(None)
-                            };
+                            return if is_active_flight(inner, flight_id) { Err(err.into()) } else { Ok(None) };
                         }
                     }
                 }
                 Err(err) => {
-                    return if is_active_flight(inner, flight_id) { Err(Refusal::Failed(err)) } else { Ok(None) };
+                    return if is_active_flight(inner, flight_id) { Err(err.into()) } else { Ok(None) };
                 }
             },
         };

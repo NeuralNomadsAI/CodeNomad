@@ -1,9 +1,9 @@
 //! The navigation reads (`outline`, `outlinePreview`, `window`): the request, the session's
-//! placement under a slot, then the native reader's answer or the plugin's.
+//! placement under a slot, then the answer read from the database.
+mod fork;
 mod native_reply;
-mod plugin_reply;
 
-use super::{Placement, outline_methods, parse_window_filter_header, payload::blocked};
+use super::{Placement, Recheck, parse_window_filter_header, payload::blocked, unanswerable};
 use crate::{
     Error, Shared, Workspace,
     auth::Principal,
@@ -13,26 +13,24 @@ use crate::{
     unavailable,
 };
 use axum::{
-    Extension,
+    Extension, Json,
     body::to_bytes,
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode as Status, header},
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
-const RPC_LIMIT: usize = 24 * 1024 * 1024 + 64 * 1024;
+const WINDOW_LIMIT: usize = 24 * 1024 * 1024 + 64 * 1024;
 
 /// What the action and the request headers ask for.
 struct Route {
     reference: bool,
     defer: bool,
     window_filter: Option<Value>,
-    /// Plugin methods, preferred first.
-    methods: &'static [&'static str],
     body_limit: usize,
 }
 
@@ -41,22 +39,13 @@ impl Route {
         let window = action == "window";
         let reference = window && headers.get("x-codenomad-user-files").is_some_and(|v| v == user_files::REFERENCE);
         let window_filter = window.then(|| parse_window_filter_header(headers)).flatten();
-        let (methods, body_limit): (&'static [&'static str], usize) = match action {
-            "outline" => (outline_methods(headers), 96 * 1024),
-            "outlinePreview" => (&["outlinePreview"], 8192),
-            "window" => {
-                let methods: &'static [&'static str] = match (window_filter.is_some(), reference) {
-                    (true, true) => &["windowFilteredV1", "windowUserFilesV1"],
-                    (true, false) => &["windowFilteredV1", "window"],
-                    (false, true) => &["windowUserFilesV1"],
-                    (false, false) => &["window"],
-                };
-                (methods, 8192)
-            }
+        let body_limit = match action {
+            "outline" => 96 * 1024,
+            "outlinePreview" | "window" => 8192,
             _ => return None,
         };
         let defer = window && media::wants_deferred(headers);
-        Some(Self { reference, defer, window_filter, methods, body_limit })
+        Some(Self { reference, defer, window_filter, body_limit })
     }
 }
 
@@ -129,6 +118,9 @@ pub async fn handle(
     if action == "prune" {
         return pruning::batch(app, principal, id, req).await;
     }
+    if action == "fork" {
+        return fork::handle(app, principal, id, req).await;
+    }
     let Some(route) = Route::new(&action, req.headers()) else { return Ok(unavailable()) };
     let (headers, input) = read_input(&principal, &action, route.body_limit, req).await?;
     let session = input["sessionID"].as_str().ok_or_else(invalid)?.to_owned();
@@ -157,7 +149,7 @@ async fn acquire_slot(
 
 /// Captures the session's placement under a slot and answers while its daemon stays current.
 async fn navigate(read: &Read) -> Response {
-    // Bound concurrent 16 MiB `session.get` admissions, 24 MiB RPC reads, and
+    // Bound concurrent 16 MiB `session.get` admissions, 24 MiB reads, and
     // `spawn_blocking` parses across all three navigation actions (`window`, `outline`,
     // `outlinePreview`).
     static WINDOW_SLOTS: Semaphore = Semaphore::const_new(2);
@@ -177,12 +169,23 @@ async fn navigate(read: &Read) -> Response {
         Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
         Err(_) => return blocked("unavailable"),
     };
+    // The app reads the window this way only as it opens a conversation: its folder is linked before the next send.
+    if read.action == "window"
+        && read.headers.contains_key("x-codenomad-history-placement")
+        && let Some(directory) = placement.source()["location"]["directory"].as_str()
+    {
+        crate::tool_link::shown(&read.app, directory);
+    }
     let navigation = Navigation { read, placement, workspace: &workspace, slots, pool };
+    let mut slot = Some(slot);
     let work = async {
-        if let Some(response) = native_reply::answer(&navigation).await {
-            return response;
+        match native_reply::answer(&navigation, &mut slot).await {
+            Some(response) => response,
+            None => {
+                drop(slot.take());
+                unanswered(&navigation).await
+            }
         }
-        plugin_reply::answer(&navigation, slot).await
     };
     tokio::select! {
         biased;
@@ -201,14 +204,9 @@ struct Navigation<'a> {
 }
 
 impl Navigation<'_> {
-    /// Memory a plugin answer takes.
+    /// Memory an answer takes: a window also holds one message's JSON while it is read.
     fn reserve_bytes(&self) -> usize {
-        // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
-        if self.read.action == "window" {
-            RPC_LIMIT + if self.read.route.defer { 8 * 1024 * 1024 } else { 0 }
-        } else {
-            56 * 1024 * 1024
-        }
+        if self.read.action == "window" { WINDOW_LIMIT + 8 * 1024 * 1024 } else { 56 * 1024 * 1024 }
     }
 
     /// `None` once the placement is no longer current or the pool refuses.
@@ -273,5 +271,29 @@ impl Navigation<'_> {
         let write_abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
         response.extensions_mut().insert(crate::shared::CancelWrite::new(write_abort));
         response
+    }
+}
+
+/// Blocked for want of an answer, with the cause when the database can never give one.
+async fn unanswered(navigation: &Navigation<'_>) -> Response {
+    let read = navigation.read;
+    match unanswerable(&read.app, &navigation.placement.endpoint, read.deadline).await {
+        Some(cause) => Json(json!({"status":"blocked","reason":"unavailable","cause":cause})).into_response(),
+        None => blocked("unavailable"),
+    }
+}
+
+async fn navigation_slot(navigation: &Navigation<'_>) -> Result<SemaphorePermit<'static>, Response> {
+    acquire_slot(&navigation.read.app, navigation.workspace, navigation.slots)
+        .await
+        .ok_or_else(|| blocked("unavailable"))
+}
+
+async fn recheck(navigation: &Navigation<'_>) -> Result<(), Response> {
+    let read = navigation.read;
+    match navigation.placement.current(&read.app, &read.id, &read.session).await {
+        Recheck::Current => Ok(()),
+        Recheck::Conflict => Err(blocked("conflict")),
+        Recheck::Unavailable => Err(blocked("unavailable")),
     }
 }

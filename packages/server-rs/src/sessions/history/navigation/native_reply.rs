@@ -1,24 +1,38 @@
 //! The native reader's answer to a navigation read.
-use super::{Navigation, RPC_LIMIT, Read};
+use super::{Navigation, Read, navigation_slot, recheck};
 use crate::sessions::history::{
-    native,
+    Recheck, native,
     payload::{blocked, process_native_window_payload},
     project, wants_outline_tools,
 };
 use axum::{http::StatusCode as Status, response::Response};
 use bytes::Bytes;
-use std::time::Duration;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, SemaphorePermit};
 
-/// `None` leaves the request to the plugin.
-pub(super) async fn answer(navigation: &Navigation<'_>) -> Option<Response> {
+/// `None` when the database gives no answer.
+pub(super) async fn answer(
+    navigation: &Navigation<'_>,
+    slot: &mut Option<SemaphorePermit<'static>>,
+) -> Option<Response> {
     let read = navigation.read;
     let kind = kind(read)?;
+    // A proof can take the whole request: no slot is held while one is made.
+    let release = || *slot = None;
     let plan =
-        native::prepare(&read.app, &read.session, navigation.placement, &read.input, kind, read.deadline).await?;
-    let native_mem = match reserve(navigation).await {
-        Ok(permit) => permit?,
-        Err(refused) => return Some(refused),
+        native::prepare(&read.app, &read.session, navigation.placement, &read.input, kind, read.deadline, release)
+            .await;
+    if slot.is_none() {
+        match navigation_slot(navigation).await {
+            Ok(taken) => *slot = Some(taken),
+            Err(refused) => return Some(refused),
+        }
+        if let Err(refused) = recheck(navigation).await {
+            return Some(refused);
+        }
+    }
+    let plan = plan?;
+    let Some(native_mem) = navigation.reserve_memory(navigation.reserve_bytes()).await else {
+        return Some(blocked("unavailable"));
     };
     match native::execute(&read.app, &navigation.placement.endpoint, plan, Some(native_mem)).await {
         native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
@@ -31,12 +45,16 @@ pub(super) async fn answer(navigation: &Navigation<'_>) -> Option<Response> {
         native::NativeOutcome::Cancelled { .. } => Some(blocked("unavailable")),
         native::NativeOutcome::Fallback { mem } => {
             drop(mem);
-            None
+            // A session that moved under the read is a conflict.
+            match navigation.placement.current(&read.app, &read.id, &read.session).await {
+                Recheck::Conflict => Some(blocked("conflict")),
+                _ => None,
+            }
         }
     }
 }
 
-/// The native read of this action; `None` when only the plugin can answer.
+/// The read of this action.
 fn kind(read: &Read) -> Option<native::NativeRequestKind> {
     match read.action.as_str() {
         "outline" => Some(native::NativeRequestKind::Outline(if wants_outline_tools(&read.headers) {
@@ -45,7 +63,7 @@ fn kind(read: &Read) -> Option<native::NativeRequestKind> {
             native::LayoutMode::Layout
         })),
         "outlinePreview" => Some(native::NativeRequestKind::OutlinePreview),
-        // A filter the native reader cannot represent stays with the plugin.
+        // A filter the reader cannot represent has no answer.
         "window" => match read.route.window_filter.as_ref().map(native::WindowFilter::from_json) {
             Some(None) => None,
             filter => Some(native::NativeRequestKind::Window {
@@ -54,30 +72,6 @@ fn kind(read: &Read) -> Option<native::NativeRequestKind> {
             }),
         },
         _ => None,
-    }
-}
-
-/// The native read's reservation; `Ok(None)` leaves the request to the plugin's smaller one.
-async fn reserve(navigation: &Navigation<'_>) -> Result<Option<OwnedSemaphorePermit>, Response> {
-    let reserve_bytes = navigation.reserve_bytes();
-    // Native window bounds output + live single-message DOM <= 32 MiB, reserving at most
-    // origin/dev's deferred ceiling (32 MiB + 64 KiB) so ~8 MiB stays free for streaming.
-    let native_reserve_bytes =
-        if navigation.read.action == "window" { RPC_LIMIT + 8 * 1024 * 1024 } else { reserve_bytes };
-    if native_reserve_bytes > reserve_bytes {
-        let reservation = navigation.reserve_memory(native_reserve_bytes);
-        match tokio::time::timeout(Duration::from_millis(50), reservation).await {
-            Ok(Some(permit)) => Ok(Some(permit)),
-            Ok(None) => Err(blocked("unavailable")),
-            // Pool is busy with slow streaming responses: fall back to the smaller plugin
-            // reservation instead of blocking WINDOW_SLOTS or failing as unavailable.
-            Err(_) => Ok(None),
-        }
-    } else {
-        match navigation.reserve_memory(native_reserve_bytes).await {
-            Some(permit) => Ok(Some(permit)),
-            None => Err(blocked("unavailable")),
-        }
     }
 }
 
@@ -141,8 +135,7 @@ async fn confirm(
                 }
                 return Some(navigation.finish_response(payload, mem));
             }
-            // Post-read timestamp bracket failed (e.g. daemon on restored backup):
-            // drop native result and fall back cleanly to the plugin.
+            // Post-read timestamp bracket failed (e.g. daemon on restored backup): the result is dropped.
             drop(mem);
             None
         }

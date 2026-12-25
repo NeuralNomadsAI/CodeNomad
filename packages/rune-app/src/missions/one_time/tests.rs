@@ -4,7 +4,7 @@ mod edit;
 mod editor_views;
 
 use crate::{files::test_http::Http, missions::directory::Panel, platform::reads::Reads};
-use codenomad_client::missions::{MapHeader, RunState, Status, Summary, Template, content_digest};
+use codenomad_client::missions::{MapHeader, MissionMap, RunState, Status, Summary, Template};
 use serde_json::json;
 use std::sync::{
     Arc,
@@ -27,13 +27,11 @@ fn summary(id: &str, title: &str, revision: u64) -> Summary {
     Summary {
         id: id.into(),
         parent_id: None,
-        root_id: None,
         title: Some(title.into()),
         objective: "Ship parity".into(),
         status: Status::Active,
         run_state: Some(RunState::Running),
         coordinator_session_id: "ses_coord".into(),
-        actor_count: 1,
         updated_at: 1000.0,
         revision,
         finish_sequence: None,
@@ -48,17 +46,12 @@ fn detail_snapshot(
     revision: u64,
     notes: Option<&str>,
 ) -> crate::missions::detail::Snapshot {
-    let mut bodies = json!({
-        "objective": { "characters": 23, "digest": content_digest("Full editable objective") }
-    });
+    let mut bodies = json!({ "objective": { "characters": 23 } });
     if let Some(notes) = notes {
-        bodies["notes"] = json!({
-            "characters": notes.encode_utf16().count(), "digest": content_digest(notes)
-        });
+        bodies["notes"] = json!({ "characters": notes.encode_utf16().count() });
     }
     let header: MapHeader = serde_json::from_value(json!({
         "root": {
-            "version": 1,
             "id": id,
             "projectID": project_id,
             "projectCanonical": "/fixture",
@@ -71,22 +64,16 @@ fn detail_snapshot(
                 "launch":{"when":[{"kind":"cron","expression":"0 9 * * *","zone":"UTC"}]}},
             "coordinatorSessionId": "ses_coord",
             "revision": revision,
-            "createdAt": 1,
-            "updatedAt": 2,
-            "historyTruncated": false,
             "bodies": bodies
-        },
-        "collections": {},
-        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
+        }
     }))
     .unwrap();
-    crate::missions::detail::Snapshot {
+    crate::missions::detail::Snapshot::new(MissionMap {
         header,
-        tasks: std::rc::Rc::new(crate::missions::task_rows::TaskRows::new(vec![])),
-        reports: Default::default(),
-        end: 0,
-        attention_end: 0,
-    }
+        tasks: vec![],
+        reports: vec![],
+        through: 2.0,
+    })
 }
 
 async fn poll_until(panel: &mut Panel, predicate: impl Fn(&Panel) -> bool) {

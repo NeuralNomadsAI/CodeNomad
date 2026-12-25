@@ -243,6 +243,15 @@ fn statuses_replay_to_new_subscribers_until_the_workspace_stops() {
 }
 
 #[test]
+fn the_latest_quota_waits_replay_to_new_subscribers() {
+    let hub = Hub::default();
+    let waits = |value: Value| json!({"type":"storage.stateChanged","owner":"quotaWaits","value":value});
+    hub.publish(waits(json!({"ses_a":{"at":1,"integration":"openai"}})));
+    hub.publish(waits(json!({})));
+    assert_eq!(drain(&hub, &hub.subscribe()), [waits(json!({}))]);
+}
+
+#[test]
 fn shared_budget_recovers_the_slowest_queues_without_dropping_the_fast_stream() {
     let hub = Hub::default();
     hub.publish(status("connected"));

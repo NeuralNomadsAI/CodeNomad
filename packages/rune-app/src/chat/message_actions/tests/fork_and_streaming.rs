@@ -35,34 +35,20 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
         assert!(rt.find("fork-message-sent").is_none());
         let before = rt.state.notifications.navigation_ticket();
         activate_inline(&mut rt, "fork-message-prompt");
-        received(&mut rt, "fork dispatch", |s| {
-            s.transcript_display.messages.pending()
-        })
-        .await;
+        assert_eq!(rt.state.forks.pending(), 1);
         // Forking is a navigation: an activation older than it is superseded.
         assert_eq!(rt.state.notifications.navigation_ticket(), before + 1);
-        let page = http.accept().await;
-        assert!(page.header.starts_with(
-            "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
-        ));
-        page.reply(
-            200,
-            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
-        )
-        .await;
-        let fork = http.accept().await;
-        assert!(
-            fork.header
-                .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
-        );
+        let fork = sent_fork(&http, Some("answer")).await;
         assert_eq!(fork.body, json!({"before":"answer"}));
         assert!(rt.state.phase == Phase::Streaming);
+        // The button shows the copy running: a second click makes no second copy.
+        assert!(!enabled(&rt, "fork-message-prompt"));
+        click(&mut rt, "fork-message-prompt");
+        assert_eq!(rt.state.forks.pending(), 1);
+        http.quiet().await;
         // The receipt goes to launcher::choose_after, whose own test covers opening it.
         fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
-        received(&mut rt, "fork receipt", |s| {
-            !s.transcript_display.messages.pending()
-        })
-        .await;
+        received(&mut rt, "fork receipt", |s| s.forks.pending() == 0).await;
         assert!(
             !rt.state
                 .transcript_display
@@ -140,21 +126,190 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
     });
 }
 
+/// The window scrolling up leaves: installed, but short of the end of the conversation.
+#[test]
+fn a_window_short_of_the_end_forks_and_edits() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let detached = || {
+            let mut s = state(&http.backend);
+            let (mut reader, lane) = crate::chat::reader::Reader::open();
+            reader.install(true);
+            s.reader = Some(reader);
+            s.history_detached = true;
+            (s, lane)
+        };
+        let (mut s, _lane) = detached();
+        assert_eq!(writes(&s), [false, true, true]);
+        // Rows about to be replaced are not acted on.
+        let reader = s.reader.as_mut().unwrap();
+        reader.resume(crate::chat::reading::Bookmark::Latest);
+        assert_eq!(writes(&s), [false, false, false]);
+
+        let (s, _lane) = detached();
+        let mut rt = runtime(s);
+        activate_inline(&mut rt, "fork-message-prompt");
+        sent_fork(&http, Some("answer"))
+            .await
+            .reply(409, json!({}))
+            .await;
+        received(&mut rt, "fork settled", |s| s.forks.pending() == 0).await;
+
+        let (s, _lane) = detached();
+        let mut rt = runtime(s);
+        activate_inline(&mut rt, "revert-message-prompt");
+        received(&mut rt, "edit dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        http.accept()
+            .await
+            .reply(200, json!({"data":{"messageID":"prompt"}}))
+            .await;
+        received(&mut rt, "prefilled draft", |s| {
+            s.draft.text == "Original **prompt**"
+        })
+        .await;
+        // The window is asked for again, from the end of what the undo leaves.
+        assert!(rt.state.reader.as_ref().unwrap().is_resuming());
+    });
+}
+
+/// The requests up to the fork itself: what follows the message, then the fork.
+async fn sent_fork(http: &Http, next: Option<&str>) -> crate::files::test_http::Request {
+    let lookup = http.accept().await;
+    assert!(
+        lookup
+            .header
+            .starts_with("POST /api/workspaces/owned/session-history/fork ")
+    );
+    assert_eq!(
+        lookup.body,
+        json!({"sessionID":"session","messageID":"prompt"})
+    );
+    lookup
+        .reply(200, json!({"status":"found","next":next,"time":100}))
+        .await;
+    let fork = http.accept().await;
+    assert!(
+        fork.header
+            .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
+    );
+    fork
+}
+
+fn copy_of_prompt(id: &str, created: u64) -> serde_json::Value {
+    json!({"id":id,"time":{"created":created},"fork":{"sessionID":"session","boundary":{"type":"through","messageID":"prompt"}}})
+}
+
+#[test]
+fn a_far_message_forks_without_reading_messages_however_long_the_copy_takes() {
+    // Its own runtime: the clock can only be moved on a current-thread one.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
+        let fork = sent_fork(&http, Some("answer")).await;
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(40)).await;
+        tokio::time::resume();
+        // A client that gave up would now be asking the server what became of the fork.
+        http.quiet().await;
+        fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
+        assert_eq!(attempt.await.unwrap().unwrap(), "new");
+    });
+}
+
+#[test]
+fn a_lost_answer_is_settled_by_the_copy_it_made() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
+        let lookup = http.accept().await;
+        lookup
+            .reply(200, json!({"status":"found","next":null,"time":100}))
+            .await;
+        // The connection closes with no answer while OpenCode goes on copying.
+        drop(http.accept().await);
+        // A copy made before this click, touched since, is not this one.
+        for (forking, listed) in [
+            (true, vec![copy_of_prompt("older", 99)]),
+            (
+                false,
+                vec![copy_of_prompt("older", 99), copy_of_prompt("copy", 100)],
+            ),
+        ] {
+            let ask = http.accept().await;
+            assert_eq!(ask.body, json!({"sessionID":"session"}));
+            ask.reply(200, json!({"forking":forking})).await;
+            http.accept().await.reply(200, json!({"data":listed})).await;
+        }
+        assert_eq!(attempt.await.unwrap().unwrap(), "copy");
+        http.quiet().await;
+
+        // A server that gives no time cannot tell its copy from another: nothing is adopted.
+        let backend = http.backend.clone();
+        let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
+        let lookup = http.accept().await;
+        lookup
+            .reply(200, json!({"status":"found","next":null}))
+            .await;
+        drop(http.accept().await);
+        assert_eq!(
+            attempt.await.unwrap().unwrap_err().to_string(),
+            "fork failed"
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn a_fork_goes_on_in_another_conversation_and_tells_its_failure_there() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = runtime(state(&http.backend));
+        activate_inline(&mut rt, "fork-message-prompt");
+        let fork = sent_fork(&http, Some("answer")).await;
+        let mut elsewhere = http.backend.clone();
+        elsewhere.session = "elsewhere".into();
+        rt.update(|s, _| {
+            s.transcript_display.messages = Default::default();
+            s.transcript_display.messages.backend = Some(elsewhere);
+            s.input_scope = Default::default();
+        });
+        assert_eq!(rt.state.forks.pending(), 1);
+        fork.reply(409, json!({})).await;
+        received(&mut rt, "fork failure", |s| {
+            s.forks.pending() == 0
+                && s.transcript_display
+                    .messages
+                    .error_dialog_open(&s.input_scope)
+        })
+        .await;
+    });
+}
+
 #[test]
 fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
     platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
         let exercise = tokio::spawn(async move {
-            let (keep, cancel) = bounded(1);
-            let fork = backend.fork_after_message("prompt", &cancel).await.unwrap();
-            drop(keep);
+            let fork = backend.fork_after_message("prompt").await.unwrap();
             assert_eq!(fork, "new");
             let preview = backend.preview_message_prune("answer").await.unwrap();
             assert_eq!(preview.counts(), (1, 1));
             backend.prune_message(preview).await.unwrap();
         });
         let respond = async {
+            // A server that cannot read the database: the messages are read.
+            let lookup = http.accept().await;
+            lookup.reply(200, json!({"status":"unavailable"})).await;
             let page = http.accept().await;
             assert!(page.header.starts_with(
                 "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
@@ -206,10 +361,9 @@ fn an_append_racing_the_tail_fork_deletes_only_the_created_copy() {
     platform::block_on(async {
         let http = Http::new().await;
         let backend = http.backend.clone();
-        let attempt = tokio::spawn(async move {
-            let (_keep, cancel) = bounded(1);
-            backend.fork_after_message("prompt", &cancel).await
-        });
+        let attempt = tokio::spawn(async move { backend.fork_after_message("prompt").await });
+        // An older server has no such route.
+        http.accept().await.reply(501, json!({})).await;
         let latest = http.accept().await;
         assert!(
             latest

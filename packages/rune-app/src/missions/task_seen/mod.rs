@@ -34,14 +34,11 @@ pub(super) async fn load_solid_seen(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use codenomad_client::missions::DirectoryRows;
         let mut seen = SolidSeen::default();
-        if let DirectoryRows::Summaries(rows) = &page.rows
-            && let Some(storage) =
-                web_sys::window().and_then(|window| window.local_storage().ok()?)
-        {
+        if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok()?) {
             let baseline = format!("mission-tasks-seen-since-{scope}");
-            let keys = rows
+            let keys = page
+                .rows
                 .iter()
                 .map(|row| format!("mission-tasks-seen-{scope}-{}", solid_suffix(&row.id)));
             for key in std::iter::once(baseline).chain(keys) {

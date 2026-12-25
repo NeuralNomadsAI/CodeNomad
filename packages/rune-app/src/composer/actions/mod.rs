@@ -7,6 +7,7 @@ mod send;
 mod tests;
 mod unconfirmed;
 
+pub(super) use reconcile::return_focus;
 pub use reconcile::{acknowledge, reconcile, settle_pending};
 pub(crate) use reconcile::{confirm_shell, confirm_unconfirmed_id, confirmed_rows, observe_shell};
 pub use send::{can_send, send};
@@ -59,6 +60,7 @@ pub struct Owner {
     pub(crate) agent_picker: Option<usize>,
     pub(super) agent_picker_id: Option<String>,
     pub(crate) agent_search: TextEdit,
+    pub(crate) agents_refresh: super::agents_refresh::AgentsRefresh,
     pub(crate) thinking_picker: Option<usize>,
     pub(crate) model_picker_active: Option<usize>,
     pub(super) model_picker_id: Option<(String, String)>,
@@ -84,6 +86,7 @@ pub struct Owner {
     draft_check: recover_draft::Check,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
+    owes_focus: bool,
     pub attachments_missing: bool,
     pub(crate) no_session_bound: bool,
     pub(crate) recall: Option<super::recall::Recall>,
@@ -168,6 +171,7 @@ impl Default for Owner {
             agent_picker: None,
             agent_picker_id: None,
             agent_search: TextEdit::new(""),
+            agents_refresh: Default::default(),
             thinking_picker: None,
             model_picker_active: None,
             model_picker_id: None,
@@ -189,6 +193,7 @@ impl Default for Owner {
             draft_check: Default::default(),
             restored_command: None,
             restored: false,
+            owes_focus: false,
             attachments_missing: false,
             no_session_bound: false,
             recall: None,
@@ -666,6 +671,18 @@ struct PendingSend {
     stashed: bool,
     recallable: bool,
     received: bool,
+    /// The message field had the keyboard when this left, and nothing on screen moved since.
+    refocus: bool,
+}
+
+impl Owner {
+    /// What is on screen changed: the keyboard is no longer owed to the message field.
+    pub(crate) fn forget_focus(&mut self) {
+        self.owes_focus = false;
+        if let Some(send) = &mut self.sending {
+            send.refocus = false;
+        }
+    }
 }
 
 impl PendingSend {

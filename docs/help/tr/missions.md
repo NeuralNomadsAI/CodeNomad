@@ -1,189 +1,174 @@
 # Görevler
 
-Bir Görev; hedefi, koordinatör konuşmasını, işleri ve sonuçlarını birlikte tutar. Sağ panelde **Görevler** bölümünü açın.
+Görev, tek bir konuşma için fazla büyük işler içindir. Bir hedef verirsiniz, koordinatör ajan onu başka ajanlar için işlere böler ve çalışma bitince size rapor verir.
 
-Geçerli çalışma alanı destekliyorsa **Görevler** sekmesi görünür. Liste yüklenemezse **Yeniden dene** seçeneğini kullanın.
+Örneğin "Add offline mode" adlı bir Görev, dördü paralel olmak üzere on iş çalıştırdı. `npm run preview` komutunu çalıştırmak için bir izin istedi ve inceleme bir hata bulunca bir düzeltme işi ekledi.
 
-## Görevleri gösterme veya gizleme {#activation}
+## Görev oluşturun {#create}
 
-**Sağ paneli özelleştir** menüsünde **Görevler** kutusunu işaretleyerek sekmeyi gösterin veya işareti kaldırıp onaylayarak gizleyin. Bu işlem, bağlı CodeNomad sunucusunda Görevleri de kapatır: ajanlar Görev araçlarını kaybeder ve yeniden işaretleyene kadar hiçbir tur veya zamanlanan çalıştırma başlamaz. Bu sırada kaçırılan çalıştırmalar daha sonra bir kez yapılır. Hiçbir şey silinmez veya duraklatılmaz. Değişiklik başarısız olursa sekme için seçtiğiniz görünürlük korunur. **Sıfırla** yalnızca düzeni değiştirir.
+1. Sağ panelde **Görevler** bölümünü açın ve **Görev oluştur** seçeneğini seçin.
+2. **Hedef** alanına istediğiniz sonucu ve nasıl kontrol edileceğini yazın.
+3. **Otomatik başlat** seçeneğini açın, sonra **Oluştur** seçeneğini seçin.
 
-## Görev oluşturma {#create}
+Diğer her şeyin bir varsayılanı vardır. İsterseniz [seçenekleri ayarlayabilir](#mission-instructions) veya [zamanlamayla çalıştırabilirsiniz](#daily-schedules).
 
-Eşleştirilmiş istemciler aynı form ve denetimleri kullanır.
+Projenin herhangi bir konuşmasındaki bir ajandan da Görev oluşturmasını isteyebilirsiniz. Zamanlaması yoksa hemen başlar: önce kontrol etmek istiyorsanız ajandan başlatmamasını isteyin. Kendi konuşmasını alır veya isterseniz mevcut konuşmayı kullanır. Ajanlar projenin Görevlerini listeleyebilir, değiştirebilir, duraklatabilir, sürdürebilir, durdurabilir ve silebilir.
 
-Formu açmak için **Görev oluştur** seçeneğini kullanın. **Oluştur** veya **İptal** seçilene kadar form ağaç görünümünün yerini alır. Oluşturma onaylanırsa görev seçilir; reddedilirse form düzenlenebilir.
+## Başlatın {#automatic-start}
 
-Alt ajan veya zamanlanmış çalıştırma dahil, projenin herhangi bir konuşmasındaki ajandan ayrı, tek seferlik veya zamanlanmış bir Görev hazırlamasını isteyin. Konuşması değişmez; varsayılan olarak yeni bir koordinatör konuşması oluşturulur. İlgili CodeNomad arka ucunu kullanılabilir tutun. **Otomatik başlat**, yeni Görevin ilk başlatılmasına izin verir; kurtarma özgün sonucu okur. Ajanlar, düzenleyicide oluşturduklarınız dahil projenin zamanlanmış Görevlerini listeleyebilir, kaydedebilir, duraklatabilir, sürdürebilir ve silebilir. Doğrulanmamış işlem, salt okunur durum sorgusu için özgün isteğini saklar.
+**Otomatik başlat** kapalıyken (varsayılan) Görev **Hazır** durumunda bekler. Kontrol edin, seçin ve **Başlat** seçeneğini seçin.
 
-### Yapılandırma {#saved-briefs}
+CodeNomad bir oluşturmayı doğrulayamazsa yeniden denemeden önce **Durumu denetle** seçeneğini seçin.
 
-Ajanlar, projeye ait her konuşmadan sizin oluşturduklarınız dahil tüm Görevleri okuyabilir. Salt okunur görünümler işleri, sonuçları, temizliği, zamanlanmış çalıştırmaları ve kaynak seçeneklerini kapsar; görüntülemek işi başlatmaz veya yeniden denemez.
+## Takip edin {#tracking}
 
-Ajanlar ayrıca zamanlamayı tanılayabilir, açık OFF durumunu koruyarak ayarları hazırlayabilir ve doğrulanmış kısmi düzenlemeyi özgün istekle sürdürebilir.
+Liste en yeni Görevleri önce gösterir; birini bulmak için **Görevleri filtrele** alanını kullanın. İşlerini görmek için bir Göreve tıklayın. Görev seçiliyken:
 
-Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımdan sonra duraklatabilir, hemen kesebilir, durdurabilir, düzenleyebilir, silebilir, hata sonrası koordinasyonu sürdürebilir veya eksik rapor isteyebilir. Sizin oluşturduğunuz Missions da panelle aynı kabul ve revizyon kontrollerine tabidir. Açıkça başka bir seçenek belirtilmedikçe silme işlemi, yönetilen oturumları silme tercihinizi kullanır. Onaylanmamış kontroller ve temizlik özgün kimliklerini korur; ajanlar, doğrulanmış kısmi bir işlemi açıkça sürdürmeden önce kayıtlı durumu okur.
+- **Özet**, neyin başarıldığını, engelleri ve koordinatörün son raporunu gösterir.
+- Özetin üstündeki **Düğüm görünümü**, işleri bir grafik olarak çizer; her biri bağlı olduğu işlerin altındadır. Okumak için bir işe tıklayın.
+- **Konuşmayı aç** koordinatörü gösterir. Oradan ona yazabilirsiniz.
+- Bir iş için **Görevin konuşmasını aç** seçeneğini seçin.
 
-**Yapılandırma**, kayıtlı hedefi, notları, rehberi ve profilleri yükler; adı düzenlenebilir başlık olur. Alanları kontrol edin.
+Düğüm görünümünde üzerinde çalışılan iş "Atandı" gösterir. "Sırada" başlayabilir, "Bekliyor" başka bir işe bağlıdır ve "Geri çekildi" plandan çıkarılmıştır.
 
-Ajanlar yapılandırmaları okuyabilir, kaydedebilir, değiştirebilir veya yeniden adlandırabilir, kaldırabilir ve onarabilir; mevcut bir Görevin talimatlarını da kaydedebilir. Ayrıca genel veya rehbere özel profil varsayılanlarını değiştirebilir, devralmayı geri getirebilir, geçersiz tercihleri sıfırlayabilir ve görev konuşmalarını silme tercihini değiştirebilir. Kitaplık ve bu tercihler CodeNomad profilinin tüm projelerinde geçerlidir. Projenin alt ajan derinliği, boş yapılandırma bloğunun onarımı dahil 1–10 veya **Devral** seçeneğini destekler. Her değişiklik son okunan değeri denetler ve sonradan yapılan insan düzenlemelerini korur.
+Liste yüklenmezse **Yeniden dene** seçeneğini seçin.
 
-Altta **İptal** ve **Oluştur** yanındaki **Yapılandırmayı kaydet**, yeniden kullanılabilir bir yapılandırmayı adlandırır ve kaydeder. **Otomatik başlat** seçimini de içerir; zamanlama ayrıca seçilir. Görevler görünümündeki dişliyle **Ayarlar** bölümünü açın, ardından kayıtlı yapılandırma kitaplığı için **Görevler** seçeneğini seçin. Yapılandırmayı kaldırmak mevcut görevleri ve konuşmaları korur.
+## Yanıtlayın {#questions}
 
-Kayıtlı bir yapılandırmayı değiştirmek için adını kullanıp **Değiştir**’i seçin. Aynı adı taşıyan birden fazla yapılandırma varsa önce değiştirmek istediğinizi yükleyin. Kitaplıkta yer olduğu sürece yeni ad ayrı bir kopya kaydeder.
+Bir Görev, **Hedef** veya **Notlar** alanı istemedikçe yol boyunca size soru sormaz. Koordinatör kendisi karar verir ve önemli seçimleri sonunda size bildirir.
 
-### Hedef, Başlık ve Notlar {#mission-instructions}
+Ajanlarının yine de [izne](permissions.md) ihtiyacı olabilir. İsteği açmak için bekleyen Görevi veya işi seçin, sonra yanıtlayın.
 
-- **Hedef**: İstenen sonuç ve nasıl doğrulanacağı.
-- **Başlık**: Ağaçta görünen ad. Boş bir görevde hedefin ilk cümlesinden en çok 60 karakter alınır; değiştirilebilir.
-- **Notlar**: Ajanlar için isteğe bağlı bağlam, kısıtlar veya ek talimatlar.
+Bir karar işi, kararı sizin mi koordinatörün mü verdiğini belirtir. Sonucu ve kanıtları okumak için onu seçin.
 
-### Seçenekler ve rehber {#playbooks}
+## Duraklatın veya sonlandırın {#controls-recovery}
 
-**Rehber**, koordinatörün çalışma yöntemini seçer; roller ve aşamalar [Rehberler](playbooks.md) sayfasındadır. Seçenekler: Esnek görev, Hata ayıklama, Keşif, Ürün teslimi, İki modeli karşılaştır.
+Listenin üstündeki düğmeleri kullanın:
 
-Yerel izinler geçerlidir. Commit, push, pull request ve iş takip sistemi değişiklikleri için Hedef veya Notlar içinde o eylem açıkça istenmelidir.
+- **Duraklat**, sürmekte olan işin bitmesine izin verir ve yeni bir şey başlatmaz. Devam etmek için **Sürdür** seçeneğini seçin.
+- **Diğer eylemler** altındaki **Şimdi kes**, çalışan konuşmaları hemen durdurur. Yarım bıraktıklarını kontrol edin.
+- **Görevi kalıcı olarak durdur**, onayınızdan sonra Görevi bitirir. Bir çalıştırma sırasında durdurulan zamanlanmış Görev yeniden başlatılmaz.
+- **Zamanlamayı kalıcı olarak durdur**, iki çalıştırma arasında zamanlamayı bitirir. Görev listede kalır.
 
-### Alt ajan derinliği {#profiles}
+Bir Görevi duraklatmak veya durdurmak, başlattığı alt Görevleri de duraklatır veya durdurur.
 
-**Alt ajan derinliği**, projenin tüm OpenCode konuşmalarını etkiler. **Devral** veya 1–10 seçimi hemen kaydedilir. Etkin derinlik ve izinler gözlenen yapılandırmaya bağlıdır. Devralınan etkin derinlik biliniyorsa seçici **Devral ({depth})** gösterir.
+Bir işlem doğrulanmazsa yenisini oluşturmak yerine **Durumu denetle** seçeneğini seçin. Başarısız bir Görev **Kesintiye uğrayan görevi kurtar** seçeneğini sunabilir.
 
-Alt ajan derinliği bilgileri etkin kaynağı **OpenCode yapılandırma dosyası:** altında gösterir.
+## Seçenekleri ayarlayın {#mission-instructions}
 
-Proje derinliği kaydetmek, alt ajanların bu derinlikte kendi işlerini devretmesine de izin verir ve desteklenen diğer dosya General kısıtlamalarından öncelikli olur. **Devral** eklenen kuralı kaldırır. Kaydetmek OpenCode'u yeniden yüklemez ve çalışan konuşmaları değiştirmez.
+- **Başlık**: isteğe bağlı, en fazla 60 karakter. Yoksa liste hedefin ilk cümlesini gösterir.
+- **Notlar**: koordinatör için bağlam. Her işin uyması gereken bir sınırı **Hedef** alanına yazın.
+- **Üst görev**: bunu bir [alt Görev](playbooks.md#sub-missions) yapar.
 
-### Ajanlar ve modeller {#agents-models}
+Bir Görevi sonradan değiştirmek için **Diğer eylemler → Seçili görevi düzenle** yolunu izleyin, sonra **Kaydet** seçeneğini seçin.
 
-Her rol için bir **Ajan** / **Model** / **Düşünme** satırını düzenlemek üzere **Ajanlar ve modeller** bölümünü genişletin. Bölüm daraltıldığında da özet seçilen seçenekleri gösterir. Oluşturma, **Ayarlar → Görevler** varsayılanlarıyla başlar; formdaki değişiklikler bu göreve uygulanır.
+### Rehber seçin {#playbooks}
 
-**Tüm görevler** veya belirli bir rehber için varsayılanları belirleyin. Her değişiklik hemen kaydedilir. Model listeleri konuşmadaki seçicinin görünürlük ve favori ayarlarını izler; liste dışında kalan kayıtlı model seçili kalır.
+**Rehber**, koordinatörün çalışma biçimidir: varsayılan **Esnek görev**, ayrıca **Hata ayıklama**, **Keşif**, **Ürün teslimi** veya **İki modeli karşılaştır**. Bkz. [Rehberler](playbooks.md).
 
-**İki modeli karşılaştır**, A ve B için farklı modeller gerektirir; yalnızca Düşünme farkı yetmez. Hakem ayrıca seçilmezse koordinatörün modelini kullanır. A veya B'nin hakem olması yanlılık yaratabilir.
+İşlere, **Hedef** istemedikçe commit atmamaları, push yapmamaları, pull request açmamaları veya issue değiştirmemeleri söylenir. Bu bir kilit değil, bir talimattır: ajanların neler yapabileceğine [izinler](permissions.md) karar verir.
 
-[Görevi zamanlamak](missions.md#native-scheduling) için koordinatöre ve rehberdeki her role açıkça bir ajan ve model seçin.
+### Ajanları ve modelleri seçin {#agents-models}
 
-### Otomatik başlat {#automatic-start}
+Her rolün **Ajan**, **Model** ve **Düşünme** düzeyini ayarlamak için **Ajanlar ve modeller** bölümünü açın.
 
-**Otomatik başlat**, Zamanlama dışındadır ve varsayılan olarak kapalıdır. Kapalıyken görev duraklatılmış oluşturulur ve daha sonra ▶ ile başlatılır. Açıkken oluşturma doğrulanınca olağan kontroller ve otomatik zamanlama hazırlığıyla başlatma istenir.
+- Varsayılanlarınızı **Ayarlar → Görevler** bölümünde **Tüm görevler** veya tek bir rehber için belirleyin. Yeni Görevlere uygulanırlar.
+- Koordinatörün seçimi, konuşması oluşturulduğunda uygulanır. Sonradan değiştirmek için o konuşmanın seçicilerini kullanın.
+- **İki modeli karşılaştır** iki farklı model gerektirir. Kör hakem, başka birini seçmezseniz koordinatörün modelini kullanır.
 
-Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemeden önce oluşturulan görevde **Durumu denetle** seçeneğini kullanın.
+### Yapılandırmayı kaydedin {#saved-briefs}
 
-### Koordinatör özerkliği {#coordinator-goal}
+**Yapılandırmayı kaydet**; hedefi, notları, rehberi, ajanları ve **Otomatik başlat** ayarını saklar, zamanlamayı saklamaz. **Bir yapılandırma seçin** formu onunla doldurur.
 
-Görevler işler ilerledikçe tur sınırı olmadan sürer. Koordinatör alt görev raporlarını bekler ve ilerleme olmayan beş turdan sonra duraklar. Görev kontrollerinden devam edin.
+Birini güncellemek için aynı adla kaydedin ve **Değiştir** seçeneğini seçin. Kaldırmak için **Ayarlar → Görevler** bölümünü kullanın.
 
-## Zamanlama {#daily-schedules}
+### Alt ajan derinliğini sınırlayın {#profiles}
 
-Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kalır: her başlatma, aynı koordinatör konuşmasında öncekinin yerini alır ve önceki hâlâ etkinken bekler. Ayrıntısında **Şu durumda başlat**, **İstenen durum**, sonraki uyanma veya denetim, **Başlatılan geçişler** ve **Önceki çalıştırmalar** (en fazla 20 önceki başlatmanın tarihi ve sonucu; kaydedildiyse başarısız çalıştırmaların altında nedeni) görünür. **Otomatik başlat** kapalıyken duraklatılmış olarak oluşturulur. **Seçili görevi düzenle** panel içinde bir düzenleyici açar; sonraki başlatmada kaydedilen değişiklikler kullanılır. **Seçili görevi sil…** önce zamanlamasını kaldırır. Görevi duraklatmak, sürdürmek veya durdurmak için [araç çubuğundaki düğmeleri](#controls-recovery) kullanın.
+**Ayarlar → Görevler** bölümündeki **Alt ajan derinliği**, ajanların kaç düzey alt ajan başlatabileceğini belirler. Yalnızca Görevlere değil, projenin tüm OpenCode konuşmalarına uygulanır.
 
-### Ölçütler {#native-scheduling}
+**Devral** seçeneğini veya en fazla 10 olan bir sayı seçin. Seçim hemen kaydedilir ve çalışan konuşmalar değişmez. Bir sayı, başka bir yapılandırma dosyası yasaklasa bile General alt ajanlarının o derinliğe kadar kendi alt ajanlarını başlatmasına da izin verir. Bilgi düğmesi geçerli derinliği ve ilgili dosyaları gösterir.
 
-Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Zamanlama** olur ve başlangıçta **Her gün** `09:00` (**Cron ifadesi** alanında `0 9 * * *`) ayarlanır.
+## Zamanlamayla çalıştırın {#daily-schedules}
 
-**Cron ifadesi** alanını doldurmak için bir yineleme kısayolu (**Her gün**, **Her N saatte**, **Her N dakikada**, **Seçilen hafta günleri** veya **Her ayın belirli günü**) seçin ya da **Cron ifadesi** alanını doğrudan düzenleyin (**Gelişmiş (cron)**). **Her ayın belirli günü**, seçilen günün bulunmadığı ayları atlar. Zamanlama için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir; başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır. **Bir kez, belirli tarihte**, görevi girilen **Tarih** ve saatte, zamanlamanın saat diliminde yalnızca bir kez başlatır; bir olay koşuluyla birleştirilemez.
+Bir Görev tekrar tekrar veya bir projede bir şey değiştiğinde çalışabilir.
 
-**Ölçüt ekle** yeni bir zamanlama satırı ekler. **Zamanlama** ile olay ölçütleri arasında seçim yapmak için satırın tür seçicisini kullanın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
+1. Formda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. Zamanlama, her gün 09:00 olarak başlar.
+2. Zamanlamayı değiştirin, **Otomatik başlat** seçeneğini açın, sonra **Oluştur** seçeneğini seçin.
 
-CodeNomad sunucusu çalıştığı ve OpenCode kullanılabilir olduğu sürece zamanlama çalışır.
+**Otomatik başlat** açıkken Görev ilk tarihini bekler. Kapalıyken duraklatılmış olarak oluşturulur.
 
-### Olaylar ve birleşimler {#scheduling-conditions}
+Listede tek satır olarak kalır ve tek bir koordinatör konuşmasını korur. Sonraki başlatmayı, **Önceki çalıştırmalar** listesini (son 20'si; başarısız olanların nedeniyle), **Duraklat**, **Sürdür** ve **Seçili görevi düzenle** öğelerini görmek için seçin.
 
-**Depo etkinliği** için sağlayıcı düğmesiyle GitHub, GitLab ve Gitea arasında; olay düğmesiyle açılan veya birleştirilen çekme/birleştirme istekleri ve yeni sorunlar arasında geçiş yapın. **Git** alanına ana makine adını, **Depo** alanına `owner/repository` yazın. **Yazar (isteğe bağlı)** alanı `dependabot[bot]` gibi adları kabul eder.
+Bilgisayar ve CodeNomad sunucusu çalışıyor olmalıdır. Bkz. [neler çalışmaya devam eder](#lifetime).
 
-Denetimler tüm pencereler kapalıyken de CodeNomad sunucusunun çalıştığı bilgisayardaki `gh`, `glab` veya `tea` aracını kullanır. Herkese açık depolara anonim erişilebilir; kendi barındırdığınız hizmet için o ana makinede CLI ile oturum açın. Yeni çekme istekleri, sorunlar, bildirimler ve Dependabot uyarıları için ayrı GitHub ölçütleri vardır. Bildirim ve uyarı denetimleri, [bildirim erişimi](https://docs.github.com/en/rest/activity/notifications) veya [uyarı okuma izni](https://docs.github.com/en/rest/dependabot/alerts) ile oturum açılmış `gh` kullanır. Okunma durumu korunur; giderilen veya kapatılan uyarılar da dahil edilir. Hesap genelindeki bildirimleri izlemek için **GitHub deposu (isteğe bağlı)** alanını boş bırakın.
+### Ne zaman başlayacağını seçin {#native-scheduling}
 
-**Yerel dalda yeni commit'ler** için **Depo** alanına yerel depo klasörünü, **Dal** alanına dal adını yazın. **Uzak dalda yeni commit'ler** için düğmeyle sağlayıcıyı seçin, ardından **Git**, **Depo** (`owner/repository`) ve **Dal** alanlarını doldurun. **Belirtilen dosyalar değişir** için **Göreli dosya yolları (satır başına bir tane)** alanına projeye göre tek bir göreli yol girin. Tek satırlı alan, yapıştırılan satır sonlarını kaldırır. Her dosya için ayrı bir ölçüt ekleyin.
+Seçenekler: **Her gün**, **Her N saatte**, **Her N dakikada**, **Seçilen hafta günleri**, **Her ayın belirli günü**, **Bir kez, belirli tarihte** ve **Gelişmiş (cron)**.
 
-- **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
-- **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, o zamanlamanın kayıtlı kontrol noktasından beri bu olaylardan biri değişmiş olmalıdır.
+- **Kayıtlı saat dilimi (IANA)** alanını kontrol edin: yerel saat diliminizle başlar.
+- **Her ayın belirli günü**, o günü bulunmayan ayları atlar.
+- **Bir kez, belirli tarihte** bir olayla birleştirilemez.
+- **Ölçüt ekle** başka bir zamanlama veya olay ekler.
 
-Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyicileri 15 dakikada bir kontrol eder (kayıtlı zamanlamalar başka bir aralık kullanabilir). İlk planlı kontrol taban çizgisini oluşturur; bu kontrolden önceki değişiklikler başlatma yapmadan taban çizgisinin parçası olur; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
+### Bir olayda başlatın {#scheduling-conditions}
 
-### Sayaçlar ve geçmiş {#scheduling-limits}
+Bir ölçütün türünde bir olay seçin:
 
-**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. **Mevcut oturum** seçeneğiyle açık çalışma kopyasından uygun bir kök konuşma seçin; görev o konuşmanın Location konumunu kullanır. Her başlatma koordinatör profilini kullanır ve konuşma geçmişiyle izinleri korur. Görev denetimleri o konuşmada zaten süren işi de etkiler. Birden çok görev aynı konuşmayı kullanabilir: orada sırayla çalışırlar. Önceki başlatma hâlâ çalışırken veya duraklatılmışken yeni bir başlatmanın zamanı gelirse, onun bitmesini bekler.
+- **Belirtilen dosyalar değişir**: projenin dosyaları, her satıra bir yol, en fazla 128.
+- **Yerel dalda yeni commit'ler** veya **Uzak dalda yeni commit'ler**.
+- **Depo etkinliği**: GitHub, GitLab veya Gitea'da yeni ya da birleştirilmiş bir pull request (merge request) veya yeni bir issue.
+- **Yeni GitHub pull request**, **Yeni GitHub issue**, **Yeni GitHub bildirimi** veya **Yeni Dependabot uyarısı**.
 
-Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını isteyebilirsiniz. Geçişler, konuşma boşta kalana kadar bekler.
+Tek başına kullanılan olaylar 15 dakikada bir kontrol edilir. Bir zamanlamadan sonraya konan olay, onun koşuludur ("eğer"): her tarihte Görev yalnızca bir şey değiştiyse başlar. Aynı türdeki ölçütler "veya" ile bağlanır.
 
-Düzenleyicinin gösteremediği kayıtlı ilke, açıkça değiştirilene kadar **Kayıtlı zamanlama ilkesi** altında kalır. Bitiş tarihi, başlatma sınırı veya token bütçesi olan kayıtlı bir görev duraklatılmış olarak geri gelir; notlarında artık geçerli olmayan sınırlar yazar.
+İlk kontrol yalnızca mevcut durumu kaydeder; bu yüzden önceki değişiklikler hiçbir şey başlatmaz.
 
-Hemen başlatılacak bir görev için **Takip edilen konuşmalar** bölümünde **Konuşma ekle** seçeneğini kullanıp bir konuşma seçin. **Başlat** düğmesini kullanmadan önce seçimi değiştirebilir veya × ile kaldırabilirsiniz.
+Bir forge'u okumak için CodeNomad, sunucuyu çalıştıran bilgisayardaki `gh`, `glab` veya `tea` araçlarını kullanır. github.com, gitlab.com, codeberg.org ve gitea.com üzerindeki herkese açık depolar bunlar olmadan okunabilir. GitHub bildirimleri ve Dependabot uyarıları, bunlara erişimi olan oturum açmış bir `gh` gerektirir.
 
-Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denetimler arasındaki birden çok commit tek bir çalıştırma başlatır.
+### Çalıştırmalar, bekleme ve sınırlar {#scheduling-limits}
 
-## Ağaç ve sonuçlar {#tracking}
+**Koordinatör oturumu** altında **Yeni oturum**, Göreve kendi konuşmasını verir. **Mevcut oturum** ise projenin konuşmalarından birini kullanır; o konuşma geçmişini, modelini ve izinlerini korur. Aynı konuşmayı paylaşan Görevler sırayla çalışır.
 
-Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen görevleri en yeniden en eskiye doğru filtreler.
+- Çalıştırmalar asla üst üste binmez. Görev çalışırken veya duraklatılmışken zamanı gelen başlatma, o çalıştırmanın bitmesini bekler.
+- Sunucu durmuşken kaçırılan başlatmalar bir kez gerçekleşir. Siz duraklatmışken geçen tarihler, tek seferlik başlatma dışında atlanır.
+- Her başlatma işi yeniden planlar ve bitmemiş işleri korur.
 
-Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. Konuşma modu da seçiminizi izler. Her mod diğerini kapatır. İzlemeyi durdurmak için etkin düğmeye tekrar basın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
+Formun gösteremediği bir zamanlama **Kayıtlı zamanlama ilkesi** olarak görünür ve siz değiştirene kadar aynı kalır.
 
-Okuyucunun üstündeki **Düğüm görünümü**, görevi bir grafik olarak gösterir: her alt iş için bir düğüm ve her alt işten ona bağlı olanlara bir ok. Başka hiçbir alt işle bağlantısı olmayanlar en sonda yer alır. Görev ilerledikçe düğümler belirir ve durumları değişir. Bir alt işi okumak için düğümüne, bir alt görevin kendi grafiğini görmek için onun düğümüne tıklayın. Bir alt işten **Düğüm görünümü** sizi grafiğe geri götürür. Bu görünüm görevde hiçbir şeyi değiştirmez.
+## İşaretleri anlayın {#status-colours}
 
-Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
+Bir Görevin satırı durumunu söyler: "Sürüyor", "Duraklatıldı", "Hazır", "Zamanlanmış çalıştırma bekleniyor", "Kesintiye uğradı", "Tamamlandı", "Başarısız" veya "Durduruldu". Zamanlanmış Görevde bir yineleme simgesi bulunur.
 
-Görevler ve seçili görevin alt işleri otomatik yüklenir. Yenileme başarısız olursa önceki liste görünür kalır. Yenilemek için **Yeniden dene** seçeneğini kullanın.
+Biten bir işin işaretini temizlemek için onu seçin veya **Okundu olarak işaretle** seçeneğini seçin.
 
-### Renkler ve durumlar {#status-colours}
+## Raporları okuyun {#briefings}
 
-Bayrak görevin durumunu, şevron işlerin dikkat durumunu gösterir. Yinelenen kayıtta tekrar simgesi bulunur.
+**Özet**, kaydedilen başarıları, bildirilen engelleri ve son raporu listeler. Zamanlanmış bir Görevde **Önceki çalıştırmalar** da bulunur.
 
-| Renk ve şekil | Anlamı |
-| --- | --- |
-| Kırmızı | Bir soru veya izin isteği yanıtınızı bekliyor. İstek panelini açmak için ilgili görevi veya işi seçin. |
-| Sarı | OpenCode’da çalışmanın sürdüğü gözlendi. |
-| Turuncu duraklatma simgesi | Siz sürdürünceye kadar duraklatıldı. |
-| Turuncu uyarı üçgeni | Kesintiye uğradı; devam etme eylemi kullanılabilir. |
-| Yeşil | Bir görev, iş veya başarılı zamanlanmış çalıştırma bu pencerede incelenmeyi bekliyor. |
-| Vurgu renkli kum saati | **Zamanlanmış çalıştırma bekleniyor**: sonraki uyandırma doğrulandı. Renk palete bağlıdır. |
-| Yalnız vurgu renkli simge | Hazır görev veya henüz başlamamış iş. |
-| Nötr | Tamamlanan çalışma incelendi veya zamanlama durdu. Durum metnini okuyun. |
+## Bir Görev kendini duraklattığında {#coordinator-goal}
 
-Seçim veya yeşil iş simgesine tıklama/süpürme sonuçları onaylar; şevron menüsünde **Okundu olarak işaretle** bulunur. **İncelenecek başarılı çalıştırma** için etkin pencerede tekrarlanan satırı açıkça seçin veya **Okundu olarak işaretle** kullanın. Zamanlama etkinse simge beklemeye, aksi durumda nötre döner. Zaten seçili satıra gelen yeni sonuçlar okunmamış kalır.
+Tur sayısında sınır yoktur. CodeNomad, koordinatörünü kestiğinizde veya ilerleme olmayan beş turdan sonra Görevi duraklatır. Başarısız bir turun ardından 1, 4, 16 ve 64 dakika sonra yeniden dener, ardından duraklatır. Devam etmek için **Sürdür** seçeneğini seçin.
 
-Geri çekilen işin geçmişi tutulur.
+## Ona önceki bağlamı verin {#context-flow}
 
-### Sorular ve kararlar {#questions}
+Yeni bir Görev diğer konuşmalarınızı bilmez. Önemli olanları **Hedef** veya **Notlar** alanına yazın.
 
-Koordinatörden soruları kendisinin çözmesi ve seçimlerini kaydetmesi istenir. Tek seferlik bir görevin ilk işinden önce size bir kez sorabilir, sonrasında yalnızca hedefiniz veya **Notlar** bunu isterse sorar. Kesinti panelinden yanıtlayın. Raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. Bkz. [Rehberler](playbooks.md).
+### Ajanlardan eski konuşmalarda arama yapmasını isteyin {#context-search}
 
-### İlerleme ve özet {#briefings}
+CodeNomad çalışırken ajanlar projenin kayıtlı konuşmalarında arama yapabilir. Önceki sonuçlar önemliyse bunu isteyin.
 
-Kaydedilen başarıları, bildirilen engelleri ve koordinatörün son özetini izlemek için orta okuyucuda **Özet** görünümünü açın ya da koordinatöre doğrudan yazmak için **Konuşmayı aç** seçeneğini seçin.
+## Neler çalışmaya devam eder {#lifetime}
 
-## Bağlam ve sonuçlar {#context-flow}
+Siz bir projeyi veya tüm pencereleri kapattığınızda, bilgisayar açık kaldığı sürece Görevler devam eder. **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut**, zamanlanmış çalıştırmalar arasında uykuya geçmesini de engeller.
 
-Yeni görev ve geçişlerin kendi planı vardır. Yararlı geçmiş sonuçları Hedef veya Notlara koyun.
+CodeNomad sunucusu durduğunda, çalışmakta olan bir ajan turunu bitirir. Sunucu dönünce Görev devam eder; duraklattığınız veya durdurduğunuz şeyler öyle kalır. Eski bir sürüme dönmek için [Güncellemeler](updates.md) sayfasına bakın.
 
-### Önceki konuşmaları arama {#context-search}
+## Görevi silin {#cleanup}
 
-CodeNomad çalışırken ajanlar kayıtlı proje konuşmalarını arayabilir. Önceki sonuçlar önemliyse bunu isteyin; tam bağlam otomatik devralınmaz.
+Görevi seçip **Seçili görevi sil…** seçeneğini seçin, sonra onaylayın. Bu, çalışmasını durdurur ve alt Görevlerini de kaldırır. **Bir daha sorma**, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar soruyu atlar.
 
-## Kapatma ve yeniden başlatma {#lifetime}
+Konuşmaları saklanır. CodeNomad'ın bunun için oluşturduklarını, alt oturumlar dahil silmek için **Ayarlar → Görevler** bölümünde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. Kendi seçtiğiniz veya bitmemiş başka bir Görevin kullandığı konuşma saklanır.
 
-Bir projeyi veya tüm pencereleri kapatmak Görevleri durdurmaz: CodeNomad sunucusu turlarını ve takvimlerini sürdürür. Sunucunun kendisi durursa çalışmakta olan ajan turunu bitirir, sunucu geri geldiğinde Görevler devam eder; bu sırada kaçırılan zamanlanmış çalıştırmalar bir kez yapılır. Duraklattığınız veya durdurduğunuz şeyler öyle kalır.
+## Görevleri gösterin veya gizleyin {#activation}
 
-Görevlerin henüz sunucuda çalışmadığı bir CodeNomad sürümüne dönerseniz, güncelleme anındaki hâlleriyle ve normalde duraklatılmış olarak geri gelirler: kontrol edip sürmesi gerekenleri devam ettirin.
-
-Çalışan tek seferlik Görev, projeyi açık tutan bir CodeNomad penceresi yokken de işlerini atamayı ve raporlarını iletmeyi sürdürür. CodeNomad'da değiştirilen ortam değişkenleri ve izin ayarları, proje açıldığında bu konuşmalara yeniden uygulanır.
-
-## Duraklatma, durdurma ve doğrulanmamış işlemler {#controls-recovery}
-
-⏸ **Duraklat**, etkin konuşmaların mevcut adımlarını tamamlamasına izin verir. Yeni işler ve zamanlanmış başlatmalar, ▶ **Sürdür** seçeneğini belirleyene kadar bekler. **Şimdi kes** hemen kesme isteği gönderir. Kesintiden sonra araç etkileri sürebilir; kısmi sonuçları inceleyin.
-
-■ **Görevi kalıcı olarak durdur**, onayınızdan sonra mevcut çalıştırmayı sonlandırır ve görevin durumunu **Durduruldu** olarak değiştirir. Zamanlanmış bir çalıştırma sırasında etkin zamanlamaları da kaldırır ve sonraki başlatmaları iptal eder.
-
-Çalıştırmalar arasında ■ **Zamanlamayı kalıcı olarak durdur** onay ister, ardından zamanlamayı kaldırır. Görev listede kalır.
-
-Doğrulanmamış asıl isteği koruyun: Yerel program görünümü veya düzenleyici açıkken CodeNomad sonuçlanana kadar isteği otomatik yeniden okur ve yalnızca tam olarak kaydedilmiş kısmi bir hazırlığı kendiliğinden yeniden dener. Sunulduğunda tek seferlik Görev denetimleri için **Durumu denetle**, sıradan tek seferlik oluşturma için **Görev haritasını yenile** seçeneğini kullanın; yerine başka işlem oluşturmayın.
-
-Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğrayan görevi kurtar** görünebilir. Uygun işler için eksik rapor yeniden istenebilir.
-
-## Düzenleme, silme ve konuşma temizliği {#cleanup}
-
-İş konuşması temizliği tek seferlik Görevlerin seçeneğidir. Yerel programları silmek konuşmalarını korur.
-
-**Diğer eylemler → Seçili görevi düzenle** seçeneğini kullanın. Oluşturma formunda başlık, hedef, notlar, üst görev, çalışma planı, ajanlar, modeller ve düşünme düzeyleri görünür. Zamanlama ekleyebilir, değiştirebilir veya kaldırabilir, çalıştırmalar arasında otomatik başlatmayı ayarlayabilirsiniz. Kaydettiğinizde aynı görev güncellenir ve koordinatörün konuşması korunur.
-
-Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
-
-Uygun alt iş konuşmalarını da kaldırmak için **Ayarlar → Görevler** bölümünde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. Koordinatör konuşmaları, yeniden kullanılan veya paylaşılan konuşmalar ve sahipliği belirlenemeyen konuşmalar korunur. **Konuşma temizliği** kalan temizliği ve yeniden deneme seçeneklerini gösterir. Kayıtlı yapılandırmayı kaldırmak görevi korur.
+**Sağ paneli özelleştir** içinde **Görevler** seçeneğini kapatın ve onaylayın. Bu, Görevleri sunucuda kapatır: hiçbir şey başlatılmaz ve ajanlar Görev araçlarını kaybeder. Hiçbir şey silinmez. Kaldığınız yerden devam etmek için yeniden açın.

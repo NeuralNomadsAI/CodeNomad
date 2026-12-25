@@ -8,7 +8,8 @@ import {lstat,mkdir,readFile,writeFile,rename,unlink,access,realpath} from 'node
 import {createHash,randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {FixtureStore} from './fixture-store.mjs'
-import {seedHistory,historyResponse,historyPreview} from './launcher-history.mjs'
+import {fixtureDatabase} from './fixture-database.mjs'
+import {seedHistory,historyPreview} from './launcher-history.mjs'
 import {responseFor,textStream} from './fixture-response.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {controlsFixture} from './controls-fixture.mjs'
@@ -91,6 +92,7 @@ if(web&&!draftOutput&&!gitOutput){
 const run=`launcher-${randomUUID()}`
 await mkdir(output,{recursive:true})
 const profile=createFixtureRoot(path.join(output,run))
+const database=fixtureDatabase(profile)
 const browserOutput=path.join(output,run,'browser')
 const project=path.join(profile,'projects','synthetic');await mkdir(project,{recursive:true})
 if(webFileWrap)await writeFile(path.join(project,'wrap.txt'),'Workspace word wrap fixture: '+'wide source '.repeat(24)+'\n')
@@ -288,6 +290,8 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${nativePassword}`).toString('base64')}`)
     let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
     const json=data=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(data))}
+    for(const [id,record] of records)database.sync(record,stores.get(id).rows)
+    if(url.pathname==='/api/experimental/space/write')return json(database.write(raw))
     if(url.pathname==='/api/config')return json([{type:'directory',path:project}])
     if(web){
       assert(!(url.pathname.endsWith('/interrupt')||url.pathname.endsWith('/prompt')&&!webAndroid&&!webMoreActions)&&
@@ -332,11 +336,8 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       if(url.pathname==='/api/model/default')return json({data:fixtureModel})
       if(url.pathname==='/api/agent')return json({data:[{id:'build',name:'Build',mode:'primary'},{id:'plan',name:'Plan',mode:'primary'}]})
       if(url.pathname==='/api/mcp')return json({location:{directory:project},data:[]})
-      if(url.pathname==='/api/rpc/codenomad.pending-requests/snapshot'){
-        assert.deepEqual(JSON.parse(raw).input.directories,[project])
-        return json({output:{originDirectory:project,data:[{directory:project,status:'complete',
-          locations:[{location:{directory:project},permissions:[],forms:[]}]}]}})
-      }
+      if(url.pathname==='/api/debug/location')return json([{directory:project}])
+      if(url.pathname==='/api/form'||url.pathname==='/api/permission/request')return json({location:{directory:project},data:[]})
     }
     if(url.pathname==='/api/location'){
       if(gitPanel){
@@ -412,10 +413,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       if(uncertain&&stats.created===1){res.statusCode=500;return json({error:'simulated response lost after creation'})}
       return json({data:created})
     }
-    if(url.pathname==='/api/plugin')return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad',state:{status:'active'}}]})
-    const history=historyResponse(url.pathname,raw,{stores,records,project,linked,directory:url.searchParams.get('location[directory]'),webSearch,webTouchHistory,webOutline,compare})
-    if(history)return json(history)
-    if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})
+    if(url.pathname==='/api/plugin')return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[]})
     if(placeWorktree&&url.pathname==='/api/model')return json({data:[]})
     const instructionMatch=url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/([a-z0-9._-]+)$/i)
     if(instructionMatch&&['PUT','DELETE'].includes(req.method)&&records.has(instructionMatch[1])){
@@ -542,7 +540,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
 await new Promise(r=>upstream.listen(0,'127.0.0.1',r))
 const env=await privateEnvironment(profile)
 if(gitPanel)env.CODENOMAD_PROFILE='trial-git-panel'
-Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'})
+Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,OPENCODE_DB:database.file,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'})
 if(web)env.CNRS_FIXTURE_UI_DIR=solid||ui
 if(webMobile||webSubsessions)Object.assign(env,{CODENOMAD_REMOTE_CONTROL:'',CNRS_HTTPS_BIND:'127.0.0.1:0',CNRS_HTTPS_NAME:'127.0.0.1',CNRS_FIXTURE_INGRESS:'1'})
 let host,server,log='',client,clientRelay,androidCleanup,result=1,http,expired=false

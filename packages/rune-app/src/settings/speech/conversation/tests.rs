@@ -1,121 +1,59 @@
-use super::super::Speech;
 use super::{
     EngineReply, VoiceConversation,
     storage::{read_local_engine_from_file, write_local_engine_to_file},
 };
-use crate::{
-    files::test_http::{Http, wait},
-    platform,
-    settings::preferences::Preferences,
-};
-use codenomad_client::{
-    bounded,
-    settings::speech::{
-        VoiceConversationConfig, VoiceConversationDraft, VoiceConversationEngine,
-        VoiceConversationProvider,
-    },
-};
-use rune::{TextEdit, Waker};
-use serde_json::json;
+use crate::settings::preferences::Preferences;
+use codenomad_client::{bounded, settings::speech::VoiceConversationEngine};
+use rune::Waker;
 
-async fn uncertain_provider_save(wake: &Waker) -> (Http, Preferences, Speech) {
-    let http = Http::new().await;
-    let mut prefs = Preferences::default();
-    prefs.backend = Some(http.backend.clone());
-    prefs.fixture();
-    prefs.fixture_server(json!({}));
-    let mut speech = Speech::default();
-    speech.poll(&mut prefs, wake, false);
-    speech.conversation.engine = VoiceConversationEngine::GeminiLive;
-    speech.conversation.gemini.model = TextEdit::new("submitted");
-    speech.conversation.gemini.model_edited = true;
-    speech.conversation.save(&mut prefs, Some(wake));
-    let patch = http.accept().await;
-    assert_eq!(
-        patch.body,
-        json!({"voiceConversation":{"geminiLive":{"model":"submitted"}}})
-    );
-    drop(patch);
-    wait(async {
-        while prefs.speech.saving() {
-            speech.poll(&mut prefs, wake, false);
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert!(prefs.speech.needs_reconciliation());
-    (http, prefs, speech)
-}
-
-async fn settle_server(prefs: &mut Preferences, speech: &mut Speech, wake: &Waker) {
-    wait(async {
-        loop {
-            prefs.poll();
-            speech.poll(prefs, wake, false);
-            if prefs.speech_server_ready() {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-}
-
+#[cfg(not(mobile))]
 #[test]
-fn audit_prefs_voice_retry_during_readback_keeps_provider_draft_after_playback_save() {
-    platform::block_on(async {
-        let wake: Waker = std::sync::Arc::new(|| {});
-        let (http, mut prefs, mut speech) = uncertain_provider_save(&wake).await;
-        speech.request_retry(&mut prefs);
-        prefs.poll();
-        let get = http.accept().await;
-        assert!(
-            get.header
-                .starts_with("GET /api/storage/config/server?authoritative=1 ")
+fn reading_and_conversation_follow_the_voice_in_use() {
+    use crate::{platform, settings::speech::CapState, settings::speech::Speech, strings::t};
+    let _voice = platform::speech::system_voice::mock_system_voice(true);
+    let _playback = platform::speech::playback::mock_playback(true);
+    // No key at all, then a configured provider this device has chosen against.
+    for chosen in [false, true] {
+        platform::speech::system_voice::choose(chosen);
+        let mut prefs = Preferences::default();
+        prefs.fixture_server(serde_json::json!({}));
+        let mut speech = Speech {
+            cap_state: CapState::Loaded,
+            ..Default::default()
+        };
+        speech.cached_caps =
+            codenomad_client::settings::speech::parse_speech_capabilities(&serde_json::json!({
+                "available": true, "configured": chosen, "supportsTts": true,
+                "ttsConfigured": chosen, "ttsFormats": ["mp3", "wav"], "ttsProvider": "openai",
+                "soundProviders": [{"id": "openai", "name": "OpenAI",
+                    "key": if chosen { "saved" } else { "missing" }, "ttsModel": "tts-1"}]
+            }));
+        speech.conversation.engine_loaded = true;
+        assert!(speech.reads_with_system(), "chosen={chosen}");
+        let mut rt = rune::Runtime::new(
+            (speech, std::rc::Rc::new(std::cell::RefCell::new(prefs))),
+            |s, cx| {
+                rune_theme_codenomad::settings::render(cx, false, None, |_| {
+                    crate::strings::with_locale("en", || {
+                        type Harness = (Speech, std::rc::Rc<std::cell::RefCell<Preferences>>);
+                        let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
+                        s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
+                    })
+                })
+            },
+            (760.0, 900.0),
+            rune::Env::new(false, 1.0),
         );
-        get.reply(200, json!({})).await;
-        settle_server(&mut prefs, &mut speech, &wake).await;
-
-        speech.drafts.playback_mode =
-            Some(codenomad_client::settings::speech::SpeechPlaybackMode::Buffered);
-        speech.save(&mut prefs);
-        let patch = http.accept().await;
-        let playback = json!({"speech":{"playbackMode":"buffered"}});
-        assert_eq!(patch.body, playback);
-        patch.reply(200, playback).await;
-        settle_server(&mut prefs, &mut speech, &wake).await;
-        assert_eq!(speech.conversation.gemini.model.text, "submitted");
-    });
-}
-
-#[test]
-fn audit_prefs_voice_late_readback_keeps_new_edits_for_the_same_provider() {
-    platform::block_on(async {
-        let wake: Waker = std::sync::Arc::new(|| {});
-        let (http, mut prefs, mut speech) = uncertain_provider_save(&wake).await;
-        prefs.poll();
-        let get = http.accept().await;
+        rt.frame(0.02);
+        let tree = rt.accessibility_json().to_string();
+        let setup = crate::strings::with_locale("en", || t("voice.command.setupPlayback"));
+        assert!(!tree.contains(setup), "chosen={chosen}");
+        let unready = crate::strings::with_locale("en", || t("settings.voice.notConfigured"));
         assert!(
-            get.header
-                .starts_with("GET /api/storage/config/server?authoritative=1 ")
+            !tree.contains(&format!("OpenAI ({unready})")),
+            "chosen={chosen}"
         );
-        let draft = &mut speech.conversation.gemini;
-        draft.model = TextEdit::new("newer");
-        draft.voice = TextEdit::new("Kore");
-        draft.voice_edited = true;
-        draft.api_key = TextEdit::new("fixture");
-        get.reply(
-            200,
-            json!({"voiceConversation":{"geminiLive":{"model":"submitted"}}}),
-        )
-        .await;
-        settle_server(&mut prefs, &mut speech, &wake).await;
-        assert!(!prefs.speech.has_unconfirmed());
-        let draft = speech.conversation.gemini.to_draft();
-        assert_eq!(draft.model.as_deref(), Some("newer"));
-        assert_eq!(draft.voice.as_deref(), Some("Kore"));
-        assert_eq!(draft.api_key, Some(Some("fixture".into())));
-    });
+    }
 }
 
 #[test]
@@ -131,26 +69,6 @@ fn audit_prefs_voice_local_engine_follows_completed_background_read() {
     cache.insert(origin, VoiceConversationEngine::GeminiLive);
     conv.poll_local_engine(1, |key| cache.get(key).copied().unwrap_or_default());
     assert_eq!(conv.engine, VoiceConversationEngine::GeminiLive);
-}
-
-#[test]
-fn audit_prefs_voice_saving_openai_keeps_unsaved_gemini_changes() {
-    let mut conv = VoiceConversation::default();
-    conv.gemini.model = TextEdit::new("gemini-draft");
-    conv.gemini.api_key = TextEdit::new("fixture");
-    conv.engine = VoiceConversationEngine::OpenAiRealtime;
-    conv.openai.model = TextEdit::new("gpt-realtime");
-    conv.pending_save = Some((
-        VoiceConversationProvider::OpenAiRealtime,
-        conv.openai.to_draft(),
-    ));
-    let mut saved = VoiceConversationConfig::default();
-    saved.openai_realtime.model = Some("gpt-realtime".into());
-    conv.sync_config(&saved, true);
-
-    assert_eq!(conv.openai.to_draft(), VoiceConversationDraft::default());
-    assert_eq!(conv.gemini.model.text, "gemini-draft");
-    assert_eq!(conv.gemini.api_key.text, "fixture");
 }
 
 #[test]
@@ -220,32 +138,4 @@ fn remote_conversation_engine_persists_independently_per_server_origin() {
         VoiceConversationEngine::OpenAiRealtime
     );
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn clear_secrets_wipes_provider_keys_and_clear_markers_while_keeping_model_and_voice() {
-    let mut conv = VoiceConversation::default();
-    conv.gemini.api_key = TextEdit::new("gemini-secret");
-    conv.gemini.clear_key = true;
-    conv.gemini.model = TextEdit::new("gemini-2.5-flash");
-    conv.gemini.model_edited = true;
-    conv.gemini.voice = TextEdit::new("Kore");
-    conv.gemini.voice_edited = true;
-    conv.openai.api_key = TextEdit::new("openai-secret");
-    conv.openai.clear_key = true;
-    conv.openai.model = TextEdit::new("gpt-realtime");
-    conv.openai.model_edited = true;
-    conv.openai.voice = TextEdit::new("verse");
-    conv.openai.voice_edited = true;
-
-    conv.clear_secrets();
-
-    assert!(conv.gemini.api_key.text.is_empty());
-    assert!(!conv.gemini.clear_key);
-    assert_eq!(conv.gemini.model.text, "gemini-2.5-flash");
-    assert_eq!(conv.gemini.voice.text, "Kore");
-    assert!(conv.openai.api_key.text.is_empty());
-    assert!(!conv.openai.clear_key);
-    assert_eq!(conv.openai.model.text, "gpt-realtime");
-    assert_eq!(conv.openai.voice.text, "verse");
 }

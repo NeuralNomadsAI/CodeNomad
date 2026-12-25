@@ -71,4 +71,4 @@ await withDaemon(binary, path.join(root, "daemon"), chunks, async daemon => {
       }
     }
   }
-}, {pruning: Boolean(values.rune)})
+})

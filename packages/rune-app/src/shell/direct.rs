@@ -2,15 +2,30 @@
 pub(crate) mod call;
 #[cfg(test)]
 mod call_tests;
+mod card;
+#[cfg(test)]
+mod chat_tests;
+mod files;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod files_tests;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
+mod images;
+mod listen;
+mod prompt;
 mod push_conversation;
 #[cfg(test)]
 mod push_tests;
+mod read;
+mod reply;
 mod sync;
 #[cfg(test)]
 mod sync_tests;
+mod talk;
+mod talk_engine;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod talk_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -18,14 +33,22 @@ mod window;
 #[cfg(test)]
 mod window_tests;
 
-use crate::{State, backend::Backend, platform};
+use crate::{State, backend::Backend};
 use codenomad_client::{
-    Receiver, bounded,
+    Receiver,
     direct::{
-        self, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, Error,
-        ReplyRequest, ReplyResponse, Sender, SourceRef,
+        DeliveryStatus, DirectThread, DirectThreadSummary, Error, ReplyResponse, Sender, SourceRef,
     },
     push::{self, PushAlertKind, PushRouteTarget},
+};
+#[cfg(test)]
+use codenomad_client::{
+    bounded,
+    direct::{DirectMessage, ReplyRequest},
+};
+use reply::{
+    clear_sent, dispatch_reply, reply_target, retry_failed_message, submit_choice_reply,
+    submit_draft_reply,
 };
 use rune::{Tx, edit::TextEdit};
 use rune_theme_codenomad::{floating_window::FloatingWindow, shell::direct as theme};
@@ -34,6 +57,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+pub(crate) use images::poll_zoom;
 pub(crate) use sync::poll;
 use sync::{
     latest_unanswered_agent_message, needs_read_up_to, now_epoch_ms, sort_summaries,
@@ -67,12 +91,16 @@ pub(super) struct PendingDraftRetry {
     pub(super) in_reply_to: Option<String>,
     pub(super) source_ref: Option<SourceRef>,
     pub(super) client_message_id: String,
+    /// The talk wrote words beside this text in the field.
+    pub(super) followed: bool,
 }
 
 pub(super) struct InFlightSend {
     pub(super) generation: u64,
     pub(super) client_message_id: String,
     pub(super) draft_text: Option<String>,
+    /// A spoken reply, for the field if its request fails.
+    pub(super) spoken: Option<PendingDraftRetry>,
     pub(super) choice_key: Option<(String, String, String)>,
     pub(super) rx: Receiver<Result<ReplyResponse, Error>>,
 }
@@ -96,10 +124,16 @@ pub(crate) struct Host {
     pub(super) generation: u64,
     pub(super) threads: Vec<DirectThreadSummary>,
     pub(super) details: HashMap<String, DirectThread>,
+    /// Threads kept from a former connection and not read since.
+    pub(super) unread: HashSet<String>,
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
+    files: files::Files,
+    images: images::Images,
     pub(crate) forms: forms::Forms,
     pub(super) call: call::Call,
+    /// The microphone of the open thread, while it is on.
+    pub(super) talk: Option<Box<talk::Talk>>,
     /// Tracks the last message ID actually rendered in Thread view so `mark_read` never marks
     /// messages that were not yet shown to the user.
     pub(super) rendered_last_message: RefCell<Option<(String, String)>>,
@@ -145,10 +179,14 @@ impl Default for Host {
             generation: 0,
             threads: Vec::new(),
             details: HashMap::new(),
+            unread: HashSet::new(),
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
+            files: files::Files::default(),
+            images: images::Images::default(),
             forms: forms::Forms::default(),
             call: call::Call::default(),
+            talk: None,
             rendered_last_message: RefCell::new(None),
             read_wake_sent: RefCell::new(None),
             last_read_sent: HashMap::new(),
@@ -185,6 +223,14 @@ pub(crate) fn fixture_loading(s: &State) -> bool {
 
 pub(crate) fn is_open(s: &State) -> bool {
     s.shell.direct.opened
+}
+
+pub(crate) fn stop_talking(s: &mut State) {
+    talk::end(s);
+}
+
+pub(crate) fn is_talking(s: &State) -> bool {
+    s.shell.direct.talk.is_some()
 }
 
 pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
@@ -239,6 +285,12 @@ pub(crate) fn invalidate(s: &mut State, thread_id: Option<&str>) {
     {
         s.shell.direct.thread_dirty = Some(active.clone());
     }
+}
+
+#[cfg(test)]
+pub(crate) fn draft_text(s: &State) -> String {
+    let draft = s.shell.direct.active_draft();
+    draft.map_or_else(String::new, |d| d.text.clone())
 }
 
 pub(crate) fn active_backend(s: &State) -> Option<Backend> {
@@ -318,8 +370,11 @@ impl Host {
         self.details.clear();
         self.thread_revisions.clear();
         self.drafts.clear();
+        self.files = files::Files::default();
+        self.images.clear();
         self.forms = forms::Forms::default();
         self.call = call::Call::default();
+        self.talk = None;
         self.last_read_sent.clear();
         self.rendered_last_message.borrow_mut().take();
         self.read_wake_sent.borrow_mut().take();
@@ -342,6 +397,31 @@ impl Host {
         self.list_dirty = self.bound.is_some();
     }
 
+    /// The same local server under a renewed sign-in: the view and the replies being written stay,
+    /// and lists are read again. A reply still in flight keeps its ID for its retry.
+    fn renew_backend(&mut self, next: Option<Backend>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.bound = next;
+        self.list_in_flight = None;
+        self.list_error = false;
+        self.thread_in_flight = None;
+        self.thread_error = None;
+        // A read mark which never arrived is sent again.
+        if let Some(read) = self.read_in_flight.take() {
+            self.last_read_sent.remove(&read.thread_id);
+        }
+        self.call = call::Call::default();
+        self.push_route_in_flight = None;
+        self.forms.drop_flights();
+        self.images.drop_flights();
+        // Nothing answers a question before its thread is read again.
+        self.unread = self.details.keys().cloned().collect();
+        self.list_dirty = true;
+        if let View::Thread(id) = &self.view {
+            self.thread_dirty = Some(id.clone());
+        }
+    }
+
     fn bump_thread_revision(&mut self, thread_id: &str) {
         let rev = self
             .thread_revisions
@@ -362,6 +442,7 @@ impl Host {
         }
         sort_summaries(&mut self.threads);
         let tid = thread.id.clone();
+        self.unread.remove(&tid);
         self.forms.sync(&thread);
         self.details.insert(tid.clone(), thread);
         self.bump_thread_revision(&tid);
@@ -371,6 +452,22 @@ impl Host {
     }
 
     pub(super) fn reconcile_pending_with_cached_thread(&mut self, thread_id: &str) {
+        // Delivered is not yet readable while OpenCode queues the message: keep its images.
+        for message in self
+            .details
+            .get(thread_id)
+            .into_iter()
+            .flat_map(|t| &t.messages)
+        {
+            let (Some(id), Some(delivery)) = (&message.client_message_id, &message.delivery) else {
+                continue;
+            };
+            let sent = self.files.sent(id);
+            if !sent.is_empty() {
+                self.images
+                    .hold(thread_id, &delivery.opencode_message_id, sent);
+            }
+        }
         if self.is_sending(thread_id) {
             return;
         }
@@ -385,13 +482,12 @@ impl Host {
         {
             let status = recorded.delivery.as_ref().map(|d| d.status);
             if status != Some(DeliveryStatus::Pending) {
-                let sent_text = pending.text.clone();
                 let delivered = status != Some(DeliveryStatus::Failed);
-                self.pending_retry_client_id.remove(thread_id);
-                if let Some(draft) = self.drafts.get_mut(thread_id)
-                    && draft.text.trim() == sent_text.as_str()
-                {
-                    *draft = TextEdit::new("");
+                if let Some(pending) = self.pending_retry_client_id.remove(thread_id) {
+                    if let Some(draft) = self.drafts.get_mut(thread_id) {
+                        clear_sent(draft, &pending);
+                    }
+                    self.files.clear_sent(thread_id, &pending.client_message_id);
                 }
                 if delivered
                     && self
@@ -415,6 +511,20 @@ impl Host {
                         .is_none_or(|d| d.status == DeliveryStatus::Delivered)
             })
         });
+        // A sent reply's files serve the field's retry, or its undelivered message's.
+        let pending = self
+            .pending_retry_client_id
+            .get(thread_id)
+            .map(|pending| pending.client_message_id.as_str());
+        self.files.retain_sent(thread_id, |id| {
+            pending == Some(id)
+                || thread.messages.iter().any(|m| {
+                    m.client_message_id.as_deref() == Some(id)
+                        && m.delivery
+                            .as_ref()
+                            .is_some_and(|d| d.status != DeliveryStatus::Delivered)
+                })
+        });
     }
 
     fn prune_to_live_threads(&mut self) {
@@ -432,6 +542,8 @@ impl Host {
             .retain(|(id, _, _), _| keep(id));
         self.drafts
             .retain(|id, edit| keep(id) && (!edit.text.is_empty() || active_tid == Some(id)));
+        self.files.retain_threads(keep);
+        self.images.retain_threads(keep);
     }
 
     fn next_client_message_id(&mut self, backend: &Backend) -> String {
@@ -505,6 +617,7 @@ fn open_thread_with_focus(s: &mut State, thread_id: String, focus_back: bool, tx
         s.shell.direct.thread_in_flight = None;
     }
     s.shell.direct.view = View::Thread(thread_id.clone());
+    s.shell.direct.images.reopen();
     s.shell.direct.thread_error = None;
     s.shell.direct.send_error = None;
     s.shell.direct.last_read_sent.remove(&thread_id);
@@ -548,192 +661,5 @@ pub(super) fn request_reload(s: &mut State, tx: &mut Tx) {
             s.shell.direct.thread_dirty = Some(id.clone());
         }
     }
-    tx.instant();
-}
-
-pub(super) fn submit_draft_reply(s: &mut State, tx: &mut Tx) {
-    let View::Thread(thread_id) = s.shell.direct.view.clone() else {
-        return;
-    };
-    if s.shell.direct.is_sending(&thread_id) {
-        return;
-    }
-    let text = s
-        .shell
-        .direct
-        .drafts
-        .get(&thread_id)
-        .map(|d| d.text.trim().to_owned())
-        .unwrap_or_default();
-    if text.is_empty() {
-        return;
-    }
-    let target_msg = s
-        .shell
-        .direct
-        .details
-        .get(&thread_id)
-        .and_then(latest_unanswered_agent_message)
-        .cloned();
-    let in_reply_to = target_msg.as_ref().map(|m| m.id.clone());
-    let source_ref = target_msg.and_then(|m| m.source_ref);
-    let reused_id = s
-        .shell
-        .direct
-        .pending_retry_client_id
-        .get(&thread_id)
-        .filter(|prev| {
-            prev.text == text && prev.in_reply_to == in_reply_to && prev.source_ref == source_ref
-        })
-        .map(|prev| prev.client_message_id.clone());
-    dispatch_reply(
-        s,
-        thread_id,
-        text.clone(),
-        in_reply_to,
-        None,
-        source_ref,
-        reused_id,
-        Some(text),
-        None,
-        tx,
-    );
-}
-
-pub(super) fn submit_choice_reply(
-    s: &mut State,
-    thread_id: String,
-    message_id: String,
-    choice_id: String,
-    choice_label: String,
-    source_ref: Option<SourceRef>,
-    tx: &mut Tx,
-) {
-    if s.shell.direct.is_sending(&thread_id) {
-        return;
-    }
-    let choice_key = (thread_id.clone(), message_id.clone(), choice_id.clone());
-    let reused_id = s
-        .shell
-        .direct
-        .pending_choice_client_id
-        .get(&choice_key)
-        .cloned();
-    dispatch_reply(
-        s,
-        thread_id,
-        choice_label,
-        Some(message_id),
-        Some(choice_id),
-        source_ref,
-        reused_id,
-        None,
-        Some(choice_key),
-        tx,
-    );
-}
-
-pub(super) fn retry_failed_message(
-    s: &mut State,
-    thread_id: String,
-    msg: DirectMessage,
-    tx: &mut Tx,
-) {
-    if s.shell.direct.is_sending(&thread_id) {
-        return;
-    }
-    dispatch_reply(
-        s,
-        thread_id,
-        msg.text,
-        msg.in_reply_to,
-        msg.choice_id,
-        msg.source_ref,
-        msg.client_message_id,
-        None,
-        None,
-        tx,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn dispatch_reply(
-    s: &mut State,
-    thread_id: String,
-    text: String,
-    in_reply_to: Option<String>,
-    choice_id: Option<String>,
-    source_ref: Option<SourceRef>,
-    explicit_client_id: Option<String>,
-    draft_text: Option<String>,
-    choice_key: Option<(String, String, String)>,
-    tx: &mut Tx,
-) {
-    let Some(backend) = active_backend(s) else {
-        s.shell.direct.send_error = Some((thread_id, "direct.error.send"));
-        tx.instant();
-        return;
-    };
-    let client_message_id = explicit_client_id
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| s.shell.direct.next_client_message_id(&backend));
-    if let Some(ref sent) = draft_text {
-        s.shell.direct.pending_retry_client_id.insert(
-            thread_id.clone(),
-            PendingDraftRetry {
-                text: sent.clone(),
-                in_reply_to: in_reply_to.clone(),
-                source_ref: source_ref.clone(),
-                client_message_id: client_message_id.clone(),
-            },
-        );
-    }
-    if let Some(ref ckey) = choice_key {
-        s.shell
-            .direct
-            .pending_choice_client_id
-            .insert(ckey.clone(), client_message_id.clone());
-    }
-    let request = ReplyRequest {
-        client_message_id: client_message_id.clone(),
-        text,
-        in_reply_to,
-        choice_id,
-        source_ref,
-    };
-    #[cfg(test)]
-    {
-        s.shell
-            .direct
-            .test_reply_requests
-            .push((thread_id.clone(), request.clone()));
-    }
-    if s.shell
-        .direct
-        .send_error
-        .as_ref()
-        .is_some_and(|(id, _)| id == &thread_id)
-    {
-        s.shell.direct.send_error = None;
-    }
-    let generation = s.shell.direct.generation;
-    let wake = s.wake.clone();
-    let (out, rx) = bounded(1);
-    let tid = thread_id.clone();
-    s.shell.direct.send_in_flight.insert(
-        thread_id,
-        InFlightSend {
-            generation,
-            client_message_id,
-            draft_text,
-            choice_key,
-            rx,
-        },
-    );
-    platform::spawn(async move {
-        let res = direct::send_reply(&backend, &tid, &request).await;
-        let _ = out.send(res).await;
-        wake();
-    });
     tx.instant();
 }

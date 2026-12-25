@@ -95,7 +95,7 @@ pub(crate) fn view_with_open<S: 'static>(
             .tasks
             .find_by_id_or_key(task_id, task_key)
             .and_then(|task| {
-                let actors = panel.observation.current_actors();
+                let actors = panel.detail.current_actors();
                 task_conversation_with_actors(
                     snap.header.root.coordinator_session_id(),
                     &actors,
@@ -181,29 +181,7 @@ pub(crate) fn view_with_open<S: 'static>(
                     content = task_body(
                         content, panel, snapshot, project_id, mission_id, task, &scoped,
                     );
-                } else if panel.reader.lookup_failed().is_some() {
-                    let retry_owner = scoped.clone();
-                    content = content
-                        .child(feedback::error_note(t("missionsPanel.pages.failed")))
-                        .child(
-                            layout::action_row().child(
-                                Button::ghost(t("missionsPanel.reader.retry"))
-                                    .on_press_tx(move |s: &mut S, tx| {
-                                        if let Some(p) = retry_owner.get(s) {
-                                            p.reader.clear_lookup_error();
-                                            p.wake();
-                                            tx.instant();
-                                        }
-                                    })
-                                    .key("mission-reader-detail-retry")
-                                    .build(),
-                            ),
-                        );
-                } else if panel.detail.busy()
-                    || (!panel.detail.failed
-                        && snapshot.tasks.len() < snapshot.header.tasks.page.total
-                        && !panel.detail.lookup_settled(task_id, task_key))
-                {
+                } else if panel.detail.busy() {
                     content = content.child(feedback::status_note(t("missions.control.loading")));
                 } else if panel.detail.failed {
                     retry_detail = true;
@@ -213,22 +191,6 @@ pub(crate) fn view_with_open<S: 'static>(
                 }
             }
             ReaderTarget::Playbook { .. } => {}
-        }
-        let target_missing_lookup_failed = matches!(
-            target,
-            ReaderTarget::Task { task_id, task_key, .. }
-            if snapshot.tasks.find_by_id_or_key(task_id, task_key).is_none()
-        ) && panel.reader.lookup_failed().is_some();
-        if panel.reader.pending_lookup().is_some() {
-            if panel.detail.failed && !panel.detail.busy() {
-                retry_detail = true;
-            } else {
-                content = content.child(feedback::status_note(t("missions.control.loading")));
-            }
-        } else if panel.reader.lookup_failed().is_some() && !target_missing_lookup_failed {
-            content = content.child(feedback::error_note(t("missionsPanel.pages.failed")));
-        } else if panel.reader.lookup_missing().is_some() {
-            content = content.child(feedback::status_note(t("missions.control.reader.missing")));
         }
     } else if panel.detail.failed {
         retry_detail = true;
@@ -313,10 +275,8 @@ fn header_meta(
                 } else {
                     task.title.clone()
                 };
-                let coordinator = snap.header.root.coordinator_session_id();
-                let actors = panel.observation.actor_states();
                 let asked = panel.questions().by_task.contains_key(&task.id);
-                let meta = classify_row_state(task, coordinator, Some(&actors), asked).meta();
+                let meta = classify_row_state(task, asked).meta();
                 let role = role_label(task.role());
                 let info = if role.is_empty() {
                     format!("{} · {}", task.key, meta.label)

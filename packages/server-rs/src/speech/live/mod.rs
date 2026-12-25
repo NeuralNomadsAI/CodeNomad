@@ -6,15 +6,13 @@ mod gemini;
 mod news;
 mod openai;
 pub(super) mod protocol;
+mod writer;
 
 use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -26,13 +24,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt, future::OptionFuture, stream::SplitSink};
+use futures_util::{StreamExt, future::OptionFuture};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use tokio::{
-    net::TcpStream,
-    sync::mpsc::{self, error::TrySendError},
-};
+use tokio::{net::TcpStream, sync::mpsc};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{
@@ -60,10 +55,9 @@ use contract::{
 };
 use news::News;
 use protocol::{ProtocolAction, VoiceProviderProtocol, voice_provider_connection};
+use writer::{WriterCmd, WsWriter};
 
 const MAX_SESSIONS: usize = 4;
-const MAX_QUEUE_BYTES: usize = 2 * LIVE_VOICE_PROVIDER_BYTES;
-const WRITER_CHANNEL_CAPACITY: usize = 256;
 /// Lets the application notice that a network change silently cut the call.
 const PING_EVERY: Duration = Duration::from_secs(5);
 
@@ -346,98 +340,6 @@ pub(super) async fn upgrade(
 type ClientWs = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 type UpstreamWs = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type PendingConnect = Pin<Box<dyn Future<Output = Result<UpstreamWs, LiveVoiceEndReason>> + Send>>;
-
-enum WriterCmd {
-    Text(String),
-    Ping,
-    Close(CloseFrame),
-}
-
-struct WsWriter {
-    tx: mpsc::Sender<WriterCmd>,
-    queued_bytes: Arc<AtomicUsize>,
-    failed: CancellationToken,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl WsWriter {
-    fn spawn<S>(mut sink: SplitSink<WebSocketStream<S>, WsMessage>) -> Self
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    {
-        let (tx, mut rx) = mpsc::channel::<WriterCmd>(WRITER_CHANNEL_CAPACITY);
-        let queued_bytes = Arc::new(AtomicUsize::new(0));
-        let failed = CancellationToken::new();
-        let bytes_bg = Arc::clone(&queued_bytes);
-        let failed_bg = failed.clone();
-        let task = tokio::spawn(async move {
-            while let Some(cmd) = rx.recv().await {
-                match cmd {
-                    WriterCmd::Text(text) => {
-                        let len = text.len();
-                        let res = sink.send(WsMessage::Text(text.into())).await;
-                        bytes_bg.fetch_sub(len, Ordering::AcqRel);
-                        if res.is_err() {
-                            failed_bg.cancel();
-                            break;
-                        }
-                    }
-                    WriterCmd::Ping => {
-                        if sink.send(WsMessage::Ping(Default::default())).await.is_err() {
-                            failed_bg.cancel();
-                            break;
-                        }
-                    }
-                    WriterCmd::Close(frame) => {
-                        let _ = tokio::time::timeout(Duration::from_secs(1), sink.send(WsMessage::Close(Some(frame))))
-                            .await;
-                        let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
-                        break;
-                    }
-                }
-            }
-        });
-        Self { tx, queued_bytes, failed, task }
-    }
-
-    fn try_send_text(&self, text: String) -> Result<(), LiveVoiceEndReason> {
-        let len = text.len();
-        let prev = self.queued_bytes.fetch_add(len, Ordering::AcqRel);
-        if prev.saturating_add(len) > MAX_QUEUE_BYTES {
-            self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
-            return Err(LiveVoiceEndReason::Limit);
-        }
-        match self.tx.try_send(WriterCmd::Text(text)) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => {
-                self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
-                Err(LiveVoiceEndReason::Limit)
-            }
-            Err(TrySendError::Closed(_)) => {
-                self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
-                Err(LiveVoiceEndReason::Connection)
-            }
-        }
-    }
-
-    fn abort(self) {
-        self.task.abort();
-    }
-
-    async fn close_or_abort(mut self, reason: LiveVoiceEndReason, hard: bool) {
-        if hard || self.failed.is_cancelled() || self.queued_bytes.load(Ordering::Acquire) > MAX_QUEUE_BYTES {
-            self.task.abort();
-            return;
-        }
-        let frame = CloseFrame { code: CloseCode::from(reason.close_code()), reason: reason.as_str().into() };
-        if self.tx.try_send(WriterCmd::Close(frame)).is_err() {
-            self.task.abort();
-            return;
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.task).await;
-        self.task.abort();
-    }
-}
 
 async fn close_client(client: &mut ClientWs, reason: LiveVoiceEndReason) {
     let frame = CloseFrame { code: CloseCode::from(reason.close_code()), reason: reason.as_str().into() };
@@ -777,6 +679,7 @@ async fn run_session(
                     }
                 }
                 ProtocolAction::RunTool { id, tool } => {
+                    news.told(&tool);
                     let (app, principal, device) = (app.clone(), principal.clone(), device.clone());
                     let (done, open) = (tool_done.clone(), open.clone().flatten());
                     tokio::spawn(async move {

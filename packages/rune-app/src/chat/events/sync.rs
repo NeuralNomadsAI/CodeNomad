@@ -68,7 +68,7 @@ pub(super) fn handle_sync(
         && !s.messages.is_empty()
         && s.reader
             .as_ref()
-            .is_some_and(|reader| reader.is_resuming() && !reader.provisional())
+            .is_some_and(|r| r.is_resuming() && !r.provisional() && !r.history_changed)
     {
         let authoritative_first = s.messages.iter().find(|r| !s.composer.is_optimistic(&r.id));
         let authoritative_last = s
@@ -227,10 +227,11 @@ pub(super) fn handle_sync(
 pub(super) fn handle_revert_changed(s: &mut State) {
     chat::session_cache::invalidate_current(s);
     chat::reader::refresh_window(s);
+    // Unlike a mere expiry: provisional rows may hold what was just undone.
     if let Some(reader) = &mut s.reader
         && reader.provisional()
     {
-        (s.messages, s.can_older) = reader.expire_preview();
+        (s.messages, s.can_older) = reader.drop_preview();
         s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()

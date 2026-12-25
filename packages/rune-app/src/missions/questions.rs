@@ -1,5 +1,5 @@
 use super::Panel;
-use codenomad_client::missions::{RequestIdentity, Task, TaskStatus, Template};
+use codenomad_client::missions::{MissionQuestion, RequestIdentity, Task, TaskStatus};
 use rune::Tx;
 use std::{
     collections::{HashMap, HashSet},
@@ -29,21 +29,11 @@ impl Panel {
         if questions.is_empty() {
             return Questions::default();
         }
-        let mut actors = HashMap::new();
         let mut children = HashMap::new();
-        let mut decisions = HashMap::new();
         for question in &questions {
-            if question.actor_session_id != coordinator {
-                actors
-                    .entry(question.actor_session_id.as_str())
-                    .or_insert(*question);
-            } else if let Some(child) = question.coordinator_child.as_deref() {
-                children.entry(child).or_insert(*question);
-            } else if question.request.session_id == coordinator {
-                for task in &question.decision_tasks {
-                    decisions.entry(task.as_str()).or_insert(*question);
-                }
-            }
+            children
+                .entry(question.coordinator_child.as_str())
+                .or_insert(*question);
         }
         let mut result = Questions::default();
         let native_links = self.question_task_links(&root.id, root.revision);
@@ -51,14 +41,9 @@ impl Panel {
             let actor = task
                 .actor_session_id()
                 .filter(|actor| *actor != coordinator);
-            let decision = (root.template() == Template::Wayfinder && task.role() == "decision")
-                .then(|| decisions.get(task.key.as_str()))
-                .flatten();
-            let question = decision
-                .or_else(|| actor.and_then(|id| actors.get(id).or_else(|| children.get(id))))
-                .or_else(|| {
-                    native_links.and_then(|links| children.get(links.get(&task.key)?.as_str()))
-                });
+            let question = actor.and_then(|id| children.get(id)).or_else(|| {
+                native_links.and_then(|links| children.get(links.get(&task.key)?.as_str()))
+            });
             if let Some(question) = question {
                 result
                     .by_task
@@ -80,11 +65,7 @@ impl Panel {
         if let Some(task) = &self.selected_task {
             questions.by_task.remove(&task.task_id)
         } else {
-            questions.mission.or_else(|| {
-                (!self.observation.questions_complete())
-                    .then(|| self.closed_row_question(self.selected.as_deref()?))
-                    .flatten()
-            })
+            questions.mission
         }
     }
 
@@ -92,31 +73,23 @@ impl Panel {
         let Some(mission) = self.selected.as_deref() else {
             return false;
         };
-        if let Some(snapshot) = self
-            .detail
+        self.detail
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.header.root.id == mission)
-            && self
-                .qualified_questions(mission, snapshot.header.root.revision)
-                .any(|q| &q.request == request)
-        {
-            return true;
-        }
-        !self.observation.questions_complete()
-            && self.closed_row_questions(mission).any(|q| q == request)
+            .is_some_and(|snapshot| {
+                self.qualified_questions(mission, snapshot.header.root.revision)
+                    .any(|q| &q.request == request)
+            })
     }
 
     fn qualified_questions(
         &self,
         mission: &str,
         revision: u64,
-    ) -> impl Iterator<Item = &codenomad_client::missions::MissionQuestion> {
-        let complete = self.observation.questions_complete();
-        self.observation.questions().chain(
-            self.cached_task_questions(mission, revision)
-                .filter(move |q| !complete && self.observation.request_pending(&q.request)),
-        )
+    ) -> impl Iterator<Item = &MissionQuestion> {
+        self.cached_task_questions(mission, revision)
+            .filter(|q| !self.settled_requests.contains(&q.request))
     }
 }
 
@@ -124,16 +97,14 @@ fn is_live(task: &Task) -> bool {
     !matches!(
         task.status,
         TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Withdrawn
-    ) && task.replaced_by_task_key().is_none()
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{files::test_http::Http, platform::reads::Reads};
-    use codenomad_client::missions::{
-        Activity, Actor, ActorState, Coverage, MissionQuestion, Window,
-    };
+    use codenomad_client::missions::MissionMap;
     use rune::{Env, Runtime, edit::TextEdit};
     use serde_json::json;
     use std::sync::Arc;
@@ -156,64 +127,33 @@ mod tests {
             })).unwrap()
             };
             panel.selected = Some("mission".into());
-            panel.detail.snapshot = Some(super::super::detail::Snapshot {
+            panel.detail.snapshot = Some(super::super::detail::Snapshot::new(MissionMap {
                 header: serde_json::from_value(json!({
-                    "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/fixture",
-                        "excerpt":"Fixture","template":"wayfinder","status":"active","coordinatorSessionId":"coord",
-                        "revision":1,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
-                    "collections":{},"tasks":{"page":{"order":"","offset":0,"end":2,"total":2,"counts":{},"reports":0},
-                        "pins":[],"reportPins":[],"version":""}
-                })).unwrap(),
-                tasks: Rc::new(super::super::task_rows::TaskRows::new(vec![
+                    "root":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
+                        "excerpt":"Fixture","template":"wayfinder","status":"active",
+                        "coordinatorSessionId":"coord","revision":1}
+                }))
+                .unwrap(),
+                tasks: vec![
                     task("choose", "decision", None),
                     task("worker", "research", Some("worker-session")),
-                ])),
-                reports: Default::default(), end: 2, attention_end: 0,
-            });
-            let coordinator = RequestIdentity {
-                session_id: "coord".into(),
-                id: "form-exact".into(),
-                form: true,
-            };
-            let helper = RequestIdentity {
-                session_id: "helper".into(),
+                ],
+                reports: Vec::new(),
+                through: 1.0,
+            }));
+            let question = RequestIdentity {
+                session_id: "worker-session".into(),
                 id: "permission-exact".into(),
                 form: false,
             };
-            panel.observation.fixture_page(Activity {
-                revision: 1,
-                observed_at: 1.0,
-                window: Window {
-                    order: "order".into(),
-                    offset: 0,
-                    end: 2,
-                    total: 2,
-                },
-                coverage: Coverage::Observed,
-                requests: Coverage::Observed,
-                questions: vec![
-                    MissionQuestion {
-                        request: coordinator.clone(),
-                        actor_session_id: "coord".into(),
-                        coordinator_child: None,
-                        decision_tasks: vec!["choose".into()],
-                    },
-                    MissionQuestion {
-                        request: helper.clone(),
-                        actor_session_id: "worker-session".into(),
-                        coordinator_child: None,
-                        decision_tasks: vec![],
-                    },
-                ],
-                actors: vec![Actor {
-                    session_id: "worker-session".into(),
-                    title: "Worker".into(),
-                    state: ActorState::Permission,
-                    request: Some(ActorState::Permission),
+            panel.fixture_native_questions(
+                "mission",
+                1,
+                vec![MissionQuestion {
+                    request: question.clone(),
+                    coordinator_child: "worker-session".into(),
                 }],
-                family_sessions: None,
-                native_children: vec![],
-            });
+            );
             let mut rt = Runtime::new(
                 (panel, TextEdit::new(""), Vec::<RequestIdentity>::new()),
                 |s, _| {
@@ -252,14 +192,14 @@ mod tests {
                 rt.pointer_up(x, y);
                 rt.frame(0.02);
             }
-            assert_eq!(rt.state.2, [coordinator.clone(), helper.clone()]);
+            assert_eq!(rt.state.2, std::slice::from_ref(&question));
             rt.state.0.fixture_set_visible(true);
             rt.state.0.follow_conversation = true;
             for key in ["choose", "worker"] {
                 rt.click(&format!("mission-task-select-{key}"));
                 rt.frame(0.02);
             }
-            assert_eq!(rt.state.2.len(), 2);
+            assert_eq!(rt.state.2.len(), 1);
             assert!(
                 rt.state
                     .0
@@ -267,8 +207,8 @@ mod tests {
                     .is_none()
             );
             assert_eq!(
-                rt.state.0.take_pending_conversation(Some("helper")),
-                Some((helper.session_id.clone(), Some(helper.clone())))
+                rt.state.0.take_pending_conversation(Some("worker-session")),
+                Some((question.session_id.clone(), Some(question.clone())))
             );
             rt.click("mission-toolbar-open-conversation");
             rt.frame(0.02);
@@ -280,8 +220,7 @@ mod tests {
             );
             rt.state.0.follow_conversation = false;
             rt.update(|s, tx| {
-                s.0.settle_question(&coordinator);
-                s.0.settle_question(&helper);
+                s.0.settle_question(&question);
                 tx.instant();
             });
             rt.frame(0.02);
@@ -294,7 +233,7 @@ mod tests {
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.02);
-            assert_eq!(rt.state.2, [coordinator, helper]);
+            assert_eq!(rt.state.2, [question]);
         });
     }
 }

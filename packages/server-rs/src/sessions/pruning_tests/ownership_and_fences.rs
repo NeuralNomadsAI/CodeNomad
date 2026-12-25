@@ -5,9 +5,10 @@ use crate::worktrees::fence;
 use super::*;
 
 #[tokio::test]
-async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
+async fn ownership_carrier_guard_fences_and_session_move() {
     let h = Harness::new(true).await;
     let rev_a = rev('a');
+    h.seed("ses_guard", &["m"]);
     let prune_payload = json!({ "sessionID": "ses_guard", "messageID": "m", "revision": rev_a, "indexes": [0] });
     let preview_payload = json!({ "sessionID": "ses_guard", "messageID": "m" });
 
@@ -22,15 +23,14 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     assert_eq!(missing_ws.status(), Status::OK);
     assert_eq!(missing_ws.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
 
-    // 2. Unowned session directory -> 403 before plugin readiness or RPC.
+    // 2. Unowned session directory -> 403 before anything is read or written.
     let foreign_dir = h.dir.0.join("foreign");
     fs::create_dir_all(&foreign_dir).unwrap();
     h.mock.lock().unwrap().session_dir = foreign_dir.to_string_lossy().into_owned();
     let r = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(r.status(), Status::FORBIDDEN);
     assert_eq!(r.json::<Value>().await.unwrap(), json!({ "error": "Session does not belong to workspace" }));
-    assert_eq!(h.mock.lock().unwrap().plugin_polls, 0);
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
 
     // 3. Per-route workspaceID classification:
     //    preview/prune: valid foreign workspaceID -> 403; null or NUL workspaceID -> 200 blocked.
@@ -51,80 +51,42 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     h.mock.lock().unwrap().session_workspace_id = None;
 
     // 4. Static schedule carrier markers (metadata, model provider, title) block prune
-    //    (0 pruning RPC calls) while read-only preview stays available.
+    //    (nothing written) while read-only preview stays available.
     {
         let mut g = h.mock.lock().unwrap();
         g.session_metadata = json!({ "codenomad.schedule-carrier": true });
-        g.rpc_output = Some(json!({ "status": "preview", "revision": rev_a, "liveMutation": false, "parts": [] }));
     }
+    let before = h.stored();
     let blocked_prune = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(blocked_prune.status(), Status::OK);
     assert_eq!(blocked_prune.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert_eq!(h.stored(), before);
 
-    let ok_preview = h.client.post(h.url("/session-pruning/preview")).json(&preview_payload).send().await.unwrap();
-    assert_eq!(ok_preview.status(), Status::OK);
-    assert_eq!(ok_preview.json::<Value>().await.unwrap()["status"], "preview");
-    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
+    let revision = h.revision("ses_guard", "m").await;
+    let prune_payload = json!({ "sessionID": "ses_guard", "messageID": "m", "revision": revision, "indexes": [0] });
 
     {
         let mut g = h.mock.lock().unwrap();
-        g.calls.clear();
         g.session_metadata = json!({});
         g.session_model = json!({ "providerID": "codenomad-missions-local", "id": "schedule-noop" });
-        g.rpc_output = Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }));
     }
     let blocked_model = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(blocked_model.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert_eq!(h.stored(), before);
 
     {
         let mut g = h.mock.lock().unwrap();
-        g.calls.clear();
         g.session_model = json!({ "providerID": "openai", "id": "gpt" });
         g.session_title = "Mission schedule carrier".into();
     }
     let blocked_title = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(blocked_title.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert_eq!(h.stored(), before);
 
     h.mock.lock().unwrap().session_title = "Ordinary".into();
     let ok_prune = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(ok_prune.json::<Value>().await.unwrap()["status"], "pruned");
-    h.mock.lock().unwrap().calls.clear();
-
-    // 5. Failed plugin readiness refuses RPC; inactive lifecycle or foreign-endpoint lease also fails closed.
-    h.mock.lock().unwrap().plugin_status = "failed".into();
-    let failed_plugin = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(failed_plugin.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
-    h.mock.lock().unwrap().plugin_status = "active".into();
-
-    // Drop the active lease -> inactive lifecycle must fail closed even though `/api/plugin` is active.
-    let mut h = h;
-    h._readiness = None;
-    let no_lease = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(no_lease.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
-
-    // Lease bound to a different endpoint must fail closed.
-    let other_ep = Native::test_connection(h.server_addr).endpoint().unwrap();
-    let wrong_ep_guard = bundled_plugins::lifecycle::install_test_readiness_lease(other_ep, h.lease_path.clone());
-    let wrong_ep = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(wrong_ep.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
-    drop(wrong_ep_guard);
-
-    // Restore valid lease bound to this endpoint; silence follower -> challenge times out (0 RPCs).
-    h._readiness = Some(bundled_plugins::lifecycle::install_test_readiness_lease(
-        h.app.native.endpoint().unwrap(),
-        h.lease_path.clone(),
-    ));
-    h.follower_enabled.store(false, Relaxed);
-    let no_ack = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(no_ack.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert!(h.mock.lock().unwrap().calls.is_empty());
-    h.follower_enabled.store(true, Relaxed);
+    h.mock.lock().unwrap().writes.clear();
 
     // 6. Active worktree deletion fence (base AND linked worktree checkout) + session reservation return 409.
     let ws_fence = fence::identity(&h.workspace_dir);
@@ -134,14 +96,14 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
         assert_eq!(r.status(), Status::CONFLICT);
         assert_eq!(r.json::<Value>().await.unwrap(), json!({ "error": "Worktree deletion is in progress" }));
     }
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
     drop(_blocked);
 
-    // Session move reservation (`fence::session`) blocks mutating prune with 409 before RPC.
+    // Session move reservation (`fence::session`) blocks mutating prune with 409 before anything is written.
     let _moving = fence::try_block(&[fence::session("ses_guard")]).unwrap();
     let moving_res = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(moving_res.status(), Status::CONFLICT);
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
     drop(_moving);
 
     // Linked worktree checkout blocked while base workspace stays unblocked -> 409 (not 200 blocked).
@@ -196,46 +158,38 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
         assert_eq!(r.status(), Status::CONFLICT, "blocked linked checkout on {suffix} must return 409");
         assert_eq!(r.json::<Value>().await.unwrap(), json!({ "error": "Worktree deletion is in progress" }));
     }
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert!(h.mock.lock().unwrap().proofs() == 0);
     drop(_linked_blocked);
     h.mock.lock().unwrap().session_dir = h.workspace_dir.to_string_lossy().into_owned();
 
-    // 7. Session moving during carrier guard (3rd GET, BEFORE RPC) refuses without calling RPC,
-    //    and moving after RPC (4th GET) never reports success.
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.calls.clear();
-        g.session_gets = 0;
-        g.move_on_get = Some((3, foreign_dir.to_string_lossy().into_owned()));
-        g.rpc_output = Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }));
+    // 7. A session that moves before the write, on the 3rd GET, is refused with nothing written; one
+    //    that moves during a preview is not answered.
+    for (request, at) in [("prune", 3), ("preview", 3)] {
+        {
+            let mut g = h.mock.lock().unwrap();
+            g.session_dir = h.workspace_dir.to_string_lossy().into_owned();
+            g.session_gets = 0;
+            g.writes.clear();
+            g.move_on_get = Some((at, foreign_dir.to_string_lossy().into_owned()));
+        }
+        let body = if request == "prune" { &prune_payload } else { &preview_payload };
+        let moved = h.client.post(h.url(&format!("/session-pruning/{request}"))).json(body).send().await.unwrap();
+        assert_eq!(moved.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
+        if request == "prune" {
+            assert!(h.mock.lock().unwrap().proofs() == 0, "nothing may be written for a moved session");
+        }
     }
-    let moved_before_rpc = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(
-        moved_before_rpc.json::<Value>().await.unwrap(),
-        json!({ "status": "blocked", "reason": "unavailable" })
-    );
-    assert!(h.mock.lock().unwrap().calls.is_empty(), "must not dispatch RPC if session moved during carrier guard");
 
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.session_dir = h.workspace_dir.to_string_lossy().into_owned();
-        g.session_gets = 0;
-        g.move_on_get = Some((4, foreign_dir.to_string_lossy().into_owned()));
-    }
-    let moved_after_rpc = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(moved_after_rpc.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
-
-    // 8. Dispatched prune RPC holds both checkout deletion fence and session fence until the native
-    //    RPC finishes, both after client disconnect AND after the route deadline expires mid-RPC.
+    // 8. A dispatched write holds both the checkout deletion fence and the session fence until it
+    //    ends, both after the client leaves and after the route deadline.
     {
         let mut g = h.mock.lock().unwrap();
         g.session_dir = h.workspace_dir.to_string_lossy().into_owned();
         g.move_on_get = None;
-        g.pause_rpc = true;
+        g.pause_write = true;
     }
-    let started = h.mock.lock().unwrap().rpc_started.clone();
-    let release = h.mock.lock().unwrap().rpc_release.clone();
+    let started = h.mock.lock().unwrap().paused.clone();
+    let release = h.mock.lock().unwrap().release.clone();
     let in_flight = tokio::spawn({
         let client = h.client.clone();
         let url = h.url("/session-pruning/prune");
@@ -250,22 +204,23 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     let ws_fence_keys = [fence::identity(&h.workspace_dir)];
     let deletion = fence::block(&ws_fence_keys);
     tokio::pin!(deletion);
-    assert!(futures_util::poll!(&mut deletion).is_pending(), "deletion fence must wait for dispatched RPC");
+    assert!(futures_util::poll!(&mut deletion).is_pending(), "deletion fence must wait for the write");
     release.notify_one();
-    assert!(tokio::time::timeout(Duration::from_secs(2), deletion).await.unwrap().is_ok());
+    assert!(tokio::time::timeout(Duration::from_secs(5), deletion).await.unwrap().is_ok());
 
-    // Route deadline expiration while a dispatched RPC is suspended must still keep the fence held
-    // until the native RPC completes (matching `opencode::proxy_write::forward`).
     let ws = h.app.workspace(&h.workspace_id).unwrap();
     let ep = h.app.native.endpoint().unwrap();
     let parsed_direct = super::super::contract::ParsedInput {
         session_id: "ses_guard".into(),
-        rpc_input: prune_payload.clone(),
-        kind: super::super::contract::ParsedKind::Prune { message_id: "m".into(), expected_removed: 1 },
+        kind: super::super::contract::Kind::Write(Arc::new(sessions::history::cleanup::Write::Prune {
+            message: "m".into(),
+            revision: revision.clone(),
+            indexes: vec![0],
+        })),
     };
     let short_deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
     let principal_direct = auth::Principal(CancellationToken::new());
-    let (rpc_hit, timed_out_err) = {
+    let (write_hit, timed_out_err) = {
         let timed_out_exec = tokio::time::timeout_at(
             short_deadline,
             super::super::execute(
@@ -291,18 +246,23 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
         };
         (hit, res.is_err())
     };
-    assert!(rpc_hit, "prune RPC must have been dispatched before deadline fired");
+    assert!(write_hit, "the write must have started before the deadline");
     assert!(timed_out_err, "caller must time out at route deadline");
     let deletion_after_timeout = fence::block(&ws_fence_keys);
     tokio::pin!(deletion_after_timeout);
     assert!(
         futures_util::poll!(&mut deletion_after_timeout).is_pending(),
-        "deletion fence must stay held past route deadline until suspended RPC finishes"
+        "deletion fence must stay held past the route deadline until the write ends"
     );
     release.notify_one();
-    assert!(tokio::time::timeout(Duration::from_secs(2), deletion_after_timeout).await.unwrap().is_ok());
+    assert!(tokio::time::timeout(Duration::from_secs(5), deletion_after_timeout).await.unwrap().is_ok());
 
-    // Read-only preview must NOT hold the worktree deletion fence past client disconnect.
+    // A read-only preview does not hold the deletion fence once its caller left.
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.pause_write = false;
+        g.pause_location = true;
+    }
     let preview_in_flight = tokio::spawn({
         let client = h.client.clone();
         let url = h.url("/session-pruning/preview");
@@ -310,11 +270,60 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
         async move { client.post(url).json(&body).send().await }
     });
     tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
+    assert!(fence::try_block(&ws_fence_keys).is_none(), "in-flight preview must hold the deletion fence");
     preview_in_flight.abort();
     let _ = preview_in_flight.await;
     assert!(
         tokio::time::timeout(Duration::from_secs(2), fence::block(&ws_fence_keys)).await.unwrap().is_ok(),
-        "aborted read-only preview must release deletion fence immediately while mock RPC is still paused"
+        "an aborted preview must release the deletion fence at once"
     );
     release.notify_one();
+}
+
+#[tokio::test]
+async fn a_cleanup_that_waited_past_its_deadline_deletes_nothing() {
+    let h = Harness::new(true).await;
+    h.seed("ses_first", &["m1"]);
+    h.seed("ses_waiting", &["m2"]);
+    let first = h.revision("ses_first", "m1").await;
+    let waiting = h.revision("ses_waiting", "m2").await;
+    let (started, release) = {
+        let mut g = h.mock.lock().unwrap();
+        g.pause_write = true;
+        (g.paused.clone(), g.release.clone())
+    };
+    // The first holds this server's writes while OpenCode is slow to store its proof.
+    let holding = tokio::spawn({
+        let client = h.client.clone();
+        let url = h.url("/session-pruning/prune");
+        let body = json!({ "sessionID": "ses_first", "messageID": "m1", "revision": first, "indexes": [0] });
+        async move { client.post(url).json(&body).send().await.unwrap().json::<Value>().await.unwrap() }
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
+
+    let ws = h.app.workspace(&h.workspace_id).unwrap();
+    let ep = h.app.native.endpoint().unwrap();
+    let parsed = super::super::contract::ParsedInput {
+        session_id: "ses_waiting".into(),
+        kind: super::super::contract::Kind::Write(Arc::new(sessions::history::cleanup::Write::Prune {
+            message: "m2".into(),
+            revision: waiting,
+            indexes: vec![0],
+        })),
+    };
+    let principal = auth::Principal(CancellationToken::new());
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+    let action = super::super::contract::Action::Prune;
+    let second = super::super::execute(&h.app, &principal, &ws, &ep, &parsed, action, Vec::new(), deadline);
+    assert!(tokio::time::timeout_at(deadline, second).await.is_err(), "the second must wait for the first");
+
+    release.notify_one();
+    assert_eq!(holding.await.unwrap()["status"], "pruned");
+    // Its task has ended once nothing holds its session.
+    let held = [fence::session("ses_waiting")];
+    let ended = fence::block(&held);
+    assert!(tokio::time::timeout(Duration::from_secs(5), ended).await.is_ok(), "the second must not write");
+    let kept = "SELECT data FROM session_message WHERE id='m2'";
+    let kept: String = h.database().query_row(kept, [], |row| row.get(0)).unwrap();
+    assert!(kept.contains("thought") && kept.contains("\"tool\""), "{kept}");
 }

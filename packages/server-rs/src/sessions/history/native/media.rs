@@ -1,5 +1,4 @@
-//! Read-only media blob projection and JSON serialization-fidelity helpers mirroring
-//! `packages/opencode-plugins/src/opencode/session-pruning/media-blob.ts` (read side only).
+//! Read-only media blob projection and JSON serialization-fidelity helpers.
 use super::{binding::validate_local_blobs_dir, storage::MAX_SAFE_INTEGER};
 use crate::fs_util::nofollow::{handle_identity, open_nofollow};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -25,7 +24,7 @@ pub(super) enum LimitCheck {
 }
 
 /// Checks `measured` against `limit`, flagging an ambiguity band proportional to the number of
-/// non-integer floats so borderline size decisions fall back to the plugin rather than diverge.
+/// non-integer floats so borderline size decisions are refused.
 pub(super) fn check_limit(measured: usize, limit: usize, float_count: usize) -> LimitCheck {
     let slack = float_count.saturating_mul(FLOAT_LENGTH_SLACK);
     if measured > limit {
@@ -137,6 +136,26 @@ pub(super) fn base64_len(bytes: u64) -> u64 {
     bytes.div_ceil(3).saturating_mul(4)
 }
 
+/// The decoded length of canonical standard base64, checked without decoding it.
+pub(super) fn base64_decoded_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = bytes.iter().rev().take(2).take_while(|&&b| b == b'=').count();
+    let body = &bytes[..bytes.len() - padding];
+    if !body.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
+        return None;
+    }
+    // The bits that padding leaves unused in the last character must be zero.
+    let zeroed: &[u8] = match padding {
+        0 => return Some(bytes.len() / 4 * 3),
+        1 => b"AEIMQUYcgkosw048",
+        _ => b"AQgw",
+    };
+    zeroed.contains(body.last()?).then(|| bytes.len() / 4 * 3 - padding)
+}
+
 fn unavailable_text(mime: &str, name: Option<&Value>) -> String {
     match name.and_then(Value::as_str) {
         Some(n) => format!("[media unavailable: {n} ({mime})]"),
@@ -239,7 +258,6 @@ pub(super) enum DiskBlobStat {
     Fallback(&'static str),
 }
 
-#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DiskBlobRead {
     Bytes(Vec<u8>),
@@ -255,7 +273,7 @@ pub(super) enum DiskBlobOpen {
 
 /// Opens `<blobs_dir>/<hash>` once without following a link at the entry and without blocking on
 /// a FIFO, verifies on the opened handle that it is a regular file, and reads its size from that
-/// handle. Any link, non-regular entry, or non-NotFound I/O error falls back to the plugin.
+/// handle. Any link, non-regular entry, or non-NotFound I/O error gives no answer.
 pub(super) fn open_disk_blob_handle(blobs_dir: &Path, hash: &str) -> DiskBlobOpen {
     if !is_hex64(hash) {
         return DiskBlobOpen::Missing;
@@ -284,7 +302,6 @@ pub(super) fn stat_disk_blob(blobs_dir: &Path, hash: &str) -> DiskBlobStat {
     }
 }
 
-#[cfg(test)]
 pub(super) fn read_disk_blob(blobs_dir: &Path, hash: &str, limit: u64) -> DiskBlobRead {
     use std::io::Read;
     let (file, size) = match open_disk_blob_handle(blobs_dir, hash) {
@@ -339,14 +356,14 @@ pub(super) enum MediaError {
 }
 
 pub(super) enum OwnedBlobOutcome {
-    Found(u64),
+    Found(BlobSource),
     Missing,
     Fallback(&'static str),
     Cancelled,
 }
 
-/// Mirrors `ownedMediaBlob(..., load = false, ...)` in `media-blob.ts` for `user-files.ts`.
-pub(super) fn owned_media_blob_size(
+/// Where the blob `ownedMediaBlob` in `media-blob.ts` reads for `user-files.ts` is, and its size.
+pub(super) fn owned_media_blob(
     conn: &Connection,
     storage: &BlobStorage,
     session_id: &str,
@@ -378,7 +395,7 @@ pub(super) fn owned_media_blob_size(
         );
         match owned {
             Ok(()) => match stat_disk_blob(dir, hash) {
-                DiskBlobStat::Size(size) => return OwnedBlobOutcome::Found(size),
+                DiskBlobStat::Size(size) => return OwnedBlobOutcome::Found(BlobSource::Disk(size)),
                 DiskBlobStat::Missing => {}
                 DiskBlobStat::Fallback(cause) => return OwnedBlobOutcome::Fallback(cause),
             },
@@ -403,7 +420,7 @@ pub(super) fn owned_media_blob_size(
         |r| r.get::<_, i64>(0),
     );
     match row {
-        Ok(size) if size >= 0 => OwnedBlobOutcome::Found(size as u64),
+        Ok(size) if size >= 0 => OwnedBlobOutcome::Found(BlobSource::Legacy(size as u64)),
         Ok(_) => OwnedBlobOutcome::Fallback("owned_blob_negative_size"),
         Err(rusqlite::Error::QueryReturnedNoRows) => OwnedBlobOutcome::Missing,
         Err(_) => {
@@ -543,7 +560,7 @@ impl From<MediaError> for MediaPlan {
 }
 
 /// The blob storage, inspected once, when references can be read from it.
-fn usable_storage<'a>(
+pub(super) fn usable_storage<'a>(
     conn: &Connection,
     blobs_dir: Option<&Path>,
     blob_storage: &'a mut Option<BlobStorage>,
@@ -566,7 +583,7 @@ fn usable_storage<'a>(
 }
 
 /// Where each referenced blob is and its size: the disk store first, then the legacy table.
-fn media_sources(
+pub(super) fn media_sources(
     conn: &Connection,
     storage: &BlobStorage,
     hashes: &[String],

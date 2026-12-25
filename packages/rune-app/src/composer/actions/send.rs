@@ -41,12 +41,26 @@ fn input_blocked(s: &State) -> bool {
     s.pending_auto_session.is_some()
 }
 
+/// From an older page, Enter goes to the latest messages and keeps what was typed: nothing is
+/// sent. `/btw` leaves the page as it is.
+fn goes_to_latest(s: &State) -> bool {
+    s.history_detached
+        && if s.composer.shell_mode {
+            s.composer.draft.can_send_shell(&s.draft)
+        } else {
+            btw::parse_btw(&s.draft.text).is_none() && s.composer.draft.can_send(&s.draft)
+        }
+}
+
 pub fn can_send(s: &State) -> bool {
     if input_blocked(s) {
         return false;
     }
     if s.no_session_composer_active() {
         return auto_session::can_send_no_session(s);
+    }
+    if goes_to_latest(s) {
+        return true;
     }
     if !s.composer.shell_mode {
         if let Some(args) = btw::parse_btw(&s.draft.text) {
@@ -57,10 +71,10 @@ pub fn can_send(s: &State) -> bool {
                 && !s.composer.attachments_missing
                 && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
         }
-        if slash_builtin::BuiltinKind::parse(&s.draft.text).is_some()
+        if let Some((kind, _)) = slash_builtin::BuiltinKind::parse(&s.draft.text)
             && s.composer.picker.selected_command(&s.draft.text).is_none()
         {
-            return slash_builtin::can_run(s)
+            return slash_builtin::can_run(s, kind)
                 && !s.composer.picker.blocks_send()
                 && !s.composer.device.busy()
                 && !s.composer.attachments_missing
@@ -255,6 +269,7 @@ pub(crate) fn send_voice_prompt(
         edit: TextEdit::default(),
         draft: Draft::default(),
         optimistic_running: None,
+        refocus: false,
         command: None,
         edited: true,
         stashed: false,
@@ -273,6 +288,8 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     if crate::composer::speech::send_after_words(s, alternate) {
         return;
     }
+    // A phone's keyboard is never opened for the person.
+    let refocus = !s.shell.touch() && tx.focus_within("composer");
     s.composer.agent_picker = None;
     s.composer.thinking_picker = None;
     s.composer.model_picker_active = None;
@@ -281,6 +298,13 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     }
     if s.no_session_composer_active() {
         auto_session::start(s, alternate);
+        return;
+    }
+    if goes_to_latest(s) && !input_blocked(s) {
+        // Asked once: again would start the read over.
+        if s.history_error || !s.reader.as_ref().is_some_and(|r| r.resuming_latest()) {
+            crate::latest(s, tx);
+        }
         return;
     }
     if !s.composer.shell_mode {
@@ -392,6 +416,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 stashed: false,
                 recallable,
                 received: false,
+                refocus,
             });
             s.composer.shell_mode = false;
             s.draft.clear();
@@ -453,6 +478,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 stashed: false,
                 recallable,
                 received: false,
+                refocus,
             });
             s.draft.clear();
             s.composer
@@ -502,6 +528,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         stashed: false,
         recallable,
         received: false,
+        refocus,
     });
     s.draft.clear();
     recall::restore(s);

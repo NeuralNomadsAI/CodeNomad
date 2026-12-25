@@ -1,5 +1,5 @@
 use super::{
-    Actions, ErrorMessage, Intent, PruneConfirmation, ReturnFocus, available, can_fork, can_revert,
+    Actions, ErrorMessage, Intent, ReturnFocus, available, can_fork, can_revert, forks,
     show_delete_parts, start,
 };
 use crate::chat::queue;
@@ -66,7 +66,7 @@ fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
 enum ActionKind {
     Copy,
     Speak { loading: bool, playing: bool },
-    Fork,
+    Fork { loading: bool },
     Revert,
     Prune { loading: bool },
     Queued(QueuedActionIcon),
@@ -110,30 +110,8 @@ struct ActionEntry {
     press: Rc<dyn Fn(&mut State, &mut Tx)>,
 }
 
-fn collect_message_technical_parts(
-    message: &Message,
-    tools: &mut usize,
-    reasoning: &mut usize,
-    targets: &mut Vec<super::PartTarget>,
-) {
-    for part in &message.parts {
-        match part {
-            Part::Tool(tool) => {
-                *tools += 1;
-                targets.push(super::tool_target(&message.id, &tool.id));
-            }
-            Part::Reasoning(part) => {
-                *reasoning += 1;
-                targets.push(super::reasoning_target(&message.id, part));
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Collects all technical (`Tool` + `Reasoning`) parts belonging to the assistant turn ending at
-/// `message`, walking backward across preceding completed assistant messages until the prior
-/// response text boundary or user message (matching Solid `getTechnicalCleanupParts`).
+/// Whether the transcript shows tools or reasoning in the response ending at `message`, which is
+/// when its cleanup is offered. What the cleanup removes is read from the server.
 fn has_turn_technical_parts(s: &State, message: &Message) -> bool {
     if message
         .parts
@@ -165,58 +143,6 @@ fn has_turn_technical_parts(s: &State, message: &Message) -> bool {
         }
     }
     false
-}
-
-fn turn_technical_targets(
-    s: &State,
-    message: &Message,
-) -> (usize, usize, Vec<super::PartTarget>, bool) {
-    let mut tools = 0usize;
-    let mut reasoning = 0usize;
-    let mut targets = Vec::new();
-    let mut spans_turn = false;
-
-    let visible = s.transcript_display.messages.visible(&s.messages);
-    if let Some(pos) = visible.iter().position(|row| row.id == message.id) {
-        let mut preceding_parts: Vec<(bool, super::PartTarget)> = Vec::new();
-        'turn: for row in visible[..pos].iter().rev() {
-            if row.role != "assistant" || !row.completed {
-                break;
-            }
-            if row.parts.is_empty() {
-                if !row.body.trim().is_empty() {
-                    break;
-                }
-                continue;
-            }
-            for part in row.parts.iter().rev() {
-                match part {
-                    Part::Text(t) if !t.text.trim().is_empty() => break 'turn,
-                    Part::Tool(tool) => {
-                        preceding_parts.push((true, super::tool_target(&row.id, &tool.id)));
-                    }
-                    Part::Reasoning(part) => {
-                        preceding_parts.push((false, super::reasoning_target(&row.id, part)));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        preceding_parts.reverse();
-        if !preceding_parts.is_empty() {
-            spans_turn = true;
-            for (is_tool, target) in preceding_parts {
-                if is_tool {
-                    tools += 1;
-                } else {
-                    reasoning += 1;
-                }
-                targets.push(target);
-            }
-        }
-    }
-    collect_message_technical_parts(message, &mut tools, &mut reasoning, &mut targets);
-    (tools, reasoning, targets, spans_turn)
 }
 
 fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEntry> {
@@ -274,25 +200,25 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
         });
     }
     // A sent message still only in the inbox has no native row to fork after.
-    if eligible && owner.backend.is_some() && !s.composer.is_optimistic(id) {
+    if let Some(backend) = &owner.backend
+        && eligible
+        && !s.composer.is_optimistic(id)
+    {
         let id_owned = id.clone();
         let return_focus = focus("fork");
+        let loading = s.forks.running(backend, id);
         actions.push(ActionEntry {
-            kind: ActionKind::Fork,
+            kind: ActionKind::Fork { loading },
             menu_key: "fork",
             inline_key: format!("fork-message-{scope_id}"),
             label: t("messageItem.actions.forkTitle"),
             description: None,
-            disabled: !can_fork(s),
+            disabled: loading || !can_fork(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
                 if !s.composer.is_optimistic(&id_owned)
                     && lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed)
                 {
-                    start(
-                        s,
-                        Intent::Fork(id_owned.clone()),
-                        Some(return_focus.clone()),
-                    );
+                    forks::start(s, id_owned.clone(), return_focus.clone());
                 }
             })),
         });
@@ -342,33 +268,13 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
                 .then(|| t("history.sessionUnavailable")),
             disabled: !available(s) || owner.backend.is_none(),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
-                let Some(row) = lookup(s, &id_owned)
-                    .filter(|row| row.role == "assistant" && row.completed)
-                    .cloned()
-                else {
-                    return;
-                };
-                let (tools, reasoning, targets, spans_turn) = turn_technical_targets(s, &row);
-                if targets.is_empty() {
-                    return;
-                }
-                if !spans_turn {
+                if lookup(s, &id_owned).is_some_and(|row| row.role == "assistant" && row.completed)
+                {
                     start(
                         s,
                         Intent::PreviewPrune(id_owned.clone()),
                         Some(return_focus.clone()),
                     );
-                } else if available(s) && s.transcript_display.messages.backend.is_some() {
-                    s.transcript_display.messages.confirmation = Some((
-                        Rc::downgrade(&s.input_scope),
-                        PruneConfirmation::Turn {
-                            anchor: id_owned.clone(),
-                            tools,
-                            reasoning,
-                            targets,
-                        },
-                        Some(return_focus.clone()),
-                    ));
                 }
             })),
         });
@@ -387,8 +293,10 @@ fn inline_button(entry: ActionEntry) -> El {
             entry.disabled,
             move |s, tx| press(s, tx),
         ),
-        ActionKind::Fork => {
-            transcript::fork_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
+        ActionKind::Fork { loading } => {
+            transcript::fork_action(entry.label, loading, entry.disabled, move |s, tx| {
+                press(s, tx)
+            })
         }
         ActionKind::Revert => {
             transcript::revert_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
@@ -492,15 +400,18 @@ fn controls(
     s: &State,
     target: Target,
     actions: Vec<ActionEntry>,
-) -> Option<(Rc<Menu<State>>, bool)> {
+) -> Option<(Rc<Menu<State>>, Option<&'static str>)> {
     if actions.is_empty()
         || matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy))
     {
         return None;
     }
-    let pruning = actions
-        .iter()
-        .any(|entry| matches!(entry.kind, ActionKind::Prune { loading: true }));
+    // What the closed menu shows as running.
+    let busy = actions.iter().find_map(|entry| match entry.kind {
+        ActionKind::Prune { loading: true } => Some("messagePart.actions.deleting"),
+        ActionKind::Fork { loading: true } => Some("messageItem.actions.forkTitle"),
+        _ => None,
+    });
     let items: Vec<Rc<Item<State>>> = actions
         .into_iter()
         .map(|entry| {
@@ -532,14 +443,13 @@ fn controls(
             }
         }
     }));
-    Some((Rc::new(menu), pruning))
+    Some((Rc::new(menu), busy))
 }
 
-fn parts(s: &State, (menu, pruning): (Rc<Menu<State>>, bool)) -> (El, Option<El>) {
-    let trigger = if pruning {
-        transcript::pruning_menu_trigger(&menu.label, t("messagePart.actions.deleting"))
-    } else {
-        MenuTrigger::compact(&menu.label)
+fn parts(s: &State, (menu, busy): (Rc<Menu<State>>, Option<&str>)) -> (El, Option<El>) {
+    let trigger = match busy {
+        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running)),
+        None => MenuTrigger::compact(&menu.label),
     };
     action_menu::view(
         &s.transcript_display.messages.menu,
@@ -641,12 +551,11 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
         && scope.ptr_eq(&Rc::downgrade(&s.input_scope))
     {
         let owner_scope = scope.clone();
-        let (tools, reasoning) = match confirmation {
-            PruneConfirmation::Single(preview) => preview.counts(),
-            PruneConfirmation::Turn {
-                tools, reasoning, ..
-            } => (*tools, *reasoning),
-        };
+        let (tools, reasoning) = confirmation
+            .previews
+            .iter()
+            .map(|preview| preview.counts())
+            .fold((0, 0), |sum, next| (sum.0 + next.0, sum.1 + next.1));
         let message = catalogue::format(
             locale(),
             "messageItem.actions.deleteTechnicalParts.confirmMessage",
@@ -674,14 +583,7 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
                     }
                     return;
                 }
-                match confirmation {
-                    PruneConfirmation::Single(preview) => start(s, Intent::Prune(preview), back),
-                    PruneConfirmation::Turn {
-                        anchor, targets, ..
-                    } => {
-                        super::delete_parts_with_anchor(s, Some(anchor), back, targets);
-                    }
-                }
+                start(s, Intent::Prune(confirmation), back);
             },
         ));
     }

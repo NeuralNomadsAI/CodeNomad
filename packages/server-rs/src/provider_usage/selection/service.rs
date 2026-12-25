@@ -14,11 +14,12 @@ use super::super::{
     Endpoint,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
     shared::FAILED,
+    turn_recovery,
 };
 use super::{
     accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
     native::{active_credential, active_identity, native_integration, native_provider, native_session},
-    quota::{Age, Fetched, ReadOutcome, ReadState},
+    quota::{self, Age, Fetched, ReadOutcome, ReadState},
     supports,
 };
 use crate::{App, Shared, shared::now_ms};
@@ -52,11 +53,17 @@ pub(in crate::provider_usage) struct ConnectionInner {
 impl ConnectionInner {
     /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
     /// A reading under the margin ends that: the account is then left like any other.
-    pub(in crate::provider_usage) fn holds(&mut self, integration_id: &str, id: &str, read: ReadOutcome) -> bool {
+    pub(in crate::provider_usage) fn holds(
+        &mut self,
+        integration_id: &str,
+        id: &str,
+        read: ReadOutcome,
+        margin: u8,
+    ) -> bool {
         if self.held.get(integration_id).is_none_or(|held| held != id) {
             return false;
         }
-        if read.state == ReadState::Available && !read.tight {
+        if read.state == ReadState::Available && read.peak < margin {
             self.held.remove(integration_id);
             return false;
         }
@@ -70,12 +77,13 @@ impl ConnectionInner {
     }
 
     /// Any switch this service did not ask for is the user's, or another client's, which counts the same.
-    fn switch_reported(&mut self, integration_id: &str, id: &str) {
-        if self.requested.get(integration_id).is_some_and(|requested| requested == id) {
-            self.requested.remove(integration_id);
-        } else {
-            self.held.insert(integration_id.to_owned(), id.to_owned());
+    fn switch_reported(&mut self, integration_id: &str, id: &str) -> bool {
+        // Any report ends the request: left behind, it would pass a later choice off as ours.
+        if self.requested.remove(integration_id).is_some_and(|requested| requested == id) {
+            return false;
         }
+        self.held.insert(integration_id.to_owned(), id.to_owned());
+        true
     }
 }
 
@@ -86,6 +94,7 @@ pub(crate) struct ConnectionState {
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
     step_checks: AtomicUsize,
+    pub(in crate::provider_usage) recoveries: AtomicUsize,
     /// Sends and refusals waiting for `gate` or holding it: step checks give way to them.
     foreground: watch::Sender<usize>,
     pub(in crate::provider_usage) inner: Mutex<ConnectionInner>,
@@ -104,6 +113,11 @@ impl ConnectionState {
     pub(in crate::provider_usage) fn foreground(&self) -> Foreground<'_> {
         self.foreground.send_modify(|n| *n += 1);
         Foreground(&self.foreground)
+    }
+
+    /// The margin for a decision about `provider_id`, from the conversations at work on it.
+    pub(in crate::provider_usage) fn margin(&self, provider_id: &str) -> u8 {
+        quota::margin(self.inner.lock().unwrap().marks.at_work(provider_id, now_ms() as f64))
     }
 
     /// Resolves once a send or a refusal is there.
@@ -257,7 +271,7 @@ impl AccountService {
             .unwrap_or(false)
     }
 
-    pub(super) fn any_enabled(&self, app: &App) -> bool {
+    pub(in crate::provider_usage) fn any_enabled(&self, app: &App) -> bool {
         let owner = app.settings.owner(crate::settings::Kind::Config, "providerAccounts");
         any_adapter_enabled_in_owner_map(&owner)
     }
@@ -266,13 +280,24 @@ impl AccountService {
     /// Attribution reads and step checks run off the event stream.
     pub(crate) fn observe_event(&self, app: &Shared, endpoint: &Arc<Endpoint>, event: &Value) {
         let Some(kind) = event["type"].as_str() else { return };
+        // A conversation that runs again, is stopped, archived or gone is not restarted at a reset.
+        if matches!(
+            kind,
+            "session.execution.started" | "session.execution.interrupted" | "session.archived" | "session.deleted"
+        ) && let Some(session_id) = event["data"]["sessionID"].as_str()
+        {
+            app.provider_usage.waits.forget(session_id);
+        }
         if !matches!(
             kind,
             "credential.switched"
                 | "session.step.started"
                 | "session.step.ended"
                 | "session.step.failed"
+                | "session.execution.succeeded"
                 | "session.execution.failed"
+                | "session.execution.interrupted"
+                | "session.retry.scheduled"
         ) {
             return;
         }
@@ -288,6 +313,16 @@ impl AccountService {
         }
         let created = event["created"].as_f64().filter(|n| n.is_finite()).unwrap_or_else(|| now_ms() as f64);
         let state = self.connection_state(endpoint);
+        if kind.starts_with("session.execution.")
+            && let Some(session_id) = event["data"]["sessionID"].as_str()
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.marks.turn_ended(session_id);
+        }
+        // Before the failure dedupe below, which keeps only the first report of a refusal.
+        if matches!(kind, "session.retry.scheduled" | "session.execution.failed") {
+            turn_recovery::observe(app, endpoint, &state, event);
+        }
         if kind == "credential.switched" {
             if let Some(integration_id) = event["data"]["integrationID"].as_str() {
                 let cred = match event["data"].get("credentialID") {
@@ -296,10 +331,18 @@ impl AccountService {
                     _ => None,
                 };
                 let mut inner = state.inner.lock().unwrap();
-                if let Some(Some(id)) = &cred {
-                    inner.switch_reported(integration_id, id);
-                }
+                let chosen = match &cred {
+                    Some(Some(id)) => inner.switch_reported(integration_id, id),
+                    _ => {
+                        inner.requested.remove(integration_id);
+                        false
+                    }
+                };
                 inner.marks.switched(integration_id, created, cred);
+                drop(inner);
+                if chosen {
+                    app.provider_usage.waits.forget_integration(integration_id);
+                }
             }
             return;
         }
@@ -470,7 +513,7 @@ impl Drop for ActivationGuard {
     }
 }
 
-struct PendingGuard<'a>(&'a AtomicUsize);
+pub(in crate::provider_usage) struct PendingGuard<'a>(pub(in crate::provider_usage) &'a AtomicUsize);
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);

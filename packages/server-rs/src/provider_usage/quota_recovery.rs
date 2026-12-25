@@ -4,10 +4,6 @@ use std::{
     time::Duration,
 };
 
-use axum::{
-    Json,
-    response::{IntoResponse, Response},
-};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -17,12 +13,12 @@ use super::{
         COPILOT_WINDOWS, Evidence, FailureKind, Limit, QuotaMarks, error_reset, is_limit_error, parse_limit_name,
     },
     selection::{
-        Activation, Leave, ReadState, Rotation, accepts_method, adapter_for_provider, build_credential,
-        native_credentials, native_integration, native_provider, read_credential_quota,
+        Activation, ConnectionState, Leave, ReadState, Rotation, accepts_method, adapter_for_provider,
+        build_credential, native_credentials, native_integration, native_provider, read_credential_quota,
     },
     shared::Http,
 };
-use crate::{App, Shared, shared::now_ms};
+use crate::{App, shared::now_ms};
 
 const SHORT_WAIT_THRESHOLD_MS: u64 = 60_000;
 const SHORT_RETRY_BUFFER_MS: u64 = 2_000;
@@ -70,6 +66,21 @@ fn is_quota_text(message: Option<&str>, body: Option<&str>) -> bool {
         .any(|needle| lowered.contains(needle))
     };
     message.is_some_and(|m| check(m, MAX_ERROR_MESSAGE_UTF16)) || body.is_some_and(|b| check(b, MAX_ERROR_BODY_UTF16))
+}
+
+/// The account's quota is used up: a usage-limit error type, or a 429 that names the quota.
+pub(super) fn is_quota_refusal(error: &Value) -> bool {
+    let body = error["body"].as_str().or_else(|| error["response"]["body"].as_str());
+    is_limit_error(error["type"].as_str()) || (error["status"] == 429 && is_quota_text(error["message"].as_str(), body))
+}
+
+/// When the server asks: while OpenCode pauses the turn, when it can only change the account, or once the turn has
+/// ended (`Stopped`), when it also learns when to restart it. A provider with accounts to choose from needs
+/// Auto-select account on for both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ask {
+    Server,
+    Stopped,
 }
 
 /// Spreads sessions waiting for one reset over `WAKE_STAGGER_MS`, so subagents sharing a quota
@@ -274,16 +285,6 @@ pub(super) fn extract_reset_from_snapshot(
     }
 }
 
-/// Bridge handler for `mode: "quota-retry"` invoked by the bundled OpenCode plugin's `retry` hook.
-/// Always fails open (`{ "decision": "keep" }`) when ownership, endpoint or quota state is uncertain.
-pub(crate) async fn handle_retry(app: &Shared, session_id: &str, session_record: &Value, body: &Value) -> Response {
-    let Ok(endpoint) = app.native.acquire(Instant::now() + Duration::from_secs(5)).await else {
-        return Json(json!({ "result": keep() })).into_response();
-    };
-    let decision = decide_retry(app, &endpoint, session_id, session_record, body, app.provider_usage.http()).await;
-    Json(json!({ "result": decision })).into_response()
-}
-
 pub(super) async fn decide_retry(
     app: &App,
     endpoint: &Arc<Endpoint>,
@@ -291,6 +292,7 @@ pub(super) async fn decide_retry(
     session_record: &Value,
     body: &Value,
     http: &Http,
+    ask: Ask,
 ) -> Value {
     if session_record["location"].get("workspaceID").is_some() {
         return keep();
@@ -298,8 +300,7 @@ pub(super) async fn decide_retry(
     let Some(directory) = session_record["location"]["directory"].as_str().filter(|d| !d.is_empty()) else {
         return keep();
     };
-    // A hook and a session read can straddle a model switch. Never splice their identities.
-    let model = body.get("model").unwrap_or(&session_record["model"]);
+    let model = &session_record["model"];
     let (Some(provider_id), Some(model_id)) = (model["providerID"].as_str(), model["id"].as_str()) else {
         return keep();
     };
@@ -309,7 +310,6 @@ pub(super) async fn decide_retry(
 
     let err = &body["error"];
     let err_type = err["type"].as_str();
-    let err_status = err["status"].as_u64().and_then(|s| u16::try_from(s).ok());
     let err_message = err["message"].as_str().filter(|s| s.encode_utf16().count() <= MAX_ERROR_MESSAGE_UTF16);
     let err_body = err["body"]
         .as_str()
@@ -317,8 +317,7 @@ pub(super) async fn decide_retry(
         .filter(|s| s.encode_utf16().count() <= MAX_ERROR_BODY_UTF16);
 
     let is_explicit_quota = is_limit_error(err_type);
-    let is_quota_429 = err_status == Some(429) && is_quota_text(err_message, err_body);
-    if !is_explicit_quota && !is_quota_429 {
+    if !is_quota_refusal(err) {
         return keep();
     }
 
@@ -359,24 +358,33 @@ pub(super) async fn decide_retry(
             if inner.epoch != epoch {
                 return keep();
             }
-            inner.marks.retry_started(
-                session_id,
-                now_ms() as f64,
-                Some(provider_id.to_owned()),
-                Some(model_id.to_owned()),
-            );
+            // An ended turn retries nothing: its restart opens its own step, and a request that left
+            // before the change must still count as the old account's.
+            if ask != Ask::Stopped {
+                inner.marks.retry_started(
+                    session_id,
+                    now_ms() as f64,
+                    Some(provider_id.to_owned()),
+                    Some(model_id.to_owned()),
+                );
+            }
             retry_after(ROTATED_RETRY_DELAY_MS)
         };
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
         let mut active = ActiveWait::default();
-        let mut entered_adapter = false;
+        // Whether one of the selected accounts can be read and changed.
+        let mut usable = false;
+        let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await else { return keep() };
+        let spec = adapter_for_provider(&provider);
+        let managed = spec.is_some();
 
-        if let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await
-            && let Some(spec) = adapter_for_provider(&provider)
-        {
+        if let Some(spec) = spec {
             let integration_id = spec.integration_id;
             let auto_enabled = service.is_enabled(app, integration_id);
+            if !auto_enabled {
+                return keep();
+            }
             if let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await
                 && let Some(connections) = integration["connections"].as_array()
                 && let Some(selected) = connections.first()
@@ -390,7 +398,7 @@ pub(super) async fn decide_retry(
                     .find(|e| e["integrationID"] == integration_id && e["id"] == selected_id && e["active"] == true)
                 && let Some(current) = build_credential(spec, current_entry, now_ms())
             {
-                entered_adapter = true;
+                usable = true;
                 let current_scope = current.quota_scope(Some(model_id));
                 let switched_for_step = |marks: &QuotaMarks| match step_after_seq {
                     Some(seq) => marks.changed_after(integration_id, seq),
@@ -479,6 +487,7 @@ pub(super) async fn decide_retry(
                         active_id: selected_id,
                         active_identity: &current.identity,
                         active_scope: &current_scope,
+                        margin: state.margin(provider_id),
                         dispatched: &dispatched,
                     };
                     let skipped = |reset| earliest_reset = earliest(started, earliest_reset, reset);
@@ -502,7 +511,12 @@ pub(super) async fn decide_retry(
             }
         }
 
-        if !entered_adapter
+        // The rest only sets when to try again. A provider without an account adapter has nothing but that.
+        if ask == Ask::Server || (managed && !usable) {
+            return keep();
+        }
+
+        if !managed
             && super::resolve(provider_id).is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
             && let Some(limit) = failure_kind.claude_limit_for(&super::model_key(model_id))
         {
@@ -512,8 +526,7 @@ pub(super) async fn decide_retry(
             }
         }
 
-        // Universal Usage lookup: works for EVERY provider that exposes a Usage reading, including
-        // third-party plugins such as `agy-agent` (`provider-usage.<id>/read`).
+        // Every provider with a Usage reading is dated by it, extensions included (`provider-usage.<id>/read`).
         let snapshot = if active.needs_usage(earliest_reset) {
             super::read_snapshot_for_session(
                 app,
@@ -535,18 +548,35 @@ pub(super) async fn decide_retry(
         // Validate against the same cutoff throughout the lookup. A reset crossed
         // during I/O is due now; only the final delay uses the completion time.
         let resolved = active.resolve(snapshot, model_id, confirmed_exhausted, started);
-        schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms())
+        let mut decision =
+            schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms());
+        // No turn is left to hold: the server waits the same time, then restarts it.
+        if decision["decision"] == "retry" {
+            decision["decision"] = json!("wait");
+        }
+        decision
     };
 
     let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
-    // A native retry can run within the same step, without another step-start event.
-    if decision["decision"] == "keep" && body["proposed"]["retry"] == true {
-        let mut inner = state.inner.lock().unwrap();
-        if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
-            inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
-        }
+    // OpenCode tries again after this pause within the same step, without another step-start event.
+    if ask == Ask::Server && decision["decision"] == "keep" {
+        restamp_after_manual_change(&state, session_id, provider_id, model_id, started);
     }
     decision
+}
+
+/// A retry that follows the user's account change belongs to the account they chose.
+fn restamp_after_manual_change(
+    state: &ConnectionState,
+    session_id: &str,
+    provider_id: &str,
+    model_id: &str,
+    started: u64,
+) {
+    let mut inner = state.inner.lock().unwrap();
+    if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
+        inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
+    }
 }
 
 pub(super) fn schedule_retry(

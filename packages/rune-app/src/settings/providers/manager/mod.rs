@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
+pub(in crate::settings) use view::connect_row;
 pub(super) use view::{unique_labels, unique_labels_stable};
 
 const POLL_INTERVAL_S: f64 = 1.0;

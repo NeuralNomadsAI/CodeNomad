@@ -1,79 +1,79 @@
 # Authentifizierung und Sicherheit
 
-Zugriff auf CodeNomad kann über OpenCode Arbeit auf dem Backend-Host ausführen. Behandeln Sie Serverpasswörter, Browsersitzungen und gekoppelte Geräte als mächtige Zugangsdaten. CodeNomad ist keine mandantenfähige Ausführungs-Sandbox.
+Wer Zugriff auf CodeNomad hat, kann über OpenCode Befehle auf dem Computer ausführen, auf dem es läuft. Schützen Sie Passwörter, Kopplungslinks und gekoppelte Geräte wie die Schlüssel zu diesem Computer.
 
-## Serverauthentifizierung wählen {#authentication}
+## Was ein gekoppeltes Gerät tun kann {#paired-device-access}
 
-| Methode | Lebensdauer und Geltungsbereich |
+Ein gekoppeltes Gerät kann Prompts senden, Dateien lesen und Berechtigungen erteilen, und es ist nicht auf den Tab beschränkt, den Sie erwarten. Koppeln Sie nur Geräte und Personen, denen Sie den ganzen Computer anvertrauen. Siehe [was verfügbar ist](remote-control.md#remote-surface).
+
+Um ein Gerät auszusperren, öffnen Sie **Einstellungen → Remote-Zugriff → Fernsteuerung → Gekoppelte Geräte** und wählen Sie **Widerrufen**.
+
+## Wählen, wie sich der Server authentifiziert {#authentication}
+
+Andere Geräte werden [gekoppelt](remote-control.md). Auf dem Computer selbst meldet sich die Desktop-App von allein an; ein Browser verwendet ein Passwort.
+
+| Methode | Wirkung |
 | --- | --- |
-| `--password` oder `CODENOMAD_SERVER_PASSWORD` | Laufzeitüberschreibung für diesen Backend-Prozess. Bei jedem Start erneut nötig; nicht gespeichert. Übersteuert die verwaltete Passwortdatei. |
-| In Einstellungen gesetztes Passwort | Speichert einen gesalzenen scrypt-Hash in `auth.json` neben der aktiven Konfigurations-YAML. Bei späteren Starts ohne Laufzeitüberschreibung verwendet. |
-| `--generate-token` | Aktiviert lokale einmalige Ersteinrichtung; ausgegebenes Token gilt 60 Sekunden. Kein wiederverwendbares API-Token und kein Fernsteuerungslink. |
-| Gerätekopplung | Für andere Geräte erforderlich, direkt über HTTPS oder per [Fernsteuerung](remote-control.md). |
+| In den Einstellungen festgelegtes Passwort | Wird als Hash in `auth.json` gespeichert und bei jedem Start verwendet. |
+| `CODENOMAD_SERVER_PASSWORD` oder `--password` | Gilt für einen Lauf und hat Vorrang vor dem gespeicherten Passwort. |
+| `--generate-token` | Gibt ein Token aus, mit dem man sich einmal, vom Computer selbst, innerhalb von 60 Sekunden anmeldet. |
 
-Der Standardbenutzername lautet `codenomad`. Die Authentifizierungsdatei behält ihren Benutzernamen. Der eigenständige Server erfordert ein Kennwort, einen Starttoken, `--remote-control` oder ausdrücklich deaktivierte lokale Authentifizierung. Mit `serve --remote-control` ohne Kennwort ist der Tunnel nach der Kopplung nutzbar. Ergänzen Sie `--generate-token` zur Verwaltung per Loopback.
+Der Standardbenutzername ist `codenomad`. Setzen Sie das Passwort lieber über die Umgebungsvariable in einer geschützten Diensteinstellung, statt es in einen Befehl zu tippen, denn ein Befehl bleibt in Ihrem Shell-Verlauf.
 
-Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern in Befehlsargumenten oder Shell-Verlauf. Wer Ihre Prozessumgebung oder das Konfigurationsverzeichnis einsehen kann, kann die Bereitstellung möglicherweise dennoch kompromittieren.
+Ein eigenständiger Server braucht eines davon oder `--remote-control`, um zu starten. Mit `--remote-control` allein fügen Sie `--generate-token` hinzu, wenn Sie sich auch von einem Browser auf diesem Computer anmelden möchten.
 
-## Dauerhaftes Passwort erstmalig einrichten {#bootstrap}
+## Ein dauerhaftes Passwort einrichten {#bootstrap}
 
-1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
+1. Starten Sie auf dem Server ohne Passwortvariable oder -option:
+
+```sh
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
+```
+
+2. Öffnen Sie in einem Browser auf demselben Computer `<Local Connection URL>/auth/token#<token>`, mit der ausgegebenen Adresse und dem Wert nach `CODENOMAD_BOOTSTRAP_TOKEN:`. Geben Sie diese Ausgabe nicht weiter.
 3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
-4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.
-5. Lassen Sie beim nächsten Start `--generate-token` weg und nutzen Sie das Kennwort über Loopback-HTTP. Für Fernzugriff über HTTPS richten Sie [TLS und Kopplung](remote-access.md) ein.
+4. Wählen Sie **Passwort festlegen** oder, falls eines vorhanden ist, **Passwort ändern**. Geben Sie es zweimal ein, mindestens acht Zeichen, und wählen Sie **Passwort speichern**.
 
-Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nicht von LAN-Clients oder Fernsteuerungseingängen. Behalten Sie dafür die standardmäßige Loopback-Bindung. Ein abgelaufenes/verbrauchtes Token erfordert einen neuen Ersteinrichtungsstart. Existiert bereits ein dauerhaftes Passwort, erlaubt die Ersteinrichtungssitzung stattdessen **Passwort ändern**.
+Das Token gilt einmal, 60 Sekunden lang und nicht von einem anderen Gerät. Ist es abgelaufen, starten Sie den Server neu, um ein neues zu erhalten.
 
-`auth.json` wird von der App verwaltet; bearbeiten Sie keinen Hash von Hand und veröffentlichen Sie die Datei nicht. Stammt das Passwort aus CLI/Umgebung, verweigern Einstellungen dessen Ersatz: Starten Sie ohne diese Überschreibung neu, um ein vorhandenes verwaltetes Passwort zu nutzen, oder setzen Sie eines über lokale Ersteinrichtung. Eine unlesbare/unbeschreibbare Auth-Datei benötigt eine OS-Rechte-/Pfadkorrektur, keine deaktivierte Authentifizierung.
+Bearbeiten oder veröffentlichen Sie `auth.json` nicht. Lässt sich die Datei nicht lesen oder schreiben, korrigieren Sie ihre Berechtigungen, statt die Authentifizierung auszuschalten. Ein beim Start übergebenes Passwort können die Einstellungen nicht ersetzen: Starten Sie zuerst ohne es neu.
 
-## Browsersitzungen und Widerruf {#sessions}
+## Browser-Anmeldungen und Widerruf {#sessions}
 
-Die Desktop-App öffnet und erneuert ihre Sitzung auf ihrem eigenen lokalen Server ohne Nachfrage, auch wenn ein Serverpasswort gesetzt ist. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde.
+Eine Browser-Anmeldung endet nach 24 Stunden ohne Nutzung, nach insgesamt sieben Tagen oder beim Neustart des Servers. Abmelden beendet sie. Das Ändern des Passworts meldet jeden Browser dieses Benutzers ab. Gekoppelte Geräte sind davon getrennt: Widerrufen Sie sie einzeln.
 
-Die lokale Anmeldung erstellt eine undurchsichtige Backend-Sitzung im Speicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen) mit `HttpOnly`, `SameSite=Lax` und `Path=/`. Das separate Cookie für gekoppelte Geräte hat zusätzlich `Secure`. Das lokale Cookie gilt über Browser-Neustarts hinweg sieben Tage; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle erneut, statt fehlgeschlagene Änderungen erneut zu senden.
+Prüfen Sie nach erneutem Anmelden, ob Ihre letzte Aktion ausgeführt wurde, bevor Sie sie wiederholen.
 
-Eine bewusste Abmeldung widerruft die aktuelle lokale Sitzung. Eine erfolgreiche Passwortänderung auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers, auch die eigene: In Browsern müssen Sie sich erneut anmelden, das Desktop-Fenster öffnet seine Sitzung von selbst wieder. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung ab. Setzen Sie vor dem Start des Backends `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` auf positive ganze Sekunden, um dies anzupassen. Gekoppelte Geräte werden separat widerrufen.
+Wenn Sie glauben, dass jemand eingedrungen ist:
 
-Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https), und Schreibzugriffe müssen den passenden HTTPS-`Origin` verwenden. Nutzen Sie für Passwortänderungen, Verwaltung der Fernsteuerung und Desktop-Fensterproxys Host-Loopback. SideCar-Seiten und WebSockets verwenden standardmäßig ebenfalls Loopback. **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** erlaubt auf dem Host beides für über direktes HTTPS gekoppelte Browser. Aktivieren Sie die Option nur für Benutzer, die Ihre SideCar-Dienste nutzen dürfen. Der Tunnel blockiert SideCar-Seiten und WebSockets. [Verbinden Sie Reverse-Proxys mit dem HTTPS-Listener](remote-access.md#upgrading), damit die Kopplungs- und Ursprungsprüfungen gelten. Ein Proxy mit Zugriff auf den Loopback-HTTP-Listener hat Host-Rechte und braucht eigene Zugriffskontrollen. Siehe [Remote-Server speichern](remote-access.md#saved-servers) für Verwaltung und sichere Eingabe von Zugangsdaten.
+1. Trennen Sie den Netzwerkzugriff und legen Sie ein neues Passwort fest.
+2. Starten Sie CodeNomad neu (auf dem Desktop zuerst **Datei → Vollständig beenden**), um alle Browser abzumelden.
+3. **Widerrufen** Sie unbekannte Geräte unter **Gekoppelte Geräte**.
+4. Entfernen Sie, was ein widerrufenes Gerät hinterlassen haben könnte: unbekannte Chats und Bots in [Ihren Chat-Apps](direct.md#chat-apps) und unbenutzte [Einladungen](remote-control.md#invite-someone). Wählen Sie **Fernsteuerung beenden**, wenn Sie auch den Tunnel schließen möchten.
+5. Prüfen Sie Ihre Dateien, Anbieterkonten und die Aktivität in OpenCode: Vor der Trennung gestartete Arbeit kann trotzdem gelaufen sein.
 
-Bei Kompromittierungsverdacht:
+## Transport und Erreichbarkeit absichern {#transport}
 
-1. Begrenzen Sie die Netzwerkfreigabe und setzen Sie auf dem Host ein neues Passwort oder ändern Sie Ihr Laufzeitgeheimnis und starten neu.
-2. Starten Sie das Backend neu, um vorhandene lokale Sitzungen ungültig zu machen. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
-3. Verwenden Sie unter **Fernsteuerung → Gekoppelte Geräte** separat **Widerrufen** für unbekannte Geräte. Stoppen Sie Fernsteuerung, wenn Sie deren gesamten Zugriffsweg sofort abschneiden müssen.
-4. Prüfen Sie betroffene Dateien, Anbieterkonten und OpenCode-Aktivitäten. Suchen Sie nach Änderungen durch Arbeit, für die der Zugriff vor der Sperre zugelassen war.
+Andere Geräte verbinden sich nur über HTTPS. Umgehen Sie Zertifikatswarnungen nicht durch Abschalten der Prüfungen: [Richten Sie vertrauenswürdiges TLS ein](remote-access.md#tls).
 
-Siehe [Fernsteuerung](remote-control.md) für das Ablaufdatum nach 30 Tagen Inaktivität und die fünf Minuten gültigen Kopplungslinks. Die Liste gekoppelter Geräte bleibt nach einer Kennwortänderung oder dem Stoppen des Tunnels erhalten.
+`--dangerously-skip-auth` oder `CODENOMAD_SKIP_AUTH` entfernt das Passwort bei lokalem HTTP: Jeder, der es erreicht, auch über einen Reverse-Proxy, kommt hinein. Lassen Sie diese Option aus.
 
-## Transport und Listenerfreigabe schützen {#transport}
+[Leiten Sie einen Reverse-Proxy auf die HTTPS-Adresse](remote-access.md#upgrading). Ein Proxy, der die lokale HTTP-Adresse verwendet, erhält dieselben Rechte wie der Computer selbst und braucht eine eigene Zugriffskontrolle.
 
-Verwenden Sie für direkten Fernzugriff vertrauenswürdiges HTTPS. Unverschlüsseltes HTTP bleibt auf Loopback beschränkt; Geräte im LAN oder VPN koppeln sich über HTTPS.
+## Die Grenze des Hosts verstehen {#host-boundary}
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Wer diesen Listener erreichen kann, auch über einen Reverse-Proxy, kann ihn ohne Passwort nutzen. Lassen Sie die Passwortauthentifizierung aktiviert, solange nicht jeder Zugriffsweg geschützt ist. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät.
+CodeNomad ist keine Sandbox und kein Mittel, mehrere Benutzer zu trennen. `--workspace-root` und `--unrestricted-root` ändern nur, welche Ordner Sie öffnen können. Agenten, Befehle, Plugins und MCP-Werkzeuge handeln mit den Rechten des Benutzers, der den Server ausführt, und mit ihren eigenen Zugangsdaten. Servereinstellungen und der gemeinsame OpenCode-Dienst wirken sich auch auf Ihre anderen Projekte aus. Für echte Isolation verwenden Sie getrennte Systemkonten, Container oder virtuelle Maschinen und [Berechtigungen](permissions.md).
 
-Siehe [Vertrauenswürdiges TLS konfigurieren](remote-access.md#tls). Beheben Sie Zertifikatsfehler niemals durch deaktivierte Prüfung.
+Eine [SideCar](browser-sidecars.md)-Seite läuft als Teil von CodeNomad und kann mit Ihrer angemeldeten Sitzung handeln: Fügen Sie nur Dienste hinzu, denen Sie so sehr vertrauen wie CodeNomad. **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** lässt auch gekoppelte Browser sie nutzen.
 
-**`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
+Prüfen Sie [Erweiterungen](extensions.md), bevor Sie sie installieren.
 
-## Host-Grenze verstehen {#host-boundary}
+## Zugangsdaten und Diagnosen vertraulich halten {#privacy}
 
-`--workspace-root` begrenzt die zu öffnenden Arbeitsbereiche, `--unrestricted-root` lockert die Ordnersuche. Keines ist OS-Gefängnis, Container, Dateisystem-Sandbox oder Einschränkung autorisierter nativer Werkzeuge. Agenten, Shell-Befehle, Plugins und MCP-Werkzeuge handeln mit den Rechten des Ausführungshosts und ihren konfigurierten Zugangsdaten.
+OpenCode speichert Ihre Anbieterverbindungen und Unterhaltungen. CodeNomad sendet Anbieterschlüssel nicht an den Browser. Wer Ihre Daten erhält, steht unter [Anbieter](providers.md) und [Sprachfunktionen](voice.md#privacy).
 
-[SideCars](browser-sidecars.md) sind vertrauenswürdige Ergänzungen. CodeNomad hält seine Anmelde- und Geräte-Cookies vom SideCar-Dienst zurück, aber die SideCar-Seite lädt im selben Origin wie CodeNomad, und ihre Skripte können mit Ihrer angemeldeten Sitzung handeln. Registrieren Sie nur Dienste, denen Sie ebenso vertrauen wie CodeNomad selbst.
+- Fügen Sie niemals Passwörter, Tokens, Kopplungslinks oder Cookies in Issues, Screenshots oder geteilte Logs ein.
+- Laden Sie Ihren Konfigurationsordner nicht hoch: `auth.json`, `runtime.json`, private Schlüssel und die Tunnel-Identität sind Geheimnisse. Verschlüsseln Sie dessen Sicherungen.
+- Entfernen Sie Schlüssel, Pfade, Adressen und Namen, bevor Sie Logs, Netzwerkmitschnitte oder Unterhaltungen weitergeben.
 
-Verwenden Sie für echte Isolation OS-Konten, Container/VMs und vorgelagerte Berechtigungskonfiguration. Gewähren Sie einem Gerät nicht nur deshalb Zugriff, weil es Ihrer Erwartung nach nur einen Tab sehen wird. Serverkonfiguration und gemeinsamer OpenCode-Dienst können andere Unterhaltungen/Projekte betreffen; deren separate Grenzen erläutern [OpenCode-Einrichtung](opencode.md), [Berechtigungen](permissions.md) und [Erweiterungen](extensions.md).
-
-## Zugangsdaten und Diagnosen privat halten {#privacy}
-
-OpenCode verwaltet Anbieterverbindungen und seinen globalen Unterhaltungsspeicher. CodeNomad liest Verbindungsmetadaten und ausgewählte Zugangsdaten serverseitig für unterstützte Nutzungsintegrationen; Browser-APIs liefern keine geheimen Anbieterwerte zurück. Siehe [Anbieter](providers.md).
-
-| Material | Umgang |
-| --- | --- |
-| Passwörter, Ersteinrichtungstokens, Kopplungslinks, Cookies | Niemals in Issues, Screenshots, Shell-Mitschnitte oder geteilte Logs einfügen. |
-| `auth.json`, `runtime.json`, private TLS-Schlüssel, Tunnelidentität, Konfigurationsgeheimnisse | Mit OS-Rechten und verschlüsselten Sicherungen schützen; keine vollständigen Verzeichnisse für Support hochladen. |
-| Unterhaltungstext, Anhänge, Arbeitsbereichspfade und Remote-Adressen | Vor Teilen prüfen/schwärzen; sie können Personen, Projekte oder Infrastruktur identifizieren. |
-| Anbieterschlüssel und Sprachzugangsdaten | Nur in den vorgesehenen Einstellungen/beim Zugangsdatenverwalter eingeben; prüfen, welcher Anbieter Daten erhält. Siehe [Sprache](voice.md). |
-| Debug-/Trace-Logs und Netzwerkmitschnitte | Nur Nötiges sammeln, lokal prüfen und vor Meldung schwärzen. Nicht voraussetzen, dass jede nachgelagerte Werkzeugausgabe frei von Geheimnissen ist. |
-
-**Einstellungen → Info → Fehler melden** bereitet begrenzte Diagnosen vor, ohne Listener, Adressen, Pfade, Zugangsdaten oder Unterhaltungsinhalte vorauszufüllen. Prüfen Sie vor dem Absenden alles selbst Ergänzte. Siehe [Fehlerberichte und Quellcode-Builds](support.md#report-a-bug).
+[Fehler melden](support.md#report-a-bug) trägt weder Adressen, Pfade, Zugangsdaten noch Unterhaltungen in das Formular ein. Prüfen Sie, was Sie selbst hinzufügen.

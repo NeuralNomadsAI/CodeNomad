@@ -743,7 +743,6 @@ fn toggle_activation_refreshes_integrations_without_flicker_and_recovers_after_r
                 "blender-plugin".into(),
                 codenomad_client::plugins::Scope::Global,
                 false,
-                false,
                 &s.wake,
             );
         });

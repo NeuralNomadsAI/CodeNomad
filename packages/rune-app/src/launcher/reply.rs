@@ -1,9 +1,7 @@
 use super::{
     Reply, Restored, apply_connected_with_meta, choose_destination, connection, disconnected,
     saved_server,
-    sessions::{
-        self, bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
-    },
+    sessions::{self, bind, bind_created, dismiss_origin_panel, retire_session, select_again},
     stream::{spawn_detached_reconcile, spawn_detached_reconcile_with},
 };
 #[cfg(target_arch = "wasm32")]
@@ -20,8 +18,9 @@ use std::collections::{HashMap, HashSet};
 
 fn notify_error(s: &mut State, category: Category, key: &'static str) {
     if let Some(source) = crate::settings::notification_source(s) {
+        let body = super::opencode_update::announcement(s, key);
         s.notifications
-            .enqueue_outcome(source, category, None, crate::strings::t(key), true);
+            .enqueue_outcome(source, category, None, body, true);
     }
 }
 
@@ -439,12 +438,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         s.phase = Phase::Failed;
                     }
                     dismiss_origin_panel(s, dismiss, tx);
-                    let ticket = sel.ticket.or(retry_ticket);
-                    if sel.close_mission_reader {
-                        retry_mission_conversation(s, b.session, ticket, sel.mission_navigation);
-                    } else {
-                        choose_destination(s, b.session, ticket, tx);
-                    }
+                    select_again(
+                        s,
+                        b.session,
+                        sel.ticket.or(retry_ticket),
+                        sel.close_mission_reader,
+                        sel.mission_navigation,
+                        tx,
+                    );
                 } else {
                     if sel.cold.as_ref().is_some_and(|c| !c.placement_current()) {
                         let ticket = sel
@@ -473,6 +474,20 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         sel.mission_navigation.and_then(|nav| nav.question),
                     );
                 }
+            } else if let Some((id, step)) = sel.unanswered.take().filter(|(id, _)| {
+                // The conversation on screen keeps what it shows; only another one is awaited.
+                !auth_required
+                    && !selection_blocked
+                    && !stopped_during_pending_overflow
+                    && s.screen
+                        .launcher()
+                        .and_then(|l| l.project.as_ref())
+                        .is_some_and(|p| !stopped_during_pending.contains_key(&p.id))
+                    && !sel.rebinding_failed
+                    && (s.screen.is_launcher() || selected.as_deref() != Some(id.as_str()))
+            }) {
+                dismiss_origin_panel(s, dismiss, tx);
+                sessions::await_answer(s, id, step, sel, stale_connection, tx);
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;
@@ -624,6 +639,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     l.projects_stale = true;
                 }
                 l.error = Some(key);
+                super::opencode_update::record(l, &error, temporary_cleanup.is_some());
                 super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
                 if key == "rune.restore_error" {
                     crate::workspace::clear_failed_background_restore(s);
@@ -633,23 +649,39 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 } else if matches!(key, "sessionList.reload.error" | "rune.create_error") {
                     notify_error(s, Category::Sessions, key);
                 }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    if key == "rune.restore_error" && !s.screen.is_launcher() {
+                // Opening again under a conversation on screen failed: Retry takes it up.
+                if key == "rune.restore_error" && !s.screen.is_launcher() {
+                    #[cfg(target_arch = "wasm32")]
+                    {
                         s.phase = Phase::RestoreFailed;
-                        s.status_permissions.detach();
-                        if let Some(agent) = s.agent.as_mut() {
-                            agent.mark_scope_missing();
-                        }
                     }
-                    if !crate::platform::pairing::required(s) {
-                        crate::platform::pairing::observe(s);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        s.phase = Phase::Failed;
                     }
+                    s.status_permissions.detach();
+                    if let Some(agent) = s.agent.as_mut() {
+                        agent.mark_scope_missing();
+                    }
+                }
+                super::opencode_update::reread(s);
+                #[cfg(target_arch = "wasm32")]
+                if !crate::platform::pairing::required(s) {
+                    crate::platform::pairing::observe(s);
                 }
             }
         }
     }
     false
+}
+
+/// A project with no conversation to bind is ready; a conversation still on screen keeps its phase.
+fn show_empty(s: &mut State) {
+    if s.screen.is_launcher() {
+        s.phase = Phase::Ready;
+    }
+    crate::files::project_opened(s);
+    crate::workspace::restore_files_mode(s);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -667,7 +699,7 @@ fn finish_opened(
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    l.folder = TextEdit::new(&project.path);
+    l.reset_folder_fields(&project);
     l.removed_recents
         .retain(|path| !codenomad_client::same_server_path(path, &project.path));
     l.set_project(Some(project.clone()));
@@ -698,8 +730,6 @@ fn finish_opened(
     }
     connection::watch_catalogue(l);
     l.apply_listing(rows, false, None);
-    l.search = TextEdit::new("");
-    l.recent_query = TextEdit::new("");
     let auth_required = l.authentication_required;
     crate::workspace::opened(s, &project);
     match restored {
@@ -718,13 +748,9 @@ fn finish_opened(
         Restored::Bound(..) => {}
         Restored::Missing(id, is_deleted) => {
             retire_session(s, &id, is_deleted);
-            crate::files::project_opened(s);
-            crate::workspace::restore_files_mode(s);
+            show_empty(s);
         }
-        Restored::Empty => {
-            crate::files::project_opened(s);
-            crate::workspace::restore_files_mode(s);
-        }
+        Restored::Empty => show_empty(s),
     }
     if !auth_required
         && stopped_meta.is_none()

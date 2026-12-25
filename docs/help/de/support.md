@@ -1,79 +1,35 @@
 # Fehlerberichte und Quellcode-Builds
 
-Verwenden Sie das Repository für Fehlerberichte, aktuelle Releases und Beiträge. Die [Fehlerbehebung](troubleshooting.md) beschreibt sichere Wiederherstellung vor einer Meldung.
+Etwas funktioniert nicht? Beginnen Sie mit der [Fehlerbehebung](troubleshooting.md) und melden Sie den Fehler dann.
 
-## Fehler melden {#report-a-bug}
+## Einen Fehler melden {#report-a-bug}
 
 1. Öffnen Sie **Einstellungen → Info → Diagnose**.
-2. Wählen Sie **Fehler melden**, um das GitHub-Issue-Formular zu öffnen.
-3. Prüfen Sie vorausgefüllte Versions-/Clientinformationen. Ergänzen Sie eine minimale Reproduktion, erwartetes Verhalten und tatsächliches Ergebnis und senden Sie dann über GitHub ab.
+2. Wählen Sie **Fehler melden**, um das Formular auf GitHub zu öffnen.
+3. Schreiben Sie, was Sie getan haben, was Sie erwartet haben und was passiert ist, prüfen Sie den Text und senden Sie ihn ab.
 
-Die Aktion trägt die Versionen von CodeNomad und OpenCode (einschließlich eines abweichenden Dienstes), Client-Betriebssystem und Laufzeit, Fensterkontext, Quelle der Benutzeroberfläche sowie Serverbetriebssystem und -architektur ein. Im Browser kommt der User-Agent hinzu. Prüfen Sie den Entwurf vor dem Absenden auf GitHub.
-
-Benötigen Sie mehr Diagnosen, erzeugen **In Zwischenablage kopieren** oder **.txt herunterladen** einen separaten Bericht. Dieser ausführlichere Bericht kann lokale Pfade und Netzwerkadressen enthalten: Prüfen und schwärzen Sie ihn vor dem Anhängen. Screenshots oder Log-Auszüge können weiterhin Geheimnisse enthalten, selbst wenn der automatische Diagnosebericht Authentifizierungsgeheimnisse ausschließt.
+Das Formular ist mit Ihren Versionen von CodeNomad und OpenCode, den Systemen und Angaben zur App ausgefüllt. **In Zwischenablage kopieren** und **.txt herunterladen** liefern einen ausführlicheren Bericht, der lokale Pfade und Netzwerkadressen enthalten kann: Entfernen Sie Privates, bevor Sie ihn anhängen, und prüfen Sie Screenshots und Logs auf Geheimnisse.
 
 ## Community und Releases {#community}
 
-| Ressource | Verwendung |
+| Wo | Wofür |
 | --- | --- |
-| [CodeNomad-Repository](https://github.com/NeuralNomadsAI/CodeNomad) | Quelltext, Projektaktivität und Dokumentation. |
-| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Vor reproduzierbarer Fehlermeldung oder Funktionswunsch vorhandene Meldungen durchsuchen. |
-| [Pull Requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Vorgeschlagene Änderungen prüfen oder Beitrag koordinieren. |
-| [Download-Seite](download.md) | Die neuesten stabilen Desktop-Builds für Ihre Plattform. |
-| [Neuestes Release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Stabile Download-Artefakte. |
-| [Alle Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Veröffentlichte Vorschauen und Release-Hinweise. |
-| [Neural Nomads](https://github.com/NeuralNomadsAI) | Projektorganisation. |
-| [MIT-Lizenz](../../../LICENSE) | Lizenzbedingungen. |
+| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Suchen, dann einen Fehler melden oder eine Funktion wünschen. |
+| [Pull Requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Änderungen verfolgen und vorschlagen. |
+| [Download](download.md) | Neueste stabile Version. |
+| [Alle Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Vorschauversionen und Versionshinweise. |
+| [Quellcode](https://github.com/NeuralNomadsAI/CodeNomad) | [MIT-Lizenz](../../../LICENSE). |
 
-Bei Problemen mit nativer OpenCode-Konfiguration statt CodeNomad-Steuerung beachten Sie [OpenCodes Dokumentation](https://opencode.ai/v2/docs/) und [Upstream-Releases](https://github.com/anomalyco/opencode/releases).
+Zur Konfiguration von OpenCode selbst siehe die [Dokumentation von OpenCode](https://opencode.ai/v2/docs/).
 
-## Aus Quellcode bauen {#build-from-source}
+## Aus dem Quellcode bauen {#build-from-source}
 
-Installieren Sie unter Windows Visual Studio Build Tools mit der MSVC-C++-Toolchain sowie `nasm` (für `codenomad-rs` / `aws-lc-sys`). Installieren Sie unter macOS die Xcode Command Line Tools (`xcode-select --install`). Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie das in `.opencode-bun` festgelegte eingebettete Bun von OpenCode (für Paketierungs- und Hilfe-Skripte; kein Node.js erforderlich). Linux benötigt Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
+Klonen Sie den Branch `dev` des [Repositorys](https://github.com/NeuralNomadsAI/CodeNomad) und folgen Sie dann [BUILD.md](../../../BUILD.md) für die Werkzeuge und Befehle jeder Plattform.
 
-```sh
-git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
-cd CodeNomad
-export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
-bun install --frozen-lockfile --ignore-scripts
-cargo build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo build --locked --manifest-path packages/server-rs/Cargo.toml
-```
+### Bauen und prüfen {#build-and-validate}
 
-Folgen Sie in BUILD.md den vollständigen Befehlen für das [WebAssembly-Bundle](../../../BUILD.md#web--webassembly-bundle) oder die [Android-APK](../../../BUILD.md#android-apk-arm64). Verwenden Sie einen absoluten `CARGO_TARGET_DIR`; das Web-Skript braucht `--wasm`, das Android-Skript `--lib` und `--abi`.
+Die Prüfungen, die für eine Änderung auszuführen sind, stehen in [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
-Native Paketierung benötigt passende Zielwerkzeuge; bevorzugen Sie Builds auf dem Ziel-OS.
+## Paketstruktur und Mitwirken {#contribute}
 
-### Bauen und validieren {#build-and-validate}
-
-| Befehl vom Repository-Stamm aus | Zweck |
-| --- | --- |
-| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Desktop-Client (`codenomad-rune`) bauen. |
-| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Eigenständigen Rust-Server (`codenomad-rs`) bauen. |
-| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | WebAssembly-Client für Browser- und Mobilzugriff bauen. |
-| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android-arm64-Bibliothek bauen (paketiert mit `scripts/rune/bundle-android.mjs`). |
-| `cargo test --locked --workspace` | Tests für Rust-Client und gemeinsame Crates ausführen. |
-| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Tests des Rust-Servers ausführen. |
-| `cargo fmt --all -- --check` | Formatierung des Rust-Workspace prüfen (`--manifest-path packages/server-rs/Cargo.toml` für den Server). |
-| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy-Prüfungen auf Korrektheit und verdächtigen Code ausführen. |
-| `cargo run --locked -p rune-style-policy` | Einhaltung von Theme-Tokens und Stilrichtlinien prüfen. |
-| `bun run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
-| `bun run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
-
-Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Paketierungsdetails siehe [BUILD.md](../../../BUILD.md), gezielte Validierung und PR-Konventionen [CONTRIBUTING.md](../../../CONTRIBUTING.md).
-
-## Paketübersicht und Beiträge {#contribute}
-
-| Paket / Crate | Zuständigkeit |
-| --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Desktop-, WebAssembly-, Android- und iOS-Clients, Steuerelemente und Adapter. |
-| `packages/server-rs` (`codenomad-rs`) | Rust-Server: Arbeitsbereichs-/API-/Git-Steuerung, OpenCode-Verbindung, Authentifizierung, Fernsteuerung, Ereignisse und Sprache. |
-| `crates/rune-theme-codenomad` | Theme-Tokens, gemeinsame UI-Komponenten, Markdown-/Mathematik-Darstellung und Sprachkataloge in zehn Sprachen. |
-| `crates/codenomad-*` | Client-Protokoll (`codenomad-client`), PsychoScript-Panel-Skript-Laufzeit (`codenomad-panel-script`), Desktop-WebViews, Host-Prozess, Updater, Installer und Benachrichtigungen. |
-| `crates/rune-style-policy` | Build-Zeit-Prüfung für Theme-Tokens und Stilrichtlinien. |
-
-1. Besprechen Sie den Umfang im passenden Issue vor sich überschneidender Implementierung.
-2. Erstellen Sie einen Branch von `dev` und halten Sie die Änderung fokussiert.
-3. Führen Sie Prüfungen des betroffenen Bereichs aus, aktualisieren Sie die Benutzerhilfe zusammen mit dem Verhalten und richten Sie den PR an `dev`.
-
-Quellen öffentlicher Hilfe liegen in `docs/help/<locale>/`. Bewahren Sie explizite ID, Ebene und Reihenfolge jeder englischen Überschrift über Übersetzungen hinweg; übersetzte Überschriften dürfen Deep Links nicht brechen. Der [Hilfe-Wartungsvertrag](../../../dev-docs/USER_HELP.md) beschreibt strenge Vollständigkeitsprüfungen und die statische Veröffentlichungspipeline.
+Besprechen Sie Ihre Idee zuerst in einem Issue und öffnen Sie dann einen Pull Request gegen `dev`, mit aktualisierten Hilfeseiten, wenn sich das Verhalten ändert. [CONTRIBUTING.md](../../../CONTRIBUTING.md) beschreibt den Aufbau des Projekts.

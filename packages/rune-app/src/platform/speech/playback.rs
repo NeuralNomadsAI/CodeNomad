@@ -63,6 +63,38 @@ pub(crate) fn synthesize(
     (cancel, replies)
 }
 
+/// Mono PCM16 as audio the players take.
+pub(crate) fn wav_audio(pcm: &[u8], sample_rate: u32) -> Result<Audio, SpeechApiError> {
+    let bytes = super::wav::wrap_mono_s16le(pcm, sample_rate).ok_or(SpeechApiError::Failed)?;
+    Ok(Audio::Buffered(SynthesizedAudio {
+        bytes,
+        mime_type: "audio/wav".into(),
+    }))
+}
+
+/// [`synthesize`] with the device's own voice. `language` is `None` to follow the system.
+pub(crate) fn synthesize_device(
+    text: String,
+    language: Option<&'static str>,
+    wake: Wake,
+) -> (Sender<()>, Replies) {
+    let (cancel, cancelled) = bounded(1);
+    let (tx, replies) = bounded(1);
+    crate::platform::spawn(async move {
+        let speech = super::system_voice::synthesize(&text, language);
+        let Some(spoken) = crate::platform::reads::cancellable(&cancelled, speech).await else {
+            return;
+        };
+        let audio = spoken
+            .ok_or(SpeechApiError::Failed)
+            .and_then(|spoken| wav_audio(&spoken.pcm, spoken.sample_rate));
+        if tx.send(audio).await.is_ok() {
+            wake();
+        }
+    });
+    (cancel, replies)
+}
+
 // Constructed on desktop and web; matched cross-platform.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -168,7 +168,6 @@ fn integrations_keep_the_display_across_reentry_and_reconcile_once() {
             "acme-plugin".into(),
             Scope::Project,
             false,
-            false,
             &s.wake,
         );
         let patch = http.accept().await;

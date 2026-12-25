@@ -1,0 +1,43 @@
+{
+  "name": "direct",
+  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. Direct replies are conversational only and never replace native permissions, forms, or Wayfinder human gates.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": { "type": "string", "enum": ["publish", "read"] },
+      "text": { "type": "string", "description": "publish: concise human-facing message (1-4000 chars)" },
+      "kind": { "type": "string", "enum": ["info", "update", "question", "decision"], "description": "publish: message kind (default: update)" },
+      "threadId": { "type": "string", "description": "optional existing dth_* thread ID owned by this session" },
+      "title": { "type": "string", "description": "publish: display title for the thread (max 120 chars)" },
+      "label": { "type": "string", "description": "publish: optional short display label (max 64 chars)" },
+      "missionId": { "type": "string", "description": "publish: optional msn_* mission link metadata" },
+      "choices": {
+        "type": "array",
+        "description": "publish: optional quick-reply choices (max 8)",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "label": { "type": "string" }
+          },
+          "required": ["id", "label"],
+          "additionalProperties": false
+        }
+      },
+      "sourceRef": {
+        "type": "object",
+        "description": "publish: optional typed reference to a source request/deliverable and version",
+        "properties": {
+          "kind": { "type": "string" },
+          "id": { "type": "string" },
+          "version": { "type": "string" }
+        },
+        "required": ["kind", "id"],
+        "additionalProperties": false
+      },
+      "clientMessageId": { "type": "string", "description": "publish: optional idempotency key for safe retries" }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  }
+}

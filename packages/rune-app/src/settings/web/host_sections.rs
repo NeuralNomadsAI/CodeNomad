@@ -16,6 +16,14 @@ fn approval_access(s: &mut State) -> Option<&mut remote::Remote> {
     (panel.shown && panel.section == Section::Remote).then_some(&mut panel.remote)
 }
 
+pub(super) fn bridges_access(s: &mut State) -> Option<&mut remote::Remote> {
+    if pairing_required(s) {
+        return None;
+    }
+    let panel = &mut s.settings.web;
+    (panel.shown && panel.section == Section::Conversation).then_some(&mut panel.remote)
+}
+
 pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
     let wake = Some(s.wake.clone());

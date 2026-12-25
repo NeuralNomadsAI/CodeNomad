@@ -43,10 +43,12 @@ impl Store {
         Ok(attempt)
     }
 
-    /// Whether only its sub-Missions can move this pass on: one runs, the coordinator has nothing else to do, and
-    /// nothing happened to them since its last turn.
-    pub(super) fn waits(&self, mission: &str, pass: &str) -> Result<bool> {
-        if launched(&self.db, pass)?.is_empty() {
+    /// Whether only its sub-Missions can move this pass on: one runs or has its own calendar, the coordinator has
+    /// nothing else to do, and nothing happened to them since its last turn.
+    pub(super) fn waits(&self, mission: &str, pass: &str, stalled: i64) -> Result<bool> {
+        let launched = !launched(&self.db, pass)?.is_empty();
+        // Calendars can go on forever: the coordinator gets one turn to end the Mission, then is left alone.
+        if !launched && stalled == 0 {
             return Ok(false);
         }
         let news = "SELECT EXISTS (
@@ -62,18 +64,22 @@ impl Store {
         let attempts = self.live_attempts(&mission.id, &read_pass(&self.db, pass)?)?;
         let latest = latest(&attempts);
         let plan = read_plan(&self.db, &mission.id, mission.plan)?;
+        let mut waits = launched;
         for step in &plan {
+            let scheduled = self.on_its_own(step)?;
+            waits |= scheduled;
             let own_work = match latest.get(step.key.as_str()) {
                 Some(attempt) => {
                     !attempt.state.is_final() && matches!(step.kind, StepKind::Task { .. })
                 }
-                None => waiting(step, &latest).is_empty() && !self.on_its_own(step)?,
+                // With nothing running, a blocked step stays so until the coordinator changes the plan.
+                None => !scheduled && (!launched || waiting(step, &latest).is_empty()),
             };
             if own_work {
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(waits)
     }
 
     /// A sub-Mission with its own calendar launches by itself: its parent neither starts nor waits for it.

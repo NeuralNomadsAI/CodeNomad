@@ -1,7 +1,4 @@
-use super::super::{
-    conversation::{preset_label, row_label},
-    transcript_preset::{PRESETS, PRESETS_WITH_CUSTOM},
-};
+use super::super::transcript_preset::{PRESETS, PRESETS_WITH_CUSTOM, preset_label, row_label};
 use super::{TRIGGER, TranscriptRow, available, close, initial_focus_target, is_open, open, sweep};
 use crate::{
     State, screen,

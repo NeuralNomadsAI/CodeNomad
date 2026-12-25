@@ -34,16 +34,18 @@ fn remote_catalog_admits_opencode_service_update_and_logs() {
 }
 
 #[test]
-fn remote_catalog_admits_mission_admission_get_and_head_only() {
+fn remote_catalog_admits_mission_content_reads_and_v3_writes() {
     let m = "/api/workspaces/ws-1/missions";
     assert!(admitted("GET", "/api/missions/playbooks") && admitted("GET", "/api/missions/v3/playbooks"));
-    assert!(admitted("HEAD", &format!("{m}/msn_abc123/admission")));
-    for p in ["/msn_abc123/admission", "/legacy-1/admission", "/msn_abc123/content", "/v3", "/v3/msn_abc123"] {
+    assert!(admitted("HEAD", &format!("{m}/msn_abc123/content")));
+    for p in
+        ["/msn_abc123/content", "/v3", "/v3/summaries", "/v3/msn_abc123", "/v3/msn_abc123/map", "/v3/msn_abc123/text"]
+    {
         assert!(admitted("GET", &format!("{m}{p}")));
     }
     assert!(["", "/msn_abc123", "/msn_abc123/tasks"].iter().all(|p| !admitted("GET", &format!("{m}{p}"))));
-    assert!(!admitted("POST", &format!("{m}/msn_abc123/admission")));
-    assert!(!admitted("GET", &format!("{m}/msn_abc123/admission/extra")));
+    assert!(!admitted("POST", &format!("{m}/msn_abc123/content")));
+    assert!(!admitted("GET", &format!("{m}/msn_abc123/content/extra")));
     assert!(admitted("POST", &format!("{m}/v3")) && admitted("PATCH", &format!("{m}/v3/msn_abc123")));
     assert!(admitted("DELETE", &format!("{m}/v3/msn_abc123")));
     assert!(admitted("POST", &format!("{m}/v3/msn_abc123/control")));

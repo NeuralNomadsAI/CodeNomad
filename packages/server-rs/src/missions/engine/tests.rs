@@ -11,7 +11,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use codenomad_missions::{
-    Edit, Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
+    Edit, Execution, Model, NewMission, PassOutcome, PauseReason, Profiles, Status as MissionStatus, Store, Trigger,
+    session_id,
 };
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
@@ -53,6 +54,8 @@ struct Fake {
     ended: Mutex<Vec<String>>,
     /// The tools socket, once OpenCode has listed the tools.
     tools: tokio::sync::Mutex<Option<ToolsSocket>>,
+    /// The database this OpenCode writes, for a move.
+    database: Mutex<PathBuf>,
 }
 
 type ToolsSocket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
@@ -80,9 +83,11 @@ async fn attach(fake: Arc<Fake>, mut request: Request) -> Response {
         let mut socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
         ask(&mut socket, "initialize", json!({ "protocolVersion": "2025-11-25" })).await;
         drop(fake.unlisted.lock().await);
+        // The engine is ready as soon as it answers: a call made then waits here for the socket.
+        let mut tools = fake.tools.lock().await;
         let listed = ask(&mut socket, "tools/list", json!({})).await;
         assert_eq!(listed["tools"].as_array().unwrap().len(), 9);
-        *fake.tools.lock().await = Some(socket);
+        *tools = Some(socket);
     });
     let headers = [("connection", "Upgrade"), ("upgrade", "websocket"), ("sec-websocket-accept", accept.as_str())];
     (Status::SWITCHING_PROTOCOLS, headers).into_response()
@@ -93,6 +98,29 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     let ok = |data: Value| Json(json!({ "data": data })).into_response();
     if path == "/api/experimental/client-mcp" {
         return attach(fake, request).await;
+    }
+    // What a move asks, of an OpenCode without the plugin's Missions.
+    if path == "/api/experimental/space/write" {
+        let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+        let change = serde_json::from_slice::<Value>(&body).unwrap()["changes"][0].clone();
+        let database = rusqlite::Connection::open(&*fake.database.lock().unwrap()).unwrap();
+        database
+            .execute(
+                "INSERT OR REPLACE INTO space VALUES(?1, ?2, ?3, 1)",
+                [&change["space"], &change["key"], &change["value"]].map(|value| value.as_str().unwrap()),
+            )
+            .unwrap();
+        return Json(json!({ "spaces": [{ "space": change["space"], "revision": 1 }] })).into_response();
+    }
+    if path == "/api/config" {
+        let folder = fake.directory.parent().unwrap().join("opencode");
+        return Json(json!([{ "type": "directory", "path": folder }])).into_response();
+    }
+    if path == "/api/plugin" {
+        return ok(json!([]));
+    }
+    if path == "/api/experimental/automation" {
+        return Status::NOT_FOUND.into_response();
     }
     if (&method, path.as_str()) == (&Method::POST, "/api/session") {
         let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
@@ -111,6 +139,10 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     if path.ends_with("/instructions/entries/missions") {
         let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
         *fake.guide.lock().unwrap() = serde_json::from_slice::<Value>(&body).ok().map(|body| body["value"].clone());
+        return Status::NO_CONTENT.into_response();
+    }
+    // A turn sent with memory disabled removes its entry.
+    if path.ends_with("/instructions/entries/codenomad.memory") {
         return Status::NO_CONTENT.into_response();
     }
     if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
@@ -140,12 +172,14 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     }
     let own = path.strip_prefix(&format!("/api/session/{session}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
-        (Method::GET, "") => {
-            ok(json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
-                "tokens": { "input": 10, "output": 5 } }))
-        }
+        (Method::GET, "") => ok(
+            json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
+                "tokens": { "input": 10, "output": 5 } }),
+        ),
         (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
-        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }])),
+        (Method::GET, "/message") => ok(
+            json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }]),
+        ),
         (Method::GET, "/inbox") => ok(json!([])),
         (Method::GET, "/api/session/active") => ok(json!({})),
         (Method::GET, "/api/experimental/job") => {
@@ -204,6 +238,23 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
     let root = crate::shared::test_dir(name);
     let directory = root.join("workspace");
     std::fs::create_dir_all(&directory).unwrap();
+    let (fake, address) = open_code(&directory).await;
+    let native = Native::test_connection(address);
+
+    let file = root.join(super::FILE);
+    let mut store = Store::open(&file).unwrap();
+    let new = NewMission { directory: directory.to_str().unwrap().into(), ..new };
+    let mission = store.create(&new, 1).unwrap().id;
+    store.open_pass(&mission, &Trigger { kind: "manual".into(), cause: None }, 2).unwrap();
+    let record = Arc::new(Lock::new(store));
+    let app = app(&root, &directory, native);
+    assert!(app.missions.set(record.clone()).is_ok());
+    let engine = Engine::new(record, CancellationToken::new());
+    Fixture { app, fake, engine, mission, file }
+}
+
+async fn open_code(directory: &Path) -> (Arc<Fake>, std::net::SocketAddr) {
+    let directory = directory.to_path_buf();
     let fake = Arc::new(Fake {
         directory: directory.clone(),
         place: Mutex::new(directory.clone()),
@@ -219,22 +270,98 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
         guide: Default::default(),
         ended: Default::default(),
         tools: Default::default(),
+        database: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native = Native::test_connection(listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
     let router = Router::new().fallback(opencode).with_state(fake.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (fake, address)
+}
 
-    let file = root.join(super::FILE);
-    let mut store = Store::open(&file).unwrap();
-    let new = NewMission { directory: directory.to_str().unwrap().into(), ..new };
-    let mission = store.create(&new, 1).unwrap().id;
-    store.open_pass(&mission, &Trigger { kind: "manual".into(), cause: None }, 2).unwrap();
-    let record = Arc::new(Lock::new(store));
-    let app = app(&root, &directory, native);
-    assert!(app.missions.set(record.clone()).is_ok());
-    let engine = Engine::new(record, CancellationToken::new());
-    Fixture { app, fake, engine, mission, file }
+/// A server without a record beside an OpenCode whose database it expects at `usual`.
+struct Moving {
+    app: Shared,
+    fake: Arc<Fake>,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    usual: PathBuf,
+}
+
+impl Moving {
+    async fn new(name: &str) -> Self {
+        let root = crate::shared::test_dir(name);
+        let directory = root.join("workspace");
+        std::fs::create_dir_all(&directory).unwrap();
+        let (fake, address) = open_code(&directory).await;
+        let native = Native::test_connection_with_identity(address, std::process::id().into(), "1.0.0");
+        let usual = root.join("opencode.db");
+        Self::database(&usual);
+        *fake.database.lock().unwrap() = usual.clone();
+        crate::sessions::history::name_test_database(&native, usual.clone());
+        let endpoint = native.endpoint().unwrap();
+        Self { app: app(&root, &directory, native), fake, endpoint, usual }
+    }
+
+    fn database(path: &Path) {
+        let tables = "CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE space(space TEXT, key TEXT, value TEXT, revision INTEGER, PRIMARY KEY(space, key));";
+        rusqlite::Connection::open(path).unwrap().execute_batch(tables).unwrap();
+    }
+
+    async fn run(&self) -> Result<(), String> {
+        super::switch::run(&self.app, &self.endpoint).await
+    }
+
+    fn nothing_moved(&self) -> bool {
+        let written = [super::FILE, "missions-live.json"].map(|file| self.app.data.join(file).exists());
+        written == [false, false] && !self.usual.with_extension(super::switch::OWNER).exists()
+    }
+}
+
+/// An empty database left where OpenCode usually keeps it would give an empty record, for good.
+#[tokio::test]
+async fn missions_move_only_from_the_database_opencode_writes() {
+    let server = Moving::new("move-unproven").await;
+    let elsewhere = server.usual.with_file_name("elsewhere.db");
+    Moving::database(&elsewhere);
+    *server.fake.database.lock().unwrap() = elsewhere;
+    let refused = server.run().await.unwrap_err();
+    assert!(refused.contains("database_not_proven"), "{refused}");
+    assert!(server.nothing_moved());
+
+    *server.fake.database.lock().unwrap() = server.usual.clone();
+    server.run().await.unwrap();
+    assert!(server.app.data.join(super::FILE).exists());
+}
+
+/// An older CodeNomad still running works through the plugin, and would lose it with its Missions.
+#[tokio::test]
+async fn an_older_server_holds_the_move_and_a_current_one_does_not() {
+    let server = Moving::new("move-older").await;
+    let bridges = server.app.data.join("automation-bridges");
+    std::fs::create_dir_all(&bridges).unwrap();
+    let mut command = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+    command.args(if cfg!(windows) { &["-n", "60", "127.0.0.1"][..] } else { &["60"][..] });
+    let mut other = command.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let (pid, started) = (other.id(), crate::shared::now_ms());
+    let file = bridges.join(format!("{started}-{pid}-abcdefghijkl.json"));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/api/opencode-plugin/automation", listener.local_addr().unwrap());
+    // As CodeNomad 2.0.7 writes it.
+    let mut registration = json!({ "version": 1, "url": url, "token": "t", "pid": pid, "startedAt": started });
+    std::fs::write(&file, registration.to_string()).unwrap();
+    let held = server.run().await;
+    let moved_nothing = server.nothing_moved();
+    // The same process as a server of this version.
+    registration["plugins"] = json!(false);
+    std::fs::write(&file, registration.to_string()).unwrap();
+    let went = server.run().await;
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(held.unwrap_err().contains("older CodeNomad"));
+    assert!(moved_nothing);
+    went.unwrap();
+    assert!(server.app.data.join(super::FILE).exists());
 }
 
 fn app(root: &Path, directory: &Path, native: Native) -> Shared {
@@ -375,6 +502,34 @@ async fn background_work_holds_the_turn() {
     ];
     f.tick().await;
     assert_eq!(f.sends(), 1);
+}
+
+/// The agent, or the user in the same conversation, can leave a server running for days.
+#[tokio::test]
+async fn a_command_left_running_from_before_does_not_hold_the_mission() {
+    let mut f = fixture("missions-engine-left").await;
+    // The fixture opened at 2.
+    let command = |started: i64| json!({ "kind": "shell", "status": "running", "time": { "started": started } });
+    *f.fake.jobs.lock().unwrap() = vec![command(1)];
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    // The Mission started this one: its agent waits for the result.
+    *f.fake.jobs.lock().unwrap() = vec![command(3)];
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    // For the next launch, it is an earlier one.
+    {
+        let mut store = f.engine.store.lock().unwrap();
+        let pass = store.current_pass(&f.mission).unwrap().unwrap().id;
+        store.close_pass(&pass, PassOutcome::Completed, "", MissionStatus::Completed, 8).unwrap();
+        store.open_pass(&f.mission, &Trigger { kind: "manual".into(), cause: None }, 9).unwrap();
+    }
+    f.fake.jobs.lock().unwrap().push(json!({ "kind": "subagent", "status": "running", "time": { "started": 1 } }));
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    f.fake.jobs.lock().unwrap().pop();
+    f.tick().await;
+    assert_eq!(f.sends(), 2);
 }
 
 #[tokio::test]
@@ -572,13 +727,17 @@ async fn any_conversation_manages_the_missions_of_its_project() {
     f.tick().await;
     let ask = async |tool: &str, input: Value| f.call(SESSION, tool, input).await["structuredContent"].clone();
     let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
-    let created = ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
+    let created =
+        ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
     assert_eq!((&created["status"], &created["playbook"]), (&json!("idle"), &json!("debug")), "{created}");
     let id = created["id"].clone();
     let revision = created["revision"].as_i64().unwrap();
     let old = ask("update", json!({ "mission": id, "revision": revision - 1, "title": "OLD" })).await;
     assert!(old["title"].is_null(), "{old}");
-    for wrong in [json!({ "mission": id, "title": "BLIND" }), json!({ "mission": id, "revision": revision, "template": "custom" })] {
+    for wrong in [
+        json!({ "mission": id, "title": "BLIND" }),
+        json!({ "mission": id, "revision": revision, "template": "custom" }),
+    ] {
         assert_eq!(f.call(SESSION, "update", wrong).await["isError"], true);
     }
     let changed = ask("update", json!({ "mission": id, "revision": revision, "title": "NEW" })).await;
@@ -633,7 +792,7 @@ async fn a_conversation_at_work_brings_the_tools_to_its_directory() {
     std::fs::create_dir_all(&place).unwrap();
     *f.fake.place.lock().unwrap() = place.clone();
     let event = json!({ "data": { "sessionID": SESSION } });
-    super::manage::seen(&f.app, "session.execution.started", &event);
+    crate::tool_link::seen(&f.app, "session.execution.started", &event);
     f.engine.tick(&f.app).await;
     assert!(f.engine.links.live.contains_key(place.to_str().unwrap()));
     f.app.inner.lock().unwrap().workspaces.clear();
@@ -674,9 +833,15 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let body = json!({ "objective": "O", "start": true, "requestId": "req-early" });
     let early = http(Method::POST, String::new(), body).await.1;
     let read = http(Method::GET, format!("/v3/{}", early["missionID"].as_str().unwrap()), json!({})).await.1;
-    let body = json!({ "requestId": "req-early-stop", "action": "stop", "expectedRevision": read["mission"]["revision"] });
-    let (status, stopped) = http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
-    assert_eq!((status, &stopped["mission"]["coordinatorSessionId"]), (Status::OK, &early["coordinatorSessionId"]), "{stopped}");
+    let body =
+        json!({ "requestId": "req-early-stop", "action": "stop", "expectedRevision": read["mission"]["revision"] });
+    let (status, stopped) =
+        http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
+    assert_eq!(
+        (status, &stopped["mission"]["coordinatorSessionId"]),
+        (Status::OK, &early["coordinatorSessionId"]),
+        "{stopped}"
+    );
 
     f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
     f.stop("", "");
@@ -689,7 +854,10 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let read = async || http(Method::GET, format!("/v3/{id}"), json!({})).await.1["mission"].clone();
     let mission = read().await;
     let node = &mission["nodes"][0];
-    assert_eq!((&node["status"], &node["brief"], &mission["sessionID"]), (&json!("running"), &json!("BRIEF"), &json!(session)));
+    assert_eq!(
+        (&node["status"], &node["brief"], &mission["sessionID"]),
+        (&json!("running"), &json!("BRIEF"), &json!(session))
+    );
     let control = async |action: &str, revision: &Value| {
         let body = json!({ "requestId": format!("req-{action}"), "action": action, "expectedRevision": revision });
         http(Method::POST, format!("/{id}/control"), body).await

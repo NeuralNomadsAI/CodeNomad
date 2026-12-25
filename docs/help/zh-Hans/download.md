@@ -1,6 +1,6 @@
 # 下载 CodeNomad
 
-免费开源（MIT）。桌面应用内含 `codenomad-rs` 并连接到 OpenCode 服务；请先查看[要求](install.md#requirements)。
+免费开源（MIT）。桌面应用内含 `codenomad-rs` 并连接到你的 OpenCode 服务；请先查看[要求](install.md#requirements)。
 
 ## 桌面及移动应用 {#desktop}
 
@@ -13,16 +13,16 @@
 | 平台 | 下载 | 说明 |
 | --- | --- | --- |
 | Windows 10 或更高版本 | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
-| macOS 14 或更高版本（按配置隔离预览） | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad.app`；内置预览使用 WKWebView。 |
+| macOS 14 或更高版本（预览按数据配置文件隔离） | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad.app`；内置预览使用 WKWebView。 |
 | Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
 | Android 8.0（API 26）或更高版本 | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
 | iPhone 和 iPad | [最新版本](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 未签名的 `CodeNomad-ios-<version>-unsigned.ipa`；参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
-桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。Windows、macOS 和 Linux 均支持代理原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎原生限制。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。[各平台详情](install.md#desktop-downloads)。
+桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。在所有系统上，智能体都能在预览中打开和读取网页；[点击、输入和截图](browser-sidecars.md#signins-automation)需要 Windows。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。[各平台详情](install.md#desktop-downloads)。
 
 ## 独立 Rust 服务器 {#standalone-server}
 
-若要无界面安装 CodeNomad，请下载对应平台的归档包。每个归档包都包含 `codenomad-rs`、网页界面和插件。
+若要无界面安装 CodeNomad，请下载对应平台的归档包。每个归档包都包含 `codenomad-rs` 和网页界面。
 
 | 平台 | 下载 |
 | --- | --- |
@@ -30,7 +30,7 @@
 | macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
 | Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装最新稳定版服务器（如需预览版，请设置 `CODENOMAD_UPDATE_FEED=preview`，或在 macOS 和 Linux 上通过管道传给 `sh -s -- --channel preview`），请运行以下脚本。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
+要用一条命令安装最新稳定版服务器，请运行以下脚本（如需预览版，请设置 `CODENOMAD_UPDATE_FEED=preview`，或在 macOS 和 Linux 上通过管道传给 `sh -s -- --channel preview`）。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
 
 ```sh
 # Linux / macOS
@@ -50,7 +50,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 codenomad-rs serve --generate-token
 ```
 
-在 Windows 上使用一条命令安装后，请重新打开终端以加载用户 `PATH`。如有需要，在 PowerShell 中用 `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` 代替 `codenomad-rs`。在 macOS 和 Linux 上，默认符号链接为 `~/.local/bin/codenomad-rs`；若 `~/.local/bin` 不在 `PATH` 中，请使用该路径。macOS 和 Linux 上的安装脚本会保留原有 `PATH`。
+在 Windows 上使用一条命令安装后，请重新打开终端以加载用户 `PATH`。如有需要，在 PowerShell 中用 `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` 代替 `codenomad-rs`。在 macOS 和 Linux 上，安装脚本不会修改 `PATH`。如果 `~/.local/bin` 不在 `PATH` 中，请使用默认符号链接 `~/.local/bin/codenomad-rs`。
 
 [独立服务器](server.md#run)页面介绍首次登录、界面包位置、地址和认证；[要求](install.md#requirements)列出了 Git 和 OpenCode（服务器主机无需 Node.js 运行时）。
 

@@ -65,7 +65,7 @@ export function parseFixtureFlags(argv) {
 }
 
 export function createFixtureContext(flags, files) {
-  const recentProject = `project · ${directory}`
+  const recentProject = flags.local ? `project · ${directory}` : `project · Remote computer · ${directory}`
   const key = createHash('sha256').update(JSON.stringify(['',serverId,directory,false])).digest('hex')
   const recent = {key,profile:'',server:serverId,path:directory,sidecar:false,time:Date.now()}
   const entry = {id:'project-entry',title:'Project memory',type:'fact',text:'Project-only entry text',revision:'a'.repeat(64),createdAt:date,updatedAt:date,flagged:true}
@@ -111,8 +111,6 @@ export function createFixtureContext(flags, files) {
     autoExpandActiveSubsessions: undefined,
     followUpBehavior: undefined,
     transcriptSettings: {},
-    failEverythingOnce: false,
-    failConfigReadOnce: false,
     appearancePreferences: {mode:'light',light:{scheme:{id:'light'}}},
     stateWrites: [],
     notificationRouting: undefined,

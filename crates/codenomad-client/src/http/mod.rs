@@ -90,6 +90,8 @@ struct CapabilityState {
     message_meta: Mutex<MessageMetaTable>,
     session_errors: Mutex<crate::backend::SessionErrorTable>,
     window_filter: Arc<Mutex<Option<String>>>,
+    /// Workspaces whose last window said why their history can never be read.
+    history_unreadable: Mutex<std::collections::HashMap<String, crate::history::Unreadable>>,
     paired_device: AtomicBool,
     tls_pin_mismatch: AtomicBool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -250,6 +252,27 @@ impl Http {
     pub(crate) fn clear_etag_cache(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.6.etag_cache.clear();
+    }
+
+    pub(crate) fn history_unreadable(&self, workspace: &str) -> Option<crate::history::Unreadable> {
+        let known = self.6.history_unreadable.lock();
+        known
+            .unwrap_or_else(|e| e.into_inner())
+            .get(workspace)
+            .copied()
+    }
+
+    pub(crate) fn set_history_unreadable(
+        &self,
+        workspace: &str,
+        cause: Option<crate::history::Unreadable>,
+    ) {
+        let known = self.6.history_unreadable.lock();
+        let mut known = known.unwrap_or_else(|e| e.into_inner());
+        match cause {
+            Some(cause) => known.insert(workspace.to_owned(), cause),
+            None => known.remove(workspace),
+        };
     }
 
     pub fn window_filter(&self) -> Option<String> {

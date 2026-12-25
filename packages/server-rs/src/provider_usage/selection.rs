@@ -9,16 +9,17 @@ mod service;
 
 use serde_json::Value;
 
-pub(super) use before_send::after_step;
 pub(crate) use before_send::before_send;
+pub(super) use before_send::{Checked, after_step, before_restart, on_rate_refusal};
 pub(super) use credentials::build_credential;
 #[cfg(test)]
 pub(super) use credentials::display_email;
-pub(super) use native::{native_credentials, native_integration, native_provider};
+pub(super) use native::{native_credentials, native_integration, native_provider, native_session, native_session_list};
 pub(super) use quota::{ReadState, read_credential_quota};
 #[cfg(test)]
 pub(super) use quota::{definite_rejection, parse_codex_selection_quota, quota_outcome, quota_state};
 pub(super) use rotate::{Activation, Leave, Rotation};
+pub(super) use service::PendingGuard;
 pub(crate) use service::{AccountService, ConnectionState, ManualGuard};
 
 #[derive(Clone, Copy)]

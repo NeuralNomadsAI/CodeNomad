@@ -222,6 +222,16 @@ impl Display {
         self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
 
+    /// Binds the conversation's folder opened again under a new workspace: what the reader sees,
+    /// its place and open blocks, stays.
+    pub(crate) fn bind_reopened(&mut self, server: &str, workspace: &str, session: &str) {
+        let view = std::mem::take(&mut self.active);
+        let mut former = std::mem::take(&mut self.timeline);
+        self.bind(server, workspace, session);
+        self.active = view;
+        self.timeline.carry_search(&mut former);
+    }
+
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
         if !self
             .workspace

@@ -1,105 +1,87 @@
 # Fragen und Berechtigungen
 
-Native Fragen, Forms und Berechtigungsanfragen werden im Unterbrechungsdock direkt über dem Eingabefeld beantwortet, nicht in wartenden Werkzeugkarten im Verlauf.
+Ein Agent hält an, wenn er Ihre Antwort braucht: eine Frage, ein Formular zum Ausfüllen oder eine Berechtigung zum Freigeben. Die Anfrage erscheint direkt über dem Eingabefeld.
 
-## Anfrage finden und Quelle prüfen {#request-dock}
+## Eine Anfrage finden {#request-dock}
 
-1. Wählen Sie eine Unterhaltung mit **Eingabe erforderlich** / **Berechtigung erforderlich** oder klicken Sie auf das Projekt-Anfrageabzeichen, um das Dock an Ort und Stelle zu öffnen.
-2. Lesen Sie Anfrageart, Unterhaltungstitel und Herkunft vor dem Aufklappen oder Beantworten.
-3. Verwenden Sie bei mehreren wartenden Anfragen **Vorherige Anfrage** / **Nächste Anfrage**. Verwenden Sie **Unterhaltung anzeigen** nur, wenn Sie zur Quelle navigieren möchten.
+1. Wählen Sie eine Unterhaltung, die mit **Eingabe erforderlich** oder **Berechtigung erforderlich** markiert ist, oder klicken Sie auf die offenen Anfragen des Projekts.
+2. Lesen Sie, was gefragt wird und welche Unterhaltung fragt.
+3. Beantworten Sie sie. Bei mehreren Anfragen verwenden Sie **Vorherige Anfrage** und **Nächste Anfrage**.
 
-| Herkunft | Bedeutung und Verhalten |
+Eine Anfrage aus einer anderen Unterhaltung ist zunächst eingeklappt: Klappen Sie sie auf, um zu antworten, ohne Ihre zu verlassen, oder wählen Sie **Unterhaltung anzeigen**, um dorthin zu wechseln. **Anfragen einklappen** blendet sie nur aus: Nichts wird beantwortet oder abgelehnt.
+
+## Eine Frage oder ein Formular beantworten {#answer-questions-forms}
+
+1. Füllen Sie die Felder aus oder wählen Sie eine Option. Bei manchen Fragen können Sie eine eigene Antwort eintippen.
+2. Wählen Sie **Absenden**. **Abbrechen** sagt dem Agenten, dass Sie nicht antworten werden.
+
+Fragen erscheinen auch unter **Direkt** sowie in Telegram, Discord oder Slack, wenn diese [verbunden](direct.md#chat-apps) sind. Eine Antwort an einer Stelle schließt die Frage überall. Eine Frage, die gestellt wurde, während der CodeNomad-Server getrennt war, bleibt nur in CodeNomad. Manche Formulare haben **Externes Formular öffnen**; das führt in Ihrem Browser weiter.
+
+### Tastenkürzel und Details {#question-keys}
+
+- Außerhalb eines Textfelds wählt `1` bis `9` eine Option. Bei einer einzelnen Frage mit Einfachauswahl wird damit abgesendet.
+- `Shift+Enter` wählt aus, ohne abzusenden. `Enter` geht weiter oder sendet ab, sobald alles beantwortet ist.
+- In der eigenen Antwort fügt `Enter` eine Zeile ein, und `Ctrl+Enter` (`Cmd+Enter` unter macOS) sendet ab.
+- Direkt nach dem Erscheinen einer Frage reagieren die Sendetasten erst nach einem Moment, damit Sie nicht versehentlich antworten.
+- Bei Mehrfachauswahl trennen Sie eigene Werte mit Kommas.
+
+## Eine Berechtigung erteilen oder ablehnen {#permission-decisions}
+
+Aus einem Direkt-Thread oder einer Chat-App lässt sich keine Berechtigung erteilen.
+
+1. Lesen Sie den Befehl oder die Aktion und bei einer Dateiänderung den Bereich **Angefordertes Diff**.
+2. Wählen Sie **Einmalig erlauben** oder **Ablehnen**. Bei **Ablehnen** können Sie schreiben, was stattdessen zu tun ist.
+
+| Wahl | Wirkung |
 | --- | --- |
-| Geöffnete Unterhaltung | Ihre Anfrage kann normal aufgeklappt werden |
-| Subagent mit **Aus …**-Elternangabe | Rekursive Nachfahren der geöffneten Unterhaltung gehören zum lokalen Kontext; die Elternherkunft bleibt sichtbar |
-| Andere Unterhaltung | Beginnt als kompakte Vorschau; ausdrücklich aufklappen, um ohne Verlassen der aktuellen Unterhaltung zu antworten |
-| Projektanfrage / Dienstanfrage | Ein Form kann ohne zugehörige Unterhaltung sein; es wird kein erfundener Unterhaltungslink angezeigt |
+| **Einmalig erlauben** | Erlaubt nur diese Anfrage. |
+| **Immer erlauben** | Erlaubt auch spätere passende Anfragen, so wie OpenCode sie speichert. Wird nur angezeigt, wenn möglich. Lesen Sie, was davon abgedeckt ist. |
+| **Ablehnen** | Lehnt diese Anfrage ab. Bereits Erledigtes wird nicht rückgängig gemacht. |
 
-**Anfragen einklappen** verbirgt den Inhalt; es verweigert, storniert oder beantwortet nichts. Ein aufgeklappter Editor verkleinert das Eingabefeld vorübergehend auf seine Mindesthöhe, ohne gespeicherte Größe oder Entwurf zu ändern. Sein Inhalt scrollt unabhängig von den festen Antwortaktionen.
+Hat die Anfrage den Fokus, erlaubt `y` einmalig, `Shift+A` immer, und `n` oder `Esc` lehnt ab.
 
-## Fragen und Forms beantworten {#answer-questions-forms}
+Ein langes Diff hat mehrere Seiten: Zustimmen können Sie erst, wenn Sie bis zur letzten gelesen oder alles kopiert haben. Schlägt eine Antwort fehl, warten Sie, bis die Anfrage aktualisiert ist, bevor Sie erneut antworten.
 
-1. Klappen Sie die gewünschte Anfrage auf und füllen Sie die Felder aus oder wählen Sie angebotene Antworten.
-2. Wenn ein Auswahlfeld eigene Antworten erlaubt, erscheint ein zusätzliches Feld für Ihre eigene Antwort. Bei einer nativen Frage mit Einfachauswahl wächst es über mehrere Zeilen und behält Zeilenumbrüche sowie Kommas wie eingegeben bei. Bei einem Mehrfachauswahlfeld trennen Sie eigene Werte durch Kommas. Beantworten Sie jede Pflichtfrage.
-3. Wählen Sie **Absenden**; verwenden Sie **Abbrechen** bei einer Frage oder einem Form nur, wenn Sie diesen nativen Abbruch beabsichtigen.
+### Geplante Aufgaben und Veröffentlichungen {#protected-permission-details}
 
-Native Fragen der Agenten erscheinen auch unter **Direkt** im Thread ihrer Unterhaltung: Füllen Sie dort dieselben Felder aus und wählen Sie **Absenden**. Eine Antwort oder ein Abbruch an einer Stelle schließt die Frage an beiden. Eine Frage, die bei gestopptem CodeNomad-Server gestellt wurde, erscheint nur im Dock.
+Manche Anfragen zeigen nur eine Zusammenfassung: die einer geplanten Aufgabe, die unbeaufsichtigt läuft, und die zum Veröffentlichen eines Artefakts. Wählen Sie **Details laden** und prüfen Sie dann:
 
-Außerhalb von Textfeldern einer aufgeklappten nativen Frage wählt `1`–`9` eine Option: Bei einer einzelnen Frage mit Einfachauswahl sendet die Ziffer sofort, bei Mehrfachauswahl schaltet sie eine Option um, und die nächste Ziffer fokussiert das eigene Antwortfeld. `Umschalt+Eingabe` wählt oder schaltet ohne Absenden um, und `Eingabe` geht weiter oder sendet, sobald jede Frage beantwortet ist. Im eigenen Antwortfeld einer Frage mit Einfachauswahl fügen `Eingabe` und `Umschalt+Eingabe` eine neue Zeile ein, und `Strg+Eingabe` / `Cmd+Eingabe` sendet aus jedem Feld. Nach dem Eintreffen, Ersetzen oder erneuten Öffnen einer Frage wird das Absenden per Tastatur 800 ms lang ignoriert, sofern Sie nicht vorher bewusst im Dock interagieren. Zeigersteuerung, Berechtigungen und andere Forms bleiben unverändert.
+- bei einer geplanten Aufgabe den Zeitplan und den genauen Befehl oder Code mit seinen Werkzeugen;
+- bei einer Veröffentlichung die **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), den Titel, den Anbieter und das Ziel.
 
-Native Fragetexte stellen einfaches, schreibgeschütztes Markdown (Hervorhebungen, Listen, Zitate, Inline-Code und einfache Codeblöcke) bis 10.000 Zeichen dar; der Text bleibt zum Kopieren als Klartext auswählbar, ohne interaktive Links, Kontrollkästchen oder externe Medien. Texte mit Links, Bildern, Tabellen, rohem HTML, Diagrammen oder größerem Umfang erscheinen vollständig als Klartext; andere Forms bleiben Klartext.
+Sie können zustimmen, sobald die Details geladen sind und Sie bei einem langen Befehl die letzte Seite erreicht haben. Sind die Details nicht verfügbar, können Sie nur **Ablehnen**.
 
-Teilantworten und Ablehnungsentwürfe überstehen Warteschlangenaktualisierungen und Unterhaltungsnavigation im laufenden Client. Sie sind keine übermittelte Entscheidung und garantieren keine Wiederherstellung nach dem Löschen von Client-Daten.
+## Frühere Entscheidungen prüfen {#permission-receipts}
 
-Einige Forms bieten **Externes Formular öffnen** für einen Browser-Ablauf. Folgen Sie den Anweisungen und kehren Sie zum Status zurück, statt eine geöffnete Seite als erfolgreiche Antwort zu betrachten. Beliebige Anbieter-/Authentifizierungs-Forms sind nicht zwangsläufig Unterhaltungsartefakte.
+Suchen Sie **Berechtigungsentscheidungen** neben der betreffenden Antwort oder **Berechtigungsentscheidungen der Sitzung** für die übrigen. Wählen Sie **Weitere Entscheidungen laden**, solange es angezeigt wird.
 
-Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Optionsbeschreibungen und unveränderten eigenen Text im Verlauf. **Andere Optionen** hält nicht ausgewählte Alternativen verfügbar. Diese abgeschlossenen Ergebnisse sind vom aktiven Dock getrennt.
+Diese Einträge sind nur zum Lesen. Suche, Kopieren und Export lassen sie aus, und mit dem Löschen der Unterhaltung werden sie entfernt. Entscheidungen, die fielen, während CodeNomad nicht lief, können fehlen.
 
-## Berechtigung erlauben oder ablehnen {#permission-decisions}
+## Festlegen, wie oft gefragt wird {#conversation-mode}
 
-1. Lesen Sie den angeforderten Vorgang, die Ressourcen und gegebenenfalls **Angefordertes Diff**. Prüfen Sie, welche Unterhaltung die Entscheidung erhält.
-2. Geben Sie optional eine Begründung für die Ablehnung oder eine sicherere Alternative ein.
-3. Wählen Sie **Einmalig erlauben** oder **Ablehnen**. **Immer erlauben** erscheint, wenn die Anfrage das Speichern einer Genehmigung zulässt.
+Öffnen Sie **Status → Berechtigungen** und wählen Sie einen Modus für die Unterhaltung:
 
-| Auswahl | Native Wirkung | Sicherheitsgrenze |
-| --- | --- | --- |
-| Einmalig erlauben | Genehmigt diese Berechtigungsanfrage | Keine pauschale Genehmigung unabhängiger zukünftiger Vorgänge |
-| Immer erlauben | Sendet die native dauerhafte Genehmigung für passende Anfragen im geltenden Sitzungskontext | Kein CodeNomad- oder betriebssystemweiter Vertrauensschalter; prüfen Sie die autorisierte Ressource/das Muster |
-| Ablehnen | Verweigert die Anfrage mit optionalem Feedback | Macht vor dieser Anfrage ausgeführte Arbeit nicht rückgängig |
+- **Autonom**: folgt den Berechtigungsregeln von OpenCode.
+- **Beaufsichtigt**: fragt zusätzlich, bevor der Agent Dateien bearbeitet oder Shell-Befehle ausführt.
 
-Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Diff-/Lesegrenzen und die Prüfung der Quellenidentität können eine Genehmigung verhindern, wenn der angeforderte Inhalt nicht überprüft werden kann. Aktualisieren und prüfen Sie die tatsächliche Anfrage vor der Genehmigung.
+Der beaufsichtigte Modus ist keine Sandbox. Für das Lesen von Dateien, den Zugriff außerhalb des Projekts und MCP-Werkzeuge gelten weiter eigene Regeln, Ablehnungsregeln bleiben wirksam, und gespeicherte Freigaben mit **Immer erlauben** zählen weiterhin.
 
-Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Warten Sie nach einer Zeitüberschreitung oder fehlgeschlagenen Antwort, bis das Dock die offene Anfrage aktualisiert hat, bevor Sie entscheiden, ob Sie noch einmal antworten.
+Der Modus gilt auch im OpenCode-Terminal. Ihre OpenCode-Konfigurationsdateien ändern sich nicht.
 
-### Geschützte Automatisierungs- und Veröffentlichungsdetails prüfen {#protected-permission-details}
+- Unteragenten teilen den Modus ihrer Hauptunterhaltung. Bereits laufende behalten ihre Regeln.
+- Eine Abzweigung hat ihren eigenen Modus.
+- Ist der Modus nicht bestätigt, wählen Sie **Berechtigungen neu laden**.
 
-Geschützte Anfragen für geplante unbeaufsichtigte Automatisierungen und Artefakt-Veröffentlichungen zeigen zunächst nur ihre Zusammenfassung (Vorgang, Ressourcen und gegebenenfalls **Bereich für „Immer erlauben“**). Klappen Sie das Dock auf und wählen Sie **Details laden** (oder nach einem Ladefehler **Erneut versuchen**), um die vollständigen Prüfdetails bei Bedarf abzurufen. Beim Einklappen des Docks, Wechseln der Anfrage, Aktualisieren, Trennen der Verbindung oder Ablehnen werden die geladenen Details wieder entfernt.
+Den Modus neuer Unterhaltungen legen Sie in den [Einstellungen](settings.md#new-conversation-permissions) fest.
 
-- **Unbeaufsichtigte Automatisierungen** zeigen den Hinweis **Geplante unbeaufsichtigte Ausführung**, den Namen unter **Automatisierung**, den **Auslöser** (`at`, `every` oder `cron` samt Zeitzone, sofern gesetzt) sowie entweder den genauen **Shell-Befehl** oder den genauen **Code** zusammen mit allen angegebenen **Werkzeugen**. Lange Befehle oder langer Code werden in Seiten aufgeteilt (**Vorherige Seite** / **Nächste Seite**) mit eigener Aktion **Befehl kopieren** / **Code kopieren**, getrennt von jedem **Angefordertes Diff**. Drücken Sie `Tab`, um den Fokus auf den Befehl, den Code, eine lange Werkzeugliste oder das Diff zu setzen, und scrollen Sie die angezeigte Seite mit den Pfeiltasten oder `Page Up`/`Page Down`.
-- **Artefakt-Veröffentlichungen** zeigen **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), **Titel**, **Anbieter** und **Ziel**.
+## Ihre „Immer erlauben“-Regeln ansehen {#saved-rules}
 
-Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben** bleiben bei geschützten Automatisierungs- und Veröffentlichungsanfragen auch nach dem Laden aller Details (und immer, wenn Details nicht verfügbar sind) deaktiviert. **Ablehnen** mit optionalem Feedback bleibt verfügbar.
+Öffnen Sie unter **Status → Berechtigungen** die **Regeln für „Immer erlauben“**, um zu lesen, was Sie für das Projekt freigegeben haben. Die Liste lässt sich dort nicht bearbeiten. **Gespeicherte Regeln neu laden** liest sie erneut ein. Das geht auch ohne geöffnete Unterhaltung und folgt sonst dem Worktree der geöffneten.
 
-## Berechtigungsbelege lesen {#permission-receipts}
+## Wenn eine Anfrage fehlt {#request-recovery}
 
-1. Suchen Sie **Berechtigungsentscheidungen** neben dem zugehörigen Verlaufsinhalt, auch bei ausgeblendeten nativen Werkzeugkarten.
-2. Öffnen Sie für Entscheidungen ohne Quellnachricht **Berechtigungsentscheidungen der Sitzung**.
-3. Wählen Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Verwenden Sie nach einem Lesefehler **Erneut versuchen**.
+1. Prüfen Sie, ob CodeNomad mit demselben Server und Projekt verbunden ist.
+2. Warten Sie: CodeNomad fragt OpenCode von selbst erneut nach offenen Anfragen.
+3. Erscheint **Wartende Fragen fehlen möglicherweise**, starten Sie CodeNomad neu.
 
-Belege erfassen bekannte Anfragen und Ressourcen, die bestätigte Entscheidung sowie verfügbare Gründe und Herkunft. **Entscheidung in CodeNomad** und **Automatische Entscheidung** kennzeichnen Antworten aus diesen Quellen. **Native Entscheidung** erfasst eine in OpenCode beobachtete Antwort auf eine Berechtigungsanfrage.
-
-Belege sind schreibgeschützte CodeNomad-Anmerkungen, keine nativen Nachrichten oder Berechtigungsregel-Editoren. Sie sind von nativer Vollverlaufssuche, Nachrichtenkopie und Export ausgeschlossen. Sie können während CodeNomads Offline-Zeit verpasste Entscheidungen nicht rekonstruieren; ein erfolgreiches Werkzeugergebnis ersetzt keinen fehlenden Beleg. Eine Sitzungslöschung entfernt deren Belege.
-
-## Berechtigungsmodus für Unterhaltungen {#conversation-mode}
-
-Wählen Sie eine Unterhaltung, öffnen Sie **Status → Berechtigungen** und klicken Sie auf einen Modus. Der eingeklappte Abschnitt zeigt den zuletzt bekannten Modus an.
-
-- **Autonom** — Befolgt die Berechtigungsregeln von OpenCode.
-- **Beaufsichtigt** — Fragt vor Dateiänderungen und Shell-Befehlen des Agenten nach. Globale Verbote sowie Verbote für das Projekt und die Unterhaltung bleiben für diese Aktionen wirksam; Erlaubnisregeln führen zu einer Anfrage. Passende, von OpenCode gespeicherte Genehmigungen über **Immer erlauben** gelten weiterhin.
-
-Beide Modi nutzen die Sitzungsregeln von OpenCode, auch in dessen Terminaloberfläche, wenn Sie dort dieselbe Unterhaltung im selben Dienst öffnen. Der Wechsel zu **Autonom** entfernt nur die für die Beaufsichtigung hinzugefügten Regeln. Die OpenCode-Konfigurationsdateien bleiben unverändert. CodeNomad genehmigt in keinem Modus Anfragen automatisch.
-
-Im Modus **Beaufsichtigt** gelten für Lesevorgänge, Zugriffe außerhalb des Projekts und MCP-Werkzeuge weiterhin eigene Regeln. Offene Anfragen behalten die Regeln, mit denen sie erstellt wurden.
-
-Bei einem Subagenten zeigt und ändert **Berechtigungen** den Modus der Hauptunterhaltung. Bestehende Subagenten behalten bei einem Moduswechsel ihre Regeln. Startet ein Subagent einen weiteren, übernimmt dieser die Regeln seines unmittelbaren Elternagenten.
-
-Eine verzweigte Unterhaltung übernimmt die Regeln ihrer Quelle und hat einen eigenen Modus. Kann CodeNomad nicht prüfen, welche Regeln zu entfernen sind, bleiben diese erhalten und Sie können weiterhin Nachrichten senden.
-
-Ist der Modus nicht bestätigt, wählen Sie **Berechtigungen neu laden**. Zum Festlegen des Startmodus siehe [Autonome Berechtigungen für neue Unterhaltungen](settings.md#new-conversation-permissions).
-
-## Gespeicherte Regeln für „Immer erlauben“ anzeigen {#saved-rules}
-
-Öffnen Sie **Status → Berechtigungen** und klappen Sie **Regeln für „Immer erlauben“** auf, um die gespeicherten **Immer erlauben**-Genehmigungen des Projekts schreibgeschützt anzuzeigen. Diese Ansicht funktioniert für jedes geöffnete Projekt, auch ohne ausgewählte Unterhaltung.
-
-- Die Liste wird erst geladen, wenn Sie **Regeln für „Immer erlauben“** aufklappen. Durch das Einklappen wird ein laufender Lesevorgang abgebrochen. Verwenden Sie **Gespeicherte Regeln neu laden** (oder **Erneut versuchen** nach einem Fehler) zum Aktualisieren.
-- Ist eine Unterhaltung einem verknüpften Worktree zugeordnet, liest CodeNomad die gespeicherten Regeln genau dieses Worktrees statt auf den Haupt-Checkout zurückzufallen.
-- **Keine gespeicherten Regeln für dieses Projekt.** erscheint nur nach einer bestätigten leeren Antwort. Verweigerter Zugriff, Authentifizierungsfehler, fehlende Serverunterstützung, geschlossene Projekte, zu große Listen und Lesefehler zeigen jeweils eigene Zustände an und leeren zuvor angezeigte Regeln.
-
-## Fehlende oder veraltete Anfragen wiederherstellen {#request-recovery}
-
-1. Prüfen Sie die Verbindungsanzeige und verbinden Sie sich erneut mit demselben Backend/Projekt.
-2. Lassen Sie die Wiederherstellung offene native Anfragen abgleichen; bekannte Anfragen und Entwürfe bleiben bei unvollständiger Abdeckung erhalten.
-
-Vorübergehende Wiederherstellungsfehler werden im Hintergrund ohne Benachrichtigung erneut versucht. Wenn das mitgelieferte OpenCode-Plugin wartende Anfragen nicht auflisten kann, erscheint pro Backend ein Hinweis im Browser-Tab, bis die Wiederherstellung gelingt.
-
-Eine unvollständige Antwort ist keine maßgebliche leere Warteschlange, und ein Hinweis auf ein fehlendes Plugin erlaubt keine Wiederholung eines Prompts, einer Antwort oder Freigabe. Konfigurationsneuladen kann native Forms/Berechtigungen abbrechen; verwenden Sie es nicht als routinemäßige Anfrageaktualisierung. Siehe [Fehlerbehebung](troubleshooting.md) und [OpenCode-Einrichtung](opencode.md).
+Anfragen liegen in OpenCode: Ein Neustart oder Neuladen kann sie verwerfen. Siehe [Fehlerbehebung](troubleshooting.md).

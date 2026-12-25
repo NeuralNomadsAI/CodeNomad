@@ -1,5 +1,5 @@
 //! Shared flight guards and display helpers for the Telegram, Discord and Slack
-//! disclosures inside Settings -> Remote Access.
+//! disclosures inside Settings -> Chat.
 use super::Preferences;
 use crate::backend::Backend;
 use codenomad_client::direct::DirectThreadSummary;

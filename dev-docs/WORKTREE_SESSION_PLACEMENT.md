@@ -114,13 +114,18 @@ registrations first, discovery only when they cannot prove the folder), one at a
 time per workspace and none for 10 s after a failure. An ambiguous layout, a
 configuration that may move a worktree (`core.worktree`, `core.bare`, includes), a
 Git environment override or a foreign owner waits for a scan.
-Writes, cleanup, pruning and strict media keep their fresh proof
-(`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
+Deleting, renaming and archiving a conversation change its row alone and prove its
+folder the same way, at admission and again under the mutation fence, without the
+opened folder's `exact_root_supported`. A session `PATCH` naming any field besides
+`title` and `archived` keeps the write proof, as do other writes, cleanup, pruning
+and strict media (`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
 Session and location reads also admit a folder inside a checkout, under that
 checkout's placement; a folder holding its own repository is refused.
 The project-filtered session list admits the same subfolders of a Git checkout, and
-rename, archive and delete of such a session take the ownership proof of a message
-sent to it (`packages/server-rs/src/worktrees/subfolder.rs`). A folder without Git
+a permissions change of such a session takes the ownership proof of a message
+sent to it (`packages/server-rs/src/worktrees/subfolder.rs`). Its export, import
+presence, context usage, background jobs and favorite accept it too
+(`conversation_proof`). A folder without Git
 lists its own directory only. Rune lists a root session found inside a checkout.
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
@@ -225,7 +230,8 @@ workspace before and after the private directory proof. An inventory
 revision change forces a retry; four invalidated attempts fail the read
 (`packages/server-rs/src/worktrees/ownership/media_path.rs`).
 
-Addressed session mutations require `exact_root_supported` before admission.
+Addressed session mutations require `exact_root_supported` before admission, except
+those of the conversation's row alone.
 For Git workspaces the proof checks the native Location and project against
 the opened physical checkout. It verifies the common Git directory and
 live identities of the opened and main checkouts independently of sibling

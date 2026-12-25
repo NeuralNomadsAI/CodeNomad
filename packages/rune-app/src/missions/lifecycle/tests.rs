@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    files::test_http::{Http, wait},
-    missions::Panel,
-};
+use crate::files::test_http::{Http, wait};
 use codenomad_client::{
     Wake,
     missions::{CalendarAction, RunState, Status},
@@ -23,13 +20,12 @@ fn source(occurrence: &str) -> Source {
 
 fn header(revision: u64, control: Option<Value>) -> MapHeader {
     serde_json::from_value(json!({
-        "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/fixture",
+        "root":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
             "excerpt":"Fixture","template":"custom","status":"active","coordinatorSessionId":"session",
-            "revision":revision,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
-        "collections":{},"tasks":{"page":{"order":"","offset":0,"end":0,"total":0,"counts":{},"reports":0},
-            "pins":[],"reportPins":[],"version":""},
+            "revision":revision},
         "control":control,
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 fn receipt(request: &LifecycleRequest, pending: u64, unconfirmed: u64) -> Value {
@@ -73,63 +69,6 @@ fn lifecycle_ack(request: &LifecycleRequest) -> Value {
     }
     json!({"mission":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
         "coordinatorSessionId":"session","revision":revision,"control":control}})
-}
-
-#[test]
-fn acknowledged_pause_settles_even_if_a_later_task_page_failed() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let backend = http.backend.clone();
-        let attest = tokio::spawn(async move { backend.attest_server().await });
-        http.accept()
-            .await
-            .reply(200, json!({"serverId":"server","apiContract":1}))
-            .await;
-        attest.await.unwrap().unwrap();
-        let (wake, done) = witness();
-        let mut panel = Panel::new(
-            http.backend.clone(),
-            Some("project".into()),
-            Default::default(),
-            wake.clone(),
-        );
-        let mut current = header(8, None);
-        current.tasks.page.total = 51;
-        current.tasks.page.order = "a".repeat(43);
-        panel
-            .detail
-            .fixture_snapshot_and_lookup(current, "task".into(), "key".into());
-        panel.detail.cancel_lookup();
-        panel.detail.snapshot.as_mut().unwrap().end = 50;
-        assert!(panel.detail.continue_tasks());
-        panel.detail.poll(
-            &http.backend,
-            "project",
-            "mission",
-            None,
-            &panel.reads,
-            &wake,
-        );
-        http.accept().await.reply(503, json!({})).await;
-        wait(done.recv()).await.unwrap();
-        panel.detail.poll(
-            &http.backend,
-            "project",
-            "mission",
-            None,
-            &panel.reads,
-            &wake,
-        );
-        assert!(panel.detail.failed);
-
-        let (source, _) = panel.control_source("a").unwrap();
-        let mut owner = Lifecycle::default();
-        let mut intent = Intent::new(&source, action(LifecycleAction::Pause, 7), None);
-        intent.acknowledged = Some(8);
-        owner.intents.insert(source.mission.clone(), intent);
-        panel.settle_controls("a", &mut owner, &[]);
-        assert!(owner.idle(&source, &panel.detail.snapshot.as_ref().unwrap().header));
-    });
 }
 
 #[test]

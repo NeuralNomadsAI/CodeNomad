@@ -1,6 +1,6 @@
 use codenomad_client::{
     live_voice::{LiveVoiceContext, LiveVoiceEngine},
-    settings::speech::{SpeechCapabilities, SpeechPlaybackSupport, speech_playback_support},
+    settings::speech::SpeechCapabilities,
     speech::save_live_voice_consent,
 };
 
@@ -112,11 +112,17 @@ pub(crate) fn record_consent(
 }
 
 fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {
-    if s.composer.live_voice.engine_read_failed || super::super::speech::capabilities_failed(s) {
+    let voice = s.composer.voice.tts_available(s);
+    if s.composer.live_voice.engine_read_failed
+        || !voice && super::super::speech::capabilities_failed(s)
+    {
         return Some(("voice.command.capabilitiesError", true));
     }
     if !s.composer.live_voice.engine_loaded {
         return Some(("voice.command.loading", true));
+    }
+    if voice {
+        return None;
     }
     let Some(caps) = super::super::speech::loaded_capabilities(s) else {
         return Some(("voice.command.loading", true));
@@ -128,12 +134,8 @@ fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {
     {
         return Some(("voice.command.setupPlayback", true));
     }
-    let mode = crate::settings::speech_playback_mode(s);
-    let format = crate::settings::speech_tts_format(s);
-    if speech_playback_support(mode, format, caps) != SpeechPlaybackSupport::Available {
-        return Some(("voice.command.unsupportedFormat", true));
-    }
-    None
+    // A configured server that cannot give the chosen mode or format.
+    Some(("voice.command.unsupportedFormat", true))
 }
 
 pub(super) fn live_unavailable_key(

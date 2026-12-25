@@ -1,48 +1,25 @@
 use super::probes::permission_error_key;
 use super::*;
 use crate::platform;
-use codenomad_client::{bounded, settings::speech::SpeechPlaybackMode};
+use codenomad_client::bounded;
 use rune::TextEdit;
 use std::sync::Arc;
 
 #[test]
-fn audit_prefs_voice_reverted_endpoint_does_not_clear_a_later_server_key() {
-    let mut sp = Speech::default();
-    let mut saved = SpeechSettings {
-        has_api_key: true,
-        base_url: Some("https://a.test".into()),
-        ..Default::default()
-    };
-    sp.drafts.sync_unedited(&saved, None);
-    for url in ["https://a.test/x", "https://a.test"] {
-        sp.drafts.shared_base_url.edit = TextEdit::new(url);
-        sp.drafts.on_text_change(TextField::SharedBaseUrl);
-    }
-    assert!(sp.pending_patch(&saved).is_none());
-    saved.base_url = Some("https://b.test".into());
-    sp.drafts.sync_unedited(&saved, None);
-    sp.drafts.playback_mode = Some(SpeechPlaybackMode::Buffered);
+fn typed_voice_survives_refreshes_and_never_follows_to_another_provider() {
+    let mut voice = voice::VoiceDraft::default();
+    voice.sync("openai", "alloy");
+    assert!(voice.patch("ttsVoice").is_none());
+    voice.edit = TextEdit::new("nova");
+    voice.sync("openai", "alloy");
     assert_eq!(
-        sp.pending_patch(&saved),
-        Some(serde_json::json!({"speech":{"playbackMode":"buffered"}}))
+        voice.patch("ttsVoice"),
+        Some(serde_json::json!({"soundProviders": {"openai": {"ttsVoice": "nova"}}}))
     );
+    voice.sync("local", "af_sky");
+    assert_eq!(voice.edit.text, "af_sky");
+    assert!(!voice.dirty());
 }
-
-#[test]
-fn audit_prefs_voice_failed_capabilities_refresh_keeps_confirmed_voice() {
-    let mut sp = Speech::default();
-    sp.cached_caps = codenomad_client::settings::speech::parse_speech_capabilities(
-        &serde_json::json!({"available":true, "configured":true, "ttsVoice":"alloy"}),
-    );
-    sp.cap_state = CapState::Loaded;
-    sp.cap_error = true;
-    let mut prefs = Preferences::default();
-    prefs.fixture_server(serde_json::json!({"speech":{"ttsVoice":"nova"}}));
-    let wake: Waker = Arc::new(|| {});
-    sp.poll(&mut prefs, &wake, false);
-    assert_eq!(sp.drafts.tts_voice.edit.text, "nova");
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn audit_prefs_voice_api_input_test_does_not_test_local_hex() {

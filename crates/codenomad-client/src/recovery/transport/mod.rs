@@ -251,6 +251,7 @@ impl<'a> TransportLoop<'a> {
                 }
                 self.reader.initial_window = None;
                 ReadingLane::invalidate_connection(self.reading);
+                self.backend.forget_history_unreadable();
                 self.stream_gap = self.opened && self.attempts == 0;
                 self.opened = false;
                 self.connection_closed = true;
@@ -269,7 +270,7 @@ impl<'a> TransportLoop<'a> {
                     } else if self.attempts == 7 && self.reading.is_none() && !self.ever_opened {
                         // Only fail an unestablished direct transport; once established, SSE outages
                         // must not revoke HTTP send authority.
-                        publish(&self.out, &self.wake, Event::Failed).await;
+                        publish(&self.out, &self.wake, Event::Failed(false)).await;
                     }
                 }
             }
@@ -296,6 +297,7 @@ impl<'a> TransportLoop<'a> {
                 // history also reflects stream_offline for pagination buttons.
                 self.stream_gap = self.opened;
                 ReadingLane::invalidate_connection(self.reading);
+                self.backend.forget_history_unreadable();
                 self.reader.dirty = true;
                 self.reader.invalidate_inbox_flight();
                 self.reader.inbox_published = false;
@@ -636,7 +638,7 @@ impl<'a> TransportLoop<'a> {
             std::mem::take(&mut self.pending_shells),
         )
         .await;
-        publish(&self.out, &self.wake, Event::Failed).await;
+        publish(&self.out, &self.wake, Event::Failed(false)).await;
         Ok(())
     }
 }

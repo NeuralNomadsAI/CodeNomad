@@ -22,7 +22,16 @@ use rune::{Key, KeyEvent, Tx, edit::TextEdit};
 const DEBOUNCE: f64 = 0.250;
 const FIELD: &str = "history-search-query";
 const FOCUS: &str = "history-search-query/value/input";
-type Destination = (crate::backend::Backend, String, String, SearchHit, Row);
+/// The placement proof which scopes the saved copy of the conversation opened.
+type Proof = Option<(codenomad_client::backend::HistoryFence, String)>;
+type Destination = (
+    crate::backend::Backend,
+    String,
+    String,
+    SearchHit,
+    Row,
+    Proof,
+);
 
 struct Flight {
     _cancel: Sender<()>,
@@ -82,6 +91,11 @@ fn state(s: &mut State) -> &mut Search {
 
 pub(crate) fn available(s: &State) -> bool {
     visible(s)
+}
+
+#[cfg(test)]
+pub(crate) fn query_text(s: &State) -> &str {
+    &s.transcript_display.timeline.search.query.text
 }
 
 /// Whether the header Search icon is shown: stays visible even while a file, Git diff,
@@ -205,6 +219,13 @@ pub(crate) fn invalidate(s: &mut State) {
     }
 }
 
+/// Results of a search carried to a new connection are read again.
+pub(super) fn rebound(s: &mut State) {
+    if state(s).open {
+        invalidate(s);
+    }
+}
+
 fn set_highlight(s: &mut State, next: Option<SearchHit>) {
     if next.is_some() || s.transcript_display.search_highlight.is_some() {
         super::structure_changed(s);
@@ -312,8 +333,19 @@ pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {
-    s.blank_cleanup.is_deleting_session(project_id, session_id)
+    s.being_deleted(session_id)
+        || s.blank_cleanup.is_deleting_session(project_id, session_id)
         || crate::workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
+}
+
+/// The result positions whose conversation is still offered.
+fn offered_hits(s: &State) -> Vec<usize> {
+    let page = s.transcript_display.timeline.search.page();
+    page.into_iter()
+        .flat_map(|page| page.hits.iter().enumerate())
+        .filter(|(_, hit)| !s.being_deleted(&hit.session))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 impl Search {
@@ -374,7 +406,7 @@ pub(super) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
 pub(crate) fn settle_destination_with(
     s: &mut State,
     tx: &mut Tx,
-    bind: impl FnOnce(&mut State, crate::backend::Backend, String, &str, String, &mut Tx),
+    bind: impl FnOnce(&mut State, crate::backend::Backend, String, &str, String, Proof, &mut Tx),
 ) -> bool {
     if !is_open(s) {
         return false;
@@ -398,14 +430,14 @@ pub(crate) fn settle_destination_with(
                     .is_some_and(|project| is_deleting_session(s, &project.id, &backend.session))
             });
             if !deleting
-                && let Ok((backend, title, slug, mut hit, row)) = destination
+                && let Ok((backend, title, slug, mut hit, row, proof)) = destination
                 && crate::workspace::can_change_session(s)
                 && !s.screen.launcher().is_some_and(|l| l.pending)
             {
                 match hit.landing(s, &[], &row, 0) {
                     Landing::Visible(..) => {
                         close(s);
-                        bind(s, backend, title, &slug, hit.message.clone(), tx);
+                        bind(s, backend, title, &slug, hit.message.clone(), proof, tx);
                         crate::preview::show_chat(s, tx);
                         hit.restore_pending = true;
                         set_highlight(s, Some(hit));
@@ -611,9 +643,9 @@ fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
 }
 
 fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
+    let offered = offered_hits(s);
     let model = state(s);
-    let count = model.page().map_or(0, |page| page.hits.len());
-    if count == 0 {
+    let (Some(&first), Some(&last)) = (offered.first(), offered.last()) else {
         if model.due.is_some()
             && model.flight.is_none()
             && !model.text.is_empty()
@@ -623,12 +655,12 @@ fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
             tx.wake_after(std::time::Duration::ZERO);
         }
         return;
-    }
+    };
     let index = match model.selected {
-        Some(i) if next => (i + 1) % count,
-        Some(i) => (i + count - 1) % count,
-        None if next => 0,
-        None => count - 1,
+        Some(i) if next => offered.iter().copied().find(|&at| at > i).unwrap_or(first),
+        Some(i) => offered.iter().copied().rfind(|&at| at < i).unwrap_or(last),
+        None if next => first,
+        None => last,
     };
     if let Some(hit) = model.page().and_then(|page| page.hits.get(index)) {
         tx.scroll_into_view(view::hit_key(hit));
@@ -712,8 +744,12 @@ fn open_result(s: &mut State, _: &mut Tx) {
             return;
         };
         let bind = async {
-            let (backend, session, slug) = backend
-                .bind_session_placed(&project, &hit.session, false)
+            // Before the read: a change during it expires the proof.
+            let fence = backend
+                .history_selection_candidate(&project, &hit.session)
+                .map(|candidate| candidate.history_fence());
+            let (backend, session, slug, stamp) = backend
+                .bind_history_selection(&project, &hit.session, false)
                 .await?;
             let codenomad_client::timeline::AnchorWindow::Loaded(page) =
                 backend.resolve_anchor(&hit.message, &[]).await?
@@ -725,7 +761,8 @@ fn open_result(s: &mut State, _: &mut Tx) {
                 .into_iter()
                 .find(|row| row.id == hit.message)
                 .ok_or("missing search destination")?;
-            Ok((backend, session.title, slug, target, row))
+            let proof = fence.map(|fence| (fence, stamp));
+            Ok((backend, session.title, slug, target, row, proof))
         };
         if let Some(result) = platform::reads::cancellable(&cancelled, bind).await
             && out.send(result).await.is_ok()

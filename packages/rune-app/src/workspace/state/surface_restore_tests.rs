@@ -305,3 +305,82 @@ fn scroll_capture_debounces_active_scroll_and_flushes_on_boundary() {
         assert_eq!(saved_scroll(&rt.state), 510);
     });
 }
+
+#[test]
+fn a_restored_tab_refused_for_an_outdated_opencode_comes_back_by_itself() {
+    let http = Http::attested("restore-server", &[]);
+    crate::platform::block_on(async {
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let (wake, woken) = crate::files::test_http::wake_channel();
+        let l = s.screen.launcher_mut().unwrap();
+        l.wake = wake;
+        l.connection = Some(http.backend.clone());
+        l.server_id = Some("restore-server".into());
+        let mut ui = Ui::new();
+        let mut snapshot = saved_tab(None, None, false);
+        // Without a local server, a tab comes back only on the server it names.
+        if let Tab::Workspace(saved) = &mut snapshot.tabs[0] {
+            saved.backend_id = Some("external".into());
+            saved.server_id = Some("restore-server".into());
+        }
+        ui.hydrate(snapshot);
+        ui.mark_ready();
+        s.workspace = Some(ui);
+
+        resume(&mut s, &mut rune::Tx::default());
+        let first = http.accept().await;
+        assert!(
+            first.header.starts_with("POST /api/workspaces "),
+            "{}",
+            first.header
+        );
+        first
+            .reply(
+                426,
+                serde_json::json!({"error": "opencode_update_required",
+                    "actualVersion": "2.4.2", "minimumVersion": "2.6.7"}),
+            )
+            .await;
+        let timeout = std::time::Duration::from_secs(3);
+        crate::files::test_http::wait_woken(&woken, timeout, "the refusal", || {
+            let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+            !s.screen.launcher().unwrap().pending
+        });
+
+        // The old service is read, then the restarted one: nothing to click.
+        for (service, daemon) in [("restart_required", "2.4.2"), ("ready", "2.6.7")] {
+            let status = http.accept().await;
+            assert!(
+                status
+                    .header
+                    .starts_with("GET /api/opencode/update?local=1 "),
+                "{}",
+                status.header
+            );
+            while woken.try_recv().is_ok() {}
+            status
+                .reply(
+                    200,
+                    serde_json::json!({"state": "ready", "serviceState": service,
+                        "currentVersion": "2.6.7", "daemonVersion": daemon}),
+                )
+                .await;
+            if service == "restart_required" {
+                woken.recv_timeout(timeout).unwrap();
+                let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+                crate::shell::notifications::focus_changed(&mut s, true, &mut rune::Tx::default());
+            }
+        }
+        crate::files::test_http::wait_woken(&woken, timeout, "the retry", || {
+            let _ = crate::launcher::poll(&mut s, &mut rune::Tx::default());
+            s.screen.launcher().unwrap().pending
+        });
+        let second = http.accept().await;
+        assert!(
+            second.header.starts_with("POST /api/workspaces "),
+            "{}",
+            second.header
+        );
+    });
+}

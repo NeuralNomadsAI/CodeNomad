@@ -43,44 +43,6 @@ fn create_programming_from_add_reuses_the_draft_after_a_lost_save() {
         let id = draft.calendar.as_ref().unwrap().calendar_id.clone();
         assert!(calendar_id_valid(&id));
         draft.start_on_creation = false;
-        panel.submit_one_time();
-        assert_eq!(
-            panel.one_time.create_draft_mut().unwrap().validation_error,
-            Some("missions.recurrence.profilesRequired")
-        );
-        // The refusal opens the profiles, which reads the catalog in three parallel requests.
-        let mut catalog = ["agent", "model", "provider"]
-            .map(|kind| format!("GET /workspaces/ws_1/instance/api/{kind} "))
-            .to_vec();
-        while !catalog.is_empty() {
-            let req = http.accept().await;
-            let index = catalog
-                .iter()
-                .position(|route| req.header.starts_with(route))
-                .unwrap_or_else(|| panic!("unexpected request: {}", req.header));
-            catalog.swap_remove(index);
-            req.reply(200, json!({"location":{"directory":"/repo"},"data":[]}))
-                .await;
-        }
-        wait(async {
-            while panel.one_time.catalog_loading {
-                ready.recv().await.unwrap();
-                panel.poll();
-            }
-        })
-        .await;
-        let draft = panel.one_time.create_draft_mut().unwrap();
-        for (role, agent) in [("coordinator", "build"), ("specialist", "general")] {
-            draft.set_role_agent(role, Some(agent.into()));
-            draft.set_role_model(
-                role,
-                Some(MissionModelRef {
-                    provider_id: "anthropic".into(),
-                    id: "sonnet".into(),
-                    variant: None,
-                }),
-            );
-        }
         let schedule = panel.calendar_criteria_mut().unwrap();
         schedule.criteria[0].primary = TextEdit::new("15 8 * * 1");
         schedule.criteria[0].secondary = TextEdit::new("UTC");
@@ -135,10 +97,8 @@ fn create_programming_from_add_reuses_the_draft_after_a_lost_save() {
             req.body["configuration"]["coordinatorSessionID"],
             "ses_coord"
         );
-        assert_eq!(
-            req.body["configuration"]["profiles"]["roles"]["specialist"]["agent"],
-            "general"
-        );
+        // Nothing was chosen under Agents and models: OpenCode's own defaults are used.
+        assert!(req.body["configuration"].get("profiles").is_none());
         assert_eq!(
             req.body["configuration"]["launch"]["when"],
             json!([

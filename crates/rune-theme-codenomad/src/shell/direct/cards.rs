@@ -1,17 +1,23 @@
 //! Direct channel cards, thread rows, filter bar, reply composer, and empty/status states.
-use super::{BADGE_HEIGHT, REPLY_INPUT_KEY, REPLY_SEND_KEY};
+use super::{BADGE_HEIGHT, REPLY_SEND_KEY};
 use crate::{
     Length, Space, TextRole,
     button::{Button, ButtonSurface},
     chip::{Chip, ChipTone},
+    composer,
     icon_button::{IconButton, IconButtonProfile},
+    interruption::SessionLayout,
     layout::{self, Layout},
+    live_voice::{CallStatus, status_line},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
+
+/// A prompt taller than this scrolls.
+const PROMPT_MAX_HEIGHT: f32 = 160.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -190,9 +196,9 @@ pub struct MessageCard<'a, S> {
     pub author: &'a str,
     pub kind_badge: Option<&'a str>,
     pub source_badge: Option<String>,
-    pub body: &'a str,
-    /// Shown in place of `body`.
-    pub form: Option<El>,
+    /// The text, or the form still waiting for an answer.
+    pub body: El,
+    pub copy: Option<El>,
     pub time: &'a str,
     pub delivery: Option<(DeliveryTone, &'a str)>,
     pub retry_label: Option<&'a str>,
@@ -278,6 +284,9 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
             .font(t.text_tight(TextRole::Small))
             .color(t.color("text-muted")),
     );
+    if let Some(copy) = card.copy {
+        meta = meta.child(rune::el().grow(1.0)).child(copy);
+    }
 
     let mut inner = col()
         .key(format!("direct-msg-{}", card.id))
@@ -288,12 +297,7 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         .fill(bg)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(meta)
-        .child(card.form.unwrap_or_else(|| {
-            text(card.body)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-primary"))
-                .wrap_anywhere()
-        }));
+        .child(card.body);
 
     if !card.choices.is_empty() {
         let mut choices_row = row().full_width().gap(xs).wrap().pt(xxs);
@@ -336,19 +340,58 @@ pub fn question_form(fields: El, error: Option<El>, actions: El) -> El {
     form.child(actions)
 }
 
+/// Turns the thread's microphone on and off.
+pub fn talk_button<S: 'static>(
+    label: &str,
+    on: bool,
+    invoke: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::toggle(&composer::icons::MIC, label, on)
+        .profile(IconButtonProfile::Compact)
+        .key("direct-talk")
+        .help(label)
+        .on_press_tx(invoke)
+        .build()
+}
+
+/// Picks files for the reply.
+pub fn attach_button<S: 'static>(
+    label: &str,
+    disabled: bool,
+    invoke: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::action(&composer::icons::PAPERCLIP, label)
+        .profile(IconButtonProfile::Compact)
+        .key("direct-attach")
+        .help(label)
+        .disabled(disabled)
+        .on_press_tx(invoke)
+        .build()
+}
+
+/// The prompt fills the footer edge to edge, its buttons beside its last line.
+#[allow(clippy::too_many_arguments)]
 pub fn reply_footer<S: 'static>(
-    input: rune_kit::TextInput,
+    editor: El,
+    label: &str,
+    focused: bool,
     send_label: &str,
     send_disabled: bool,
     error: Option<&str>,
     on_send: impl Fn(&mut S, &mut Tx) + 'static,
+    files: Option<El>,
+    attach: Option<El>,
+    talk: Option<El>,
+    status: Option<CallStatus<'_>>,
 ) -> El {
-    let dark_mode = layout::dark();
-    let touch = layout::touch_controls();
-    let t = tokens(dark_mode);
+    let t = tokens(layout::dark());
     let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
+    let height = t.length(if layout::touch_controls() {
+        Length::TouchTarget
+    } else {
+        Length::Control
+    });
 
     let send_btn = IconButton::action(&shell_icons::FORWARD, send_label)
         .profile(IconButtonProfile::Compact)
@@ -360,36 +403,46 @@ pub fn reply_footer<S: 'static>(
         .on_press_tx(on_send)
         .build();
 
-    let mut input = input.width(None).trailing(send_btn);
-    if touch {
-        input = input
-            .large()
-            .height(t.length(Length::TouchTarget).px() + 2.0);
-    }
-    let field = input
-        .build(&crate::field_kit(dark_mode))
-        .key(REPLY_INPUT_KEY)
-        .min_w(0.0);
-
-    let mut box_el = col()
-        .key("direct-reply-footer")
+    let mut actions = row().h(height.px()).center_y().gap(xs).pr(xs);
+    actions = actions.children(attach).children(talk);
+    let bounds = SessionLayout {
+        composer_min: height.px(),
+        composer_max: PROMPT_MAX_HEIGHT,
+        ..SessionLayout::default()
+    };
+    let field = layout::composer_field_with_status(
+        editor,
+        bounds,
+        focused,
+        |_, _| {},
+        None,
+        None,
+        false,
+        None,
+    );
+    let prompt = row()
         .full_width()
-        .px(md)
-        .py(sm)
-        .gap(xs)
-        .fill(t.color("surface-chrome"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-divider"));
+        .items_end()
+        .child(col().grow(1.0).shrink().min_w(0.0).child(field))
+        .child(actions.child(send_btn));
 
+    let mut box_el = composer::container_base(label).key("direct-reply-footer");
+    if let Some(status) = status {
+        let line = status_line("direct-talk-status", &status);
+        box_el = box_el.child(col().full_width().px(md).pt(xs).child(line));
+    }
     if let Some(err) = error {
         box_el = box_el.child(
             text(err)
                 .key("direct-reply-error")
                 .font(t.text_tight(TextRole::Small))
                 .color(t.color("status-error"))
-                .wrap_anywhere(),
+                .wrap_anywhere()
+                .px(md)
+                .pt(xs),
         );
     }
-    box_el.child(field)
+    box_el.children(files).child(prompt)
 }
 
 pub fn status_state<S: 'static>(

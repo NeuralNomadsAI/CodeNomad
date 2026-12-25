@@ -35,6 +35,8 @@ and [document settlement](../packages/rune-app/src/settings/preferences/document
 | Session model selection | Native model events trigger an authoritative session read. Refresh requests during a read or action coalesce into one follow-up. Only a reply from the current model generation can update the selection. | `crates/codenomad-client/src/recovery/transport/`, `packages/rune-app/src/agent/poll.rs`, `packages/rune-app/src/agent/session.rs` |
 | Provider Usage | Reads on visible demand. A change in connection authority, selected directory, provider or model clears quota data and cancels the pending read. A failed read clears the displayed quota. | `packages/rune-app/src/shell/status_usage.rs` |
 | Integration binding | The Integrations owner scopes detail reads to the current session and connection. Catalogue event hints coalesce over 300 ms with one trailing refresh; session epochs qualify binding and host-offer responses. | `packages/rune-app/src/settings/integrations/state.rs` |
+| Agent tool links | The server holds one `client-mcp` WebSocket per linked folder and per name: `missions` on the open projects and their folders at work, `codenomad` ([direct, session search and memory](AGENT_MEMORY.md#native-tool)) on the same ones while Missions run, else only on folders at work in the last 30 minutes, a send or an opened conversation included. A linked folder stays loaded in OpenCode. | `packages/server-rs/src/tool_link.rs` |
+| Browser attachments | The server holds one open `experimental.browser/attach` request per conversation, at most 16, [kept between turns](BROWSER_AUTOMATION.md). | `packages/server-rs/src/native_browser/` |
 | Missions | The directory and selected detail use separate read lanes. Detail transfers keep a bounded logical read budget; activity and further pages follow their own demand. See [Missions](MISSIONS.md). | `packages/rune-app/src/missions/directory/`, `packages/rune-app/src/missions/detail/` |
 
 The goal accepts a scoped native change snapshot in place, cancelling an older
@@ -233,8 +235,23 @@ leave a conversation mid-history and return. Compare three moments:
    an unhydrated disk stub or an uncached selection also runs the fast tail and
    promotes arrived prefetch rows into the pending preview while placement is in
    flight. The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
-   bookmark and usage. Keep the preview inert: static file chips, suspended
+   bookmark and usage. The copy holds the rows around the bookmark, so an older
+   page is painted again, the answer the reader stopped on included while still
+   being written. Until its read answers, live rows are held back as on any older
+   page (`Demand::publish_over`). A bookmark on a message replaces the latest window: it is not
+   prefetched, the history around it is read once bound. A copy which cannot open
+   at the bookmark (its row is not held, or the copy is prose only) is not
+   painted: other messages would show first, then jump. Keep the preview inert: static file chips, suspended
    observers, timeline and image reads, and no departing permissions.
+   A lost connection (CodeNomad or OpenCode) does not remove a visited
+   conversation: while `content_current()` holds, so no undo, pruning, move or
+   stopped workspace was received, it returns with its position as a preview
+   without authority. Leaving it offline still records where it was read, only
+   from a screen showing that scope, placement and filter, scrolled to its place.
+   Another server, a new login or a lost pairing clears the cache. Binding keeps
+   the rows the click showed: a placement proof outdated by a reconnection is read
+   again under the same copy, and a bound scope with no copy keeps what is on
+   screen, unless its content changed or another placement is proven.
 2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)
    is still provisional. Actions requiring live history wait for
    [synchronization](../packages/rune-app/src/chat/events/sync.rs), which can reuse unchanged rows.

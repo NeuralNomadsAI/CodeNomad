@@ -321,7 +321,7 @@ fn failed_reconnect_refresh_uses_the_healthy_agent_idle_read() {
 
     // The session point read settles before the history lane reports its failure.
     state.agent.as_mut().unwrap().running = false;
-    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    lane.events.try_send((0, 0, Event::Failed(false))).unwrap();
     assert!(poll_chat(&mut state, 8));
     assert!(state.phase == Phase::Ready);
     assert!(state.history_error);
@@ -438,7 +438,7 @@ fn retry_keeps_the_original_anchor_even_without_cached_rows() {
     };
     reader.resume(anchor.clone());
     let previous = lane.demand.current();
-    reader.failed();
+    reader.failed(false);
     state.reader = Some(reader);
     state.phase = Phase::Reconnecting;
     state.history_error = true;

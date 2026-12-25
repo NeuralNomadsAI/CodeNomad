@@ -67,5 +67,10 @@ pub fn read_preference(path: &Path) -> Result<Option<DictationEngine>, ()> {
         return Err(());
     }
     let engine = value.get("engine").and_then(Value::as_str).ok_or(())?;
-    DictationEngine::parse(engine).map(Some).ok_or(())
+    // `system` also named the removed SAPI engine, saved without this mark.
+    let marked = value.get("systemDictation") == Some(&Value::Bool(true));
+    DictationEngine::parse(engine)
+        .filter(|engine| marked || *engine != DictationEngine::System)
+        .map(Some)
+        .ok_or(())
 }

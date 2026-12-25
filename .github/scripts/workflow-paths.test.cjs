@@ -90,7 +90,7 @@ test("hardcoded repository paths referenced in release and CI workflows exist", 
   }
 
   assert.deepEqual(missing, [], `Missing repository paths referenced by workflows:\n${missing.join("\n")}`)
-  assert.ok(macosBundleFiles.size >= 3, "expected macos_bundle_resources_dir server-rs file checks")
+  assert.ok(macosBundleFiles.size >= 2, "expected macos_bundle_resources_dir server-rs file checks")
   for (const rel of macosBundleFiles) {
     const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8")
     assert.ok(

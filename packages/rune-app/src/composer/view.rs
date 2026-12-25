@@ -8,6 +8,7 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
+pub(crate) use attachments::device_chip;
 #[cfg(test)]
 pub(crate) use input::enter_shell_from_edit;
 pub(crate) use input::{changed, enter_shell_mode};
@@ -176,7 +177,9 @@ pub fn view(
         s.composer.shell_mode,
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
-    );
+    )
+    // From an older page nothing leaves: the field keeps the caret, a phone its keyboard.
+    .preserve_focus_on_press(s.history_detached);
     let voice_button = match s.composer.voice.mode {
         super::speech::Mode::Off => None,
         super::speech::Mode::Dictation => Some(super::speech::button(s)),
@@ -215,7 +218,14 @@ pub fn view(
         ))
         .child(footer)
         .children(
-            (retry || (s.history_error && s.phase != Phase::Failed)).then(|| {
+            crate::launcher::opencode_update::above_conversation(s)
+                .map(|notice| theme_composer::notice_slot("composer-opencode-update-slot", notice)),
+        )
+        .children(
+            // A history that can never be read says why above the transcript: no retry here.
+            ((retry || (s.history_error && s.phase != Phase::Failed))
+                && crate::timeline::history_unreadable(s).is_none())
+            .then(|| {
                 let label = t(if s.paging {
                     "rune.loading"
                 } else {

@@ -1,172 +1,156 @@
 # Conversations
 
-Les messages affichent du Markdown, des formules mathématiques LaTeX en Unicode, du code, des diffs et les images de résultats d’outils prises en charge. Les formules LaTeX en ligne (`$...$`, `\(...\)`) et en bloc (`$$...$$`, `\[...\]`) s’affichent en typographie Unicode lisible sans toucher aux montants monétaires, aux variables shell ni au code. Un patch portant sur plusieurs fichiers affiche les changements par fichier dans la limite d’affichage ; la copie de la sortie de l’outil inclut tous les fichiers. **Contenu des messages** change la visibilité sans supprimer les parties enregistrées ; [Historique](history.md#operation-reference) distingue les commandes d’affichage du nettoyage.
+Une conversation sert à demander quelque chose à un agent et à suivre son travail. Elle appartient à un dossier et garde son agent, son modèle et son brouillon. L’application l’appelle aussi une session.
 
-Les en-têtes de raisonnement et d’outils indiquent la durée de chaque étape, comptée en direct pendant son exécution ; les durées inférieures à une seconde ne sont pas affichées. Lorsque **Tokens** est affiché dans **Contenu des messages** (le préréglage **Tout** l’affiche), chaque message d’agent se termine par une seule ligne de tokens et de coût après son texte final. Cette ligne additionne le message et les messages contenant les outils et raisonnements que couvre son action **Supprimer les outils et raisonnements de cette réponse**, dans la transcription chargée ; dépliez-la pour les comptes de raisonnement et de cache.
+## Commencer ou reprendre une conversation {#navigate-conversations}
 
-## Diagrammes Mermaid {#mermaid}
+- Pour en commencer une, choisissez **Nouvelle session**. Elle démarre avec votre agent et vos permissions par défaut.
+- Pour en reprendre une, sélectionnez-la sous **Sessions**. Si la liste est longue, utilisez **Rechercher des sessions…**.
 
-Les organigrammes larges peuvent s’afficher de haut en bas pour tenir dans la largeur disponible.
+Une conversation que vous ne voyez pas peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
 
-CodeNomad dessine les blocs `mermaid` et `mmd` au fil des lignes reçues. Si une ligne ne peut pas être dessinée, le dernier diagramme valide peut rester visible jusqu’à la fermeture du bloc. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Les diagrammes d’architecture, kanban et de paquets affichent leur source. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
+## Écrire et joindre {#drafts-attachments}
 
-## Trouver des conversations et naviguer {#navigate-conversations}
+Écrivez dans le champ de message et appuyez sur Entrée pour envoyer. Maj+Entrée va à la ligne. Votre brouillon reste avec sa conversation quand vous en changez.
 
-1. Sélectionnez une ligne sous **Sessions**, ou utilisez **Nouvelle session** pour démarrer une conversation parente.
-2. Cliquez sur le chevron d’un parent pour déplier ou replier ses sous-sessions en conservant leurs badges. Déplié ou replié, le chevron affiche l’état le plus urgent de ses descendants : en attente de saisie, actif, en compactage ou inactif ; son libellé accessible les compte. Faites un clic droit dessus et choisissez **Marquer comme lu** pour effacer d’un coup les badges **Inactif** et **Interrompu** de la conversation et de toutes ses sous-sessions.
-3. Utilisez **Rechercher des sessions…**, **Sessions principales** / **Sous-sessions**, le filtre de worktree et le tri **Activité**, **Nom** ou **Worktree** pour réduire la liste. Dans les résultats de recherche, faites glisser le pointeur sur les cases des lignes pour sélectionner ou désélectionner plusieurs conversations d'un coup.
-4. Utilisez **Retour** et **Avancer** dans la barre latérale pour revisiter les conversations affichées.
+- **Fichiers et images de cet appareil** : collez-les, déposez-les, ou choisissez **Plus d’actions → Joindre un fichier…**. Jusqu’à 10 fichiers et 20 Mio au total.
+- **Fichiers du projet** : tapez `@` et une partie du nom. Ajoutez `#10-25` pour ne joindre que ces lignes.
+- **Un agent ou un skill** : tapez `@` et son nom.
+- **Une partie d’un message** : sélectionnez le texte, faites un clic droit, puis choisissez **Ajouter en citation** ou **Ajouter en code**.
 
-Cliquez sur un badge **Inactif** ou **Interrompu** (**Effacer**) pour l’acquitter sans ouvrir la conversation, ou appuyez sur Entrée/Espace lorsqu’il a le focus. À la souris ou au stylet, maintenez un badge et glissez sur les autres pour en effacer plusieurs ; le glissement tactile conserve le défilement. Les indicateurs d’activité et de saisie/permission en attente restent visibles. Consulter la session efface **Inactif** ; **Interrompu** exige un geste explicite d’effacement. Les acquittements sont enregistrés avec l’état des sessions de cette fenêtre ; une nouvelle interruption réaffiche le badge.
+Vérifiez les pièces jointes au-dessus de votre texte avant d’envoyer. Si un fichier est refusé, un message dit pourquoi et les autres restent.
 
-La navigation normale est hiérarchique ; les résultats de recherche/filtre sont des entrées à plat avec l’identité et le worktree propres à chaque conversation. Dans **Réglages → Général**, **Déplier automatiquement les sous-sessions** est activé par défaut. Les branches visibles de la conversation sélectionnée s’ouvrent quand des sous-sessions commencent à travailler, à compacter ou à attendre une réponse. Désactivez l’option pour empêcher l’activité d’ouvrir des branches ; le dépliage manuel et la navigation explicite restent disponibles. Les branches ouvertes, y compris automatiquement, sont mémorisées pour la restauration.
+### Détails sur les brouillons et les fichiers {#draft-details}
 
-Retour/Avancer est un historique de visites par onglet de projet et par fenêtre, pas l’ordre de la liste. **Session précédente** / **Session suivante** dans la palette parcourent plutôt la liste visible.
+- Les brouillons restent sur cet appareil. Si **Restaurer l’état précédent** est activé, l’application de bureau retrouve aussi leurs fichiers et leurs images après un redémarrage.
+- `@` trouve aussi les images, sons et vidéos déjà joints au brouillon, et insère un repère comme `[Image #1]` pour dire de laquelle vous parlez.
+- Après `@fichier#10-25`, **Tab** complète seulement le nom, et **Maj+Entrée** insère le chemin sans le texte. Un fichier peut être lu jusqu’à 5 Mio.
+- Cliquez sur **Agrandir l’image** pour la voir en grand. Les flèches affichent la suivante et **Échap** ferme.
+- **Plus d’actions → Effacer le texte du prompt** vide le brouillon.
 
-## Garder des conversations dans les favoris {#favorites}
+## Changer d’agent, de modèle ou de réflexion {#agent-model-thinking}
 
-Survolez une ligne de session ou placez-y le focus pour afficher ses actions. Sur écran tactile, elles sont visibles sans survol. Utilisez le bouton étoile ou, si la place manque, ouvrez **Plus d'actions** (⋯) et choisissez **Ajouter aux favoris** ou **Retirer des favoris**.
+Utilisez les sélecteurs sous le champ de message. Vous pouvez en changer à tout moment : le choix vaut dès votre prochain message, et la conversation continue avec son historique.
 
-Dans l’arbre, les demandes en attente de votre réponse passent en premier. Les favoris remontent uniquement parmi les sessions du même niveau et du même parent. Chaque branche garde son état ouvert ou replié. Dans la recherche, **Activité** donne la priorité aux favoris qui correspondent, y compris les sous-sessions affichées. **Nom** et **Worktree** suivent leur propre ordre.
+- **Agent** : sa façon de travailler. Plan et Build, par exemple, sont des agents.
+- **Modèle** : seuls apparaissent ceux que vous avez gardés visibles dans [Fournisseurs](providers.md#models).
+- **Réflexion** : le temps que le modèle passe à raisonner, quand il laisse le choix. Les nouveaux sous-agents reprennent ce niveau, sauf s’ils ont leur propre modèle.
 
-Dans la recherche de sessions, choisissez **Favoris uniquement**. **Afficher … résultats masqués** active les deux types de sessions sans changer la recherche, le worktree ni les autres filtres. **Réinitialiser** rétablit les filtres et le tri par défaut.
+## Écrire pendant que l’agent travaille {#follow-ups}
 
-Les fenêtres reliées au même serveur CodeNomad et ouvertes sur le même dossier partagent les favoris. Le nettoyage préserve les favoris et leurs ancêtres ; la suppression explicite reste possible.
+Inutile d’attendre. Un message envoyé pendant le travail s’affiche avec la mention **Injection en cours** : l’agent en tient compte en cours de route.
 
-## Exporter une conversation {#export-conversation}
+Pour qu’il soit traité après le travail en cours, choisissez **Plus d’actions → Mettre le message en file d’attente**, ou appuyez sur Alt+Entrée (Cmd+Maj+Retour sur macOS). Pour que ce soit toujours le cas, activez **Mettre les prompts envoyés en file d’attente** dans **Paramètres → Général** ; le même raccourci sert alors à injecter le message dans le travail en cours.
 
-Ouvrez la conversation, puis choisissez **Exporter la conversation (JSON)** dans la **Palette de commandes**. L’option **Masquer une partie des données sensibles** est cochée par défaut. Les identifiants, sous-chemins et permissions peuvent rester visibles. Vérifiez le fichier avant de le partager. Si vous décochez cette option, il peut contenir des messages privés, des commandes et des secrets.
+Tant qu’un message attend, vous pouvez le copier, le modifier, le retirer ou le faire passer d’un mode à l’autre.
 
-Choisissez **Exporter**, puis sélectionnez la destination ou, sur le Web, **Télécharger le JSON**. Le fichier contient les messages enregistrés par OpenCode, y compris ceux hors de l’historique visible. Les réponses, commandes shell et compactages en cours sont exclus. Les exports de plus de 32 Mio sont refusés.
+Pour arrêter l’agent, appuyez deux fois sur Échap ou choisissez **Arrêter la session**. Ce qu’il a déjà fait reste fait.
 
-## Importer une conversation {#import-conversation}
+## Annuler, rétablir ou bifurquer {#fork-errors}
 
-Choisissez **Importer une conversation…** dans la **Palette de commandes**, puis un fichier JSON exporté. La conversation s’ouvre dans le projet actuel avec vos réglages des nouvelles conversations : les permissions, l’agent et le modèle enregistrés dans le fichier sont ignorés. Une conversation que vous avez déjà reste inchangée. Les fichiers de plus de 32 Mio sont refusés.
+- **Annuler** revient avant l’un de vos messages. Choisissez **Annuler les changements jusqu’ici (supprime les messages)** sur ce message, ou tapez `/undo` pour le dernier. Son texte revient dans le champ de message pour que vous puissiez le corriger.
+- **Rétablir** remet ce que vous avez annulé, tant que vous n’avez pas envoyé de nouveau message : choisissez **Rétablir le dernier message** ou tapez `/redo`. Les fichiers reviennent aussi à leur état d’avant l’annulation : ce que vous y avez changé depuis est perdu.
+- **Bifurquer** ouvre une nouvelle conversation à partir du point choisi, sans toucher à l’originale. Choisissez **Bifurquer après ce message**.
 
-## Archiver et restaurer {#archive}
+**Annuler remet aussi les fichiers.** Tout fichier modifié pendant que l’agent travaillait après ce message, quel que soit l’auteur de la modification, revient à son état d’avant. Ce que vous, ou une autre conversation, y avez changé depuis est perdu aussi. Pour revenir en arrière sans toucher aux fichiers, bifurquez.
 
-Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.
+Il faut pour cela un dépôt Git. Dans un dossier sans Git, les fichiers restent tels quels. Ceux que Git ignore et les nouveaux fichiers de plus de 2 Mio aussi.
 
-Ouvrez **Rechercher des sessions…** et choisissez **Sessions archivées** ou **Toutes les sessions**. Les lignes portent la mention **Archivée** et proposent **Restaurer la session**. Activez **Sous-sessions** pour trouver les enfants indépendamment, y compris sous un parent archivé. **Sessions non archivées** filtre selon l’état propre à chaque conversation. Restaurez un ancêtre archivé pour retrouver sa branche inactive dans la navigation normale.
+Bifurquer copie la conversation, pas les fichiers : les deux conversations travaillent dans le même dossier. Pour séparer leurs fichiers, utilisez un [worktree](projects.md#select-create-worktree).
 
-## Choisir Agent, Modèle et Réflexion {#agent-model-thinking}
+## Quand une réponse échoue ou s’arrête {#failed-reply}
 
-1. Utilisez les sélecteurs d’agent et de modèle du pied de la zone de saisie avant l’envoi.
-2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut. Le niveau suit la conversation dans tous les onglets. Les nouveaux sous-agents en héritent sauf si un modèle leur est spécifiquement attribué.
-3. Envoyez le prochain prompt et vérifiez les métadonnées agent/modèle de la réponse pour diagnostiquer un résultat.
+- **Nouvelle tentative**, avec un compte à rebours : OpenCode réessaie tout seul. Attendez, ou arrêtez la session.
+- **Échec de l’envoi** : votre texte est toujours dans le champ de message. Lisez l’erreur, puis renvoyez.
+- **Reconnexion** : CodeNomad rattrape son retard. Rien n’est envoyé deux fois.
+- **Garder en brouillon** : CodeNomad n’a pas pu confirmer l’arrivée de votre message. Choisissez ce bouton pour vérifier. Vous pourrez renvoyer le message une fois que CodeNomad aura confirmé qu’OpenCode ne l’a jamais reçu.
 
-Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les profils de sous-agent portent un badge **sous-agent** dans le sélecteur d’agent et le sélecteur `@`. Les infobulles des sélecteurs indiquent leurs raccourcis.
+Un agent qui a échoué peut avoir déjà modifié des fichiers. Regardez dans [Fichiers](files.md) avant de redemander.
 
-Ces choix d’exécution concernent les envois suivants, pas les réponses antérieures. Lire un ancien passage dans la chronologie ne remplace pas les choix actuels de la zone de saisie par les métadonnées historiques. La visibilité des modèles, les favoris et les connexions fournisseurs se gèrent dans [Fournisseurs](providers.md).
+## Utiliser les commandes {#commands-shell}
 
-## Brouillons et pièces jointes {#drafts-attachments}
+Tapez `/` pour voir les commandes disponibles :
 
-Sélectionnez du texte dans un message, puis faites un clic droit sur la sélection. Sur téléphone, les actions apparaissent automatiquement. **Ajouter en citation** et **Ajouter en code** insèrent le texte au curseur ou remplacent la sélection dans le brouillon. **Copier** place uniquement le texte sélectionné dans le presse-papiers.
+- `/compact` : résume la conversation pour libérer du contexte. Les messages précédents restent lisibles.
+- `/undo` et `/redo` : reviennent en arrière, puis en avant.
+- `/btw` : [pose une question à part](#side-question).
+- `/goal` et `/automation` : [continuent jusqu’au résultat](#goal), ou [se lancent plus tard](#automations), si votre OpenCode les propose.
+- Vos propres [commandes](integrations.md).
 
-Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
+### Lancer vous-même une commande shell {#shell-mode}
 
-Survolez une image jointe pour l’aperçu, ou choisissez **Agrandir l’image** sur une image jointe ou une image d’outil.
-Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajuster l’image à la fenêtre. À l’échelle ajustée, utilisez **←** et **→** pour passer entre les images d’une même réponse ou d’un même groupe de pièces jointes. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
+Tapez `!` dans le champ de message vide, puis votre commande. Elle s’exécute aussitôt dans le dossier de la conversation, et son résultat s’y ajoute. Appuyez sur Échap pour sortir sans rien lancer.
 
-1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.
-2. Choisissez **Joindre un fichier…** dans le menu **Plus d'actions** de la zone de saisie, ou déposez ou collez, pour des fichiers de cet appareil ; ou tapez `@` pour sélectionner des fichiers du projet, agents ou compétences.
-3. Vérifiez les étiquettes des pièces jointes et retirez tout ce qui n’est pas destiné au prochain envoi.
+### Poser une question à part avec /btw {#side-question}
 
-| Entrée | Source et effet |
-| --- | --- |
-| Pièce jointe de l’appareil | Le sélecteur, le dépôt ou le presse-papiers lit des octets depuis l’appareil exécutant l’interface ; ce n’est pas un chemin serveur. Tapez `@` pour mentionner les pièces jointes image, audio ou vidéo déjà dans ce brouillon sous **Pièces jointes**, en insérant un marqueur tel que `[Image #1]` sans dupliquer la pièce jointe |
-| Référence de projet `@` | Résolue dans le projet/la Location de la conversation sur le backend, y compris son worktree. Ajouter `#7` ou `#10-25` puis sélectionner le résultat joint un instantané texte UTF-8 de ces lignes (lecture limitée à 5 Mio, comptée dans le budget de pièces jointes) ; **Tab** complète sans lire et **Maj+Entrée** conserve uniquement le chemin |
-| Mention d’agent | Joint la référence de l’agent sélectionné plutôt que de modifier les messages passés |
-| Compétence | Recherche les compétences de la Location par nom/description et joint une sélection de compétence retirable |
+Envoyez `/btw` et votre question pendant que l’agent travaille. La réponse s’ouvre dans sa propre fenêtre et n’entre pas dans la conversation. Le modèle répond à partir de la conversation, mais ne peut ni utiliser d’outils ni modifier de fichiers. Copiez ce que vous voulez garder : la fenêtre se vide quand vous passez à une autre conversation.
 
-Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
+## Travailler jusqu’à un objectif {#goal}
 
-Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
+Envoyez `/goal` et le résultat voulu, par exemple `/goal Tous les tests passent`. L’agent continue, tour après tour, jusqu’à ce qu’OpenCode juge l’objectif atteint.
 
-Envoyer un message ramène la conversation à la fin, même si vous étiez remonté plus haut. Sur ordinateur, l’envoi place le focus clavier sur la conversation : les flèches, les touches de défilement par page et Espace la font défiler ; taper un caractère revient à la zone de saisie avec ce caractère. **Effacer le texte du prompt** dans **Plus d'actions** (par défaut **Ctrl/Cmd+K**) efface le brouillon de la zone de saisie.
+**Statut** montre l’objectif, son avancement et les boutons pour le mettre en pause, le reprendre ou l’effacer. OpenCode le met aussi en pause quand vous arrêtez la session, quand une exécution échoue ou n’avance plus, quand le nombre maximal de tours est atteint, ou quand OpenCode redémarre. Reprenez-le pour continuer.
 
-Les brouillons sont un état de travail côté client, pas des messages natifs partagés. La restauration au démarrage peut conserver l’état de saisie pris en charge, mais ne considérez pas un brouillon non envoyé ou une pièce jointe comme une sauvegarde, ni comme disponible sur un autre appareil. Enregistrez le texte important avant d’effacer les données de démarrage ou de fermer un client dont la restauration est désactivée ; voir [Bureau](desktop.md).
+Pour un travail plus long partagé entre plusieurs agents, utilisez une [Mission](missions.md).
 
-## Ouvrir des fichiers depuis les réponses {#open-files-from-replies}
+## Lancer quelque chose plus tard ou régulièrement {#automations}
 
-1. Les réponses de l’agent lient des fichiers du projet par des chemins relatifs et absolus.
-2. Un chemin écrit en texte simple ou dans du code en ligne devient aussi un lien lorsque le worktree de la conversation est connu pour contenir le fichier, y compris des noms de fichiers dans tout système d'écriture ; les chemins inexistants restent en texte simple. Dans l'application de bureau, pour un projet sur cet ordinateur, les dossiers deviennent aussi des liens.
-3. Un clic simple ouvre le fichier lié dans l’aperçu du fichier, lu depuis le worktree de la conversation.
-4. Dans l'application de bureau, pour un projet sur cet ordinateur, l'aperçu du fichier garde les fichiers texte et les images qu'il sait afficher. Les dossiers, les autres fichiers (vidéos, PDF…), les chemins hors du worktree et les liens `file:` s'ouvrent avec votre système, comme toujours avec Ctrl/Cmd-clic et le clic milieu ; une erreur s'affiche s'ils ne peuvent pas être ouverts.
-5. Ailleurs, les clics modifiés (Ctrl/Cmd-clic, Maj-clic, clic milieu) et les liens hors du worktree de la session conservent le comportement normal des liens.
+Demandez-le à l’agent, ou utilisez `/automation`, par exemple pour vérifier une compilation toutes les heures. Le résultat arrive dans cette conversation.
 
-## Commandes et mode shell {#commands-shell}
+**Statut** liste les automatisations de la conversation. Vous pouvez y lancer l’une d’elles tout de suite, la mettre en pause, la modifier ou la supprimer. Celles qui lancent une commande ou attendent un événement se modifient en passant par l’agent.
 
-1. Tapez `/` et choisissez une commande personnalisée, puis saisissez ses arguments. Pour utiliser un brouillon comme arguments, tapez `/` au début du brouillon et choisissez la commande. Le texte après le curseur est conservé.
-2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide — ou pendant la lecture de la conversation avec une zone de saisie vide — pour lui donner le focus et entrer en **Mode shell**.
-3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
+Une automatisation appartient à une seule conversation. Pour un travail régulier qui demande un plan et plusieurs agents, utilisez une [Mission planifiée](missions.md#daily-schedules).
 
-Seuls les noms de commandes slash connus passent par le chemin des commandes personnalisées ; un `/text` inconnu est un prompt ordinaire. Les pièces jointes fichier/image ne sont pas envoyées par ce chemin et restent disponibles pour un prompt ultérieur ; le texte collé utilisé dans les arguments est résolu dans ceux-ci.
+## Voir ce qui tourne en arrière-plan {#background-jobs}
 
-Le mode shell exécute une demande shell native de session, et ne demande pas au modèle de proposer une commande. Il peut modifier des fichiers et démarrer des processus sur l’hôte d’exécution. Les paramètres d’environnement du profil s’appliquent avant le prochain prompt, la prochaine commande personnalisée ou demande shell ; ils ne redémarrent pas un service existant. Voir [Intégrations](integrations.md) et [Configuration d’OpenCode](opencode.md).
+Ouvrez **Statut** dans le panneau de droite :
 
-## Orienter, mettre en file et modifier les suivis {#follow-ups}
+- **Tâches en arrière-plan** : les sous-agents, images et vidéos en cours pour cette conversation. Sélectionnez une tâche pour ses détails, ou choisissez **Arrêter**.
+- **Shells en arrière-plan** : les commandes qui tournent encore dans ce dossier, comme un serveur de développement. Cliquez sur l’une d’elles pour lire sa sortie. **Arrêter et supprimer** y met fin.
 
-1. Dans **Paramètres → Général**, activez **Mettre les prompts envoyés en file d’attente** pour mettre en file les suivis envoyés pendant que la session travaille ; laissez-le désactivé (par défaut) pour orienter la tâche en cours.
-2. Pendant que la session travaille, envoyez un suivi avec ce comportement. Pour l’autre comportement, choisissez **Mettre le message en file d'attente** ou **Injecter maintenant** dans le menu **Plus d'actions** de la zone de saisie, ou utilisez le raccourci d’envoi alternatif (par défaut **Alt+Enter** sous Windows et Linux, **Cmd+Shift+Return** sous macOS ; voir [Raccourcis](shortcuts.md)).
-3. Dans la file de prompts, utilisez **Copier**, **Injecter maintenant**, **Remettre en file**, **Modifier le prompt en attente** ou **Retirer le prompt en attente** tant que l’entrée est encore en attente. Un prompt que CodeNomad n’a pas encore transmis à OpenCode propose les mêmes actions, sauf la modification.
+Pour libérer un agent bloqué par une longue commande, appuyez sur Ctrl+B (Cmd+B sur macOS) : la commande continue en arrière-plan.
 
-| Livraison | Effet |
-| --- | --- |
-| Orienter | Entrée d’orientation native pour l’exécution en cours |
-| Mettre en file | Suivi natif en file, conservé pour traitement ultérieur |
+## Ouvrir les fichiers cités par un agent {#open-files-from-replies}
 
-Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
+Cliquez sur un nom de fichier dans une réponse pour le lire à côté de la conversation. Dans l’application de bureau, Ctrl+clic (Cmd+clic sur macOS) l’ouvre plutôt avec votre système, pour un projet de cet ordinateur. Les dossiers et les fichiers que CodeNomad ne sait pas afficher s’ouvrent aussi de cette façon.
 
-Si l’envoi reste non confirmé après la tentative, choisissez **Garder en brouillon**. CodeNomad effectue une vérification : si la session est inactive et qu’OpenCode indique que le message portant cet identifiant exact est introuvable, vous pouvez renvoyer le brouillon. Si la session est toujours active, que le message est retrouvé ou que la vérification échoue, CodeNomad indique pourquoi l’envoi reste bloqué. Rien n’est envoyé automatiquement. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez la conversation et la file de messages avant de le renvoyer.
+## Organiser ses conversations {#organize}
 
-## Poser une question annexe avec /btw {#side-question}
+### Lire la liste {#session-list}
 
-1. Envoyez `/btw your question` dans une conversation existante, ou `/btw` pour ouvrir la fenêtre de question annexe.
-2. Lisez la réponse, utilisez **Copier la réponse**, ou choisissez **Annuler la question** pendant son attente.
-3. Fermez la fenêtre une fois terminé.
+Un agent peut confier une partie de son travail à un sous-agent, qui reçoit sa propre conversation, rangée sous la première. Cliquez sur le chevron pour afficher ou masquer ces sous-sessions.
 
-C’est une demande au modèle distincte utilisant le contexte de la session. Elle n’exécute pas de boucle d’outils, n’effectue pas d’actions et n’ajoute pas sa question/réponse à la conversation. Les pièces jointes fichier/image restent dans la zone de saisie ; le texte collé utilisé dans la question est inclus comme texte.
+- Les conversations marquées **En cours**, et celles en cours de compactage, sont occupées.
+- Une conversation qui attend votre réponse passe en tête de liste.
+- **Inactif** : l’agent a terminé depuis votre dernier passage. Ouvrir la conversation efface le badge.
+- **Interrompu** : le travail s’est arrêté avant la fin. Cliquez sur le badge pour l’effacer.
 
-La fenêtre de question annexe flotte en superposition non modale sur la conversation sans déplacer la zone de saisie ; appuyez sur **Échap** pour la fermer, puis envoyez à nouveau `/btw` pour rouvrir la dernière réponse sans nouvelle requête au modèle. Fermer annule une demande annexe en attente sans interrompre la session principale. Quitter la conversation active efface cette fenêtre éphémère ; copiez d’abord ce dont vous avez besoin.
+Pour effacer plusieurs badges, glissez dessus avec la souris, ou faites un clic droit sur un chevron et choisissez **Marquer comme lu**.
 
-## Continuer jusqu’à un objectif avec /goal {#goal}
+Vous pouvez filtrer par worktree ou par **Sessions principales** et **Sous-sessions**, et trier par **Activité**, **Nom** ou **Worktree**. Dans les résultats de recherche, glissez sur les cases pour sélectionner plusieurs conversations. **Retour** et **Avancer** vous ramènent à celles que vous avez visitées.
 
-1. Envoyez `/goal` suivi d’un objectif, par exemple `/goal Make every test pass`. La session continue de travailler, tour après tour, jusqu’à ce que le relecteur d’objectif d’OpenCode juge l’objectif atteint.
-2. Tant que la conversation a un objectif, **Statut** l’affiche sur une ligne au-dessus de **Tokens** : son état (**Actif**, **En pause** ou **Atteint**), l’objectif et les tours utilisés sur le maximum autorisé. Survolez l’objectif ou donnez-lui le focus pour le lire en entier, avec la raison du dernier changement, par exemple pourquoi l’objectif s’est mis en pause ou a été atteint.
-3. Utilisez **Mettre l'objectif en pause** ou **Reprendre l'objectif** sur cette ligne, ou envoyez `/goal pause` ou `/goal resume`. Utilisez **Effacer l'objectif** ou `/goal clear` pour supprimer l’objectif.
+Les sous-sessions s’affichent dans la liste quand elles se mettent au travail. Pour les garder repliées, désactivez **Déplier automatiquement les sous-sessions** dans **Paramètres → Général**.
 
-Un objectif appartient à sa conversation : les sous-sessions et les bifurcations commencent sans objectif. OpenCode met aussi un objectif en pause de lui-même quand vous arrêtez la session, quand une exécution échoue, quand il ne progresse plus, à sa limite de tours ou au redémarrage du service ; reprenez-le pour continuer. Mettre en pause ou effacer n’annule pas le travail déjà fait. Sans objectif, ou avec un service OpenCode qui ne prend pas en charge les objectifs, la ligne n’apparaît pas.
+### Favoris {#favorites}
 
-## Suivre les automations de la session avec /automation {#automations}
+Survolez une conversation et choisissez l’étoile. Les favoris passent en tête de liste, et le nettoyage les garde.
 
-1. Créez ou gérez des automations planifiées ou événementielles dans une conversation avec `/automation` (ou via les outils d’automation de l’agent).
-2. Tant que la conversation comporte des automations, **Statut** les affiche au-dessus de **Tokens** (sous **Objectif** lorsqu’un objectif est actif) : chaque ligne montre son état (**Active**, **En pause** ou **Terminée**), son nom, la prochaine exécution ou la règle, et le nombre d’exécutions. Les automations terminées restent repliées sous **Terminées (N)** jusqu’à ouverture.
-3. Survolez une ligne ou donnez-lui le focus pour lire son déclencheur, sa planification et sa dernière sortie, ou cliquez dessus pour ouvrir la fenêtre de détail. Utilisez **Exécuter maintenant** (pour les automations planifiées actives quand OpenCode le prend en charge), **Mettre l'automation en pause**, **Reprendre l'automation** ou **Supprimer l'automation** sur une ligne pour la piloter directement. Pendant une exécution, la ligne affiche **En cours** et masque **Exécuter maintenant**.
-4. **Modifier l'automation** change le nom, la planification, le prompt et l'expiration d'une automation de prompt programmée, en conservant son historique. Écrivez les dates comme `2027-01-31T09:00` ou `in 8 hours`, et videz **Expiration** pour la retirer. Les automations shell, code ou déclenchées par un événement se modifient par l'agent. Si l'automation a changé entre-temps, rien n'est enregistré.
+### Archiver {#archive}
 
-Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
+Choisissez **Archiver la session** pour retirer une conversation de la liste sans rien supprimer. Pour la retrouver, ouvrez **Rechercher des sessions…**, choisissez **Sessions archivées**, puis **Restaurer la session**.
 
-## Suivre les tâches en arrière-plan de la session {#background-jobs}
+### Exporter {#export-conversation}
 
-1. Ouvrez **Statut** dans le panneau droit lorsqu’une conversation est active et dépliez **Tâches en arrière-plan**, distinct de **Shells en arrière-plan** lié au worktree.
-2. Chaque ligne affiche une tâche d’arrière-plan hors shell (**Sous-agent**, **Image**, **Vidéo** ou **Mode Code**) avec son état (**En cours**, **Terminée**, **Échec** ou **Annulée**), son titre, une barre de progression réelle lorsqu’elle est transmise, la phase ou le message d’état et le temps restant estimé pendant l’exécution. Survolez une ligne, donnez-lui le focus, appuyez sur `Entrée` ou `Espace`, ou touchez-la pour lire ses détails complets bornés.
-3. Au-delà de 32 tâches, utilisez **Page précédente** et **Page suivante** pour parcourir toute la liste. Repliez **Tâches en arrière-plan**, masquez la section ou changez son ordre depuis **Personnaliser le panneau droit**.
+Ouvrez la palette de commandes et choisissez **Exporter la conversation (JSON)**. **Masquer une partie des données sensibles** est activé : l’option masque beaucoup, mais pas tout. Relisez le fichier avant de le partager. Une réponse encore en cours n’y figure pas.
 
-Une ligne en cours propose un bouton **Arrêter** qui arrête cette tâche sans confirmation ; la ligne affiche ensuite l’état indiqué par OpenCode. Si OpenCode ne sait pas annuler les tâches, le bouton est absent. La section démarre repliée, charge uniquement lorsque vous la dépliez pour la conversation active, se replie lors d’un changement de conversation, s’actualise sur les événements de mise à jour des tâches tant qu’elle est dépliée, affiche **Aucune tâche en arrière-plan.** lorsqu’elle est vide et propose **Réessayer** en cas d’erreur temporaire de lecture. Si un service OpenCode n’expose pas cette route, la section reste masquée.
+### Importer {#import-conversation}
 
-## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
+Choisissez **Importer une conversation…** dans la palette de commandes, puis le fichier exporté. Elle s’ouvre dans le projet actuel avec vos permissions, votre agent et votre modèle. Les fichiers sont limités à 32 Mio dans les deux sens.
 
-L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
+## Ce que montrent les messages {#message-display}
 
-1. Choisissez **Bifurquer après ce message** pour démarrer une conversation distincte à partir de ce point. La copie apparaît à la racine de la liste des sessions. L’originale reste intacte.
-2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** quand le dernier tour est chargé et qu’un message utilisateur peut être annulé, et **Rétablir le dernier message** quand une annulation est en cours.
-3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
+Les réponses affichent du texte mis en forme, du code, des diffs, des images et des formules. La réflexion et les outils indiquent leur durée. Pour voir plus ou moins de détails, utilisez **Contenu des messages** : il masque, il ne supprime jamais. Son préréglage **Tout** ajoute les tokens et le coût de chaque réponse.
 
-La bifurcation copie le contexte de conversation jusqu’au point sélectionné ; elle ne crée pas de worktree Git et n’isole pas les fichiers. Le retour en arrière n’est pas une simple navigation. Vérifiez les effets sur les fichiers et la limite d’annulation avant de continuer ; utilisez une bifurcation pour une discussion alternative sans réécrire le parcours initial.
+### Diagrammes {#mermaid}
 
-Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
-
-**Reconnexion** peut indiquer que CodeNomad rétablit le flux d’événements ou actualise l’historique de la conversation. Dans une conversation déjà chargée, vous pouvez envoyer des messages ordinaires pendant que l’historique se met à jour après la reconnexion, sauf si une demande de page plus ancienne était en cours lors de la déconnexion. Les actions qui utilisent l’historique, comme `/undo`, attendent la fin de l’actualisation. Un envoi refusé conserve le brouillon et affiche une erreur. Si un message reste non confirmé, vérifiez-le avec [**Garder en brouillon**](#follow-ups). Une commande slash non confirmée attend son accusé de réception. La reconnexion ne renvoie rien automatiquement.
-
-L’enregistrement automatique peut écarter les plus anciens accusés de réception en attente pour les messages ou commandes des conversations fermées. Ils ne bloquent alors plus l’envoi après un redémarrage.
+Les agents peuvent dessiner des diagrammes avec Mermaid. Choisissez **Afficher la source** pour lire le texte d’un diagramme. Le dessin se fait sur votre appareil. Les très grands diagrammes, et les types architecture, kanban et packet, montrent seulement leur source.

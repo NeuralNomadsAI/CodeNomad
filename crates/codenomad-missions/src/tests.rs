@@ -1,4 +1,5 @@
 mod calendar;
+mod old;
 mod parts;
 mod takeover;
 
@@ -811,7 +812,7 @@ fn a_pass_opens_once_before_anything_else() {
     let mission = store.create(&new, 1).unwrap();
     let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
     let run = store.running().unwrap().remove(0);
-    assert_eq!((run.session, run.opened), (None, false));
+    assert_eq!((run.session, run.opened), (None, None));
     let session = session_id(&pass.id);
     store.give_session(&pass.id, &session).unwrap();
     store.give_session(&pass.id, "ses_late").unwrap();
@@ -828,11 +829,11 @@ fn a_pass_opens_once_before_anything_else() {
         .unwrap();
     let again = store.prepare_opening(&pass.id, &session, "s1", 7).unwrap();
     assert_eq!(again, first);
-    assert!(!store.running().unwrap()[0].opened);
+    assert_eq!(store.running().unwrap()[0].opened, None);
 
     store.confirm_turn(&first.message, 8).unwrap();
     let run = store.running().unwrap().remove(0);
-    assert_eq!((run.session, run.opened), (Some(session), true));
+    assert_eq!((run.session, run.opened), (Some(session), Some(3)));
 }
 
 /// A relaunched Mission carries on from its results; a calendar only keeps what was left to do.
@@ -921,7 +922,7 @@ fn run(stalled: i64) -> Running {
         mission: String::new(),
         pass: String::new(),
         session: None,
-        opened: true,
+        opened: Some(0),
         stalled,
         failures: 0,
         waits: false,

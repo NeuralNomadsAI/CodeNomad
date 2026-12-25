@@ -1,71 +1,64 @@
-# CodeNomad kurulumu
+# CodeNomad'ı kurun
 
-`codenomad-rs` içeren masaüstü uygulamasını kurun, çalışan bir ana makineyle [mobil istemciyi](mobile.md) kullanın veya [bağımsız sunucuyu](server.md) çalıştırın. Paylaşılan hizmet ve geçmişi OpenCode yönetir.
+Uygulamayı kurun, OpenCode'un hazır olduğunu kontrol edin ve ilk klasörünüzü açın. Sisteminize uygun dosyayı [İndir](download.md) sayfasından alın.
 
-## Masaüstü indirmeleri {#desktop-downloads}
+## Uygulamayı kurun {#desktop-downloads}
 
-1. [İndirme sayfasını](download.md) veya [GitHub sürümlerini](https://github.com/NeuralNomadsAI/CodeNomad/releases) açın.
-2. İşletim sisteminize ve işlemcinize uygun paketi seçin.
-3. Yükleyiciyi çalıştırın, arşivi çıkarın veya AppImage'ı çalıştırılabilir yapın, ardından CodeNomad'i başlatın.
+| Sisteminiz | Yapmanız gereken |
+| --- | --- |
+| Windows | Yükleyiciyi çalıştırın. |
+| macOS | Arşivi çıkarın ve `CodeNomad.app` uygulamasını açın. macOS engellerse [masaüstü açılış sorunlarına](troubleshooting.md#desktop-launch) bakın. |
+| Linux | [AppImage'ı çalıştırılabilir yapın](#linux-install), sonra çalıştırın. |
+| Android | [APK'yı kurun](mobile.md#android-app), sonra CodeNomad çalıştıran bir bilgisayarla eşleştirin. |
+| iPhone, iPad | iOS 16 veya sonrası gerekir. [Uygulamayı yan yükleyin](mobile.md#ios-app), sonra aynı şekilde eşleştirin. |
 
-| Platform | Paket | Mimariler | Platform notları |
-| --- | --- | --- | --- |
-| Windows | Yükleyici (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 veya sonrası; gömülü önizlemeler WebView2 kullanır. |
-| macOS | Arşiv (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad.app` uygulamasını çıkarır; gömülü önizlemeler WKWebView kullanır (macOS 14+ sürümünde profil başına depolar). |
-| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) ve Ubuntu 24.04 (`arm64`, glibc 2.39+) üzerinde derlenmiştir; gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android | İmzalı APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md#android-app)). |
-| iPhone, iPad | İmzasız uygulama (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
+Windows, macOS ve Linux'ta uygulama kendi CodeNomad sunucusunu içerir; Node.js veya npm gerekmez. OpenCode ve Git ayrıca kurulur. [Web önizlemeleri ve ajanın tarayıcı işlemleri](browser-sidecars.md#signins-automation) sistemden sisteme farklılık gösterir.
 
-Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. Bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
+## Linux'ta kurulum {#linux-install}
 
-Başlatma sırasında engellenen doğrulanmış bir indirme için bkz. [platform sorunlarını giderme](troubleshooting.md#desktop-launch). Asla güvenilmeyen bir arşivi yalnızca bir uyarıyı atlamak için çalıştırmayın.
-
-## Linux üzerine kurulum {#linux-install}
-
-İndirilen AppImage dosyasının bulunduğu klasörde gerçek mimariyi (`x64` veya `arm64`) ve sürümü yazın:
+İndirdiğiniz dosyanın klasöründe, gerçek işlemci mimarisini (`x64` veya `arm64`) ve sürümü yazarak şunu çalıştırın:
 
 ```sh
 chmod +x CodeNomad-linux-x64-<version>.AppImage
 ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
-FUSE kullanılamıyorsa AppImage'ın çıkarma ve çalıştırma modunu kullanın:
+FUSE yoksa şöyle çalıştırın:
 
 ```sh
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux grafik sürücüsü veya FUSE başlatma sorunları için bkz. [Linux grafikleri ve FUSE](troubleshooting.md#linux-graphics).
+Görüntü veya FUSE hataları için [Linux grafikleri ve FUSE](troubleshooting.md#linux-graphics) bölümüne bakın.
 
-## Gereksinimler {#requirements}
+## İlk açılış {#first-launch}
 
-| Gereksinim | Nerede bulunması gerektiği | Mevcut gereksinim |
-| --- | --- | --- |
-| OpenCode CLI | Geçerli olduğu yerde seçilen WSL dağıtımı da dahil olmak üzere seçilen yürütme ana bilgisayarı | Minimum **2.4.2**; **2.6.7** önerilen/uygun hedeftir. Daha yeni veya özel sürümler, test edilmemiş sürüm yasağı yerine sözleşme doğrulamasından geçer. |
-| Git | CodeNomad arka uç hesabının `PATH` değişkeni | Depo kimliği, Git işlemleri ve çalışma ağaçları için gereklidir. CodeNomad ile birlikte gelmez. |
-| Çalışma alanı klasörü | Arka uçtan erişilebilen disk | Uzak bir tarayıcı veya telefon tarafından çıkarılan yerel cihaz klasörü değil, açıkça açılmış bir fiziksel klasör. |
-| Derleme araç zinciri *(yalnızca kaynak derlemeleri)* | Derleme ana bilgisayarı | Paketleme ve yardım betikleri için Rust `1.99.1`, Git ve `.opencode-bun` dosyasında sabitlenen OpenCode yerleşik Bun'ı; bkz. [Kaynaktan derleyin](support.md#build-from-source). Masaüstü sürümleri, bağımsız `codenomad-rs` ikili dosyaları ve kaynak derlemeleri Node.js veya npm gerektirmez. |
+1. **OpenCode'u kontrol edin.** **Ayarlar → OpenCode** bölümünü açın. OpenCode yoksa **OpenCode'u kur ve başlat** seçeneğini seçin. Sizinki 2.6.7'den eskiyse orada önerilen güncellemeyi veya değiştirmeyi kullanın.
+2. Git yoksa **Git'i kurun** (bkz. [gerekenler](#requirements)).
+3. **Ayarlar → Sağlayıcılar** bölümünde **bir model sağlayıcısı bağlayın**: bkz. [sağlayıcı bağlama](providers.md#connect).
+4. **Bir klasör açın.** Boş sekmede **Gözat** altından **Bu bilgisayar** seçeneğini seçin, projenizin klasörünü belirleyin ve **Aç** seçeneğini seçin.
 
-Windows'ta, komut satırı/üçüncü taraf erişimi etkinleştirilmiş olarak [Windows için Git](https://gitforwindows.org/) yükleyin. Kullanıcı tarafından yazılabilen, kullanıcı başına kurulum yeterlidir. macOS/Linux'ta [Git'in platform talimatlarını](https://git-scm.com/downloads) kullanın.
+Ardından bir [konuşma](conversations.md) başlatmak için **Yeni Oturum** seçeneğini seçin.
 
-`PATH` değişkenini değiştirdikten sonra, masaüstü uygulamasından tamamen çıkıp yeniden başlatın veya amaçlanan hesap altında bağımsız arka ucu yeniden başlatın. Bir tarayıcının yeniden yüklenmesi arka uç ortamını güncellemez. Yalnızca WSL içinde bulunan Git, Windows arka ucunun Git gereksinimini karşılamaz.
+OpenCode çok eski olduğu için bir klasör açılmıyorsa **OpenCode Ayarlarını Aç** seçeneğini seçin, güncelleyin, sonra **Yeniden dene** seçeneğine basın. Belirli bir kurulumu seçmek veya OpenCode hizmetini yeniden başlatmak için [OpenCode kurulumu](opencode.md) sayfasına bakın.
 
-Git olmadan, yine de fiziksel bir klasörü açabilir ve aracıdan kurulum yardımı istemek de dahil olmak üzere yalnızca dizin konuşmalarını kullanabilirsiniz. Depo/çalışma ağacı işlemleri kullanılamaz; oturum erişimi tam olarak bu klasörle sınırlı kalır. Aracının yürütme ana bilgisayarı arka uç ana bilgisayarından farklı olabilir; bu nedenle Git'i yalnızca aracının kabuğu için değil, arka uç için de yükleyin.
+## Gerekenler {#requirements}
 
-## İlk başlatmada OpenCode'u seçin {#first-launch}
+- Klasörlerinizin bulunduğu bilgisayarda **OpenCode 2.6.7 veya sonrası**. Daha yeni [sürümler](opencode.md#versions) de çalışır.
+- Worktree'ler, değişiklikler ve commitler için aynı bilgisayarda ve `PATH` içinde **Git**. CodeNomad Git'i içermez. Git olmadan da [ajanlarla konuşabilirsiniz](projects.md#initialize-git).
 
-1. Kurulumda, mevcut uyumlu bir yürütülebilir dosyayı seçin veya sunulan OpenCode kurulum işlemini kullanın.
-2. Bir projeyi açmadan önce çalışma zamanı durumunu doğrulayın.
-3. Yürütülebilir dosyayı, kurulumu ve ortak hizmeti ayrı ayrı yönetmek için **Ayarlar → OpenCode** bölümüne dönün.
+Windows'ta Git'i kurmak için [Git for Windows](https://gitforwindows.org/) kullanın ve komut satırından ve diğer yazılımlardan kullanılmasına izin verin. Yalnızca WSL içine kurulu bir kopya sayılmaz. macOS ve Linux'ta [Git'in talimatlarını](https://git-scm.com/downloads) izleyin.
 
-CodeNomad, `PATH` üzerinde uyumlu yürütülebilir dosyaları tercih eder ve açıkça seçilmiş bir yürütülebilir dosyayı destekler. `PATH` daha eski bir OpenCode başlatıyorsa kurulum, npm ile kurulmuş bir OpenCode 1.x'i onaydan sonra değiştirmeyi ya da başka bir yolla yapılmış bir kurulumun yanına, ona hiç dokunmadan CodeNomad için OpenCode 2 kurmayı önerir; bkz. [OpenCode kurulumu](opencode.md#select-cli). CLI'nin kurulması/güncellenmesi, halihazırda çalışan bir paylaşılan hizmeti sessizce yeniden başlatmaz. Yeniden başlatma/yeniden yükleme sonuçları, WSL ve oturum ortamı için bkz. [OpenCode kurulumu](opencode.md).
+Git'i kurduktan veya `PATH` değiştirdikten sonra **Dosya → Tamamen çık** seçeneğini seçin ve CodeNomad'ı yeniden açın. Pencereyi kapatmak yetmez.
 
-## Bunun yerine bir tarayıcı kullanın {#browser-install}
+CodeNomad'ı kendiniz derlemek için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
 
-Git ve OpenCode’u ana makineye kurun ve `codenomad-rs` yürütülebilir dosyasıyla `public/` WebAssembly arayüz paketine ilişkin [sunucu başlatma adımlarını](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Kullanım sırasında sunucuyu açık tutun.
+## Bunun yerine tarayıcı kullanın {#browser-install}
 
-Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-access.md) sayfasını kullanın. Bir cihazı gelen bağlantı noktalarını açmadan eşleştirmek için [Uzaktan Kontrol](remote-control.md) sayfasını kullanın. Geliştirme ve paketleme komutları için bkz. [kaynak derlemeleri](support.md#build-from-source).
+Masaüstü uygulaması olmayan bir sunucuda, OpenCode ve Git aynı makinede olacak şekilde [bağımsız sunucuyu](server.md) çalıştırın. CodeNomad çalıştıran bir bilgisayara başka bir cihazdan ulaşmak için [Uzaktan Kontrol](remote-control.md) veya [doğrudan erişim](remote-access.md) kullanın.
 
-## CodeNomad 1.x sürümünden yükseltme {#upgrade-v1}
+## CodeNomad 1.x'ten yükseltme {#upgrade-v1}
 
-CodeNomad 2.0, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır, Görevleri otomatik olarak v3 sürümüne geçirir ve bağlanırken yerleşik OpenCode eklentilerini günceller. Windows’ta 2.0 yükleyicisi mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa 2.0 çalıştıktan sonra elle silin.
+CodeNomad 2, verilerinizi silmeden masaüstü sekmelerinizi ve ayarlarınızı devralır. Windows'ta yükleyici çalışan 1.x'i kapatır, ardından onu ve kısayollarını değiştirir: önce çalışmanızı kaydedin. Taşınabilir 1.x klasörünü, CodeNomad 2 çalıştıktan sonra kendiniz silin.
+
+2.0.x'ten geliyorsanız [CodeNomad 2.0.x'ten güncelleme](updates.md#from-2-0) bölümünü okuyun.

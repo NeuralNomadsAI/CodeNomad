@@ -16,6 +16,7 @@ use codenomad_desktop_webview::android_jni::{
 use super::{CaptureError, live_audio::OutputStreamCmd};
 
 pub(super) mod recognition;
+pub(super) mod synthesis;
 
 /// The process-wide `VoiceAudio` object, attached once and never released.
 struct Host {
@@ -29,6 +30,22 @@ unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 
 static HOST: OnceLock<Host> = OnceLock::new();
+
+/// Asks the device about its voice and recorded recognizer, blocking. Only a real answer is kept:
+/// a failed question is asked again by the next probe.
+pub(super) fn probe() {
+    for (answer, question) in [
+        (&synthesis::AVAILABLE, c"synthesisAvailable"),
+        (&recognition::RECORDED_AVAILABLE, c"recordedAvailable"),
+    ] {
+        if answer.get().is_none()
+            && let Ok(yes) = with_device(|device| device.ask(question))
+        {
+            let _ = answer.set(yes == 1);
+        }
+    }
+}
+
 /// `VoiceAudio` holds one microphone and one speaker: a new call waits for the last one's.
 static MICROPHONE: Mutex<()> = Mutex::new(());
 static SPEAKER: Mutex<()> = Mutex::new(());

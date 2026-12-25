@@ -1,4 +1,5 @@
-//! Server target picker and server-scoped lifecycle wrappers for Settings -> Remote Access.
+//! Server target picker, shared by Settings -> Remote Access and Settings -> Chat, and
+//! server-scoped lifecycle wrappers.
 use super::Remote;
 use crate::{
     backend::Backend,
@@ -33,6 +34,19 @@ impl Remote {
         } else {
             self.server.backend().filter(filter)
         }
+    }
+
+    /// The backend whose bridge cards stay on screen: also while it is only being rechecked,
+    /// until a read fails. Nothing is asked of it before `active_backend` returns it again.
+    pub(super) fn shown_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        self.active_backend(prefs).or_else(|| {
+            let backend = if self.server.is_local() {
+                prefs.backend.as_ref()
+            } else {
+                self.server.backend()
+            };
+            backend.filter(|_| prefs.can_retry() && !prefs.config_unreadable())
+        })
     }
 
     #[cfg(any(test, target_arch = "wasm32", mobile))]

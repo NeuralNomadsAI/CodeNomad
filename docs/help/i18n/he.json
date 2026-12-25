@@ -18,13 +18,17 @@
   "tagline": "סביבת עבודה של OpenCode לפרויקטים, שיחות ועצי עבודה.",
   "sections": {
     "start": "מתחילים כאן",
-    "workflows": "תהליכי עבודה",
-    "opencode-setup": "הגדרת OpenCode",
-    "remote-access": "גישה מרחוק",
-    "customize": "התאמה אישית",
-    "extensions": "הרחבות",
-    "desktop": "יישום שולחן העבודה",
+    "work": "עבודה עם סוכנים",
+    "delegate": "האצלה",
+    "anywhere": "מכל מקום",
+    "configure": "הגדרה",
+    "server": "שרת ורשת",
     "help": "קבלת עזרה"
+  },
+  "copyPage": {
+    "label": "העתקת העמוד",
+    "copied": "הועתק",
+    "failure": "העתקת העמוד נכשלה"
   },
   "onThisPage": "בעמוד הזה",
   "skipToContent": "דילוג לתוכן",

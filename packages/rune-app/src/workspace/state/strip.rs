@@ -396,7 +396,10 @@ pub(crate) fn tab_strip_projection(s: &State) -> Option<TabStripProjection> {
                         super::super::cache::status(&s.phase, s.agent.as_ref()),
                         s.agent.as_ref(),
                     )
-                } else if let Some(cache) = &entry.cache {
+                } else if let Some(cache) = &entry.cache
+                    // A New tab has no conversation: the phase it was left in says nothing.
+                    && !matches!(entry.saved, Tab::Blank)
+                {
                     // The tracker reconciles parked activity against live events and reads.
                     (
                         cache

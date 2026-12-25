@@ -19,6 +19,7 @@ fn is_navigable_session_id(id: &str) -> bool {
 
 fn is_deleting_session(s: &State, entry: &Entry, project_id: &str, session_id: &str) -> bool {
     entry.pending_deleted.contains(session_id)
+        || s.being_deleted(session_id)
         || s.blank_cleanup.is_deleting_session(project_id, session_id)
         || auto_cleanup_is_deleting_session(s, project_id, session_id)
 }
@@ -48,7 +49,7 @@ impl AuthorizedTab<'_> {
             })
     }
 
-    fn dir_in_nested_tab(&self, dir: &(bool, String)) -> bool {
+    pub(super) fn dir_in_nested_tab(&self, dir: &(bool, String)) -> bool {
         self.nested_open_tabs
             .iter()
             .any(|nested| path_within_or_equal(dir, nested))
@@ -59,7 +60,7 @@ impl AuthorizedTab<'_> {
             .is_some_and(|dir| self.dir_in_nested_tab(&dir))
     }
 
-    fn dir_is_served(&self, dir: &(bool, String)) -> bool {
+    pub(super) fn dir_is_served(&self, dir: &(bool, String)) -> bool {
         self.project_root
             .as_ref()
             .is_some_and(|root| path_within_or_equal(dir, root))

@@ -61,7 +61,7 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
   const profile=temporaryFixtureRoot(privatePath(path.join(runDirectory,'trial-rune-journey-')))
   const project=path.join(profile,'project')
   const privatePassword=randomUUID(), password=randomUUID(), marker=randomUUID()
-  let lock, native, server, pruning, model, attested, nativeRelay
+  let lock, native, server, model, attested, nativeRelay
   const secrets=[privatePassword,password,marker]
   try{
     lock=await acquireProfileLock(path.join(profile,'running.lock'))
@@ -80,17 +80,6 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
     const config=path.join(profile,'native-config')
     const programData=path.join(profile,'ProgramData')
     await Promise.all([mkdir(config),mkdir(programData)])
-    const {preparePruning}=await import('../../../scripts/perf/pruning.mjs')
-    pruning=await preparePruning(profile,config,env,{
-      async onBuilderSpawn({supervisorPid,childPid}){
-        assert(Number.isSafeInteger(supervisorPid)&&supervisorPid>0,'Builder supervisor PID unavailable')
-        await lock.setSupervisorPid(supervisorPid)
-        void Promise.resolve(childPid).then(pid=>{
-          if(Number.isSafeInteger(pid)&&pid>0)void lock.setDaemonPid(pid)
-        },()=>{})
-      },
-    })
-    await lock.setSupervisorPid(null);await lock.setDaemonPid(null)
     const ownedNative={
       OPENCODE_TEST_HOME:env.HOME,OPENCODE_CONFIG_DIR:config,
       OPENCODE_DB:path.join(profile,'opencode.db'),OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',
@@ -131,7 +120,6 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
     })
     attested=await attestNative(daemon,native.child,authorization,fixtureFetch,pid,undefined,profile)
     report.openCodePID=pid
-    await pruning.activate({project,url:daemon,authorization,send:attested.send},()=>assert.equal(native.child.exitCode,null))
     nativeRelay=await createAttestedRelay(daemon,pid,{requireClientAttestation:true,injectAuthorization:authorization})
     const ownedRust={CNRS_FIXTURE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,CNRS_SERVER_PASSWORD:password}
     try{
@@ -166,7 +154,6 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
       await settle(()=>server?.stop())
       await settle(()=>nativeRelay?.close())
       await settle(()=>attested?.close())
-      await settle(()=>pruning?.close())
       await settle(()=>native?.stop())
       await settle(()=>lock?.close())
       await settle(()=>model?.close())

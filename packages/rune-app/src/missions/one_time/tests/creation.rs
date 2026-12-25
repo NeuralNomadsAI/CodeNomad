@@ -133,13 +133,12 @@ async fn check_automatic_first_play(
     play.reply(status, response).await;
 
     let header: MapHeader = serde_json::from_value(json!({
-        "root":{"version":1,"id":"msn_created_1","projectID":"project","projectCanonical":"/repo",
+        "root":{"id":"msn_created_1","projectID":"project","projectCanonical":"/repo",
             "excerpt":"Fixture","template":"custom","status":"active","runState":"prepared","coordinatorSessionId":"ses_new",
-            "revision":1,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
-        "collections":{},"tasks":{"page":{"order":"","offset":0,"end":0,"total":0,"counts":{},"reports":0},
-            "pins":[],"reportPins":[],"version":""},
-        "coordinator":automatic_play_coordinator(),
-    })).unwrap();
+            "revision":1},
+        "directory":"/repo",
+    }))
+    .unwrap();
     let source = Source::new("tab", &backend, &header).unwrap();
     let result = crate::files::test_http::wait(async {
         loop {

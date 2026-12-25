@@ -64,6 +64,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     pairing: platform::pairing::Recovery,
     transcript_display: Box<transcript_state::Display>,
+    forks: chat::message_actions::Forks,
     rail_excerpts: Box<timeline::ExcerptCache>,
     saved_outlines: Box<workspace::outlines::Cache>,
     rail_filter_revision: u64,
@@ -83,6 +84,8 @@ struct State {
     #[cfg(not(target_arch = "wasm32"))]
     direct_authentication: Box<chat::authentication::Recovery>,
     input_scope: std::rc::Rc<()>,
+    /// What input_scope was renewed for.
+    surface: Option<screen::Surface>,
     #[cfg(target_arch = "wasm32")]
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
@@ -188,7 +191,13 @@ impl State {
     }
 
     pub(crate) fn on_voice_call(&self) -> bool {
-        self.composer.live_voice.is_running() || self.direct_call.is_running()
+        self.composer.live_voice.is_running()
+            || self.direct_call.is_running()
+            || shell::direct::is_talking(self)
+    }
+
+    pub(crate) fn stop_talking(&mut self) {
+        shell::direct::stop_talking(self);
     }
 
     pub(crate) fn close_timeline_search(&mut self) {
@@ -217,8 +226,7 @@ pub(crate) fn sync_wake_lock(s: &mut State) {
 
 #[cfg(all(not(target_arch = "wasm32"), any(not(mobile), test)))]
 pub(crate) fn should_focus_existing(s: &State) -> bool {
-    let focus = settings::focus_existing_window_on_second_launch(s);
-    platform::launch::should_focus_existing(s, is_local_window(s), focus)
+    is_local_window(s) && settings::focus_existing_window_on_second_launch(s)
 }
 
 fn titlebar_hooks() -> platform::titlebar::Hooks {
@@ -261,6 +269,7 @@ fn init() -> State {
         #[cfg(target_arch = "wasm32")]
         pairing: Default::default(),
         transcript_display: Default::default(),
+        forks: Default::default(),
         rail_excerpts: Default::default(),
         saved_outlines: Default::default(),
         rail_filter_revision: 0,
@@ -280,6 +289,7 @@ fn init() -> State {
         #[cfg(not(target_arch = "wasm32"))]
         direct_authentication: Default::default(),
         input_scope: std::rc::Rc::new(()),
+        surface: None,
         #[cfg(target_arch = "wasm32")]
         web_composer_input_epoch: 0,
         rejected_edit: Box::new(TextEdit::new("")),
@@ -368,6 +378,9 @@ fn setup(s: &mut State, wake: rune::Waker) {
         s.workspace = Some(workspace::Ui::new());
         s.renew_scope();
         workspace::connected(s);
+        // The browser already holds the sign-in cookie of the server that served the page.
+        #[cfg(target_arch = "wasm32")]
+        launcher::start_connection(s);
         return;
     }
     transport::start(s, true);
@@ -512,6 +525,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
     workspace::outlines::poll(s, timeline::conversation_shown(s));
+    if conversation_visible && s.pending_selection().is_none() {
+        chat::session_cache::record_place(s, now, tx);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
@@ -528,6 +544,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= workspace::sync_no_session_draft(s);
     changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
+    // After the agent and `@` replies above.
+    changed |= composer::agents_refresh::poll(s, now, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);
@@ -607,6 +625,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
     changed |= shell::direct::poll(s, tx);
+    changed |= shell::direct::poll_zoom(s, now, tx);
     if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
         let opened = if backend.client.relayed() {
             launcher::open_remote_sidecar(s, sidecar, backend, tx)

@@ -1,13 +1,14 @@
-//! Native answers to the plugin's `history` (literal search) and `historyRanked` RPCs, with the
-//! same output. `None` sends the request to the plugin.
+//! Answers `history` (literal search) and `historyRanked`. `None` when the database gives no answer.
 mod content;
 mod literal;
 mod ownership;
 mod ranked;
 mod ranking;
-mod value;
+
+pub(super) use content::Stored;
 
 use super::{
+    js::without_lone_surrogates,
     project::ReadError,
     storage::{BEFORE_SESSION_REVERT, storage_directory},
     window_rows::{bytes_expr, parts_sql},
@@ -15,6 +16,7 @@ use super::{
 use rusqlite::{Connection, Statement, types::Value as Sql};
 use serde_json::Value;
 use std::sync::Arc;
+use tokio::time::Instant;
 
 /// The rows of a location, as `historyScopeSQL` selects them.
 struct Scope {
@@ -58,8 +60,9 @@ fn parts_statement(conn: &Connection, split: bool) -> Result<Option<Statement<'_
     conn.prepare(&parts_sql()).map(Some).map_err(|_| ReadError::Fallback("search_parts_prepare"))
 }
 
-/// Answers the RPC `method` for the location `directory`, once this daemon's database is proven.
+/// Answers `method` for the location `directory`, once this daemon's database is proven.
 /// `project` is only awaited then.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -67,18 +70,23 @@ pub(crate) async fn answer(
     input: &Value,
     directory: &str,
     project: impl Future<Output = Option<String>>,
+    deadline: Instant,
 ) -> Option<Value> {
     let label = match method {
         "history" if input["purpose"] == "search" => "search",
         "historyRanked" => "rankedSearch",
         _ => return None,
     };
-    let database = super::proven(app, endpoint, label).await?;
+    let database = super::proven(app, endpoint, label, deadline).await?;
     let text = |key: &str| input[key].as_str().map(str::to_owned);
     let query = text("query")?;
     let technical = input["includeTechnical"].as_bool()?;
     let token = text("cursor");
-    let mut scope = Scope { directory: directory.to_owned(), project: project.await?, session: None };
+    let Some(project) = project.await else {
+        super::log_fallback_once(app.native.generation(), label, "search_project_unknown");
+        return None;
+    };
+    let mut scope = Scope { directory: directory.to_owned(), project, session: None };
     if method == "history" {
         scope.session = text("sessionID");
         super::read_proven(app, endpoint, database, label, move |conn, split, cancelled| {

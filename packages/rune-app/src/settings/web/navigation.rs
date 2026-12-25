@@ -242,8 +242,11 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
 
 pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Section) {
     panel.notification_sweep = Default::default();
+    // Remote Access and Chat share this state: leaving either drops what was typed there.
+    if panel.section != section {
+        panel.remote.close();
+    }
     panel.section = section;
-    panel.transcript_picker = None;
     panel.recording_shortcut = false;
     panel.shortcut_capture = Default::default();
     if section != Section::OpenCode {
@@ -267,9 +270,6 @@ pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, sect
     prefs.show_sidecars(panel.section == Section::SideCars);
     if panel.section != Section::SideCars {
         panel.sidecars.close();
-    }
-    if panel.section != Section::Remote {
-        panel.remote.close();
     }
     if panel.section != Section::Info {
         panel.info.close();

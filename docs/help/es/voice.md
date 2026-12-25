@@ -1,102 +1,114 @@
-# Dictado, reproducción y conversación por voz
+# Dictado, reproducción y conversación de voz
 
-Usa las funciones de voz en escritorio, en navegadores compatibles o en las aplicaciones móviles.
+Habla en lugar de escribir, escucha las respuestas en voz alta o conversa con un asistente de voz. En Windows y Android, el dictado y la reproducción pueden usar las funciones de voz del propio dispositivo, sin clave API. Para hablar con un agente en un hilo o en una llamada, consulta [Directo](direct.md#talk).
 
-## Configurar Voz {#configure}
+## Configurar la voz {#configure}
 
-Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
+Un proveedor de voz es un servicio que escribe tus palabras, lee texto en voz alta o conversa.
 
-1. En la ventana de escritorio **Configuración**, o en la aplicación Android, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador y la aplicación para iPhone usan la API.
-2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
-3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
+1. Abre **Configuración → Proveedores**, despliega **Voz**, elige **OpenAI**, **Gemini** o **Servicio compatible** y pulsa **Conectar**.
+2. Escribe la **Clave API**. Un servicio compatible pide además un nombre, una URL base y los modelos. Elige **Continuar**.
+3. En **Configuración → Voz**, elige qué usar en **Dictado**, **Reproducción** y **Conversación**.
 
-Los ajustes y claves de voz pertenecen a la configuración del servidor CodeNomad conectado, no al proyecto seleccionado ni a la conexión del proveedor OpenCode. Los demás clientes que la compartan usan esos ajustes. Las claves guardadas se ocultan: un campo de clave vacío conserva el valor guardado; **Borrar clave guardada** programa su eliminación al guardar. Una dirección de entrada o salida sin endpoint ni clave propios puede usar los ajustes compartidos; un endpoint separado necesita su propia clave, y una clave separada necesita su endpoint. Al cambiar un endpoint, proporciona explícitamente la clave prevista y verifica la configuración guardada; los cambios de endpoint borran la clave guardada de esa posición en lugar de enviarla a otro anfitrión.
+**OpenAI** hace las tres cosas. **Gemini** solo conversa. Un servicio compatible es cualquier otro servicio con una API de voz compatible con la de OpenAI.
 
-El backend también puede usar `OPENAI_API_KEY` y `OPENAI_BASE_URL` como valores compartidos predeterminados. Borrar una clave guardada no retira una credencial proporcionada por el entorno; cambia ese entorno en el backend y reinícialo si quieres eliminar la alternativa.
+### Detalles y límites {#provider-details}
 
-| Ajuste | Significado / valor predeterminado |
-| --- | --- |
-| URL base | Raíz API compatible con OpenAI, por defecto `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida usa `realtime` (WebSocket, WAV) para modelos `gpt-realtime-*` y `audio/speech` para otros modelos TTS. |
-| Modelo de transcripción / Modelo de entrada | Modelo aceptado por el endpoint STT; por defecto `gpt-transcribe`. |
-| Modelo de voz / Modelo de salida | Modelo aceptado por el endpoint TTS; por defecto `gpt-realtime-2.1-mini`. |
-| Voz predeterminada | Identificador de voz del proveedor; por defecto `alloy`. No es un selector de voces del sistema operativo. |
-| Streaming | Predeterminado. Empieza a reproducir conforme llega el audio, cuando proveedor y navegador admiten el formato seleccionado. |
-| Con búfer | Espera la respuesta de audio completa antes de reproducir. |
-| Formato de salida | `mp3`, `wav`, `opus` o `aac`; por defecto `mp3`. La compatibilidad varía según navegador/proveedor. |
+- Los proveedores y las claves se guardan en el servidor CodeNomad, así que los comparten todas las aplicaciones conectadas a él. No hace falta tener un proyecto abierto.
+- Una clave guardada no se vuelve a mostrar; deja el campo en blanco para conservarla. Una clave solo funciona con la **URL base** con la que se guardó: si cambias la URL, vuelve a escribir la clave.
+- El servidor también puede usar la variable `OPENAI_API_KEY`. Envía esa clave solo a la dirección de `OPENAI_BASE_URL`, o a OpenAI cuando esa variable no está definida.
+- Valores predeterminados de OpenAI: `gpt-transcribe` para transcribir, `gpt-realtime-2.1-mini` para leer en voz alta, voz `alloy`. **Conversación** necesita un **Modelo de conversación**; al conectar se sugiere uno.
+- En un servicio compatible, deja en blanco el modelo de las funciones que no admita. Los modelos de voz `gpt-realtime-*` usan `realtime`; los demás usan `audio/speech`.
+- Un servicio compatible no admite necesariamente todos los modelos, voces o formatos.
 
-Son solicitudes al servicio configurado, no una garantía de que todos los endpoints compatibles implementen todos los modelos, voces o formatos.
+## Probar la entrada y la salida {#test}
 
-## Probar entrada y salida {#test}
+- **Probar entrada por API**: habla, pulsa **Detener grabación** y revisa el texto. No se envía nada a un agente.
+- **Probar reproducción**: escucha una muestra. Guarda antes una voz cambiada.
 
-1. Guarda primero los cambios de endpoint, clave, modelo y voz.
-2. Elige **Probar entrada por API**, concede permiso de micrófono, habla y después **Detener grabación**. Comprueba la transcripción devuelta.
-3. Elige **Probar reproducción** para escuchar la muestra; **Detener muestra** la finaliza.
+El proveedor puede cobrar por estas pruebas.
 
-La prueba de reproducción usa inmediatamente el modo y el formato seleccionados, pero el endpoint, la clave, el modelo y la voz proceden de los ajustes guardados. **Probar entrada por API** envía audio al proveedor de API configurado, sea cual sea el motor de dictado. No envía un mensaje de conversación. El proveedor puede cobrar por estas pruebas.
+## Dictar un prompt {#dictate}
 
-## Dictar un mensaje {#dictate}
+1. En una conversación, abre **Más acciones** y marca **Modo de dictado**. Aparece un micrófono al lado.
+2. Tócalo para empezar y vuelve a tocarlo para parar, o mantenlo pulsado mientras hablas. `Ctrl+Shift+D` (`Cmd+Shift+D` en macOS) hace lo mismo.
+3. Revisa el texto y envíalo. El dictado no lo envía por ti, salvo que pulses tu tecla de envío mientras todavía está escuchando.
 
-1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
-2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
-3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Tócalo para empezar a dictar con las manos libres y vuelve a tocarlo para parar, o mantenlo pulsado, habla y suelta; con el foco en él, la barra espaciadora e Intro hacen lo mismo. `Mod+Shift+D` ([Dictar](shortcuts.md#renderer-defaults)) funciona igual desde cualquier punto de la conversación y activa el **Modo de dictado**. Concede acceso al micrófono si se solicita. `Escape` cancela; también cambiar de conversación, salir de la ventana o cerrar el cuadro de mensaje. Con **Sistema** en Windows, haz clic en el botón o pulsa el atajo una vez en lugar de mantenerlo pulsado. Con **Hex (local)** o el reconocimiento de voz de un teléfono, una línea sobre el cuadro de mensaje muestra las últimas palabras mientras hablas; el texto entra en el borrador al parar. Con **Proveedor de API** no aparece nada antes de parar, salvo en las aplicaciones de escritorio y móviles con el modelo en directo de OpenAI: escribe `gpt-live-transcribe` en **Modelo de transcripción**, en [**Credenciales de API**](#configure). Cuesta más por minuto que `gpt-transcribe`. En un ordenador lento, la línea de Hex deja de actualizarse; la grabación se transcribe entera igualmente.
-4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. Para enviar de inmediato, pulsa tu tecla de envío o elige **Enviar** mientras CodeNomad escucha: el texto se añade al borrador y el mensaje se envía. Si no se puede insertar, no se envía nada. En los demás casos, el dictado nunca envía el mensaje.
+Pulsa **Esc** para cancelar. Cambiar de conversación o salir de la ventana también cancela. En un navegador, el micrófono necesita [HTTPS](mobile.md#secure-context).
 
-Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
+### Detalles y límites {#dictate-details}
+
+- **Entrada de voz del prompt**, en **Configuración → Voz** (activada de forma predeterminada), controla si se ofrece el dictado.
+- Si editas el borrador mientras se están escribiendo las palabras, elige **Insertar la transcripción** o **Descartar la transcripción**.
+- Con Hex o con el reconocimiento de voz propio de un teléfono, las últimas palabras aparecen sobre el campo de mensaje mientras hablas.
+- Una grabación se detiene a los 120 segundos, o a los 49 segundos aproximadamente cuando se usa un proveedor de voz en las aplicaciones de escritorio o móviles.
 
 ### Elegir un motor en este dispositivo {#desktop-dictation}
 
-En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o **Sistema** si no lo hay.
+En **Configuración → Voz → Dictado** de la aplicación de escritorio o de Android, elige quién escribe tus palabras. Hasta que elijas, se usa el proveedor del servidor, o el dictado propio del dispositivo si no hay ninguno.
 
-**Sistema** es la entrada de voz del propio dispositivo, disponible en Windows y en teléfonos con Android 12 o posterior y reconocimiento de voz en el dispositivo.
+| Motor | Adónde va tu voz |
+| --- | --- |
+| Un proveedor de voz | A través del servidor CodeNomad a ese servicio. |
+| **Hex (local)**, en equipos | Se queda en este equipo. |
+| **Dictado de Windows** | Al [reconocimiento de voz en línea de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
+| **Sistema**, en Android 12 o posterior con reconocimiento en el dispositivo | Se queda en el teléfono. |
 
-- **Windows:** haz clic en el micrófono del cuadro de mensaje. CodeNomad coloca el cursor en el cuadro y abre la escritura por voz de Windows (Windows + H), que muestra su propia barra, escribe allí el texto y gestiona la parada y el idioma. Usa el [reconocimiento de voz en línea](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): tu voz se envía a Microsoft.
-- **Android:** toca el micrófono para empezar y otra vez para parar, o mantenlo pulsado y suelta, para obtener el texto. No hace falta clave de API y el audio se queda en el teléfono. Escucha en el idioma de la aplicación o, en su defecto, en el del sistema. Si el teléfono no tiene ese idioma, el dictado falla y, en Android 13 o posterior, se pide al teléfono que lo descargue; vuelve a intentarlo cuando esté instalado.
+En las aplicaciones de escritorio y móviles, OpenAI puede mostrar tus palabras mientras hablas: en **Configuración → Proveedores**, escribe `gpt-live-transcribe` como **Modelo de transcripción**. Cada minuto cuesta más que con `gpt-transcribe`, y tu voz se envía mientras hablas, aunque luego canceles.
 
-- Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o **Proveedor de API**. En los Mac Intel o con una versión anterior a macOS 15, usa **Proveedor de API**.
-- Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.
-- Hex se ofrece en equipos compatibles: Windows x64/arm64, Apple Silicon con macOS 15 o posterior y Linux x64/arm64 con glibc 2.36 o posterior y las bibliotecas que requiere Hex. Los Mac Intel y los sistemas Linux con una glibc anterior o con musl no son compatibles. El motor y los modelos se obtienen aparte del instalador de CodeNomad; no hace falta usar la terminal ni una clave de API.
+Un navegador usa el proveedor del servidor.
 
-Ubuntu 24.04 cumple el requisito de glibc, mientras que Ubuntu 22.04 no. Hex detecta el idioma hablado entre los [idiomas admitidos por Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), entre ellos el inglés y el francés. Esta lista es independiente del idioma de la aplicación.
+Hex funciona sin conexión. Elige **Activar Hex** tras comprobar el tamaño de descarga indicado. Puedes cancelar la activación y reanudarla.
 
-Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene listo durante tres minutos tras el último dictado.
+#### Detalles y límites {#engine-details}
 
-En una pestaña de proyecto de escritorio, usa el micrófono del editor para proyectos locales o remotos. **Hex (local)** transcribe sin conexión en este dispositivo, incluidos proyectos WSL. **Proveedor de API** envía la grabación a través del backend del proyecto seleccionado. Revisa el texto en el editor.
+- Hex necesita Windows (x64 o arm64), macOS 15 o posterior en Apple silicon, o Linux (x64 o arm64) con glibc 2.36 o posterior, como Ubuntu 24.04. Detecta [el idioma que hablas](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), sea cual sea el idioma de la aplicación, y permanece cargado durante tres minutos.
+- **Dictado de Windows**: haz clic una vez en el micrófono. Windows muestra su propia barra y se encarga de parar y del idioma.
+- **Sistema** escucha en el idioma de la aplicación o en el del teléfono. Si falta el idioma, se pide a Android 13 o posterior que lo descargue; vuelve a intentarlo cuando esté instalado.
+- Si tu motor guardado no está disponible, elige otro.
 
-## Leer mensajes en voz alta {#playback}
+## Escuchar los mensajes {#playback}
 
-1. Usa **Reproducir mensaje** en un mensaje, o la misma acción en una llamada a herramienta, cuando TTS esté disponible.
-2. Usa **Detener reproducción** en el mismo control para terminarla; iniciar otra lectura detiene la actual.
-3. Cambia la voz, el modo o el formato en **Reproducción**, o el modelo en **Credenciales de API**, y guarda los cambios.
+Elige **Reproducir mensaje** en una respuesta del agente, y **Detener reproducción** para terminar.
 
-La reproducción usa la proyección de texto de CodeNomad, no una captura narrada: los bytes binarios/de imágenes y los comprobantes de permisos no son contenido de voz. No ejecuta un mensaje ni cambia el modelo OpenCode seleccionado.
+La lectura la hace el proveedor del servidor, cuando puede. Si no, Windows y Android usan la voz del dispositivo. Para usar siempre la voz del dispositivo, elige **Sistema** en **Configuración → Voz → Reproducción**.
 
-## Conversación por voz {#conversation}
+Con un proveedor también puedes ajustar la **Voz**, el **Modo de reproducción** (**En streaming**, el predeterminado, empieza según llega el audio; **Con búfer** espera a tenerlo todo) y el **Formato de salida** (MP3, el predeterminado, WAV, Opus o AAC).
 
-En una sesión de un servidor guardado, Gemini Live y OpenAI Realtime se ejecutan en ese servidor con su configuración y claves de proveedor, usando el motor elegido en este dispositivo; cada servidor guardado pide su propio consentimiento.
+## Conversación de voz {#conversation}
 
-En **Conversación**, elige el **Motor de conversación**:
+Habla sobre la conversación en la que estás. Elige una modalidad en **Configuración → Voz → Conversación**:
 
-- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones** y usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
-- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, marca **Modo de conversación** en **Más acciones**, activa el botón de altavoz junto a **Más acciones** y, cuando aparezca el diálogo de consentimiento del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
+- **Dictado y reproducción**: tú dictas y se te lee un breve resumen hablado de cada respuesta. Solo necesita una voz de reproducción.
+- **Gemini Live** u **OpenAI Realtime**: un asistente en vivo escucha y responde. Necesita la clave de ese proveedor y un **Modelo de conversación**.
 
-Si el proveedor deja de estar disponible mientras el aviso sigue abierto, elige **Ajustes de voz** para abrir la tarjeta de conversación.
+Después, en la conversación:
 
-El modelo de voz puede leer el estado de la sesión fijada al inicio, la última respuesta visible y los errores recientes. No tiene acceso a archivos. Si le pides que envíe una solicitud al agente, la envía directamente como mensaje tuyo, sin confirmación en pantalla. Se mantienen el [modo de permisos de la conversación](permissions.md#conversation-mode) y las preguntas del agente.
+1. Abre **Más acciones** y marca **Modo de conversación**.
+2. Usa el botón que aparece junto a **Más acciones** para empezar.
+3. Con un asistente en vivo, elige **Aceptar y empezar** y permite el micrófono.
 
-El servidor admite una conversación en directo a la vez por usuario autenticado o por dispositivo emparejado con Control remoto. **Detener** finaliza el audio y deja abierta la transcripción. Esta se conserva en memoria hasta que se cierra la ventana; las solicitudes enviadas al agente quedan como mensajes de la sesión. Iniciar otra termina la anterior. La conversación también termina tras dos minutos sin hablar, al cambiar de sesión de destino o al cerrar la ventana. Tras un corte de red, por ejemplo al pasar de wifi a 4G, se reconecta sola y continúa. No hay cambio automático de proveedor.
+El asistente en vivo conoce el estado de la conversación, su última respuesta y los errores recientes, pero no puede leer tus archivos. Envía tus peticiones al agente sin pedirte que las confirmes. El [modo de permisos](permissions.md#conversation-mode) sigue aplicándose.
 
-En OpenAI Realtime, **Interrumpir la respuesta** detiene la reproducción y solicita cancelar la respuesta en curso. En Gemini Live, **Detener reproducción** solo silencia la respuesta en este dispositivo: Gemini puede seguir generándola y enviar solicitudes al agente.
+### Detalles y límites {#conversation-details}
+
+- Una conversación en vivo termina tras dos minutos sin voz, cuando cambias de conversación o de pestaña, o cuando cierras la ventana. Tras un corte de red, se reconecta sola.
+- Una sola conversación en vivo a la vez por usuario o dispositivo emparejado. Empezar una termina la otra.
+- **Interrumpir la respuesta** (OpenAI) cancela la contestación. **Detener reproducción** (Gemini) solo la silencia aquí: Gemini puede continuar y seguir enviando peticiones.
+- En un servidor remoto guardado se usan los proveedores de ese servidor, y cada servidor pide tu consentimiento.
+
+### Hablar en un hilo de Directo {#direct-talk}
+
+Consulta [Hablar con un agente](direct.md#talk).
 
 ### Llamar desde Directo {#direct-call}
 
-En **Directo**, elige **Iniciar una llamada de voz** para atender tus hilos por voz: el asistente te dice lo que está pendiente, anuncia los mensajes nuevos sin interrumpirte y envía las respuestas que dictas, sin confirmación en pantalla. La llamada usa el motor de conversación elegido o, si está seleccionado el clásico, el proveedor que tenga clave API. Continúa aunque cambies de pestaña o cierres **Directo**, hasta que elijas **Colgar** o se alcance uno de los límites anteriores. También puede rellenar el formulario de pregunta de un agente: hace las preguntas una a una y envía tus elecciones cuando las confirmas. En la aplicación de Android, la pantalla permanece encendida durante la llamada; bloquear el teléfono o cambiar de aplicación la pausa.
-
-También llega a tus otras conversaciones: pide el estado, la última respuesta o los errores recientes, o dicta una petición, que se envía sin confirmación en pantalla. «Él» o «ella» se refiere a la conversación abierta en pantalla, y la llamada la sigue cuando abres otra; si no hay ninguna abierta, nombra la conversación. Cada conversación mantiene su modo de permisos y la llamada no puede aprobar permisos. En lugar de los datos de la sesión, Google u OpenAI recibe los títulos y mensajes de tus hilos directos y los títulos, carpetas, estados, últimas respuestas y errores recientes de tus conversaciones; la aplicación te pide antes tu consentimiento. Con un servidor que no ofrezca esto, la llamada solo cubre los hilos directos.
+Consulta [Llamar para repasar tus hilos](direct.md#voice-call).
 
 ## Flujo de datos y privacidad {#privacy}
 
-**Hex (local)** conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Sistema**, la escritura por voz de Windows envía tu voz al servicio en línea de Microsoft y CodeNomad no graba nada; en Android, el audio se queda en el teléfono. Con **Proveedor de API**, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. Con `gpt-live-transcribe` se envía mientras hablas, así que cancelar no lo recupera. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
+- Dictado: consulta [adónde va tu voz](#desktop-dictation) con cada motor.
+- Reproducción: el texto va a través del servidor CodeNomad al proveedor, salvo que lo lea el dispositivo.
+- Conversación en vivo: Google u OpenAI reciben tu audio, el nombre del proyecto, la rama, el worktree, el título y el estado de la conversación y, posiblemente, la última respuesta y los errores recientes. Para las llamadas, consulta [Directo](direct.md#voice-call-details).
 
-Con **Gemini Live** u **OpenAI Realtime**, Google u OpenAI recibe el audio del micrófono, el nombre del proyecto, la rama, el árbol de trabajo, el título y el estado de la sesión. El proveedor también puede recibir el texto de la última respuesta visible del agente y los errores recientes. El uso puede facturarse a tu cuenta con el proveedor elegido.
-
-Usa un proveedor al que confíes lo que dictas, lees o compartes. Las credenciales de OpenCode no autorizan automáticamente los servicios de voz. Consulta [Seguridad](security.md) antes de exponer un servidor a otros usuarios.
+Las claves API se quedan en el servidor. Los proveedores pueden cobrar en tu cuenta. Consulta [Seguridad](security.md) antes de dar acceso a tu servidor a otras personas.

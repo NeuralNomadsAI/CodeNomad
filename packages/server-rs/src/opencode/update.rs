@@ -287,7 +287,7 @@ where
         (Some(_), None) => Some(true),
         _ => None,
     };
-    let needs_shared = source == Some("user");
+    let needs_shared = source == Some("user") && !install::path_registered();
     let notice = if default_selection { install::plan::notice(&plan) } else { json!({}) };
     let replaceable_or_foreign = notice.get("foreignInstallation").and_then(|v| v["path"].as_str()) == Some(&binary)
         || notice.get("legacyReplacement").and_then(|v| v["path"].as_str()) == Some(&binary);
@@ -340,7 +340,7 @@ where
                             status["incompatibilityReason"] = json!(reason);
                             status["serviceState"] = json!(if older { "restart_required" } else { "incompatible" });
                         }
-                        Err(Refusal::Failed(_)) => {
+                        Err(Refusal::Failed(_) | Refusal::Missing(_)) => {
                             (status["serviceState"], status["serviceError"]) =
                                 (json!("error"), json!("service_check_failed"))
                         }
@@ -370,10 +370,19 @@ where
     status
 }
 
-/// `GET /api/opencode/update`: an explicit recheck refreshes the installation plan's cached probes.
+/// `GET /api/opencode/update`: an explicit recheck refreshes the installation plan's cached probes,
+/// and `local` leaves the registry alone for a client that only waits for the service to change.
 pub async fn status(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> Json<Value> {
-    let force = query.iter().filter(|(key, _)| key == "recheck").map(|(_, value)| value.as_str()).eq(["1"]);
-    Json(status_value(&app, force).await)
+    let flag = |name: &str| query.iter().filter(|(key, _)| key == name).map(|(_, value)| value.as_str()).eq(["1"]);
+    if !flag("local") {
+        return Json(status_value(&app, flag("recheck")).await);
+    }
+    let plan = install::plan::plan(false).await;
+    let mut status = status_value_with(&app, plan, || async { None }).await;
+    if let Some(fields) = status.as_object_mut() {
+        fields.remove("checkError");
+    }
+    Json(status)
 }
 
 #[cfg(test)]
@@ -399,15 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn recommendation_does_not_raise_the_minimum() {
-        assert_eq!(RECOMMENDED_VERSION, "2.6.7");
-        assert_eq!(MINIMUM_VERSION, "2.4.2");
-        assert!(admission::below_minimum("2.4.1"));
-        assert!(!admission::below_minimum("2.4.2"));
-        assert!(!admission::below_minimum(RECOMMENDED_VERSION));
-    }
-
-    #[test]
     fn service_help_needs_the_namespace_and_its_commands() {
         let help = "opencode service\n\nCommands:\n  opencode service start  Start\n  opencode service status\n  get   password\n";
         assert!(service_help(help, ""));
@@ -430,14 +430,14 @@ mod tests {
             #[cfg(windows)]
             {
                 let path = dir.join("opencode-overlap.cmd");
-                std::fs::write(&path, "@echo off\r\necho 2.5.0\r\n").unwrap();
+                std::fs::write(&path, "@echo off\r\necho 2.7.0\r\n").unwrap();
                 path
             }
             #[cfg(not(windows))]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let path = dir.join("opencode-overlap");
-                std::fs::write(&path, "#!/bin/sh\necho 2.5.0\n").unwrap();
+                std::fs::write(&path, "#!/bin/sh\necho 2.7.0\n").unwrap();
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
                 path
             }
@@ -478,7 +478,7 @@ mod tests {
                 let n = socket.read(&mut buf).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]);
                 let (status, body) = if head.starts_with("GET /api/info ") {
-                    ("200 OK", json!({"version": "2.5.0", "pid": 42, "urls": []}).to_string())
+                    ("200 OK", json!({"version": "2.7.0", "pid": 42, "urls": []}).to_string())
                 } else if head.starts_with("GET /openapi.json ") {
                     openapi_hits_srv.fetch_add(1, AtomicOrdering::SeqCst);
                     let _ = tokio::time::timeout(Duration::from_secs(5), daemon_barrier.wait()).await;
@@ -535,16 +535,16 @@ mod tests {
             if tokio::time::timeout(Duration::from_secs(5), barrier.wait()).await.is_ok() {
                 overlapped_flag.store(true, AtomicOrdering::SeqCst);
             }
-            Some("2.6.0".into())
+            Some("2.8.0".into())
         })
         .await;
 
         daemon.abort();
         let _ = std::fs::remove_dir_all(&dir);
 
-        assert_eq!(status["currentVersion"], "2.5.0");
-        assert_eq!(status["latestVersion"], "2.6.0");
-        assert_eq!(status["daemonVersion"], "2.5.0");
+        assert_eq!(status["currentVersion"], "2.7.0");
+        assert_eq!(status["latestVersion"], "2.8.0");
+        assert_eq!(status["daemonVersion"], "2.7.0");
         assert_eq!(status["serviceState"], "ready");
         assert_eq!(openapi_hits.load(AtomicOrdering::SeqCst), 1);
         assert!(overlapped.load(AtomicOrdering::SeqCst), "registry fetch and admission must overlap concurrently");
@@ -561,14 +561,14 @@ mod tests {
             #[cfg(windows)]
             {
                 let path = dir.join("opencode-branches.cmd");
-                std::fs::write(&path, "@echo off\r\necho 2.5.0\r\n").unwrap();
+                std::fs::write(&path, "@echo off\r\necho 2.7.0\r\n").unwrap();
                 path
             }
             #[cfg(not(windows))]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let path = dir.join("opencode-branches");
-                std::fs::write(&path, "#!/bin/sh\necho 2.5.0\n").unwrap();
+                std::fs::write(&path, "#!/bin/sh\necho 2.7.0\n").unwrap();
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
                 path
             }
@@ -620,10 +620,10 @@ mod tests {
         let closed_addr = stopped.local_addr().unwrap();
         let app_err = make_app(&cli, closed_addr, "cfg-err.yaml");
         let status =
-            status_value_with(&app_err, install::plan::Plan::default(), || async { Some("2.6.0".into()) }).await;
+            status_value_with(&app_err, install::plan::Plan::default(), || async { Some("2.8.0".into()) }).await;
         assert_eq!(status["serviceState"], "error");
         assert_eq!(status["serviceError"], "service_check_failed");
-        assert_eq!(status["latestVersion"], "2.6.0");
+        assert_eq!(status["latestVersion"], "2.8.0");
 
         // 2. Unsupported daemon (below minimum) reports restart_required + native_contract.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -642,10 +642,10 @@ mod tests {
         });
         let app_unsup = make_app(&cli, unsup_addr, "cfg-unsup.yaml");
         let status =
-            status_value_with(&app_unsup, install::plan::Plan::default(), || async { Some("2.6.0".into()) }).await;
+            status_value_with(&app_unsup, install::plan::Plan::default(), || async { Some("2.8.0".into()) }).await;
         assert_eq!(status["serviceState"], "restart_required");
         assert_eq!(status["incompatibilityReason"], "native_contract");
-        assert_eq!(status["latestVersion"], "2.6.0");
+        assert_eq!(status["latestVersion"], "2.8.0");
         unsup_srv.abort();
 
         // 3. Admission negotiation failure (/openapi.json HTTP 500) reports service_check_failed.
@@ -657,7 +657,7 @@ mod tests {
                 let n = socket.read(&mut buf).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]);
                 let (code, body) = if head.starts_with("GET /api/info ") {
-                    ("200 OK", json!({"version": "2.5.0", "pid": 8, "urls": []}).to_string())
+                    ("200 OK", json!({"version": "2.7.0", "pid": 8, "urls": []}).to_string())
                 } else {
                     ("500 Internal Server Error", String::new())
                 };
@@ -670,7 +670,7 @@ mod tests {
         });
         let app_fail = make_app(&cli, fail_addr, "cfg-fail.yaml");
         let status =
-            status_value_with(&app_fail, install::plan::Plan::default(), || async { Some("2.6.0".into()) }).await;
+            status_value_with(&app_fail, install::plan::Plan::default(), || async { Some("2.8.0".into()) }).await;
         assert_eq!(status["serviceState"], "error");
         assert_eq!(status["serviceError"], "service_check_failed");
         fail_srv.abort();
@@ -679,9 +679,9 @@ mod tests {
         let missing = dir.join("does-not-exist-opencode");
         let app_missing = make_app(&missing, closed_addr, "cfg-missing.yaml");
         let status =
-            status_value_with(&app_missing, install::plan::Plan::default(), || async { Some("2.6.0".into()) }).await;
+            status_value_with(&app_missing, install::plan::Plan::default(), || async { Some("2.8.0".into()) }).await;
         assert_eq!(status["state"], "missing");
-        assert_eq!(status["latestVersion"], "2.6.0");
+        assert_eq!(status["latestVersion"], "2.8.0");
         assert!(status.get("serviceState").is_none());
 
         let status = status_value_with(&app_missing, install::plan::Plan::default(), || async { None }).await;

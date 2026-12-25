@@ -5,14 +5,12 @@ use std::{
     thread,
 };
 
-fn create_fake_bundle(dir: &Path, bin_bytes: &[u8], ui_html: &str, plugin_js: &str) -> PathBuf {
+fn create_fake_bundle(dir: &Path, bin_bytes: &[u8], ui_html: &str) -> PathBuf {
     fs::create_dir_all(dir.join("public").join("snippets").join("mod")).unwrap();
-    fs::create_dir_all(dir.join("plugins").join("codenomad")).unwrap();
     let exe = dir.join(SERVER_BIN_NAME);
     fs::write(&exe, bin_bytes).unwrap();
     fs::write(dir.join("public").join("index.html"), ui_html).unwrap();
     fs::write(dir.join("public").join("snippets").join("mod").join("inline.js"), "export {}").unwrap();
-    fs::write(dir.join("plugins").join("codenomad").join("plugin.mjs"), plugin_js).unwrap();
     exe
 }
 
@@ -81,7 +79,7 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
     let root = crate::shared::test_dir("appimage-stage-complete");
     let src = root.join("appdir").join("usr").join("bin");
     let xdg = root.join("xdg-data");
-    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
     let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
@@ -94,10 +92,6 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
         fs::read_to_string(version_dir.join("public").join("snippets").join("mod").join("inline.js")).unwrap(),
         "export {}"
     );
-    assert_eq!(
-        fs::read_to_string(version_dir.join("plugins").join("codenomad").join("plugin.mjs")).unwrap(),
-        "export default 1;"
-    );
 
     #[cfg(unix)]
     {
@@ -107,10 +101,8 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
         assert_eq!(mode(&guard.versions_dir), 0o700);
         assert_eq!(mode(version_dir), 0o700);
         assert_eq!(mode(&version_dir.join("public")), 0o700);
-        assert_eq!(mode(&version_dir.join("plugins")), 0o700);
         assert_eq!(mode(&staged), 0o700);
         assert_eq!(mode(&version_dir.join("public").join("index.html")), 0o600);
-        assert_eq!(mode(&version_dir.join("plugins").join("codenomad").join("plugin.mjs")), 0o600);
     }
 
     // Relative XDG_DATA_HOME falls back to HOME/.local/share.
@@ -121,7 +113,7 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
     let expected_root = dunce::canonicalize(home.join(".local").join("share")).unwrap();
     assert!(staged_home.starts_with(expected_root.join("CodeNomad").join("server").join("versions")));
 
-    // Missing public/ or plugins/ is refused rather than staging a broken binary.
+    // Missing public/ is refused rather than staging a broken binary.
     let incomplete_src = root.join("incomplete");
     fs::create_dir_all(&incomplete_src).unwrap();
     let bare_exe = incomplete_src.join(SERVER_BIN_NAME);
@@ -134,11 +126,11 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
 }
 
 #[test]
-fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
+fn repairs_corruption_in_binary_or_public_unless_in_use() {
     let root = crate::shared::test_dir("appimage-stage-repair");
     let src = root.join("app");
     let xdg = root.join("xdg");
-    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
     let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
@@ -164,14 +156,14 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
     stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     assert_eq!(fs::read_to_string(&nested_public).unwrap(), "export {}");
 
-    // 3. Corrupt a plugins/ file -> repaired.
-    let plugin = version_dir.join("plugins").join("codenomad").join("plugin.mjs");
-    fs::write(&plugin, b"truncated").unwrap();
+    // 3. Corrupt the staged page -> repaired.
+    let page = version_dir.join("public").join("index.html");
+    fs::write(&page, b"truncated").unwrap();
     stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
-    assert_eq!(fs::read_to_string(&plugin).unwrap(), "export default 1;");
+    assert_eq!(fs::read_to_string(&page).unwrap(), "<html>v1</html>");
 
     // 4. Re-check is_in_use right before rename away: becomes busy after staging temp copy.
-    fs::write(&plugin, b"corrupt-again").unwrap();
+    fs::write(&page, b"corrupt-again").unwrap();
     let checks = std::cell::Cell::new(0u32);
     let err = stage_payload_locked_with(&exe, &guard.versions_dir, true, |p| {
         if p == version_dir {
@@ -182,14 +174,14 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
         false
     });
     assert!(err.is_err());
-    assert_eq!(fs::read_to_string(&plugin).unwrap(), "corrupt-again");
+    assert_eq!(fs::read_to_string(&page).unwrap(), "corrupt-again");
 
     // 5. Re-check is_in_use before deleting renamed .broken-* folder: keep .broken-* while in use.
     stage_payload_locked_with(&exe, &guard.versions_dir, true, |p| {
         p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BROKEN_DIR_PREFIX))
     })
     .unwrap();
-    assert_eq!(fs::read_to_string(&plugin).unwrap(), "export default 1;");
+    assert_eq!(fs::read_to_string(&page).unwrap(), "<html>v1</html>");
     assert!(
         fs::read_dir(&guard.versions_dir)
             .unwrap()
@@ -217,8 +209,8 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     let src2 = root.join("app2");
     let xdg = root.join("xdg");
     let unit_file = root.join("codenomad-server-login.service");
-    let exe1 = create_fake_bundle(&src1, b"server-v1", "<html>v1</html>", "export default 1;");
-    let exe2 = create_fake_bundle(&src2, b"server-v2", "<html>v2</html>", "export default 2;");
+    let exe1 = create_fake_bundle(&src1, b"server-v1", "<html>v1</html>");
+    let exe2 = create_fake_bundle(&src2, b"server-v2", "<html>v2</html>");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
     let staged1 = stage_payload_locked_with(&exe1, &guard.versions_dir, true, |_| false).unwrap();
@@ -326,7 +318,7 @@ fn lock_selection_covers_staged_exe_without_appdir_and_existing_server_root() {
     assert!(!fresh_xdg.join("CodeNomad").exists());
 
     // Stage a payload into an XDG path containing spaces.
-    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>");
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
     let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     drop(guard);
@@ -364,7 +356,7 @@ fn concurrent_staging_and_lock_timeout_behave_safely() {
     let root = crate::shared::test_dir("appimage-stage-concurrent");
     let src = root.join("app");
     let xdg = root.join("xdg");
-    let exe = create_fake_bundle(&src, &vec![b'A'; 128 * 1024], "<html>ok</html>", "export default 'ok';");
+    let exe = create_fake_bundle(&src, &vec![b'A'; 128 * 1024], "<html>ok</html>");
 
     let threads = 6;
     let barrier = Arc::new(Barrier::new(threads));
@@ -396,7 +388,7 @@ fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
     let root = crate::shared::test_dir("appimage-stage-symlinks");
     let src = root.join("app");
     #[cfg_attr(not(unix), allow(unused_variables))]
-    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>");
 
     // Regular file at CodeNomad/server cannot hold a directory.
     let blocked_file = root.join("xdg-file");
@@ -539,9 +531,11 @@ fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
     {
         let missing = sync_dir(&root.join("does-not-exist")).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-        // Opening and fsyncing /dev/null returns EINVAL from the kernel; both sync_dir and sync_file ignore it.
-        sync_dir(Path::new("/dev/null")).unwrap();
-        sync_file(&File::open("/dev/null").unwrap()).unwrap();
+        // On Linux, where AppImages run, fsyncing /dev/null returns EINVAL: both sync_dir and sync_file ignore it.
+        if cfg!(target_os = "linux") {
+            sync_dir(Path::new("/dev/null")).unwrap();
+            sync_file(&File::open("/dev/null").unwrap()).unwrap();
+        }
 
         for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::EBADF, libc::EROFS] {
             sync_dir_with(|| Err(io::Error::from_raw_os_error(code))).unwrap();
@@ -579,7 +573,7 @@ fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
 fn guard_modes_handle_contention_timeouts_staged_copies_and_legacy_bin_cleanup() {
     let root = crate::shared::test_dir("appimage-stage-best-effort");
     let appdir = root.join("appdir");
-    let app_exe = create_fake_bundle(&appdir.join("usr").join("bin"), b"app", "<html>a</html>", "export default 1;");
+    let app_exe = create_fake_bundle(&appdir.join("usr").join("bin"), b"app", "<html>a</html>");
     let pkg_exe = root.join("usr").join("bin").join(SERVER_BIN_NAME);
     fs::create_dir_all(pkg_exe.parent().unwrap()).unwrap();
     fs::write(&pkg_exe, b"pkg").unwrap();
@@ -755,7 +749,7 @@ fn publish_reuses_complete_target_and_drops_temp_dir_when_rename_races() {
     let root = crate::shared::test_dir("appimage-stage-rename-race");
     let src = root.join("app");
     let xdg = root.join("xdg");
-    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>");
     let payload = PayloadManifest::inspect(&exe).unwrap();
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();

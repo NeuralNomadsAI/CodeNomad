@@ -9,7 +9,6 @@ mod catalogue_sync;
 mod config_files;
 mod connection;
 mod contrast;
-mod conversation;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod data_profiles;
 mod delivery;
@@ -125,6 +124,7 @@ pub(crate) use fixtures::{
     fixture_model_preferences, fixture_refreshing, fixture_settings, fixture_shortcuts,
     fixture_state, has_window,
 };
+pub(crate) use opencode::{Restart, Restarted, Service, read_service};
 pub(crate) use poll::poll;
 #[cfg(any(target_arch = "wasm32", mobile))]
 pub(crate) use poll_actions::poll_stats;

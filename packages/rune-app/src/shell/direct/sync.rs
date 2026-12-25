@@ -11,7 +11,7 @@ use codenomad_client::{
     },
     push,
 };
-use rune::{Tx, edit::TextEdit};
+use rune::Tx;
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = super::window::sync(s, tx);
@@ -35,12 +35,32 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         _ => false,
     };
     if !same {
-        s.shell.direct.reset_for_backend(current.clone());
+        let local = s.screen.launcher().is_some_and(|l| l.local_connection());
+        let former = s.shell.direct.bound.as_ref();
+        if local
+            && former
+                .zip(current.as_ref())
+                .is_some_and(|(a, b)| a.same_server(b))
+        {
+            // Words said but not acknowledged return to their field.
+            for (tid, flight) in std::mem::take(&mut s.shell.direct.send_in_flight) {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
+            }
+            super::talk::end(s);
+            s.shell.direct.renew_backend(current.clone());
+        } else {
+            s.shell.direct.reset_for_backend(current.clone());
+        }
         s.direct_call.dismiss();
         changed = true;
     }
 
+    changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
+    changed |= super::files::poll(s);
+    changed |= super::images::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {
@@ -123,7 +143,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .delivery
                     .as_ref()
                     .is_none_or(|d| d.status != DeliveryStatus::Failed);
-                if let Some(ref sent_text) = flight.draft_text {
+                if flight.draft_text.is_some() {
                     let matched_draft = s
                         .shell
                         .direct
@@ -132,13 +152,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .is_some_and(|pending| {
                             pending.client_message_id == flight.client_message_id
                         });
-                    if matched_draft {
-                        s.shell.direct.pending_retry_client_id.remove(&tid);
-                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
-                            && draft.text.trim() == sent_text.as_str()
-                        {
-                            *draft = TextEdit::new("");
+                    if matched_draft
+                        && let Some(pending) = s.shell.direct.pending_retry_client_id.remove(&tid)
+                    {
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
+                            super::clear_sent(draft, &pending);
                         }
+                        s.shell
+                            .direct
+                            .files
+                            .clear_sent(&tid, &pending.client_message_id);
                     }
                 }
                 if delivered {
@@ -175,6 +198,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(Err(err)) if flight.generation == generation => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 if err == Error::Unauthorized
                     && let Some(backend) = current.as_ref()
                 {
@@ -188,6 +214,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .direct
                         .pending_choice_client_id
                         .retain(|_, cid| cid != &flight.client_message_id);
+                    // The server holds another payload under this ID.
+                    s.shell.direct.files.forget_sent(&flight.client_message_id);
                     if active_backend(s).is_some() {
                         if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
                             s.shell.direct.thread_dirty = Some(tid.clone());
@@ -205,6 +233,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.send_in_flight.insert(tid, flight);
             }
             Err(TryRecvError::Closed) => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));
                 s.shell.direct.reconcile_pending_with_cached_thread(&tid);
                 changed = true;

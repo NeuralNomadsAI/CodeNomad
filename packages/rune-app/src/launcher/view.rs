@@ -20,6 +20,7 @@ mod sources;
 mod tests;
 
 pub use recent_menu::overlays;
+pub(super) use remote::needs_inline_panel;
 pub(crate) use sources::host_display;
 pub(super) use sources::{saved_servers_supported, still_saved};
 
@@ -74,11 +75,7 @@ fn source_action(
             && l.saved_server
                 .as_ref()
                 .is_none_or(|selected| still_saved(s, &selected.profile))
-            && l.device_tabs.selected.as_ref().is_none_or(|id| {
-                super::device_tabs::devices(s, l)
-                    .iter()
-                    .any(|d| d.id == *id && d.home == l.saved_server.is_none())
-            })
+            && super::device_tabs::selection_available(s, l)
         {
             run(s, tx);
         }
@@ -236,16 +233,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let busy = l.pending || l.managed_renewal.is_some();
     let viewport_width = theme::viewport_width(cx, s.shell.width());
     let stacked = theme::is_stacked(viewport_width);
-    let hero = hero_section(s);
+    let mut hero = hero_section(s);
+    // A saved server's card shows its own failure.
+    let mut failure =
+        launcher::opencode_update::failure(l, &scope).filter(|_| l.saved_server.is_none());
+    // A folder that stayed closed looks like lost work: say why where one looks first.
+    if launcher::opencode_update::is_refused(l)
+        && let Some(notice) = failure.take()
+    {
+        hero = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(hero)
+            .child(notice);
+    }
 
-    let status = if l.saved_server.is_none() && (busy || l.error.is_some()) {
+    let status = if l.saved_server.is_none() && (busy || failure.is_some()) {
         let mut block = col().full_width().separate(Space::Xs);
         if busy {
             block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
         }
-        if let Some(error) = l.error {
-            block = block.child(rune_theme_codenomad::feedback::inline_error(t(error)));
-        }
+        block = block.children(failure);
         Some(block)
     } else {
         None
@@ -280,7 +288,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let devices = super::device_tabs::devices(s, l);
     let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
     let selected_device = devices.iter().find(|device| {
-        l.device_tabs.selected.as_ref() == Some(&device.id) && device.home == remote.is_none()
+        super::device_tabs::source(l) == device.id && device.home == remote.is_none()
     });
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");

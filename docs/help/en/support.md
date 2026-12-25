@@ -1,79 +1,35 @@
 # Bug reports and source builds
 
-Use the repository for bug reports, current releases and contributions. The [troubleshooting guide](troubleshooting.md) covers safe recovery before you report an issue.
+Something does not work? Start with [Troubleshooting](troubleshooting.md), then report it.
 
 ## Report a bug {#report-a-bug}
 
 1. Open **Settings → Info → Diagnostics**.
-2. Select **Report a bug** to open the GitHub issue form.
-3. Review the prefilled version/client information. Add a minimal reproduction, expected behavior and actual result, then submit through GitHub.
+2. Choose **Report a bug** to open the form on GitHub.
+3. Say what you did, what you expected and what happened, check the text, then submit it.
 
-The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), client OS and runtime, window context, UI source, and server OS and architecture. In a browser it also includes the user agent. Review the draft before submitting it on GitHub.
-
-If you need more diagnostics, **Copy to clipboard** or **Download .txt** produces a separate report. That fuller report can contain local paths and network addresses: review and redact it before attaching it. A screenshot or log excerpt can still contain secrets even when the automatic diagnostic report excludes authentication secrets.
+The form is filled with your CodeNomad and OpenCode versions, systems and app details. **Copy to clipboard** and **Download .txt** give a fuller report that can contain local paths and network addresses: remove what is private before you attach it, and check screenshots and logs for secrets.
 
 ## Community and releases {#community}
 
-| Resource | Use |
+| Where | What for |
 | --- | --- |
-| [CodeNomad repository](https://github.com/NeuralNomadsAI/CodeNomad) | Source, project activity and documentation. |
-| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Search existing reports before opening a reproducible bug or feature request. |
-| [Pull requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Review proposed changes or coordinate a contribution. |
-| [Download page](download.md) | The latest stable desktop builds for your platform. |
-| [Latest release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Stable download artifacts. |
-| [All releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Published previews and release notes. |
-| [Neural Nomads](https://github.com/NeuralNomadsAI) | Project organization. |
-| [MIT license](../../../LICENSE) | License terms. |
+| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Search, then report a bug or ask for a feature. |
+| [Pull requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Follow and propose changes. |
+| [Download](download.md) | Latest stable version. |
+| [All releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Previews and release notes. |
+| [Source code](https://github.com/NeuralNomadsAI/CodeNomad) | [MIT license](../../../LICENSE). |
 
-For issues with native OpenCode configuration rather than CodeNomad controls, consult [OpenCode's documentation](https://opencode.ai/v2/docs/) and [upstream releases](https://github.com/anomalyco/opencode/releases).
+For OpenCode's own configuration, see [OpenCode's documentation](https://opencode.ai/v2/docs/).
 
 ## Build from source {#build-from-source}
 
-Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and OpenCode's embedded Bun pinned in `.opencode-bun` (for bundling and help scripts; no Node.js required). On Windows, install Visual Studio Build Tools with the MSVC C++ toolchain and `nasm` (for building `codenomad-rs` / `aws-lc-sys`). On macOS, install Xcode Command Line Tools (`xcode-select --install`). Linux requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
-
-```sh
-git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
-cd CodeNomad
-export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
-bun install --frozen-lockfile --ignore-scripts
-cargo build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo build --locked --manifest-path packages/server-rs/Cargo.toml
-```
-
-For packaging, follow the complete commands in BUILD.md for the [WebAssembly bundle](../../../BUILD.md#web--webassembly-bundle) or the [Android APK](../../../BUILD.md#android-apk-arm64). Use an absolute `CARGO_TARGET_DIR`; the web bundler takes `--wasm`, and the Android bundler takes `--lib` and `--abi`.
-
-Native packaging needs the appropriate target tools; prefer builds on the target OS.
+Clone the `dev` branch of the [repository](https://github.com/NeuralNomadsAI/CodeNomad), then follow [BUILD.md](../../../BUILD.md) for the tools and commands for each platform.
 
 ### Build and validate {#build-and-validate}
 
-| Command, from the repository root | Purpose |
-| --- | --- |
-| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Build the desktop client (`codenomad-rune`). |
-| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Build the standalone Rust server (`codenomad-rs`). |
-| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Build the WebAssembly client for browser and mobile access. |
-| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Build the Android arm64 library (packaged with `scripts/rune/bundle-android.mjs`). |
-| `cargo test --locked --workspace` | Run the Rust client and shared crate tests. |
-| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Run the Rust server tests. |
-| `cargo fmt --all -- --check` | Check Rust workspace formatting (`--manifest-path packages/server-rs/Cargo.toml` for the server). |
-| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Run Clippy correctness and suspicious-code lints. |
-| `cargo run --locked -p rune-style-policy` | Verify theme token and style-policy compliance. |
-| `bun run test:help` | Validate all public-help locales and links. |
-| `bun run build:help` | Build the standalone public help into `dist/help`. |
-
-The help build does not need a running CodeNomad or OpenCode service. See [BUILD.md](../../../BUILD.md) for packaging details and [CONTRIBUTING.md](../../../CONTRIBUTING.md) for scoped validation and PR conventions.
+The checks to run on a change are in [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
 ## Package map and contribution {#contribute}
 
-| Package / crate | Responsibility |
-| --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Desktop, WebAssembly, Android and iOS clients, controls and platform adapters. |
-| `packages/server-rs` (`codenomad-rs`) | Rust server: workspace/API/Git controls, OpenCode connection, auth, Remote Control, events and speech. |
-| `crates/rune-theme-codenomad` | Theme tokens, shared UI components, Markdown/math rendering and ten-locale catalogues. |
-| `crates/codenomad-*` | Client protocol (`codenomad-client`), PsychoScript panel-script runtime (`codenomad-panel-script`), desktop webviews, host process, updater, installers and notifications. |
-| `crates/rune-style-policy` | Build-time theme and style-policy checker. |
-
-1. Discuss the scope in the relevant issue before implementing overlapping work.
-2. Branch from `dev` and keep the change focused.
-3. Run the checks for the affected area, update user help alongside behavior, and target your PR at `dev`.
-
-Public help sources live in `docs/help/<locale>/`. Preserve each English heading's explicit ID, level and order across translations; translated headings must not break deep links. The [help maintenance contract](../../../dev-docs/USER_HELP.md) describes strict completeness checks and the static publishing pipeline.
+Discuss your idea in an issue first, then open a pull request against `dev`, with the help pages updated if behavior changes. [CONTRIBUTING.md](../../../CONTRIBUTING.md) describes the project's layout.

@@ -1,102 +1,114 @@
-# Dikte, oynatma ve sesli sohbet
+# Dikte, sesli okuma ve sesli konuşma
 
-Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamalarda kullanın.
+Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. Windows ve Android'de dikte ve sesli okuma, API anahtarı olmadan cihazın kendi konuşma özelliğini kullanabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
 
-## Ses ayarlarını yapılandırın {#configure}
+## Sesi ayarlayın {#configure}
 
-**Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
+Ses sağlayıcısı, sözlerinizi yazıya döken, metni sesli okuyan veya konuşan bir hizmettir.
 
-1. Masaüstü **Ayarlar** penceresinde veya Android uygulamasında **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve iPhone uygulaması API’yi kullanır.
-2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
-3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
+1. **Ayarlar → Sağlayıcılar** bölümünü açın, **Ses** kısmını genişletin, **OpenAI**, **Gemini** veya **Uyumlu hizmet** seçeneğini seçin, sonra **Bağlan** seçeneğine basın.
+2. **API anahtarı** girin. Uyumlu hizmet ayrıca ad, temel URL ve modeller ister. **Devam et** seçeneğini seçin.
+3. **Ayarlar → Ses** bölümünde **Dikte**, **Oynatma** ve **Sohbet** altında neyin kullanılacağını seçin.
 
-Konuşma ayarları ve anahtarlar, seçilen projeye veya OpenCode sağlayıcı bağlantısına değil, bağlı CodeNomad sunucu yapılandırmasına aittir. Bunu paylaşan diğer istemciler bu ayarları kullanır. Kaydedilen anahtarlar gizlidir: boş bir anahtar alanı kaydedilen değeri tutar; **Kayıtlı anahtarı temizle** kaydedildiğinde kaldırılmasını planlıyor. Kendi uç noktası veya anahtarı olmayan bir yön, paylaşılan ayarları kullanabilir; ayrı bir uç noktanın kendi anahtarına, ayrı bir anahtarın da kendi uç noktasına ihtiyacı vardır. Bir uç noktayı değiştirirken amaçlanan anahtarı açıkça sağlayın ve kaydedilen yapılandırmayı doğrulayın; uç nokta değişiklikleri, farklı bir ana bilgisayara göndermek yerine o yuva için kayıtlı anahtarı temizler.
+**OpenAI** üçünü de yapabilir. **Gemini** yalnızca sohbet eder. Uyumlu hizmet, OpenAI uyumlu konuşma API'si olan diğer herhangi bir hizmettir.
 
-Arka uç, paylaşılan varsayılanlar için `OPENAI_API_KEY` ve `OPENAI_BASE_URL`'yi de kullanabilir. Kaydedilmiş bir anahtarın temizlenmesi, ortam tarafından sağlanan kimlik bilgilerini kaldırmaz; geri dönüşü kaldırmak istiyorsanız arka uçtaki ortamı değiştirin ve yeniden başlatın.
+### Ayrıntılar ve sınırlar {#provider-details}
 
-| Ayar | Anlamı / varsayılan |
+- Sağlayıcılar ve anahtarlar CodeNomad sunucusuna kaydedilir; ona bağlanan tüm uygulamalar bunları paylaşır. Açık proje gerekmez.
+- Kayıtlı bir anahtar bir daha gösterilmez; saklamak için alanı boş bırakın. Anahtar yalnızca birlikte kaydedildiği **Temel URL** ile çalışır: URL'yi değiştirirseniz anahtarı yeniden girin.
+- Sunucu `OPENAI_API_KEY` değişkenini de kullanabilir. Bu anahtarı yalnızca `OPENAI_BASE_URL` adresine, değişken ayarlı değilse OpenAI'ye gönderir.
+- OpenAI varsayılanları: yazıya dökme için `gpt-transcribe`, sesli okuma için `gpt-realtime-2.1-mini`, ses `alloy`. **Sohbet** için bir **Sohbet modeli** gerekir; bağlandığınızda biri önerilir.
+- Uyumlu bir hizmette, o işi yapamayan modeli boş bırakın. `gpt-realtime-*` konuşma modelleri `realtime`, diğer konuşma modelleri `audio/speech` kullanır.
+- Uyumlu bir hizmet her modeli, sesi veya biçimi desteklemeyebilir.
+
+## Girişi ve çıkışı deneyin {#test}
+
+- **API girdisini test et**: konuşun, sonra **Kaydı durdur** seçeneğini seçin ve metni kontrol edin. Ajana hiçbir şey gönderilmez.
+- **Oynatmayı test et**: bir örnek dinleyin. Değiştirdiğiniz sesi önce kaydedin.
+
+Sağlayıcı bu testler için ücret alabilir.
+
+## İstem dikte edin {#dictate}
+
+1. Konuşmada **Diğer eylemler** menüsünü açın ve **Dikte modu** seçeneğini işaretleyin. Yanında bir mikrofon görünür.
+2. Başlatmak için dokunun, durdurmak için yeniden dokunun ya da konuşurken basılı tutun. `Ctrl+Shift+D` (macOS'ta `Cmd+Shift+D`) aynı işi yapar.
+3. Metni kontrol edip gönderin. Dikte hâlâ dinlerken gönderme tuşunuza basmadığınız sürece metin kendiliğinden gönderilmez.
+
+İptal etmek için **Esc** tuşuna basın. Konuşma değiştirmek veya pencereden ayrılmak da iptal eder. Tarayıcıda mikrofon için [HTTPS](mobile.md#secure-context) gerekir.
+
+### Ayrıntılar ve sınırlar {#dictate-details}
+
+- **Ayarlar → Ses** bölümündeki **Prompt ses girişi** (varsayılan olarak açık), diktenin sunulup sunulmayacağını belirler.
+- Sözler yazıya dökülürken taslağı düzenlerseniz **Dikte metnini ekle** veya **Dikte metnini sil** seçeneğini seçin.
+- Hex veya telefonun kendi konuşma tanımasıyla, siz konuşurken son sözler mesaj alanının üstünde görünür.
+- Kayıt 120 saniye sonra, masaüstü veya mobil uygulamada bir ses sağlayıcısı kullanılıyorsa yaklaşık 49 saniye sonra durur.
+
+### Bu cihazda bir motor seçin {#desktop-dictation}
+
+Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümünde sözlerinizi kimin yazacağını seçin. Siz seçene kadar sunucunun sağlayıcısı, yoksa cihazın kendi diktesi kullanılır.
+
+| Motor | Sesiniz nereye gider |
 | --- | --- |
-| Temel URL | OpenAI uyumlu API kökü, varsayılan `https://api.openai.com/v1`. Giriş `audio/transcriptions`'yi kullanır; çıkış `gpt-realtime-*` modelleri için `realtime` (WebSocket, WAV), diğer TTS modelleri için `audio/speech`'yi kullanır. |
-| Transkripsiyon modeli / Giriş modeli | STT uç noktası tarafından kabul edilen model; varsayılan `gpt-transcribe`. |
-| Konuşma modeli / Çıkış modeli | TTS uç noktası tarafından kabul edilen model; varsayılan `gpt-realtime-2.1-mini`. |
-| Varsayılan ses | Sağlayıcının ses tanımlayıcısı; varsayılan `alloy`. Bu bir işletim sistemi ses seçicisi değildir. |
-| Akış | Varsayılan. Sağlayıcı ve tarayıcı seçilen formatı desteklediğinde, ses geldiğinde oynatmayı başlatır. |
-| Tamponlanmış | Oynatmadan önce sesli yanıtın tamamını bekler. |
-| Çıkış formatı | `mp3`, `wav`, `opus` veya `aac`; varsayılan `mp3`. Uyumluluk tarayıcıya/sağlayıcıya göre değişir. |
+| Ses sağlayıcısı | CodeNomad sunucusu üzerinden o hizmete. |
+| Bilgisayarlarda **Hex (yerel)** | Bu bilgisayarda kalır. |
+| **Windows dikte** | [Microsoft'un çevrimiçi konuşma tanıma hizmetine](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
+| Cihazda tanıma bulunan Android 12 veya sonrasında **Sistem** | Telefonda kalır. |
 
-Bunlar yapılandırılmış hizmete yönelik isteklerdir; her uyumlu uç noktanın her modeli, sesi veya formatı uygulayacağının garantisi değildir.
+Masaüstü ve mobil uygulamalarda OpenAI, siz konuşurken sözlerinizi gösterebilir: **Ayarlar → Sağlayıcılar** bölümünde **Transkripsiyon modeli** olarak `gpt-live-transcribe` yazın. Dakikası `gpt-transcribe` modelinden pahalıdır ve sonradan iptal etseniz bile sesiniz siz konuşurken gönderilir.
 
-## Giriş ve çıkışı test edin {#test}
+Tarayıcı sunucunun sağlayıcısını kullanır.
 
-1. Önce uç nokta, anahtar, model ve ses değişikliklerini kaydedin.
-2. **API girdisini test et** öğesini seçin, mikrofon izni verin, konuşun ve ardından **Kaydı durdur** öğesini seçin. Döndürülen transkripsiyonu kontrol edin.
-3. Örneği dinlemek için **Oynatmayı test et** öğesini seçin; **Örneği durdur** bunu bitirir.
+Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten sonra **Hex’i etkinleştir** seçeneğini seçin. Etkinleştirmeyi iptal edip sürdürebilirsiniz.
 
-Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar, model ve ses kayıtlı ayarlardan gelir. **API girdisini test et**, dikte motorundan bağımsız olarak sesi yapılandırılmış API sağlayıcısına gönderir. Sohbete bir istem göndermez. Sağlayıcı bu testleri ücretlendirebilir.
+#### Ayrıntılar ve sınırlar {#engine-details}
 
-## Bir istemi dikte edin {#dictate}
+- Hex; Windows (x64 veya arm64), Apple silicon üzerinde macOS 15 veya sonrası ya da Ubuntu 24.04 gibi glibc 2.36 veya sonrası olan Linux (x64 veya arm64) gerektirir. Uygulamanın dili ne olursa olsun [konuştuğunuz dili](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) algılar ve üç dakika yüklü kalır.
+- **Windows dikte**: mikrofona bir kez tıklayın. Windows kendi çubuğunu gösterir ve durdurma ile dili kendisi yönetir.
+- **Sistem**, uygulamanın veya telefonun dilinde dinler. Dil eksikse Android 13 veya sonrasında dili indirmeniz istenir; kurulduktan sonra yeniden deneyin.
+- Kayıtlı motorunuz kullanılamıyorsa başka bir motor seçin.
 
-1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
-2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin (ses modlarından birini işaretlemek doğrudan ona geçer ve düğmesini **Diğer eylemler** yanında gösterir).
-3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Eller serbest dikte için mikrofona dokunun, durdurmak için yeniden dokunun; ya da basılı tutun, konuşun ve bırakın. Düğme odaktayken Boşluk ve Enter da aynısını yapar. `Mod+Shift+D` ([Dikte et](shortcuts.md#renderer-defaults)) konuşmanın her yerinden aynı şekilde çalışır ve **Dikte modu** seçeneğini açar. İstenirse mikrofon erişimine izin verin. `Escape` iptal eder; konuşmayı değiştirmek, pencereden ayrılmak veya ileti düzenleyicisini kapatmak da iptal eder. Windows’ta **Sistem** seçiliyken düğmeyi basılı tutmak yerine tıklayın veya kısayola bir kez basın. **Hex (yerel)** veya telefonun konuşma tanımasıyla, siz konuşurken yazma alanının üstündeki bir satır son sözcükleri gösterir; metin durdurduğunuzda taslağa girer. **API sağlayıcısı** ile durdurmadan önce hiçbir şey görünmez; masaüstü ve mobil uygulamalarda OpenAI'ın canlı modeli bunun dışındadır: [**API erişim bilgileri**](#configure) altında **Transkripsiyon modeli** alanına `gpt-live-transcribe` yazın. Dakika başına ücreti `gpt-transcribe` modelinden yüksektir. Yavaş bir bilgisayarda Hex satırı güncellenmeyi bırakır; kaydın tamamı yine de yazıya dökülür.
-4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Hemen göndermek için CodeNomad dinlerken gönderme tuşunuza basın veya **Gönder** seçeneğini kullanın: metin taslağa eklenir ve ileti gönderilir. Metin eklenemezse hiçbir şey gönderilmez. Bunun dışında dikte taslağı göndermez.
+## Mesajları sesli okutun {#playback}
 
-Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.
+Bir ajan yanıtında **Mesajı seslendir** seçeneğini, bitirmek için **Oynatmayı durdur** seçeneğini seçin.
 
-### Bu cihazda motor seçin {#desktop-dictation}
+Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde Windows ve Android cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin.
 
-Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Seçim bu cihazdaki tüm projelere uygulanır. **API sağlayıcısı** bağlı projenin sunucu ayarlarını kullanır. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa **Sistem** seçeneğini kullanır.
+Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streaming**, ses geldikçe başlar; **Tamponlanmış** tamamını bekler) ve **Çıktı formatı** (varsayılan MP3, WAV, Opus veya AAC) ayarlayabilirsiniz.
 
-**Sistem**, cihazın kendi sesle girişidir. Windows’ta ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda sunulur.
+## Sesli konuşma {#conversation}
 
-- **Windows:** yazma alanının mikrofonuna tıklayın. CodeNomad imleci yazma alanına koyar ve Windows sesle yazmayı (Windows + H) açar; bu araç kendi çubuğunu gösterir, metni oraya yazar, durdurmayı ve dili kendisi yönetir. [Çevrimiçi konuşma tanıma](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f) kullanır: sesiniz Microsoft’a gönderilir.
-- **Android:** metni almak için mikrofona dokunarak başlayın ve yeniden dokunarak durdurun ya da basılı tutup bırakın. API anahtarı gerekmez ve ses telefonda kalır. Uygulamanın dilinde, seçilmemişse sistemin dilinde dinler. Telefonda bu dil yoksa dikte başarısız olur ve Android 13 veya üzerinde telefondan dili indirmesi istenir; kurulduktan sonra yeniden deneyin.
+İçinde bulunduğunuz konuşma hakkında konuşun. **Ayarlar → Ses → Sohbet** bölümünden birini seçin:
 
-- Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya **API sağlayıcısı** seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde **API sağlayıcısı** kullanın.
-- Ses bölümünde Hex için eksik bileşenler, her bileşenin indirme boyutu ve toplam boyut gösterilir. **Hex’i etkinleştir** düğmesine bir kez basmak uyumlu dosyaları doğrulayıp yeniden kullanır, eksikleri indirir ve hazır olduğunda Hex’i seçer. İlerlemeyi burada izleyin. **Hex etkinleştirmesini iptal et** ile durdurabilir, seçenek sunulduğunda **Hex etkinleştirmesini sürdür** ile devam edebilirsiniz. Başarısızlık veya iptal durumunda önceki motor seçili kalır. Ayarları açmak, hazır **Hex (yerel)** seçeneğini seçmek veya onunla dikte etmek yeniden indirme başlatmaz.
-- Hex, uygun Windows x64/arm64, macOS 15 veya üzeri Apple Silicon ve gerekli kütüphanelerle birlikte glibc 2.36 veya üzeri Linux x64/arm64 cihazlarında sunulur. Intel Mac’ler ile eski glibc veya musl kullanan Linux sistemleri uyumlu değildir. Motor ve modeller CodeNomad yükleyicisinden ayrıdır; terminal veya API anahtarı gerekmez.
+- **Dikte ve oynatma**: siz dikte edersiniz, her yanıtın kısa sözlü özeti size okunur. Yalnızca bir okuma sesi gerekir.
+- **Gemini Live** veya **OpenAI Realtime**: canlı bir asistan dinler ve yanıtlar. O sağlayıcının anahtarı ve bir **Sohbet modeli** gerekir.
 
-Ubuntu 24.04 glibc gereksinimini karşılar, Ubuntu 22.04 karşılamaz. Hex, konuşulan dili İngilizce ve Fransızca da dahil olmak üzere [Parakeet’in desteklediği diller](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) arasından otomatik algılar. Bu liste uygulama dilinden bağımsızdır.
+Sonra konuşmada:
 
-Hex, kayıt başladığında modelini arka planda yükler ve son diktenin ardından üç dakika hazır tutar.
+1. **Diğer eylemler** menüsünü açın ve **Konuşma modu** seçeneğini işaretleyin.
+2. Başlatmak için **Diğer eylemler** yanında beliren düğmeyi kullanın.
+3. Canlı asistan için **Kabul et ve başlat** seçeneğini seçin ve mikrofona izin verin.
 
-Masaüstü proje sekmesinde, yerel veya uzak projeler için yazma alanının mikrofonunu kullanın. **Hex (yerel)** WSL projeleri dahil bu cihazda çevrimdışı yazıya döker. **API sağlayıcısı** kaydı seçili projenin sunucusu üzerinden gönderir. Yazma alanındaki metni gözden geçirin.
+Canlı asistan konuşmanın durumunu, son yanıtını ve son hatalarını bilir, ancak dosyalarınızı okuyamaz. İsteklerinizi, onaylamanızı istemeden ajana gönderir. [İzin modu](permissions.md#conversation-mode) yine geçerlidir.
 
-## Mesajları yüksek sesle oku {#playback}
+### Ayrıntılar ve sınırlar {#conversation-details}
 
-1. TTS kullanılabiliyorsa bir mesajda **Mesajı seslendir** eylemini veya bir araç çağrısında aynı eylemi kullanın.
-2. Bitirmek için aynı kontrolde **Oynatmayı durdur** öğesini kullanın; başka bir okumayı başlatmak geçerli okumayı durdurur.
-3. Ses, mod veya formatı **Oynatma** kartında, modeli **API erişim bilgileri** bölümünde değiştirip kaydedin.
+- Canlı konuşma; iki dakika konuşulmazsa, konuşma veya sekme değiştirdiğinizde ya da pencereyi kapattığınızda sona erer. Ağ kesintisinden sonra kendiliğinden yeniden bağlanır.
+- Kullanıcı veya eşleştirilmiş cihaz başına aynı anda bir canlı konuşma olur. Birini başlatmak diğerini bitirir.
+- **Yanıtı kes** (OpenAI) yanıtı iptal eder. **Oynatmayı durdur** (Gemini) yalnızca burada susturur: Gemini devam edip yine istek gönderebilir.
+- Kayıtlı bir uzak sunucuda sunucunun sağlayıcıları kullanılır ve her sunucu onayınızı ister.
 
-Oynatma, anlatımlı bir ekran görüntüsünü değil, CodeNomad'in metin projeksiyonunu kullanır: ikili/görüntü baytları ve izin makbuzları konuşma içeriği değildir. Bir istem çalıştırmaz veya seçilen OpenCode modelini değiştirmez.
+### Doğrudan konusunda konuşun {#direct-talk}
 
-## Sesli sohbet {#conversation}
+[Bir ajanla konuşun](direct.md#talk) bölümüne bakın.
 
-Kayıtlı bir sunucunun oturumunda Gemini Live ve OpenAI Realtime, o sunucuda onun sağlayıcı ayarları ve anahtarlarıyla, bu cihazda seçilen motoru kullanarak çalışır; her kayıtlı sunucu kendi onayını ister.
+### Doğrudan'dan arayın {#direct-call}
 
-**Sohbet** kartında bir **Sohbet motoru** seçin:
-
-- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin ve başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
-- **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin, **Diğer eylemler** yanındaki hoparlör düğmesini etkinleştirin ve sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
-
-Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarları** ile sohbet kartını açın.
-
-Ses modeli başta sabitlenen oturumun durumunu, görünür son yanıtı ve yakın tarihli hataları okuyabilir. Dosyalara erişemez. Ajana bir istek göndermesini istediğinizde, ekranda onay almadan doğrudan sizin mesajınız olarak gönderir. [Konuşmanın izin modu](permissions.md#conversation-mode) ve ajanın soruları geçerliliğini korur.
-
-Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleştirilmiş cihaz başına aynı anda bir canlı sohbete izin verir. **Durdur**, sesi kapatır ve sohbet dökümünü açık bırakır. Döküm, pencere kapanana kadar bellekte kalır; ajana gönderilen istekler oturum mesajı olarak kalır. Yeni bir sohbet başlatmak öncekini bitirir. İki dakika konuşulmadığında, hedef değiştiğinde veya pencere kapandığında da sohbet sona erer. Wi-Fi’den 4G’ye geçiş gibi bir ağ kesintisinden sonra kendiliğinden yeniden bağlanır ve sürer. Otomatik sağlayıcı değişimi yapılmaz.
-
-OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın iptal edilmesini ister. Gemini Live’da **Oynatmayı durdur** yalnızca bu cihazdaki sesi keser; Gemini yanıt üretmeye ve ajana istek göndermeye devam edebilir.
-
-### Doğrudan içinden arama {#direct-call}
-
-**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.
-
-Diğer konuşmalarınıza da ulaşır: durumu, son yanıtı veya son hataları sorun ya da ekranda onay istenmeden gönderilecek bir istek söyleyin. “O”, ekranda açık olan konuşmayı ifade eder ve başka birini açtığınızda arama onu izler; hiçbiri açık değilse konuşmanın adını söyleyin. Her konuşma kendi izin kipini korur ve arama izin onaylayamaz. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını, ayrıca konuşmalarınızın başlıklarını, klasörlerini, durumlarını, son yanıtlarını ve son hatalarını alır; uygulama önce onayınızı ister. Sunucu bunu sunmuyorsa arama yalnızca doğrudan ileti dizilerini kapsar.
+[Konularınızı sesli aramayla gözden geçirin](direct.md#voice-call) bölümüne bakın.
 
 ## Veri akışı ve gizlilik {#privacy}
 
-**Hex (yerel)** sesi cihazda tutar ve API’ye geçmez. **Sistem** ile Windows sesle yazma sesinizi Microsoft’un çevrimiçi hizmetine gönderir ve CodeNomad hiçbir şey kaydetmez; Android’de ses telefonda kalır. **API sağlayıcısı** kullanılırsa ses CodeNomad sunucusu üzerinden yapılandırılmış transkripsiyon uç noktasına gider. `gpt-live-transcribe` ile ses siz konuşurken gönderilir; iptal etmek onu geri getirmez. Sentez metni sunucu üzerinden TTS uç noktasına gider; dönen ses istemcide oynar. API anahtarları sunucuda kalır.
+- Dikte: her motor için [sesinizin nereye gittiğine](#desktop-dictation) bakın.
+- Sesli okuma: cihaz kendisi okumuyorsa metin CodeNomad sunucusu üzerinden sağlayıcıya gider.
+- Canlı konuşma: Google veya OpenAI sesinizi, proje adını, dalı, worktree'yi, konuşma başlığını ve durumunu ve belki son yanıtı ile son hataları alır. Aramalar için [Doğrudan](direct.md#voice-call-details) sayfasına bakın.
 
-**Gemini Live** veya **OpenAI Realtime** kullanıldığında Google ya da OpenAI; mikrofon sesini, proje adını, dalı, çalışma ağacını, oturum başlığını ve durumunu alır. Görünür son ajan yanıtının metni ve yakın tarihli hatalar da sağlayıcıya gönderilebilir. Kullanım bedeli seçilen sağlayıcıdaki hesabınıza yansıyabilir.
-
-Dikte ettiğiniz, seslendirdiğiniz veya paylaştığınız içerik için güvendiğiniz bir sağlayıcı kullanın. OpenCode kimlik bilgileri ses hizmetlerine otomatik erişim sağlamaz. Sunucuyu başkalarına açmadan önce [Güvenlik](security.md) konusuna bakın.
+API anahtarları sunucuda kalır. Sağlayıcılar hesabınızdan ücret alabilir. Sunucunuza başkalarına erişim vermeden önce [Güvenlik](security.md) sayfasına bakın.

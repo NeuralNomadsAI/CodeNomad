@@ -1,79 +1,79 @@
 # Authentification et sécurité
 
-L’accès à CodeNomad peut exécuter du travail sur l’hôte du backend via OpenCode. Traitez les mots de passe serveur, sessions navigateur et appareils appairés comme des identifiants puissants. CodeNomad n’est pas un bac à sable d’exécution multilocataire.
+Toute personne qui a accès à CodeNomad peut, par OpenCode, lancer des commandes sur l’ordinateur qui l’héberge. Protégez les mots de passe, les liens d’appairage et les appareils appairés comme les clés de cet ordinateur.
 
-## Choisir l’authentification du serveur {#authentication}
+## Ce qu’un appareil appairé peut faire {#paired-device-access}
 
-| Méthode | Durée de vie et portée |
+Un appareil appairé peut envoyer des prompts, lire des fichiers et accorder des permissions, et il n’est pas limité à l’onglet que vous pensez qu’il voit. N’appairez que des appareils et des personnes à qui vous confiez tout l’ordinateur. Voir [ce qui est disponible](remote-control.md#remote-surface).
+
+Pour couper l’accès d’un appareil, ouvrez **Paramètres → Accès distant → Contrôle à distance → Appareils appairés** et choisissez **Révoquer**.
+
+## Choisir comment le serveur authentifie {#authentication}
+
+Les autres appareils sont [appairés](remote-control.md). Sur l’ordinateur lui-même, l’application de bureau se connecte toute seule ; un navigateur utilise un mot de passe.
+
+| Méthode | Ce qu’elle fait |
 | --- | --- |
-| `--password` ou `CODENOMAD_SERVER_PASSWORD` | Remplacement d’exécution pour ce processus backend. Requis à chaque démarrage ; non enregistré. Remplace le fichier de mot de passe géré. |
-| Mot de passe défini dans les paramètres | Enregistre un hachage scrypt salé dans `auth.json` à côté du YAML de configuration actif. Utilisé aux démarrages suivants sans remplacement d’exécution. |
-| `--generate-token` | Active une initialisation locale à usage unique ; le jeton affiché dure 60 secondes. Ce n’est ni un jeton API réutilisable ni un lien de Contrôle à distance. |
-| Appairage d’appareil | Requis pour les autres appareils, en HTTPS direct ou via le [Contrôle à distance](remote-control.md). |
+| Mot de passe défini dans les Paramètres | Conservé sous forme de hachage dans `auth.json` et utilisé à chaque démarrage. |
+| `CODENOMAD_SERVER_PASSWORD` ou `--password` | Vaut pour un seul lancement et l’emporte sur le mot de passe enregistré. |
+| `--generate-token` | Affiche un jeton pour se connecter une fois, depuis l’ordinateur lui-même, dans les 60 secondes. |
 
-Le nom d’utilisateur par défaut est `codenomad`. Le fichier d’authentification conserve le nom enregistré. Un serveur autonome exige un mot de passe, un jeton d’initialisation, `--remote-control` ou la désactivation explicite de l’authentification locale. Sans mot de passe, `serve --remote-control` permet l’accès par appairage. Ajoutez `--generate-token` pour administrer l’hôte par le bouclage.
+Le nom d’utilisateur par défaut est `codenomad`. Préférez la variable d’environnement, issue d’un réglage de service protégé, à un mot de passe tapé dans une commande, qui reste dans l’historique de votre shell.
 
-Préférez un secret d’environnement/de service protégé plutôt qu’un mot de passe dans les arguments de commande ou l’historique shell. Toute personne pouvant inspecter votre environnement de processus ou répertoire de configuration peut malgré tout compromettre le déploiement.
+Pour démarrer, un serveur autonome a besoin de l’une de ces méthodes, ou de `--remote-control`. Avec `--remote-control` seul, ajoutez `--generate-token` si vous voulez aussi vous connecter depuis un navigateur de cet ordinateur.
 
-## Initialiser un mot de passe permanent {#bootstrap}
+## Créer un mot de passe durable {#bootstrap}
 
-1. Démarrez localement sans remplacement de mot de passe d’exécution. Pour initialiser en boucle locale avant de configurer un certificat, utilisez `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
-2. Sur la machine du backend, ouvrez `/auth/token` à la **Local Connection URL** affichée et soumettez la valeur après `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
+1. Sur le serveur, démarrez sans variable ni option de mot de passe :
+
+```sh
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
+```
+
+2. Dans un navigateur du même ordinateur, ouvrez `<Local Connection URL>/auth/token#<token>`, avec l’adresse affichée et la valeur qui suit `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
 3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur (sur cet ordinateur uniquement)**.
-4. Choisissez **Définir le mot de passe**, remplissez **Nouveau mot de passe** et **Confirmer le mot de passe** avec au moins huit caractères, puis choisissez **Enregistrer le mot de passe**.
-5. Au prochain lancement, omettez `--generate-token` et utilisez le mot de passe sur le bouclage HTTP. Pour HTTPS distant, configurez le [certificat et l’appairage](remote-access.md).
+4. Choisissez **Définir le mot de passe**, ou **Changer le mot de passe** s’il y en a un. Saisissez-le deux fois, au moins huit caractères, et choisissez **Enregistrer le mot de passe**.
 
-L’initialisation n’est acceptée que depuis l’écoute de boucle locale de l’hôte, pas depuis un client LAN ou l’entrée du Contrôle à distance. Gardez l’adresse d’écoute de boucle locale par défaut pour la configuration. Un jeton expiré ou consommé nécessite un nouveau démarrage d’initialisation. Si un mot de passe permanent existe déjà, la session d’initialisation permet plutôt **Changer le mot de passe**.
+Le jeton fonctionne une seule fois, pendant 60 secondes, et pas depuis un autre appareil. S’il a expiré, redémarrez le serveur pour en obtenir un nouveau.
 
-`auth.json` est géré par l’application ; ne modifiez pas un hachage à la main et ne publiez pas le fichier. Si le mot de passe provient de la CLI/l’environnement, les paramètres refusent de le remplacer : redémarrez sans ce remplacement pour utiliser un mot de passe géré existant, ou utilisez l’initialisation locale pour en définir un. Un fichier d’authentification illisible ou non modifiable nécessite une réparation de permissions/chemin du système, pas la désactivation de l’authentification.
+Ne modifiez ni ne publiez `auth.json`. S’il ne peut pas être lu ou écrit, corrigez ses droits plutôt que de désactiver l’authentification. Les Paramètres ne peuvent pas remplacer un mot de passe donné au démarrage : redémarrez d’abord sans lui.
 
-## Sessions navigateur et révocation {#sessions}
+## Connexions par navigateur et révocation {#sessions}
 
-L’application de bureau ouvre et renouvelle sa session sur son propre serveur local sans rien demander, même si un mot de passe serveur est défini. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer.
+Une connexion par navigateur prend fin après 24 heures sans utilisation, après sept jours au total ou au redémarrage du serveur. La déconnexion y met fin. Changer le mot de passe déconnecte tous les navigateurs de cet utilisateur. Les appareils appairés sont à part : révoquez-les un par un.
 
-La connexion locale crée une session serveur opaque en mémoire et un cookie `codenomad_session` (ou le nom configuré) avec `HttpOnly`, `SameSite=Lax` et `Path=/`. Le cookie distinct de l’appareil appairé porte aussi `Secure`. Le cookie local reste valable sept jours, même si le navigateur redémarre ; redémarrer le serveur invalide les sessions en mémoire. Réauthentifiez-vous sur place lorsqu’on vous le demande, plutôt que de renvoyer les opérations qui ont échoué.
+Après vous être reconnecté, vérifiez si votre dernière action a eu lieu avant de la refaire.
 
-Une déconnexion volontaire révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris la session courante : les navigateurs doivent se reconnecter et la fenêtre de bureau rouvre sa session d’elle-même. Une session expire après 24 heures sans requête authentifiée ou sept jours après sa création. Pour ajuster ces délais, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le serveur. Les appareils appairés sont révoqués séparément.
+Si vous pensez que quelqu’un est entré :
 
-HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les écritures du navigateur doivent utiliser l’`Origin` HTTPS correspondant. Utilisez le bouclage de l’hôte pour les changements de mot de passe, la gestion du contrôle à distance et les proxys de fenêtres de bureau. Les pages SideCar et WebSockets utilisent aussi ce bouclage par défaut. Sur l’hôte, **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** autorise les navigateurs appairés en HTTPS direct à accéder aux deux ; activez-le seulement si ces utilisateurs peuvent se servir de vos SideCars. Le tunnel bloque les pages SideCar et WebSockets. [Connectez les proxys inverses au serveur HTTPS](remote-access.md#upgrading) pour conserver les contrôles d’appairage et d’origine. Un proxy qui atteint le serveur HTTP de bouclage bénéficie des privilèges de l’hôte et nécessite ses propres contrôles d’accès. Pour gérer des serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
+1. Coupez l’accès réseau et définissez un nouveau mot de passe.
+2. Redémarrez CodeNomad (sur ordinateur, **Fichier → Quitter complètement** d’abord) pour déconnecter tous les navigateurs.
+3. Sous **Appareils appairés**, choisissez **Révoquer** pour chaque appareil inconnu.
+4. Retirez ce qu’un appareil révoqué a pu laisser : les discussions et bots inconnus dans [vos applications de discussion](direct.md#chat-apps), et les [invitations](remote-control.md#invite-someone) non utilisées. Choisissez **Arrêter le contrôle à distance** si vous voulez aussi fermer le tunnel.
+5. Vérifiez vos fichiers, vos comptes fournisseurs et l’activité d’OpenCode : un travail lancé avant la coupure a pu quand même s’exécuter.
 
-En cas de compromission suspectée :
+## Protéger le transport et l’écoute {#transport}
 
-1. Restreignez l’exposition réseau et définissez un nouveau mot de passe sur l’hôte, ou changez votre secret d’exécution et redémarrez.
-2. Redémarrez le backend pour invalider ses sessions locales existantes. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
-3. Sous **Contrôle à distance → Appareils appairés**, utilisez séparément **Révoquer** pour les appareils inconnus. Arrêtez le Contrôle à distance pour couper immédiatement tout ce chemin d’accès au besoin.
-4. Vérifiez les fichiers, comptes fournisseurs et activités OpenCode concernés. Recherchez les changements dus aux opérations admises avant la coupure de l’accès.
+Les autres appareils se connectent seulement en HTTPS. Ne contournez pas les avertissements de certificat en désactivant les vérifications : [mettez en place un TLS de confiance](remote-access.md#tls).
 
-Voir [Contrôle à distance](remote-control.md) pour le délai d’inactivité de 30 jours et les liens d’appairage valables cinq minutes. La liste des appareils appairés est conservée après un changement de mot de passe ou l’arrêt du tunnel.
+`--dangerously-skip-auth` ou `CODENOMAD_SKIP_AUTH` retire le mot de passe sur le HTTP local : quiconque peut l’atteindre, y compris par un proxy inverse, entre. Laissez-le désactivé.
 
-## Protéger le transport et l’exposition des écoutes {#transport}
+[Dirigez un proxy inverse vers l’adresse HTTPS](remote-access.md#upgrading). Un proxy qui utilise l’adresse HTTP locale obtient les mêmes droits que l’ordinateur lui-même et a besoin de son propre contrôle d’accès.
 
-Utilisez un HTTPS de confiance pour l’accès distant direct. Le HTTP simple est limité à la boucle locale ; les clients du LAN ou du VPN s’appairent via HTTPS.
+## Comprendre la limite de la machine {#host-boundary}
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` contourne l’authentification par mot de passe uniquement en HTTP sur la boucle locale. Quiconque peut atteindre cette écoute, y compris via un proxy inverse, peut l’utiliser sans mot de passe. Gardez l’authentification par mot de passe activée tant que tous les accès ne sont pas protégés. L’accès HTTPS direct et OpenTunnel exigent toujours un appareil appairé.
+CodeNomad n’est pas un bac à sable, ni un moyen de séparer plusieurs utilisateurs. `--workspace-root` et `--unrestricted-root` changent seulement les dossiers que vous pouvez ouvrir. Les agents, les commandes, les plugins et les outils MCP agissent avec les droits de l’utilisateur qui fait tourner le serveur, et avec leurs propres identifiants. Les réglages du serveur et le service OpenCode partagé touchent aussi vos autres projets. Pour une vraie isolation, utilisez des comptes système séparés, des conteneurs ou des machines virtuelles, et les [permissions](permissions.md).
 
-Voir [Configurer un TLS de confiance](remote-access.md#tls). Ne résolvez jamais des erreurs de certificat en désactivant la vérification.
+Une page de [SideCar](browser-sidecars.md) s’exécute comme une partie de CodeNomad et peut agir avec votre session connectée : n’ajoutez que des services auxquels vous faites autant confiance qu’à CodeNomad. **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** permet aussi aux navigateurs appairés de les utiliser.
 
-**`CODENOMAD_SKIP_AUTH=false` maintient l’authentification activée, sauf si `--dangerously-skip-auth` est passé.** `1`, `true`, `yes` ou `on` activent le contournement de l’authentification, sans tenir compte de la casse ni des espaces autour ; `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie le laissent désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI. L’option prévaut sur une valeur valide de désactivation ; voir la [référence CLI](server.md#cli-reference).
+Vérifiez les [extensions](extensions.md) avant de les installer.
 
-## Comprendre la limite de l’hôte {#host-boundary}
+## Garder privés les identifiants et les diagnostics {#privacy}
 
-`--workspace-root` restreint les espaces de travail ouvrables et `--unrestricted-root` assouplit la navigation. Aucun n’est une prison système, un conteneur, un bac à sable de fichiers ou une restriction sur les actions d’un outil natif autorisé. Agents, commandes shell, plugins et outils MCP agissent avec les permissions de l’hôte d’exécution et leurs propres identifiants configurés.
+OpenCode conserve vos connexions aux fournisseurs et vos conversations. CodeNomad n’envoie pas les clés des fournisseurs au navigateur. Voir [Fournisseurs](providers.md) et [Voix](voice.md#privacy) pour savoir qui reçoit vos données.
 
-Les [SideCars](browser-sidecars.md) sont des ajouts de confiance. CodeNomad ne transmet pas au service SideCar ses cookies de connexion ni ceux des appareils appairés, mais la page SideCar se charge dans la même origine que CodeNomad et ses scripts peuvent agir avec votre session connectée. N’enregistrez que des services auxquels vous faites autant confiance qu’à CodeNomad lui-même.
+- Ne collez jamais de mots de passe, jetons, liens d’appairage ou cookies dans des tickets, des captures d’écran ou des journaux partagés.
+- Ne téléversez pas votre dossier de configuration : `auth.json`, `runtime.json`, les clés privées et l’identité du tunnel sont des secrets. Chiffrez ses sauvegardes.
+- Avant de partager des journaux, des captures réseau ou des conversations, retirez les clés, les chemins, les adresses et les noms.
 
-Utilisez des comptes système, conteneurs/VM et la configuration d’autorisations en amont si une réelle isolation est nécessaire. N’accordez pas l’accès à un appareil uniquement parce que vous vous attendez à ce qu’il voie un seul onglet. La configuration serveur et le service OpenCode partagé peuvent affecter d’autres conversations/projets ; voir [Configuration d’OpenCode](opencode.md), [Autorisations](permissions.md) et [Extensions](extensions.md) pour leurs limites distinctes.
-
-## Garder identifiants et diagnostics privés {#privacy}
-
-OpenCode possède les connexions fournisseurs et son stockage global de conversations. CodeNomad lit les métadonnées de connexion et les identifiants sélectionnés côté serveur pour les intégrations d’utilisation prises en charge ; les API navigateur ne renvoient pas les secrets fournisseurs. Voir [Fournisseurs](providers.md).
-
-| Élément | Traitement |
-| --- | --- |
-| Mots de passe, jetons d’initialisation, liens d’appairage, cookies | Ne jamais coller dans les tickets, captures, transcriptions shell ou journaux partagés. |
-| `auth.json`, `runtime.json`, clés privées TLS, identité de tunnel, secrets de configuration | Protéger par les permissions système et des sauvegardes chiffrées ; ne pas envoyer de répertoires complets à l’assistance. |
-| Texte des conversations, pièces jointes, chemins et adresses distantes | Relire/masquer avant partage ; ils peuvent identifier personnes, projets ou infrastructure. |
-| Clés fournisseurs et identifiants vocaux | Saisir uniquement dans les paramètres/le propriétaire prévus ; vérifier quel fournisseur reçoit les données. Voir [Voix](voice.md). |
-| Journaux debug/trace et captures réseau | Collecter seulement le nécessaire, inspecter localement et masquer avant signalement. Ne pas supposer que toute sortie d’outil en aval est exempte de secrets. |
-
-**Paramètres → Info → Signaler un bug** prépare des diagnostics bornés sans préremplir les écoutes, adresses, chemins, identifiants ou contenu des conversations. Relisez ce que vous ajoutez avant soumission. Voir [Signalement de bugs et compilation depuis les sources](support.md#report-a-bug).
+[Signaler un bug](support.md#report-a-bug) ne met ni adresses, ni chemins, ni identifiants, ni conversations dans le formulaire. Relisez ce que vous ajoutez vous-même.

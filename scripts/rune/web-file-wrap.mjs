@@ -53,7 +53,6 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
       // Interact with the final canvas, including when a restored tab replaces the launcher.
       await (await page.waitForFunction(()=>['web.handover.done','web.gpu.failed','web.handover.failed']
         .some(name=>performance.getEntriesByName(name).length))).dispose()
-      await press(button(page,m['folderSelection.servers.dialog.connect']))
     }
     const history=(page,selected)=>mirror(page).getByRole('region',{name:m['window.menu.leftPanel'],exact:true})
       .getByRole('treeitem',{name:'Existing history',exact:true,selected})

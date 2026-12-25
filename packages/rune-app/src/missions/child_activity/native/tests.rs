@@ -2,11 +2,37 @@ use super::{
     CHILD_CONCURRENCY, COORDINATOR_PAGE_LIMIT, assignments::short_assignment, children, observe,
 };
 use crate::{files::test_http::Http, missions::detail::CancelToken, platform::reads::Reads};
-use codenomad_client::missions::{ActorState, NativeChild, TaskMark};
+use codenomad_client::missions::{ActorState, TaskMark, TaskStatus};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 mod pending;
+
+fn task_mark(key: &str, actor: Option<&str>) -> TaskMark {
+    TaskMark {
+        id: format!("id-{key}"),
+        key: key.into(),
+        status: TaskStatus::Ready,
+        updated_at: 1.0,
+        actor_session_id: actor.map(str::to_owned),
+    }
+}
+
+/// Answers the permission and form reads of one child; `asks` has a pending form.
+async fn reply_pending(http: &Http, asks: Option<&str>) {
+    for _ in 0..2 {
+        let request = http.accept().await;
+        let form = asks.filter(|id| request.header.contains(&format!("/{id}/form")));
+        let data = form.map_or_else(
+            || json!([]),
+            |id| {
+                json!([{"id":"form_1","sessionID":id,"title":"Q",
+                    "fields":[{"type":"text","name":"n","label":"N"}]}])
+            },
+        );
+        request.reply(200, json!({"data":data})).await;
+    }
+}
 
 #[test]
 fn direct_child_discovery_can_recover_when_the_family_projection_is_unavailable() {
@@ -33,13 +59,7 @@ fn direct_child_discovery_can_recover_when_the_family_projection_is_unavailable(
         });
         let (_cancel, signal) = CancelToken::new();
         let direct = children(&backend, "project", "ses_coord", &Reads::default(), &signal).await;
-        assert_eq!(
-            direct
-                .iter()
-                .map(|child| child.session_id.as_str())
-                .collect::<Vec<_>>(),
-            ["ses_ours"]
-        );
+        assert_eq!(direct, ["ses_ours"]);
         server.await.unwrap();
     });
 }
@@ -50,7 +70,7 @@ fn a_verified_native_worker_without_declared_actor_propagates_work_and_input() {
         let http = Http::new().await;
         let backend = http.backend.clone();
         let server = tokio::spawn(async move {
-            for worker in ["ses_running", "ses_waiting"] {
+            for (worker, asks) in [("ses_running", None), ("ses_waiting", Some("ses_waiting"))] {
                 let request = http.accept().await;
                 assert!(request.header.starts_with(&format!(
                     "GET /workspaces/owned/instance/api/session/{worker}/message?limit=1&order=asc&type=user "
@@ -70,21 +90,16 @@ fn a_verified_native_worker_without_declared_actor_propagates_work_and_input() {
                         json!({"data":{"ses_running":true,"ses_unrelated":true}}),
                     )
                     .await;
+                reply_pending(&http, asks).await;
             }
         });
-        let task =
-            serde_json::from_value(json!({"id":"t","key":"run","status":"ready","updatedAt":1}))
-                .unwrap();
+        let task = task_mark("run", None);
         let (_cancel, signal) = CancelToken::new();
-        for (id, request, expected) in [
-            ("ses_running", None, ActorState::Running),
-            ("ses_waiting", Some(ActorState::Form), ActorState::Form),
+        for (id, expected) in [
+            ("ses_running", ActorState::Running),
+            ("ses_waiting", ActorState::Form),
         ] {
-            let children = [NativeChild {
-                session_id: id.into(),
-                request,
-                requests_observed: true,
-            }];
+            let children = [id.to_owned()];
             assert_eq!(
                 observe(
                     &backend,
@@ -144,22 +159,10 @@ fn a_new_child_without_a_coordinator_call_cannot_displace_a_linked_task() {
             let request = http.accept().await;
             assert!(request.header.contains("/session/active "));
             request.reply(200, json!({"data":{"ses_new":true}})).await;
+            reply_pending(&http, Some("ses_old")).await;
         });
-        let task =
-            serde_json::from_value(json!({"id":"t","key":"run","status":"ready","updatedAt":1}))
-                .unwrap();
-        let children = [
-            NativeChild {
-                session_id: "ses_old".into(),
-                request: Some(ActorState::Form),
-                requests_observed: true,
-            },
-            NativeChild {
-                session_id: "ses_new".into(),
-                request: None,
-                requests_observed: true,
-            },
-        ];
+        let task = task_mark("run", None);
+        let children = ["ses_old".to_owned(), "ses_new".to_owned()];
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(
             &backend,
@@ -226,28 +229,16 @@ fn a_new_native_call_can_resume_either_child() {
                 let request = http.accept().await;
                 assert!(request.header.contains("/session/active "));
                 request.reply(200, json!({"data":{(resumed):true}})).await;
+                // Both tasks can share a conversation: it is asked once.
+                reply_pending(&http, None).await;
             });
-            let mut tasks = vec![
-                serde_json::from_value(
-                    json!({"id":"t","key":"run","status":"ready","updatedAt":1}),
-                )
-                .unwrap(),
-            ];
+            let mut tasks = vec![task_mark("run", None)];
             let mut expected = HashMap::from([("run".into(), ActorState::Running)]);
             if distinct {
-                tasks.push(
-                    serde_json::from_value(
-                        json!({"id":"u","key":"other","status":"ready","updatedAt":1}),
-                    )
-                    .unwrap(),
-                );
+                tasks.push(task_mark("other", None));
                 expected.insert("other".into(), ActorState::Running);
             }
-            let children = ["ses_old", "ses_new"].map(|id| NativeChild {
-                session_id: id.into(),
-                request: None,
-                requests_observed: true,
-            });
+            let children = ["ses_old".to_owned(), "ses_new".to_owned()];
             let (_cancel, signal) = CancelToken::new();
             assert_eq!(
                 observe(
@@ -346,23 +337,13 @@ fn child_reads_run_in_bounded_parallel_batches_and_coordinator_scan_caps_at_4_pa
                 "coordinator scan must stop after {COORDINATOR_PAGE_LIMIT} pages"
             );
             active_req.reply(200, json!({"data":{"ses_t1":true}})).await;
+            for _ in 0..8 {
+                reply_pending(&http, None).await;
+            }
         });
 
-        let tasks: Vec<TaskMark> = (1..=8)
-            .map(|i| {
-                serde_json::from_value(
-                    json!({"id":format!("id_{i}"),"key":format!("t{i}"),"status":"ready","updatedAt":1}),
-                )
-                .unwrap()
-            })
-            .collect();
-        let children: Vec<NativeChild> = (1..=8)
-            .map(|i| NativeChild {
-                session_id: format!("ses_t{i}"),
-                request: None,
-                requests_observed: true,
-            })
-            .collect();
+        let tasks: Vec<TaskMark> = (1..=8).map(|i| task_mark(&format!("t{i}"), None)).collect();
+        let children: Vec<String> = (1..=8).map(|i| format!("ses_t{i}")).collect();
         let (_cancel, signal) = CancelToken::new();
         let evidence = observe(
             &backend,

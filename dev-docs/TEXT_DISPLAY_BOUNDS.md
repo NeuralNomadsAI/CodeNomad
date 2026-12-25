@@ -49,7 +49,7 @@ budget (`packages/rune-app/src/chat/tool_diff/view.rs`,
   reveal adds up to 1,000 parts at the gap, scrolling to the revealed parts
   and focusing them for keyboard activation. The gap splits technical groups
   (`packages/rune-app/src/chat/tool_groups.rs`). This initial shape matches
-  the plugin's structural outline.
+  the server's structural outline.
 - Text reveals stay with the display key. The reveal keeps the content on
   screen; the final keyboard reveal moves focus to the content. Search landing
   can reveal the target part and grant its text an extra reveal step.

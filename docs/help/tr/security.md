@@ -1,79 +1,79 @@
 # Kimlik doğrulama ve güvenlik
 
-CodeNomad erişimi, OpenCode aracılığıyla arka uç ana bilgisayarında iş yürütmeye olanak tanır. Sunucu parolalarını, tarayıcı oturumlarını ve eşleştirilmiş cihazları güçlü kimlik bilgileri olarak değerlendirin. CodeNomad çok kiracılı bir yürütme korumalı alanı değildir.
+CodeNomad'a erişimi olan herkes, OpenCode aracılığıyla onu barındıran bilgisayarda komut çalıştırabilir. Parolaları, eşleştirme bağlantılarını ve eşleştirilmiş cihazları o bilgisayarın anahtarları gibi koruyun.
 
-## Sunucunun kimlik doğrulama yöntemini seçin {#authentication}
+## Eşleştirilmiş bir cihaz neler yapabilir {#paired-device-access}
 
-| Yöntem | Süre ve kapsam |
+Eşleştirilmiş bir cihaz istem gönderebilir, dosya okuyabilir ve izin onaylayabilir; göreceğini düşündüğünüz sekmeyle de sınırlı değildir. Yalnızca tüm bilgisayarı emanet edeceğiniz cihazları ve kişileri eşleştirin. Bkz. [neler kullanılabilir](remote-control.md#remote-surface).
+
+Bir cihazın erişimini kesmek için **Ayarlar → Uzak Erişim → Uzaktan Kontrol → Eşleştirilmiş cihazlar** bölümünü açın ve **İptal et** seçeneğini seçin.
+
+## Sunucunun nasıl kimlik doğrulayacağını seçin {#authentication}
+
+Diğer cihazlar [eşleştirilir](remote-control.md). Bilgisayarın kendisinde masaüstü uygulaması kendiliğinden oturum açar; tarayıcı ise parola kullanır.
+
+| Yöntem | Ne yapar |
 | --- | --- |
-| `--password` veya `CODENOMAD_SERVER_PASSWORD` | Bu arka uç sürecine ait çalışma zamanı geçersiz kılmasıdır. Her başlatmada yeniden gerekir; kalıcı kaydedilmez. Yönetilen parola dosyasını geçersiz kılar. |
-| Ayarlardan belirlenen parola | Etkin YAML yapılandırmasının yanındaki `auth.json` dosyasına tuzlanmış scrypt özeti kaydeder. Çalışma zamanı geçersiz kılması olmadan sonraki başlatmalarda kullanılır. |
-| `--generate-token` | Yerel, tek kullanımlık ilk kurulumu etkinleştirir; yazdırılan belirteç 60 saniye geçerlidir. Yeniden kullanılabilir API belirteci veya Uzaktan Kontrol bağlantısı değildir. |
-| Cihaz eşleştirme | Diğer cihazlar için zorunlu; doğrudan HTTPS veya [Uzaktan Kontrol](remote-control.md) üzerinden. |
+| Ayarlar'da belirlenen parola | `auth.json` içinde özet (hash) olarak saklanır ve her açılışta kullanılır. |
+| `CODENOMAD_SERVER_PASSWORD` veya `--password` | Tek bir çalıştırma için geçerlidir ve kayıtlı parolanın yerine geçer. |
+| `--generate-token` | Bilgisayarın kendisinden, 60 saniye içinde bir kez oturum açmak için bir token yazdırır. |
 
-Varsayılan kullanıcı adı `codenomad`’dır. Kimlik doğrulama dosyası kayıtlı adı korur. Bağımsız sunucu parola, ilk kurulum belirteci, `--remote-control` veya yerel kimlik doğrulamayı açıkça atlamayı gerektirir. Parolasız `serve --remote-control` ile tünele erişmek için cihazı eşleştirin. Döngü üzerinden yönetim için `--generate-token` da ekleyin.
+Varsayılan kullanıcı adı `codenomad` değeridir. Komutta yazılan parola kabuk geçmişinizde kalır; bunun yerine korumalı bir hizmet ayarındaki ortam değişkenini tercih edin.
 
-Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine korumalı bir ortam/hizmet sırrını tercih edin. İşlem ortamınızı veya yapılandırma dizininizi denetleyebilen herhangi biri yine de dağıtımın güvenliğini tehlikeye atabilir.
+Bağımsız sunucunun başlaması için bunlardan biri veya `--remote-control` gerekir. Yalnızca `--remote-control` kullanıyorsanız ve o bilgisayardaki tarayıcıdan da oturum açmak istiyorsanız `--generate-token` ekleyin.
 
-## İlk kurulumla kalıcı parola belirleyin {#bootstrap}
+## Kalıcı bir parola ayarlayın {#bootstrap}
 
-1. Çalışma zamanı parola geçersiz kılması olmadan yerel olarak başlatın. Önce sertifika kurmadan loopback üzerinden ilk kurulum yapmak için `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` komutunu kullanın.
-2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
-3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** öğesini açın.
-4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.
-5. Sonraki başlatmada `--generate-token` olmadan döngüsel HTTP üzerinden parolayı kullanın. Uzak HTTPS için [TLS ve eşleştirmeyi](remote-access.md) ayarlayın.
+1. Sunucuda, parola değişkeni veya seçeneği olmadan başlatın:
 
-İlk kurulum yalnızca ana bilgisayarın kendi loopback dinleyicisinden kabul edilir; LAN istemcisinden veya Uzaktan Kontrol girişinden kabul edilmez. Kurulumda varsayılan loopback bağlamasını koruyun. Süresi dolmuş veya kullanılmış belirteç için yeni ilk kurulum başlatılmalıdır. Kalıcı parola zaten varsa ilk kurulum oturumu bunun yerine **Şifreyi değiştir** eylemini seçmenizi sağlar.
+```sh
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
+```
 
-`auth.json` uygulama tarafından yönetilir; özeti elle düzenlemeyin veya dosyayı yayımlamayın. Parola CLI/ortamdan geldiyse Ayarlar bunu değiştirmeyi reddeder: mevcut yönetilen parolayı kullanmak için geçersiz kılma olmadan yeniden başlatın veya yerel ilk kurulumla parola belirleyin. Okunamayan/yazılamayan kimlik doğrulama dosyası için kimlik doğrulamayı kapatmak değil, işletim sistemi iznini/yolu onarmak gerekir.
+2. Aynı bilgisayardaki bir tarayıcıda, yazdırılan adres ve `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasındaki değerle `<Local Connection URL>/auth/token#<token>` adresini açın. Bu çıktıyı paylaşmayın.
+3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** bölümünü açın.
+4. **Şifre belirle** seçeneğini, parola zaten varsa **Şifreyi değiştir** seçeneğini seçin. En az sekiz karakterli parolayı iki kez girin ve **Şifreyi kaydet** seçeneğini seçin.
 
-## Tarayıcı oturumları ve iptali {#sessions}
+Token 60 saniye içinde bir kez çalışır ve başka bir cihazdan çalışmaz. Süresi dolduysa yenisini almak için sunucuyu yeniden başlatın.
 
-Masaüstü uygulaması, sunucu parolası belirlenmiş olsa bile kendi yerel sunucusundaki oturumunu sormadan açar ve yeniler. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin.
+`auth.json` dosyasını düzenlemeyin veya yayımlamayın. Okunamıyor veya yazılamıyorsa kimlik doğrulamayı kapatmak yerine dosya izinlerini düzeltin. Ayarlar, açılışta verilen bir parolanın yerini alamaz: önce sunucuyu o parola olmadan yeniden başlatın.
 
-Yerel oturum açma, sunucu belleğinde opak bir oturum ve `HttpOnly`, `SameSite=Lax` ve `Path=/` içeren bir `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Ayrı eşleştirilmiş cihaz çerezi ayrıca `Secure` içerir. Yerel çerez, tarayıcı yeniden başlatılsa da yedi gün geçerlidir; sunucuyu yeniden başlatmak bellekteki oturumları geçersiz kılar. İstendiğinde başarısız değişiklikleri yeniden göndermek yerine aynı yerde yeniden oturum açın.
+## Tarayıcı oturumları ve iptal {#sessions}
 
-Bilinçli olarak oturumu kapatmak mevcut yerel oturumu iptal eder. Ana makinede parola başarıyla değiştirilirse geçerli oturum dahil kullanıcının tüm yerel oturumları iptal edilir: tarayıcılarda yeniden oturum açmanız gerekir, masaüstü penceresi ise oturumunu kendiliğinden yeniden açar. Oturumların süresi, kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra dolar. Bu sınırları ayarlamak için sunucuyu başlatmadan önce `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değerlerini pozitif tam sayı saniye olarak belirtin. Eşleştirilmiş cihazların erişimi ayrı olarak iptal edilir.
+Tarayıcı oturumu 24 saat kullanılmazsa, toplam yedi gün sonra veya sunucu yeniden başlatılınca sona erer. Çıkış yapmak onu bitirir. Parolayı değiştirmek o kullanıcının tüm tarayıcılarından çıkış yaptırır. Eşleştirilmiş cihazlar ayrıdır: onları tek tek iptal edin.
 
-Doğrudan HTTPS için [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https), tarayıcıdan yazma işlemleri için de eşleşen HTTPS `Origin` değeri gerekir. Parola değişiklikleri, Uzaktan Kontrol yönetimi ve masaüstü pencere vekilleri için ana makinenin geri döngü adresini kullanın. SideCar sayfaları ve WebSocket bağlantıları da varsayılan olarak geri döngüyü kullanır. Ana makinede **Ayarlar → SideCars** bölümündeki **SideCars'ı HTTPS üzerinden aç**, doğrudan HTTPS ile eşleştirilmiş tarayıcılara ikisi için de erişim verir; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabiliyorsa açın. Tünel SideCar sayfalarını ve WebSocket bağlantılarını engeller. Eşleştirme ve kaynak denetimlerini korumak için [ters vekilleri HTTPS dinleyicisine bağlayın](remote-access.md#upgrading). Geri döngü HTTP dinleyicisine ulaşan bir vekil ana makine yetkilerine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için [Uzak sunucu kaydetme](remote-access.md#saved-servers) bölümüne bakın.
+Yeniden oturum açtıktan sonra, son işleminizi yinelemeden önce gerçekleşip gerçekleşmediğini kontrol edin.
 
-Yetkisiz erişimden şüpheleniyorsanız:
+Birinin içeri girdiğini düşünüyorsanız:
 
-1. Ağ erişimini kısıtlayın ve ana bilgisayarda yeni bir parola belirleyin veya çalışma zamanı sırrınızı değiştirin ve yeniden başlatın.
-2. Mevcut yerel oturumlarını geçersiz kılmak için arka ucu yeniden başlatın. Masaüstünde **Dosya → Tamamen çık** ile yeniden başlatın: pencereleri kapatmak sunucuyu çalışır durumda bırakır.
-3. **Uzaktan Kontrol → Eşleştirilmiş cihazlar** altında tanımadığınız cihazları ayrı ayrı **İptal et** eylemiyle iptal edin. Erişim yolunun tamamını hemen kesmeniz gerekiyorsa Uzaktan Kontrolü durdurun.
-4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişim kesilmeden önce kabul edilmiş işlemlerin yaptığı değişiklikleri kontrol edin.
+1. Ağ erişimini kesin ve yeni bir parola belirleyin.
+2. Tüm tarayıcılardan çıkış yaptırmak için CodeNomad'ı yeniden başlatın (masaüstünde önce **Dosya → Tamamen çık**).
+3. **Eşleştirilmiş cihazlar** altında tanımadığınız cihazları **İptal et** ile iptal edin.
+4. İptal edilen bir cihazın geride bırakmış olabileceklerini kaldırın: [sohbet uygulamalarınızdaki](direct.md#chat-apps) tanımadığınız sohbet ve botları ve kullanılmayan [davetleri](remote-control.md#invite-someone). Tüneli de kapatmak istiyorsanız **Uzaktan Kontrolü durdur** seçeneğini seçin.
+5. Dosyalarınızı, sağlayıcı hesaplarınızı ve OpenCode etkinliğini kontrol edin: kesmeden önce başlatılan işler yine de çalışmış olabilir.
 
-30 günlük etkinlik dışı kalma süresi ve beş dakikalık eşleştirme bağlantıları için [Uzaktan Denetim](remote-control.md) bölümüne bakın. Parola değiştiğinde veya tünel durduğunda eşleştirilmiş cihaz listesi korunur.
+## Aktarımı ve dinleyici erişimini koruyun {#transport}
 
-## Aktarımı ve dinleyicinin maruz kalmasını koruyun {#transport}
+Diğer cihazlar yalnızca HTTPS üzerinden bağlanır. Denetimleri kapatarak sertifika uyarılarını atlatmayın: [güvenilir TLS kurun](remote-access.md#tls).
 
-Doğrudan uzak erişim için güvenilir HTTPS kullanın. Şifrelenmemiş HTTP geri döngüyle sınırlıdır; LAN veya VPN istemcileri HTTPS üzerinden eşleştirilir.
+`--dangerously-skip-auth` veya `CODENOMAD_SKIP_AUTH`, yerel HTTP'de parolayı kaldırır: ters proxy üzerinden dahil, ona ulaşabilen herkes içeri girer. Kapalı bırakın.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` parola doğrulamasını yalnızca geri döngü HTTP bağlantılarında atlar. Ters proxy üzerinden de olsa bu dinleyiciye ulaşabilen herkes onu parolasız kullanabilir. Tüm erişim yolları korunmadıkça parola doğrulamasını açık tutun. Doğrudan HTTPS ve OpenTunnel hâlâ eşleştirilmiş bir cihaz gerektirir.
+[Ters proxy'yi HTTPS adresine yönlendirin](remote-access.md#upgrading). Yerel HTTP adresini kullanan bir proxy, bilgisayarın kendisiyle aynı haklara sahip olur ve kendi erişim denetimine ihtiyaç duyar.
 
-[Güvenilir TLS yapılandırmasına](remote-access.md#tls) bakın. Sertifika hatalarını doğrulamayı kapatarak çözmeyin.
+## Ana bilgisayarın sınırlarını anlayın {#host-boundary}
 
-**`CODENOMAD_SKIP_AUTH=false`, `--dangerously-skip-auth` verilmedikçe kimlik doğrulamayı açık tutar.** `1`, `true`, `yes` veya `on`, büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak kimlik doğrulama atlamasını etkinleştirir; `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişken bu atlamayı kapalı bırakır. Diğer tüm değerler, CLI bayrağı verilse bile sunucunun başlamasını engeller. Bayrak, geçerli bir kapalı değerine göre önceliklidir; bkz. [CLI başvurusu](server.md#cli-reference).
+CodeNomad bir korumalı alan (sandbox) değildir ve birkaç kullanıcıyı birbirinden ayırmanın yolu da değildir. `--workspace-root` ve `--unrestricted-root` yalnızca hangi klasörleri açabileceğinizi değiştirir. Ajanlar, komutlar, eklentiler ve MCP araçları sunucuyu çalıştıran kullanıcının haklarıyla ve kendi kimlik bilgileriyle hareket eder. Sunucu ayarları ve ortak OpenCode hizmeti diğer projelerinizi de etkiler. Gerçek yalıtım için ayrı sistem hesapları, konteynerler veya sanal makineler ve [izinler](permissions.md) kullanın.
 
-## Ana makine sınırını anlama {#host-boundary}
+Bir [SideCar](browser-sidecars.md) sayfası CodeNomad'ın parçası gibi çalışır ve sizin açık oturumunuzla işlem yapabilir: yalnızca CodeNomad kadar güvendiğiniz hizmetleri ekleyin. **Ayarlar → SideCars** içindeki **SideCars'ı HTTPS üzerinden aç** seçeneği, eşleştirilmiş tarayıcıların da bunları kullanmasına izin verir.
 
-`--workspace-root` açılabilecek çalışma alanlarını sınırlar; `--unrestricted-root` gezinme sınırlarını gevşetir. İkisi de işletim sistemi hapishanesi, kapsayıcı, dosya sistemi korumalı alanı veya yetkili OpenCode aracının yapabileceklerine sınır değildir. Ajanlar, kabuk komutları, eklentiler ve MCP araçları yürütme ana bilgisayarının izinleriyle ve kendi kimlik bilgileriyle çalışır.
+[Uzantıları](extensions.md) kurmadan önce kontrol edin.
 
-[SideCars](browser-sidecars.md) güvenilir eklemelerdir. CodeNomad oturum açma ve eşleştirilmiş cihaz çerezlerini SideCar hizmetinden saklar, ancak SideCar sayfası CodeNomad ile aynı kaynakta (origin) yüklenir ve betikleri oturum açmış oturumunuzla işlem yapabilir. Yalnızca CodeNomad'in kendisi kadar güvendiğiniz hizmetleri kaydedin.
+## Kimlik bilgilerini ve tanılama verilerini gizli tutun {#privacy}
 
-Gerçek yalıtım gerekiyorsa işletim sistemi hesapları, kapsayıcılar/VM'ler ve OpenCode izin yapılandırmasını kullanın. Yalnızca tek sekme göreceğini düşündüğünüz için cihaza erişim vermeyin. Sunucu yapılandırması ve paylaşılan OpenCode hizmeti başka konuşmaları/projeleri etkileyebilir; ayrı sınırlar için [OpenCode kurulumu](opencode.md), [İzinler](permissions.md) ve [Uzantılar](extensions.md) sayfalarına bakın.
+OpenCode sağlayıcı bağlantılarınızı ve konuşmalarınızı saklar. CodeNomad sağlayıcı anahtarlarını tarayıcıya göndermez. Verilerinizi kimlerin aldığını görmek için [Sağlayıcılar](providers.md) ve [Ses](voice.md#privacy) sayfalarına bakın.
 
-## Kimlik bilgilerini ve teşhis bilgilerini gizli tutun {#privacy}
+- Parola, token, eşleştirme bağlantısı veya çerezleri asla sorun kayıtlarına, ekran görüntülerine veya paylaşılan loglara yapıştırmayın.
+- Yapılandırma klasörünüzü yüklemeyin: `auth.json`, `runtime.json`, özel anahtarlar ve tünel kimliği gizli bilgilerdir. Yedeklerini şifreleyin.
+- Logları, ağ kayıtlarını veya konuşmaları paylaşmadan önce anahtarları, yolları, adresleri ve adları kaldırın.
 
-Sağlayıcı bağlantıları ve genel konuşma deposu OpenCode'a aittir. CodeNomad desteklenen kullanım entegrasyonları için bağlantı meta verilerini ve seçili kimlik bilgilerini sunucuda okur; tarayıcı API'leri sağlayıcının gizli değerlerini döndürmez. Bkz. [Sağlayıcılar](providers.md).
-
-| Veri | Nasıl ele alınmalı |
-| --- | --- |
-| Parolalar, ilk kurulum belirteçleri, eşleştirme bağlantıları, çerezler | Sorun bildirimlerine, ekran görüntülerine, kabuk dökümlerine veya paylaşılan günlüklere asla yapıştırmayın. |
-| `auth.json`, `runtime.json`, TLS özel anahtarlar, tünel kimliği, yapılandırma sırları | İşletim sistemi izinleri ve şifreli yedeklemelerle koruyun; Destek için dizinlerin tamamını yüklemeyin. |
-| Konuşma metni, ekler, çalışma alanı yolları ve uzak adresler | Paylaşmadan önce inceleyip hassas bilgileri gizleyin; kişileri, projeleri veya altyapıyı tanımlayabilirler. |
-| Sağlayıcı anahtarları ve ses hizmeti kimlik bilgileri | Yalnızca amaçlanan ayarlara/kimlik bilgisi sahibine girin; hangi sağlayıcının verileri aldığını kontrol edin. Bkz. [Ses](voice.md). |
-| Hata ayıklama/izleme günlükleri ve ağ yakalamaları | Yalnızca gerekeni toplayın, yerel olarak inceleyin ve bildirmeden önce hassas bilgileri gizleyin. Diğer araçların çıktısının sır içermediğini varsaymayın. |
-
-**Ayarlar → Bilgi → Hata bildir**, dinleyicileri, adresleri, yolları, kimlik bilgilerini veya konuşma içeriğini önceden doldurmadan sınırlı tanılamalar hazırlar. Göndermeden önce kendiniz eklediğiniz her şeyi inceleyin. Bkz. [Hata raporları ve kaynaktan derleme](support.md#report-a-bug).
+[Hata bildir](support.md#report-a-bug), forma adres, yol, kimlik bilgisi veya konuşma koymaz. Kendi eklediklerinizi gözden geçirin.

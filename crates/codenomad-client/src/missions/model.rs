@@ -56,14 +56,6 @@ impl ExecutionProfile {
         }
         Ok(())
     }
-
-    pub fn is_explicit(&self) -> bool {
-        self.agent.as_deref().is_some_and(execution_id)
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|model| execution_id(&model.provider_id) && execution_id(&model.id))
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -104,29 +96,6 @@ impl Profiles {
         }
         Ok(())
     }
-
-    /// Calendar-backed Missions require explicit agent + model for the coordinator
-    /// and every role of the selected playbook (matching `launch-policy.ts`).
-    pub fn validate_explicit_for_template(&self, template: Template) -> Result<()> {
-        self.validate_for_template(template)?;
-        if !self
-            .coordinator
-            .as_ref()
-            .is_some_and(ExecutionProfile::is_explicit)
-        {
-            return Err("calendar Mission requires an explicit coordinator profile".into());
-        }
-        let roles = self
-            .roles
-            .as_ref()
-            .ok_or("calendar Mission requires explicit role profiles")?;
-        for role in template.allowed_roles() {
-            if !roles.get(*role).is_some_and(ExecutionProfile::is_explicit) {
-                return Err("calendar Mission requires explicit profile for every role".into());
-            }
-        }
-        Ok(())
-    }
 }
 
 fn execution_id(value: &str) -> bool {
@@ -151,50 +120,19 @@ pub enum RunState {
     Stopped,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub struct Summary {
     pub id: String,
-    #[serde(rename = "parentID", default)]
     pub parent_id: Option<String>,
-    #[serde(rename = "rootID", default)]
-    pub root_id: Option<String>,
     pub title: Option<String>,
     pub objective: String,
     pub status: Status,
     pub run_state: Option<RunState>,
     pub coordinator_session_id: String,
-    pub actor_count: u64,
     pub updated_at: f64,
     pub revision: u64,
     pub finish_sequence: Option<u64>,
     pub task_count: Option<u64>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Cleanup {
-    #[serde(rename = "missionID")]
-    pub mission_id: String,
-    #[serde(rename = "deletionID")]
-    pub deletion_id: String,
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    pub expected_revision: u64,
-    pub delete_managed_sessions: bool,
-    pub objective: String,
-    pub created_at: f64,
-    pub removed: u64,
-    pub retained: u64,
-    pub pending: u64,
-    pub reasons: Vec<String>,
-    pub document_pending: Option<bool>,
-}
-
-#[derive(Debug)]
-pub enum DirectoryRows {
-    Summaries(Vec<Summary>),
-    Cleanups(Vec<Cleanup>),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -209,7 +147,5 @@ pub struct Window {
 #[derive(Debug)]
 pub struct DirectoryPage {
     pub project_id: String,
-    pub finish_high_water: Option<u64>,
-    pub window: Window,
-    pub rows: DirectoryRows,
+    pub rows: Vec<Summary>,
 }

@@ -121,7 +121,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     };
     open_path(s, folder, tx);
 }
-fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
+pub(super) fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
     if !crate::workspace::input_ready(s) {
         return;
     }
@@ -336,16 +336,19 @@ fn restore_on(s: &mut State, saved: crate::workspace::Workspace, server: Option<
 }
 
 /// Opens the active tab's folder again when the server no longer lists its workspace: a restarted
-/// server gives each folder a new ID.
+/// server gives each folder a new ID. `keep_view` leaves the conversation on screen meanwhile, so
+/// that it resumes as after a reconnection.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn reopen_missing(s: &mut State) {
+pub(crate) fn reopen_missing(s: &mut State, keep_view: bool) {
     crate::workspace::capture(s);
     let Some(saved) = crate::workspace::active_workspace(s).map(|(_, saved)| saved.clone()) else {
         return;
     };
-    // Binding from the launcher rebuilds the panels that still hold the old ID.
     s.incoming = None;
-    s.show_launcher();
+    // Binding from the launcher rebuilds the panels that still hold the old ID.
+    if !keep_view {
+        s.show_launcher();
+    }
     let server = s.screen.launcher().and_then(|l| {
         let attested = || {
             l.connection
@@ -390,4 +393,20 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
         Ok(Reply::RestoredProject(project, rows?, bound?))
     });
     l.pending_restore_intent = Some(intent);
+}
+
+impl Launcher {
+    /// Fields beside a folder start over, unless it is the one on screen, opened again after a
+    /// replaced server.
+    pub(super) fn reset_folder_fields(&mut self, project: &Project) {
+        let in_place = self.project.as_ref().is_some_and(|old| {
+            self.lost_project(&old.id)
+                && codenomad_client::same_server_path(&old.path, &project.path)
+        });
+        if !in_place {
+            self.folder = TextEdit::new(&project.path);
+            self.search = TextEdit::new("");
+            self.recent_query = TextEdit::new("");
+        }
+    }
 }

@@ -1,15 +1,12 @@
-//! What a coordinator and its subagents are told, from the playbooks shared with the plugin.
-use crate::model::{Execution, Mission, Pass, Profiles, Step, StepKind};
+//! What a coordinator and its subagents are told, from the playbooks the Playbook view also shows.
+use crate::model::{Execution, Mission, Pass, Profiles, Status, Step, StepKind, Trigger};
 use crate::store::{Error, Result};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-/// The plugin and the Playbook view read the same file.
 static SOURCE: LazyLock<Source> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../packages/opencode-plugins/src/missions-v3/playbooks.json"
-    ))
-    .expect("playbooks.json")
+    serde_json::from_str(include_str!("../playbooks/playbooks.json")).expect("playbooks.json")
 });
 
 #[derive(Deserialize)]
@@ -29,6 +26,7 @@ struct Shared {
 struct Playbook {
     id: String,
     title: String,
+    summary: String,
     sequence: Vec<String>,
     coordinator: String,
     roles: Vec<Role>,
@@ -69,6 +67,82 @@ fn playbook(id: &str) -> &'static Playbook {
     find(id)
         .or_else(|| find("custom"))
         .expect("the custom playbook")
+}
+
+/// What the Playbook view shows: each playbook with the texts its agents receive, where placeholders stand for what
+/// belongs to one Mission.
+pub fn playbooks() -> Value {
+    let show = |playbook: &Playbook| {
+        let mission = Mission {
+            id: "[mission ID]".into(),
+            project: String::new(),
+            parent: None,
+            title: "[title]".into(),
+            objective: "[objective]".into(),
+            notes: "[notes]".into(),
+            playbook: playbook.id.clone(),
+            profiles: Profiles::default(),
+            directory: String::new(),
+            session: None,
+            status: Status::Running,
+            plan: 0,
+            revision: 0,
+            created: 0,
+            updated: 0,
+        };
+        let coordinator = |kind: &str, fresh| {
+            let pass = Pass {
+                id: String::new(),
+                mission: mission.id.clone(),
+                number: 1,
+                trigger: Trigger {
+                    kind: kind.into(),
+                    cause: None,
+                },
+                started: 0,
+                ended: None,
+                outcome: None,
+                summary: None,
+                note: None,
+                fresh,
+                paused: None,
+            };
+            format!("{}\n\n{}", opening(&mission, &pass), instructions(&mission))
+        };
+        let received = playbook.roles.iter().map(|role| {
+            let step = Step {
+                key: String::new(),
+                title: "[step title]".into(),
+                blocked_by: vec![],
+                stage: None,
+                round: 1,
+                kind: StepKind::Task {
+                    role: role.id.clone(),
+                    brief: "[step brief]".into(),
+                },
+            };
+            (
+                role.id.clone(),
+                json!({ "assignment": assignment(&mission, &step) }),
+            )
+        });
+        let roles = playbook.roles.iter().map(|role| {
+            json!({ "id": role.id, "title": role.title, "purpose": role.purpose, "instructions": role.instructions })
+        });
+        json!({
+            "id": playbook.id,
+            "title": playbook.title,
+            "summary": playbook.summary,
+            "sequence": playbook.sequence,
+            "coordinator": playbook.coordinator,
+            "roles": roles.collect::<Vec<_>>(),
+            "prompts": {
+                "coordinator": { "once": coordinator("manual", false), "daily": coordinator("schedule", true) },
+                "roles": received.collect::<serde_json::Map<_, _>>(),
+            },
+        })
+    };
+    json!({ "taskMode": "native", "playbooks": SOURCE.playbooks.iter().map(show).collect::<Vec<_>>() })
 }
 
 /// The first message of a pass. What holds for the whole pass is in the instructions.
@@ -170,6 +244,10 @@ pub(crate) fn ids() -> Vec<&'static str> {
     ids.collect()
 }
 
+pub(crate) fn has_role(id: &str, role: &str) -> bool {
+    playbook(id).roles.iter().any(|known| known.id == role)
+}
+
 /// Refuses a playbook that does not exist, and profiles that do not fit it.
 pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
     let refuse = |why: String| Err(Error::Invalid(why));
@@ -240,7 +318,7 @@ fn safety() -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Model, NewMission, Profiles, Store, Trigger};
+    use crate::{Model, NewMission, Store};
 
     fn launched(new: &NewMission, kind: &str) -> (Mission, Pass) {
         let mut store = Store::in_memory().unwrap();
@@ -267,7 +345,6 @@ mod tests {
         }
     }
 
-    /// The plugin has other tools: naming them would send the agent to the wrong engine.
     #[test]
     fn every_playbook_speaks_only_of_the_tools_of_this_engine() {
         for playbook in &SOURCE.playbooks {
@@ -288,6 +365,35 @@ mod tests {
             }
             for text in texts {
                 assert!(!text.contains("tools.mission."), "{}: {text}", playbook.id);
+            }
+        }
+    }
+
+    /// The user reads there exactly what the agents receive.
+    #[test]
+    fn the_playbook_view_shows_the_texts_of_the_engine() {
+        let shown = playbooks();
+        assert_eq!(
+            shown["playbooks"].as_array().unwrap().len(),
+            SOURCE.playbooks.len()
+        );
+        for (shown, playbook) in shown["playbooks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(&SOURCE.playbooks)
+        {
+            for launch in ["once", "daily"] {
+                let text = shown["prompts"]["coordinator"][launch].as_str().unwrap();
+                assert!(
+                    text.contains("[objective]") && TOOLS.iter().all(|rule| text.contains(rule))
+                );
+            }
+            for role in &playbook.roles {
+                let text = shown["prompts"]["roles"][&role.id]["assignment"]
+                    .as_str()
+                    .unwrap();
+                assert!(text.contains(&role.instructions) && text.contains("[step brief]"));
             }
         }
     }

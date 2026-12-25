@@ -1,129 +1,102 @@
-# Vistas previas de navegador y SideCars
+# Vistas previas web y SideCars
 
-Las vistas previas iframe y los SideCars rechazan conexiones a las direcciones y puertos de escucha del propio CodeNomad, incluidos los alias DNS. Use el puerto independiente del servidor de su aplicación.
+Mira tu aplicación web junto a la conversación, deja que los agentes la prueben y abre tus propias herramientas web como pestañas.
 
-## Abrir el navegador de una sesión {#session-browser}
+## Abrir una vista previa web {#session-browser}
 
-1. En la barra de herramientas de una conversación, elige **Abrir vista previa web**.
-2. En la barra de herramientas de la vista previa, escribe una dirección `http://` o `https://` sin credenciales en **URL de vista previa** y elige **Ir** o pulsa Intro. Usa **Volver**, **Adelante** y **Actualizar** en la barra.
-3. Elige **Cerrar vista previa** para volver al chat. Vuelve a abrir la vista previa en la misma pestaña y conversación para cargar la URL guardada.
+1. En la cabecera de una conversación, elige **Abrir vista previa web**.
+2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
+3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
 
-Los service workers permanecen desactivados en las vistas previas remotas.
+Los enlaces en los que haces clic en una conversación se abren en tu propio navegador. Para previsualizar uno, copia su dirección en **URL de vista previa**.
 
-Al pulsar un enlace `localhost` o `127.0.0.1` en una conversación, se abre en el navegador del sistema, donde la dirección apunta a tu dispositivo. Para previsualizarlo en el servidor del proyecto, elige **Abrir vista previa web** e introduce allí la URL.
+Guarda antes tu trabajo en la página: cerrar la vista previa o su pestaña, o recargarla, puede hacer perder lo que no hayas enviado. En la aplicación de escritorio, **Ventana flotante** aparta la vista previa y **Acoplar en la conversación** la devuelve. Cerrar esa ventana cierra la vista previa.
 
-Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa o elegir **Abrir aquí**. Mover una vista previa flotante, cambiar de servidor o volver a conectar una vista previa remota puede recargar la página.
+### Señalar lo que hay que cambiar {#preview-comments}
 
-En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Elige **Acoplar en la conversación** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. Los agentes pueden usar la vista previa aunque la ventana flotante esté minimizada. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada. Al separar y volver a acoplar la vista, se conservan la página, los datos de formularios sin enviar, los archivos seleccionados y la pestaña del agente.
+En el escritorio y en un navegador, activa **Modo de comentarios**, selecciona un elemento, escribe tu nota y elige **Agregar comentario**. Se añade a tu borrador.
 
-Si activas la restauración al iniciar, al seleccionar una pestaña que tenía la vista previa abierta se puede volver a cargar la página en cuanto se reconecte la conversación. CodeNomad guarda la posición en el historial y hasta 64 URL por sesión, con un límite de almacenamiento compartido por ventana. Guarda los datos de los formularios antes de cerrar la página, ya que se cargará de nuevo.
+### Cambiar el tamaño de pantalla {#templates}
 
-Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Al cerrar la vista previa o su pestaña, desconectar el servidor o salir, se cierra la página y se pierden los cambios sin guardar. Mantén privadas las direcciones internas.
+En el escritorio y en un navegador, **Tamaño del viewport** ofrece:
 
-Cerrar la vista previa conserva la dirección y el historial de esa sesión en ese servidor. Cerrar la pestaña con la vista previa abierta los borra, salvo que otra pestaña también tenga seleccionada esa vista previa. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
-
-**Abrir vista previa web** sigue visible en una conversación activa. El acceso a las vistas previas remotas depende de la política del host.
-
-En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces y las descargas, y también la impresión y los diálogos de página en Windows y Linux. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
-
-En el host, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto**. Al desactivarlo se bloquea el acceso y se cierran las vistas previas activas y sus WebSockets. El botón **Abrir vista previa web** sigue visible. Cerrar sesión en un navegador emparejado elimina su cookie de dispositivo y revoca el acceso a las vistas previas de ese dispositivo. También puedes cortar su acceso con [**Revocar** en el host](remote-control.md#paired-devices).
-
-## Inicios de sesión compartidos y límites de automatización {#signins-automation}
-
-El reinicio automatizado de escritorio (`codenomad.act`, `restart`) vuelve a iniciar el perfil, la configuración y la compilación inspeccionados. Si se restaura la ventana original, la vuelve a inspeccionar; si no, informa de su ausencia sin inspeccionar otra ventana. Una inspección que se complete correctamente durante la reconexión tiene prioridad.
-
-Si se cancela el reinicio, usa `codenomad.inspect` con `targets: true` para listar las ventanas abiertas y luego inspecciona la que quieras mediante su `target`.
-
-Las vistas previas nativas comparten cookies, inicios de sesión y almacenamiento de sitios entre proyectos/sesiones dentro del mismo motor de escritorio y ámbito de perfil/configuración, separados del renderer de confianza de CodeNomad. Cerrar sesión en un sitio desde una vista previa afecta a las demás que usen ese almacén. Documentos, formularios, almacenamiento de sesión, historiales de navegación y vínculos de automatización pertenecen a cada sesión.
-
-Cada ventana de escritorio admite como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla a esta pestaña. En el mismo servidor, una vista previa directa acoplada mantiene la página activa. Una vista flotante se vuelve a abrir acoplada en la dirección guardada. Cerrar la pestaña que contiene la vista previa cierra la página activa y libera la vista previa para otra pestaña.
-
-Si varias ventanas tienen una vista previa de la misma sesión, la automatización da prioridad a una página disponible, después a una vista previa activa y, por último, a la ventana que usó más recientemente.
-
-Mientras el proyecto esté conectado en la aplicación de escritorio, los agentes pueden abrir la vista previa de su sesión, navegar y tomar instantáneas con las herramientas de navegador de OpenCode (2.4.2 o posterior). La vista previa conserva la misma página al cambiar de proyecto o conversación. En Windows, la entrada y las capturas PNG también funcionan en segundo plano. Si WebView2 rechaza una operación con la vista previa oculta, muéstrala e inspecciona la página antes de volver a intentarlo. En una vista previa local, `localhost` es este equipo aunque OpenCode se ejecute en WSL. La vista previa de un proyecto remoto guardado pasa por su servidor; allí `localhost` es el servidor remoto.
-
-El agente toma una instantánea antes de interactuar con la vista previa o capturarla. Si la vista previa cambia, el comando se detiene en lugar de usar otra.
-
-En Windows, un agente puede adjuntar archivos a un formulario en la vista previa integrada con `browser.files.upload`, sin abrir el selector de archivos. La herramienta admite hasta ocho archivos del equipo donde se ejecuta OpenCode (5 MiB en total) y requiere permiso para leerlos.
-
-| Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
-| --- | --- | --- | --- |
-| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Apertura, navegación, instantáneas, entrada nativa, capturas PNG y subida mediante campos de archivo. JavaScript (`browser.evaluate`) está disponible en las vistas previas directas. | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
-| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux, requiere una ventana X11); descargas; diálogos e impresión en Linux | Apertura, navegación, instantáneas y selección por script. No admite entrada nativa de ratón o teclado, capturas PNG, subida de archivos ni evaluación de JavaScript. | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
-| Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
-| Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |
-
-Activa **Modo de comentarios** en la barra de herramientas de la vista previa (disponible en vistas previas de escritorio y web), selecciona un elemento de la página, escribe tu nota y elige **Agregar comentario** para añadirlo al borrador de la conversación. Para sitios que bloqueen la inserción en iframe en una vista de navegador, ábrelos en un navegador externo.
-
-En escritorio, las pestañas nuevas se abren en la misma vista previa. **Volver** regresa a la página anterior. En una vista previa web directa, las ventanas emergentes como las de inicio de sesión y las URL adicionales abiertas por un agente se abren en ventanas secundarias flotantes independientes (hasta ocho por sesión) con su propio identificador de pestaña del navegador, de modo que la página original conserva los datos del formulario. Cerrar la vista previa principal cierra sus ventanas secundarias. Las vistas previas remotas y los SideCars se mantienen en una sola vista. En Windows, las ventanas emergentes y pestañas nuevas iniciadas por un sitio requieren una acción del usuario.
-
-Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. En escritorio, las descargas se guardan en la carpeta de descargas, conservan los archivos existentes y se abren manualmente. En Android, las vistas previas remotas bloquean las descargas; una vista previa sin restricciones entrega las URL aptas al sistema. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. En Windows y Linux, las vistas previas admiten los diálogos de página `alert`, `confirm` y `prompt` y la impresión.
-
-Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
-
-## Elegir una de seis plantillas de área visible {#templates}
-
-1. Abre el botón compacto **Tamaño del viewport** en la barra de herramientas de la vista previa (mostrado como el icono del dispositivo actual y un chevrón).
-2. Selecciona un ajuste con el puntero o las flechas y Enter (`Escape` cierra la lista y devuelve el foco al selector). Elige el ajuste vertical u horizontal según la orientación deseada.
-3. En vistas previas de escritorio, espera una recarga al activar, cambiar o salir de la emulación móvil.
-
-- **Viewport adaptable** usa el espacio disponible en la vista previa.
+- **Viewport adaptable**: todo el espacio disponible
 - **Viewport de escritorio (1440 x 900)**
-- **Viewport de tablet (768 x 1024)**
-- **Tablet horizontal (1024 x 768)**
-- **Viewport móvil (390 x 844)**
-- **Móvil horizontal (844 x 390)**
+- **Viewport de tablet (768 x 1024)** y **Tablet horizontal (1024 x 768)**
+- **Viewport móvil (390 x 844)** y **Móvil horizontal (844 x 390)**
 
-En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chromium, orientación, entrada táctil y DPR 2,75. En macOS y Linux aplican una identidad móvil WebKit y ajustan la ventana gráfica CSS independientemente del zoom, con los límites de densidad y entrada nativos. En las tres plataformas, la página se recarga al entrar, cambiar o salir de la emulación móvil. En el iframe del navegador solo cambian las dimensiones. Estos perfiles sirven de referencia de diseño y quedan fuera de su alcance el teclado, las barras del sistema y los ajustes de texto del sistema móvil. Guarda el trabajo antes de cambiar el ajuste.
+En la aplicación de escritorio, los tamaños móviles además hacen que la página crea que está en un teléfono, y al cambiar a ellos o desde ellos se recarga. En un navegador solo cambia el tamaño. No se simulan los teclados ni las barras del sistema del teléfono.
+
+### Detalles y límites {#preview-details}
+
+- En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
+- En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
+- Si otra pestaña muestra la vista previa de la misma conversación, elige **Ir a la pestaña**, o **Abrir aquí** para traerla.
+- Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.
+- En un navegador, un sitio que no permite mostrarse dentro de otra página hay que abrirlo en su propia pestaña.
+- En Linux, la vista previa de escritorio necesita una ventana X11, no Wayland. La aplicación de iPhone y iPad no tiene vista previa: [usa un navegador](mobile.md#ios-app).
+- Desde un dispositivo emparejado, las vistas previas funcionan mientras **Vistas previas web** esté activado en **Configuración → Acceso remoto → Control remoto** en el equipo anfitrión. Está activado de forma predeterminada. Mantén en privado la dirección interna de una vista previa.
+
+## Qué pueden hacer los agentes {#signins-automation}
+
+Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost:3000 y revisa el formulario de registro». Usa la vista previa de su conversación, aunque tú estés trabajando en otro sitio. Necesita la aplicación de escritorio con el proyecto abierto y las herramientas de navegador de OpenCode (2.6.7 o posterior).
+
+| Acción del agente | Windows | macOS y Linux |
+| --- | --- | --- |
+| Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí |
+| Hacer clic, escribir, hacer capturas de pantalla | Sí | No |
+| Leer los mensajes de consola y de red | Sí | No |
+| Adjuntar archivos a un formulario | Sí | No |
+| Ejecutar JavaScript | Sí, salvo en vistas previas remotas | No |
+
+- Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
+- Si Windows rechaza una acción en una vista previa oculta, muéstrala y vuelve a pedirlo.
+- En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. Las vistas previas remotas y los SideCars se quedan en una sola vista.
 
 ## Registrar un SideCar {#register-sidecar}
 
-1. Inicia la herramienta web por separado en el equipo del backend de CodeNomad, escuchando en `127.0.0.1:<port>`.
-2. Abre **Configuración → SideCars**. Introduce **Nombre** y **Puerto**; comprueba la **Ruta base** derivada (`/sidecars/<id>`).
-3. Establece **Protocolo** para que coincida con el servicio de destino y elige **Modo de prefijo**.
-4. Elige **Añadir SideCar** y luego **Abrir vista previa** junto al servicio en ejecución. [pestañas de proyecto](projects.md#open-project).
+Un SideCar es una herramienta web que ejecutas tú, como un editor o un terminal, y que CodeNomad abre en una pestaña.
 
-Los SideCars aparecen en **Pestañas recientes** del dispositivo que los abrió, incluso si se alojan en un servidor guardado.
+1. Inicia la herramienta en el equipo que ejecuta CodeNomad, escuchando en `127.0.0.1` y un puerto.
+2. Abre **Configuración → SideCars**, o elige **SideCars** en **Explorar** en una pestaña vacía. Escribe el **Nombre** y el **Puerto**.
+3. Ajusta el **Protocolo**: **HTTPS** viene seleccionado, así que elige **HTTP** para una herramienta sencilla. Ajusta el **Modo de prefijo**.
+4. Elige **Añadir SideCar** y después **Abrir vista previa**. Más tarde, ábrelo desde el [lanzador de pestañas nuevas](projects.md#new-instance-launcher) o desde **Pestañas recientes**.
 
-| Opción | Efecto exacto |
+Añade solo herramientas en cuyo código confíes. Un SideCar no está aislado: su página puede usar CodeNomad con tu acceso ya autenticado.
+
+| Modo de prefijo | Lo que recibe la herramienta para `/sidecars/<id>/path` |
 | --- | --- |
-| HTTPS (predeterminado del formulario) | CodeNomad conecta al destino como `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad se conecta al servicio en `http://127.0.0.1:<port>`. La conexión pública de CodeNomad conserva su propia configuración TLS. |
-| Quitar prefijo (predeterminado) | `/sidecars/<id>/path` se reenvía al destino como `/path`. |
-| Conservar prefijo | `/sidecars/<id>/path` se reenvía al destino sin cambios. Configura la ruta base del servicio para que coincida. |
+| **Quitar prefijo** (predeterminado) | `/path` |
+| **Conservar prefijo** | `/sidecars/<id>/path`. Configura la ruta base de la herramienta para que coincida. |
 
-El registro es configuración del servidor, compartida por sus clientes; no instala ni inicia el servicio. El puerto está en el equipo del backend, no en el portátil o teléfono desde el que miras. Eliminar el registro no detiene el proceso iniciado por separado. Cerrar su pestaña tampoco lo detiene.
+### Detalles y límites {#sidecar-details}
 
-Si no es accesible, comprueba el proceso y el puerto en el servidor. Si el HTML carga pero fallan los recursos o los WebSockets, revisa la ruta base y el modo de prefijo de la herramienta. Usa **Editar** en la fila del SideCar existente, en **Configuración → SideCars**, para corregir su registro. Mantén el servicio de origen en la interfaz de bucle local. Las aplicaciones SideCar pueden dar acceso a un terminal o a archivos con los permisos de la cuenta del servidor; asegúrate de confiar en sus usuarios y su configuración.
+- CodeNomad no inicia ni detiene la herramienta. Quitar el SideCar o cerrar su pestaña la deja en ejecución.
+- Si no se puede acceder a ella, comprueba el proceso y el puerto. Si la página carga sin estilos o sin actualizaciones en vivo, comprueba la ruta base y el modo de prefijo, y elige **Editar**.
+- Para usar SideCars desde otros dispositivos, activa **Abrir SideCars por HTTPS** y usa un [navegador emparejado por HTTPS directo](remote-control.md#direct-https). El [Control remoto](remote-control.md#remote-surface) los bloquea.
+- Usa **Servidor** en **Configuración → SideCars** para gestionar los de otro servidor. Se abren en pestañas aisladas, sin acceso a CodeNomad.
+- CodeNomad nunca envía sus propias cookies de sesión a la herramienta. Las vistas previas y los SideCars no pueden apuntar a los puertos del propio CodeNomad.
 
-Un SideCar es una extensión de confianza de CodeNomad, no una vista previa aislada: su página se ejecuta con el propio origen de CodeNomad, por lo que sus scripts pueden usar CodeNomad con tu acceso de sesión iniciada. Registra solo servicios cuyo código sea de tu confianza. CodeNomad no reenvía al servicio sus propias cookies de inicio de sesión, mientras que las cookies propias del servicio se conservan.
+## Ejemplo con OpenVSCode Server {#openvscode}
 
-Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local del host. Para abrirlos desde otro dispositivo, activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host y usa un [navegador emparejado por HTTPS directo](remote-control.md#direct-https). El [túnel de Control remoto](remote-control.md#remote-surface) bloquea esas páginas y WebSockets. Los dispositivos emparejados pueden seguir usando la API de registro (`/api/sidecars`). Las vistas previas web (`/previews/`) tienen sus propios tokens de acceso y siguen disponibles mientras estén activadas.
-
-En una pestaña vacía, **Explorar → SideCars** abre la configuración del equipo principal. Usa **Servidor** para cambiar de equipo y añadir, editar o eliminar sus SideCars. Los SideCars remotos se abren en pestañas de vista previa aisladas, sin acceso a CodeNomad ni a sus cookies.
-
-## Ejemplo de OpenVSCode Server {#openvscode}
-
-1. En el equipo del backend, ejecuta Docker con el servicio limitado a loopback:
+1. Ejecuta el editor en el equipo que ejecuta CodeNomad, en una shell de Linux o macOS:
 
 ```sh
 docker run -it --init -p 127.0.0.1:8000:3000 -v "${HOME}:${HOME}:cached" -e HOME=${HOME} gitpod/openvscode-server --server-base-path /sidecars/vscode
 ```
 
-2. Registra **Nombre** `VSCode`, **Puerto** `8000`, **Protocolo** `HTTP`, **Modo de prefijo** **Conservar prefijo**.
-3. Verifica que la ruta base mostrada sea `/sidecars/vscode` y abre el SideCar.
+2. Añade un SideCar con **Nombre** `VSCode`, **Puerto** `8000`, **HTTP** y **Conservar prefijo**.
 
-Este ejemplo de shell monta tu directorio personal en el contenedor; usa un montaje más limitado si el editor solo debe acceder a eso. El `--server-base-path` del servicio debe coincidir exactamente con el registro. Detén el contenedor por separado al terminar; eliminar el SideCar no lo elimina ni borra sus archivos.
+La ruta base tiene que ser `/sidecars/vscode`, como en el comando. Este comando da al editor toda tu carpeta personal; monta una más pequeña si te basta.
 
-## Ejemplo de terminal ttyd {#ttyd}
+## Ejemplo con el terminal ttyd {#ttyd}
 
-1. En el equipo del backend, inicia una terminal shell con escritura limitada a loopback:
+1. Inicia un terminal en el equipo que ejecuta CodeNomad:
 
 ```sh
-ttyd --interface 127.0.0.1 --writable zsh
+ttyd --interface 127.0.0.1 --writable --check-origin zsh
 ```
 
-2. Registra **Nombre** `Terminal`, **Puerto** `7681`, **Protocolo** `HTTP`, **Modo de prefijo** **Quitar prefijo**.
-3. Abre el SideCar en su ruta base mostrada `/sidecars/terminal`.
+2. Añade un SideCar con **Nombre** `Terminal`, **Puerto** `7681`, **HTTP** y **Quitar prefijo**.
 
-La terminal se ejecuta con los privilegios de la cuenta que inició ttyd. Elige otro shell si `zsh` no está disponible. Usa el puerto real si cambiaste el predeterminado de ttyd y detenlo por separado al terminar. Autentica y protege el acceso a CodeNomad; una terminal con escritura no es un entorno aislado.
+El terminal tiene los permisos de la cuenta que inició ttyd, y cualquier programa de ese equipo puede conectarse a él. Deja `--check-origin`: sin él, una página web abierta en ese equipo también podría conectarse. Usa otra shell si no tienes `zsh`, y protege tu acceso a CodeNomad.

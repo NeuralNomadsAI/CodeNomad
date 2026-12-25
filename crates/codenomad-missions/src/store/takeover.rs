@@ -1,4 +1,4 @@
-//! Takes over the Missions of the plugin, once, into an empty record. Their documents stay where they are.
+//! Takes over the Missions of the plugin, once. Their documents stay where they are.
 use super::{Error, Result, Store, calendar, new_id, set_status, tag};
 use crate::calendar::{Rule, When};
 use crate::model::*;
@@ -11,7 +11,7 @@ use std::iter::successors;
 /// An agent at work learns it when its Mission goes on.
 const MOVED: &str = "It was already at work, and your Mission tools changed: use tools.missions, the earlier tools.mission are gone. The switch interrupted your subagents and closed any question you had asked: check what each running step really did, report it, then start again what is not done, and ask again what you still need to know.";
 
-/// What the record keeps of a plugin document (`missions-v3/schema.ts`).
+/// What the record keeps of a plugin document.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Document {
@@ -232,7 +232,8 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// All of them, or none. The plugin paused them for this; `live` are those to set going again.
+    /// All of them, or none, except those the record already has. The plugin paused them for this; `live` are those to
+    /// set going again.
     pub fn take_over(
         &mut self,
         documents: &[Value],
@@ -254,16 +255,25 @@ impl Store {
             Ok(read)
         };
         let mut documents = documents.iter().map(read).collect::<Result<Vec<_>>>()?;
+        let tx = self.write()?;
+        let present = |id: &str| -> Result<bool> {
+            let find = "SELECT EXISTS (SELECT 1 FROM mission WHERE id = ?1)";
+            Ok(tx.query_row(find, [id], |r| r.get(0))?)
+        };
+        let mut added = Vec::new();
+        for document in documents {
+            if !present(&document.id)? {
+                added.push(document);
+            }
+        }
+        documents = added;
         pause_with_parent(&mut documents);
         hold_limited(&mut documents);
         let known: HashMap<_, _> = documents
             .iter()
             .map(|document| (document.id.as_str(), document))
             .collect();
-        let tx = self.write()?;
-        if tx.query_row("SELECT EXISTS (SELECT 1 FROM mission)", [], |r| r.get(0))? {
-            return Err(Error::Conflict("This record already has Missions".into()));
-        }
+
         // A sub-Mission can come before its parent.
         tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
         for document in &documents {
@@ -271,12 +281,15 @@ impl Store {
                 .map_err(|err| Error::Invalid(format!("Mission {}: {err}", document.id)))?;
         }
         // The parent gets the result of what it launched.
-        tx.execute_batch(
+        let added: Vec<_> = known.keys().collect();
+        tx.execute(
             "UPDATE pass SET trigger_kind = 'parent', cause = CAST(launched.attempt AS TEXT)
              FROM (SELECT attempt.id AS attempt, step.spec ->> 'id' AS child FROM attempt
                JOIN pass ON pass.id = attempt.pass JOIN step ON step.mission = pass.mission AND step.key = attempt.step
                WHERE attempt.ended IS NULL AND step.spec ->> 'kind' = 'mission') AS launched
-             WHERE pass.mission = launched.child AND pass.ended IS NULL",
+             WHERE pass.mission = launched.child AND pass.ended IS NULL
+               AND pass.mission IN (SELECT value FROM json_each(?1))",
+            [serde_json::to_string(&added)?],
         )?;
         tx.commit()?;
         Ok(documents.len())

@@ -1,165 +1,123 @@
 # Control remoto
 
-Control remoto permite a un navegador o cliente de escritorio emparejado usar tu backend de CodeNomad en ejecución sin abrir un puerto de red entrante. No requiere contraseña de servidor, un `--host` distinto de loopback ni VPN. Es una vía de acceso independiente de las [conexiones directas](remote-access.md).
+Usa CodeNomad desde tu teléfono u otro equipo, desde cualquier lugar. No hace falta abrir puertos, ni contraseña, ni VPN: emparejas cada dispositivo con un enlace. Tu equipo debe seguir encendido con CodeNomad en ejecución; su ventana puede estar cerrada.
 
-## Servidor sin pantalla {#headless-server}
+Para conectarte por tu propia red sin el repetidor, usa el [HTTPS directo](#direct-https).
+
+## Iniciar y emparejar {#start-and-pair}
+
+1. En tu equipo, abre **Configuración → Acceso remoto** y elige **Iniciar control remoto**. Espera a que aparezca **Listo para conexiones remotas**. La primera vez puede tardar un poco.
+2. En **Conectar otro dispositivo**, escanea el código QR, o elige **Copiar enlace** y ábrelo en el otro dispositivo.
+
+El enlace sirve una sola vez, durante cinco minutos. Trátalo como una contraseña: quien lo use obtiene acceso. **Crear nuevo enlace de emparejamiento** anula el anterior.
+
+En otro equipo que ejecute CodeNomad, pega el enlace en **Configuración → Servidores → Dirección o enlace del servidor**. Conserva los datos del sitio en el navegador para seguir emparejado.
+
+## Añadir un dispositivo desde uno emparejado {#add-device-from-paired-one}
+
+Aprueba un dispositivo nuevo sin copiarle un enlace. Ya debe haber al menos un dispositivo emparejado del mismo modo (túnel o dirección directa).
+
+1. En el dispositivo nuevo, abre la dirección de CodeNomad en un navegador, o escríbela en **Explorar → Dirección o enlace del servidor**, y elige **Solicitar acceso**.
+2. En tu equipo o en un dispositivo emparejado que use esa misma dirección, abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** que muestra el dispositivo nuevo y elige **Aprobar**, o elige **Rechazar**.
+
+Una solicitud caduca a los tres minutos. Solo puede haber una en espera.
+
+## Emparejar por HTTPS directo {#direct-https}
+
+Úsalo en tu propia red o VPN, como Tailscale, sin repetidor. Primero [activa el acceso directo](remote-access.md#enable-direct-access). Después:
+
+1. Abre **Configuración → Acceso remoto → Control remoto**.
+2. En **Emparejamiento HTTPS directo**, elige una **Dirección HTTPS** y pulsa **Crear enlace de emparejamiento HTTPS**.
+3. Escanea el código QR o abre el enlace en el otro dispositivo.
+
+En un servidor sin pantalla, ejecuta `codenomad-rs pair`: consulta [Servidor sin interfaz en una red local](remote-access.md#headless-local-network).
+
+### Detalles y límites {#direct-https-details}
+
+- El enlace sigue la misma regla de un solo uso y cinco minutos, y sustituye a cualquier enlace sin usar.
+- Las aplicaciones de CodeNomad comprueban un certificado generado usando el enlace. Si el certificado cambia, vuelve a emparejar. Los navegadores necesitan un [certificado de confianza](remote-access.md#tls) o muestran una advertencia.
+- Estos dispositivos usan solo su dirección HTTPS. **Detener control remoto** no los desconecta.
+- Un navegador conserva un emparejamiento por nombre de host: emparejar otro puerto con el mismo nombre lo sustituye.
+
+## Gestionar los dispositivos emparejados {#paired-devices}
+
+**Configuración → Acceso remoto → Control remoto** muestra los **Dispositivos emparejados** con su **Última actividad**. Elige **Renombrar**, o **Revocar** para cortar al momento el acceso de un teléfono perdido o de cualquier otro dispositivo.
+
+- Un dispositivo caduca tras 30 días sin usarse.
+- Se pueden emparejar como máximo 32 dispositivos. A partir de ahí, un nuevo enlace de emparejamiento sustituye al dispositivo que lleva más tiempo sin usarse. Las invitaciones y las solicitudes de acceso requieren que revoques uno antes.
+- Si un dispositivo muestra **Revocación pendiente**, elige **Revocar** otra vez antes de reiniciar.
+- Cambiar la contraseña del servidor o detener el control remoto no quita ningún dispositivo: elige **Revocar**.
+
+### Volver a emparejar sin perder tu sitio {#re-pair}
+
+1. Si un navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta: conserva tus borradores.
+2. En tu equipo, crea un enlace nuevo (en HTTPS directo, con la misma dirección).
+3. Abre el enlace en el mismo navegador y vuelve a la página. **Comprobar conexión** lo comprueba al momento.
+
+En una aplicación de CodeNomad, abre el formulario de conexión del servidor y pega el enlace en **Nuevo enlace de emparejamiento**, o escanéalo. Una acción fallida no se repite sola: comprueba si se realizó antes de repetirla.
+
+## Disponibilidad y duración {#lifetime}
+
+- El control remoto sigue activo, y vuelve a arrancar con CodeNomad, hasta que elijas **Detener control remoto**.
+- Cerrar un navegador remoto no cambia nada. Cerrar la ventana de escritorio mantiene el acceso.
+- [Salir por completo](desktop.md#windows-tabs) o detener el servidor deja el control remoto sin conexión hasta el próximo inicio.
+- Para usarlo sin la aplicación de escritorio, usa un [servidor independiente](server.md).
+
+## Qué está disponible y qué no {#remote-surface}
+
+Un dispositivo emparejado tiene un acceso amplio, no de solo lectura: puede enviar prompts, leer archivos y aprobar permisos.
+
+| Desde un dispositivo emparejado | |
+| --- | --- |
+| Proyectos, conversaciones, archivos, permisos, preguntas | Sí |
+| [Vistas previas web](browser-sidecars.md#session-browser) | Mientras **Vistas previas web** esté activado |
+| [Voz en vivo](voice.md#conversation) | Sí |
+| [Servidores guardados](remote-access.md#saved-servers) | Sí, cuando el anfitrión lo permite |
+| **Reiniciar servidor** y **Detener servidor** en **Configuración → Info** | Sí. Desconectan todos los dispositivos. Tras detenerlo, vuelve a iniciar CodeNomad en su equipo. |
+| Páginas de [SideCar](browser-sidecars.md#register-sidecar) | No a través del control remoto. Un navegador emparejado por HTTPS directo sí puede, con **Abrir SideCars por HTTPS**. |
+| Inicio de sesión con contraseña, iniciar o detener el control remoto, enlaces de emparejamiento, revocar | Solo en el equipo, salvo lo que se indica abajo |
+
+Desde la aplicación de escritorio también puedes gestionar un servidor con el que está emparejada: registros de OpenCode, dispositivos emparejados y sus enlaces, archivos de configuración y, en un servidor independiente, las actualizaciones.
+
+## Servidor sin interfaz {#headless-server}
 
 ```sh
 codenomad-rs serve --remote-control
 ```
 
-Usa `codenomad-rs` como en el ejemplo si está en el `PATH`. Si extrajiste el archivo, usa desde su carpeta `./codenomad-rs` en macOS o Linux, o `.\codenomad-rs.exe` en PowerShell.
+En un terminal, esto muestra un enlace de emparejamiento y un código QR. Para un enlace nuevo, ejecuta `codenomad-rs pair` en el servidor, con el mismo usuario y con el mismo `--config` o `CLI_CONFIG` que `serve`. Si `codenomad-rs` no está en tu `PATH`, ejecútalo desde su carpeta como `./codenomad-rs` (`.\codenomad-rs.exe` en PowerShell).
 
-Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
-
-Para un servidor sin pantalla en una red local sin túnel, consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network). Mientras haya un túnel activo, `pair` usa el túnel por defecto y `pair --address <address>` emite un enlace HTTPS directo. Las invitaciones (`--invite`, `--invites`, `--revoke-invite`) requieren un túnel activo.
-
-Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
+Mientras el túnel está en marcha, `pair` da un enlace por el túnel; `pair --address <address>` da un enlace por HTTPS directo.
 
 ### Invitar a alguien {#invite-someone}
 
-Una invitación empareja un dispositivo a través del túnel y dura siete días por defecto (`--days N`: 1–30). Comparte el enlace en privado, como una contraseña. La persona invitada puede escanear el código QR o pegar el enlace en CodeNomad. Si ya hay 32 dispositivos emparejados, revoca uno antes de usar la invitación.
+Una invitación es un enlace para un solo dispositivo que sigue siendo válido durante días: `codenomad-rs pair --invite --name Ada`. Dura siete días, o de 1 a 30 con `--days`. Compártelo en privado.
 
-Usa `pair --invites` para ver qué invitaciones se usaron y cuándo. Usa `pair --revoke-invite Ada` para revocar una invitación; añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella.
+- `pair --invites` muestra las invitaciones y su uso.
+- `pair --revoke-invite Ada` revoca una; añade `--with-devices` para revocar también el dispositivo emparejado.
 
-## Iniciar y emparejar {#start-and-pair}
+Estos comandos necesitan un túnel en marcha.
 
-1. En el equipo anfitrión, abre **Configuración → Acceso remoto**.
-2. Elige **Iniciar control remoto**. Espera a **Listo para conexiones remotas**; el primer uso puede tardar en aprovisionar la identidad del túnel y el certificado. Elige **Detener control remoto** mientras se muestra **Conectando…** para cancelar el inicio.
-3. En **Conectar otro dispositivo**, escanea el código QR o elige **Copiar enlace** y abre ese enlace de un solo uso en el dispositivo previsto.
-4. Conserva los datos del sitio del navegador emparejado. Vuelve a abrir la dirección del túnel para reconectar mientras el backend esté en ejecución.
+## Repetidor y privacidad {#relay-privacy}
 
-El enlace es válido durante **cinco minutos** y funciona **una vez**. Trátalo como una credencial: cualquiera que lo consuma puede convertirse en un dispositivo emparejado. El código está en el fragmento de la URL, no en la cadena de consulta. **Crear nuevo enlace de emparejamiento** invalida inmediatamente el enlace anterior sin usar. Apagar el backend cancela el enlace de emparejamiento pendiente; detener y los fallos del túnel cancelan un enlace del túnel.
+El control remoto usa [OpenTunnel](https://github.com/anomalyco/opentunnel) con una dirección aleatoria. El tráfico va cifrado hasta tu equipo, así que el repetidor no puede leerlo. Puede ver nombres de host, horarios y tamaños. Una dirección imposible de adivinar no sustituye al emparejamiento.
 
-En otro CodeNomad de escritorio, pega el enlace de emparejamiento en **Configuración → Servidores → Dirección o enlace del servidor**.
+`CODENOMAD_REMOTE_CONTROL_API` selecciona un OpenTunnel alojado por ti. Protege la configuración de CodeNomad como una contraseña: consulta [Seguridad](security.md).
 
-Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión del servidor o del proyecto.
+## Política de administrador {#administrator-policy}
 
-## Añadir un dispositivo desde otro emparejado {#add-device-from-paired-one}
+Para prohibir el control remoto en un equipo, define `CODENOMAD_REMOTE_CONTROL=disabled` para todo el equipo, [sal por completo](desktop.md#windows-tabs) y reinicia. Esto también bloquea el emparejamiento y los dispositivos emparejados por HTTPS directo. La configuración muestra **Desactivado por el administrador**, y aún puedes revocar dispositivos.
 
-1. En el dispositivo nuevo, abre la dirección de Control remoto o una [dirección HTTPS directa verificada](#direct-https) en un navegador o introdúcela en CodeNomad en **Explorar → Dirección o enlace del servidor**. Después, selecciona **Solicitar acceso**. Si CodeNomad muestra la pantalla de conexión inicial, usa **Dirección o enlace del servidor**.
-2. Para aprobar o rechazar una solicitud, usa CodeNomad en el host (la aplicación de escritorio o la interfaz web local en loopback) o en un dispositivo emparejado y conectado a la misma dirección. Abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**. Si el servidor está guardado, selecciónalo en **Explorar** antes de abrir la configuración.
+Un valor sin definir o vacío no hace nada. Cualquier valor distinto de `disabled` (no se distinguen mayúsculas ni espacios alrededor) impide que el servidor arranque.
 
-Solo pueden aprobar el host o un dispositivo emparejado en la misma conexión: los aprobadores remotos deben usar el mismo túnel o la misma dirección HTTPS directa que el dispositivo solicitante. Las solicitudes caducan a los tres minutos. Elige **Cancelar** en la página de emparejamiento o en CodeNomad para retirar una solicitud pendiente. Mantén CodeNomad abierto en el host o en un dispositivo emparejado para ver el aviso en la aplicación.
+## Puente con Telegram {#telegram-bridge}
 
-## Emparejar por HTTPS directo {#direct-https}
+Consulta [Responder desde Telegram](direct.md#telegram).
 
-Los dispositivos pueden emparejarse directamente por la red local o Tailscale con el túnel detenido. Pega el enlace en CodeNomad o escanea el código QR desde CodeNomad en Android o iOS. CodeNomad verifica el certificado generado con el enlace. Si el certificado cambia, vuelve a emparejar con un enlace nuevo. Para un servidor guardado, selecciónalo en **Explorar** y pega el enlace en **Nuevo enlace de emparejamiento**. Los navegadores muestran una advertencia si no confían en el certificado. [Los alias DNS y proxies inversos configurados](remote-access.md#upgrading) usan [TLS de confianza](remote-access.md#tls).
+## Puente con Discord {#discord-bridge}
 
-Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombres de host distintos. Las cookies se comparten entre los puertos de un mismo nombre de host, así que emparejar en otro puerto sustituye la cookie de emparejamiento anterior de ese navegador.
+Consulta [Responder desde Discord](direct.md#discord).
 
-1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
-2. En **Emparejamiento HTTPS directo**, selecciona la dirección en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
-3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
+## Puente con Slack {#slack-bridge}
 
-En un servidor sin pantalla, ejecuta en su lugar `codenomad-rs pair` (o `codenomad-rs pair --address <address>`) en una terminal del anfitrión; consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network).
-
-El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.
-
-Ese dispositivo se conecta solo por su dirección HTTPS, nunca por el túnel, y **Dispositivos emparejados** muestra esa dirección bajo su nombre. Detener el control remoto no cancela el enlace ni desconecta estos dispositivos; **Revocar**, 30 días sin uso, el límite de 32 dispositivos o quitar la dirección de la configuración terminan su acceso. HTTPS directo requiere un dispositivo emparejado. Si su credencial caduca, se revoca o se borra al eliminar los datos del sitio, vuelve a emparejarlo con un enlace nuevo.
-
-Consulta las [funciones disponibles](#remote-surface), incluida la excepción de HTTPS directo para el contenido de SideCar. El emparejamiento no concede privilegios de bucle local, ni siquiera a través de un proxy en el anfitrión.
-
-## Gestionar dispositivos emparejados {#paired-devices}
-
-1. En el equipo anfitrión, vuelve a **Configuración → Acceso remoto → Control remoto**.
-2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Las aplicaciones nativas envían el nombre del dispositivo o del equipo, los navegadores usan la plataforma y el navegador como `iPhone · Safari`, y **Renombrar** permite cambiar cualquier nombre.
-3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
-
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. Revoca el acceso de un dispositivo antes de usar una invitación o aprobar un dispositivo nuevo.
-
-Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
-
-Cambiar la contraseña local del servidor conserva los dispositivos vinculados. **Detener control remoto** desconecta el túnel y conserva la lista. Usa **Revocar** para quitar el acceso.
-
-### Volver a emparejar sin perder tu lugar {#re-pair}
-
-1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
-2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
-3. Abre el enlace en el mismo perfil del navegador y vuelve a la página en espera. La conexión se comprueba automáticamente cuando la página recupera el foco o vuelve a estar visible; **Comprobar conexión** también permite comprobarla manualmente. En el formulario de conexión del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Si la aplicación de Android o iOS muestra **Dirección o enlace del servidor**, también puedes escanear el nuevo código QR con el botón junto al campo.
-
-La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo.
-
-## Disponibilidad y duración {#lifetime}
-
-| Acción/estado | Efecto |
-| --- | --- |
-| Iniciar control remoto | Conecta este backend y recuerda la elección para inicios futuros. |
-| Cerrar el navegador remoto | No detiene el backend anfitrión ni revoca el dispositivo. |
-| Detener control remoto | Desconecta el acceso por el túnel y borra la reanudación automática al iniciar; conserva los registros de dispositivos. |
-| Apagado del backend, o **Archivo → Salir por completo** en el escritorio | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
-| Inicio con el control remoto activado | Vuelve a conectar en segundo plano. En un servidor sin interfaz, usa los [comandos de emparejamiento en el terminal](#headless-server). |
-
-Usa un solo backend por directorio de configuración para la reanudación automática. Al cerrar las ventanas de escritorio, el control remoto sigue disponible. Para usarlo sin la aplicación de escritorio, ejecuta un [servidor autónomo](server.md) gestionado por separado.
-
-## Superficies disponibles y no disponibles {#remote-surface}
-
-Los dispositivos emparejados pueden usar las API normales de proyectos/conversaciones, enviar mensajes, inspeccionar archivos y responder permisos/formularios sujetos a las mismas comprobaciones de propiedad. El emparejamiento concede acceso potente, no un enlace compartido de solo lectura. Nunca concede privilegios de loopback, aunque el túnel reenvíe tráfico internamente en el anfitrión.
-
-| Superficie | Mediante Control remoto |
-| --- | --- |
-| Interfaz autenticada normal, espacios de trabajo, conversaciones y SSE | Disponible para un dispositivo emparejado. |
-| Inicio de sesión con contraseña, cambios de contraseña, inicialización local por token | Solo en el bucle local del anfitrión. Los dispositivos se autentican mediante emparejamiento. |
-| Estado de Control remoto | Los dispositivos emparejados pueden consultar el estado, la lista de dispositivos y las solicitudes de acceso pendientes de su túnel o dirección HTTPS directa. Iniciar o detener el Control remoto, crear enlaces de emparejamiento y revocar dispositivos requiere acceso al anfitrión. |
-| Servidores guardados y relé del backend | Los clientes emparejados pueden usar y gestionar los servidores guardados en el anfitrión si la función y las capacidades del anfitrión lo permiten. Consulta [servidores guardados](remote-access.md#saved-servers). |
-| Administración de servidores emparejados | Desde CodeNomad Desktop, selecciona un servidor emparejado en **Configuración → Info**, **Configuración → OpenCode**, **Configuración → Acceso remoto** o **Configuración → Archivos de configuración** para consultar los registros de OpenCode, gestionar dispositivos emparejados (enlaces de emparejamiento, renombrar, revocar y vistas previas, sin detener el túnel), editar los archivos de configuración de OpenCode o ejecutar **Actualizar servidor** en un servidor independiente. Un navegador emparejado puede abrir **Configuración → OpenCode** para su propio servidor; los demás controles siguen bloqueados. |
-| Reiniciar el servidor | Desde un teléfono, un navegador u otro PC con sesión iniciada en el servidor, **Configuración → Info → Reiniciar servidor** lo reinicia y desconecta brevemente todos los dispositivos. |
-| Detener el servidor | Desde un teléfono, un navegador u otro PC con sesión iniciada en el servidor, **Configuración → Info → Detener servidor** lo detiene tras confirmarlo y desconecta todos los dispositivos. Vuelve a iniciar CodeNomad en el equipo del servidor. |
-| Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Páginas de SideCar y WebSockets (`/sidecars/`) | El túnel bloquea ambos. Un navegador emparejado por HTTPS directo puede usarlos si el host activa [**Abrir SideCars por HTTPS**](browser-sidecars.md#register-sidecar) en **Configuración → SideCars**. |
-| Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
-| Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
-| Puente de automatización | Usa el listener de bucle local del host para `/api/opencode-plugin/`. |
-| Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
-
-## Relé y privacidad {#relay-privacy}
-
-CodeNomad usa [OpenTunnel](https://github.com/anomalyco/opentunnel) y reserva una ruta aleatoria en la identidad de túnel predeterminada compartida del equipo.
-
-TLS termina en el backend de CodeNomad. El relé reenvía texto cifrado y no puede leer el contenido de la aplicación, pero puede observar nombres de host, tiempos de conexión y tamaños de tráfico. El certificado/clave privada del túnel permanece en el anfitrión. Protege el almacenamiento del túnel del anfitrión y la configuración de CodeNomad como credenciales; una dirección imposible de adivinar no es autorización.
-
-`CODENOMAD_REMOTE_CONTROL_API` selecciona una API de OpenTunnel autoalojada; sin definir se usa el servicio alojado. Esto cambia el despliegue del túnel, no los requisitos de emparejamiento ni las superficies bloqueadas. Consulta [Seguridad](security.md) para el tratamiento de credenciales y diagnósticos.
-
-## Política del administrador {#administrator-policy}
-
-Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados por túnel y por HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos ya emparejados siguen en la lista para revocarlos. Sin valor o con una cadena vacía no se aplica ninguna política. Si el valor no está vacío, el servidor quita los espacios en blanco de los extremos y lo compara con `disabled` sin distinguir mayúsculas de minúsculas. Cualquier valor que no coincida, incluso si solo contiene espacios en blanco, impide que arranque el servidor. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
-
-## Puente de Telegram {#telegram-bridge}
-
-El puente nativo de Telegram refleja hilos de Direct en ambos sentidos entre CodeNomad y los chats de Telegram vinculados.
-
-Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o retransmisor de Telegram: Telegram solo permite un consumidor `getUpdates` activo por token de bot y mantener este bot independiente evita conflictos de enrutamiento.
-
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Telegram**.
-2. Elija **Abrir BotFather** para crear un bot dedicado con `/newbot` (o reutilice un bot dedicado existente), pegue el token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo (protegido mediante Windows DPAPI en Windows, el Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
-3. Elija **Crear código de vinculación** y luego escanee el código QR, elija **Abrir en Telegram** o envíe el comando `/pair <CODE>` generado a su bot desde una cuenta personal de Telegram. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
-4. En **Hilos Direct vinculados**, elija un **Hilo Direct**, mantenga activado **Crear tema dedicado de Telegram** para aislar cada agente en su propio tema privado con nombre y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la recepción y **Abrir tema** para abrir directamente ese tema en Telegram; el puente muestra **Listo** una vez vinculado y activo.
-5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Chat predeterminado**, administrar chats vinculados, **Reemplazar token** o eliminar el bot.
-
-Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
-
-Responda a la pregunta de un agente desde Telegram con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
-
-## Puente de Discord {#discord-bridge}
-
-El puente nativo de Discord refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos o canales privados de Discord vinculados mediante Discord Gateway v10 sin ningún webhook público.
-
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Discord**.
-2. Elija **Abrir Discord Developer Portal** para crear un bot dedicado de Discord, pegue su token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Discord antes de guardarlo (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia el campo de inmediato.
-3. Elija **Crear código de vinculación**, copie el comando `!pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo o canal privado con el bot. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
-4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct** y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
-5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Canal predeterminado**, gestionar canales vinculados, **Reemplazar token** o elegir **Eliminar bot**.
-
-Responda a la pregunta de un agente desde Discord con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Discord. Abra **Avanzado** y elija **Desvincular** o **Eliminar bot** para revocar el acceso de inmediato.
-
-## Puente de Slack {#slack-bridge}
-
-El puente nativo de Slack refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos de Slack vinculados mediante Socket Mode sin ningún webhook público ni puerto expuesto.
-
-1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Slack**.
-2. Elija **Abrir Slack Apps** para crear una app de Slack con Socket Mode activado, pegue su **Token del bot (xoxb-)** y su **Token de aplicación (xapp-)** y elija **Verificar y guardar**. CodeNomad verifica ambos tokens con Slack antes de guardarlos (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia ambos campos de inmediato.
-3. Elija **Crear código de vinculación**, copie el comando `pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo a la app de Slack. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
-4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct**, mantenga activado **Crear hilo dedicado de Slack** para aislar cada agente en su propio hilo de Slack y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
-5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **MD predeterminado**, gestionar mensajes directos de Slack vinculados, **Reemplazar tokens** o elegir **Eliminar app**.
-
-Responda a la pregunta de un agente desde Slack con sus botones o escribiendo un mensaje; si incluye un enlace o campos condicionales, se le pedirá que abra CodeNomad. Los permisos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Slack. Abra **Avanzado** y elija **Desvincular** o **Eliminar app** para revocar el acceso de inmediato.
+Consulta [Responder desde Slack](direct.md#slack).

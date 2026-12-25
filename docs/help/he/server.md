@@ -1,127 +1,156 @@
 # שרת עצמאי
 
-הריצו את `codenomad-rs` במקום שבו נמצאים הפרויקטים והכלים, ואז התחברו מסביבת עבודה בדפדפן ב־WebAssembly, מיישום ל־Android או ל־iOS, או מלקוח שולחן עבודה.
+מריצים את CodeNomad על מכונה בלי אפליקציית שולחן העבודה, כמו שרת ביתי, ומשתמשים בו מדפדפן, מטלפון או מאפליקציית שולחן העבודה. הפרויקטים והסוכנים נשארים באותה מכונה.
 
-גישה מדפדפן וממכשיר נייד אינה מעבירה את ההרצה מהמארח.
+## הפעלה או התקנה {#run}
+
+1. [התקינו את השרת](download.md#standalone-server) ובדקו [מה הוא צריך](#prerequisites).
+2. עברו לתיקייה שמכילה את הפרויקטים והפעילו אותו:
+
+```sh
+codenomad-rs serve --remote-control
+```
+
+3. פתחו בטלפון או במחשב את קישור הצימוד שהוא מדפיס.
+
+הפקודה הזו משתמשת ב[שליטה מרחוק](remote-control.md#headless-server): בלי סיסמה, בלי פורט פתוח. הריצו `codenomad-rs --help` כדי לראות את כל האפשרויות. אם `codenomad-rs` לא ב־`PATH` שלכם, הפעילו אותו עם הנתיב המלא.
+
+### שימוש בדפדפן באותה מכונה {#local-browser}
+
+```sh
+codenomad-rs serve --generate-token
+```
+
+אחר כך [הגדירו סיסמה](security.md#bootstrap) עם האסימון המודפס. בהפעלות הבאות, השמיטו את `--generate-token`, או הגדירו בכל פעם את `CODENOMAD_SERVER_PASSWORD`.
+
+### שימוש ברשת שלכם {#local-network}
+
+בלי `--remote-control`, השרת צריך סיסמה: [שמרו אחת](security.md#bootstrap) או הגדירו `CODENOMAD_SERVER_PASSWORD`. ואז, עם כתובת ה־IP של השרת:
+
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+לאחר מכן, [צמדו מכשיר](remote-access.md#headless-local-network).
+
+### לשמור אותו פועל {#keep-running}
+
+סגירת דפדפן משאירה את השרת רץ. סגירת המסוף שלו או Ctrl+C עוצרות אותו, ואת שליטה מרחוק איתו. כדי שירוץ ללא השגחה, השתמשו במנהל השירותים של המערכת, ואל תשאירו סיסמאות ביומנים ובקובצי שירות ציבוריים.
+
+השיחות ממשיכות ב־OpenCode כש־CodeNomad עצור, אבל התכונות שלו מחכות לשובו. ראו [משימות](missions.md) לעבודה מתוזמנת.
 
 ## הכנת המארח {#prerequisites}
 
-1. חלצו את ארכיון השרת המלא או [בנו מקוד המקור](support.md#build-from-source) והציבו את `public/` (ממשק WebAssembly) ואת `plugins/` (התוספים המצורפים של OpenCode) לצד `codenomad-rs`. אין צורך בסביבת ריצה של Node.js במארח כדי להריץ את `codenomad-rs`.
-2. הוסיפו Git ל־**PATH של תהליך שרת הקצה**. Git בתוך WSL בלבד אינו מספיק לשרת קצה ב־Windows.
-3. התקינו או בחרו OpenCode: המינימום הנדרש הוא **2.4.2** (**2.6.7** מומלצת). ראו [הגדרת OpenCode](opencode.md).
-4. בחרו את התיקייה שממנה תפעילו את השרת, או העבירו `--workspace-root` במפורש.
+- OpenCode 2.6.7 ומעלה. ראו [הגדרת OpenCode](opencode.md).
+- Git ב־`PATH` של השרת. ב־Windows, ‏Git בתוך WSL לא מספיק.
+- התיקייה `public/` לצד התוכנית. הארכיון שהורדתם כולל אותה; אם אתם [בונים מקוד מקור](support.md#build-from-source), שימו אותה שם.
 
-ללא Git, שיחות נשארות זמינות רק בתיקייה הפיזית שנפתחה במפורש; פעולות Git ו־worktree נכשלות. התקינו Git והפעילו מחדש את שרת הקצה לאחר שינוי PATH. שורש סביבת עבודה מגביל פתיחה/עיון, לא הרצת סוכן: ראו [אבטחה](security.md).
+לא צריך Node.js. בלי Git אפשר להשתמש בשיחות רק בתיקייה שפתחתם, ופעולות Git ו־worktree נכשלות. הפעילו מחדש את השרת אחרי שינוי `PATH`.
 
-## הרצה או התקנה {#run}
+`--workspace-root` מגביל אילו תיקיות אפשר לפתוח, לא את [מה שסוכנים יכולים לעשות](security.md#host-boundary).
 
-להפעלת שרת ללא צג עם מכשירים מצומדים, ראו [שליטה מרחוק](remote-control.md#headless-server) או [שרת ללא צג ברשת מקומית](remote-access.md#headless-local-network).
+## כתובות ופורטים {#addresses}
 
-מתיקיית סביבת העבודה, הפעילו את קובץ ההרצה שחולץ באמצעות הנתיב המלא שלו ועם אסימון אתחול מקומי חד־פעמי. החליפו את הנתיב בדוגמה; ב־Windows PowerShell השתמשו ב־`& "C:\path\to\codenomad-rs.exe"`:
+בהפעלה השרת מדפיס את Local Connection URL שלו, וכשיש, את Remote Connection URL. השתמשו בהם כפי שהודפסו: כתובת עם `127.0.0.1` או `localhost` עובדת רק בשרת עצמו.
 
-```sh
-"/path/to/codenomad-rs" serve --generate-token
-```
+HTTPS משתמש בפורט 9898, ו־HTTP, כשמפעילים אותו, בפורט 9899. אם הפורט תפוס, נבחר פורט פנוי. פורט שקבעתם בעצמכם חייב להיות פנוי; `0` בוחר פורט פנוי.
 
-כברירת מחדל, `codenomad-rs` מגיש את חבילת הממשק ב־WebAssembly מתוך `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בתוך חבילת `.app` ב־macOS). העבירו `--ui-dir <path>` כדי להצביע על תיקיית חבילת ממשק אחרת.
-
-1. פתחו בדפדפן במארח את `<Local Connection URL>/auth/token#<token>`. השתמשו בכתובת **Local Connection URL** שהודפסה והחליפו את `<token>` בערך שמופיע אחרי `CODENOMAD_BOOTSTRAP_TOKEN:`. לאחר מכן [שמרו סיסמת שרת קבועה](security.md).
-2. בהפעלות הבאות השמיטו `--generate-token`; לחלופין, ספקו `CODENOMAD_SERVER_PASSWORD` בכל הפעלה.
-3. השתמשו באותו נתיב לקובץ ההרצה עם `--help` לעיון באפשרויות שלו.
-
-`codenomad-rs` פועל בחזית. סגירת המסוף או שליחת Ctrl+C עוצרות את שרת הקצה הזה ואת חיבור השליטה מרחוק שלו. לזמינות ללא השגחה, הריצו אותה פקודה במנהל תהליכים/שירותים של מערכת ההפעלה עם תצורה, תיקיית עבודה, סביבה ומדיניות הפעלה מחדש מפורשות. אל תכניסו סודות ליומני שירות או לקובץ יחידת שירות ציבורי.
-
-סגירת הדפדפן משאירה את השרת העצמאי פועל. סגירת כרטיסיית פרויקט מנתקת אותה מיד, ו־CodeNomad מנסה למחוק ברקע את רשומת סביבת העבודה שלה בשרת. **שחזור המצב הקודם** פותח מחדש כרטיסיות לפי המצב שנשמר בלקוח. כשעוזבים את דף הדפדפן, CodeNomad יכול לשמור את המצב ולשלוח ברקע בקשות למחיקת רשומות ישנות של סביבות עבודה. ההפעלות של OpenCode נמשכות גם אם שרת CodeNomad נכבה. תכונות התלויות בשרת אינן זמינות עד שיחזור לפעול; ראו [משימות](missions.md) למידע על מחזור החיים הנפרד של התזמון המובנה.
-
-## כתובות ויציאות {#addresses}
-
-בהפעלה מודפסים **Local Connection URL** ו־**Remote Connection URL**. במצב HTTP בלבד, **Remote Connection URL** היא כתובת `localhost` חלופית למאזין הלולאה המקומית. השתמשו בסכמה וביציאה המודפסות. כתובות לולאה מקומית נגישות רק במארח; כתובות LAN דורשות ניתוב וגישה דרך חומת האש.
-
-היציאה המועדפת ל־HTTPS היא **9898**. כברירת מחדל מערכת ההפעלה מקצה יציאה למאזין HTTP הפרטי; רק כאשר מפעילים HTTP במפורש, היציאה המועדפת היא **9899**. אם לא צוינה יציאה והיציאה המועדפת תפוסה, מערכת ההפעלה מקצה יציאה אחרת. יציאה מפורשת שאינה אפס אינה מוחלפת; `0` מבקש הקצאה ממערכת ההפעלה. יציאות מקבלות מספרים שלמים מ־0 עד 65535.
-
-ראו [גישה ישירה מרחוק](remote-access.md) לגבי האזנה, תעודות וצימוד מכשיר אחר. לגישה בלי לפתוח יציאה לחיבורים נכנסים, השתמשו ב[שליטה מרחוק](remote-control.md).
-
-## מדריך CLI ציבורי {#cli-reference}
-
-מפעילים את יישום שולחן העבודה (`CodeNomad`)? ראו [ארגומנטים להפעלת יישום שולחני](desktop.md#desktop-cli) עבור `--new-window`, פרופילי שולחן עבודה ודוגמאות להפעלה. הטבלה הבאה מתייחסת לקובץ ההרצה העצמאי של השרת `codenomad-rs`.
-
-דגלים גוברים על משתני הסביבה המקבילים. דגלים המקבלים ערך מקבלים `--flag <value>` או `--flag=<value>`; מתגים אינם מקבלים ערך. ערכי HTTPS/HTTP מזהים `1`,‏ `true`,‏ `yes`,‏ `y` ו־`on` כמופעלים, ללא תלות ברישיות; השתמשו ב־`true`/`false` מפורשים לבהירות.
-
-**משתני סביבה בוליאניים מחמירים** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ו־`CODENOMAD_SKIP_AUTH`) מפעילים את המתגים שלהם עם `1`,‏ `true`,‏ `yes` או `on`, ללא תלות ברישיות ובהתעלמות מרווחים בתחילת הערך ובסופו. `0`,‏ `false`,‏ `no`,‏ `off`, ערכים ריקים או המכילים רק רווחים ומשתנים שאינם מוגדרים משאירים את המתגים כבויים. כל ערך אחר מונע את הפעלת השרת, גם עם דגל ה־CLI המתאים. דגל CLI מפעיל את המתג גם מול ערך כיבוי תקין; אחרת חלות ברירות המחדל `false` שלהלן.
-
-| דגל או פקודה | סביבה | ברירת מחדל והשפעה |
-| --- | --- | --- |
-| `-h, --help` | — | הדפסת עזרה ויציאה. |
-| `-v, --version` | — | הדפסת גרסת השרת ויציאה. |
-| `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` מנורמל ל־loopback של IPv4. חייב להיות כתובת IP; מזהי אזור IPv6 נדחים. HTTP מאזין תמיד ל־`127.0.0.1` בלבד. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; מאזין HTTPS. יש להפעיל לפחות אחד מהפרוטוקולים HTTPS או HTTP. |
-| `--http <enabled>` | `CLI_HTTP` | `false`, או `true` עם `--http-port`; השתמשו ב־`true` כדי לבחור את יציאת HTTP בלולאה המקומית. אחרת מערכת ההפעלה מקצה יציאה למאזין הפרטי. |
-| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` מועדפת; `0` אוטומטית. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | מגדיר את יציאת HTTP בלולאה המקומית ומפעיל HTTP, אלא אם צוין `--http=false`; `9899` מועדפת, `0` להקצאה אוטומטית. ערך לא תקין מונע הפעלה גם עם `--http=false`. |
-| `--tls-key <path>` | `CLI_TLS_KEY` | לא מוגדר; מפתח PEM פרטי, דורש `--tls-cert`. |
-| `--tls-cert <path>` | `CLI_TLS_CERT` | לא מוגדר; תעודת PEM, דורשת `--tls-key`. |
-| `--tls-ca <path>` | `CLI_TLS_CA` | לא מוגדר; שרשרת CA ב־PEM אופציונלית לתעודות שסופקו. |
-| `--tlsSANs <list>` | `CLI_TLS_SANS` | לא מוגדר; שמות DNS/כתובות IP נוספים, מופרדים בפסיקים, לתעודות שנוצרות. |
-| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | תיקיית העבודה של התהליך; תיקייה מקומית מוחלטת המשמשת כשורש לפתיחת סביבות עבודה. |
-| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; מאפשר עיון בכל מערכת הקבצים. אינו הגדרת ארגז חול לסוכן. |
-| `--config <path>` | `CLI_CONFIG` | ברירת מחדל פעילה פתורה: `~/.config/codenomad/config.yaml`. מקבל תיקייה או קובץ YAML למיקום מפורש. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | הרמה המזערית ליומן השרת: `trace`,‏ `debug`,‏ `info` (ברירת מחדל), `warn`,‏ `error`. |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | קובץ יומן השרת; ברירת המחדל היא `logs/server.log` בתיקיית התצורה. `stdout` מבטל כתיבה לקובץ יומן. |
-| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; שם משתמש לאימות בזמן ריצה. קובץ אימות שמור שומר את שם המשתמש שלו כשאין סיסמת זמן ריצה שדורסת אותו. |
-| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | לא מוגדר; סיסמה לזמן ריצה בלבד, גוברת על קובץ האימות המנוהל. |
-| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; תווים שאינם אותיות, ספרות, `_` ו־`-` הופכים ל־`_`. |
-| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; מדפיס אסימון אתחול מקומי לשימוש יחיד, ל־60 שניות. |
-| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; מפעיל שליטה מרחוק ללא צורך בסיסמה. מציג קישור צימוד חד־פעמי וקוד QR כאשר הפלט הסטנדרטי מחובר למסוף. |
-| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | מציג במסוף במארח שבו השרת פועל, באותו חשבון משתמש, קישור צימוד חד־פעמי חדש וקוד QR. משתמש במנהרת השליטה מרחוק הפעילה כברירת מחדל, או בכתובת ה־HTTPS הישירה המומלצת כשאין מנהרה; `--address` בוחר כתובת HTTPS ישירה ומפיק קישור ישיר גם כשהמנהרה פועלת. השתמשו באותה תצורה כמו `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנת מנהרה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
-| `pair --invites` | `CLI_CONFIG` | מציג את שמות ההזמנות, תאריכי היצירה והתפוגה, מצב השימוש והשימוש האחרון. |
-| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה. הוסיפו `--with-devices` כדי לבטל גם את הגישה של המכשיר שצומד באמצעותה. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; עוקף אימות סיסמה ב־HTTP בלולאה המקומית בלבד. HTTPS ישיר ו־OpenTunnel עדיין דורשים מכשיר מצומד. ראו [אבטחה](security.md). |
-| `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בחבילת `.app` ב־macOS); דריסה מפורשת מגישה את חבילת הממשק הזו ב־WebAssembly. |
-| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
-| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |
-
-`--launch` (`CLI_LAUNCH`) אינו נתמך על ידי `codenomad-rs`; העברת הדגל גורמת לסיום עם שגיאה. השתמשו ב־`--upgrade [stable|preview|alpha]` (או `codenomad-rs upgrade [stable|preview|alpha] [--check]`) לשרת שחולץ מארכיון נייד. העדכון מחליף את קובץ ההרצה ואת `public/` ו־`plugins/` בתיקייה של קובץ ההרצה. אפשר להריץ `--check` בזמן שהשרת פועל. עצרו את השרת לפני החלת העדכון והפעילו אותו שוב לאחר מכן. שני המצבים דורשים מפתח עדכון ציבורי שמוטמע בזמן הבנייה (`TAURI_UPDATER_PUBKEY`); בנייה מקוד המקור או גרסת Preview לא חתומה ללא המפתח תסתיים לפני הבדיקה. גרסאות יציבות דורשות את חתימת המניפסט הנפרדת `latest-rune.json.sig`; בגרסאות מוקדמות היא נבדקת אם היא קיימת. חתימת הארכיון נבדקת לפני ההתקנה בכל הערוצים.
-
-### משתני פריסה נוספים {#deployment-environment}
-
-| משתנה | ברירת מחדל והיקף |
-| --- | --- |
-| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; המאגר שנשאל לגבי הצעות גרסאות. |
-| `CODENOMAD_REMOTE_CONTROL_API` | לא מוגדר: API של OpenTunnel המתארח בשירות. הגדירו מקור `http`/`https` לפריסת ממסר באירוח עצמי. |
-| `CODENOMAD_REMOTE_CONTROL` | לא מוגדר או ריק: אין מדיניות מנהל מערכת. `disabled` משבית שליטה מרחוק ([מדיניות](remote-control.md#administrator-policy)); אין הבחנה בין אותיות גדולות וקטנות, ומתעלמים מרווחים בתחילת הערך ובסופו. ערכים אחרים, כולל ערך שמכיל רק רווחים, מונעים את ההפעלה. |
-| `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: אין כתובת כפויה; ערך שמכיל רק רווחים מונע הפעלה. כתובת כפויה גוברת על `--host`,‏ `CLI_HOST` ומתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). ‏HTTP נשאר ב־`127.0.0.1`; כתובת כפויה מחוץ ללולאה המקומית, כגון `0.0.0.0`, מונעת מהשרת העצמאי להתחיל לפעול במצב HTTP בלבד. |
-| `CODENOMAD_ALLOWED_ORIGINS` | מקורות HTTP(S) מדויקים המופרדים בפסיקים; ערכים שגויים מונעים הפעלה. רק ערכי HTTPS מתאימים מוסיפים כתובות לצימוד. ראו [מקורות מורשים](remote-access.md#upgrading). |
-| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | מספרים שלמים חיוביים בשניות לתפוגת סשן ישיר (ברירת מחדל: `86400` בחוסר פעילות, `604800` מוחלט). |
-| `NODE_EXTRA_CA_CERTS` | קובץ CA נוסף אופציונלי ב־PEM הנטען לאימות HTTPS מול שרתי יעד של SideCar ומועבר כשמפעילים דמון OpenCode חסר. אינו משנה דמון שכבר פועל. |
-
-## בעלות על תצורה ואחסון {#storage}
-
-נתיבי ברירת המחדל להלן משתמשים בתיקיית הבית של משתמש שרת הקצה. תיקיית `--config` מפורשת משנה את בסיס התצורה; שם קובץ YAML בוחר אותו עם מצב/אחסון לצדו. השתמשו בזהות תצורה מכוונת אחת לפריסה והגנו על כל התיקייה בהרשאות מערכת ההפעלה.
-
-| בעלים/נתונים | מיקום ברירת מחדל או כלל |
-| --- | --- |
-| העדפות CodeNomad קבועות | `~/.config/codenomad/config.yaml` |
-| מצב CodeNomad משתנה | `~/.config/codenomad/state.yaml` |
-| מטא־נתוני מופעי CodeNomad | `~/.config/codenomad/instances/` |
-| גיבוב סיסמה | `auth.json` לצד תצורת YAML הפעילה; מנוהל בידי היישום. |
-| תעודות TLS ומפתחות פרטיים שנוצרו | `tls/` תחת בסיס התצורה. |
-| נתיב שליטה מרחוק, בחירת הפעלה וגיבובי מכשירים | `remote-control-devices.json` תחת בסיס התצורה. |
-| מרשם ותיקיות של סביבות עבודה זמניות | `temporary-workspaces.json` ו־`temporary-workspaces/` תחת אותו בסיס. |
-| הרחבות לוח HTML מותקנות וקבלות הרשאה | `panel-extensions.json` ו־`permission-receipts/` תחת אותו בסיס. |
-| שיחות OpenCode, הודעות, רישום שירות וחיבורי ספקים | האחסון הגלובלי של OpenCode עצמו במארח ההרצה, לא תיקיית מופע CodeNomad. |
-| מצב שחזור שולחן עבודה | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` ב־Windows,‏ `~/Library/Application Support/CodeNomad/rune` ב־macOS,‏ `~/.local/share/CodeNomad/rune` ב־Linux); ראו [שולחן עבודה](desktop.md) להיקף פרופיל/חלון. |
-
-סביבת ההפעלה משפיעה רק על דמון שזה עתה הופעל. בנפרד, סביבת הסשן המלאה המוגדרת מוחלת לפני כל קלט, פקודה מותאמת או בקשת מעטפת של סשן, לא כשמציגים או עורכים העדפות בלבד. ראו [הגדרת OpenCode](opencode.md).
-
-## אירועים וחיבורים מחדש {#events}
-
-חיבור מחדש אינו היתר לחזור על שליחה, מחיקה, תשובה או שינוי אחר שתשובתו אבדה. בדקו תחילה את המצב שנוצר. בקשות ממתינות ידועות וטיוטות נשמרות כשההתאוששות חלקית; ראו [אישורים](permissions.md) ו־[פתרון בעיות](troubleshooting.md).
+כדי לפתוח את השרת למכשירים אחרים, ראו [גישה מרוחקת ישירה](remote-access.md).
 
 ## תחזוקה ועדכונים {#maintenance}
 
-השתמשו בתיקייה נפרדת עבור `--config` כדי לבודד את נתוני CodeNomad. קובצי YAML בשמות שונים באותה תיקייה חולקים את `state.yaml`,‏ `instances/`,‏ `auth.json` ו־`remote-control-devices.json`. האחסון של OpenCode נשאר משותף. **הגדרות → מידע → עדכונים → ערוץ עדכונים** קובע אילו עדכונים מוצעים ביישום. הפקודה העצמאית `upgrade` משתמשת תחילה בארגומנט הערוץ שלה, אחר כך בערך תקין של `CODENOMAD_UPDATE_FEED`, ולבסוף בתווית הגרסה המותקנת.
+בשרת שהותקן מהארכיון:
 
-כדי לעדכן שרת נייד ידנית, עצרו את התהליך הפועל. החליפו יחד את קובץ ההרצה `codenomad-rs` ואת התיקיות `public/` ו־`plugins/` בעותקים מאותה גרסה, או בנו מחדש את שלושתם מאותה גרסה של קוד המקור. הפעילו את השרת שוב עם התצורה והדגלים הרצויים. שירות OpenCode המשותף ממשיך לפעול בגרסתו הנוכחית. עבור [התקנה חתומה כשירות משתמש](../../../packages/server-rs/install/README.md), השתמשו בנוהל העדכון של השירות, שמתקין גרסאות זו לצד זו. השאירו את הגרסה הפעילה ואת גרסת החזרה ללא שינוי: אין לעדכן במקום או להחליף קבצים ידנית בתיקיות האלה.
+```sh
+codenomad-rs upgrade --check
+codenomad-rs upgrade
+```
 
-ראו [עדכונים](updates.md) לתחזוקת שולחן העבודה ו־Android,‏ [בנייה מקוד מקור](support.md#build-from-source) לפקודות בנייה מקוד מקור, ו־[ספקים](providers.md) לשימוש בתוכניות ספקים.
+`--check` רק בודק, ועובד בזמן שהשרת רץ. עצרו את השרת לפני השדרוג, ואז הפעילו אותו שוב. השדרוג בודק את חתימת ההורדה ומחליף את התוכנית ואת התיקייה `public/` שלה.
+
+להחלפת הקבצים בעצמכם, ראו [עדכונים](updates.md). OpenCode ממשיך לרוץ בגרסה הנוכחית שלו.
+
+### פרטים ומגבלות {#upgrade-details}
+
+- הוסיפו `stable`, `preview` או `alpha` כדי לבחור ערוץ. בלי זה חל `CODENOMAD_UPDATE_FEED`, ואחריו הערוץ של הגרסה המותקנת. `--upgrade` עושה אותו דבר כמו `upgrade`.
+- שרת שנבנה מקוד מקור, או preview לא חתום, לא יכול לשדרג את עצמו. שרת ששייך לאפליקציית שולחן העבודה מתעדכן עם האפליקציה.
+- [התקנת שירות חתום](../../../packages/server-rs/install/README.md) שומרת גרסאות זו לצד זו: פעלו לפי התהליך שלה, ואף פעם אל תשדרגו או תחליפו במקום את הגרסה הפעילה או את גרסת החזרה.
+- כדי להפריד בין שני שרתים, תנו לכל `--config` תיקייה משלו. קבצים באותה תיקייה חולקים מצב, סיסמה ומכשירים מצומדים. נתוני OpenCode משותפים בכל מקרה.
+
+## תיעוד ה־CLI הציבורי {#cli-reference}
+
+לאפליקציית שולחן העבודה, ראו [ארגומנטים להפעלה](desktop.md#desktop-cli).
+
+דגל גובר על משתנה הסביבה שלו. כתבו ערכים כ־`--flag <value>` או `--flag=<value>`; מתגים לא מקבלים ערך.
+
+| דגל או פקודה | סביבה | ברירת מחדל והשפעה |
+| --- | --- | --- |
+| `-h, --help` | | הדפסת עזרה. |
+| `-v, --version` | | הדפסת הגרסה. |
+| `--host <host>` | `CLI_HOST` | `127.0.0.1`. כתובת IP או `localhost`. HTTP נשאר ב־`127.0.0.1`. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`. חייבים להפעיל HTTPS או HTTP. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, או `true` עם `--http-port`. |
+| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898`; `0` בוחר פורט פנוי. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | `9899`; מפעיל HTTP אלא אם `--http=false`; `0` בוחר פורט פנוי. |
+| `--tls-key <path>` | `CLI_TLS_KEY` | המפתח הפרטי שלכם בפורמט PEM; דורש `--tls-cert`. |
+| `--tls-cert <path>` | `CLI_TLS_CERT` | התעודה שלכם בפורמט PEM; דורשת `--tls-key`. |
+| `--tls-ca <path>` | `CLI_TLS_CA` | שרשרת PEM אופציונלית. |
+| `--tlsSANs <list>` | `CLI_TLS_SANS` | שמות או כתובות IP נוספים לתעודה שנוצרת, מופרדים בפסיקים. |
+| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | התיקייה הנוכחית. השורש לפתיחת פרויקטים. |
+| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`. עיון בכל הדיסק. |
+| `--config <path>` | `CLI_CONFIG` | `~/.config/codenomad/config.yaml`. תיקייה או קובץ YAML. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | `trace`, `debug`, `info` (ברירת מחדל), `warn` או `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | `logs/server.log` בתיקיית התצורה; `stdout` לא כותב קובץ. |
+| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`. סיסמה שמורה שומרת את שם המשתמש שלה. |
+| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | סיסמה להרצה הזו בלבד; גוברת על השמורה. |
+| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`. תווים שאינם אותיות, ספרות, `_` ו־`-` הופכים ל־`_`. |
+| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`. מדפיס אסימון התחברות, תקף פעם אחת למשך 60 שניות. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`. מפעיל שליטה מרחוק, בלי לדרוש סיסמה. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`. מסיר את הסיסמה: קראו קודם על [הסיכון](security.md#transport). |
+| `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד התוכנית (`Contents/Resources/public` ב־`.app` של macOS). |
+| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לפיתוח: מעביר את הממשק דרך HTTP מקומי (`--https=false --http=true`). |
+| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים, בלי השפעה. |
+| `upgrade [stable\|preview\|alpha] [--check]` | `CODENOMAD_UPDATE_FEED` | ראו [עדכונים](#maintenance). |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | מדפיס קישור צימוד חד־פעמי לשרת הפעיל: דרך שליטה מרחוק, או ישירות עם `--address` או כשהמנהרה כבויה. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מדפיס הזמנה למנהרה, תקפה 7 ימים (1 עד 30). |
+| `pair --invites` | `CLI_CONFIG` | מציג את ההזמנות. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה, ועם `--with-devices` גם את המכשיר שלה. |
+
+`--launch` ‏(`CLI_LAUNCH`) לא נתמך ועוצר עם שגיאה.
+
+`CLI_HTTPS` ו־`CLI_HTTP` מופעלים עם `1`, `true`, `yes`, `y` או `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ו־`CODENOMAD_SKIP_AUTH` מופעלים עם `1`, `true`, `yes` או `on`, וכבויים עם `0`, `false`, `no`, `off`, ריק או לא מוגדר. אין חשיבות לרישיות ולרווחים מסביב. כל ערך אחר מכבה את `CLI_HTTPS` או את `CLI_HTTP`; בששת האחרים הוא מונע מהשרת לעלות.
+
+### משתני סביבה נוספים לפריסה {#deployment-environment}
+
+| משתנה | השפעה |
+| --- | --- |
+| `CODENOMAD_GITHUB_REPO` | המאגר שנבדקות בו גרסאות. ברירת מחדל: `NeuralNomadsAI/CodeNomad`. |
+| `CODENOMAD_REMOTE_CONTROL_API` | origin בפרוטוקול `http` או `https` של ממסר באירוח עצמי. |
+| `CODENOMAD_REMOTE_CONTROL` | `disabled` [מכבה את שליטה מרחוק](remote-control.md#administrator-policy). לא מוגדר או ריק: בלי השפעה. ערכים אחרים מונעים הפעלה. |
+| `CODENOMAD_LOCKED_HOST` | [מקבע את כתובת ההאזנה](remote-access.md#administrator-policy). רווחים בלבד מונעים הפעלה. כתובת שאינה `127.0.0.1` מונעת הפעלה עם HTTP בלבד. |
+| `CODENOMAD_ALLOWED_ORIGINS` | [כתובות מותרות נוספות](remote-access.md#upgrading). רשומות לא תקינות מונעות הפעלה. |
+| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | תפוגת התחברות בשניות. ברירות מחדל: `86400` בלי שימוש, `604800` בסך הכול. |
+| `NODE_EXTRA_CA_CERTS` | רשות אישורים נוספת בפורמט PEM ל־HTTPS של SideCar, שניתנת גם לשירות OpenCode ש־CodeNomad מפעיל. |
+
+## תצורה ובעלות על אחסון {#storage}
+
+הגנו על כל תיקיית התצורה בעזרת ההרשאות של המערכת. הנתיבים האלה בתיקיית הבית של המשתמש שמריץ את השרת; `--config` מזיז אותם.
+
+| נתונים | היכן |
+| --- | --- |
+| העדפות | `~/.config/codenomad/config.yaml` |
+| מצב | `~/.config/codenomad/state.yaml` |
+| מופעים פעילים | `~/.config/codenomad/instances/` |
+| סיסמה (נשמרת כ־hash) | `auth.json`, לצד קובץ התצורה |
+| תעודות ומפתחות פרטיים | `tls/` |
+| שליטה מרחוק ומכשירים מצומדים | `remote-control-devices.json` |
+| פרויקטים זמניים | `temporary-workspaces.json` ו־`temporary-workspaces/` |
+| הרחבות לוח ורשומות הרשאה | `panel-extensions.json` ו־`permission-receipts/` |
+| שיחות וחיבורים לספקים | האחסון של OpenCode, לא התיקייה של CodeNomad |
+| נתוני שחזור של אפליקציית שולחן העבודה | `%LOCALAPPDATA%\CodeNomad\rune` ב־Windows,‏ `~/Library/Application Support/CodeNomad/rune` ב־macOS,‏ `~/.local/share/CodeNomad/rune` ב־Linux. ראו [שולחן עבודה](desktop.md). |
+
+משתני סביבה לפקודות של הסוכנים מוגדרים ב[הגדרת OpenCode](opencode.md#session-environment).
+
+## אירועים והתחברות מחדש {#events}
+
+אחרי ניתוק, בדקו אם שליחה, מחיקה או מענה כבר בוצעו לפני שתעשו אותם שוב. טיוטות ובקשות ממתינות נשארות. ראו [הרשאות](permissions.md) ו[פתרון בעיות](troubleshooting.md).

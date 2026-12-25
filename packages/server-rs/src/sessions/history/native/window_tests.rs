@@ -421,7 +421,7 @@ fn window_media_v2_legacy_missing_and_blobs_dir_fallback() {
     assert_eq!(files[1]["mime"], "text/plain");
     assert_eq!(files[1]["data"], STANDARD.encode("[media unavailable: gone.bin (image/jpeg)]"));
 
-    // Missing blobs_dir with blob_v2 + media refs must fall back to plugin.
+    // Missing blobs_dir with blob_v2 + media refs must give no answer.
     let fb = read_window(&ro, "s1", NavigationTarget::Latest, false, None, false, None);
     assert_eq!(fb, Err(ReadError::Fallback("blobs_dir_unavailable")));
 }
@@ -646,19 +646,6 @@ fn outline_preview_utf16_surrogate_cut_dedup_revert_and_oversized() {
     };
     assert_eq!(sep_entries[0].tools.encode_utf16().count(), 4096);
     assert_eq!(sep_entries[0].tools, format!("**{}\n", "c".repeat(4093)));
-
-    // Message > 16 MiB blocks preview with unsupported_storage.
-    let huge = format!("{{\"text\":\"{}\"}}", "x".repeat(MESSAGE_LIMIT as usize));
-    conn.execute("INSERT INTO session_message VALUES('huge','s1','user',4,4,4,?)", [&huge]).unwrap();
-    let blocked = read_outline_previews_in_tx(
-        &conn,
-        &OutlinePreviewRequest { session_id: "s1".into(), message_ids: vec!["huge".into()] },
-        None,
-        false,
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(blocked, OutlinePreviewResult::Blocked { reason: "unsupported_storage" });
 }
 
 #[test]
@@ -677,7 +664,7 @@ fn size_limit_json_fidelity_and_blobs_dir_from_env() {
     assert_eq!(check_limit(50, 100, 1), LimitCheck::Within);
     assert_eq!(check_limit(150, 100, 1), LimitCheck::Exceeded);
 
-    // Near MESSAGE_BYTES with a float falls back to plugin instead of guessing.
+    // Near MESSAGE_BYTES with a float gives no answer instead of guessing.
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(BASE_DDL).unwrap();
     conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,10,20)", []).unwrap();

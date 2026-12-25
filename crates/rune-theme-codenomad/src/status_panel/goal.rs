@@ -59,7 +59,7 @@ pub fn goal_collapsed_summary(status: &str, tone: AutomationBadgeTone, rounds: &
         .key("status-goal-collapsed-summary")
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .child(super::status_badge_pill(status, tone))
+        .child(super::compact_badge(status, tone.chip_tone()))
         .child(
             text(rounds)
                 .text_role(TextRole::Small)

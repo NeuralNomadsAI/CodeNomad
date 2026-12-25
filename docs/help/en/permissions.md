@@ -1,105 +1,87 @@
 # Questions and permissions
 
-Native questions, Forms and permission requests are answered in the interruption dock immediately above the composer, not inside pending transcript tool cards.
+An agent stops when it needs your answer: a question, a form to fill in or a permission to approve. The request appears just above the message field.
 
-## Find the request and check its source {#request-dock}
+## Find a request {#request-dock}
 
-1. Select a conversation with **Needs Input** / **Needs Permission**, or click the project request badge to open the dock in place.
-2. Read the request kind, conversation title and provenance before expanding or answering.
-3. When several requests are pending, use **Previous request** / **Next request**. Use **View conversation** only if you want to navigate to its source.
+1. Select a conversation marked **Needs Input** or **Needs Permission**, or click the pending requests of the project.
+2. Read what is asked, and which conversation asks.
+3. Answer it. With several requests, use **Previous request** and **Next request**.
 
-| Provenance | Meaning and behavior |
-| --- | --- |
-| Open conversation | Its request can expand normally |
-| Subagent, with **From …** parent | Recursive descendant of the open conversation is local context; parent provenance remains visible |
-| Other conversation | Starts as a compact preview; explicitly expand to answer without leaving the current conversation |
-| Project request / Service request | A Form may have no owning conversation; no invented conversation link is shown |
+A request from another conversation starts closed: expand it to answer without leaving yours, or choose **View conversation** to go there. **Collapse requests** only hides it: nothing is answered or refused.
 
-**Collapse requests** hides the body; it does not deny, cancel or answer anything. An expanded editor temporarily reduces the composer to its minimum height without changing its saved size or draft. Its content scrolls independently of the fixed reply actions.
+## Answer a question or a form {#answer-questions-forms}
 
-## Answer questions and Forms {#answer-questions-forms}
+1. Fill in the fields or pick a choice. Some choices let you type your own answer.
+2. Choose **Submit**. **Cancel** tells the agent you will not answer.
 
-1. Expand the intended request and complete its fields or select the offered choices.
-2. When a choice field allows custom answers, an extra field appears for your own answer. On a single-choice native question, it expands across multiple lines and keeps line breaks and commas as typed. On a multiple-choice field, separate custom values with commas. Answer every required question.
-3. Choose **Submit**; use **Cancel** for a question or Form only when you intend that native cancellation.
+Questions also appear in **Direct**, and in Telegram, Discord or Slack when [connected](direct.md#chat-apps). Answering in one place closes it everywhere. A question asked while the CodeNomad server was disconnected stays in CodeNomad only. Some forms have **Open external form**, which continues in your browser.
 
-Agents' native questions also appear in **Direct**, in the thread of their conversation: fill in the same fields there and choose **Submit**. Answering or cancelling in one place closes the question in both. A question asked while the CodeNomad server was stopped appears only in the dock.
+### Keyboard shortcuts and details {#question-keys}
 
-Outside text fields in an expanded native question, `1`–`9` picks an option: it submits a sole single-choice question immediately, toggles multiple-choice options, or focuses the custom field on the next number. `Shift+Enter` selects or toggles without submitting, and `Enter` advances or submits once every question is answered. Inside a single-choice question's custom field, `Enter` and `Shift+Enter` insert a new line, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Keyboard submission is ignored for 800 ms after a question arrives, is replaced, or is reopened, unless you interact in the dock earlier. Pointer controls, permissions and other Forms stay unchanged.
-
-Native question prompts render simple read-only Markdown (emphasis, lists, quotes, inline code, and plain code blocks) up to 10,000 characters, keeping text selectable for plain-text copy without interactive links, checkboxes, or external media. Prompts with links, images, tables, raw HTML, diagrams, or longer text display as full plain text; other Forms stay plain text.
-
-Partial answers and rejection drafts survive queue refreshes and conversation navigation within the running client. They are not a submitted decision or a guarantee of recovery after client data is cleared.
-
-Some Forms provide **Open external form** for a browser flow. Follow the request's instructions and return to its status rather than treating an opened page as a successful answer. Arbitrary provider/auth Forms are not necessarily conversation artifacts.
-
-Completed native question tools show the question, selected answer, option descriptions and verbatim custom text in history. **Other choices** keeps the unselected alternatives available. These completed results are distinct from the live dock.
+- Outside a text field, `1` to `9` picks an option. For a single question with one choice, this submits it.
+- `Shift+Enter` selects without submitting. `Enter` moves on or submits once everything is answered.
+- In your own answer, `Enter` adds a line and `Ctrl+Enter` (`Cmd+Enter` on macOS) submits.
+- Just after a question appears, the keys that submit wait a moment, so that you do not answer by accident.
+- With multiple choices, separate your own values with commas.
 
 ## Approve or deny a permission {#permission-decisions}
 
-1. Read the requested operation, resources and any **Requested diff**. Check which conversation will receive the decision.
-2. Optionally enter feedback explaining a denial or a safer alternative.
-3. Choose **Allow Once** or **Deny**. **Always Allow** is shown when the request allows a saved approval.
+You cannot approve a permission from a Direct thread or a chat app.
 
-| Choice | Native effect | Safety boundary |
-| --- | --- | --- |
-| Allow Once | Approves this permission request | Not blanket approval of unrelated future operations |
-| Always Allow | Sends the native persistent-approval choice for matching requests in its applicable session context | Not a CodeNomad-wide or OS-wide trust switch; review the resource/pattern being authorized |
-| Deny | Rejects the request, with optional feedback | Does not undo work performed before this request |
+1. Read the command or action, and the **Requested diff** for a file change.
+2. Choose **Allow Once** or **Deny**. With **Deny**, you can write what to do instead.
 
-Permission approval can release tool execution immediately. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated. Refresh and review the actual request before approving.
+| Choice | What it does |
+| --- | --- |
+| **Allow Once** | Approves this request only. |
+| **Always Allow** | Also approves matching requests later, as OpenCode saves them. Shown only when possible. Read what it covers. |
+| **Deny** | Refuses this request. It does not undo what was already done. |
 
-If another client settles a request, it may disappear here. After a timeout or failed reply, wait for the dock to refresh the pending request before deciding whether to answer again.
+When the request has the focus, `y` allows once, `Shift+A` always allows, and `n` or `Esc` denies.
 
-### Inspect protected automation and publication details {#protected-permission-details}
+A long diff has several pages: read to the last one, or copy it all, before you can approve. If a reply fails, wait for the request to refresh before answering again.
 
-Protected requests for unattended scheduled automations and artifact publications show only their summary (operation, resources, and any **Always Allow scope**) until you ask to inspect them. Expand the dock and choose **Load details** (or **Retry** after a load failure) to fetch the full review details on demand. Collapsing the dock, switching requests, refreshing, going offline, or denying clears the loaded details.
+### Scheduled tasks and publications {#protected-permission-details}
 
-- **Unattended automations** show the **Unattended scheduled run** indicator, **Automation** name, **Trigger** schedule (`at`, `every`, or `cron`, with its timezone when set), and either the exact **Shell command** or the exact **Code** together with all declared **Tools**. Long commands or code split into pages (**Previous page** / **Next page**) with their own **Copy command** / **Copy code** action, separate from any **Requested diff**. Use `Tab` to focus the command, code, long tools list, or diff, then use the arrow keys or `Page Up`/`Page Down` to scroll the displayed page.
-- **Artifact publications** show **Visibility** (**Local**, **Private**, or **Public**), **Title**, **Provider**, and **Destination**.
+Some requests show only a summary: those of a scheduled task that runs unattended, and those that publish an artifact. Choose **Load details**, then check:
 
-This view is read-only. **Allow Once** and **Always Allow** stay disabled on protected automation and publication requests even after full details load (and whenever details are unavailable). **Deny**, with optional feedback, remains available.
+- for a scheduled task, its schedule and the exact command or code with its tools;
+- for a publication, its **Visibility** (**Local**, **Private** or **Public**), title, provider and destination.
 
-## Read permission receipts {#permission-receipts}
+You can approve after the details load, and after reaching the last page of a long command. If they are unavailable, you can only **Deny**.
 
-1. Look for **Permission decisions** beside the associated transcript content, even when native tool cards are hidden.
-2. For decisions without a source message, open **Session permission decisions**.
-3. Keep choosing **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
+## Review past decisions {#permission-receipts}
 
-Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** and **Automatic decision** identify replies attributed to those sources. **Native decision** records a permission reply observed in OpenCode.
+Look for **Permission decisions** next to the reply concerned, or **Session permission decisions** for the others. Choose **Load more decisions** while it is shown.
 
-Receipts are read-only CodeNomad annotations, not native messages or permission-rule editors. They are excluded from native full-history search, message copy and export. They cannot reconstruct decisions missed while CodeNomad was offline, and a successful tool result is not substituted for a missing receipt. Session deletion removes its receipts.
+These records are only for reading. Search, copy and export leave them out, and deleting the conversation removes them. Decisions made while CodeNomad was not running may be missing.
 
-## Conversation permission mode {#conversation-mode}
+## Decide how much to ask {#conversation-mode}
 
-Select a conversation, open **Status → Permissions**, and click a mode. The collapsed section shows the last known mode.
+Open **Status → Permissions** and choose a mode for the conversation:
 
-- **Autonomous** — Follows OpenCode’s permission rules.
-- **Supervised** — Asks before agent edits and shell commands. For those actions, global, project and conversation deny rules still apply, and allow rules become requests. Matching **Always Allow** approvals saved by OpenCode still apply.
+- **Autonomous**: follows OpenCode's permission rules.
+- **Supervised**: also asks before the agent edits files or runs shell commands.
 
-Both modes use OpenCode’s session rules, including in its terminal UI when connected to the same service and conversation. Switching to **Autonomous** removes only the rules added for supervision. OpenCode’s configuration files stay unchanged. CodeNomad does not auto-approve requests in either mode.
+Supervised is not a sandbox. Reading files, access outside the project and MCP tools keep their own rules, deny rules still apply, and saved **Always Allow** approvals still count.
 
-In **Supervised** mode, reads, access outside the project and MCP tools keep their own rules. Open requests keep the rules they were created with.
+The mode applies in OpenCode's terminal too. Your OpenCode configuration files do not change.
 
-In a subagent, **Permissions** shows and changes the root conversation’s mode. Existing subagents keep their rules when the mode changes; when a subagent starts another, the new one copies its immediate parent’s rules.
+- Subagents share the mode of their main conversation. Those already running keep their rules.
+- A fork has its own mode.
+- If the mode is not confirmed, choose **Reload permissions**.
 
-A fork gets a copy of its source’s rules and has its own mode. If CodeNomad can’t verify which rules to remove, the fork keeps them and you can still send messages.
+To set the mode of new conversations, see [Settings](settings.md#new-conversation-permissions).
 
-If the mode is unconfirmed, choose **Reload permissions**. To set the starting mode, see [Autonomous permissions for new conversations](settings.md#new-conversation-permissions).
+## See your Always Allow rules {#saved-rules}
 
-## View saved Always Allow rules {#saved-rules}
+In **Status → Permissions**, open **Always Allow rules** to read what you have approved for the project. The list cannot be edited there. **Reload saved rules** reads it again. It works without an open conversation, and follows the worktree of the one you have.
 
-Open **Status → Permissions** and expand **Always Allow rules** to inspect the project’s saved **Always Allow** approvals in read-only mode. This view works for any open project, even when no conversation is selected.
+## When a request is missing {#request-recovery}
 
-- The list loads only when you expand **Always Allow rules**. Folding it cancels an in-flight read. Use **Reload saved rules** (or **Retry** after an error) to refresh.
-- When a conversation is placed in a linked worktree, CodeNomad reads saved rules for that exact worktree rather than falling back to the main checkout.
-- **No saved rules for this project.** appears only after a confirmed empty response. Refused access, authentication failures, missing server support, closed projects, oversized lists and read errors show distinct states and clear any previously shown rules.
+1. Check that CodeNomad is connected to the same server and project.
+2. Wait: CodeNomad asks OpenCode for pending requests again on its own.
+3. If **Some waiting questions may be missing** appears, restart CodeNomad.
 
-## Recover missing or stale requests {#request-recovery}
-
-1. Check the connection indicator and reconnect to the same backend/project.
-2. Let recovery reconcile pending native requests; known requests and drafts are retained if coverage is incomplete.
-
-Transient recovery failures retry in the background without creating notifications. If the bundled OpenCode plugin cannot list waiting requests, one notice per backend appears in the browser tab until recovery succeeds.
-
-An incomplete response is not an authoritative empty queue, and a missing-plugin notice is not permission to repeat a prompt, answer or approval. Configuration reload can cancel native Forms/permissions; do not use it as a routine request-refresh button. See [Troubleshooting](troubleshooting.md) and [OpenCode setup](opencode.md).
+Requests live in OpenCode: restarting or reloading it can cancel them. See [Troubleshooting](troubleshooting.md).

@@ -1,11 +1,14 @@
-use super::{PAUSE, PLAY, TRASH_2, compact_ghost_button, compact_ghost_danger_button, overlays};
+use super::{
+    PAUSE, PLAY, TRASH_2, compact_badge, compact_ghost_button, compact_ghost_danger_button,
+    overlays,
+};
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
     shell::icons::PENCIL,
     tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 /// Automations badge tone matching Solid `.session-automation-badge`.
@@ -26,17 +29,6 @@ impl AutomationBadgeTone {
             Self::Done => crate::chip::ChipTone::Success,
         }
     }
-}
-
-/// Compact rounded status pill shared by automations rows and collapsed Goal/Automations headers.
-pub fn status_badge_pill(status_label: &str, tone: AutomationBadgeTone) -> El {
-    let t = tokens(layout::dark());
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    crate::chip::Chip::new(status_label)
-        .tone(tone.chip_tone())
-        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
-        .font(badge_font)
-        .build()
 }
 
 /// Container block inside the Automations Status section (uses `--surface-secondary`, never black canvas).
@@ -71,7 +63,7 @@ pub fn automation_row<S: 'static>(
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let badge = status_badge_pill(status_label, tone).key(format!("automation-badge-{id}"));
+    let badge = compact_badge(status_label, tone.chip_tone()).key(format!("automation-badge-{id}"));
 
     let detail_action = Rc::new(on_detail);
     let detail_press = detail_action.clone();

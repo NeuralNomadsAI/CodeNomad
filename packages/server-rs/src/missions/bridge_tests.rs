@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Workspace, auth, files, opencode, settings};
+use crate::{Workspace, auth, files, opencode, settings, shared::panic_guard::Lock};
 use axum::http::Method;
 use std::{
     net::SocketAddr,
@@ -9,7 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
-// Only loopback fixtures: real Mission HTTP handlers, recorded RPC requests, scripted replies.
+// Only loopback fixtures: real Mission HTTP handlers, recorded engine requests, scripted replies.
 async fn listen(router: Router) -> SocketAddr {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
@@ -71,9 +71,10 @@ impl Bridge {
         let location = json!({"directory":root, "project":{"id":"proj_1","canonical":root}});
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = calls.clone();
-        let rpc = move |Path(method): Path<String>, Json(body): Json<Value>| {
+        let engine = move |method: &str, input: Value| {
+            let body = json!({ "input": input });
             let mut log = recorded.lock().unwrap();
-            log.push((method.clone(), body["input"].clone()));
+            log.push((method.to_owned(), body["input"].clone()));
             let mut mission = doc.clone();
             if let Some((_, input)) = log.iter().find(|(op, input)| {
                 op == "control"
@@ -91,26 +92,33 @@ impl Bridge {
                 }
             }
             if log.iter().any(|(op, _)| op == "control") {
-                after_control(&method, &mut mission);
+                after_control(method, &mut mission);
             }
             let after_unschedule = log.iter().any(|(op, input)| op == "update" && input["schedules"] == json!([]));
             if after_unschedule {
                 mission["schedules"] = json!([]);
                 mission["revision"] = json!(5);
             }
-            let output = match method.as_str() {
+            let output = match method {
                 "document" => json!({"mission":mission}),
                 "update" => mission.clone(),
+                "summaries" => json!({"missions": peers.iter().chain([&mission]).collect::<Vec<_>>()}),
                 "inventory" => {
-                    assert_eq!(body["input"]["offset"], 0);
-                    assert_eq!(body["input"]["view"], "calendars");
+                    let calendars = match body["input"]["view"].as_str() {
+                        Some("calendars") => true,
+                        Some("summaries") => false,
+                        view => panic!("unexpected view {view:?}"),
+                    };
+                    let offset = body["input"]["offset"].as_u64().unwrap() as usize;
+                    assert!(!calendars || offset == 0);
                     let rows: Vec<_> = peers
                         .iter()
                         .chain([&mission])
-                        .filter(|doc| is_active_calendar_doc(doc))
+                        .filter(|doc| !calendars || is_active_calendar_doc(doc))
                         .filter(|doc| body["input"].get("missionID").is_none_or(|id| id == &doc["id"]))
                         .collect();
-                    json!({"order":"a".repeat(43), "total":rows.len(), "missions":rows})
+                    let page: Vec<_> = rows.iter().skip(offset).take(50).collect();
+                    json!({"order":"a".repeat(43), "total":rows.len(), "missions":page})
                 }
                 "delete" => json!({"affectedIDs":["msn_root"]}),
                 "control" => json!({"affectedIDs":["msn_root"], "mission":mission}),
@@ -135,18 +143,9 @@ impl Bridge {
                 Some("msn_unavailable") => (Status::NOT_FOUND, json!({"message":"Route unavailable"})),
                 _ => (Status::OK, json!({"output":output})),
             };
-            async move { (response.0, Json(response.1)) }
+            response
         };
-        let addr = listen(
-            Router::new()
-                .route("/api/location", get(move || async move { Json(location) }))
-                .route(
-                    "/api/plugin",
-                    get(|| async { Json(json!({"data":[{"id":"codenomad.missions","state":{"status":"active"}}]})) }),
-                )
-                .route("/api/rpc/codenomad.missions/{method}", post(rpc)),
-        )
-        .await;
+        let addr = listen(Router::new().route("/api/location", get(move || async move { Json(location) }))).await;
         let auth = auth::Auth::new(auth::Settings {
             username: "fixture".into(),
             password: None,
@@ -176,6 +175,9 @@ impl Bridge {
             files::watch::Watches::new(tx),
         );
         app.mission_reads = true;
+        let record = Arc::new(Lock::new(codenomad_missions::Store::in_memory().unwrap()));
+        assert!(app.missions.set(record).is_ok());
+        assert!(app.mission_script.set(Box::new(engine)).is_ok());
         app.inner.lock().unwrap().workspaces.push(Workspace {
             id,
             path: root.clone(),
@@ -248,6 +250,21 @@ async fn deleting_managed_tasks_keeps_coordinator_sessions() {
 }
 
 #[tokio::test]
+async fn summaries_hold_every_mission_once_and_in_order() {
+    let ids: Vec<_> = (0..120).map(|index| format!("msn_{index}")).chain(["msn_root".into()]).collect();
+    let peers = ids[..120].iter().map(|id| {
+        let mut peer = parent_doc();
+        peer["id"] = json!(id);
+        peer
+    });
+    let bridge = Bridge::with_inventory(parent_doc(), peers.collect(), false, |_, _| {}).await;
+    let (status, body) = bridge.send(Method::GET, "/v3/summaries", Value::Null).await;
+    assert_eq!(status, Status::OK, "{body}");
+    let read: Vec<_> = body["missions"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(read, ids);
+}
+
+#[tokio::test]
 async fn repeated_creation_request_identifies_one_mission() {
     let bridge = Bridge::new(parent_doc()).await;
     let request = json!({"objective":"Build tree navigation","requestId":"req-once","template":"custom"});
@@ -309,6 +326,9 @@ async fn stop_can_be_confirmed_by_rereading_the_map_after_a_lost_reply() {
             "completedRevision":5, "pending":0, "receipts":0, "unconfirmedReceipts":0, "partialDescendants":0,
         })
     );
+    let (status, map) = bridge.send(Method::GET, "/v3/msn_root/map", Value::Null).await;
+    assert_eq!(status, Status::OK, "{map}");
+    assert_eq!(map["mission"]["control"], header["control"]);
 }
 
 #[tokio::test]
@@ -399,9 +419,6 @@ async fn failed_coordinator_restarts_once_in_its_original_session() {
     assert_eq!(body["mission"]["coordinatorSessionId"], "ses_root");
     assert_eq!(body["mission"]["revision"], 5);
     assert_eq!(bridge.send(Method::POST, "/msn_root/recover", recover).await.0, Status::CONFLICT);
-    let (status, admission) = bridge.send(Method::GET, "/msn_root/admission", Value::Null).await;
-    assert_eq!(status, Status::OK);
-    assert_eq!(admission["mission"], body["mission"]);
     let calls = bridge.calls.lock().unwrap();
     let controls: Vec<_> = calls.iter().filter(|(method, _)| method == "control").collect();
     assert_eq!(controls.len(), 1);

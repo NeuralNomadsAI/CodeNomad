@@ -1,6 +1,6 @@
 # Descargar CodeNomad
 
-Gratis y de código abierto (MIT). La aplicación de escritorio incluye `codenomad-rs` y se conecta a tu servicio OpenCode; consulta los [requisitos](install.md#requirements).
+Gratis y de código abierto (MIT). La aplicación de escritorio incluye `codenomad-rs` y se conecta a tu servicio de OpenCode; consulta antes los [requisitos](install.md#requirements).
 
 ## Aplicaciones de escritorio y móviles {#desktop}
 
@@ -18,11 +18,11 @@ En escritorio, el botón automático y la tabla de abajo descargan la última ve
 | Android 8.0 (API 26) o posterior | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
 | iPhone y iPad | [Última versión](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Archivo sin firmar `CodeNomad-ios-<version>-unsigned.ipa`; consulta [Instalar en iPhone y iPad](mobile.md#ios-app). |
 
-Las versiones de escritorio incluyen la aplicación nativa, el backend `codenomad-rs` y el paquete de navegador WebAssembly, con actualizaciones integradas y sin requerir Node.js ni npm. La automatización nativa del navegador por agentes es compatible en Windows, macOS y Linux; macOS y Linux usan vistas previas WebKit con límites de densidad y entrada propios del motor. En Linux, las vistas previas integradas requieren una ventana X11; las ventanas nativas de Wayland no son compatibles. [Detalles por plataforma](install.md#desktop-downloads).
+Las versiones de escritorio incluyen la aplicación nativa, el backend `codenomad-rs` y el paquete de navegador WebAssembly, con actualizaciones integradas y sin requerir Node.js ni npm. Los agentes pueden abrir y leer páginas web en las vistas previas en todos los sistemas; para [hacer clic, escribir y capturar la pantalla](browser-sidecars.md#signins-automation) se necesita Windows. En Linux, las vistas previas integradas requieren una ventana X11; las ventanas nativas de Wayland no son compatibles. [Detalles por plataforma](install.md#desktop-downloads).
 
 ## Servidor Rust independiente {#standalone-server}
 
-Para instalar CodeNomad sin interfaz gráfica, descarga el archivo correspondiente a tu plataforma. Cada archivo incluye `codenomad-rs`, su interfaz web y los plugins.
+Para instalar CodeNomad sin interfaz gráfica, descarga el archivo correspondiente a tu plataforma. Cada archivo incluye `codenomad-rs` y su interfaz web.
 
 | Plataforma | Descarga |
 | --- | --- |
@@ -50,9 +50,9 @@ Para ejecutar CodeNomad como servidor independiente y usarlo en un navegador, in
 codenomad-rs serve --generate-token
 ```
 
-En Windows, tras instalar con un comando, vuelve a abrir el terminal para cargar el `PATH` de usuario. Si hace falta, usa `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` en PowerShell en lugar de `codenomad-rs`. En macOS y Linux, el enlace simbólico predeterminado es `~/.local/bin/codenomad-rs`; usa esa ruta si `~/.local/bin` no está en el `PATH`. En macOS y Linux, el instalador deja el `PATH` tal como está.
+En Windows, tras instalar con un comando, vuelve a abrir el terminal para cargar el `PATH` de usuario. Si hace falta, usa `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` en PowerShell en lugar de `codenomad-rs`. En macOS y Linux, el instalador no modifica el `PATH`: si `~/.local/bin` no está en él, usa el enlace simbólico predeterminado, `~/.local/bin/codenomad-rs`.
 
-La página del [servidor independiente](server.md#run) cubre el primer inicio de sesión, la ubicación del paquete de interfaz, las direcciones y la autenticación; los [requisitos](install.md#requirements) enumeran Git y OpenCode (no se necesita entorno de ejecución Node.js en el servidor).
+La página del [servidor independiente](server.md#run) explica el primer inicio de sesión, la ubicación del paquete de interfaz, las direcciones y la autenticación; los [requisitos](install.md#requirements) enumeran Git y OpenCode (no se necesita entorno de ejecución Node.js en el servidor).
 
 ## Instalación y primer inicio {#verify-and-install}
 
@@ -61,4 +61,4 @@ Descarga solo desde esta página o desde las [versiones oficiales](https://githu
 - **Linux**: haz ejecutable la AppImage (o ejecútala con `--appimage-extract-and-run` si FUSE no está disponible); consulta [Instalar en Linux](install.md#linux-install).
 - **macOS**: extrae `CodeNomad.app`; si macOS bloquea el primer inicio, consulta [Cuarentena de macOS](troubleshooting.md#macos-quarantine).
 - **Android**: instala el APK y emparéjalo con tu anfitrión. Si la versión preliminar termina en `-debug.apk`, instala las actualizaciones manualmente. Consulta [Aplicación de Android](mobile.md#android-app).
-- **Host del servidor**: Instala Git y una CLI de OpenCode compatible según los [requisitos](install.md#requirements). En escritorio, [selecciona OpenCode en el primer inicio](install.md#first-launch).
+- **Anfitrión del servidor**: instala Git y una CLI de OpenCode compatible según los [requisitos](install.md#requirements). En escritorio, puedes [seleccionar OpenCode en el primer inicio](install.md#first-launch).

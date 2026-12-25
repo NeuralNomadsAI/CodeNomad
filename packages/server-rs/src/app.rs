@@ -58,17 +58,32 @@ pub struct App {
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
     /// Why the Missions the plugin paused for this server are not in its record yet.
     pub missions_held: Lock<Option<String>>,
-    /// Conversations that started to work since the engine last looked where they are.
-    pub mission_callers: Lock<HashSet<String>>,
+    /// Scripted answers of the Mission engine, for the tests of the HTTP routes.
+    #[cfg(test)]
+    pub mission_script: std::sync::OnceLock<Box<dyn Fn(&str, Value) -> (Status, Value) + Send + Sync>>,
+    /// Conversations that started to work since the tool links last looked where they are.
+    pub link_callers: Lock<HashSet<String>>,
+    /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
+    pub(crate) link_places: Lock<std::collections::HashMap<String, crate::tool_link::Place>>,
+    /// The server gives tools: conversations at work are noted, to link their folders.
+    pub link_served: std::sync::atomic::AtomicBool,
+    /// A send found its folder without them.
+    pub link_wake: Notify,
+    /// Another CodeNomad server runs: only the folders of the open projects are linked, and texts are written only in
+    /// their conversations.
+    pub link_shared: std::sync::atomic::AtomicBool,
+    /// How the folders linked for them stand (`tool_link::Listed`).
+    pub(crate) link_listed: std::sync::Arc<crate::tool_link::Listed>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
-    /// The published automation bridge token.
-    pub bridge_token: Option<String>,
+    /// The inspection receipts of the automation tools.
     pub automation_pins: crate::automation::Pins,
+    /// The window each conversation inspected, for the automation tools this server answers.
+    pub(crate) automation_selections: crate::automation::Selections,
     pub wake_lock: crate::host::wake_lock::ActivityWakeLock,
     pub mission_control_slot: Semaphore,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
@@ -82,7 +97,7 @@ pub struct App {
     pub service_activation: crate::opencode::service_action::Activation,
     pub live_voice: crate::speech::live::LiveVoiceGateway,
     pub panel_plugin_data: crate::extensions::PluginDataStore,
-    pub memory_sync: crate::memory::SyncState,
+    pub instructions: crate::session_instructions::Written,
     pub direct: crate::direct::DirectState,
     pub push: crate::push::PushState,
     pub telegram: crate::telegram::TelegramState,
@@ -105,6 +120,8 @@ pub struct SessionPlacementTracker {
     global_fallback_rev: u64,
     in_flight: HashMap<String, usize>,
     in_flight_any: usize,
+    /// Conversations OpenCode is deleting.
+    deleting: HashMap<String, usize>,
 }
 
 /// RAII guard fencing brokered session moves/deletes through `/api/session/active` publication
@@ -112,16 +129,18 @@ pub struct SessionPlacementTracker {
 pub struct PlacementMutationGuard<'a> {
     app: &'a App,
     session_id: Option<String>,
+    deletion: bool,
 }
 
 impl Drop for PlacementMutationGuard<'_> {
     fn drop(&mut self) {
         let mut tracker = self.app.session_placement.lock().unwrap();
         if let Some(ref sid) = self.session_id {
-            if let Some(count) = tracker.in_flight.get_mut(sid.as_str()) {
+            let held = if self.deletion { &mut tracker.deleting } else { &mut tracker.in_flight };
+            if let Some(count) = held.get_mut(sid.as_str()) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    tracker.in_flight.remove(sid.as_str());
+                    held.remove(sid.as_str());
                 }
             }
         } else {
@@ -255,14 +274,14 @@ impl App {
             service_activation: Default::default(),
             live_voice: Default::default(),
             panel_plugin_data: Default::default(),
-            memory_sync: Default::default(),
+            instructions: Default::default(),
             direct,
             push,
             telegram,
             discord,
             slack,
-            bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
+            automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
@@ -289,10 +308,17 @@ impl App {
             history_placements: Default::default(),
             file_watches: Lock::new(watches),
             file_reader: Semaphore::new(1),
-            mission_reads: crate::config::serve() || crate::bench::missions_read(),
+            mission_reads: crate::config::answers_missions() || crate::bench::missions_read(),
             missions: Default::default(),
             missions_held: Default::default(),
-            mission_callers: Default::default(),
+            #[cfg(test)]
+            mission_script: Default::default(),
+            link_callers: Default::default(),
+            link_places: Default::default(),
+            link_served: Default::default(),
+            link_wake: Notify::new(),
+            link_shared: Default::default(),
+            link_listed: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),
@@ -351,7 +377,20 @@ impl App {
         PlacementMutationGuard::bump_locked(&mut tracker, session_id);
         drop(tracker);
         self.session_placement_changed.notify_waiters();
-        PlacementMutationGuard { app: self, session_id: session_id.map(str::to_owned) }
+        PlacementMutationGuard { app: self, session_id: session_id.map(str::to_owned), deletion: false }
+    }
+    /// A deletion may last: `/api/session/active` leaves its conversation out and answers for the
+    /// others, and anything read before it began counts as changed.
+    pub fn begin_session_deletion(&self, session_id: &str) -> PlacementMutationGuard<'_> {
+        let mut tracker = self.session_placement.lock().unwrap();
+        *tracker.deleting.entry(session_id.to_owned()).or_insert(0) += 1;
+        PlacementMutationGuard::bump_locked(&mut tracker, Some(session_id));
+        drop(tracker);
+        self.session_placement_changed.notify_waiters();
+        PlacementMutationGuard { app: self, session_id: Some(session_id.to_owned()), deletion: true }
+    }
+    pub fn session_being_deleted(&self, session_id: &str) -> bool {
+        self.session_placement.lock().unwrap().deleting.contains_key(session_id)
     }
     pub fn session_placement_snapshot(&self) -> u64 {
         self.session_placement.lock().unwrap().rev
@@ -408,9 +447,6 @@ impl App {
     }
     pub fn current_binary(&self) -> PathBuf {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())
-    }
-    pub async fn prepare_extensions(self: &Arc<Self>, endpoint: &Arc<crate::opencode_wire::Endpoint>) {
-        crate::bundled_plugins::lifecycle::prepare(self, endpoint).await;
     }
     pub async fn adopt_configured_opencode_binary(self: &Arc<Self>) {
         crate::opencode::adopt_configured_binary(self).await;

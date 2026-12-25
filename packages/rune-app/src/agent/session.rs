@@ -243,9 +243,19 @@ impl Ui {
             .map(codenomad_client::http::Http::is_local_endpoint)
     }
 
-    pub(crate) fn reauthenticate(&mut self, handle: Handle) {
-        self.retain_edit_provenance();
+    /// `same_conversation` keeps the pending requests on screen, with what is being typed in
+    /// them, until they are read again; no reply leaves before that read.
+    pub(crate) fn reauthenticate(&mut self, handle: Handle, same_conversation: bool) {
         let mut replacement = Self::new(handle);
+        if same_conversation {
+            replacement.forms = std::mem::take(&mut self.forms);
+            replacement.permissions = std::mem::take(&mut self.permissions);
+            replacement.selected = std::mem::take(&mut self.selected);
+            replacement.dock_collapsed = self.dock_collapsed;
+            replacement.mark_unread();
+        } else {
+            self.retain_edit_provenance();
+        }
         replacement.drafts = std::mem::take(&mut self.drafts);
         replacement.reasons = std::mem::take(&mut self.reasons);
         replacement.external_request_dirs = std::mem::take(&mut self.external_request_dirs);
@@ -574,6 +584,31 @@ impl Ui {
 
     pub fn request_agents(&mut self) {
         let _ = self.try_request_agents();
+    }
+
+    /// The agents changed; `listed` is a new list of them when another reader has one. The shown
+    /// list stays until its replacement, and the session keeps its agent. `false`: ask again later.
+    pub(crate) fn agents_changed(
+        &mut self,
+        listed: Option<(&str, Vec<codenomad_client::prompt_catalogue::Named>)>,
+    ) -> bool {
+        // A read under way may predate the change: ask again after its reply.
+        if self.agents_reading {
+            return false;
+        }
+        if let Some((directory, agents)) = listed
+            && self.catalog_directory.as_deref() == Some(directory)
+        {
+            self.agents = agents;
+            self.agents_directory = Some(directory.to_owned());
+            return true;
+        }
+        // Never listed: the selector reads when it opens.
+        if self.agents.is_empty() && self.agents_directory.is_none() {
+            return true;
+        }
+        self.agents_directory = None;
+        self.try_request_agents() || self.scope_missing || !self.online
     }
 
     pub(super) fn try_request_agents(&mut self) -> bool {

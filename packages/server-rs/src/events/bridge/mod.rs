@@ -22,7 +22,7 @@ use self::{
     routes::{Routes, lane},
 };
 use super::upstream;
-use crate::{App, Shared};
+use crate::{App, Shared, sessions::pruned};
 
 /// Integration notifications carry invalidation only (`integrations/events.ts:4-10`).
 static INTEGRATION_RPC_EVENT: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -209,7 +209,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
             }
         }
         let app_generation = status(&app, "connecting", None);
-        // Reacquire the shared daemon on every subscription and prepare its bundled plugins.
+        // Reacquire the shared daemon on every subscription.
         let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
         let endpoint = tokio::select! {
             biased;
@@ -228,12 +228,6 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 }
             },
         };
-        tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => return,
-            _ = app.native.wait_retired(&endpoint) => continue,
-            _ = tokio::time::timeout(Duration::from_secs(20), crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)) => {}
-        }
         let mut keep_connection = false;
         let mut disconnect_reason = String::from("Shared OpenCode event stream ended");
         let Ok(event_url) = endpoint.url.join("/api/event") else {
@@ -266,6 +260,9 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
             let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
             let mut browser_source = None;
+            let mut committed = app.events.committed.0.subscribe();
+            // The stream's ID, to follow what other servers clean on this daemon.
+            let mut followed = None;
             let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
             workspace_closed.as_mut().enable();
             routes.prune_closed_workspaces(&app);
@@ -288,12 +285,29 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                         lanes.receipts.schedule();
                         continue;
                     }
+                    // Routed like an event of the daemon, without the round trip.
+                    Ok(event) = committed.recv(), if connected => {
+                        let raw = event.to_string();
+                        Some(Ok((event, raw)))
+                    }
                     next = stream.next() => next,
                 };
                 let Some(Ok((event, raw))) = next else { break };
                 if event["type"].as_str().is_none() {
                     break;
                 }
+                let (event, raw) = if connected && event["data"]["space"] == pruned::SPACE {
+                    if event["type"] == "experimental.space.resync"
+                        && let Some(stream) = followed.clone()
+                    {
+                        tokio::spawn(pruned::follow(app.native.clone(), endpoint.clone(), stream));
+                    }
+                    let Some(heard) = pruned::heard(&event) else { continue };
+                    let raw = heard.to_string();
+                    (heard, raw)
+                } else {
+                    (event, raw)
+                };
                 if connected && crate::extensions::script_plugin_data::ingest_rpc_event(&app, &event) {
                     continue;
                 }
@@ -320,8 +334,11 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     connected = true;
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
-                    // Reference: bundled plugins are provisioned on every OpenCode connection.
-                    crate::bundled_plugins::lifecycle::connected();
+                    crate::extensions::opencode_files::CHANGED.notify_one();
+                    if let Some(stream) = event["data"]["stream"].as_str() {
+                        followed = Some(stream.to_owned());
+                        tokio::spawn(pruned::follow(app.native.clone(), endpoint.clone(), stream.to_owned()));
+                    }
                     tokio::spawn(crate::direct::forms::reconcile(app.clone(), endpoint.clone()));
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
@@ -372,7 +389,8 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 app.wake_lock.observe_event(&kind, &event["data"]);
                 // Here rather than after routing: quota is followed with every window closed.
                 app.provider_usage.accounts.observe_event(&app, &endpoint, &event);
-                crate::missions::engine::manage::seen(&app, &kind, &event);
+                crate::tool_link::seen(&app, &kind, &event);
+                crate::session_instructions::observe(&app, &endpoint, &kind, &event);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {

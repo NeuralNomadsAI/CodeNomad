@@ -1,24 +1,22 @@
 {
   "name": "codenomad-workspace",
-  "version": "2.0.7",
+  "version": "2.1.0",
   "private": true,
   "description": "CodeNomad monorepo workspace",
   "license": "MIT",
   "workspaces": {
     "packages": [
-      "packages/opencode-plugins"
+      "crates/codenomad-desktop-webview/page"
     ]
   },
   "scripts": {
-    "typecheck": "bun run --cwd packages/opencode-plugins typecheck",
+    "typecheck": "bun run --cwd crates/codenomad-desktop-webview/page typecheck",
     "check:structure": "bun scripts/check-structure.mjs",
     "check:dev-docs": "bun scripts/check-dev-docs.mjs",
-    "test:plugins": "bun test --timeout 60000 ./packages/opencode-plugins/src ./packages/opencode-plugins/scripts/native-plugin-build.test.mjs",
+    "test:page": "bun test --timeout 60000 ./crates/codenomad-desktop-webview/page",
     "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "bun scripts/build-help.mjs",
     "test:help": "bun test --timeout 120000 ./scripts/test-help.mjs",
-    "test:missions-v3-native": "bun scripts/test-missions-v3-native.mjs",
-    "test:native:automation": "bun scripts/test-automation-native.mjs",
     "test:native:event-relay": "bun scripts/test-native-event-relay.mjs",
     "test:native:git-degraded": "bun scripts/test-git-degraded-native.mjs",
     "test:native:git-init": "bun scripts/test-git-init-native.mjs",
@@ -26,10 +24,10 @@
     "test:native:integrations-recognition": "bun scripts/test-integrations-recognition-native.mjs",
     "test:native:login-start-linux": "bun scripts/test-opencode-login-start-linux-native.mjs",
     "test:native:login-start-windows": "bun scripts/test-opencode-login-start-windows-native.mjs",
-    "test:native:memory-tool": "bun scripts/test-memory-tool-native.mjs",
     "test:native:missions-engine": "bun scripts/test-missions-engine-native.mjs",
     "test:native:missions-calendar": "bun scripts/test-missions-calendar-native.mjs",
     "test:native:missions-switch": "bun scripts/test-missions-switch-native.mjs",
+    "test:native:missions-old": "bun scripts/test-missions-old-native.mjs",
     "test:native:opencode-install": "bun scripts/test-opencode-install-native.mjs",
     "test:native:opencode-location": "bun scripts/test-opencode-location-native.mjs",
     "test:native:opencode-reload": "bun scripts/test-opencode-reload-native.mjs",
@@ -41,61 +39,32 @@
     "test:native:plugin-removal": "bun scripts/test-plugin-removal-native.mjs",
     "test:native:provider-account-selection": "bun scripts/test-provider-account-selection-native.mjs",
     "test:native:provider-usage": "bun scripts/test-provider-usage-native.mjs",
-    "test:native:pruning-location-ready": "bun scripts/test-pruning-location-ready-native.mjs",
     "test:native:scale": "bun scripts/test-native-scale.mjs",
     "test:native:service-usage": "bun scripts/test-service-usage-native.mjs",
     "test:native:session-environment": "bun scripts/test-session-environment-native.mjs",
     "test:native:session-goal": "bun scripts/test-session-goal-native.mjs",
     "test:native:session-permission-mode": "bun scripts/test-session-permission-mode-native.mjs",
     "test:native:session-retry": "bun scripts/test-session-retry-native.mjs",
+    "test:native:quota-recovery": "bun scripts/test-quota-recovery-native.mjs",
     "test:native:subagent-nesting": "bun scripts/test-subagent-nesting-native.mjs",
     "test:native:temporary-workspaces": "bun scripts/test-temporary-workspaces-native.mjs",
     "test:native:usage-settings": "bun scripts/test-usage-settings-native.mjs",
     "test:native:worktree-families": "bun scripts/test-worktree-families-native.mjs",
     "test:native:worktree-management": "bun scripts/test-native-worktree-management.mjs"
   },
-  "dependencies": {
-    "7zip-bin": "^5.2.0",
-    "google-auth-library": "^10.5.0"
-  },
   "devDependencies": {
+    "@opencode/client": "2.6.7",
     "ajv": "^8.20.0",
-    "baseline-browser-mapping": "^2.11.35",
+    "jsonc-parser": "^3.3.1",
     "marked": "^12.0.2",
     "node-forge": "^1.4.4",
     "playwright": "1.65.0",
     "sharp": "^0.35.5",
     "source-map-js": "^1.2.2",
+    "undici": "^8.14.1",
     "yaml": "^2.9.1"
   },
   "overrides": {
-    "@types/node": "24.19.2",
-    "@opencode/util": {
-      "glob": "14.0.7",
-      "minimatch": "11.0.10",
-      "cross-spawn": "7.1.2"
-    },
-    "@npmcli/arborist": {
-      "minimatch": "11.0.10"
-    },
-    "@npmcli/map-workspaces": {
-      "glob": "14.0.7",
-      "minimatch": "11.0.10"
-    },
-    "@npmcli/package-json": {
-      "glob": "14.0.7"
-    },
-    "cacache": {
-      "glob": "14.0.7"
-    },
-    "@tufjs/models": {
-      "minimatch": "11.0.10"
-    },
-    "ignore-walk": {
-      "minimatch": "11.0.10"
-    },
-    "rimraf@>=5": {
-      "glob": "14.0.7"
-    }
+    "@types/node": "24.19.2"
   }
 }

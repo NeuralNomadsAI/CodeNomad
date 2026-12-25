@@ -9,6 +9,8 @@ mod lifecycle;
 mod persistent;
 mod protocol;
 #[cfg(not(mobile))]
+pub(crate) mod reattach;
+#[cfg(not(mobile))]
 pub(crate) mod runtime;
 mod service_start;
 use codenomad_client::backend::Backend;
@@ -30,11 +32,7 @@ pub(crate) use dispatch::register_browser_bridge;
 use dispatch::{MAX_CONCURRENT_SERVICE_STARTS, dispatch_service_start};
 #[cfg(not(mobile))]
 #[allow(unused_imports)]
-pub(crate) use lease::{
-    AttachHold, desktop_scope_in_use, has_attached_windows, hold_attached, presence_in_use,
-};
-#[cfg(not(mobile))]
-pub(crate) use protocol::loopback_url;
+pub(crate) use lease::{AttachHold, desktop_scope_in_use, hold_attached, presence_in_use};
 use std::{
     io,
     sync::{
@@ -68,6 +66,8 @@ pub enum ManagedRenewal {
     Renewed(Backend),
     Denied,
     Transient,
+    /// No local server answers and none was started.
+    Unavailable,
 }
 pub struct ChildHost {
     process: OwnedProcess,

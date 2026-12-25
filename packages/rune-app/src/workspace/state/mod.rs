@@ -24,6 +24,12 @@ mod cleanup;
 mod surface_restore_tests;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
 mod drafts;
+mod elsewhere;
+#[cfg(test)]
+pub(crate) use elsewhere::fixture_drafts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use elsewhere::local_project_ids;
+pub(crate) use elsewhere::{forget_deleted_in, project_binding};
 mod idle_markers;
 #[cfg(test)]
 pub(crate) use idle_markers::Tracker;
@@ -46,7 +52,7 @@ mod session_targets;
 #[cfg(test)]
 use session_targets::can_open_session_target;
 pub(crate) use session_targets::{
-    SessionTarget, open_session_target, visit_loaded_session_targets,
+    SessionTarget, directory_backend, open_session_target, visit_loaded_session_targets,
 };
 mod snapshot;
 mod snapshot_fallback;
@@ -256,13 +262,25 @@ impl Entry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ProjectScope {
+pub(crate) struct ProjectScope {
     pub(super) backend_id: Option<String>,
     pub(super) server_id: Option<String>,
     pub(super) folder: String,
 }
 
 impl ProjectScope {
+    /// From a connection's `(backend, server)` pair and the project's folder.
+    pub(crate) fn of(
+        (backend_id, server_id): (Option<String>, Option<String>),
+        folder: String,
+    ) -> Self {
+        Self {
+            server_id: server_id.filter(|_| backend_id.is_some()),
+            backend_id,
+            folder,
+        }
+    }
+
     pub(super) fn from_workspace(w: &Workspace) -> Self {
         Self {
             backend_id: w.backend_id.clone(),
@@ -281,7 +299,7 @@ impl ProjectScope {
             && (self.backend_id.is_none() || self.server_id == w.server_id)
     }
 
-    pub(super) fn same_scope(&self, other: &Self) -> bool {
+    pub(crate) fn same_scope(&self, other: &Self) -> bool {
         same_folder(&self.folder, &other.folder)
             && self.backend_id == other.backend_id
             && (self.backend_id.is_none() || self.server_id == other.server_id)

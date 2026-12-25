@@ -30,11 +30,11 @@ pub(in crate::provider_usage) enum Leave {
 }
 
 /// `held` is set when the user picked the account while it was already past the margin.
-pub(super) fn leave(active: ReadOutcome, marked: bool, held: bool) -> Option<Leave> {
+pub(super) fn leave(active: ReadOutcome, marked: bool, held: bool, margin: u8) -> Option<Leave> {
     if active.state == ReadState::Exhausted || (marked && active.state != ReadState::Available) {
         return Some(Leave::Spent);
     }
-    (active.state == ReadState::Available && active.near && !held).then_some(Leave::Spare)
+    (active.state == ReadState::Available && active.used >= margin && !held).then_some(Leave::Spare)
 }
 
 /// What one choice is made on. A change to any of it before the activation cancels the switch.
@@ -55,6 +55,8 @@ pub(in crate::provider_usage) struct Rotation<'a> {
     pub active_id: &'a str,
     pub active_identity: &'a str,
     pub active_scope: &'a str,
+    /// Percent used from which an account does not qualify, one value for the whole decision.
+    pub margin: u8,
     /// Set before the activation request leaves.
     pub dispatched: &'a AtomicBool,
 }
@@ -158,7 +160,7 @@ impl Rotation<'_> {
             let candidate =
                 Candidate { id: id.to_owned(), credential, scope, unknown: read.state == ReadState::Unknown };
             // Past the margin on any model disqualifies, so that two models cannot trade accounts back and forth.
-            if read.state == ReadState::Available && !read.tight {
+            if read.state == ReadState::Available && read.peak < self.margin {
                 return Ok(Some(candidate));
             }
             // Otherwise a full account is still left for the first usable one in native order.

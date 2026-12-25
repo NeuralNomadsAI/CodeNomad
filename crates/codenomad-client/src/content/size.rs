@@ -99,6 +99,7 @@ pub(crate) fn part_bytes(parts: &[Part]) -> PartBytes {
                 totals.attachment += len;
             }
             Part::PriorUsage(p) => totals.bytes += p.gap_bytes(),
+            Part::TooLarge => {}
         }
     }
     totals
@@ -118,6 +119,7 @@ pub fn bytes(parts: &[Part]) -> usize {
                 Part::Skill(s) => s.id.len() + s.skill_id.len() + s.name.len(),
                 Part::File(f) => file_bytes(f),
                 Part::PriorUsage(p) => p.gap_bytes(),
+                Part::TooLarge => 0,
             })
             .sum::<usize>()
 }

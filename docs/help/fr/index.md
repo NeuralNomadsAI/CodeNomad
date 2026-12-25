@@ -1,94 +1,57 @@
 # CodeNomad
 
-Le client OpenCode natif en Rust pour les développeurs : un espace de travail pour ordinateur, navigateur et mobile, avec `codenomad-rs`, pour gérer plusieurs agents, projets, longues conversations et worktrees Git.
+CodeNomad est une application pour travailler avec les agents d’OpenCode. Gardez plusieurs projets et conversations ouverts côte à côte, sur votre ordinateur, dans un navigateur ou depuis votre téléphone.
 
 [Télécharger CodeNomad](download.md)
 
 {{tour-video}}
 
-## Confier le travail de longue haleine aux Missions {#missions}
+## Obtenir une première réponse {#read-this-first}
 
-Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
+1. [Installez CodeNomad](install.md) et ouvrez-le. S’il manque OpenCode, installez-le depuis **Paramètres → OpenCode**.
+2. Dans l’onglet vide, choisissez **Parcourir** et le dossier de votre projet.
+3. Ouvrez **Paramètres → Fournisseurs** et [connectez un fournisseur de modèles](providers.md#connect).
+4. De retour dans le projet, choisissez **Nouvelle session**, puis un modèle sous le champ de message.
+5. Écrivez ce que vous voulez et appuyez sur Entrée.
 
-## Continuer à travailler depuis votre téléphone {#phone-access}
+L’agent travaille dans le dossier ouvert : il peut y lire et modifier des fichiers, et y lancer des commandes. Pour approuver d’abord les modifications et les commandes, passez la conversation en mode [Supervisé](permissions.md#conversation-mode).
 
-Le Contrôle à distance appaire un téléphone, une tablette ou un autre ordinateur avec votre backend CodeNomad en cours d’exécution grâce à un lien à usage unique ou un QR code, sans ouvrir de port réseau entrant. Depuis le téléphone, vous pouvez suivre les conversations et répondre aux questions et autorisations ; les projets, les identifiants et l’exécution des agents restent sur l’hôte. Voir [Contrôle à distance](remote-control.md) et [Accès mobile](mobile.md).
+## Vous utilisez déjà OpenCode ? {#from-opencode}
 
-## S’y retrouver dans les longs historiques {#large-histories}
+Ouvrez le même dossier : vos conversations, vos fournisseurs et votre configuration y sont déjà. CodeNomad utilise le même service OpenCode que votre terminal. Une conversation commencée dans l’un continue donc dans l’autre. Il faut OpenCode 2.6.7 ou une version plus récente. Pour choisir l’installation utilisée, voir [Configuration d’OpenCode](opencode.md).
 
-Recherchez dans tout l’historique enregistré d’une conversation, ou classez les résultats sur le projet ouvert et ses worktrees, y compris la sortie des outils et les réflexions si vous en avez besoin. La chronologie des messages permet de naviguer par sauts dans les longues sessions sans charger tous les messages intermédiaires. Voir [Historique, recherche et nettoyage](history.md).
+## Trouver ce qu’il vous faut {#explore-by-task}
 
-## À lire en premier {#read-this-first}
+- **Parler à un agent** : [conversations, modèles, annulation et commandes](conversations.md)
+- **Répondre à ses demandes** : [permissions et questions](permissions.md)
+- **Vérifier son travail** : [fichiers, modifications et commits](files.md), [aperçu web](browser-sidecars.md)
+- **Faire travailler plusieurs agents sans conflit** : [projets et worktrees](projects.md)
+- **Retrouver ou nettoyer d’anciennes conversations** : [historique](history.md)
+- **Connecter des modèles et des outils** : [fournisseurs](providers.md), [MCP, plugins et skills](integrations.md), [extensions](extensions.md)
+- **Adapter CodeNomad** : [paramètres](settings.md), [raccourcis](shortcuts.md), [voix](voice.md)
+- **L’installer sur un serveur** : [serveur autonome](server.md), [réseau et TLS](remote-access.md), [sécurité](security.md)
+- **Régler un problème** : [dépannage](troubleshooting.md), [signaler un bug](support.md)
 
-CodeNomad relie votre espace de travail à un service OpenCode partagé en arrière-plan. Les sessions et les messages appartiennent à OpenCode ; les onglets, brouillons de saisie et dispositions appartiennent au client CodeNomad. Fermer un onglet de projet ferme le projet dans CodeNomad ; les sessions continuent dans OpenCode et se retrouvent en rouvrant le projet. Fermer CodeNomad n’arrête pas OpenCode.
+## Confier un long travail aux Missions {#missions}
 
-1. Vérifiez les [prérequis de l’hôte](install.md#requirements) et la [configuration d’OpenCode](opencode.md).
-2. [Ouvrez un projet](projects.md), puis choisissez les réglages Agent, Modèle et Réflexion de la conversation.
-3. Vérifiez la portée concernée avant de modifier des identifiants, de redémarrer un service ou de supprimer l’historique. D’autres clients peuvent utiliser le même service natif.
+Décrivez le résultat une fois. Un coordinateur découpe le travail en tâches, les confie à d’autres agents et vous rend compte. Une Mission peut être lancée une fois, à heures fixes ou quand quelque chose change dans votre projet. Voir [Missions](missions.md) et [Scénarios](playbooks.md).
 
-Le site d’aide public fonctionne sans CodeNomad, son backend ni connexion. **Aide → Aide de CodeNomad** sur ordinateur et **Ouvrir l’aide** dans la palette de commandes l’ouvrent séparément dans la langue actuelle de l’interface. Changer de langue ne traduit pas les conversations enregistrées.
+## Continuer depuis votre téléphone {#phone-access}
 
-L’application de bureau ouvre une fenêtre native **Paramètres**, même depuis un projet distant enregistré. Dans les applications web et mobiles, les paramètres s’affichent dans la vue principale. Un chemin comme **Paramètres → Fournisseurs** désigne la même section dans les deux interfaces.
+Scannez un QR code pour relier un téléphone, une tablette ou un autre ordinateur au CodeNomad qui tourne sur le vôtre. Vous suivez les conversations, répondez aux questions et envoyez de nouvelles demandes, pendant que le travail reste sur votre ordinateur. Voir [Contrôle à distance](remote-control.md) et [Accès mobile](mobile.md).
 
-Pour un espace de travail autonome dans un navigateur sur un hôte préparé, le [guide du serveur](server.md) explique comment exécuter `codenomad-rs` et ses exigences d’authentification/TLS :
+## Se repérer dans les longs historiques {#large-histories}
 
-```sh
-codenomad-rs serve --generate-token
-```
+Cherchez dans tout ce qui a été dit dans une conversation ou dans le projet entier, et rejoignez n’importe quel moment avec la chronologie. Voir [Historique](history.md).
 
-## Choisir son client {#choose-your-client}
+## Ce qui continue quand vous fermez {#state-and-scope}
 
-| Fonctionnalité | Bureau local | Navigateur direct (WASM) | Application Android et Contrôle à distance |
-| --- | --- | --- | --- |
-| Projets, conversations, fichiers et historique | Dossiers du backend et sessions natives | Dossiers et sessions du serveur connecté | Surfaces autorisées de l’espace de travail de l’hôte (Android utilise le sélecteur de fichiers système pour les pièces jointes et les fichiers enregistrés) |
-| Paramètres et fenêtres | Fenêtre native de paramètres et plusieurs fenêtres de bureau | Paramètres intégrés | Paramètres intégrés sur mobile et web ; fenêtre native sur ordinateur |
-| Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
-| Automatisation native du bureau/navigateur | Fenêtres et aperçus ouverts, y compris sur les autres ordinateurs connectés au serveur | Ne remplace pas l’automatisation native du bureau | Fenêtres de l’app de bureau sur un ordinateur appairé ; les téléphones et navigateurs ne sont pas automatisables |
-| Authentification | Initialisation locale ou session par mot de passe | Mot de passe sur la boucle locale de l’hôte ; [appairage HTTPS direct](remote-control.md#direct-https) depuis un autre appareil | [Appairage par lien ou QR](mobile.md#connect) via le Contrôle à distance ou HTTPS direct |
-| Installation et mises à jour | Application native avec mises à jour signées | Application web servie par `codenomad-rs` | APK Android `arm64` avec mises à jour intégrées, app iPhone/iPad installée manuellement ou navigateur mobile |
+- **Un onglet** : ses conversations continuent. Rouvrez le dossier pour les retrouver.
+- **La fenêtre** : les conversations, les Missions et les téléphones connectés continuent.
+- **Tout** : choisissez **Fichier → Quitter complètement** pour arrêter aussi le serveur CodeNomad. Les Missions et l’accès depuis le téléphone attendent alors le prochain lancement. OpenCode, lui, continue de tourner.
 
-Pour connaître les limites, voir les [aperçus et SideCars](browser-sidecars.md), le [contrôle à distance](remote-control.md) et l’[accès mobile](mobile.md). Les chemins des projets sont résolus sur l’hôte connecté.
+## Choisir où l’utiliser {#choose-your-client}
 
-## Savoir à qui appartient l’état {#state-and-scope}
-
-| Terme | Sens dans CodeNomad |
-| --- | --- |
-| Onglet de projet / espace de travail / instance | Connexion CodeNomad à un dossier explicitement ouvert ; plusieurs onglets peuvent utiliser le service partagé. |
-| Conversation / session | Historique et exécution natifs OpenCode associés à leur répertoire. |
-| Famille | Conversation et ses sous-sessions récursives ; intervient dans les déplacements, l’activité et les commandes des Missions. |
-| Worktree | Copie de travail détenue d’un dépôt, sélectionnée pour la navigation ou l’emplacement des sessions. La parcourir ne déplace pas une conversation. |
-| Location | Contexte d’exécution natif OpenCode propre à un répertoire ; fermer un onglet de projet ferme uniquement le projet dans CodeNomad, sans décharger la Location native. |
-| Backend CodeNomad | Serveur fournissant l’espace de travail, Git, l’authentification et la connectivité des clients. Son compte et son environnement déterminent l’accès au système de fichiers du backend. |
-| Configuration | Paramètres CodeNomad dans le répertoire de configuration du serveur ; les paramètres OpenCode Global/Projet ont leur propre portée native. |
-| Fenêtre | Ses propres onglets, navigation, brouillons et vue restaurée. L’historique natif est partagé, pas copié pour chaque fenêtre. |
-| Profil de données de bureau | Stockage natif/client choisi dans les Paramètres ; n’isole pas automatiquement les sessions OpenCode ni toute la configuration partagée. |
-
-La racine de l’espace de travail limite les dossiers que CodeNomad ouvre ; ce n’est pas un bac à sable pour l’agent. Consultez la [sécurité](security.md) avant d’exposer un hôte ou d’autoriser un accès étendu aux outils.
-
-## Explorer par tâche {#explore-by-task}
-
-| Tâche | Guide |
-| --- | --- |
-| Installer ou servir l’espace de travail | [Installation](install.md), [Référence serveur](server.md), [Réseau et TLS](remote-access.md) |
-| Travailler avec plusieurs copies de travail et conversations | [Projets](projects.md), [Conversations](conversations.md), [Fichiers](files.md) |
-| Rechercher dans l’historique ou le nettoyer sans risque | [Historique](history.md) |
-| Régler les permissions d’une conversation ou répondre aux demandes | [Modes de permissions](permissions.md#conversation-mode), [Questions et autorisations](permissions.md) |
-| Coordonner un travail délimité ou programmé | [Missions](missions.md) |
-| Configurer l’exécution et les intégrations | [OpenCode](opencode.md), [Fournisseurs](providers.md), [Intégrations](integrations.md) |
-| Connecter un autre appareil | [Contrôle à distance](remote-control.md), [Sécurité](security.md), [Mobile](mobile.md) |
-| Adapter l’espace de travail | [Paramètres](settings.md), [Raccourcis](shortcuts.md), [Voix](voice.md), [Extensions](extensions.md) |
-| Gérer l’application native | [Bureau](desktop.md), [Aperçus navigateur et SideCars](browser-sidecars.md), [Mises à jour](updates.md) |
-| Diagnostiquer ou contribuer | [Dépannage](troubleshooting.md), [Signalement de bugs et compilation depuis les sources](support.md), [Soutenir CodeNomad](sponsor.md) |
-
-## Surveiller le travail sans le modifier {#monitor-work}
-
-Le panneau Statut expose l’utilisation du fournisseur de la session active et les Shells natifs en arrière-plan. Le statut des conversations et l’activité des enfants indiquent les sessions actives, en compactage ou en attente de saisie. Surveiller un Shell en arrière-plan est distinct de l’envoi d’une demande Shell depuis la zone de saisie ou de l’utilisation d’un SideCar terminal hébergé séparément.
-
-1. Ouvrez **Statut → Shells en arrière-plan** pour la Location de la conversation sélectionnée (ou l’espace de travail ouvert si aucune conversation n’est sélectionnée).
-2. Les commandes en cours explicitement passées en arrière-plan occupent chacune une seule ligne, avec un état discret ; les commandes longues sont tronquées. Cliquez sur la commande, ou placez-y le focus et appuyez sur Entrée ou Espace, pour ouvrir sa fenêtre de sortie.
-3. Survolez la commande, placez-y le focus clavier ou faites un appui long sur écran tactile pour consulter la commande intégrale et son état, ainsi que le dossier, le shell, le PID, le code de sortie et les dates de début/fin disponibles. Appuyez sur Échap ou touchez à l'extérieur pour fermer ces détails.
-4. La poubelle se trouve à droite, à l'extérieur du champ de commande. Pour un shell actif, choisissez **Arrêter et supprimer** et confirmez ; si une entrée terminée est encore affichée, choisissez **Supprimer** et confirmez. La poubelle agit sur le shell sans ouvrir sa sortie.
-
-Supprimer un Shell en cours arrête ce processus ; fermer sa fenêtre de sortie ne l’arrête pas.
-
-Si un résultat est incertain, actualisez l’état faisant autorité avant de réessayer une modification ; ne renvoyez pas la demande simplement parce qu’une notification ou un événement a été manqué.
+- **Application de bureau** : elle fait tout, sur l’ordinateur où se trouvent vos projets.
+- **Navigateur** : il se connecte à un ordinateur où tourne CodeNomad, sans rien installer sur le vôtre.
+- **Téléphone** : l’[application Android ou iPhone](mobile.md), ou son navigateur, se connecte de la même façon.

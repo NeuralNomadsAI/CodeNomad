@@ -287,7 +287,7 @@ fn actions_with_eval(
     form_controls::form_actions_row(
         layout::button_tx(
             t("formRequest.cancel"),
-            a.forms_locked(),
+            a.forms_locked() || a.awaits_read(true, &expected.id),
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                 if let Some(a) = s.agent.as_mut()
                     && a.matches_rendered_form_identity(&cancel_expected)
@@ -301,7 +301,7 @@ fn actions_with_eval(
         form_controls::primary_button_tx(
             "answer-question",
             submit_label,
-            a.forms_locked() || !can_answer,
+            a.forms_locked() || a.awaits_read(true, &expected.id) || !can_answer,
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                 if let Some(a) = s.agent.as_mut()
                     && a.matches_rendered_form_identity(&expected)

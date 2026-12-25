@@ -12,7 +12,7 @@ async fn pump_saved(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harn
         rt.update(|s, _| {
             let prefs = s.shared.borrow();
             s.remote
-                .poll_with_servers(&prefs, ServersSupport::Usable, &s.wake);
+                .poll_bridges(&prefs, ServersSupport::Usable, &s.wake);
         });
         rt.frame(0.02);
         if until(&rt.state) {
@@ -86,7 +86,7 @@ fn a_saved_server_shows_its_bridges_and_notices_a_redeemed_code() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         rt.update(|s, _| {
             let mut prefs = s.shared.borrow_mut();
             prefs.fixture_config_doc(json!({"settings": {"locale": "en", "multiBackend": true}}));
@@ -178,7 +178,7 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
             (code, "application/json", body.to_string())
         })
         .await;
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         let backend = rt.state.shared.borrow().backend.clone().unwrap();
         backend.attest_server().await.unwrap();
         pump_saved(&mut rt, "bridge reads failed", |s| {
@@ -225,7 +225,7 @@ fn a_server_that_stops_confirming_itself_is_not_asked_forever() {
             (code, "application/json", body.to_string())
         })
         .await;
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         let backend = rt.state.shared.borrow().backend.clone().unwrap();
         backend.attest_server().await.unwrap();
         *failing.lock().unwrap() = true;
@@ -275,7 +275,8 @@ fn a_paired_browser_manages_bridges_without_host_controls() {
             prefs.bind(Some(backend));
             prefs.main_wake = Some(s.wake.clone());
             drop(prefs);
-            crate::settings::web::open_section(s, crate::settings::responsive::Section::Remote);
+            let chat = crate::settings::responsive::Section::Conversation;
+            crate::settings::web::open_section(s, chat);
         });
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut clicked = false;

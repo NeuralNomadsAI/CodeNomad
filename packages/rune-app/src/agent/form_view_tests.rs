@@ -18,6 +18,7 @@ mod round9_regressions;
 mod tab_order_and_bounds;
 
 use super::form_view::{actions, fields};
+use super::form_work;
 use crate::{State, agent_api::Form, agent_forms, test_ui::find_node};
 use rune::{Cx, El, Key, KeyEvent, Mods, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
@@ -46,6 +47,7 @@ fn state_with_form(form: Form) -> (State, codenomad_client::Receiver<crate::agen
 }
 
 fn render_form(s: &State, cx: &mut Cx<State>) -> El {
+    form_work::add(&form_work::BUILDS, 1);
     layout::render(cx, |_| {
         let Some(a) = s.agent.as_ref() else {
             return col();

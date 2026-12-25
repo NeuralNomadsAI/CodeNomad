@@ -36,7 +36,6 @@ export async function connectAndCheckMobile({
   let linkedAcrossSwitch
   let linkedContinuationRecovered
 
-  await press(messages['folderSelection.servers.dialog.connect'])
   await Promise.all([
     values.mobile &&
       page.waitForResponse(response => {

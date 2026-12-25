@@ -66,7 +66,6 @@ const native = fixtureEndpoint(async (req,res) => {
     return json({data:{id:input.id,sessionID:session.id}})
   }
   if (url.pathname === '/api/plugin') return json({location:{directory:project},data:[]})
-  if (url.pathname === '/api/rpc/codenomad.missions/scheduleCarrierRead') return json({output:{owned:false}})
   res.writeHead(404).end()
 })
 await new Promise(resolve=>native.listen(0,'127.0.0.1',resolve))
@@ -128,7 +127,6 @@ try {
   const button = name=>page.getByRole('button',{name,exact:true})
   const click = name=>button(name).click({force:true,timeout:15_000})
   await page.goto(`http://127.0.0.1:${proxy.address().port}/?locale=en`)
-  await click('Connect')
   await page.getByRole('button',{name:/^Memory fixture project · /}).click({force:true,timeout:15_000})
   await page.getByText('Start a conversation',{exact:true}).waitFor({state:'attached'})
   await click('Settings')

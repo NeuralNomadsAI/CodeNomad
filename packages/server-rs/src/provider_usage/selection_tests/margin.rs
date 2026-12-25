@@ -1,6 +1,6 @@
 //! Leaving an account before its limit at the end of each step, and a full one at send admission too.
 use super::super::{
-    quota_recovery::decide_retry,
+    quota_recovery::{Ask, decide_retry},
     selection::{after_step, before_send},
 };
 use super::*;
@@ -8,7 +8,7 @@ use super::*;
 const ACCOUNTS: [&str; 3] = ["one", "two", "three"];
 
 /// Three Codex accounts, "one" active, with auto-select on and `used` percent of their window spent.
-async fn accounts(used: [f64; 3]) -> TestHarness {
+pub(super) async fn accounts(used: [f64; 3]) -> TestHarness {
     let entries = ACCOUNTS.iter().map(|id| codex_entry(id, *id == "one", "default")).collect();
     let h = setup_harness("openai", "openai", entries).await;
     crate::settings::patch_owner(
@@ -25,12 +25,12 @@ async fn accounts(used: [f64; 3]) -> TestHarness {
     h
 }
 
-fn meter(h: &TestHarness, id: &str, used: f64) {
+pub(super) fn meter(h: &TestHarness, id: &str, used: f64) {
     let payload = codex_usage_payload(used, 3_600_000);
     h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
 }
 
-fn active(h: &TestHarness) -> String {
+pub(super) fn active(h: &TestHarness) -> String {
     h.state.lock().unwrap().order[0].clone()
 }
 
@@ -47,7 +47,7 @@ async fn promptly<T>(work: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), work).await.expect("waited for a silent provider")
 }
 
-async fn refusal(h: &TestHarness) -> Value {
+pub(super) async fn refusal(h: &TestHarness) -> Value {
     let session = json!({
         "id": "ses_1",
         "location": {"directory": h.directory},
@@ -60,6 +60,7 @@ async fn refusal(h: &TestHarness) -> Value {
         &session,
         &json!({"error": {"type": "provider.quota", "status": 429}}),
         h.app.provider_usage.http(),
+        Ask::Stopped,
     )
     .await
 }
@@ -71,7 +72,7 @@ async fn step(h: &TestHarness) -> String {
     active(h)
 }
 
-fn event(h: &TestHarness, id: &str, kind: &str, data: Value) {
+pub(super) fn event(h: &TestHarness, id: &str, kind: &str, data: Value) {
     h.app.provider_usage.accounts.observe_event(
         &h.app,
         &h.endpoint,
@@ -223,6 +224,31 @@ async fn a_step_end_in_a_native_workspace_starts_no_check() {
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.state.lock().unwrap().calls.is_empty());
+}
+
+/// Puts `sessions` in a turn on the provider.
+fn at_work(h: &TestHarness, sessions: &[&str]) {
+    for id in sessions {
+        let started = json!({"sessionID": id, "model": {"providerID": "openai", "id": "model-1"}});
+        event(h, &format!("evt_start_{id}"), "session.step.started", started);
+    }
+}
+
+#[tokio::test]
+async fn three_conversations_at_work_lower_the_margin_for_both_accounts() {
+    let h = accounts([91.0, 92.0, 99.0]).await;
+    at_work(&h, &["ses_1", "ses_2"]);
+    assert_eq!(step(&h).await, "one");
+    at_work(&h, &["ses_3"]);
+    // "two" is past the lower margin too: moving there would trade back and forth.
+    assert_eq!(step(&h).await, "one");
+    meter(&h, "two", 89.0);
+    assert_eq!(step(&h).await, "two");
+
+    let h = accounts([91.0, 20.0, 20.0]).await;
+    at_work(&h, &["ses_1", "ses_2", "ses_3"]);
+    event(&h, "evt_done", "session.execution.succeeded", json!({"sessionID": "ses_3"}));
+    assert_eq!(step(&h).await, "one", "an ended turn no longer counts");
 }
 
 #[tokio::test]

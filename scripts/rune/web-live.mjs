@@ -446,9 +446,13 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
 export async function revokedLauncher({context,url,messages}){
   const page=await context.newPage()
   try {
+    // The page connects by itself; refusing that one attempt leaves the form on screen.
+    const metadata=`${url.origin}/api/meta`,refuse=route=>route.abort()
+    await page.route(metadata,refuse)
     await page.goto(url.href,{waitUntil:'domcontentloaded'})
     const connect=page.getByRole('button',{name:messages['folderSelection.servers.dialog.connect'],exact:true})
-    await connect.waitFor()
+    await page.getByText(messages['rune.connect_error'],{exact:true}).waitFor()
+    await page.unroute(metadata,refuse)
     const password=messages['authRecovery.password']
     const genericPassword=messages['window.input.password']
     assert(typeof genericPassword==='string'&&genericPassword.length>0,'Missing localized password input label')
@@ -533,7 +537,8 @@ export async function preparePair(tab, url, {fromLink=false,assets,waitForRune=B
     const exchange=requested.pathname===pairPath&&req.method()==='POST'&&req.postDataJSON()?.code===url.hash.slice(1)
     return requested.origin===url.origin&&(exchange||req.method()==='GET'&&
       (['/remote-pair','/'].includes(requested.pathname)||assets?.has(requested.pathname)||
-        assets&&!waitForRune&&requested.pathname.startsWith('/api/')))
+        // The paired app connects as soon as it lands.
+        assets&&requested.pathname.startsWith('/api/')))
       ?route.continue():route.abort()
   }
   await tab.route('**/*', routePair)

@@ -1,7 +1,7 @@
 //! Read-only SQLite connection setup, OpenCode storage-layout validation, header chunk
 //! reading and byte-identical checkpoint digests.
 use super::layout::message_type;
-use rusqlite::{Connection, OpenFlags, types::ValueRef};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, types::ValueRef};
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -24,7 +24,7 @@ pub(super) const BEFORE_SESSION_REVERT: &str = concat!(
 pub(super) enum StorageError {
     /// Known unsupported native storage shape reported as `blocked/unsupported_storage`.
     Unsupported,
-    /// Unexpected schema or SQLite error -> fall back to plugin.
+    /// Unexpected schema or SQLite error -> no answer.
     Fallback(&'static str),
 }
 
@@ -47,7 +47,7 @@ impl Serialize for SqlScalar {
 
 impl SqlScalar {
     /// Converts SQLite scalar types whose JSON representation matches JS `JSON.stringify`
-    /// identically. `Real` (where `1.0` serializes differently) and `Blob` fall back to plugin.
+    /// identically. `Real` (where `1.0` serializes differently) and `Blob` give no answer.
     pub(super) fn from_value_ref(v: ValueRef<'_>) -> Option<Self> {
         match v {
             ValueRef::Null => Some(SqlScalar::Null),
@@ -68,7 +68,7 @@ pub(super) struct HeaderRow {
     pub(super) bytes: i64,
 }
 
-/// Mirrors `storageDirectory` in `packages/opencode-plugins/.../storage-path.ts`.
+/// A directory as OpenCode stores it.
 pub(super) fn storage_directory(directory: &str) -> String {
     if cfg!(windows) { directory.replace('\\', "/") } else { directory.to_owned() }
 }
@@ -83,7 +83,7 @@ pub(crate) fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
 }
 
 /// Verifies that `session_v2` and `session_message` expose the columns required by the native
-/// reader. Unknown schemas fall back to the plugin.
+/// reader. Unknown schemas give no answer.
 pub(super) fn verify_base_schema(conn: &Connection) -> Result<(), StorageError> {
     let col_names = |table: &str| -> Result<Vec<String>, StorageError> {
         let mut stmt = conn
@@ -138,8 +138,10 @@ pub(super) fn detect_split_storage(conn: &Connection) -> Result<bool, StorageErr
         return Err(StorageError::Unsupported);
     }
 
-    let found: Option<String> =
-        conn.query_row("SELECT type FROM sqlite_schema WHERE name='session_part'", [], |r| r.get(0)).ok();
+    let found: Option<String> = conn
+        .query_row("SELECT type FROM sqlite_schema WHERE name='session_part'", [], |r| r.get(0))
+        .optional()
+        .map_err(|_| StorageError::Fallback("schema_inspect"))?;
     let Some(obj_type) = found else {
         return Ok(false);
     };
@@ -239,7 +241,6 @@ pub(super) fn read_headers_chunk(
         let Some(mut time_updated) = SqlScalar::from_value_ref(tu_ref) else {
             return HeaderRead::Error("non_integer_time_updated");
         };
-        let limit = if kind == "user" { USER_WINDOW_INPUT } else { MESSAGE_LIMIT };
         let Some(mut row_bytes) = bytes_opt else {
             return HeaderRead::BlockedUnsupported;
         };
@@ -269,9 +270,6 @@ pub(super) fn read_headers_chunk(
                     _ => return HeaderRead::Error("non_integer_time_updated"),
                 };
             }
-        }
-        if row_bytes > limit {
-            return HeaderRead::BlockedUnsupported;
         }
         let Some(kind) = message_type(&kind) else {
             return HeaderRead::Error("unknown_message_type");

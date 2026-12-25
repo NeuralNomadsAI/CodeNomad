@@ -19,7 +19,7 @@ mod tests;
 pub use active::{ActiveCursorRejected, ActiveSessions};
 pub use filter::{FilterCursor, FilterPage};
 pub use inventory::{InventoryPage, InventoryScope, Member};
-pub use projects::CreationRefused;
+pub use projects::{CreationRefused, RefusedOpenCode};
 pub use session_create::CreateRejected;
 use session_create::session_at;
 
@@ -75,6 +75,17 @@ impl std::fmt::Display for SessionMissing {
     }
 }
 impl std::error::Error for SessionMissing {}
+
+/// Whether OpenCode was too slow to answer: nothing is known about what was asked.
+pub fn unanswered(error: &crate::history::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+        error.is_timeout()
+            || matches!(
+                error.status().map(|status| status.as_u16()),
+                Some(408 | 502..=504)
+            )
+    })
+}
 
 #[derive(Debug)]
 pub struct LocationUnavailable;

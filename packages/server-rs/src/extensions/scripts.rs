@@ -36,7 +36,7 @@ pub(super) use package::{AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, ru
 pub(super) use store::{
     BUSY, follow, granted_check, granted_permission, installed, read, save, store_async, with_store_lock,
 };
-pub(crate) use store::{agents_lease, follow_integrations};
+pub(crate) use store::{agent_files, follow_integrations};
 #[cfg(test)]
 pub(super) use store::{merge_follow_active_ids, store};
 

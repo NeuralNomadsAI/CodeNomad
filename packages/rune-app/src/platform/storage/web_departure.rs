@@ -88,7 +88,9 @@ mod diagnostic_storage_web {
             backend.session = "ses_test".into();
             let mut s = crate::init();
             let mut launcher = crate::launcher::Launcher::fixture();
-            launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
+            launcher.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+                crate::platform::ManagedRenewal::Denied
+            }));
             launcher.saved_server =
                 Some(crate::launcher::saved_server::Selection::fixture_connected(
                     profile,

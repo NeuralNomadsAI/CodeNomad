@@ -302,12 +302,11 @@ fn form_view<S: 'static>(
         if edit.loading_bodies {
             body = body.child(feedback::status_note(t("missions.control.reader.loading")));
         } else if edit.load_failed {
-            let key = if edit.load_changed {
-                "missions.control.reader.changed"
-            } else {
-                "missions.control.reader.unavailable"
-            };
-            body = body.child(mtheme::callout(t(key), CalloutTone::Warning, "alert"));
+            body = body.child(mtheme::callout(
+                t("missions.control.reader.unavailable"),
+                CalloutTone::Warning,
+                "alert",
+            ));
         }
     }
     if !ui.summaries.is_empty() || draft.parent_id.is_some() {

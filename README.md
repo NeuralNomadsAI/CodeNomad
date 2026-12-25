@@ -58,9 +58,9 @@ Without FUSE (for example in a container), start the AppImage with `--appimage-e
 
 On Arch Linux, you can also install the community-maintained [`codenomad-bin`](https://aur.archlinux.org/packages/codenomad-bin) package from the AUR (x86_64).
 
-Desktop packages bundle `CodeNomad`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.
+Desktop packages bundle `CodeNomad`, `codenomad-rs`, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.
 
-**Upgrading from CodeNomad 1.x:** CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, migrates Missions automatically to v3, and updates the bundled OpenCode plugins on connect. On Windows, the 2.0 installer cleanly replaces an existing 1.x Tauri or CodeNomad Rune installation and its shortcuts; delete any standalone portable 1.x archive manually once 2.0 is running.
+**Upgrading from CodeNomad 1.x:** CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, and migrates Missions automatically to v3. On Windows, the 2.0 installer cleanly replaces an existing 1.x Tauri or CodeNomad Rune installation and its shortcuts; delete any standalone portable 1.x archive manually once 2.0 is running.
 
 Open a project folder, connect your model provider, and start a session. Git must be available to the CodeNomad backend for repository and worktree features; see [Requirements](#requirements).
 
@@ -68,7 +68,7 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 Run `codenomad-rs` on any host and connect from a desktop client (side by side in tabs with your local projects), a WebAssembly browser workspace, or the Android/iOS mobile app.
 
-**One-command install** (installs the latest stable `codenomad-rs`, WebAssembly `public/` bundle, and bundled OpenCode `plugins/`; for previews, set `CODENOMAD_UPDATE_FEED=preview`, or pipe to `sh -s -- --channel preview` on macOS and Linux):
+**One-command install** (installs the latest stable `codenomad-rs` and WebAssembly `public/` bundle; for previews, set `CODENOMAD_UPDATE_FEED=preview`, or pipe to `sh -s -- --channel preview` on macOS and Linux):
 
 ```sh
 # Linux / macOS
@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-Or extract the complete `CodeNomad-Server-*` archive so `public/` and `plugins/` stay beside `codenomad-rs`. Upgrade an installed standalone server in place with `codenomad-rs --upgrade`. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`.
+Or extract the complete `CodeNomad-Server-*` archive so `public/` stays beside `codenomad-rs`. Upgrade an installed standalone server in place with `codenomad-rs --upgrade`. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`.
 
 **Headless Remote Control:** start the server without a password or an inbound port:
 
@@ -106,7 +106,7 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 
 ## OpenCode V2
 
-CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.6.7** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
+CodeNomad requires **OpenCode V2 2.6.7 or later**. Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Settings → OpenCode**.
@@ -180,9 +180,9 @@ Add SideCar as:
 
 ## Requirements
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** minimum, **2.6.7** recommended. Install or select it through setup or provide a compatible CLI on the server host.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.6.7** or later. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)**: required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
-- **Source build toolchain** *(source builds only)*: Rust `1.99.1`, Git, `nasm` on Windows x64 (for `codenomad-rs` / `aws-lc-sys`), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
+- **Source build toolchain** *(source builds only)*: Rust `1.99.1`, Git, `nasm` on Windows x64 (for `codenomad-rs` / `aws-lc-sys`), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 
 On Windows, install [Git for Windows](https://gitforwindows.org/) with the option to use Git from the command line and third-party software. A per-user installation is sufficient and requires no administrator rights; install into a user-writable directory and make Git available in the user `PATH`. On macOS or Linux, follow the [platform installation instructions](https://git-scm.com/downloads). Fully quit and restart CodeNomad after installation so its backend inherits the updated `PATH`. For a remote server, install Git on the server host for the account running `codenomad-rs` and restart that server process. A Git installation available only inside WSL does not satisfy a Windows backend's requirement.
 
@@ -192,7 +192,7 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) with the optio
 
 ## Development
 
-CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embedded Bun for web bundling, bundled OpenCode plugins, and public help:
+CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embedded Bun for web bundling, page automation scripts, and public help:
 
 | Package / Crate | Description |
 | --- | --- |
@@ -206,7 +206,7 @@ CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embed
 | **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
 | **[crates/rune-style-policy](crates/rune-style-policy)** | AST checker for style literals in `packages/rune-app/src/` |
-| **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources (including headless Missions v3) and page automation scripts |
+| **[crates/codenomad-missions](crates/codenomad-missions)** | Missions engine and playbooks |
 
 ### Quick Start
 
@@ -217,7 +217,7 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. For desktop autolaunch, copy `codenomad-rs` beside `codenomad-rune` and set `CLI_CONFIG` to the absolute path of a separate directory such as `target/codenomad-dev-desktop` before starting the desktop app. For a separately launched server, set `RUNE_BACKEND` to its printed **Local Connection URL**. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
+By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. For desktop autolaunch, copy `codenomad-rs` beside `codenomad-rune` and set `CLI_CONFIG` to the absolute path of a separate directory such as `target/codenomad-dev-desktop` before starting the desktop app. For a separately launched server, set `RUNE_BACKEND` to its printed **Local Connection URL**. See [Contributing](CONTRIBUTING.md#quick-start) for local sign-in.
 
 Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and OpenCode's embedded Bun pinned in [`.opencode-bun`](.opencode-bun) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 

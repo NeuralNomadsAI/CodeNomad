@@ -1,71 +1,64 @@
 # CodeNomad installieren
 
-Installieren Sie die Desktop-App mit `codenomad-rs`, nutzen Sie einen [mobilen Client](mobile.md) mit laufendem Host oder starten Sie den [eigenständigen Server](server.md). OpenCode verwaltet Dienst und Verlauf.
+Installieren Sie die App, prüfen Sie, ob OpenCode bereit ist, und öffnen Sie Ihren ersten Ordner. Die Datei für Ihr System finden Sie unter [Download](download.md).
 
-## Desktop-Downloads {#desktop-downloads}
+## Die App installieren {#desktop-downloads}
 
-1. Öffnen Sie [die Download-Seite](download.md) oder [GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).
-2. Wählen Sie das Paket für Ihr Betriebssystem und Ihren Prozessor.
-3. Führen Sie das Installationsprogramm aus, entpacken Sie das Archiv oder machen Sie das AppImage ausführbar und starten Sie anschließend CodeNomad.
+| Ihr System | Was zu tun ist |
+| --- | --- |
+| Windows | Führen Sie das Installationsprogramm aus. |
+| macOS | Entpacken Sie das Archiv und öffnen Sie `CodeNomad.app`. Blockiert macOS die App, siehe [Probleme beim Start der Desktop-App](troubleshooting.md#desktop-launch). |
+| Linux | [Machen Sie das AppImage ausführbar](#linux-install) und starten Sie es. |
+| Android | [Installieren Sie die APK](mobile.md#android-app) und koppeln Sie sie dann mit einem Computer, auf dem CodeNomad läuft. |
+| iPhone, iPad | Sie brauchen iOS 16 oder neuer. [Installieren Sie die App per Sideload](mobile.md#ios-app) und koppeln Sie sie auf dieselbe Weise. |
 
-| Plattform | Paket | Architekturen | Plattformhinweise |
-| --- | --- | --- | --- |
-| Windows | Installationsprogramm (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 oder neuer; eingebettete Vorschauen verwenden WebView2. |
-| macOS | Archiv (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Entpackt `CodeNomad.app`; eingebettete Vorschauen verwenden WKWebView (profilbezogene Speicher ab macOS 14+). |
-| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Gebaut auf Ubuntu 22.04 (`x64`, glibc 2.35+) und Ubuntu 24.04 (`arm64`, glibc 2.39+); erfordert Vulkan-/OpenGL-Treiber sowie WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android | Signierte APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) oder neuer; Remote-Client zur Verbindung mit einem laufenden CodeNomad-Host (siehe [Mobiler Zugriff](mobile.md#android-app)). |
-| iPhone, iPad | Unsignierte App (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 oder neuer; Installation mit einem Sideloading-Werkzeug, das sie mit Ihrem Apple-Konto signiert; Remote-Client (siehe [Mobiler Zugriff](mobile.md#ios-app)). |
-
-Desktop-Releases bündeln die native Desktop-App, das native `codenomad-rs`-Backend und das WebAssembly-Browser-Bundle; für deren Betrieb ist keine Installation von Node.js oder npm erforderlich. Git wird nicht mitgeliefert. Native Browser-Automatisierung durch Agenten wird auf dem Desktop unter Windows, macOS und Linux unterstützt; macOS und Linux verwenden WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. Siehe [Browser-Vorschauen](browser-sidecars.md#signins-automation).
-
-Wird ein überprüfter Download beim Start blockiert, lesen Sie die [plattformbezogene Fehlerbehebung](troubleshooting.md#desktop-launch). Führen Sie niemals ein nicht vertrauenswürdiges Archiv aus, nur um eine Warnung zu umgehen.
+Unter Windows, macOS und Linux enthält die App ihren CodeNomad-Server und braucht weder Node.js noch npm. OpenCode und Git werden getrennt installiert. [Webvorschauen und Browser-Aktionen der Agenten](browser-sidecars.md#signins-automation) unterscheiden sich von System zu System.
 
 ## Unter Linux installieren {#linux-install}
 
-Ersetzen Sie im Ordner Ihres heruntergeladenen AppImage die tatsächliche Architektur (`x64` oder `arm64`) und Version:
+Führen Sie im Download-Ordner Folgendes aus und setzen Sie dabei Ihren Prozessor (`x64` oder `arm64`) und die Version ein:
 
 ```sh
 chmod +x CodeNomad-linux-x64-<version>.AppImage
 ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
-Falls FUSE nicht verfügbar ist, verwenden Sie den Entpacken-und-Ausführen-Modus des AppImage:
+Ohne FUSE starten Sie es so:
 
 ```sh
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Bei Problemen mit Linux-Grafiktreibern oder FUSE-Startproblemen siehe [Linux-Grafik und FUSE](troubleshooting.md#linux-graphics).
+Bei Anzeige- oder FUSE-Fehlern siehe [Linux-Grafik und FUSE](troubleshooting.md#linux-graphics).
 
-## Anforderungen {#requirements}
+## Erster Start {#first-launch}
 
-| Anforderung | Wo sie verfügbar sein muss | Aktuelle Anforderung |
-| --- | --- | --- |
-| OpenCode-CLI | Ausgewählter Ausführungshost, gegebenenfalls einschließlich der ausgewählten WSL-Distribution | Mindestens **2.4.2**; **2.6.7** ist das empfohlene/qualifizierte Ziel. Neuere oder angepasste Versionen werden anhand der Schnittstellenverträge geprüft, nicht wegen fehlender Tests ausgeschlossen. |
-| Git | Im `PATH` des CodeNomad-Backend-Kontos | Erforderlich für Repository-Identität, Git-Vorgänge und Worktrees. Wird nicht mit CodeNomad mitgeliefert. |
-| Arbeitsbereichsordner | Für das Backend zugänglicher Datenträger | Ein ausdrücklich geöffneter physischer Ordner, kein von einem Remote-Browser oder Smartphone angenommener gerätelokaler Ordner. |
-| Build-Toolchain *(nur für Quellcode-Builds)* | Build-Host | Rust `1.99.1`, Git sowie das in `.opencode-bun` festgelegte eingebettete Bun von OpenCode für Bundling- und Hilfeskripte; siehe [Aus Quellcode bauen](support.md#build-from-source). Desktop-Releases, eigenständige `codenomad-rs`-Programmdateien und Quellcode-Builds benötigen weder Node.js noch npm. |
+1. **OpenCode prüfen.** Öffnen Sie **Einstellungen → OpenCode**. Fehlt OpenCode, wählen Sie **OpenCode installieren und starten**. Ist Ihres älter als 2.6.7, verwenden Sie die dort angebotene Aktualisierung oder Ersetzung.
+2. **Git installieren**, falls Sie es nicht haben (siehe [was Sie brauchen](#requirements)).
+3. **Einen Modellanbieter verbinden** unter **Einstellungen → Anbieter**: siehe [einen Anbieter verbinden](providers.md#connect).
+4. **Einen Ordner öffnen.** Wählen Sie im leeren Tab unter **Durchsuchen** **Dieser Computer**, dann den Ordner Ihres Projekts und **Öffnen**.
 
-Installieren Sie unter Windows [Git for Windows](https://gitforwindows.org/) mit aktiviertem Zugriff über Befehlszeile/Drittsoftware. Eine vom Benutzer beschreibbare benutzerbezogene Installation genügt. Unter macOS/Linux folgen Sie [Gits Plattformanleitung](https://git-scm.com/downloads).
+Wählen Sie dann **Neue Sitzung**, um eine [Unterhaltung](conversations.md) zu beginnen.
 
-Beenden Sie nach einer Änderung von `PATH` die Desktop-App vollständig und starten Sie sie neu, oder starten Sie das eigenständige Backend unter dem vorgesehenen Konto neu. Ein Browser-Neuladen aktualisiert die Backend-Umgebung nicht. Nur innerhalb von WSL verfügbares Git erfüllt die Git-Anforderung eines Windows-Backends nicht.
+Lässt sich ein Ordner nicht öffnen, weil OpenCode zu alt ist, wählen Sie **OpenCode-Einstellungen öffnen**, aktualisieren Sie und wählen Sie dann **Erneut versuchen**. Um eine bestimmte Installation zu wählen oder den OpenCode-Dienst neu zu starten, siehe [OpenCode einrichten](opencode.md).
 
-Ohne Git können Sie weiterhin einen physischen Ordner öffnen und verzeichnisgebundene Unterhaltungen führen, einschließlich einer Bitte an den Agenten um Installationshilfe. Repository-/Worktree-Vorgänge bleiben nicht verfügbar; der Sitzungszugriff bleibt auf genau diesen Ordner begrenzt. Der Ausführungshost des Agenten kann vom Backend-Host abweichen: Installieren Sie Git für das Backend, nicht nur für die Shell des Agenten.
+## Was Sie brauchen {#requirements}
 
-## OpenCode beim ersten Start auswählen {#first-launch}
+- **OpenCode 2.6.7 oder neuer** auf dem Computer, auf dem Ihre Ordner liegen. Neuere [Versionen](opencode.md#versions) funktionieren auch.
+- **Git** auf demselben Computer und in dessen `PATH`, für Worktrees, Änderungen und Commits. CodeNomad enthält es nicht. Ohne Git können Sie trotzdem [mit Agenten sprechen](projects.md#initialize-git).
 
-1. Wählen Sie bei der Einrichtung eine kompatible vorhandene Programmdatei oder nutzen Sie die angebotene OpenCode-Installation.
-2. Prüfen Sie vor dem Öffnen eines Projekts den Laufzeitstatus.
-3. Öffnen Sie **Einstellungen → OpenCode**, um Programmdatei, Installation und gemeinsamen Dienst getrennt zu verwalten.
+Um Git unter Windows zu installieren, verwenden Sie [Git for Windows](https://gitforwindows.org/) und erlauben Sie, dass Git auch von der Befehlszeile und von anderer Software aus genutzt werden kann. Eine nur innerhalb von WSL installierte Kopie zählt nicht. Unter macOS und Linux folgen Sie der [Anleitung von Git](https://git-scm.com/downloads).
 
-CodeNomad bevorzugt kompatible Programmdateien im `PATH` und unterstützt eine ausdrücklich ausgewählte Programmdatei. Startet `PATH` ein älteres OpenCode, bietet die Einrichtung an, ein mit npm installiertes OpenCode 1.x nach Bestätigung zu ersetzen oder OpenCode 2 für CodeNomad neben einer auf anderem Weg erstellten Installation zu installieren, die sie nie verändert; siehe [OpenCode-Einrichtung](opencode.md#select-cli). Das Installieren/Aktualisieren einer CLI startet einen bereits laufenden gemeinsamen Dienst nicht stillschweigend neu. Die [OpenCode-Einrichtung](opencode.md) erläutert Neustart-/Neuladefolgen, WSL und die Sitzungsumgebung.
+Wählen Sie nach der Installation von Git oder nach einer Änderung von `PATH` **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut. Das Fenster zu schließen reicht nicht.
+
+Um CodeNomad selbst zu kompilieren, siehe [Aus dem Quellcode bauen](support.md#build-from-source).
 
 ## Stattdessen einen Browser verwenden {#browser-install}
 
-Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md) für `codenomad-rs` und sein WebAssembly-Paket in `public/`. Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server während der Nutzung laufen.
+Auf einem Server ohne Desktop-App betreiben Sie den [eigenständigen Server](server.md), mit OpenCode und Git auf demselben Rechner. Um einen Computer mit CodeNomad von einem anderen Gerät aus zu erreichen, verwenden Sie die [Fernsteuerung](remote-control.md) oder den [Direktzugriff](remote-access.md).
 
-Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum Koppeln eines Geräts ohne eingehende Ports verwenden Sie die [Fernsteuerung](remote-control.md). Entwicklungs- und Paketierungsbefehle finden Sie unter [Quellcode-Builds](support.md#build-from-source).
+## Umstieg von CodeNomad 1.x {#upgrade-v1}
 
-## Upgrade von CodeNomad 1.x {#upgrade-v1}
+CodeNomad 2 übernimmt Ihre Desktop-Tabs und Einstellungen, ohne Ihre Daten zu löschen. Unter Windows schließt das Installationsprogramm ein laufendes 1.x und ersetzt es samt seiner Verknüpfungen: Speichern Sie zuerst Ihre Arbeit. Einen portablen 1.x-Ordner löschen Sie selbst, sobald CodeNomad 2 funktioniert.
 
-CodeNomad 2.0 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen, migriert Missionen automatisch auf v3 und aktualisiert die gebündelten OpenCode-Plugins beim Verbinden. Unter Windows ersetzt der 2.0-Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald 2.0 läuft.
+Kommen Sie von 2.0.x, lesen Sie [Von CodeNomad 2.0.x aktualisieren](updates.md#from-2-0).

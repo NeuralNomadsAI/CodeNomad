@@ -20,7 +20,7 @@ pub(in crate::shell::notifications) use crate::launcher::desktop_updates::Deskto
 pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
-    measure as measure_notices, open_history, sync_touch, tick as poll_app_notices,
+    local_civil, measure as measure_notices, open_history, sync_touch, tick as poll_app_notices,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::shell::notifications) use messages::desktop_notice;
@@ -500,6 +500,8 @@ pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
         }
     } else {
         codenomad_client::stream::probe_stale();
+        // OpenCode may have been updated or restarted meanwhile.
+        crate::launcher::opencode_update::reread(s);
     }
 }
 

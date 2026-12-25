@@ -2,8 +2,8 @@
 //!
 //! Reads `latest-rune.json` (and `latest-rune.json.sig`) from GitHub Releases, verifies the
 //! minisign Ed25519 signature and SHA-256 digest of the host's `*-server` archive against the
-//! build-pinned `TAURI_UPDATER_PUBKEY`, and atomically replaces `codenomad-rs`, `public/`, and
-//! `plugins/` with automatic rollback on failure.
+//! build-pinned `TAURI_UPDATER_PUBKEY`, and atomically replaces `codenomad-rs` and
+//! `public/` with automatic rollback on failure.
 mod api;
 mod archive;
 mod free;
@@ -671,10 +671,9 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
 
     let staged_bin = stage.join(bin_name);
     let staged_public = stage.join("public");
-    let staged_plugins = stage.join("plugins");
-    if !staged_bin.is_file() || !staged_public.join("index.html").is_file() || !staged_plugins.is_dir() {
+    if !staged_bin.is_file() || !staged_public.join("index.html").is_file() {
         let _ = fs::remove_dir_all(&stage);
-        return Err("server archive is incomplete (missing codenomad-rs, public/index.html, or plugins/)".into());
+        return Err("server archive is incomplete (missing codenomad-rs or public/index.html)".into());
     }
 
     #[cfg(unix)]
@@ -689,9 +688,7 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
     })?;
 
     let target_public = dir.join("public");
-    let target_plugins = dir.join("plugins");
     let backup_public = backup.join("public");
-    let backup_plugins = backup.join("plugins");
     let backup_bin = if cfg!(windows) { exe_path.with_added_extension("old") } else { backup.join(bin_name) };
     #[cfg(windows)]
     let prior = backup.join("previous");
@@ -699,11 +696,10 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
     // Record both halves of the swap: a newly installed directory may have had no predecessor.
     let mut undo: Vec<(&Path, &Path)> = Vec::new();
     let result: Result<(), String> = (|| {
-        for (target, saved) in [(&target_public, &backup_public), (&target_plugins, &backup_plugins)] {
-            if target.try_exists().map_err(|e| format!("inspect {}: {e}", target.display()))? {
-                fs::rename(target, saved).map_err(|e| format!("backup {}: {e}", target.display()))?;
-                undo.push((saved, target));
-            }
+        if target_public.try_exists().map_err(|e| format!("inspect {}: {e}", target_public.display()))? {
+            fs::rename(&target_public, &backup_public)
+                .map_err(|e| format!("backup {}: {e}", target_public.display()))?;
+            undo.push((&backup_public, &target_public));
         }
         #[cfg(windows)]
         if backup_bin.is_file() {
@@ -712,10 +708,8 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
         }
         fs::rename(exe_path, &backup_bin).map_err(|e| format!("backup {}: {e}", exe_path.display()))?;
         undo.push((&backup_bin, exe_path));
-        for (source, target) in [(&staged_public, &target_public), (&staged_plugins, &target_plugins)] {
-            fs::rename(source, target).map_err(|e| format!("install {}: {e}", target.display()))?;
-            undo.push((target, source));
-        }
+        fs::rename(&staged_public, &target_public).map_err(|e| format!("install {}: {e}", target_public.display()))?;
+        undo.push((&target_public, &staged_public));
         fs::rename(&staged_bin, exe_path).map_err(|e| format!("install {}: {e}", exe_path.display()))?;
         Ok(())
     })();

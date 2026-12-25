@@ -33,15 +33,8 @@ struct FakeDaemon {
     task: tokio::task::JoinHandle<()>,
 }
 
-async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> FakeDaemon {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let reloads = Arc::new(AtomicUsize::new(0));
-    let config_directory = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
-    let reported_directory = config_directory.clone();
-    let reload_counter = reloads.clone();
-    let auth =
-        format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
+/// The declared contract CodeNomad admits, with or without configuration reload.
+fn openapi(with_reload: bool) -> Value {
     let body = |field: &str| json!({"requestBody": {"content": {"application/json": {"schema": {"properties": {field: {}}}}}}});
     let mut paths = json!({
         "/api/session/{sessionID}": {"patch": {}},
@@ -57,7 +50,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
     if with_reload {
         paths["/api/location/reload"] = json!({"post": {}});
     }
-    let openapi = json!({
+    json!({
         "paths": paths,
         "components": {"schemas": {
             "Env": {"properties": {"variables": {}}},
@@ -66,7 +59,18 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
             "Session.Message.Compaction.Completed": {"properties": {"metadata": {}}},
         }},
     })
-    .to_string();
+}
+
+async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> FakeDaemon {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let reloads = Arc::new(AtomicUsize::new(0));
+    let config_directory = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+    let reported_directory = config_directory.clone();
+    let reload_counter = reloads.clone();
+    let auth =
+        format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
+    let openapi = openapi(with_reload).to_string();
 
     let task = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -215,8 +219,8 @@ async fn send_json(base: &str, method: Method, uri: &str, body: Option<Value>) -
 #[tokio::test]
 async fn config_files_validate_a_running_daemon_with_an_empty_or_dead_cache() {
     let dir = scratch("cold-config-files");
-    let daemon = spawn_daemon("2.5.0", 111, true).await;
-    let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
+    let daemon = spawn_daemon("2.7.0", 111, true).await;
+    let cli = write_fake_cli(&dir, "opencode-config", "2.7.0");
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
     let global = dir.join("config");
@@ -234,7 +238,7 @@ async fn config_files_validate_a_running_daemon_with_an_empty_or_dead_cache() {
 
     daemon.task.abort();
     let _ = daemon.task.await;
-    let replacement = spawn_daemon("2.5.0", 112, true).await;
+    let replacement = spawn_daemon("2.7.0", 112, true).await;
     let next = dir.join("next-config");
     fs::create_dir(&next).unwrap();
     fs::write(next.join("opencode.json"), r#"{"found":"replacement"}"#).unwrap();
@@ -255,8 +259,8 @@ async fn config_files_validate_a_running_daemon_with_an_empty_or_dead_cache() {
 #[tokio::test]
 async fn config_files_are_unavailable_after_the_daemon_is_retired() {
     let dir = scratch("retired-config-files");
-    let daemon = spawn_daemon("2.5.0", 111, true).await;
-    let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
+    let daemon = spawn_daemon("2.7.0", 111, true).await;
+    let cli = write_fake_cli(&dir, "opencode-config", "2.7.0");
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
     let (app, router) = test_app(&dir, &cli);
@@ -295,10 +299,10 @@ async fn config_files_are_unavailable_after_the_daemon_is_retired() {
 #[tokio::test]
 async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     let dir = scratch("service-route");
-    let first = spawn_daemon("2.5.0", 101, true).await;
-    let second = spawn_daemon("2.5.0", 202, true).await;
-    let no_reload = spawn_daemon("2.5.0", 303, false).await;
-    let cli = write_fake_cli(&dir, "opencode-svc", "2.5.0");
+    let first = spawn_daemon("2.7.0", 101, true).await;
+    let second = spawn_daemon("2.7.0", 202, true).await;
+    let no_reload = spawn_daemon("2.7.0", 303, false).await;
+    let cli = write_fake_cli(&dir, "opencode-svc", "2.7.0");
     fs::write(dir.join("config").join("service.json"), r#"{"password":"secret"}"#).unwrap();
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), "stopped\n").unwrap();
@@ -327,7 +331,7 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["serviceState"], "ready");
     assert_eq!(body["canRestart"], true);
     assert_eq!(body["canReload"], true);
-    assert_eq!(body["daemonVersion"], "2.5.0");
+    assert_eq!(body["daemonVersion"], "2.7.0");
     assert_eq!(app.native.endpoint().unwrap().pid, 101);
     let level = || {
         let level = fs::read_to_string(dir.join("level.log")).unwrap().trim().to_owned();
@@ -368,8 +372,8 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(status, Status::BAD_GATEWAY);
     assert_eq!(body, json!({"error": "service_activation_failed"}));
 
-    // Downgrade refusal: CLI 2.4.2 cannot restart a running 2.5.0 daemon.
-    let older_cli = write_fake_cli(&dir, "opencode-old", "2.4.2");
+    // Downgrade refusal: CLI 2.6.7 cannot restart a running 2.7.0 daemon.
+    let older_cli = write_fake_cli(&dir, "opencode-old", "2.6.7");
     let (status, _) =
         send_json(&base, Method::PATCH, "/api/storage/config/server", Some(json!({"opencodeBinary": older_cli}))).await;
     assert_eq!(status, Status::OK);
@@ -389,10 +393,10 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
 async fn server_config_patch_hot_adopts_opencode_binary_without_restarting_daemon() {
     let dir_a = scratch("hot-adopt-a");
     let dir_b = scratch("hot-adopt-b");
-    let daemon_a = spawn_daemon("2.5.0", 11, true).await;
-    let daemon_b = spawn_daemon("2.5.0", 22, true).await;
-    let cli_a = write_fake_cli(&dir_a, "opencode-a", "2.5.0");
-    let cli_b = write_fake_cli(&dir_b, "opencode-b", "2.5.0");
+    let daemon_a = spawn_daemon("2.7.0", 11, true).await;
+    let daemon_b = spawn_daemon("2.7.0", 22, true).await;
+    let cli_a = write_fake_cli(&dir_a, "opencode-a", "2.7.0");
+    let cli_b = write_fake_cli(&dir_b, "opencode-b", "2.7.0");
     for (dir, daemon) in [(&dir_a, &daemon_a), (&dir_b, &daemon_b)] {
         fs::write(dir.join("password.txt"), "secret\n").unwrap();
         fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
@@ -423,7 +427,7 @@ async fn server_config_patch_hot_adopts_opencode_binary_without_restarting_daemo
 #[tokio::test]
 async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
     let dir = scratch("meta-stable");
-    let cli = write_fake_cli(&dir, "opencode-meta", "2.5.0");
+    let cli = write_fake_cli(&dir, "opencode-meta", "2.7.0");
     let config_path = dir.join("config.yaml");
     fs::write(&config_path, "server:\n  updateFeed: stable\n").unwrap();
     let settings = settings::Settings::new(settings::document::Location::resolve(config_path.to_str().unwrap()));
@@ -690,7 +694,7 @@ async fn service_route_coalesces_identical_actions_and_rejects_conflicting_concu
                 let (status, body) = if !head.contains(&auth.to_ascii_lowercase()) {
                     ("401 Unauthorized", String::new())
                 } else if head.starts_with("get /api/info ") {
-                    ("200 OK", json!({"version": "2.5.0", "pid": 555, "urls": []}).to_string())
+                    ("200 OK", json!({"version": "2.7.0", "pid": 555, "urls": []}).to_string())
                 } else if head.starts_with("get /openapi.json ") {
                     ("200 OK", openapi)
                 } else if head.starts_with("post /api/location/reload ") {
@@ -715,7 +719,7 @@ async fn service_route_coalesces_identical_actions_and_rejects_conflicting_concu
         }
     });
 
-    let cli = write_fake_cli(&dir, "opencode-coal", "2.5.0");
+    let cli = write_fake_cli(&dir, "opencode-coal", "2.7.0");
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
     fs::write(dir.join("start.txt"), format!("{url}\n")).unwrap();
@@ -797,7 +801,7 @@ async fn service_and_update_enforce_fastify_1mib_limit_reject_3xx_reload_and_hon
             let reply = if !head.contains(&auth.to_ascii_lowercase()) {
                 "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
             } else if head.starts_with("get /api/info ") {
-                let body = json!({"version": "2.5.0", "pid": 888, "urls": []}).to_string();
+                let body = json!({"version": "2.7.0", "pid": 888, "urls": []}).to_string();
                 format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -817,8 +821,8 @@ async fn service_and_update_enforce_fastify_1mib_limit_reject_3xx_reload_and_hon
         }
     });
 
-    let pinned_cli = write_fake_cli(&dir, "opencode-pinned", "2.5.0");
-    let other_cli = write_fake_cli(&dir, "opencode-other", "2.4.2");
+    let pinned_cli = write_fake_cli(&dir, "opencode-pinned", "2.7.0");
+    let other_cli = write_fake_cli(&dir, "opencode-other", "2.6.7");
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), format!("{redirect_url}\n")).unwrap();
     let (app, router) = test_app(&dir, &pinned_cli);
@@ -876,7 +880,7 @@ async fn service_and_update_enforce_fastify_1mib_limit_reject_3xx_reload_and_hon
     let (status, body) = send_json(&base, Method::GET, "/api/opencode/update", None).await;
     assert_eq!(status, Status::OK);
     assert_eq!(body["binaryPath"], pinned_cli);
-    assert_eq!(body["currentVersion"], "2.5.0");
+    assert_eq!(body["currentVersion"], "2.7.0");
 
     server.abort();
     daemon.abort();
@@ -884,20 +888,14 @@ async fn service_and_update_enforce_fastify_1mib_limit_reject_3xx_reload_and_hon
 }
 
 #[tokio::test]
-async fn an_ownership_probe_never_starts_opencode() {
+async fn asking_whether_a_conversation_is_here_never_starts_opencode() {
     let dir = scratch("probe-never-starts");
-    let cli = write_fake_cli(&dir, "opencode-probe", "2.5.0");
+    let cli = write_fake_cli(&dir, "opencode-probe", "2.7.0");
     fs::write(dir.join("password.txt"), "secret\n").unwrap();
     fs::write(dir.join("status.txt"), "stopped\n").unwrap();
     fs::write(dir.join("config").join("service.json"), r#"{"password":"secret"}"#).unwrap();
     let (app, _router) = test_app(&dir, &cli);
-    let request = axum::extract::Request::post(crate::automation::PATH)
-        .header("content-type", "application/json")
-        .header("x-codenomad-automation-token", app.bridge_token.as_ref().unwrap())
-        .body(axum::body::Body::from(json!({"mode":"direct-probe", "sessionID":"ses_probe"}).to_string()))
-        .unwrap();
-    let response = crate::automation::handle(axum::extract::State(app.clone()), request).await;
-    assert_eq!(response.status(), Status::NOT_FOUND);
+    assert!(!crate::automation::reaches(&app, "ses_probe").await);
     assert!(app.native.endpoint().is_none());
     assert!(!dir.join("start.log").exists());
     let _ = fs::remove_dir_all(dir);

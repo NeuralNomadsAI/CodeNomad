@@ -7,6 +7,7 @@ pub(crate) mod catalog;
 mod discovery;
 mod doc;
 pub(crate) mod engine;
+mod git_versions;
 mod json_utf16;
 mod order;
 pub(crate) use order::matches_selector;

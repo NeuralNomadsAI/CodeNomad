@@ -4,7 +4,7 @@ use super::{
     catalog::CatalogueSource,
     package::archive,
     routes, routes_from,
-    store::{STORE, STORE_CACHE, STORE_LOCK, agents_lease, store},
+    store::{STORE, STORE_CACHE, STORE_LOCK, agent_files, store},
     tests::{manifest, zip},
 };
 use crate::{
@@ -219,17 +219,17 @@ async fn an_enabled_package_lends_its_agents_to_the_lease_but_never_to_its_panel
     let install =
         json!({"archiveBase64": STANDARD.encode(&bytes), "digest": exact, "installed": null, "acknowledged": true});
     reply(client.post(&url).json(&install), Status::OK).await;
-    assert_eq!(agents_lease(&app), "", "a disabled package lends nothing");
+    let lent = || Value::Object(agent_files(&app).unwrap().1);
+    assert_eq!(lent(), json!({}), "a disabled package lends nothing");
     let enable = |enabled: bool| {
         client.patch(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact, "enabled": enabled}))
     };
     reply(enable(true), Status::OK).await;
-    let lease: Value = serde_json::from_str(&agents_lease(&app)).unwrap();
-    assert_eq!(lease, json!({"version": 1, "opencode": {"agents/design.md": agent}}));
+    assert_eq!(lent(), json!({"agents/design.md": agent}));
     let sources = reply(client.get(format!("{url}/neuralnomads.design/sources?digest={exact}")), Status::OK).await;
     assert_eq!(sources, json!({"files": {"init.js": "module.exports = {};"}}));
     reply(enable(false), Status::OK).await;
-    assert_eq!(agents_lease(&app), "");
+    assert_eq!(lent(), json!({}));
 }
 
 #[tokio::test]

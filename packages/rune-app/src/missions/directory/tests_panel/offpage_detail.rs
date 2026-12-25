@@ -1,15 +1,14 @@
 use super::super::{
-    tests::{find_key, page, panel, summary},
+    tests::{find_key, page, panel, snapshot, summary},
     *,
 };
 
 #[test]
 fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detail() {
-    use crate::missions::{detail::Snapshot, one_time::Mode, panel_body, task_rows::TaskRows};
-    use codenomad_client::missions::{MapHeader, Template};
+    use crate::missions::{one_time::Mode, panel_body};
+    use codenomad_client::missions::Template;
     use rune::{Env, Runtime};
     use serde_json::json;
-    use std::rc::Rc;
 
     struct Harness {
         panel: Panel,
@@ -25,11 +24,7 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     let mut state = panel();
     state.visible = true;
     state.supported = Some(true);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "v1", 0, 2, vec![summary("m-onpage", "On-page")]),
-    ));
+    assert!(state.accept(page("project", vec![summary("m-onpage", "On-page")])));
     // 1. On-page active Mission without loaded detail keeps Edit disabled so Edit never opens
     // with guessed Custom/Native/None defaults before detail arrives.
     state.selected = Some("m-onpage".into());
@@ -65,28 +60,19 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
 
     // 2. Off-page selected Mission (absent from summaries) with loaded detail enables both
     // Open Conversation and Edit using the detail snapshot's coordinator, status, and template.
-    let header: MapHeader = serde_json::from_value(json!({
+    let header = json!({
         "root": {
-            "version": 1, "id": "m-offpage", "projectID": "project", "projectCanonical": "/fixture",
+            "id": "m-offpage", "projectID": "project", "projectCanonical": "/fixture",
             "title": "Off-page Debug", "excerpt": "Off-page Debug", "template": "debug",
             "status": "active", "runState": "running",
-            "coordinatorSessionId": "ses_offpage", "revision": 9, "createdAt": 1, "updatedAt": 2,
-            "historyTruncated": false, "bodies": {}
-        },
-        "collections": {},
-        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
-    }))
-    .unwrap();
+            "coordinatorSessionId": "ses_offpage", "revision": 9
+        }
+    });
+    let detail = snapshot(header, vec![], vec![]);
     rt.update(|h, _| {
         h.panel.selected = Some("m-offpage".into());
         h.panel.overflow_menu_open = false;
-        h.panel.detail.snapshot = Some(Snapshot {
-            header,
-            tasks: Rc::new(TaskRows::new(vec![])),
-            reports: Default::default(),
-            end: 0,
-            attention_end: 0,
-        });
+        h.panel.detail.snapshot = Some(detail);
     });
     rt.frame(0.02);
 
@@ -166,18 +152,15 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     // 3. When selected_summary has a strictly newer revision than detail.snapshot, one-time Edit
     // stays disabled and open_edit_mission refuses to stamp the newer summary revision onto stale
     // detail fields.
-    let stale_detail: MapHeader = serde_json::from_value(json!({
+    let header = json!({
         "root": {
-            "version": 1, "id": "m-stale", "projectID": "project", "projectCanonical": "/fixture",
+            "id": "m-stale", "projectID": "project", "projectCanonical": "/fixture",
             "title": "Stale Rev 8", "excerpt": "Stale Rev 8", "template": "debug",
             "status": "active", "runState": "running",
-            "coordinatorSessionId": "ses_stale", "revision": 8, "createdAt": 1, "updatedAt": 2,
-            "historyTruncated": false, "bodies": {}
-        },
-        "collections": {},
-        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
-    }))
-    .unwrap();
+            "coordinatorSessionId": "ses_stale", "revision": 8
+        }
+    });
+    let stale_detail = snapshot(header, vec![], vec![]);
     let mut newer_summary = summary("m-stale", "Newer Rev 10");
     newer_summary.revision = 10;
     rt.update(|h, _| {
@@ -185,13 +168,7 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
         h.panel.summaries = vec![newer_summary];
         h.panel.selected = Some("m-stale".into());
         h.panel.overflow_menu_open = true;
-        h.panel.detail.snapshot = Some(Snapshot {
-            header: stale_detail,
-            tasks: Rc::new(TaskRows::new(vec![])),
-            reports: Default::default(),
-            end: 0,
-            attention_end: 0,
-        });
+        h.panel.detail.snapshot = Some(stale_detail);
     });
     rt.frame(0.02);
     let stale_tree = rt.accessibility_json();

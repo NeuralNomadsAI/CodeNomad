@@ -1,71 +1,64 @@
-# CodeNomad のインストール
+# CodeNomad をインストールする
 
-`codenomad-rs` 同梱のデスクトップアプリをインストールするか、稼働中のホストに[モバイルクライアント](mobile.md)を接続するか、[スタンドアロンサーバー](server.md)を起動します。共有サービスと履歴は OpenCode が管理します。
+アプリをインストールし、OpenCode の準備を確認して、最初のフォルダーを開きます。お使いのシステム用のファイルは [ダウンロード](download.md) から入手してください。
 
-## デスクトップ版のダウンロード {#desktop-downloads}
+## アプリをインストールする {#desktop-downloads}
 
-1. [ダウンロードページ](download.md)または [GitHub リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases)を開きます。
-2. お使いの OS とプロセッサーに合うパッケージを選びます。
-3. インストーラーを実行する、アーカイブを展開する、または AppImage に実行権限を付与して、CodeNomad を起動します。
+| お使いのシステム | 手順 |
+| --- | --- |
+| Windows | インストーラーを実行します。 |
+| macOS | アーカイブを展開して `CodeNomad.app` を開きます。macOS にブロックされた場合は、[デスクトップアプリが起動しない](troubleshooting.md#desktop-launch) を参照してください。 |
+| Linux | [AppImage に実行権限を付けて](#linux-install)、実行します。 |
+| Android | [APK をインストール](mobile.md#android-app)してから、CodeNomad を実行しているコンピューターとペアリングします。 |
+| iPhone、iPad | iOS 16 以降が必要です。[アプリをサイドロード](mobile.md#ios-app)してから、同じ方法でペアリングします。 |
 
-| プラットフォーム | パッケージ | アーキテクチャ | プラットフォームの注意事項 |
-| --- | --- | --- | --- |
-| Windows | インストーラー（`CodeNomad-windows-x64-<version>-setup.exe`） | x64 | Windows 10 以降。埋め込みプレビューは WebView2 を使用します。 |
-| macOS | アーカイブ（`CodeNomad-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon（`arm64`）、Intel（`x64`） | `CodeNomad.app` を展開します。埋め込みプレビューは WKWebView を使用します（macOS 14 以降ではプロファイル単位のストア）。 |
-| Linux | AppImage（`CodeNomad-linux-<arch>-<version>.AppImage`） | x64、arm64 | Ubuntu 22.04（`x64`、glibc 2.35 以降）および Ubuntu 24.04（`arm64`、glibc 2.39 以降）でビルド。Vulkan/OpenGL ドライバーと、埋め込みプレビュー用の WebKitGTK 4.1 が必要です。 |
-| Android | 署名済み APK（`CodeNomad-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md#android-app)を参照）。 |
-| iPhone、iPad | 未署名アプリ(`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 以降。Apple アカウントで署名するサイドロードツールでインストールします。リモートクライアントです([モバイルアクセス](mobile.md#ios-app)を参照)。 |
+Windows、macOS、Linux のアプリには CodeNomad サーバーが含まれていて、Node.js も npm も不要です。OpenCode と Git は別にインストールします。[Web プレビューとエージェントのブラウザー操作](browser-sidecars.md#signins-automation) はシステムによって異なります。
 
-デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
+## Linux にインストールする {#linux-install}
 
-確認済みのダウンロードが起動時にブロックされる場合は、[プラットフォーム別のトラブルシューティング](troubleshooting.md#desktop-launch)を参照してください。警告を回避するためだけに、信頼できないアーカイブを実行しないでください。
-
-## Linux へのインストール {#linux-install}
-
-ダウンロードした AppImage があるフォルダーで、実際のアーキテクチャ（`x64` または `arm64`）とバージョンに置き換えて実行します。
+ダウンロード先のフォルダーで、実際のプロセッサー（`x64` または `arm64`）とバージョンを指定して実行します。
 
 ```sh
 chmod +x CodeNomad-linux-x64-<version>.AppImage
 ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
-FUSE が利用できない場合は、AppImage の展開・実行モードを使用します。
+FUSE がない場合は、次のように実行します。
 
 ```sh
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux のグラフィックスドライバーや FUSE による起動問題については、[Linux のグラフィックスと FUSE](troubleshooting.md#linux-graphics)を参照してください。
+画面表示や FUSE のエラーは、[Linux のグラフィックと FUSE](troubleshooting.md#linux-graphics) を参照してください。
 
-## 要件 {#requirements}
+## 初回の起動 {#first-launch}
 
-| 要件 | 必要な場所 | 現在の要件 |
-| --- | --- | --- |
-| OpenCode CLI | 該当する場合は選択した WSL ディストリビューションを含む、選択した実行ホスト | 最低 **2.4.2**。推奨／検証済みの対象は **2.6.7**。新しいバージョンやカスタム版は、未テストという理由で禁止せず、契約を検証します。 |
-| Git | CodeNomad バックエンドのアカウントの `PATH` | リポジトリの識別、Git 操作、ワークツリーに必要です。CodeNomad には同梱されません。 |
-| ワークスペースフォルダー | バックエンドからアクセスできるディスク | 明示的に開いた物理フォルダー。リモートブラウザーやスマートフォンから推測した端末ローカルのフォルダーではありません。 |
-| ビルドツールチェーン *(ソースビルドのみ)* | ビルドホスト | Rust `1.99.1`、Git、およびバンドルやヘルプスクリプト用に `.opencode-bun` で固定された OpenCode 内蔵の Bun。[ソースからビルドする](support.md#build-from-source)を参照してください。デスクトップリリース、スタンドアロンの `codenomad-rs` バイナリ、ソースビルドには Node.js や npm は不要です。 |
+1. **OpenCode を確認します。** **設定 → OpenCode** を開きます。OpenCode がない場合は、**OpenCode をインストールして起動** を選びます。お使いの OpenCode が 2.6.7 より古い場合は、そこに表示される更新か置き換えを利用してください。
+2. Git がなければ **Git をインストール** します（[必要なもの](#requirements) を参照）。
+3. **設定 → プロバイダー** で **モデルのプロバイダーを接続** します。[プロバイダーを接続する](providers.md#connect) を参照してください。
+4. **フォルダーを開きます。** 空のタブの **参照** で **このコンピューター** を選び、プロジェクトのフォルダーを指定して **開く** を選びます。
 
-Windows では、コマンドライン／サードパーティーからのアクセスを有効にして [Git for Windows](https://gitforwindows.org/) をインストールしてください。ユーザーが書き込めるユーザー単位のインストールで十分です。macOS/Linux では、[Git のプラットフォーム別手順](https://git-scm.com/downloads)を使用してください。
+次に **新しいセッション** を選んで、[会話](conversations.md) を始めます。
 
-`PATH` を変更した後は、デスクトップアプリを完全に終了して再起動するか、意図したアカウントでスタンドアロンバックエンドを再起動します。ブラウザーを再読み込みしても、バックエンドの環境は更新されません。WSL 内だけにある Git では、Windows バックエンドの Git 要件を満たせません。
+OpenCode が古くてフォルダーが開けない場合は、**OpenCode 設定を開く** を選んで更新し、**再試行** を選びます。使うインストールを指定したり、OpenCode サービスを再起動したりするには、[OpenCode のセットアップ](opencode.md) を参照してください。
 
-Git がなくても、物理フォルダーを開き、エージェントにインストールの支援を頼むなど、ディレクトリ専用の会話を利用できます。リポジトリ／ワークツリー操作は利用できず、セッションへのアクセスはそのフォルダーのみに制限されます。エージェントの実行ホストとバックエンドホストは異なる場合があるため、エージェントのシェルだけでなく、バックエンド用に Git をインストールしてください。
+## 必要なもの {#requirements}
 
-## 初回起動時に OpenCode を選ぶ {#first-launch}
+- フォルダーがあるコンピューターに **OpenCode 2.6.7 以降**。より新しい [バージョン](opencode.md#versions) も使えます。
+- ワークツリー、変更、コミットのために、同じコンピューターに **Git** があり、`PATH` が通っていること。CodeNomad には含まれていません。Git がなくても [エージェントとの会話](projects.md#initialize-git) はできます。
 
-1. セットアップで、互換性のある既存の実行ファイルを選ぶか、提示された OpenCode のインストール操作を使用します。
-2. プロジェクトを開く前にランタイムの状態を確認します。
-3. 実行ファイル、インストール、共有サービスを個別に管理するには **設定 → OpenCode** を開きます。
+Windows に Git を入れるには、[Git for Windows](https://gitforwindows.org/) を使い、コマンドラインとほかのソフトウェアからの利用を許可してください。WSL の中だけに入っているものは対象になりません。macOS と Linux では [Git の手順](https://git-scm.com/downloads) に従ってください。
 
-CodeNomad は、互換性のある `PATH` 上の実行ファイルを優先し、明示的に選択した実行ファイルもサポートします。`PATH` から古い OpenCode が起動する場合、セットアップは、npm でインストールされた OpenCode 1.x を確認後に置き換えるか、別の方法で行われたインストールの横に CodeNomad 用の OpenCode 2 をインストールするかを提案します。後者の既存インストールが変更されることはありません。[OpenCode のセットアップ](opencode.md#select-cli)を参照してください。CLI をインストール／更新しても、実行中の共有サービスが無断で再起動されることはありません。再起動／再読み込みの影響、WSL、セッション環境については、[OpenCode のセットアップ](opencode.md)を参照してください。
+Git をインストールしたり `PATH` を変えたりした後は、**ファイル → 完全に終了** を選んでから、CodeNomad を開き直してください。ウィンドウを閉じるだけでは反映されません。
 
-## ブラウザーを使う {#browser-install}
+CodeNomad を自分でコンパイルする場合は、[ソースからビルドする](support.md#build-from-source) を参照してください。
 
-ホストに Git と OpenCode をインストールし、`codenomad-rs` と `public/` の WebAssembly UI バンドルを使う[サーバー起動手順](server.md)に従います。ホスト上では表示されたループバック HTTP URL、別の端末ではトンネルまたは直接 HTTPS のペアリングリンクを使います。利用中はバックエンドを稼働させます。
+## ブラウザーで使う {#browser-install}
 
-ポート、バインド、TLS については、[直接アクセス](remote-access.md)を参照してください。受信ポートを開かずに端末をペアリングするには、[リモートコントロール](remote-control.md)を使用します。開発やパッケージ化のコマンドは、[ソースビルド](support.md#build-from-source)を参照してください。
+デスクトップアプリがないサーバーでは、[スタンドアロンサーバー](server.md) を実行し、同じマシンに OpenCode と Git を入れます。CodeNomad を実行しているコンピューターに別の端末から接続するには、[リモートコントロール](remote-control.md) か [直接アクセス](remote-access.md) を使います。
 
 ## CodeNomad 1.x からのアップグレード {#upgrade-v1}
 
-CodeNomad 2.0 はユーザーデータを削除せずに既存のタブと設定を引き継ぎ、ミッションを自動で v3 へ移行し、接続時に同梱の OpenCode プラグインを更新します。Windows では 2.0 インストーラーが既存の 1.x インストールとショートカットを置き換えます。ポータブル版 1.x のアーカイブがある場合は、2.0 の起動後に手動で削除してください。
+CodeNomad 2 は、データを削除せずに、デスクトップのタブと設定を引き継ぎます。Windows では、インストーラーが実行中の 1.x を終了し、1.x 本体とそのショートカットを置き換えます。先に作業を保存してください。ポータブル版 1.x のフォルダーは、CodeNomad 2 が動作することを確認してから自分で削除してください。
+
+2.0.x から更新する場合は、[CodeNomad 2.0.x からの更新](updates.md#from-2-0) を読んでください。

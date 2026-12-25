@@ -50,7 +50,7 @@ pub(super) struct Dialog {
 
 /// The current project's connection, when its server can import.
 fn project(s: &State) -> Option<Backend> {
-    if s.screen.is_launcher() || launcher_replaces_project(s) {
+    if launcher_replaces_project(s) {
         return None;
     }
     let launcher = s.screen.launcher()?;
@@ -202,7 +202,14 @@ fn dismiss(s: &mut State, tx: &mut Tx) {
 }
 
 fn submit(s: &mut State, tx: &mut Tx) {
-    let Some(dialog) = s.command_palette.import.take_if(|d| !d.sending()) else {
+    // Like a click on a listed conversation, Open does nothing while another load runs.
+    let busy = !crate::launcher::can_change_session(s)
+        || s.screen.launcher().is_some_and(|l| !l.can_select_session());
+    let Some(dialog) = s
+        .command_palette
+        .import
+        .take_if(|d| !d.sending() && (d.openable().is_none() || !busy))
+    else {
         return;
     };
     let session = dialog.openable().map(str::to_owned);

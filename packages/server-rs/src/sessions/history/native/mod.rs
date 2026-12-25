@@ -1,10 +1,15 @@
-//! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
-//! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]).
-//! Opens a single read-only transaction and falls back silently to the bundled plugin on any
-//! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
+//! Read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
+//! (`outline`, `outlinePreview`, `window`), and the history searches ([`search`]), `sessionAttachment`
+//! download, image gallery, media undo check and Images conversation ([`lookup`]). Opens a single
+//! read-only transaction and gives no answer on any binding doubt, unknown schema, SQLite busy/I/O
+//! error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
+mod cleanup;
+mod gallery;
+mod gallery_image;
+mod js;
 pub(crate) mod layout;
+mod lookup;
 pub(crate) mod media;
 pub(crate) mod media_stream;
 mod outline_cache;
@@ -15,10 +20,14 @@ pub(crate) mod parse_fields;
 pub(crate) mod preview;
 pub(crate) mod preview_parse;
 pub(crate) mod project;
+mod proof;
 pub(crate) mod search;
+#[cfg(test)]
+mod search_tool_tests;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
+mod unreadable;
 pub(crate) mod user_files;
 pub(crate) mod window;
 mod window_assemble;
@@ -37,13 +46,19 @@ mod window_tests;
 mod window_usage;
 pub(crate) mod witness;
 
+pub(crate) use cleanup::serve;
 pub(super) use layout::LayoutMode;
 
 use binding::{
-    BindingCache, CachedCandidate, EndpointKey, FileIdentity, blobs_dir_from_env, channel_from_version,
-    database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
+    BindingCache, CachedCandidate, EndpointKey, FileIdentity, candidates, channel_from_version, is_lasting_fallback,
+    is_loopback_url,
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
+pub(crate) use lookup::SLOT_WAIT;
+pub(super) use lookup::attachment;
+pub(super) use lookup::fork_boundary;
+pub(crate) use lookup::{images, images_conversation, outline_preview};
+use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
 use serde_json::Value;
@@ -51,20 +66,16 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
 };
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
+pub(super) use unreadable::unreadable;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 pub(super) use window_filter::WindowFilter;
-use witness::{
-    MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix,
-    verify_message_head, verify_session_row,
-};
+use witness::{SessionWitness, check_after_updated, verify_session_row};
 
 const MAX_OUTLINE_BYTES: usize = 24 * 1024 * 1024;
-const HEAD_WITNESS_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum NativeRequestKind {
@@ -80,14 +91,6 @@ enum NativeRequest {
 }
 
 impl NativeRequest {
-    fn session_id(&self) -> &str {
-        match self {
-            Self::Outline(r) => &r.session_id,
-            Self::OutlinePreview(r) => &r.session_id,
-            Self::Window(r) => &r.session_id,
-        }
-    }
-
     fn label(&self) -> &'static str {
         match self {
             Self::Outline(_) => "outline",
@@ -110,8 +113,6 @@ impl NativeRequestKind {
 pub(super) struct NativeTicket {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
-    file_id: FileIdentity,
-    cold_bound: bool,
 }
 
 pub(super) struct NativePlan {
@@ -120,9 +121,7 @@ pub(super) struct NativePlan {
     blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
     witness: SessionWitness,
-    head_witness: Option<MessageHeadWitness>,
     req: NativeRequest,
-    cold_bound: bool,
 }
 
 pub(super) enum NativeOutcome {
@@ -136,7 +135,7 @@ fn binding_cache() -> &'static Mutex<BindingCache> {
     CACHE.get_or_init(|| Mutex::new(BindingCache::default()))
 }
 
-fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
+pub(super) fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
     static LOGGED: OnceLock<Mutex<(u64, HashSet<(&'static str, &'static str)>)>> = OnceLock::new();
     let mut guard =
         LOGGED.get_or_init(|| Mutex::new((u64::MAX, HashSet::new()))).lock().unwrap_or_else(|e| e.into_inner());
@@ -223,12 +222,20 @@ fn parse_request(input: &Value, kind: NativeRequestKind) -> Option<NativeRequest
     }
 }
 
+/// The file to prove for this endpoint. When two could be its database, the proof chooses here: it
+/// is waited for until `choose_by`, after `before_proof`. Without `choose_by` no proof is waited for,
+/// and a choice not made yet is an error.
 async fn resolve_or_cached_candidate(
     app: &crate::App,
-    endpoint: &crate::opencode::Endpoint,
+    endpoint: &Arc<crate::opencode::Endpoint>,
     endpoint_key: &EndpointKey,
+    choose_by: Option<Instant>,
+    before_proof: impl FnOnce(),
 ) -> Result<(PathBuf, Option<PathBuf>, FileIdentity), &'static str> {
-    let cached = binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key);
+    let cached = match crate::bench::fixture_database() {
+        Some(db_path) => Some(CachedCandidate::Resolved { db_path, blobs_dir: None }),
+        None => binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key),
+    };
     match cached {
         Some(CachedCandidate::LastingFallback(cause)) => return Err(cause),
         Some(CachedCandidate::Resolved { db_path, blobs_dir }) => {
@@ -256,92 +263,89 @@ async fn resolve_or_cached_candidate(
     };
     let isolated = crate::bench::isolated_opencode();
     let config_path = app.native.config_path();
-    let (canonical_path, blobs_dir, file_id) = tokio::task::spawn_blocking(move || {
+    let own = std::env::var("OPENCODE_DB").ok();
+    let (usual, named) = tokio::task::spawn_blocking(move || {
         let env = if isolated {
             std::env::vars().collect()
         } else {
             crate::opencode::launch::daemon_environment_from_config(config_path.as_deref())
                 .map_err(|_| "daemon_env_unavailable")?
         };
-        let candidate = database_path_from_env(&env, &channel).ok_or("candidate_path_unavailable")?;
-        let (canonical, file_id) = validate_local_regular_file(&candidate).ok_or("candidate_not_local_regular_file")?;
-        let blobs_dir = blobs_dir_from_env(&env, &canonical);
-        Ok::<_, &'static str>((canonical, blobs_dir, file_id))
+        candidates(env, own, &channel)
     })
     .await
     .map_err(|_| "candidate_resolve_join")??;
+    let found = match named {
+        Some(named) => {
+            let deadline = choose_by.ok_or("candidate_undecided")?;
+            before_proof();
+            proof::of_two(app, endpoint, endpoint_key, usual, named, deadline).await?
+        }
+        None => usual,
+    };
 
     binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(
         endpoint_key.clone(),
-        CachedCandidate::Resolved { db_path: canonical_path.clone(), blobs_dir: blobs_dir.clone() },
+        CachedCandidate::Resolved { db_path: found.path.clone(), blobs_dir: found.blobs_dir.clone() },
     );
-    Ok((canonical_path, blobs_dir, file_id))
+    Ok((found.path, found.blobs_dir, found.file_id))
+}
+
+/// The cache folder of the OpenCode this server starts, where it keeps the packages it installs. Reads the profile.
+pub(crate) fn cache_directory(config_path: Option<&std::path::Path>) -> Option<PathBuf> {
+    let env = if crate::bench::isolated_opencode() {
+        std::env::vars().collect()
+    } else {
+        crate::opencode::launch::daemon_environment_from_config(config_path).ok()?
+    };
+    binding::opencode_cache_dir(&env)
 }
 
 /// The database of this OpenCode, when it runs on this machine.
-pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpoint) -> Result<PathBuf, &'static str> {
+pub(crate) async fn database(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+) -> Result<PathBuf, &'static str> {
     let key = EndpointKey {
         url: endpoint.url.as_str().to_owned(),
         pid: endpoint.pid,
         version: endpoint.version.clone(),
         generation: app.native.generation(),
     };
-    Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
+    let deadline = Instant::now() + proof::PROOF_LIMIT;
+    Ok(resolve_or_cached_candidate(app, endpoint, &key, Some(deadline), || {}).await?.0)
 }
 
-async fn fetch_message_head(
+/// The database this daemon has shown it writes, where [`database`] can name a file it only expects.
+pub(crate) async fn proven_database(
     app: &crate::App,
-    endpoint: &crate::opencode::Endpoint,
-    session_id: &str,
-    deadline: Instant,
-) -> Option<MessageHeadWitness> {
-    let mut url = endpoint.url.clone();
-    url.path_segments_mut().ok()?.clear().extend(["api", "session", session_id, "message"]);
-    url.query_pairs_mut().append_pair("limit", "1").append_pair("order", "desc");
-
-    let left = deadline.saturating_duration_since(Instant::now());
-    let timeout = left.min(HEAD_WITNESS_TIMEOUT);
-    if timeout.is_zero() {
-        return None;
-    }
-    let mut response = app
-        .native
-        .client_for(endpoint)
-        .get(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(timeout)
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut buf = Vec::with_capacity(4096);
-    let mut complete = true;
-    let read_deadline = Instant::now() + timeout;
-    loop {
-        let step_left = read_deadline.saturating_duration_since(Instant::now());
-        if step_left.is_zero() {
-            return None;
-        }
-        match tokio::time::timeout(step_left, response.chunk()).await {
-            Ok(Ok(Some(chunk))) => {
-                let room = MESSAGE_HEAD_PREFIX_BYTES.saturating_sub(buf.len());
-                if chunk.len() <= room {
-                    buf.extend_from_slice(&chunk);
-                } else {
-                    buf.extend_from_slice(&chunk[..room]);
-                    complete = false;
-                    break;
-                }
-            }
-            Ok(Ok(None)) => break,
-            _ => return None,
-        }
-    }
-    parse_message_head_prefix(&buf, complete)
+    endpoint: &Arc<crate::opencode::Endpoint>,
+) -> Result<PathBuf, &'static str> {
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: app.native.generation(),
+    };
+    let deadline = Instant::now() + proof::PROOF_LIMIT;
+    let (path, _, file_id) = resolve_or_cached_candidate(app, endpoint, &key, Some(deadline), || {}).await?;
+    proof::ensure(app, endpoint, &key, &path, &file_id, deadline).await?;
+    Ok(path)
 }
 
+/// Names the database of `native`'s daemon, as discovery would.
+#[cfg(test)]
+pub(crate) fn name_test_database(native: &crate::opencode::Native, db_path: PathBuf) {
+    let endpoint = native.endpoint().expect("test endpoint");
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: native.generation(),
+    };
+    let found = CachedCandidate::Resolved { db_path, blobs_dir: None };
+    binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(key, found);
+}
 /// Drops/cancels a running SQLite statement via `rusqlite::InterruptHandle` if the request future
 /// is dropped (client disconnect, timeout, or daemon retirement).
 struct InterruptGuard {
@@ -369,6 +373,7 @@ pub(super) async fn prepare(
     input: &Value,
     kind: NativeRequestKind,
     deadline: Instant,
+    before_proof: impl FnOnce(),
 ) -> Option<NativePlan> {
     let generation = app.native.generation();
     let label = kind.label();
@@ -381,14 +386,21 @@ pub(super) async fn prepare(
         version: placement.endpoint.version.clone(),
         generation,
     };
-    let (canonical_path, blobs_dir, file_id) =
-        match resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key).await {
-            Ok(found) => found,
-            Err(cause) => {
-                record_fallback(&endpoint_key, label, cause);
-                return None;
-            }
-        };
+    let mut before_proof = Some(before_proof);
+    let mut release = || {
+        if let Some(release) = before_proof.take() {
+            release();
+        }
+    };
+    let found =
+        resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key, Some(deadline), &mut release).await;
+    let (canonical_path, blobs_dir, file_id) = match found {
+        Ok(found) => found,
+        Err(cause) => {
+            record_fallback(&endpoint_key, label, cause);
+            return None;
+        }
+    };
     let Some(req) = parse_request(input, kind) else {
         log_fallback_once(generation, label, "invalid_native_input");
         return None;
@@ -401,33 +413,18 @@ pub(super) async fn prepare(
         log_fallback_once(generation, label, "session_id_mismatch");
         return None;
     }
-    let cached =
-        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &canonical_path, &file_id);
-
-    let head_witness = if cached {
-        None
-    } else {
-        match fetch_message_head(app, &placement.endpoint, session_id, deadline).await {
-            Some(head) => Some(head),
-            None => {
-                log_fallback_once(generation, label, "head_witness_unavailable");
-                return None;
-            }
-        }
-    };
+    if proof::waits(&endpoint_key, &canonical_path, &file_id) {
+        release();
+    }
+    let proven = proof::ensure(app, &placement.endpoint, &endpoint_key, &canonical_path, &file_id, deadline).await;
+    if let Err(cause) = proven {
+        record_fallback(&endpoint_key, label, cause);
+        return None;
+    }
     if !app.native.current(&placement.endpoint) {
         return None;
     }
-    Some(NativePlan {
-        endpoint_key,
-        canonical_path,
-        blobs_dir,
-        file_id,
-        witness,
-        head_witness,
-        req,
-        cold_bound: !cached,
-    })
+    Some(NativePlan { endpoint_key, canonical_path, blobs_dir, file_id, witness, req })
 }
 
 /// Runs the prepared native SQLite history read on `spawn_blocking` while owning `mem`.
@@ -446,7 +443,6 @@ pub(super) async fn execute(
     let endpoint_arc = Arc::clone(endpoint);
     let blobs_dir = plan.blobs_dir;
     let witness = plan.witness;
-    let head_witness = plan.head_witness;
     let label = plan.req.label();
     let req = plan.req;
     let source = outline_cache::Source {
@@ -463,7 +459,6 @@ pub(super) async fn execute(
             source,
             blobs_dir.as_deref(),
             &witness,
-            head_witness.as_ref(),
             &req,
             &cancel,
             &interrupt_slot,
@@ -483,12 +478,7 @@ pub(super) async fn execute(
         Ok((payload, db_time_updated)) => NativeOutcome::Ready {
             payload,
             db_time_updated,
-            ticket: NativeTicket {
-                endpoint_key: plan.endpoint_key,
-                canonical_path: plan.canonical_path,
-                file_id: plan.file_id,
-                cold_bound: plan.cold_bound,
-            },
+            ticket: NativeTicket { endpoint_key: plan.endpoint_key, canonical_path: plan.canonical_path },
             mem,
         },
         Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { _mem: mem },
@@ -504,91 +494,7 @@ pub(super) async fn execute(
     }
 }
 
-/// A database an earlier witnessed read has proven to be this daemon's.
-struct Proven {
-    generation: u64,
-    path: PathBuf,
-    file_id: FileIdentity,
-}
-
-/// The proof a read that no session witnesses, such as a search across a project, requires.
-async fn proven(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>, label: &'static str) -> Option<Proven> {
-    let generation = app.native.generation();
-    if !app.native.current(endpoint) {
-        return None;
-    }
-    let endpoint_key = EndpointKey {
-        url: endpoint.url.as_str().to_owned(),
-        pid: endpoint.pid,
-        version: endpoint.version.clone(),
-        generation,
-    };
-    let (path, _, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
-        Ok(found) => found,
-        Err(cause) => {
-            record_fallback(&endpoint_key, label, cause);
-            return None;
-        }
-    };
-    if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &path, &file_id) {
-        log_fallback_once(generation, label, "unproven_binding");
-        return None;
-    }
-    Some(Proven { generation, path, file_id })
-}
-
-/// Runs `read` on one snapshot of the proven database. `None` sends the request to the plugin.
-async fn read_proven(
-    app: &crate::App,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    database: Proven,
-    label: &'static str,
-    read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
-) -> Option<Value> {
-    // Bounds the memory of concurrent searches. A third one does not queue for long, since the plugin
-    // answers it; without a plugin it would wait until the request's deadline.
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    const SLOT_WAIT: Duration = Duration::from_millis(250);
-    let Proven { generation, path, file_id } = database;
-    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
-        log_fallback_once(generation, label, "slots_busy");
-        return None;
-    };
-    let cancel = CancellationToken::new();
-    let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
-    let guard = InterruptGuard { cancel: cancel.clone(), handle: interrupt_slot.clone() };
-    let native_conn = app.native.clone();
-    let endpoint = Arc::clone(endpoint);
-    let mut tasks = tokio::task::JoinSet::new();
-    tasks.spawn_blocking(move || {
-        let _slot = slot;
-        in_snapshot(&native_conn, &endpoint, &path, &file_id, &cancel, &interrupt_slot, |conn| {
-            verify_base_schema(conn).map_err(|_| BlockingError::Fallback("unexpected_base_schema"))?;
-            let split = detect_split_storage(conn).map_err(|_| BlockingError::Fallback("unsupported_storage"))?;
-            read(conn, split, &|| cancel.is_cancelled()).map_err(|error| match error {
-                ReadError::Cancelled => BlockingError::Cancelled,
-                ReadError::Fallback(cause) => BlockingError::Fallback(cause),
-            })
-        })
-    });
-    let joined = tasks.join_next().await;
-    drop(guard);
-    match joined {
-        Some(Ok(Ok(value))) => Some(value),
-        Some(Ok(Err(BlockingError::Cancelled))) => None,
-        Some(Ok(Err(BlockingError::Fallback(cause)))) => {
-            log_fallback_once(generation, label, cause);
-            None
-        }
-        _ => {
-            log_fallback_once(generation, label, "worker_join_failed");
-            None
-        }
-    }
-}
-
-/// Validates the post-read session timestamp bracket against `placement.latest()` and commits
-/// a cold binding to the cache only once the upper bound passes.
+/// Validates the post-read session timestamp bracket against `placement.latest()`.
 pub(super) fn confirm_after_read(
     generation: u64,
     action: &'static str,
@@ -596,16 +502,14 @@ pub(super) fn confirm_after_read(
     db_time_updated: i64,
     newest_session: &Value,
 ) -> bool {
-    let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
     if !check_after_updated(db_time_updated, newest_session) {
-        cache.invalidate(&ticket.endpoint_key, &ticket.canonical_path);
-        drop(cache);
+        binding_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .invalidate(&ticket.endpoint_key, &ticket.canonical_path);
         outline_cache::forget(&ticket.endpoint_key, &ticket.canonical_path);
         log_fallback_once(generation, action, "session_after_bound_mismatch");
         return false;
-    }
-    if ticket.cold_bound {
-        cache.insert(ticket.endpoint_key.clone(), ticket.canonical_path.clone(), ticket.file_id.clone());
     }
     true
 }
@@ -622,7 +526,6 @@ fn run_blocking(
     source: outline_cache::Source,
     blobs_dir: Option<&Path>,
     witness: &SessionWitness,
-    head_witness: Option<&MessageHeadWitness>,
     req: &NativeRequest,
     cancel: &CancellationToken,
     interrupt_slot: &Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
@@ -632,7 +535,7 @@ fn run_blocking(
     }
     let (path, file_id) = (source.path.clone(), source.file_id.clone());
     in_snapshot(native_conn, endpoint, &path, &file_id, cancel, interrupt_slot, |conn| {
-        run_in_tx(conn, source, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled())
+        run_in_tx(conn, source, blobs_dir, witness, req, &|| cancel.is_cancelled())
     })
 }
 
@@ -649,9 +552,9 @@ fn in_snapshot<T>(
 ) -> Result<T, BlockingError> {
     // Confirm the daemon is still running immediately before opening SQLite so we do not open a
     // stopped WAL database and trigger transient `-shm` file creation.
-    if !native_conn.current(endpoint)
-        || !u32::try_from(endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
-    {
+    // A fixture's injected daemon has no process.
+    let alive = || u32::try_from(endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive);
+    if !native_conn.current(endpoint) || !(crate::bench::fixture_database().is_some() || alive()) {
         return Err(BlockingError::Fallback("daemon_not_alive"));
     }
     let conn = open_readonly(path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
@@ -688,7 +591,6 @@ fn run_in_tx(
     source: outline_cache::Source,
     blobs_dir: Option<&Path>,
     witness: &SessionWitness,
-    head_witness: Option<&MessageHeadWitness>,
     req: &NativeRequest,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, i64), BlockingError> {
@@ -698,9 +600,6 @@ fn run_in_tx(
     })?;
 
     let (boundary, db_time_updated) = verify_session_row(conn, witness).map_err(BlockingError::Fallback)?;
-    if let Some(head) = head_witness {
-        verify_message_head(conn, req.session_id(), boundary.as_deref(), head).map_err(BlockingError::Fallback)?;
-    }
 
     let split = match detect_split_storage(conn) {
         Ok(s) => s,

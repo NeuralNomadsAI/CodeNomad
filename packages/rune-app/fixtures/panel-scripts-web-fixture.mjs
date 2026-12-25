@@ -171,15 +171,7 @@ try {
     await activateControl(page, locator, {timeout})
   }
 
-  const connectButton = page.getByRole('button', {name:'Connect', exact:true})
-  const projectButton = page.getByRole('button', {name:`project · ${directory}`, exact:true})
-  await connectButton.or(projectButton).waitFor({state:'attached', timeout:15_000})
-  if (await connectButton.count()) {
-    await activateControl(page, connectButton, {timeout:15_000}).catch(async err => {
-      if (!await projectButton.count()) throw err
-    })
-  }
-  await click(projectButton)
+  await click(page.getByRole('button', {name:`project · ${directory}`, exact:true}))
 
   const panelTab = page.getByRole('tab', {name:'Session Docs', exact:true})
   await click(panelTab, 30_000)

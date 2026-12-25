@@ -18,6 +18,7 @@ mod budget;
 mod full_res;
 mod gallery;
 mod poll;
+pub(crate) mod standalone;
 mod view;
 mod visibility;
 

@@ -106,6 +106,9 @@ async fn paired_browser_and_server_device_admit_provider_accounts_and_connect_ro
             assert_eq!(put_json["enabled"], true);
             assert!(!put_json.to_string().contains("secret-remote"));
 
+            let cancel = send(Method::DELETE, format!("{base}/api/quota-waits/ses_1"), None).await.unwrap();
+            assert_eq!(cancel.status(), Status::NO_CONTENT, "{mode} {label} DELETE quota wait");
+
             // Integration connect & credential proxy mutations
             for (method, url, body) in [
                 (Method::POST, format!("{instance}/integration/openai/connect/key"), Some(json!({"key": "sk-remote"}))),

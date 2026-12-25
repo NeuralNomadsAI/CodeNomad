@@ -9,12 +9,16 @@ pub mod favorites;
 mod goal;
 pub mod history;
 mod history_search;
+pub(crate) mod long_write;
+pub(crate) use history_search::{tool_call as search_tool_call, tool_definition as search_tool_definition};
+mod images_conversation;
 pub mod import;
 pub mod jobs;
 pub(crate) mod media;
 pub(crate) mod media_stream;
 pub mod pending;
 pub mod permission_mode;
+pub(crate) mod pruned;
 pub mod pruning;
 pub mod receipts;
 pub mod saved_permissions;
@@ -31,17 +35,6 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::Shared;
-
-/// The history path's Location readiness (catalogue, then presence challenge), shared with Direct delivery.
-pub(crate) async fn prepare_location(
-    app: &Shared,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
-    directory: &str,
-    deadline: tokio::time::Instant,
-    still_valid: impl Fn() -> bool,
-) {
-    let _ = history::prepare(app, endpoint, directory, deadline, still_valid).await;
-}
 
 async fn api_not_found() -> Response {
     (Status::NOT_FOUND, Json(json!({ "message": "Not Found" }))).into_response()

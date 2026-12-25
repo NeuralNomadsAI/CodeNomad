@@ -37,11 +37,11 @@ mod windows;
 pub use date::{local_clock, local_clock_seconds, local_month_day};
 pub use date::{local_date_medium, local_date_time, local_date_time_medium, local_time_zone};
 pub use memory::total_physical_memory_bytes;
-pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
+pub use second_launch::LaunchCoordinator;
 #[cfg(unix)]
 use unix::Family;
 #[cfg(windows)]
-pub use voice_typing::open_voice_typing;
+pub use voice_typing::{foreground_window, open_voice_typing};
 #[cfg(windows)]
 use windows::Family;
 

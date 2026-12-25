@@ -7,11 +7,14 @@ mod guard;
 mod partial;
 mod poll;
 mod recovery;
+mod transcribe;
 mod view;
 mod voice_typing;
 
 pub(super) use availability::capabilities_failed;
-pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
+pub(crate) use availability::{
+    dictation_opens_settings, loaded_capabilities, transcribes, unavailable_reason,
+};
 pub(crate) use dictation::handle_escape;
 pub(crate) use gesture::{
     awaits_words, send_after_words, shortcut_held, shortcut_pressed, shortcut_released,
@@ -21,7 +24,9 @@ pub(crate) use poll::poll;
 pub(crate) use recovery::{
     discard_recovered_transcript_for, insert_recovered_transcript_for, recovered_transcript,
 };
+pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
+pub(crate) use voice_typing::{Shortcut, try_shortcut};
 
 use std::rc::Rc;
 
@@ -37,7 +42,7 @@ use rune_theme_codenomad::composer as theme_composer;
 
 use crate::{
     State,
-    platform::speech::{CaptureHandle, LiveTranscription},
+    platform::speech::{CaptureHandle, LiveTranscription, choice::Voice as ReadingVoice},
 };
 
 enum CapState {
@@ -66,13 +71,6 @@ struct RecoveredTranscript {
     text: String,
 }
 
-/// Who turns a recording into text.
-enum Engine {
-    Hex,
-    /// The server's transcription service, live while recording when it offers it.
-    Api(Option<LiveTranscription>),
-}
-
 struct PendingTranscription {
     occurrence: Rc<()>,
     scope: DictationScope,
@@ -90,7 +88,9 @@ enum DictationState {
         draft_snapshot: DraftSnapshot,
         started: bool,
         finishing: bool,
-        engine: Engine,
+        use_hex: bool,
+        /// The server also transcribes while recording, when it offers it.
+        live: Option<LiveTranscription>,
         handle: CaptureHandle,
         /// Send was asked: whether with the alternate delivery.
         send: Option<bool>,
@@ -228,6 +228,11 @@ impl Voice {
 
     pub(crate) fn tts_available(&self, s: &State) -> bool {
         availability::tts_available(s)
+    }
+
+    /// Who would read a message aloud now.
+    pub(crate) fn reading_voice(&self, s: &State) -> Option<ReadingVoice> {
+        availability::reading_voice(s)
     }
 
     #[cfg(test)]
