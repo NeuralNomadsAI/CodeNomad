@@ -431,6 +431,12 @@ and checks its resolved path (`packages/server-rs/src/worktrees/inventory.rs`,
 (`crates/codenomad-client/src/session_instructions.rs`,
 `crates/codenomad-client/src/recovery/receipts.rs`).
 
+The entry is short: one project, a move as a separate action, the default
+parent when known, and the call to make before creating a worktree or moving a
+conversation. `tools.codenomad.help({topic: "worktrees"})`, which the server
+[gives in Code Mode](AGENT_MEMORY.md#native-tool), answers the full rules
+(`packages/server-rs/src/help/mod.rs`).
+
 Create a checkout and move the conversation as separate actions. A request to
 continue the conversation's task in the worktree authorizes a move unless
 the user asks to keep the current attachment. Use `workdir` for a one-off

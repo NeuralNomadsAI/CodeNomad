@@ -17,6 +17,7 @@ mod files;
 mod fs_util;
 mod git;
 mod git_exec;
+mod help;
 mod host;
 mod integrations;
 mod last_tab;

@@ -66,7 +66,11 @@ pub(crate) async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
     let app = app.clone();
     // Settings and the bridge registry are files.
     let read = tokio::task::spawn_blocking(move || {
-        let mut tools = vec![crate::direct::tool_definition(), crate::sessions::search_tool_definition()];
+        let mut tools = vec![
+            crate::direct::tool_definition(),
+            crate::sessions::search_tool_definition(),
+            crate::help::tool_definition(),
+        ];
         if crate::memory::enabled(&app).unwrap_or(false) {
             tools.push(crate::memory::tool_definition());
         }
@@ -113,13 +117,14 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
             let folder = params["_meta"][tool_link::FOLDER].as_str().unwrap_or_default();
             crate::sessions::search_tool_call(&app, session, folder, input, cancel).await
         }
+        Some("help") => crate::help::tool_call(input),
         _ => return tool_link::refusal("Unknown tool"),
     };
     match done {
         // The space keeps JSON a text for a script: OpenCode parses one that starts with `{`.
-        // A search answers prose.
+        // A search and the help answer prose.
         Ok(result) => {
-            let pad = if params["name"] == "session_search" { "" } else { " " };
+            let pad = if matches!(params["name"].as_str(), Some("session_search" | "help")) { "" } else { " " };
             json!({ "content": [{ "type": "text", "text": format!("{pad}{result}") }] })
         }
         Err(message) => tool_link::refusal(&message),

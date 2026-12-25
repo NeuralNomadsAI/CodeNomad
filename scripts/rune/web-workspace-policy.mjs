@@ -201,7 +201,7 @@ function fixturePlacement(body,project){
     instruction=instruction.slice(0,-suffix.length)
   }
   return createHash('sha256').update(instruction).digest('hex')===
-    'c52a25e5aa7d1042846fee71902e7391097eb26ee5dfdabdb1a41b36b016db07'
+    '3679cb3cdbc5aedc4aa45a1c28114558ba60e224cd48ccc58283e50b23a9fc9c'
 }
 
 export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,pushStatus=false,browseFolder=mobilePreferences,typedFolder=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned,smoke=false,historySearch=false}){

@@ -6,7 +6,8 @@ Native automation instrumentation starts automatically. Do not configure a fixed
 
 ## Browser session instructions
 
-The server writes the instruction entry `codenomad.browser`, the preview's guide
+The server writes the instruction entry `codenomad.browser`, the short entry of the
+preview's guide
 ([`browser-guide.json`](../packages/server-rs/src/browser-guide.json)), while a
 preview can be driven (`preview_available`, `packages/server-rs/src/automation/mod.rs`)
 and where OpenCode has the instruction-entry routes: before the sends it makes or
@@ -14,12 +15,14 @@ forwards, and when a conversation of a folder it serves starts working, in an op
 project only while another running server advertises an automation bridge
 ([how it writes](AGENT_MEMORY.md#session-instruction-synchronization)). It writes
 it once per conversation and server run and never removes it, so a user's removal
-stands. A turn of OpenCode's TUI, of a subagent or of a schedule reads the guide
+stands. A turn of OpenCode's TUI, of a subagent or of a schedule reads the entry
 from its second model request.
 
-The guide starts with the one call that opens a page, so an agent asked for the
+The entry starts with the one call that opens a page, so an agent asked for the
 preview neither loads the skill nor inspects windows first. Keep that call first
-when adding notes.
+and the entry within 600 characters: add notes to the guide's other parts, which
+[`tools.codenomad.help({topic: "browser"})`](AGENT_MEMORY.md#native-tool) answers
+in full ([`help/`](../packages/server-rs/src/help/mod.rs)).
 
 `tabs.list({})` returns an empty inventory until the session has a preview.
 `tabs.open({url, focus?})` creates the primary preview without selecting its project
