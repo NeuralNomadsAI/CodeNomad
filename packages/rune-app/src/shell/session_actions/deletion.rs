@@ -339,6 +339,19 @@ fn forget_elsewhere(s: &mut State, deletion: Deletion) {
     workspace::forget_deleted_in(s, &owner, &hidden, &(&backend).into());
 }
 
+/// The row after `root` which stays, else the one before.
+pub(super) fn neighbor<'a>(
+    visible: &'a [String],
+    root: &str,
+    stays: impl Fn(&str) -> bool,
+) -> Option<&'a String> {
+    let at = visible.iter().position(|id| id == root)?;
+    visible[at + 1..]
+        .iter()
+        .chain(visible[..at].iter().rev())
+        .find(|id| stays(id))
+}
+
 /// Takes the screen, else the focus, off what is going away: to the row after `root` in `visible`
 /// (the list as it stood with `root` in it), else the one before, else any other.
 pub(super) fn leave(
@@ -350,15 +363,7 @@ pub(super) fn leave(
     tx: &mut Tx,
 ) {
     let stays = |id: &str| !gone.contains(id) && !s.being_deleted(id);
-    let neighbor = visible
-        .iter()
-        .position(|id| id == root)
-        .and_then(|at| {
-            visible[at + 1..]
-                .iter()
-                .chain(visible[..at].iter().rev())
-                .find(|id| stays(id))
-        })
+    let neighbor = neighbor(visible, root, stays)
         .or_else(|| visible.iter().find(|id| stays(id)))
         .cloned()
         .or_else(|| {

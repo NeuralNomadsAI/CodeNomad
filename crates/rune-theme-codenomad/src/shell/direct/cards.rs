@@ -435,6 +435,7 @@ pub fn reply_footer<S: 'static>(
         box_el = box_el.child(
             text(err)
                 .key("direct-reply-error")
+                .role("alert")
                 .font(t.text_tight(TextRole::Small))
                 .color(t.color("status-error"))
                 .wrap_anywhere()

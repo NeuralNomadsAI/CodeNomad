@@ -2872,7 +2872,7 @@
   "settings.behavior.newConversationPermissions.info": "Start new conversations created in CodeNomad in Autonomous mode; turn off for Supervised mode.",
   "settings.behavior.newConversationPermissions.saveFailed": "Couldn’t save the default. Try again.",
   "settings.behavior.newConversationPermissions.title": "Autonomous permissions for new conversations",
-  "settings.behavior.promptVoiceInput.subtitle": "Show Dictate in the composer’s More actions menu.",
+  "settings.behavior.promptVoiceInput.subtitle": "Show Dictation mode in the composer’s More actions menu.",
   "settings.behavior.promptVoiceInput.title": "Prompt voice input",
   "settings.behavior.providerUsageCreditBalance.subtitle": "Show supplemental provider credit balances in the Usage panel.",
   "settings.behavior.providerUsageCreditBalance.title": "Provider credit balance",

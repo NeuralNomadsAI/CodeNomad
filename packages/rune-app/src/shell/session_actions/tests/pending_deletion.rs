@@ -1,6 +1,7 @@
 //! What the lists show between the confirmation and OpenCode's answer.
 use super::super::{
     actions::confirm_delete, fixture_favorites, poll, request_bulk_delete, request_delete,
+    toggle_archive,
 };
 use super::{state_with_sessions, under_way, waiting};
 use crate::{State, catalog::Session, shell::sidebar::visible_session_ids, strings, workspace};
@@ -534,4 +535,21 @@ fn a_selected_parent_is_not_sent_once_its_selected_child_is_refused() {
     run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     assert_eq!(*sent.lock().unwrap(), ["ses_child"]);
     assert_eq!(rt.state.notifications.queued_messages().len(), 1);
+}
+
+#[test]
+fn archiving_the_focused_row_moves_the_focus_to_the_next_one() {
+    let base = serve(|method, _| match method {
+        "PATCH" => (204, String::new()),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    s.screen.launcher_mut().unwrap().sessions = rows(&["first", "second", "third"]);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("session-archive-second", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| toggle_archive(s, "second".into(), tx));
+    run_until(&mut rt, |s| s.session_actions.archive_writes.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["first", "third"]);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("session-third")));
 }

@@ -1,4 +1,6 @@
-use super::{DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, deletion, is_open};
+use super::{
+    ArchiveWrite, DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, deletion, is_open,
+};
 use crate::{
     State, launcher, platform,
     shell::{blank_cleanup, blocked_by_higher_modal},
@@ -198,9 +200,14 @@ pub(crate) fn toggle_archive(s: &mut State, session_id: String, tx: &mut Tx) {
         let _ = done_tx.send(result).await;
         wake();
     });
-    s.session_actions
-        .archive_writes
-        .push((session_id, next_archived, backend, done_rx));
+    let visible = crate::shell::sidebar::visible_session_ids(s);
+    s.session_actions.archive_writes.push(ArchiveWrite {
+        id: session_id,
+        archived: next_archived,
+        backend,
+        visible,
+        reply: done_rx,
+    });
     tx.instant();
 }
 
