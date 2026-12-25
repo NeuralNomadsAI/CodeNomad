@@ -46,6 +46,7 @@ unicode-normalization = "0.1"
 url = "2"
 
 [dev-dependencies]
+codenomad-client = { path = "../../crates/codenomad-client", features = ["test-support"] }
 rune-theme-codenomad = { workspace = true, features = ["a11y-test-support"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

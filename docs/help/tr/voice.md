@@ -54,6 +54,8 @@ Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümün
 | **Windows dikte** | [Microsoft'un çevrimiçi konuşma tanıma hizmetine](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | Cihazda tanıma bulunan Android 12 veya sonrasında **Sistem** | Telefonda kalır. |
 
+Masaüstü ve mobil uygulamalarda OpenAI, siz konuşurken sözlerinizi gösterebilir: **Ayarlar → Sağlayıcılar** bölümünde **Transkripsiyon modeli** olarak `gpt-live-transcribe` yazın. Dakikası `gpt-transcribe` modelinden pahalıdır ve sonradan iptal etseniz bile sesiniz siz konuşurken gönderilir.
+
 Tarayıcı sunucunun sağlayıcısını kullanır.
 
 Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten sonra **Hex’i etkinleştir** seçeneğini seçin. Etkinleştirmeyi iptal edip sürdürebilirsiniz.
