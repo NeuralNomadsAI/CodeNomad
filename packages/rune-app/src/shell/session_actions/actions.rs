@@ -159,6 +159,11 @@ pub(crate) fn cancel_rename(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
+/// Whether a confirmation can be sent: not while the server is reattached, nor once it is gone.
+fn reachable(s: &State) -> bool {
+    active_scope(s).is_some() && s.screen.launcher().is_some_and(|l| !l.server_gone())
+}
+
 pub(crate) fn commit_rename(s: &mut State, tx: &mut Tx) {
     if !s
         .session_actions
@@ -168,7 +173,7 @@ pub(crate) fn commit_rename(s: &mut State, tx: &mut Tx) {
     {
         return;
     }
-    let connected = active_scope(s).is_some();
+    let connected = reachable(s);
     let Some(dialog) = s.session_actions.rename.as_mut() else {
         return;
     };
@@ -264,6 +269,7 @@ pub(crate) fn request_delete(
         label,
         favorite_warning,
         failed: false,
+        reattached: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -301,6 +307,7 @@ pub(crate) fn request_bulk_delete(
         label: String::new(),
         favorite_warning,
         failed: false,
+        reattached: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -320,7 +327,7 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
-    let connected = active_scope(s).is_some();
+    let connected = reachable(s);
     if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
         dialog.failed = !connected;
     }
@@ -331,17 +338,20 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
         && dialog.is_bulk
     {
         let visible = crate::shell::sidebar::visible_session_titles(s);
-        // A search still being read again, after a reattachment, can be confirmed once it is.
-        if s.screen
-            .launcher()
-            .is_some_and(|l| l.show_search && !crate::launcher::search::Search::confirmed(s, l))
-        {
+        // A search still being read again after a reattachment can be confirmed once it is.
+        let rereading = dialog.reattached
+            && s.screen.launcher().is_some_and(|l| {
+                l.show_search && !crate::launcher::search::Search::confirmed(s, l)
+            });
+        if rereading {
             if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
                 dialog.failed = true;
             }
             return;
         }
-        if s.screen.launcher().is_none_or(|l| !l.show_search)
+        if s.screen
+            .launcher()
+            .is_none_or(|l| !l.show_search || !crate::launcher::search::Search::confirmed(s, l))
             || dialog
                 .session_ids
                 .iter()

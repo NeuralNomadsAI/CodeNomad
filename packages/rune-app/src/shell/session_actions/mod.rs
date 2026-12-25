@@ -177,6 +177,8 @@ struct DeleteDialog {
     favorite_warning: bool,
     /// The last confirmation went nowhere.
     failed: bool,
+    /// Another connection took over while it was open.
+    reattached: bool,
     return_focus: Option<String>,
 }
 

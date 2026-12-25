@@ -1,5 +1,5 @@
 //! Nothing is answered after a reauthentication before it is read again.
-use super::{CatalogJob, Handle, Ui};
+use super::{CatalogJob, Handle, Result, Ui};
 use crate::agent_api::{FormsSnapshot, Permission};
 use codenomad_client::{bounded, prompt_catalogue::Named};
 
@@ -50,9 +50,14 @@ fn a_kept_permission_is_neither_denied_nor_allowed_before_its_read() {
     assert!(ui.can_reply_permission(&theirs, "reject"));
 }
 
-/// An agent selector left open is not opened again, which is what reads the list.
+/// The selector left open is not opened again, which is what reads the list. The conversation is
+/// usually read before the event stream opens.
 #[test]
-fn the_kept_agent_list_stays_and_is_read_again() {
+fn the_kept_agent_list_is_read_once_the_stream_opens_and_again_when_that_fails() {
+    let (jobs, _requests) = bounded(8);
+    let (stop, _) = bounded(1);
+    let (out, results) = bounded(8);
+    let (catalog, reads) = bounded(8);
     let mut ui = Ui::new(Handle::test_for_session("own"));
     ui.agents = vec![Named {
         id: "general".into(),
@@ -61,15 +66,54 @@ fn the_kept_agent_list_stays_and_is_read_again() {
         primary: false,
         model: None,
     }];
-    let mut handle = Handle::test_for_session("own");
-    let (catalog, jobs) = bounded(4);
+    let mut handle = Handle::test(jobs, stop, results);
     handle.catalog = catalog;
     ui.reauthenticate(handle, true);
-    ui.online = true;
-    ui.sync_catalog_scope(true, Some("/repo".into()), false);
-    assert_eq!(ui.agents.len(), 1, "the list emptied");
-    let asked: Vec<_> = std::iter::from_fn(|| jobs.try_recv().ok()).collect();
-    let agents =
-        |job: &CatalogJob| matches!(job, CatalogJob::Agents(folder, _) if folder == "/repo");
-    assert!(asked.iter().any(agents), "the agents were not asked again");
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.agent = Some(ui);
+    let frame = |s: &mut crate::State, now| {
+        crate::poll(s, now, &mut rune::Tx::default());
+    };
+    let asked = || {
+        let jobs = std::iter::from_fn(|| reads.try_recv().ok());
+        let agents = jobs.filter_map(|job| match job {
+            CatalogJob::Agents(folder, generation) if folder == "/repo" => Some(generation),
+            _ => None,
+        });
+        agents.collect::<Vec<_>>()
+    };
+    let snapshot = crate::agent_api::Snapshot {
+        models: None,
+        current: None,
+        agent: Some("general".into()),
+        directory: Some("/repo".into()),
+        is_child: true,
+        session_known: true,
+        running: false,
+        root_directory: None,
+        usage: None,
+        permissions: None,
+        forms: None,
+    };
+    let read = Result::Session(snapshot, Some("/repo".into()), false, 0);
+    assert!(out.try_send(read).is_ok());
+    frame(&mut s, 1.0);
+    assert_eq!(
+        s.agent.as_ref().unwrap().agents.len(),
+        1,
+        "the list emptied"
+    );
+    assert!(asked().is_empty(), "asked while offline");
+
+    s.agent.as_mut().unwrap().stream_opened();
+    frame(&mut s, 2.0);
+    let first = asked();
+    assert_eq!(first.len(), 1, "not asked once the stream opened");
+
+    let failed = Result::AgentCatalog(None, "/repo".into(), first[0]);
+    assert!(out.try_send(failed).is_ok());
+    frame(&mut s, 3.0);
+    frame(&mut s, 5.0);
+    assert_eq!(asked().len(), 1, "a failed read is not taken up again");
 }

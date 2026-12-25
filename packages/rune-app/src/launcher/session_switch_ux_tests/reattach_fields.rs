@@ -66,6 +66,7 @@ struct Local {
 async fn on_local_server(gates: Gates) -> Local {
     let down = gates.down.clone();
     let restarted = gates.restarted.clone();
+    let gone = gates.gone.clone();
     let (next, next_server, _next_frames) = ux_fixture(gates.clone()).await;
     let next = next.base.clone();
     let (backend, _server, frames) = ux_fixture(gates).await;
@@ -76,6 +77,9 @@ async fn on_local_server(gates: Gates) -> Local {
         // The host answers once a server runs again.
         while down.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if gone.load(Ordering::SeqCst) {
+            return crate::platform::ManagedRenewal::Unavailable;
         }
         let renewed = "renewed_session_token_012345678901234567890";
         // A new process listens on another port.
@@ -740,5 +744,50 @@ fn a_rename_or_delete_dialog_survives_a_reattachment() {
                 assert!(sent.len() == 1 && sent[0].starts_with(&to), "{sent:?}");
             });
         }
+    }
+}
+
+/// The connection left behind is dead: a confirmation says so and nothing leaves.
+#[test]
+fn a_dialog_sends_nothing_once_the_server_stays_away() {
+    use crate::shell::session_actions::{open_rename, request_delete};
+    use rune_theme_codenomad::shell::dialogs::DELETE_CONFIRM;
+    for rename in [true, false] {
+        crate::platform::block_on(async {
+            let gates = Gates::default();
+            let mut local = on_local_server(gates.clone()).await;
+            local.rt.update(|s, tx| {
+                let (id, title) = ("ses-cold".to_owned(), "Title".to_owned());
+                match rename {
+                    true => open_rename(s, id, title, None, tx),
+                    false => request_delete(s, id, title, None, tx),
+                }
+            });
+            local.rt.frame(1.0 / 60.0);
+            gates.gone.store(true, Ordering::SeqCst);
+            (local.change)(true);
+            let deadline = Instant::now() + SETTLE_DEADLINE;
+            while !(local.rt.state.screen.launcher()).is_some_and(|l| l.server_gone()) {
+                assert!(Instant::now() < deadline, "the renewal did not give up");
+                frame(&mut local.rt, local.start).await;
+            }
+            let (key, error) = match rename {
+                true => ("session-rename-input", "sessionList.rename.error"),
+                false => (DELETE_CONFIRM, "sessionList.delete.error"),
+            };
+            assert!(local.rt.find(key).is_some(), "the dialog closed");
+            match rename {
+                true => local.rt.key(Key::Enter.into()),
+                false => click(&mut local.rt, DELETE_CONFIRM),
+            };
+            for _ in 0..20 {
+                frame(&mut local.rt, local.start).await;
+            }
+            let error = Some(crate::strings::t(error));
+            let shown = local.rt.elements();
+            assert!(shown.iter().any(|e| e.text.as_deref() == error), "no error");
+            assert!(local.rt.find(key).is_some(), "the dialog closed");
+            assert!(gates.changes.lock().unwrap().is_empty(), "sent to it");
+        });
     }
 }

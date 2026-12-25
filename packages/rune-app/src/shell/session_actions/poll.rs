@@ -116,6 +116,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             (dialog.backend, dialog.project) = (backend.clone(), project.clone());
         }
         if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+            dialog.reattached |= !dialog.backend.client.same_connection(&backend.client);
             (dialog.backend, dialog.project) = (backend.clone(), project.clone());
         }
     }

@@ -704,6 +704,10 @@ impl Ui {
             || (!self.online && !stream_disconnected)
             || self.stopping
     }
+    /// Agents are listed which were not read for this folder, as after a reattachment.
+    pub(crate) fn agents_unread(&self) -> bool {
+        !self.agents.is_empty() && self.agents_directory != self.catalog_directory
+    }
     /// A read is in flight, after which the conversation may say otherwise.
     pub(crate) fn refreshing(&self) -> bool {
         !self.online || self.busy || self.reading || self.catalog_reading

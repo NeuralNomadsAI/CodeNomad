@@ -132,6 +132,10 @@ impl Launcher {
     pub(crate) fn signed_out(&self) -> bool {
         self.authentication_required && self.managed_renewal.is_none()
     }
+    /// The renewal gave up: the connection left is dead.
+    pub(crate) fn server_gone(&self) -> bool {
+        self.server_unavailable
+    }
 }
 
 pub(in crate::launcher) fn poll_managed_renewal(

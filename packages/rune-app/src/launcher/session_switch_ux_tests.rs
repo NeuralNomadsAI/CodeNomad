@@ -62,6 +62,8 @@ struct Gates {
     closed: Arc<std::sync::atomic::AtomicBool>,
     /// The renames and deletions it received, by request line.
     changes: Arc<Mutex<Vec<String>>>,
+    /// The host gives up bringing a server back.
+    gone: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -591,7 +593,9 @@ async fn ux_fixture(
                     request.reply(200, data).await;
                     return;
                 }
-                if header.starts_with("patch ") || header.starts_with("delete ") {
+                if (header.starts_with("patch ") || header.starts_with("delete "))
+                    && path.contains("/instance/api/session/")
+                {
                     gates.changes.lock().unwrap().push(line.into());
                 }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);

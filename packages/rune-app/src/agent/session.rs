@@ -701,10 +701,6 @@ impl Ui {
             if force_refresh || dir_changed {
                 self.refresh_catalog(dir);
             }
-            // An agent selector left open is not opened again, which would read them.
-            if kept {
-                self.request_agents();
-            }
             if self.picker {
                 self.request_providers();
             }
