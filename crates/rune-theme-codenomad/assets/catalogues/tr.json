@@ -69,7 +69,7 @@
   "bridges.paired": "CodeNomad Doğrudan kanalıyla eşleştirildi.",
   "bridges.pairingLimit": "Eşleştirme sınırına ulaşıldı. Önce CodeNomad’da bir eşleştirmeyi kaldırın.",
   "bridges.replyDirectly": "Yanıtınızın doğru konuya ulaşması için belirli bir CodeNomad mesajını doğrudan yanıtlayın.",
-  "bridges.replyInSlackThread": "Yanıtınızın doğru Doğrudan konuya ulaşması için aracının Slack konusu içinde yanıtlayın.",
+  "bridges.replyInSlackThread": "Yanıtınızın doğru Doğrudan konuya ulaşması için ajanın Slack konusu içinde yanıtlayın.",
   "bridges.sent": "Gönderildi",
   "bridges.test": "CodeNomad: {service} bağlantı testi başarılı.",
   "bridges.testThread": "CodeNomad ({name}): {service} bağlantı testi başarılı.",

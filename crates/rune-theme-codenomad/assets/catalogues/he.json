@@ -66,7 +66,7 @@
   "bridges.form.tryAgain": "נסו שוב.",
   "bridges.notAccepted": "לא ניתן היה למסור את התשובה.",
   "bridges.notDelivered": "התשובה לא נמסרה לסשן. בדקו את CodeNomad ונסו שוב.",
-  "bridges.paired": "בוצע צימוד לערוץ הישיר של CodeNomad.",
+  "bridges.paired": "בוצע שיוך לערוץ הישיר של CodeNomad.",
   "bridges.pairingLimit": "הגעתם למגבלת השיוכים. קודם בטלו שיוך אחד ב־CodeNomad.",
   "bridges.replyDirectly": "השיבו ישירות להודעה מסוימת של CodeNomad כדי שהתשובה תגיע לשרשור הנכון.",
   "bridges.replyInSlackThread": "השיבו בתוך שרשור ה־Slack של הסוכן כדי שהתשובה תגיע לשרשור הישיר הנכון.",
