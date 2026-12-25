@@ -10,7 +10,6 @@ import { clearEngineAttempts, startDeepgramVoiceSession, startLocalVoiceSession,
 import { createOrnithSession } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import fs from "fs"
-import { getVoiceSession } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
 import { injectionDebounceTimers, normalizeInjectionAttachments, pendingInjectionPayloads, scheduleRealtimeInjection } from "./tokidapp-injection"
@@ -19,7 +18,7 @@ import { processExecution } from "../../plugins/tokidapp/workflow-executor"
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 import { routeMessage } from "./tokidapp-router"
-import { interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
+import { finishVoiceInput, interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
 
 // Tracks sessions that have already received the greeting so reconnects
 // (client WS drop/reconnect, pong timeout) don't re-send the greeting and
@@ -243,9 +242,8 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
               socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
             } else if (["ultron", "local"].includes(getActiveVoiceEngine(sessionId))) {
               // Flush STT buffer + commit any pending utterance before ack
-              const localSess = getVoiceSession(sessionId)
               try {
-                localSess?.stop?.()
+                finishVoiceInput(sessionId)
               } catch {
                 /* non-critical */
               }

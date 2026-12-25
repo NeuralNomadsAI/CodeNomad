@@ -97,6 +97,9 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
   let lastUserLang: SpeechLang = locale === "id" ? "id" : "en"
   let turnAbort: AbortController | null = null
   let ttsAbort: AbortController | null = null
+  let sttAbort = new AbortController()
+  /** Speech transcribed while another turn was running, answered right after it. */
+  let unansweredText = ""
 
   const systemPrompt =
     (enrichedInstructions ? VOICE_INSTRUCTIONS + "\n\n" + enrichedInstructions : "You are Star World Assistant.") +
@@ -131,19 +134,26 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
     if (pcm.length < INPUT_SAMPLE_RATE / 10) return
 
     emitStatus("processing")
+    const signal = sttAbort.signal
     try {
       const wav = pcm16ToWav(pcm, INPUT_SAMPLE_RATE)
       const stt = await ultronTranscribe(wav, {
         language: localePlan.sttLanguage ?? undefined,
-        signal: turnAbort?.signal,
+        signal,
         config: ultronConfig,
       })
+      if (signal.aborted) return
       const sanitized = sanitizeAsrText(stt.text)
-      if (!sanitized.trim() || isFillerTranscript(sanitized)) return
+      if (!sanitized.trim() || isFillerTranscript(sanitized)) {
+        if (!responseInProgress) emitStatus("idle")
+        return
+      }
       transcriptCb(sanitized, true)
       transcript.push(`[user] ${sanitized}`)
-      if (!responseInProgress) await processUserTurn(sanitized)
+      if (responseInProgress) unansweredText = `${unansweredText} ${sanitized}`.trim()
+      else await processUserTurn(sanitized)
     } catch (err) {
+      if (signal.aborted) return
       errorCb(err instanceof Error ? err : new Error(String(err)))
     }
   }
@@ -281,6 +291,7 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
     responseInProgress = true
     turnAbort?.abort()
     turnAbort = new AbortController()
+    const signal = turnAbort.signal
     emitStatus("processing")
 
     try {
@@ -304,7 +315,7 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
       }))
 
       const reply = await runToolLoop(chatMessages)
-      if (!reply.trim()) return
+      if (signal.aborted || !reply.trim()) return
 
       conversation.push({ role: "assistant", content: reply, timestamp: Date.now() })
       let speakText = reply
@@ -312,16 +323,21 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
       if (ttsLang !== plan.llmLang) {
         speakText = await translateSpeechText(reply, plan.llmLang, ttsLang)
       }
+      if (signal.aborted) return
       speakText = sanitizeSpeechText(speakText)
       transcript.push(`[assistant] ${speakText}`)
       responseCb(speakText)
 
       await speakSentences(speakText)
     } catch (err) {
+      if (signal.aborted) return
       errorCb(err instanceof Error ? err : new Error(String(err)))
     } finally {
       responseInProgress = false
       if (currentStatus !== "speaking") emitStatus("idle")
+      const next = unansweredText
+      unansweredText = ""
+      if (next) void processUserTurn(next)
     }
   }
 
@@ -361,7 +377,14 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
       void speakSentences(text)
     },
 
+    finishInput() {
+      if (inSpeech) void commitUtterance()
+    },
+
     stop() {
+      sttAbort.abort()
+      sttAbort = new AbortController()
+      unansweredText = ""
       turnAbort?.abort()
       ttsAbort?.abort()
       clearSilenceTimer()

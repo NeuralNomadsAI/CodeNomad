@@ -2,7 +2,7 @@
 import { EventEmitter } from "events"
 import { beforeEach, describe, expect, mock, test } from "bun:test"
 
-const ultron = { connected: true, sendAudio: mock((_chunk: string) => {}), stop: mock(() => {}), destroy: mock(() => {}) }
+const ultron = { connected: true, sendAudio: mock((_chunk: string) => {}), stop: mock(() => {}), finishInput: mock(() => {}), destroy: mock(() => {}) }
 const sendAudioChunk = mock(() => {})
 
 const orchestrator = await import("../../plugins/tokidapp/concierge/voice-speech-orchestrator")
@@ -27,6 +27,7 @@ describe("tokidapp socket with the ultron engine", () => {
   beforeEach(() => {
     ultron.sendAudio.mockClear()
     ultron.stop.mockClear()
+    ultron.finishInput.mockClear()
     ws = new FakeSocket()
     attachTokidappSocket(ws as any, "user-1")
     setActiveVoiceEngine(tokidappSessionId("user-1"), "ultron")
@@ -46,9 +47,10 @@ describe("tokidapp socket with the ultron engine", () => {
     expect(ws.sent.at(-1).type).toBe("voice_interrupted")
   })
 
-  test("voice_stop completes the stream instead of reporting no speech", () => {
+  test("voice_stop has ultron answer what it heard, without cutting it off", () => {
     receive({ type: "voice_stop" })
-    expect(ultron.stop).toHaveBeenCalledTimes(1)
+    expect(ultron.finishInput).toHaveBeenCalledTimes(1)
+    expect(ultron.stop).not.toHaveBeenCalled()
     expect(ws.sent.at(-1).type).toBe("voice_stream_complete")
   })
 })

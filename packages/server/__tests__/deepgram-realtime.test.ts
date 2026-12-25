@@ -481,17 +481,32 @@ describe("deepgram-realtime: speech is recorded once", () => {
     endDeepgramSession(session.sessionId)
   })
 
-  test("when it arrives while a reply is being generated", async () => {
+  test("when it arrives while a reply is being generated, and is answered next", async () => {
     const { session } = await createTestSession()
     sayThenPause("first question")
     sayThenPause("second question")
+    expect(requests).toHaveLength(1)
     release()
     await new Promise((r) => setTimeout(r, 20))
-    sayThenPause("third question")
-    await new Promise((r) => setTimeout(r, 20))
 
-    expect(userLines(requests.at(-1).messages)).toEqual(["first question", "second question", "third question"])
+    expect(requests).toHaveLength(2)
+    expect(userLines(requests[1].messages)).toEqual(["first question", "second question"])
+    expect(requests[1].messages.slice(-2).map((m: any) => m.content)).toEqual(["ok", "second question"])
+    release()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(requests).toHaveLength(2)
+    expect(session.responseInProgress).toBe(false)
     endDeepgramSession(session.sessionId)
+  })
+
+  test("and is not answered once the session has ended", async () => {
+    const { session } = await createTestSession()
+    sayThenPause("first question")
+    sayThenPause("second question")
+    endDeepgramSession(session.sessionId)
+    release()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(requests).toHaveLength(1)
   })
 })
 

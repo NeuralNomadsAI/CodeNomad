@@ -33,6 +33,10 @@ export interface DeepgramSession {
   responseInProgress: boolean
   /** Pending text injections from voice-chat union. */
   pendingTextInjections: string[]
+  /** What the user said while a reply was being generated, answered right after it. */
+  unansweredText?: string
+  /** Identifies the newest turn, so an interrupted older one cannot end it. */
+  currentTurn?: symbol
   /** Total LLM calls made in this session. */
   llmCallCount: number
   /** Which LLM provider was last used. */

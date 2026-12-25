@@ -44,6 +44,11 @@ export interface VoiceSession {
   speak(text: string): void
   /** Stop the current TTS playback. */
   stop(): void
+  /**
+   * The user has stopped talking: answer what was heard, without waiting for
+   * the end-of-speech silence or cutting off a reply. Engines without it use stop().
+   */
+  finishInput?(): void
   /** Tear down the session and release resources. */
   destroy(): void
 

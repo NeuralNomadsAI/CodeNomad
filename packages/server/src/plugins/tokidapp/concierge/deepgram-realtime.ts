@@ -401,12 +401,16 @@ async function processUserMessage(
   onResponseDone?: () => void,
 ): Promise<void> {
   if (session.responseInProgress) {
-    // Callers have already added the message to the conversation, so the next turn sees it.
+    // Callers have already added the message to the conversation; answer it after this reply.
     console.log("[deepgram-realtime] Response already in progress for session:", session.sessionId)
+    session.unansweredText = `${session.unansweredText ?? ""} ${userText}`.trim()
     return
   }
 
   session.responseInProgress = true
+  const turn = Symbol("turn")
+  session.currentTurn = turn
+  let turnStart = session.conversation.length
 
   try {
     // Inject any pending text injections into context
@@ -418,6 +422,8 @@ async function processUserMessage(
         timestamp: Date.now(),
       })
     }
+
+    turnStart = session.conversation.length
 
     // Check for handover request
     const handover = detectHandover(userText)
@@ -630,8 +636,19 @@ async function processUserMessage(
       session.tts.flush()
     } catch { /* non-critical */ }
   } finally {
-    session.responseInProgress = false
     onResponseDone?.()
+    if (session.currentTurn === turn) {
+      session.responseInProgress = false
+      // Speech that arrived during the reply comes after it, or the LLM would see it as answered
+      const added = session.conversation.splice(turnStart)
+      session.conversation.push(...added.filter((m) => m.role !== "user"), ...added.filter((m) => m.role === "user"))
+
+      const next = session.unansweredText
+      session.unansweredText = undefined
+      if (next && sessions.get(session.sessionId) === session) {
+        void processUserMessage(session, next, onAudioDelta, onTextDelta, onError, onResponseDone)
+      }
+    }
   }
 }
 

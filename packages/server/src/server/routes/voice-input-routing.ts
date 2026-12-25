@@ -30,6 +30,13 @@ export function routeVoiceAudio(sessionId: string, base64Chunk: string): void {
   }
 }
 
+/** The microphone was released: have the Ultron or local session answer what it has heard. */
+export function finishVoiceInput(sessionId: string): void {
+  const session = getVoiceSession(sessionId)
+  if (session?.finishInput) session.finishInput()
+  else session?.stop()
+}
+
 /** Barge-in: cancel the reply being generated or spoken so the user can interrupt. */
 export function interruptVoiceResponse(sessionId: string): void {
   const engine = getActiveVoiceEngine(sessionId)

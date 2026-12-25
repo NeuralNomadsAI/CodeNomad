@@ -11,14 +11,13 @@ import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInput
 import { clearEngineAttempts, descendVoiceEngine, markEngineAttempted, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startUltronVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
 import { createOrnithSession, getOrnithSession } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
-import { getVoiceSession } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
 import { injectionDebounceTimers, pendingInjectionPayloads } from "./tokidapp-injection"
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 import { routeMessage } from "./tokidapp-router"
-import { interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
+import { finishVoiceInput, interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
 
 const voiceSockets = new Map<string, VoiceRealtimeSocket>()
 
@@ -233,12 +232,11 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
           // Deepgram STT auto-commits on utterance end, so we just acknowledge
           socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
         } else if (getActiveVoiceEngine(sessionId) === "ultron") {
-          getVoiceSession(sessionId)?.stop()
+          finishVoiceInput(sessionId)
           socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
         } else if (getActiveVoiceEngine(sessionId) === "local") {
-          const localSess = getVoiceSession(sessionId)
           try {
-            localSess?.stop?.()
+            finishVoiceInput(sessionId)
           } catch {
             /* non-critical */
           }
