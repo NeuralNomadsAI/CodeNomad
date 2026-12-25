@@ -273,8 +273,8 @@ impl Speech {
                 let sp = access(s);
                 sp.sound.confirm = None;
                 sp.save(&mut owner.borrow_mut(), Card::Sound, removal.patch(&target));
-                // The card goes away with its Edit button.
-                tx.focus("sound-connect-select-trigger", tx.focus_visible());
+                // The card goes away with its Edit button; the picker is back once this is saved.
+                tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
             });
         if self.voice_uses(&provider.id) {
             confirm = confirm.message(t("settings.sound.inUse"));

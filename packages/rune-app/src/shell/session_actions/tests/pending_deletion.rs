@@ -546,7 +546,7 @@ fn archiving_the_focused_row_moves_the_focus_to_the_next_one() {
     let mut s = state_with_sessions(&base);
     s.screen.launcher_mut().unwrap().sessions = rows(&["first", "second", "third"]);
     let mut rt = runtime(s);
-    rt.update(|_, tx| tx.focus("session-archive-second", true));
+    rt.update(|_, tx| tx.focus("session-second", true));
     rt.frame(1.0 / 60.0);
     rt.update(|s, tx| toggle_archive(s, "second".into(), tx));
     run_until(&mut rt, |s| s.session_actions.archive_writes.is_empty());
