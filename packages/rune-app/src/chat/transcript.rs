@@ -197,8 +197,18 @@ pub fn rows(s: &State, touch: bool) -> El {
         pending.len(),
         &s.input_scope,
     );
-    let estimates_version =
-        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint);
+    let settling = s.transcript_display.reading().restore_settling();
+    let restoring = s
+        .reader
+        .as_ref()
+        .and_then(|reader| reader.restoring_place(settling));
+    // Estimates are kept until their version changes: a place to restore renews them.
+    let estimates_version = (
+        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint),
+        restoring
+            .as_ref()
+            .map(|(id, depth)| (id.clone(), depth.to_bits())),
+    );
     let groups_est = groups.clone();
     let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
     transcript::message_rows_with_estimates(
@@ -221,15 +231,25 @@ pub fn rows(s: &State, touch: bool) -> El {
                 .then(|| s.messages.get(i))
                 .flatten()
                 .and_then(|row| {
-                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                    // A row not yet measured is placed from its estimate: one shorter than the
+                    // depth to restore would land the view past it. A row painting nothing stays so.
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo).or_else(
+                        || {
+                            let (id, depth) = restoring.as_ref()?;
+                            (*id == row.id).then_some(depth + 1.0)
+                        },
+                    )
                 })
         },
         estimates_version,
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 if i < committed {
+                    let pictures = &s.transcript_display.pictures;
+                    pictures.drawing(Some(&s.messages[i].id));
                     let (body, nonempty) =
                         build_message_with_groups(s, &s.messages, i, None, &groups, touch, false);
+                    pictures.drawing(None);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
                     #[cfg(not(test))]

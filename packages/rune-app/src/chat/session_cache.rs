@@ -13,7 +13,7 @@ mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use disk::FILE;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use disk::poll;
+pub(crate) use disk::{flush, poll};
 
 const MAX_DISK_SESSIONS: usize = 12;
 #[cfg(any(
@@ -87,6 +87,9 @@ struct Entry {
     disk: Option<Snapshot>,
     warm_bytes: usize,
     bytes: usize,
+    /// The sizes of the pictures of the message holding the position, by slot: its first drawing
+    /// after a restart reserves them.
+    sizes: Vec<(u64, [u32; 2])>,
 }
 
 pub(crate) struct Cache {
@@ -97,6 +100,8 @@ pub(crate) struct Cache {
     disk: disk::Disk,
     /// The position on screen, and when to record it.
     seen: Option<(String, crate::chat::reading::Bookmark, Option<f64>)>,
+    /// Before then the view of one conversation counts as moving, and nothing is written.
+    still_at: f64,
 }
 
 impl Default for Cache {
@@ -109,6 +114,7 @@ impl Default for Cache {
             #[cfg(not(target_arch = "wasm32"))]
             disk: disk::Disk::default(),
             seen: None,
+            still_at: 0.0,
         }
     }
 }
@@ -177,6 +183,8 @@ pub(crate) fn remember(s: &mut State) {
 }
 /// How long a reading position holds before it is recorded.
 const PLACE_SETTLE: f64 = 0.5;
+/// How long a view is still before the file is written: a hand on the wheel pauses between turns.
+const WRITE_SETTLE: f64 = 2.0;
 
 /// Records where the reader stopped: closing the application tells nothing, so a position only
 /// recorded on leaving the conversation is lost.
@@ -194,6 +202,9 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         .as_ref()
         .is_none_or(|(at, last, _)| at != session || !last.near(&place))
     {
+        // Another conversation is not a movement: what leaving the last one owes is not held.
+        let moving = seen.as_ref().is_some_and(|(at, ..)| at == session);
+        s.session_snapshots.still_at = if moving { now + WRITE_SETTLE } else { 0.0 };
         *seen = Some((session.to_owned(), place, Some(now + PLACE_SETTLE)));
         tx.wake_after(std::time::Duration::from_secs_f64(PLACE_SETTLE));
     } else if seen
@@ -238,7 +249,36 @@ fn shown_filter(s: &State) -> Option<String> {
         .unwrap_or_else(|| crate::settings::window_filter_header(s))
 }
 
+/// The message a position is in.
+fn held_message(bookmark: &crate::chat::reading::Bookmark) -> Option<&str> {
+    match bookmark {
+        crate::chat::reading::Bookmark::Message { id, .. } => Some(id),
+        crate::chat::reading::Bookmark::Latest => None,
+    }
+}
+
+/// The size saved for a picture of the conversation on screen.
+pub(in crate::chat) fn saved_size(s: &State, storage_key: &str) -> Option<[u32; 2]> {
+    let (_, _, session) = s.transcript_display.scope()?;
+    s.session_snapshots.saved_size_in(session, storage_key)
+}
+
+/// Records `place`, and the sizes of the pictures its message holds.
 fn record(s: &mut State, place: Place) {
+    // For an undone message only the position stays.
+    let sized = held_message(&place.bookmark)
+        .filter(|_| !place.history_changed)
+        .map(|message| {
+            let sizes = s.transcript_display.pictures.sizes_of(message);
+            (place.scope.clone(), sizes)
+        });
+    record_rows(s, place);
+    if let Some((scope, sizes)) = sized {
+        s.session_snapshots.keep_sizes(&scope, sizes);
+    }
+}
+
+fn record_rows(s: &mut State, place: Place) {
     if place.history_changed {
         s.session_snapshots.keep_position_only(
             &place.scope,
