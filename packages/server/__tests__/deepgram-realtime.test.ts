@@ -258,8 +258,18 @@ describe("deepgram-realtime: session creation (AC-S2-1, AC-S2-2)", () => {
 
   test("session plays greeting on creation", async () => {
     result = await createTestSession()
-    expect(result.textDeltas.length).toBeGreaterThanOrEqual(1)
-    expect(result.textDeltas[0]).toContain("Star World Assistant")
+    const greeting = "Hey there. I'm Star World Assistant. What can I do for you?"
+    expect(result.textDeltas).toEqual([greeting])
+
+    // The voice connection opens only after the greeting was sent to it
+    const ttsWs = MockWebSocket.instances.find((ws) => ws.url.includes("/v1/speak"))!
+    ttsWs.simulateOpen()
+    expect(ttsWs.sentMessages.map((m) => JSON.parse(m))).toMatchObject([{ type: "Speak", text: greeting }, { type: "Flush" }])
+  })
+
+  test("the greeting is the same with project context loaded", async () => {
+    result = await createTestSession({ enrichedInstructions: "context ".repeat(50) })
+    expect(result.textDeltas.join()).not.toMatch(/Greet the user|You are/)
   })
 
   test("session is registered in global sessions map", async () => {

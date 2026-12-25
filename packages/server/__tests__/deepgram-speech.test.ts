@@ -382,9 +382,22 @@ describe("deepgram-speech: TTS connection (AC-S1-6, AC-S1-7)", () => {
     expect(msg.voice).toBe("aura-luna-en")
   })
 
-  test("speak is a no-op when connection is not open", () => {
+  test("what is said while connecting is spoken in order once connected", () => {
     // ws.readyState = 0 (CONNECTING)
+    ttsConn.speak("first")
+    ttsConn.flush()
+    ttsConn.speak("second")
+    expect(ws.sentMessages).toHaveLength(0)
+
+    ws.simulateOpen()
+    expect(ws.sentMessages.map((m) => JSON.parse(m)).map((m) => m.text ?? m.type)).toEqual(["first", "Flush", "second"])
+  })
+
+  test("speak is a no-op after the connection closed", () => {
+    ws.simulateOpen()
+    ws.simulateClose(1006)
     ttsConn.speak("dropped")
+    ttsConn.flush()
     expect(ws.sentMessages).toHaveLength(0)
   })
 

@@ -28,7 +28,8 @@ import { DEFAULT_VOICE } from "./deepgram-realtime-config"
 import { createDeepgramSTTConnection, createDeepgramTTSConnection, isDeepgramEnabled } from "./deepgram-speech"
 import type { DeepgramVoiceId } from "./deepgram-speech"
 import type { VoiceSessionEndReason } from "./voice-session-end"
-import { buildGreeting, buildSystemPrompt } from "./deepgram-realtime-prompts"
+import { buildSystemPrompt } from "./deepgram-realtime-prompts"
+import { VOICE_GREETING } from "./voice-greeting"
 import { createMessage, findMessagesBySession } from "../../../lib/tokidapp-queries"
 import { finishDeepgramSession } from "./deepgram-realtime-lifecycle"
 import { processUserMessage } from "./deepgram-realtime-turn"
@@ -295,19 +296,18 @@ export async function createDeepgramSession(
   if (!voiceGreetingPlayedForChatSession.has(greetKey)) {
     voiceGreetingPlayedForChatSession.add(greetKey)
 
-    const greetingText = buildGreeting(enrichedInstructions, chatSessionId)
     // Add greeting to conversation and synthesize via TTS
     session.conversation.push({
       role: "assistant",
-      content: greetingText,
+      content: VOICE_GREETING,
       timestamp: Date.now(),
     })
-    session.transcript.push(`[assistant] ${sanitizeSpeechText(greetingText)}`)
+    session.transcript.push(`[assistant] ${VOICE_GREETING}`)
 
     // Send greeting text to client
-    onTextDelta(greetingText)
+    onTextDelta(VOICE_GREETING)
     // Synthesize greeting audio
-    tts.speak(greetingText)
+    tts.speak(VOICE_GREETING)
     tts.flush()
 
     // Signal ready after greeting audio is sent

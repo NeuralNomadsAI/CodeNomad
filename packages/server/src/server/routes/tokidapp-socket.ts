@@ -1,3 +1,4 @@
+import { VOICE_GREETING } from "../../plugins/tokidapp/concierge/voice-greeting"
 import { enrichAttachmentWithVision, REALTIME_ENABLED } from "./tokidapp-shared"
 import { clearActiveVoiceEngine, getActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
@@ -42,10 +43,9 @@ export function attachTokidappSocket(ws: WebSocket, userId: string, isOwner: boo
     }))
 
     if (REALTIME_ENABLED) {
-      const greetingText = "Hey there. I'm Star World Assistant. What can I do for you?"
       socketRef.send(JSON.stringify({
         type: "stream",
-        delta: greetingText,
+        delta: VOICE_GREETING,
       }))
     }
   }

@@ -26,19 +26,3 @@ export function buildSystemPrompt(enrichedInstructions?: string): string {
     'Format: [{"name": "tool_name", "arguments": {"param": "value"}}]. ' +
     "Only call one tool at a time. After receiving the tool result, continue your response."
 }
-
-/**
- * Build the greeting message for a new session.
- */
-export function buildGreeting(enrichedInstructions?: string, chatSessionId?: string): string {
-  const digest = enrichedInstructions || ""
-  const hasContext = digest.length > 100
-
-  return hasContext
-    ? `You are Star World Assistant, the voice and chat assistant for the StarWORLD ecosystem. You have deep knowledge of the entire project loaded into your context — including smart contracts, data models, architecture entities, deployment addresses, and ecosystem components.
-
-Greet the user warmly and briefly (under 120 characters). Mention that you have full knowledge of the StarWORLD ecosystem and are ready to help. Do NOT list capabilities — just greet and ask what they need. Never read URLs, file paths, wallet addresses, or UUIDs aloud.`
-    : `You are Star World Assistant. Greet the user briefly — under 100 characters, no capability listing. If you know their name or role from context, use it. Just ask what they need. Do NOT call any tools — this is just a greeting. Never read URLs, file paths, wallet addresses, or UUIDs aloud — instead say the destination name and that a link is provided.`
-}
-
-// ── Session Factory ────────────────────────────────────────────

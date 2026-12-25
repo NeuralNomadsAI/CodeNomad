@@ -297,9 +297,18 @@ export function createDeepgramTTSConnection(
   const ws = new WebSocket(url, { headers })
 
   let closed = false
+  /** Messages sent while connecting, such as the greeting. */
+  const beforeOpen: string[] = []
+
+  function sendMessage(message: object): void {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message))
+    else if (ws.readyState === 0 /* CONNECTING */ && !closed) beforeOpen.push(JSON.stringify(message))
+    else console.warn("[deepgram-speech] TTS message dropped — connection closed")
+  }
 
   ws.addEventListener("open", () => {
     console.log("[deepgram-speech] TTS connected, voice:", resolvedVoice)
+    for (const message of beforeOpen.splice(0)) ws.send(message)
   })
 
   ws.addEventListener("message", (event: any) => {
@@ -353,24 +362,15 @@ export function createDeepgramTTSConnection(
 
   return {
     speak(text: string): void {
-      if (ws.readyState !== WebSocket.OPEN) {
-        console.warn("[deepgram-speech] TTS speak dropped — connection not open")
-        return
-      }
-      const message = JSON.stringify({
+      sendMessage({
         type: "Speak",
         text,
         ...(resolvedVoice ? { voice: resolvedVoice } : {}),
       })
-      ws.send(message)
     },
 
     flush(): void {
-      if (ws.readyState !== WebSocket.OPEN) {
-        console.warn("[deepgram-speech] TTS flush dropped — connection not open")
-        return
-      }
-      ws.send(JSON.stringify({ type: "Flush" }))
+      sendMessage({ type: "Flush" })
     },
 
     close(): void {
