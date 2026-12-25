@@ -106,7 +106,7 @@ pub(super) fn submit_choice_reply(
     source_ref: Option<SourceRef>,
     tx: &mut Tx,
 ) {
-    if s.shell.direct.is_sending(&thread_id) {
+    if s.shell.direct.is_sending(&thread_id) || s.shell.direct.unread.contains(&thread_id) {
         return;
     }
     let choice_key = (thread_id.clone(), message_id.clone(), choice_id.clone());

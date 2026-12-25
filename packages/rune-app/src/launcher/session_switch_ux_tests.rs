@@ -11,6 +11,7 @@ mod cold_progressive;
 mod kept_page;
 mod live_return;
 mod reading_position;
+mod reattach_fields;
 mod reconnect;
 mod reopen;
 mod selection;
@@ -47,6 +48,16 @@ struct Gates {
     around_to_end: Arc<std::sync::atomic::AtomicBool>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
     restarted: Arc<std::sync::atomic::AtomicBool>,
+    /// ses-warm asks one question.
+    question: Arc<std::sync::atomic::AtomicBool>,
+    /// The server dies before it answers a send.
+    dead: Arc<std::sync::atomic::AtomicBool>,
+    /// Another installation answers.
+    another: Arc<std::sync::atomic::AtomicBool>,
+    /// ses-warm asks one permission.
+    permission: Arc<std::sync::atomic::AtomicBool>,
+    /// Someone closed the project: the same server lists no folder.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -495,6 +506,13 @@ async fn ux_fixture(
                     request.send_cancellable(&head, body.as_bytes()).await;
                     return;
                 }
+                if header.starts_with("post")
+                    && path.ends_with("/prompt")
+                    && gates.dead.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    gates.record("prompt-dropped");
+                    return;
+                }
                 if let Some(rest) = path.rsplit_once("/api/session/").map(|(_, r)| r)
                     && let Some(id) = rest.strip_suffix("/message")
                     && !id.contains('/')
@@ -574,10 +592,38 @@ async fn ux_fixture(
                     } else {
                         json!([])
                     }
+                } else if path.ends_with("/api/session/ses-warm/form")
+                    && gates.question.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let note = json!({"key": "note", "title": "Note", "type": "string"});
+                    json!({"data": [{"id": "frm_note", "sessionID": "ses-warm", "title": "Note", "fields": [note]}]})
+                } else if path.ends_with("/api/session/ses-warm/permission")
+                    && gates.permission.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!({"data": [{"id": "per_1", "sessionID": "ses-warm", "action": "bash", "resources": ["ls"]}]})
+                } else if path == "/api/workspaces"
+                    && gates.closed.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!([])
+                } else if path.starts_with("/api/direct/threads") {
+                    let thread = json!({
+                        "id": "dth_a", "target": {"sessionId": "ses-a", "directory": "/private"},
+                        "title": "Release", "unreadCount": 0, "needsReply": false,
+                        "createdAt": 1, "updatedAt": 2, "messageCount": 0, "messages": []
+                    });
+                    if path.ends_with("/dth_a") {
+                        json!({"thread": thread})
+                    } else {
+                        json!({"threads": [thread]})
+                    }
                 } else if path == "/api/meta" {
                     json!({
                         "apiContract": 1,
-                        "serverId": "ux-switch-fixture",
+                        "serverId": if gates.another.load(std::sync::atomic::Ordering::SeqCst) {
+                            "another-server"
+                        } else {
+                            "ux-switch-fixture"
+                        },
                         "capabilities": ["history-prefetch", "conversation-permissions", "missions"]
                     })
                 } else if path == "/api/panel-scripts" {

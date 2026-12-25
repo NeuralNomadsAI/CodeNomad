@@ -269,6 +269,7 @@ pub(crate) fn send_voice_prompt(
         edit: TextEdit::default(),
         draft: Draft::default(),
         optimistic_running: None,
+        refocus: false,
         command: None,
         edited: true,
         stashed: false,
@@ -287,6 +288,8 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     if crate::composer::speech::send_after_words(s, alternate) {
         return;
     }
+    // A phone's keyboard is never opened for the person.
+    let refocus = !s.shell.touch() && tx.focus_within("composer");
     s.composer.agent_picker = None;
     s.composer.thinking_picker = None;
     s.composer.model_picker_active = None;
@@ -413,6 +416,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 stashed: false,
                 recallable,
                 received: false,
+                refocus,
             });
             s.composer.shell_mode = false;
             s.draft.clear();
@@ -474,6 +478,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 stashed: false,
                 recallable,
                 received: false,
+                refocus,
             });
             s.draft.clear();
             s.composer
@@ -523,6 +528,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         stashed: false,
         recallable,
         received: false,
+        refocus,
     });
     s.draft.clear();
     recall::restore(s);

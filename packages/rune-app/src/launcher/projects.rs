@@ -394,3 +394,19 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
     });
     l.pending_restore_intent = Some(intent);
 }
+
+impl Launcher {
+    /// Fields beside a folder start over, unless it is the one on screen, opened again after a
+    /// replaced server.
+    pub(super) fn reset_folder_fields(&mut self, project: &Project) {
+        let in_place = self.project.as_ref().is_some_and(|old| {
+            self.lost_project(&old.id)
+                && codenomad_client::same_server_path(&old.path, &project.path)
+        });
+        if !in_place {
+            self.folder = TextEdit::new(&project.path);
+            self.search = TextEdit::new("");
+            self.recent_query = TextEdit::new("");
+        }
+    }
+}
