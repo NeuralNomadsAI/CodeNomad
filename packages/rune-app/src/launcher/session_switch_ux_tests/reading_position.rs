@@ -31,8 +31,7 @@ pub(super) async fn pump_until(
     }
 }
 
-/// The conversation is read from the server and at its place; then long enough for the place to
-/// be recorded.
+/// The conversation is read from the server, at its place, and that place is recorded.
 async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
     pump_until(rt, start, "did not settle", |s| {
         crate::workspace::active_session(s) == Some(id)
@@ -44,8 +43,13 @@ async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
             })
     })
     .await;
-    let until = Instant::now() + Duration::from_millis(800);
-    pump_until(rt, start, "did not record", |_| Instant::now() >= until).await;
+    pump_until(
+        rt,
+        start,
+        "did not record",
+        crate::chat::session_cache::place_recorded,
+    )
+    .await;
 }
 
 pub(super) async fn choose(rt: &mut Runtime<State>, start: Instant, id: &str) {
