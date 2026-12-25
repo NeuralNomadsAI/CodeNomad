@@ -40,6 +40,8 @@ const OWNER_TOOLS: ReadonlySet<string> = new Set([
   "check_task_status",
   // StarGuard is not told who is asking, so it would assign anyone's task
   "assign_task",
+  // Built from chats, so it may hold other people's conversations. query_knowledge_base, the architecture entities, stays open
+  "query_chat_knowledge_base",
   // Agents act on these tasks with their own tools
   "nomadworks_invoke",
   "create_task",

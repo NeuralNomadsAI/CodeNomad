@@ -299,7 +299,8 @@ describe("owner-only actions", () => {
 
     const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: guest }
     const names = ["investigate_codebase", "capture_git_diff", "search_obsidian_vault", "read_obsidian_note", "search_wiki", "read_wiki_page",
-      "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status", "assign_task"]
+      "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status", "assign_task",
+      "query_chat_knowledge_base"]
     for (const run of [executeTool, executeDeepgramTool]) {
       for (const name of names) expect(await run(name, "{}", config)).toContain("Only the owner")
     }
