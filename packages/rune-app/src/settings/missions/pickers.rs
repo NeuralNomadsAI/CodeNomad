@@ -1,11 +1,11 @@
-//! Role labels and native agent/model/variant pickers for Mission execution profiles.
+//! Native agent/model/variant pickers for Mission execution profiles.
 use super::{Missions, Picker};
 use crate::{
     model_picker::{
         Highlight, ModelPreferences, PickerState,
         mission::{self as model_field, Choices, Field, FieldView, Select},
     },
-    strings::t,
+    strings::{role_label, t},
 };
 use codenomad_client::settings::missions::{
     MissionExecution, MissionModelRef, ProfileAgent, ProfileModel,
@@ -13,34 +13,6 @@ use codenomad_client::settings::missions::{
 use rune::{El, Tx, edit::TextEdit};
 use rune_theme_codenomad::composer::model_picker::ModelPickerFrame;
 use std::{collections::BTreeMap, rc::Rc};
-
-pub(super) fn role_label(role: &str) -> &'static str {
-    match role {
-        "coordinator" => t("missions.control.profiles.role.coordinator"),
-        "specialist" => t("missions.control.profiles.role.specialist"),
-        "review-standards" => t("missions.control.profiles.role.review-standards"),
-        "review-spec" => t("missions.control.profiles.role.review-spec"),
-        "validator" => t("missions.control.profiles.role.validator"),
-        "diagnostician" => t("missions.control.profiles.role.diagnostician"),
-        "implementer" => t("missions.control.profiles.role.implementer"),
-        "resolver" => t("missions.control.profiles.role.resolver"),
-        "cartographer" => t("missions.control.profiles.role.cartographer"),
-        "research" => t("missions.control.profiles.role.research"),
-        "prototype" => t("missions.control.profiles.role.prototype"),
-        "grilling" => t("missions.control.profiles.role.grilling"),
-        "decision" => t("missions.control.profiles.role.decision"),
-        "business-analyst" => t("missions.control.profiles.role.business-analyst"),
-        "technical-architect" => t("missions.control.profiles.role.technical-architect"),
-        "tech-lead" => t("missions.control.profiles.role.tech-lead"),
-        "developer" => t("missions.control.profiles.role.developer"),
-        "qa-engineer" => t("missions.control.profiles.role.qa-engineer"),
-        "ui-ux-designer" => t("missions.control.profiles.role.ui-ux-designer"),
-        "model-a" => t("missions.control.profiles.role.model-a"),
-        "model-b" => t("missions.control.profiles.role.model-b"),
-        "comparator" => t("missions.control.profiles.role.comparator"),
-        _ => t("missions.control.profiles.role.specialist"),
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_agent_picker<S: 'static>(
@@ -160,6 +132,11 @@ pub(super) fn build_model_picker<S: 'static>(
     lists: &ModelLists<S>,
     change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
 ) -> El {
+    let default_label = if role == "comparator" {
+        role_label("coordinator")
+    } else {
+        t("missions.control.execution.nativeDefault").into()
+    };
     model_field::view(
         RoleModelField {
             index,
@@ -183,11 +160,7 @@ pub(super) fn build_model_picker<S: 'static>(
             models: catalog_models,
             known_names: Some(known_names),
             current: selected.and_then(|e| e.model.as_ref()),
-            default_label: if role == "comparator" {
-                role_label("coordinator")
-            } else {
-                t("missions.control.execution.nativeDefault")
-            },
+            default_label: &default_label,
         },
         layers,
     )

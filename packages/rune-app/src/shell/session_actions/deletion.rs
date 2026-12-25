@@ -422,28 +422,10 @@ fn detach(s: &mut State, session_id: &str) {
     let _ = workspace::unselect_session(s, session_id);
     s.notifications.supersede_navigation();
     crate::timeline::search::close(s);
-    s.attachments.cancel();
-    s.composer.picker.reset();
-    s.composer.device.cancel();
-    s.commands = None;
-    s.incoming = None;
-    s.reader = None;
-    s.agent = None;
-    s.attachments = Default::default();
-    s.composer = Default::default();
-    s.transcript_display.messages = Default::default();
-    s.transcript_display.pictures.unbind();
-    s.transcript_display.usage_family = Default::default();
+    // A refused deletion opens it again as it was displayed.
+    launcher::clear_conversation_only(s, false);
     s.status_permissions.detach();
-    s.status_services.attach(None);
     s.panel_scripts.bind(None);
-    s.status_usage.invalidate();
-    s.history_detached = false;
-    s.stream_offline = false;
-    s.messages.clear();
-    s.chat_title.clear();
-    s.draft = rune::edit::TextEdit::new("");
-    s.phase = crate::Phase::Ready;
     s.show_launcher();
     if let Some(files) = &mut s.files {
         files.close_reader();

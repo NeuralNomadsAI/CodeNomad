@@ -179,7 +179,7 @@ pub(super) fn start_recording(s: &mut State) -> bool {
         Err(CaptureError::PermissionDenied) => {
             s.composer
                 .voice
-                .set_error(Some("promptInput.voiceInput.error.permission"));
+                .set_error(Some(crate::platform::speech::permission_error_key()));
             false
         }
         Err(_) => {
@@ -260,7 +260,7 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
             Err(CaptureError::PermissionDenied) => {
                 s.composer
                     .voice
-                    .set_error(Some("promptInput.voiceInput.error.permission"));
+                    .set_error(Some(crate::platform::speech::permission_error_key()));
             }
             Err(CaptureError::Empty) => {}
             Err(_) => {

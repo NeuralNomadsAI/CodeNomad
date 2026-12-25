@@ -74,3 +74,15 @@ pub fn t(key: &str) -> &'static str {
     let locale = locale();
     rune_theme_codenomad::catalogue::message(locale, key).expect("shared catalogue key")
 }
+
+/// The name of a Mission role; an unknown one keeps its identifier.
+pub(crate) fn role_label(role: &str) -> std::borrow::Cow<'static, str> {
+    if role.is_empty() {
+        return std::borrow::Cow::Borrowed("");
+    }
+    let key = format!("missions.control.profiles.role.{role}");
+    match rune_theme_codenomad::catalogue::message(locale(), &key) {
+        Some(label) => std::borrow::Cow::Borrowed(label),
+        None => std::borrow::Cow::Owned(role.to_owned()),
+    }
+}

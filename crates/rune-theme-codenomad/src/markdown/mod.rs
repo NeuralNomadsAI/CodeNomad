@@ -90,7 +90,7 @@ pub fn prose<S: 'static>(
     frame: impl Fn(El, &CodeFrame<'_>) -> El + 'static,
     diff_frame: impl Fn(El, &DiffFrame<'_>) -> El + 'static,
 ) -> El {
-    prose_with_images_and_bare_paths(
+    prose_with_images(
         source,
         None,
         streaming,
@@ -294,46 +294,6 @@ pub(crate) fn render_document_markdown<S: 'static>(
 
 #[allow(clippy::too_many_arguments)]
 pub fn prose_with_images<S: 'static>(
-    source: &str,
-    streaming: bool,
-    truncated: bool,
-    highlight: bool,
-    query: Option<crate::timeline::search::Query<'_>>,
-    link: impl Fn(&mut S, &str, &mut rune::Tx) + 'static,
-    secondary: impl Fn(&mut S, &str, (f32, f32), &mut rune::Tx) + 'static,
-    help: impl Fn(&str) -> Option<String> + 'static,
-    wrapped: impl Fn(usize, &str) -> bool + 'static,
-    frame: impl Fn(El, &CodeFrame<'_>) -> El + 'static,
-    diff_frame: impl Fn(El, &DiffFrame<'_>) -> El + 'static,
-    fallback_label: &dyn Fn(&str, bool) -> Option<String>,
-    image_search_text: &dyn Fn(&str) -> ImageSearch,
-    image: impl Fn(&str) -> Option<rune::Image> + 'static,
-    image_frame: impl Fn(El, &ImageFrame<'_>, Option<&str>) -> El + 'static,
-) -> El {
-    prose_with_images_and_bare_paths(
-        source,
-        None,
-        streaming,
-        truncated,
-        highlight,
-        query,
-        link,
-        secondary,
-        help,
-        wrapped,
-        frame,
-        diff_frame,
-        fallback_label,
-        image_search_text,
-        image,
-        image_frame,
-        None,
-        MissingImage::default(),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn prose_with_images_and_bare_paths<S: 'static>(
     source: &str,
     text_width: Option<f32>,
     streaming: bool,

@@ -465,17 +465,14 @@ impl Remote {
         }
         if self.shown_backend(&prefs).is_none() {
             let shared = shared.clone();
-            return page.child(
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        move |_: &mut S| shared.borrow_mut().retry_general(),
-                    )),
-            );
+            return page.child(rune_theme_codenomad::feedback::retry_row(
+                t("rune.connect_error"),
+                layout::button(
+                    t("sessionList.loadError.retry"),
+                    !prefs.can_retry(),
+                    move |_: &mut S| shared.borrow_mut().retry_general(),
+                ),
+            ));
         }
         // A server being rechecked keeps its cards, with their actions disabled.
         let verified = self.active_backend(&prefs).is_some();

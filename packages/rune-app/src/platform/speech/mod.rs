@@ -40,6 +40,15 @@ pub(crate) enum SystemDictation {
     Recognizer,
 }
 
+/// What to say when the microphone is refused.
+pub(crate) fn permission_error_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "promptInput.voiceInput.error.permissionDenied"
+    } else {
+        "promptInput.voiceInput.error.permission"
+    }
+}
+
 pub(crate) fn system_dictation() -> Option<SystemDictation> {
     #[cfg(test)]
     if let Some(engine) = SYSTEM_DICTATION.get() {
