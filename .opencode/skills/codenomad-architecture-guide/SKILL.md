@@ -6,7 +6,7 @@ description: |
 
 # CodeNomad Architecture Guide
 
-Read the relevant area conventions in `AGENTS.md` before changing code. Start with `dev-docs/architecture.md` for ownership, `dev-docs/RUNE.md` for client conventions, and `packages/server-rs/README.md` for server entry points.
+Find the area in `dev-docs/AREAS.md` and read its document before changing code. Start with `dev-docs/architecture.md` for ownership, `dev-docs/RUNE.md` for client conventions, and `packages/server-rs/README.md` for server entry points.
 
 For server changes, read the server conventions and feature traces below. For native wire or service changes, read all three native API references. Keep qualification evidence in the PR or CI records.
 

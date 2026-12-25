@@ -130,6 +130,10 @@ Then open a pull request on GitHub targeting `dev`.
 - [ ] User-visible behavior changes update `docs/help/` across all ten locales (see [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md))
 - [ ] PR description explains what changed, why, how it was verified, and links related issues
 
+**User help and merged branches:**
+- A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels ([dev-docs/USER_HELP.md](dev-docs/USER_HELP.md)). Help publishes from `main`. Before merging, resolve any non-blocking comment from `.github/workflows/help-update-reminder.yml` by updating the affected pages or confirming that no documented behavior changed.
+- After a PR from a disposable branch merges, remove its local worktree and branch; GitHub auto-deletes eligible remote heads. Keep long-lived branches such as `dev`, `main` and `legacy`. Delete a disposable remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
+
 ## Project Structure
 
 | Package / Crate | Description |
