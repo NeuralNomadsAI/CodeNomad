@@ -6,7 +6,10 @@ use uuid::Uuid;
 use super::super::diagnostics::{Diagnostics, ResponseBodyPlan};
 use super::command::{clean_ref, command, default_option, fields};
 use super::protocol::{is_page_moved, map_error, success, unavailable, unsupported};
-use super::{MAX_FILE_BYTES, Tab, URL_GUIDANCE, check_state, failure, key_refusal, matches_url, tab_id};
+use super::{
+    MANUAL_ATTACHMENT, MAX_FILE_BYTES, NO_TAB, Page, Tab, URL_GUIDANCE, check_state, failure, key_refusal, matches_url,
+    tab_id,
+};
 
 const MAX_WAIT_MS: u64 = 30_000;
 const PAGE_WAIT_MS: u64 = 15_000;
@@ -14,7 +17,7 @@ const LOAD_POLL: Duration = Duration::from_millis(100);
 const MAX_EVALUATION_BYTES: usize = 100 * 1024;
 const PRESS_GUIDANCE: &str = "Use press for keys; use fill or fill_form to enter text.";
 
-impl<'a> Tab<'a> {
+impl Page<'_> {
     async fn run_check(&mut self, target_ref: &str, wanted: bool, owners: &[String]) -> Value {
         let snap = match self.dispatch(json!({ "action": "snapshot", "ref": target_ref }), owners).await {
             Ok(v) => v,
@@ -166,10 +169,10 @@ impl<'a> Tab<'a> {
             _ => unavailable("This wait condition", "Use load, url, text, textGone or delay."),
         }
     }
+}
 
+impl Tab<'_> {
     pub(in crate::native_browser) async fn run(&mut self, input: &Value, owners: &[String]) -> Value {
-        // Read once: a message sent while this command runs moves the next one only.
-        self.noted = self.holds.last_tabs.get(self.session);
         let action = &input["action"];
         let Some(kind) = action["type"].as_str() else {
             return failure("operation_failed", "Invalid browser command.");
@@ -186,7 +189,8 @@ impl<'a> Tab<'a> {
         }
         if kind == "files.drop" {
             self.refresh(owners).await;
-            return unavailable("browser.files.drop", self.file_attachment_hint(action));
+            let page = self.at(action["tabID"].as_str()).map(|at| &self.pages[at]);
+            return unavailable("browser.files.drop", page.map_or(MANUAL_ATTACHMENT, Page::file_attachment_hint));
         }
         let Some(fields) = fields(kind) else {
             return unsupported(kind);
@@ -217,107 +221,109 @@ impl<'a> Tab<'a> {
             return success(self.state());
         }
         if kind == "tabs.open" {
-            let focus = match action.get("focus") {
-                None | Some(Value::Null) => true,
-                Some(Value::Bool(focus)) => *focus,
-                Some(_) => return failure("operation_failed", "focus must be a boolean."),
-            };
-            // A child window only of a page in the view that opens; elsewhere this is a first opening there.
-            if self.target.is_some() && self.details["popupCapable"] == true && self.open_window == Some(self.window) {
-                let mut open = match command(kind, action, &Value::Null) {
-                    Ok(command) => command,
-                    Err(err) => return err,
-                };
-                open["action"] = json!("popup");
-                open["focus"] = json!(focus);
-                let result = match self.dispatch(open, owners).await {
-                    Ok(done) => done,
-                    Err(message) => return map_error(kind, &message),
-                };
-                self.refresh(owners).await;
-                let Some(popup) = self.popups.iter().find(|p| {
-                    result["registration"].as_str() == p.registration.as_deref()
-                        && result["target"].as_str() == p.target.as_deref()
-                }) else {
-                    return failure(
-                        "document_changed",
-                        "The child browser window is no longer available. Call browser.tabs.list({}).",
-                    );
-                };
-                if focus {
-                    self.focused = Some(popup.id.clone());
-                }
-                return success(popup.tab());
-            }
-            let outcome = self.run_target(kind, input, owners).await;
-            if outcome["type"] == "success" {
-                self.focused = None;
-            }
-            return outcome;
+            return self.open(input, owners).await;
         }
-        if let Some(raw_tab_id) = action.get("tabID").filter(|v| !v.is_null()) {
-            let Some(tab_id) = raw_tab_id.as_str() else {
-                return failure(
-                    "operation_failed",
-                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
-                );
-            };
-            if let Some(index) = self.popups.iter().position(|p| p.id == tab_id) {
-                if matches!(kind, "tabs.focus" | "tabs.close") {
-                    let op = if kind == "tabs.close" { "close-popup" } else { "focus-popup" };
-                    if let Err(message) = self.popups[index].dispatch(json!({"action": op}), owners).await {
-                        return map_error(kind, &message);
-                    }
-                    if kind == "tabs.focus" {
-                        let id = self.popups[index].id.clone();
-                        let tab = self.popups[index].tab();
-                        self.focused = Some(id);
-                        return success(tab);
-                    }
-                    let closed = self.popups.remove(index).id;
-                    if self.focused.as_deref() == Some(closed.as_str()) {
-                        self.focused = None;
-                    }
-                    return success(self.state());
-                }
-                let outcome = self.popups[index].run_target(kind, input, owners).await;
-                if self.popups[index].target.is_none() {
-                    let closed = self.popups.remove(index).id;
-                    if self.focused.as_deref() == Some(closed.as_str()) {
-                        self.focused = None;
-                    }
-                }
-                return outcome;
-            }
-            if self.target.is_none() || tab_id != self.id {
-                return failure(
-                    "operation_failed",
-                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
-                );
-            }
-        }
-        if kind == "tabs.close" {
+        let id = action.get("tabID").filter(|v| !v.is_null());
+        if kind == "tabs.close" && id.is_none() {
             return unsupported(kind);
         }
-        let outcome = self.run_target(kind, input, owners).await;
+        let at = match id {
+            Some(id) => id.as_str().and_then(|id| self.at(Some(id))),
+            None => self.at(None),
+        };
+        let Some(at) = at else {
+            return failure("operation_failed", NO_TAB);
+        };
+        let page = &mut self.pages[at];
+        let child = page.opener.is_some();
+        if kind == "tabs.close" {
+            if !child {
+                return unsupported(kind);
+            }
+            if let Err(message) = page.dispatch(json!({"action": "close-popup"}), owners).await {
+                return map_error(kind, &message);
+            }
+            self.pages.remove(at);
+            return success(self.state());
+        }
+        let outcome = if child && kind == "tabs.focus" {
+            match page.dispatch(json!({"action": "focus-popup"}), owners).await {
+                Ok(_) => success(page.tab()),
+                Err(message) => return map_error(kind, &message),
+            }
+        } else {
+            page.run_target(kind, input, owners).await
+        };
         if kind == "tabs.focus" && outcome["type"] == "success" {
-            self.focused = None;
+            self.focused = child.then(|| self.pages[at].id.clone());
         }
         outcome
     }
 
+    /// `tabs.open` goes to `open_window`: a child window of the page there, else that tab's own page.
+    async fn open(&mut self, input: &Value, owners: &[String]) -> Value {
+        let action = &input["action"];
+        let focus = match action.get("focus") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(focus)) => *focus,
+            Some(_) => return failure("operation_failed", "focus must be a boolean."),
+        };
+        let Some(window) = self.open_window else {
+            return map_error(
+                "tabs.open",
+                "Could not verify the session's preview owner. Reconnect its project and retry.",
+            );
+        };
+        let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == window);
+        let at = found.unwrap_or_else(|| {
+            let mut page = Page::new(self.session, self.holds);
+            page.window = window;
+            self.pages.insert(0, page);
+            0
+        });
+        let page = &mut self.pages[at];
+        if page.target.is_some() && page.details["popupCapable"] == true {
+            let mut open = match command("tabs.open", action, &Value::Null) {
+                Ok(command) => command,
+                Err(err) => return err,
+            };
+            open["action"] = json!("popup");
+            open["focus"] = json!(focus);
+            let result = match page.dispatch(open, owners).await {
+                Ok(done) => done,
+                Err(message) => return map_error("tabs.open", &message),
+            };
+            self.refresh(owners).await;
+            let Some(popup) = self.pages.iter().find(|p| {
+                p.opener.is_some()
+                    && p.target.is_some()
+                    && result["registration"].as_str() == p.registration.as_deref()
+                    && result["target"].as_str() == p.target.as_deref()
+            }) else {
+                return failure(
+                    "document_changed",
+                    "The child browser window is no longer available. Call browser.tabs.list({}).",
+                );
+            };
+            if focus {
+                self.focused = Some(popup.id.clone());
+            }
+            return success(popup.tab());
+        }
+        let outcome = page.run_target("tabs.open", input, owners).await;
+        if outcome["type"] == "success" {
+            self.focused = None;
+        }
+        outcome
+    }
+}
+
+impl Page<'_> {
     async fn run_target(&mut self, kind: &str, input: &Value, owners: &[String]) -> Value {
         let action = &input["action"];
         if kind != "tabs.open" {
-            let tab_id = action["tabID"].as_str();
-            if self.target.is_none()
-                || tab_id.is_some_and(|id| id != self.id)
-                || (kind == "evaluate" && tab_id.is_none())
-            {
-                return failure(
-                    "operation_failed",
-                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
-                );
+            if self.target.is_none() || (kind == "evaluate" && action["tabID"].as_str().is_none()) {
+                return failure("operation_failed", NO_TAB);
             }
             if !matches!(kind, "navigate" | "wait")
                 && input["generation"].as_u64().is_some_and(|n| n != self.generation)
@@ -480,7 +486,7 @@ impl<'a> Tab<'a> {
                     "operation_failed",
                     &format!(
                         "The native file picker is not available in the CodeNomad browser. {}",
-                        self.file_attachment_hint(action)
+                        self.file_attachment_hint()
                     ),
                 );
             }

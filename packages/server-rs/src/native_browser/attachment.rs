@@ -34,6 +34,8 @@ pub(super) async fn run(
 ) {
     let mut unavailable = 0;
     let mut first = true;
+    // Outlives each attempt: a tab ID survives a change of owner.
+    let mut tab = Tab::new(&session, &app.native_browser);
     loop {
         // An attachment no view holds is never opened again: the conversation may have been deleted or moved, or
         // another window or host may have taken it.
@@ -62,7 +64,7 @@ pub(super) async fn run(
                 }
                 continue;
             },
-            result = attempt(&app, &session, &source, holders.clone(), projects) => result,
+            result = attempt(&app, &session, &source, &mut tab, holders.clone(), projects) => result,
         };
         let retry = match result {
             Attempt::Replaced => {
@@ -99,6 +101,7 @@ async fn attempt(
     app: &App,
     session: &str,
     source: &Arc<EventSource>,
+    tab: &mut Tab<'_>,
     mut holders: watch::Receiver<Vec<String>>,
     projects: Vec<String>,
 ) -> Attempt {
@@ -145,7 +148,6 @@ async fn attempt(
     let (entry, mut inbox) = Controls::new(source.clone());
     app.native_browser.connections.lock().unwrap().insert(connection.id, entry.clone());
     let _registration = Registration(&app.native_browser, connection.id);
-    let mut tab = Tab::new(session, &app.native_browser);
     let mut live_holders = holders.clone();
     tokio::select! {
         biased;
@@ -161,14 +163,14 @@ async fn attempt(
                 match control {
                     Control::Attached => {
                         if let Some(owners) = connection.owners(&mut live_holders).await {
-                            let _ = connection.publish(&mut tab, &owners).await;
+                            let _ = connection.publish(tab, &owners).await;
                         } else { break; }
                     }
                     Control::Command(id, cancelled) => {
                         let keep = tokio::select! {
                             biased;
                             _ = cancelled.cancelled() => true,
-                            keep = connection.command(&mut tab, &id, &mut live_holders) => keep,
+                            keep = connection.command(tab, &id, &mut live_holders) => keep,
                         };
                         entry.pending.lock().unwrap().active.remove(&id);
                         if !keep { break; }
