@@ -9,6 +9,16 @@ export async function findRecordingsBySession(sessionId: string) {
     .execute()
 }
 
+/** Every session with a recording that names this audio file, however its URL is written. */
+export async function findSessionsByRecordingFile(filename: string): Promise<string[]> {
+  const rows = await getTokidappDb().selectFrom('TokiDAPPAudioRecording')
+    .where('blobUrl', 'like', `%/${filename}%`)
+    .select('sessionId')
+    .distinct()
+    .execute()
+  return rows.map((row) => row.sessionId)
+}
+
 export async function findRecordingById(id: string) {
   const db = getTokidappDb()
   return db.selectFrom('TokiDAPPAudioRecording')

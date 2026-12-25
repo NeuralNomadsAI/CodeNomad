@@ -4,7 +4,7 @@
  */
 import { isWsTransportSessionKey, resolveStarworldSessionId, sendOrchestratorStateForSession, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
 import { getUserIdFromSessionId, type WsSocketRef } from "../ws-socket-registry"
-import { mayAnswerApproval } from "../../lib/tokidapp-queries"
+import { isOwnSession, mayAnswerApproval } from "../../lib/tokidapp-queries"
 import { bridge } from "./nomadworks-bridge"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
@@ -20,9 +20,16 @@ export interface SocketContext {
   isOwner: boolean
   /** StarWorld DB session, once the client has bound one. */
   dbSessionId: string | null
+  /** Set while a guest's right to a chat session is looked up; later messages wait for it, to keep their order. */
+  checking?: Promise<void>
   orchestratorSessions: Map<string, string>
   /** NomadWorks task ID → stop watching it. */
   taskWatchers: Map<string, () => void>
+}
+
+/** Whether this socket may use a StarWorld chat session. A failed lookup counts as a no. */
+export async function maySocketUseSession(ctx: SocketContext, dbSessionId: string): Promise<boolean> {
+  return ctx.isOwner || await isOwnSession(dbSessionId, getUserIdFromSessionId(ctx.sessionId) ?? "").catch(() => false)
 }
 
 /** Handles `msg` if it is a workspace message; returns whether it was one. */
@@ -39,8 +46,19 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
       }))
       return true
     }
-    ctx.dbSessionId = candidate
-    socketRef.send(JSON.stringify({ type: "session_bound", sessionId: candidate }))
+    const bind = () => {
+      ctx.dbSessionId = candidate
+      socketRef.send(JSON.stringify({ type: "session_bound", sessionId: candidate }))
+    }
+    if (ctx.isOwner) {
+      bind()
+      return true
+    }
+    ctx.checking = maySocketUseSession(ctx, candidate).then((allowed) => {
+      if (allowed) return bind()
+      ctx.dbSessionId = null
+      socketRef.send(JSON.stringify({ type: "error", content: "This chat session does not exist or is not yours." }))
+    })
     return true
   }
 

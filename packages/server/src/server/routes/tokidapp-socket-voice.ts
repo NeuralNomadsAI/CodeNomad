@@ -7,7 +7,7 @@ import { startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVo
 import { createOrnithSession } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { getDeepgramSession, preSessionAudio as deepgramPreSessionAudio } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import { finishVoiceInput, interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
-import type { SocketContext } from "./socket-workspace-messages"
+import { maySocketUseSession, type SocketContext } from "./socket-workspace-messages"
 
 /** Handles `msg` if it controls the voice session or carries its audio; otherwise does nothing. */
 export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<void> {
@@ -18,14 +18,23 @@ export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<
     console.log("[tokidapp-ws] voice_start received, engine:", engine, "REALTIME_ENABLED:", REALTIME_ENABLED)
     setActiveVoiceEngine(sessionId, engine)
 
+    // What is said is saved to this chat, so a guest can only name their own; otherwise nothing is saved
+    let chatSessionId = typeof msg.tokidappSessionId === "string" ? msg.tokidappSessionId : ctx.dbSessionId ?? undefined
+    if (!ctx.isOwner && chatSessionId && chatSessionId !== ctx.dbSessionId) {
+      const lookup = maySocketUseSession(ctx, chatSessionId)
+      ctx.checking = lookup.then(() => {})
+      if (!(await lookup)) {
+        console.warn("[tokidapp-ws] voice_start named a chat session that is not the user's; not saving to it")
+        chatSessionId = undefined
+      }
+    }
+
     if (engine === "ultron") {
       await startUltronVoiceSession(
         sessionId,
         msg.voice,
         socketRef,
-        typeof msg.tokidappSessionId === "string"
-          ? msg.tokidappSessionId
-          : ctx.dbSessionId ?? undefined,
+        chatSessionId,
         {
           locale: parseVoiceLocale(msg.locale),
           interpret: Boolean(msg.interpret),
@@ -36,18 +45,14 @@ export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<
         sessionId,
         msg.voice,
         socketRef,
-        typeof msg.tokidappSessionId === "string"
-          ? msg.tokidappSessionId
-          : ctx.dbSessionId ?? undefined,
+        chatSessionId,
       )
     } else if (engine === "local") {
       startLocalVoiceSession(
         sessionId,
         msg.voice,
         socketRef,
-        typeof msg.tokidappSessionId === "string"
-          ? msg.tokidappSessionId
-          : ctx.dbSessionId ?? undefined,
+        chatSessionId,
         {
           locale: parseVoiceLocale(msg.locale),
           interpret: Boolean(msg.interpret),
@@ -86,9 +91,7 @@ export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<
         sessionId,
         msg.voice,
         socketRef,
-        typeof msg.tokidappSessionId === "string"
-          ? msg.tokidappSessionId
-          : ctx.dbSessionId ?? undefined,
+        chatSessionId,
         {
           locale: parseVoiceLocale(msg.locale),
           interpret: Boolean(msg.interpret),
@@ -100,9 +103,7 @@ export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<
           sessionId,
           msg.voice,
           socketRef,
-          typeof msg.tokidappSessionId === "string"
-            ? msg.tokidappSessionId
-            : ctx.dbSessionId ?? undefined,
+          chatSessionId,
           typeof msg.agentId === "string" ? msg.agentId : undefined,
           msg.locale,
         )
@@ -113,9 +114,7 @@ export async function handleVoiceMessage(ctx: SocketContext, msg: any): Promise<
           sessionId,
           msg.voice || "local",
           socketRef,
-          typeof msg.tokidappSessionId === "string"
-            ? msg.tokidappSessionId
-            : ctx.dbSessionId ?? undefined,
+          chatSessionId,
           {
             fallbackFrom: "openai",
             notice: "OPENAI_API_KEY missing — using local Whisper + Piper + Ollama",

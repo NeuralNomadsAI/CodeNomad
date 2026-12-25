@@ -1,5 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify"
-import type { StarGuardJwtHandler, StarGuardPayload } from "../../auth/starguard-jwt"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
+import { readStarGuardToken, type StarGuardJwtHandler, type StarGuardPayload } from "../../auth/starguard-jwt"
+import { isOwnSession } from "../../lib/tokidapp-queries"
 
 // ── Auth helper ──────────────────────────────────────────────
 
@@ -20,6 +22,22 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply, 
     return null
   }
   return payload
+}
+
+/**
+ * The caller if they are not an owner, for routes that also serve owners' sessions. The server lets in
+ * those sessions and any valid token, so only a token can belong to someone else.
+ */
+export async function readGuest(request: FastifyRequest, handler?: StarGuardJwtHandler): Promise<StarGuardPayload | null> {
+  const token = readStarGuardToken(request)
+  const payload = token ? await handler?.verify(token) : null
+  return !payload || isOwnerIdentity(payload) ? null : payload
+}
+
+/** Whether someone may read and change a chat session: their own, or any for owners and StarGuard admins. */
+export async function mayUseSession(auth: StarGuardPayload, sessionId: string): Promise<boolean> {
+  if (isOwnerIdentity(auth) || auth.role === "ADMIN" || auth.role === "SUPER_ADMIN") return true
+  return isOwnSession(sessionId, auth.userId)
 }
 
 // ── Role mapping ─────────────────────────────────────────────

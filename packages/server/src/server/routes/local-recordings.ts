@@ -40,6 +40,11 @@ export function getLocalRecordings(sessionId: string): LocalRecording[] {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/** Every session with a local recording that names this audio file. */
+export function getLocalSessionsByFile(filename: string): string[] {
+  return loadAll().filter((r) => r.blobUrl.includes(`/${filename}`)).map((r) => r.sessionId)
+}
+
 /**
  * Persist a recording metadata entry to the local JSON store.
  */

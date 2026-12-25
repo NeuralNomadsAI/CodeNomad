@@ -1,5 +1,5 @@
 
-export { createAgentSession, createRecording, deleteRecordingsBySession, endAgentSession, findRecordingById, findRecordingsBySession } from "./tokidapp-queries-recordings"
+export { createAgentSession, createRecording, deleteRecordingsBySession, endAgentSession, findRecordingById, findRecordingsBySession, findSessionsByRecordingFile } from "./tokidapp-queries-recordings"
 export type { AgentSessionStatus, AgentSessionType } from "./tokidapp-queries-recordings"
 export { createMessage, createMessages, createSession, createSessionAutoId, deleteSession, ensureUserExists, finalizeSession, findMessagesBySession, findMessagesBySessionPaginated, findSessionById, findSessionsByUser, purgeEmptySessions, setSessionTitleFromFirstMessage, updateSession } from "./tokidapp-queries-sessions"
 export type { MessageRow, SessionRow } from "./tokidapp-queries-sessions"

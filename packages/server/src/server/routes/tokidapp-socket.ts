@@ -94,6 +94,12 @@ export function attachTokidappSocket(ws: WebSocket, userId: string, isOwner: boo
 
     try {
       const msg = JSON.parse(trimmed)
+      // A new check can start while this message waits for the last one
+      while (ctx.checking) {
+        const checking = ctx.checking
+        await checking
+        if (ctx.checking === checking) ctx.checking = undefined
+      }
 
       if (msg.type === "ping") {
         socketRef.send(JSON.stringify({ type: "pong", ts: Date.now() }))

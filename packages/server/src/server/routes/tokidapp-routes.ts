@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify"
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
-import { isOwnerIdentity } from "../../auth/owner-allowlist"
-import { readStarGuardToken, type StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import { mayUseSession, readGuest } from "./tokidapp-direct-helpers"
 import { addLocalRecording, getLocalRecordings } from "./local-recordings"
 import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession, isOwnWorkflow, mayAnswerApproval } from "../../lib/tokidapp-queries"
 import fs from "fs"
@@ -153,6 +153,11 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
       }
 
       const safeSessionId: string = typeof sessionId === "string" ? sessionId : "unknown"
+      const guest = await readGuest(request, starGuardJwtHandler)
+      if (guest && !(await mayUseSession(guest, safeSessionId))) {
+        reply.code(404)
+        return { error: "Session not found" }
+      }
       // `duration` on the wire is MILLISECONDS — same contract the portal's own
       // /api/tokidapp/recordings route uses, where it is assigned straight to
       // durationMs. Clients that count in seconds must convert before posting;
@@ -205,6 +210,8 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
       if (!sessionId) {
         return { recordings: [] }
       }
+      const guest = await readGuest(request, starGuardJwtHandler)
+      if (guest && !(await mayUseSession(guest, sessionId))) return { recordings: [] }
 
       // Try DB first; fall back to local store if unavailable
       try {
@@ -283,14 +290,10 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     }
   })
 
-  /**
-   * The caller's user ID if they are not an owner. The server lets in owners' sessions and any valid
-   * token, so only a token can belong to someone else.
-   */
+  /** The caller's user ID if they are not an owner. */
   const guestId = async (request: FastifyRequest): Promise<string | null> => {
-    const token = readStarGuardToken(request)
-    const payload = token ? await starGuardJwtHandler?.verify(token) : null
-    return !payload || isOwnerIdentity(payload) ? null : payload.userId ?? ""
+    const guest = await readGuest(request, starGuardJwtHandler)
+    return guest && (guest.userId ?? "")
   }
 
   // ── Orchestrator Routes ────────────────────────────────────

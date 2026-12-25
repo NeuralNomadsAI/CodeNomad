@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { getTokidappDb } from "../../lib/db"
-import { requireAuth } from "./tokidapp-direct-helpers"
+import { mayUseSession, requireAuth } from "./tokidapp-direct-helpers"
 import { isOwnerIdentity } from "../../auth/owner-allowlist"
 import { isOwnSession, isOwnWorkflow, mayAnswerApproval, mayViewApproval } from "../../lib/tokidapp-queries"
 import { APPROVAL_REFUSED } from "../../plugins/tokidapp/orchestrator/approval-queue"
@@ -71,7 +71,7 @@ export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, star
       .where("id", "=", String(sessionId))
       .executeTakeFirst()
 
-    if (!session) {
+    if (!session || !(await mayUseSession(auth, session.id))) {
       reply.code(404)
       return { error: "Session not found" }
     }

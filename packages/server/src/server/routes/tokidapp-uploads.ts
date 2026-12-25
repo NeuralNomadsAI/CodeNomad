@@ -1,5 +1,9 @@
 import Busboy, { type BusboyHeaders } from "@fastify/busboy"
 import type { FastifyInstance } from "fastify"
+import type { StarGuardJwtHandler, StarGuardPayload } from "../../auth/starguard-jwt"
+import { findSessionsByRecordingFile } from "../../lib/tokidapp-queries"
+import { getLocalSessionsByFile } from "./local-recordings"
+import { mayUseSession, readGuest } from "./tokidapp-direct-helpers"
 import { TUNNEL_PUBLIC_URL } from "./tokidapp-shared"
 import { apiPost } from "../../plugins/tokidapp/orchestrator/starguard-client"
 import fs from "fs"
@@ -10,7 +14,18 @@ import path from "path"
 // Accepts raw audio/webm uploads, serves them back as static files.
 // The existing POST /api/tokidapp/recordings handles metadata persistence.
 
-export function registerRecordingRoutes(app: FastifyInstance) {
+/**
+ * A guest may play an audio file if it is recorded in a session of theirs and in nobody else's,
+ * so naming someone's file in a recording of one's own does not open it.
+ */
+async function mayPlay(guest: StarGuardPayload, filename: string): Promise<boolean> {
+  if (!/^[\w-]+\.webm$/.test(filename)) return false
+  const sessions = new Set([...await findSessionsByRecordingFile(filename), ...getLocalSessionsByFile(filename)])
+  for (const session of sessions) if (!(await mayUseSession(guest, session))) return false
+  return sessions.size > 0
+}
+
+export function registerRecordingRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   const recordingsDir = path.join(os.homedir(), ".config", "codenomad", "recordings")
   fs.mkdirSync(recordingsDir, { recursive: true })
 
@@ -46,6 +61,11 @@ export function registerRecordingRoutes(app: FastifyInstance) {
     instance.get("/api/tokidapp/recordings/files/:filename", async (request, reply) => {
       try {
         const { filename } = request.params as { filename: string }
+        const guest = await readGuest(request, starGuardJwtHandler)
+        if (guest && !(await mayPlay(guest, filename))) {
+          reply.code(404)
+          return { error: "File not found" }
+        }
         // Basic path-traversal protection
         const normalized = path.normalize(filename).replace(/^(\.\.(\/|\\|$))+/, "")
         const filePath = path.join(recordingsDir, normalized)

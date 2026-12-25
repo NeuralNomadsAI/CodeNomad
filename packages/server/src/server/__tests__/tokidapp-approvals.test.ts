@@ -181,7 +181,7 @@ describe("workflows on the chat socket", () => {
       ws.emit("message", JSON.stringify({ type: "dag_query" }), false)
       await new Promise((r) => setTimeout(r, 50))
       ws.emit("close")
-      return ws.sent.map((m) => m.id)
+      return ws.sent.filter((m) => m.type === "orchestrator_state").map((m) => m.id)
     }
     expect(await query("guest", "s-owner")).toEqual([])
     expect(await query("guest", "s-guest")).toEqual(["o-guest"])

@@ -494,7 +494,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     reply.send({ config: modelThrottle.getConfig(), metrics: modelThrottle.getMetrics() })
   })
   registerTokidappRoutes(app, deps.starGuardJwtHandler)
-  registerRecordingRoutes(app)
+  registerRecordingRoutes(app, deps.starGuardJwtHandler)
   registerFileUploadRoutes(app)
   // Direct DB-backed routes (registered BEFORE sidecar proxy to take precedence)
   registerTokidappDirectRoutes(app, deps.starGuardJwtHandler)

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { findMessagesBySessionPaginated, setSessionTitleFromFirstMessage } from "../../lib/tokidapp-queries"
 import { getTokidappDb } from "../../lib/db"
-import { mapRole, requireAuth } from "./tokidapp-direct-helpers"
+import { mapRole, mayUseSession, requireAuth } from "./tokidapp-direct-helpers"
 
 export function registerTokidappDirectMessagesRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   // ── Messages (POST — save messages) ────────────────────────
@@ -21,6 +21,12 @@ export function registerTokidappDirectMessagesRoutes(app: FastifyInstance, starG
     if (!sessionId || typeof sessionId !== "string") {
       reply.code(400)
       return { error: "sessionId is required" }
+    }
+
+    for (const id of new Set(inputs.map((input) => String(input.sessionId)))) {
+      if (await mayUseSession(auth, id)) continue
+      reply.code(404)
+      return { error: "Session not found" }
     }
 
     const db = getTokidappDb()
@@ -69,7 +75,7 @@ export function registerTokidappDirectMessagesRoutes(app: FastifyInstance, starG
     const query = request.query as Record<string, string>
     const sessionId = query.sessionId
 
-    if (!sessionId) {
+    if (!sessionId || !(await mayUseSession(auth, sessionId))) {
       return { messages: [], total: 0 }
     }
 
