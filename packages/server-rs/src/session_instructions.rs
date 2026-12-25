@@ -23,12 +23,22 @@ const BUDGET: Duration = Duration::from_secs(2);
 /// Conversations written at once as they start working: after a restart, many start together.
 static STARTING: Semaphore = Semaphore::const_new(4);
 
-/// The key and the text of the preview's guide.
-static GUIDE: LazyLock<(String, String)> = LazyLock::new(|| {
+/// The preview's guide: the key and the short text of its entry, and the full text `help` answers.
+pub(crate) struct Guide {
+    key: String,
+    entry: String,
+    pub(crate) full: String,
+}
+
+pub(crate) static GUIDE: LazyLock<Guide> = LazyLock::new(|| {
     let source = include_str!("browser-guide.json");
     let guide: Value = serde_json::from_str(source).expect("shipped guide");
     let part = |name: &str| guide[name].as_str().expect("shipped guide").to_owned();
-    (part("key"), ["intro", "availability", "body", "unsupported", "footer"].map(part).join("\n"))
+    Guide {
+        key: part("key"),
+        entry: part("entry"),
+        full: ["intro", "availability", "body", "unsupported", "footer"].map(part).join("\n"),
+    }
 });
 
 /// What a conversation holds as far as this server wrote it.
@@ -187,7 +197,7 @@ where
         };
         let guide = async {
             if give {
-                *given = put(app, endpoint, session, &GUIDE.0, Some(&GUIDE.1)).await;
+                *given = put(app, endpoint, session, &GUIDE.key, Some(&GUIDE.entry)).await;
             }
         };
         tokio::join!(titles, guide);

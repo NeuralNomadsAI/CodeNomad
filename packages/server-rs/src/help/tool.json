@@ -1,0 +1,12 @@
+{
+  "name": "help",
+  "description": "CodeNomad's notes on the web preview (`browser`, while one can be driven) and on worktrees and moving a conversation (`worktrees`).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "topic": { "type": "string", "enum": ["browser", "worktrees"] }
+    },
+    "required": ["topic"],
+    "additionalProperties": false
+  }
+}

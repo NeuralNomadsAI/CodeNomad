@@ -374,7 +374,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 | Interactive PTY | The server proxy allowlists native `/api/pty` list, get, create, update and delete operations (`packages/server-rs/src/opencode/allowlist.txt`). Attachment routes (`/api/pty/:ptyID/connect-token` and `/api/pty/:ptyID/connect`) are outside the allowlist. Rune's shell UI uses session Shell and Background Shells. |
 | Workspace, files, Git and permission block ownership | `packages/server-rs/src/{workspaces.rs,worktrees/,files/,git/,sessions/permission_mode/}` |
 | Remote Control | `packages/server-rs/src/{remote_control/,auth/}` with OpenTunnel and direct HTTPS |
-| Agent tools | `packages/server-rs/src/{agent_tools.rs,tool_link.rs,automation/,memory/,direct/}`; desktop operations in the server and Rune host |
+| Agent tools | `packages/server-rs/src/{agent_tools.rs,tool_link.rs,automation/,memory/,direct/,help/}`; desktop operations in the server and Rune host |
 
 ## Persistence
 
