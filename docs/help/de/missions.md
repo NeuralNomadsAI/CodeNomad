@@ -170,10 +170,8 @@ Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Missi
 
 ## Bearbeiten, löschen und Unterhaltungen bereinigen {#cleanup}
 
-Die Aufgabenunterhaltungs-Bereinigung ist eine Option einmaliger Missionen. Das Löschen nativer Zeitpläne erhält ihre Unterhaltungen.
-
 Wählen Sie **Weitere Aktionen → Ausgewählte Mission bearbeiten**. Das Erstellungsformular zeigt Titel, Ziel, Notizen, übergeordnete Mission, Playbook, Agenten, Modelle und Denkstufen. Sie können Zeitpläne hinzufügen, ändern oder entfernen und zwischen Durchläufen den automatischen Start steuern. Die Unterhaltung des Koordinators bleibt erhalten. Speichern aktualisiert dieselbe Mission.
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 
-Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Unterhaltungen von Koordinatoren, wiederverwendete oder geteilte Unterhaltungen und Unterhaltungen mit ungeklärter Zuordnung bleiben erhalten. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.
+Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Dabei wird auch die Unterhaltung des Koordinators mit allen Untersitzungen gelöscht, wenn CodeNomad sie für die Mission erstellt hat, ob mit Zeitplan oder ohne. Eine Unterhaltung, die Sie selbst gewählt haben oder die eine andere Mission nutzt, bleibt erhalten. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.

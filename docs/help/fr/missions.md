@@ -170,10 +170,8 @@ Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mis
 
 ## Modifier, supprimer et nettoyer les conversations {#cleanup}
 
-Le nettoyage des conversations de tâches est une option des Missions ponctuelles. Supprimer un programme natif conserve ses conversations.
-
 Choisissez **Plus d'actions → Modifier la mission sélectionnée**. Le formulaire de création reprend le titre, l’objectif, les notes, la mission parente, le playbook, les agents, les modèles et les niveaux de réflexion. Vous pouvez ajouter, modifier ou retirer la programmation. Entre deux passages, **Démarrer automatiquement** active les prochains lancements. Le coordinateur conserve sa conversation. Cliquez sur **Enregistrer** pour mettre à jour la même mission.
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 
-Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. Retirer une configuration enregistrée conserve la mission.
+Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. La conversation du coordinateur et toutes ses sous-sessions sont aussi supprimées quand CodeNomad l’a créée pour la Mission, programmée ou non. Une conversation que vous avez choisie vous-même ou qu’une autre Mission utilise est conservée. Retirer une configuration enregistrée conserve la mission.

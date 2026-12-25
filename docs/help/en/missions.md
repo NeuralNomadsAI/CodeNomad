@@ -170,10 +170,8 @@ An interrupted or failed one-time Mission can offer **Recover interrupted missio
 
 ## Edit, delete and conversation cleanup {#cleanup}
 
-Task-conversation cleanup is a one-time Mission option. Native schedule deletion retains conversations.
-
 Choose **More actions → Edit selected mission**. The creation form opens with the saved title, objective, notes, parent, playbook, agents, models and thinking levels. You can add, change or remove scheduling. **Start automatically** controls future launches between runs. The coordinator keeps its conversation. Choose **Save** to update the same Mission.
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
-To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. Removing a saved configuration keeps the Mission.
+To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. This also deletes the coordinator's conversation and all its subsessions when CodeNomad created it for the Mission, scheduled or not. A conversation you chose yourself or that another Mission uses is kept. Removing a saved configuration keeps the Mission.
