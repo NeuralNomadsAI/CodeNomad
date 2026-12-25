@@ -53,7 +53,7 @@ pub(crate) fn can_create(s: &State) -> bool {
     }
 }
 
-pub(crate) fn create(s: &mut State, tx: &mut Tx) -> bool {
+pub(crate) fn create(s: &mut State, _: &mut Tx) -> bool {
     if !can_create(s) {
         return false;
     }
