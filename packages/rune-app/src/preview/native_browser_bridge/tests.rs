@@ -731,6 +731,94 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
 }
 
 #[test]
+fn an_open_without_address_reveals_the_page_there_else_the_last_address() {
+    let (mut s, mut backend, tab) = connected_project_state();
+    let last = "https://example.test/last";
+    backend.session = "shown".into();
+    let shown = backend.clone();
+    let page = PreviewKey::new(&*tab, &*shown.session);
+    parked_host_with_close_counter(&mut s, &page, last);
+    let doc = s.preview.parked.get_mut(&page).unwrap().document_mut();
+    doc.registration = "view".into();
+    doc.navigation = 1;
+    doc.ready = true;
+    doc.url = last.into();
+    let witness = doc.witness();
+    backend.session = "closed".into();
+    let closed = backend.clone();
+    let gone = PreviewKey::new(&*tab, &*closed.session);
+    s.preview.sessions.insert(
+        gone.clone(),
+        super::super::SessionPreview::new(last.to_owned(), false),
+    );
+    let mut rt = rune::Runtime::new(
+        s,
+        |_, _| rune::el(),
+        (800.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.update(|s, tx| {
+        let mut bridge = isolated_bridge(s.wake.clone());
+        for (backend, page) in [(&shown, &page), (&closed, &gone)] {
+            s.preview
+                .native_browser_hold
+                .seed_passive_hold_for_test(&tab, backend.clone());
+            s.preview.sessions.get_mut(page).unwrap().source = Some(backend.into());
+            let (reply, _result) = bounded(1);
+            let request = Request {
+                method: "browser.execute".into(),
+                params: json!({"sessionID":backend.session, "command":{"action":"open"}}),
+                holder: (tab.clone(), backend.clone()),
+                expires: Instant::now() + Duration::from_secs(30),
+                cancelled: Arc::new(|| false),
+                reply,
+            };
+            dispatch(s, tx, &mut bridge, request);
+            assert!(s.preview.shown.contains(page));
+            assert_eq!(s.preview.sessions[page].target_url, last);
+        }
+        let flight = bridge.pages[&page].flight.as_ref().unwrap();
+        assert!(flight.expected_url.is_none());
+        assert_eq!(flight.first_navigation, 1);
+        let doc = s.preview.parked.get_mut(&page).unwrap().document();
+        assert_eq!(doc.witness(), witness);
+    });
+}
+
+#[test]
+fn an_open_without_address_succeeds_with_what_did_not_load() {
+    let (mut s, backend) = history_fixture();
+    s.preview.platform.document_mut().success = false;
+    let tab = super::super::active_tab_key(&s);
+    let page = PreviewKey::new(&*tab, &*backend.session);
+    let (reply, result) = bounded(1);
+    let doc = s.preview.platform.document();
+    let flight = Navigation {
+        request: Request {
+            method: "browser.execute".into(),
+            params: json!({"sessionID":backend.session, "command":{"action":"open"}}),
+            holder: (tab, backend.clone()),
+            expires: Instant::now() + Duration::from_secs(30),
+            cancelled: Arc::new(|| false),
+            reply,
+        },
+        kind: NavKind::Open,
+        view: View::Main,
+        page,
+        registration: doc.registration.clone(),
+        first_navigation: doc.navigation,
+        initial_revision: doc.revision,
+        traversal: None,
+        expected_url: None,
+    };
+    assert!(confirm(&s, flight).is_none());
+    assert_eq!(
+        result.try_recv().unwrap().unwrap()["loadError"],
+        "https://same.test/step did not load"
+    );
+}
+
+#[test]
 fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
     let (mut s, backend, tab) = connected_project_state();
     let mut bridge = isolated_bridge(s.wake.clone());

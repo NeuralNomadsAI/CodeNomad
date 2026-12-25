@@ -418,10 +418,12 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         }
     };
     let opening = nav_kind == NavKind::Open;
+    // No address: the preview button's opening, which leaves an existing document alone.
+    let reveal = opening && command["url"].is_null();
     if work.flight.is_some()
         || work.lease.is_some()
         || awaits_content(s, &page)
-        || (current && doc.loading)
+        || (current && doc.loading && !reveal)
         || (!opening
             && (!current
                 || !doc.ready
@@ -469,19 +471,22 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         return true;
     }
 
-    let Some(url) = command["url"]
+    let url = command["url"]
         .as_str()
         .filter(|url| previews::is_allowed_url(url))
-        .and_then(|url| previews::normalize_url(url).ok())
-    else {
+        .and_then(|url| previews::normalize_url(url).ok());
+    if url.is_none() && !reveal {
         request.answer(Err("Browser preview requires an HTTP(S) URL".into()));
         return false;
-    };
-    if opening && let Some(webview) = platform(s, &view, &page).and_then(PlatformHost::webview) {
+    }
+    if opening
+        && !reveal
+        && let Some(webview) = platform(s, &view, &page).and_then(PlatformHost::webview)
+    {
         // Drop old-page diagnostics on explicit open dispatch, including fragment-only opens (#1742).
         webview.restart_diagnostics();
     }
-    if current && !doc.off_site && doc.url == url {
+    if current && !doc.off_site && url.as_deref() == Some(doc.url.as_str()) {
         if doc.success {
             s.preview
                 .native_browser_hold
@@ -505,12 +510,22 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     }
     match &view {
         View::Main => {
-            super::super::open_docked_preview(s, &page, Some(&url), Some(backend.clone()), tx);
+            // As the button, show on another computer the page open on the server's.
+            s.preview.host_page = reveal;
+            super::super::open_docked_preview(s, &page, url.as_deref(), Some(backend.clone()), tx);
+            s.preview.host_page = false;
             super::super::native_browser_views::prepare(s, &page);
         }
-        View::Floating => super::super::detached::navigate(s, &url, tx),
+        View::Floating => match &url {
+            Some(url) => super::super::detached::navigate(s, url, tx),
+            None => tx.instant(),
+        },
         View::Popup { .. } => {
-            if !platform_mut(s, &view, &page).is_some_and(|p| p.navigate(&url).is_ok()) {
+            if !url
+                .as_deref()
+                .zip(platform_mut(s, &view, &page))
+                .is_some_and(|(url, p)| p.navigate(url).is_ok())
+            {
                 request.answer(Err("Browser popup navigation failed".into()));
                 return false;
             }
@@ -531,6 +546,8 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         .note_activity(&backend, &page, tx);
     let first_navigation = if registration.is_empty() || registration != old.0 {
         1
+    } else if reveal && !awaits_content(s, &page) {
+        old.1.max(1)
     } else {
         old.1 + 1
     };
@@ -543,7 +560,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         registration,
         first_navigation,
         initial_revision: old.2,
-        expected_url: Some(url),
+        expected_url: url,
         page,
     });
     true
