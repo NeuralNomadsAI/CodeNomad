@@ -13,11 +13,11 @@ use crate::{
 pub(super) const NAME: &str = "missions";
 
 /// What OpenCode asks permission for. Each tool by its name: subagents inherit these, and a pattern would also open
-/// tools of the user.
+/// tools of the user. The instruction entries of a conversation send its agent to `help`.
 pub(super) fn actions() -> Vec<String> {
     let tools = manage::all_tools();
     let names = tools.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str());
-    names.map(|name| format!("{NAME}_{name}")).collect()
+    names.map(|name| format!("{NAME}_{name}")).chain(["codenomad_help".to_owned()]).collect()
 }
 
 pub(super) fn links(store: Record) -> Links {
