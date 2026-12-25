@@ -10,7 +10,10 @@ use axum::{
     http::{Method, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use codenomad_missions::{Edit, Execution, Model, NewMission, PassOutcome, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id};
+use codenomad_missions::{
+    Edit, Execution, Model, NewMission, PassOutcome, PauseReason, Profiles, Status as MissionStatus, Store, Trigger,
+    session_id,
+};
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
