@@ -138,11 +138,6 @@ impl Ui {
         self.backend.client.same_connection(&backend.client)
     }
 
-    pub(crate) fn same_server_identity(&self, backend: &Backend) -> bool {
-        let previous = self.backend.client.server_identity();
-        previous.is_some() && previous == backend.client.server_identity()
-    }
-
     pub fn new(backend: Backend, directory: String, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(16);
         let content_search = Box::new(super::content_search::ContentSearch::new(

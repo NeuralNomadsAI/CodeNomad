@@ -111,7 +111,17 @@ impl Editor {
         }
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
+        let renewed = self.backend.workspace != backend.workspace
+            || !self.backend.client.same_connection(&backend.client);
         self.backend = backend.clone();
+        if let Some(project) = &mut self.project {
+            project.id.clone_from(&backend.workspace);
+        }
+        // A read sent to the former server, or one it failed, is asked again.
+        if renewed && (self.project_read.take().is_some() || self.project_error) {
+            self.project_error = false;
+            self.read_project();
+        }
     }
     pub(crate) fn set_project(&mut self, project: Project) {
         self.project = Some(project);

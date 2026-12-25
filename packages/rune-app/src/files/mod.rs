@@ -169,13 +169,13 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
     let reattached = !s.surface_moved();
     if let Some(ui) = s.files.as_mut() {
         if reattached && ui.backend.session == backend.session && !ui.uses_connection(backend) {
-            if ui.same_server_identity(backend) {
+            if ui.backend.same_server(backend) {
                 ui.reattach(backend);
                 return;
             }
         } else if ui.backend.workspace == backend.workspace
             && ui.backend.base == backend.base
-            && (ui.uses_connection(backend) || ui.same_server_identity(backend))
+            && (ui.uses_connection(backend) || ui.backend.same_server(backend))
             && ui.backend.session.is_empty()
         {
             ui.rebind_session(backend);

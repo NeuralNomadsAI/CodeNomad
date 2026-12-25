@@ -165,8 +165,12 @@ pub(super) fn prune_scanning(s: &State) -> bool {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
+    // A cleanup plan is bound to the connection and folder ID which computed it.
     if let Some(confirm) = s.command_palette.actions.prune_confirm.as_ref()
-        && !s.current_scope(&confirm.scope)
+        && (!s.current_scope(&confirm.scope)
+            || !confirm.submitting
+                && active_session_backend(s)
+                    .is_some_and(|active| !active.same_session_scope(&confirm.backend)))
     {
         s.command_palette.actions.prune_confirm = None;
         changed = true;

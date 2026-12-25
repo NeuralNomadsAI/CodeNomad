@@ -398,3 +398,72 @@ fn poll_clears_project_read_and_sets_error_when_channel_closes() {
     assert!(editor.project_read.is_none());
     assert!(editor.project_error());
 }
+
+async fn reopened_preview(request: Request, path: &str, contents: &str, version: &str) {
+    let data = serde_json::json!({"workspaceId": "reopened", "relativePath": path,
+        "encoding": "base64", "contents": contents, "version": version});
+    request.reply(200, data).await;
+}
+
+/// Answers the project and file reads of `path`, which holds "a", under the new folder ID.
+async fn open_reopened(ui: &mut Ui, http: &Http, path: &str) {
+    for _ in 0..2 {
+        let request = driven(ui, http.accept()).await;
+        assert!(
+            request.header.starts_with("GET /api/workspaces/reopened/")
+                || request.header.starts_with("GET /workspaces/reopened/"),
+            "{}",
+            request.header
+        );
+        if request.header.contains("/instance/api/location") {
+            let location =
+                serde_json::json!({"directory": "/private", "project": {"id": "global"}});
+            request.reply(200, location).await;
+        } else {
+            reopened_preview(request, path, "YQ==", "v1").await;
+        }
+    }
+    poll(ui, |ui| {
+        ui.document.editable() && ui.document.edit().text == "a"
+    })
+    .await;
+}
+
+/// A replaced server gives the folder a new ID and listens elsewhere.
+#[test]
+fn files_after_a_replaced_server_are_read_and_saved_under_the_new_folder_id() {
+    let former = Http::attested("installation", &[]);
+    let next = Http::attested("installation", &[]);
+    platform::block_on(async {
+        let mut ui = project_ui(&former, Store::default(), "tab-a");
+        ui.open("first.txt".into());
+        ui.poll(20.0);
+        // The server dies before it answers the project and the file.
+        let _unanswered = [former.accept().await, former.accept().await];
+        let mut backend = next.backend.clone();
+        backend.workspace = "reopened".into();
+        ui.reattach(&backend);
+        ui.online(true);
+        open_reopened(&mut ui, &next, "first.txt").await;
+
+        ui.open("second.txt".into());
+        open_reopened(&mut ui, &next, "second.txt").await;
+        edit(&mut ui, "b");
+        save(&mut ui);
+        // Changed on disk meanwhile: the usual conflict.
+        let check = driven(&mut ui, next.accept()).await;
+        reopened_preview(check, "second.txt", "Yw==", "v2").await;
+        poll(&mut ui, |ui| ui.document.confirmation().is_some()).await;
+        let id = ui.document.confirmation().unwrap().id;
+        ui.confirm_document(id, true);
+        let put = driven(&mut ui, next.accept()).await;
+        assert!(
+            put.header.starts_with("PUT /api/workspaces/reopened/files"),
+            "{}",
+            put.header
+        );
+        assert_eq!(put.body["contents"], "b");
+        put.reply(204, serde_json::Value::Null).await;
+        poll(&mut ui, |ui| !ui.document.dirty()).await;
+    });
+}

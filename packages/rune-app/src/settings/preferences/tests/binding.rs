@@ -267,3 +267,22 @@ fn remote_server_mutations_fence_in_flight_pre_mutation_state_gets_and_stale_own
         assert!(!unbound.state.refreshing());
     });
 }
+
+#[test]
+fn settings_another_address_inherits_unsent_writes_only_from_the_windows_own_server() {
+    platform::block_on(async {
+        for own_server in [false, true] {
+            let (listener, mut prefs) = fixture().await;
+            attest(&listener, prefs.backend.as_ref().unwrap(), "profile").await;
+            // A copied data directory or a saved remote server answers with the same identity.
+            let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", elsewhere.local_addr().unwrap());
+            let after = Backend::connect(&address, "").await.unwrap();
+            attest(&elsewhere, &after, "profile").await;
+            prefs.own_server = own_server;
+            prefs.set_locale("fr");
+            prefs.bind(Some(after));
+            assert_eq!(prefs.locale_display(), own_server.then_some("fr"));
+        }
+    });
+}

@@ -70,6 +70,8 @@ impl DirectUpdates {
 #[derive(Default)]
 pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
+    /// The bound server is the one this window runs.
+    pub(crate) own_server: bool,
     pub(super) device_approval: super::remote::approval::Approval,
     pub(super) provider_target: Option<super::providers::Target>,
     pub(super) visibility_invalidated: Option<String>,
@@ -187,12 +189,15 @@ impl Preferences {
         {
             self.open_section = None;
         }
-        // A restarted local server listens on another port: its identity says it is the same one.
+        // The window's own server listens on another port once restarted: its identity says it is
+        // the same one. Elsewhere two addresses may share an identity without being one server.
         let same_server = self
             .backend
             .as_ref()
             .zip(owner.as_ref())
-            .is_some_and(|(old, new)| old.same_server(new));
+            .is_some_and(|(old, new)| {
+                (self.own_server || old.base == new.base) && old.same_server(new)
+            });
         self.unwatch();
         self.revoke_send_authority();
         self.park_sidecar_destination();

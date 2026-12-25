@@ -633,3 +633,30 @@ fn a_reader_of_an_older_page_stays_there() {
         keeps_the_place(server, true);
     }
 }
+
+/// An open file follows its conversation to the same trusted server only.
+#[test]
+fn an_untrusted_connection_takes_no_open_file_over() {
+    use crate::files::test_http::Http;
+    let former = Http::attested("installation", &[]);
+    let trusted = Http::attested("installation", &[]);
+    let untrusted = Http::attested("installation", &[]);
+    crate::platform::block_on(async {
+        untrusted.mismatch().await;
+        for (next, takes_over) in [(&trusted, true), (&untrusted, false)] {
+            let (mut state, initial) = ux_state(&former.backend);
+            state.screen.launcher_mut().unwrap().server_id = Some("installation".into());
+            state.renew_scope();
+            state.files.as_mut().unwrap().open("notes.txt".into());
+            let next = Backend {
+                base: next.backend.base.clone(),
+                client: next.backend.client.clone(),
+                client_id: next.backend.client_id.clone(),
+                ..initial
+            };
+            crate::files::bind(&mut state, &next);
+            let files = state.files.as_ref().unwrap();
+            assert_eq!(files.reader.target().is_some(), takes_over);
+        }
+    });
+}

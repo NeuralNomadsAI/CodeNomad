@@ -101,6 +101,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.session_actions.delete_confirm = None;
         changed = true;
     }
+    // A dialog left open through a reattachment asks through the new connection and folder ID.
+    if (s.session_actions.rename.is_some() || s.session_actions.delete_confirm.is_some())
+        && let Some((backend, project, _)) = active_scope(s)
+    {
+        if let Some(dialog) = s.session_actions.rename.as_mut() {
+            (dialog.backend, dialog.project) = (backend.clone(), project.clone());
+        }
+        if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+            (dialog.backend, dialog.project) = (backend, project);
+        }
+    }
 
     let mut unauthorized_backend: Option<Backend> = None;
 

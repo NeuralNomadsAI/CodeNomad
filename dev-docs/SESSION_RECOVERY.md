@@ -266,7 +266,13 @@ is edited in place: replacing the object drops its focus. A
 checks each field.
 
 On the sign-in screen Direct closes. Replies being written stay in memory under
-their server's identity and return with that server only.
+their server's identity and return with that server only, never through an
+untrusted connection. Unsent preference edits follow a new address only on the
+window's own server: elsewhere two addresses may share an identity.
+
+Whatever holds a folder ID, a base or a connection takes the new one. A rename or
+delete dialog asks through it; a cleanup confirmation closes, its plan being bound
+to the former one.
 
 What came from the former connection dies with it: requests in flight, their
 answers and their busy states. A kept permission or question is

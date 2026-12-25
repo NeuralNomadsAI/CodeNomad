@@ -116,6 +116,7 @@ pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
 pub(crate) fn rebind_home_server(s: &mut State, backend: &crate::backend::Backend) {
     let clients = conversation_stream_clients_for(s, backend);
     let mut prefs = s.settings.shared.borrow_mut();
+    prefs.own_server = true;
     prefs.bind(Some(backend.clone()));
     prefs.observe_conversation_clients(&clients);
 }

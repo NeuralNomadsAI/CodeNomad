@@ -373,16 +373,18 @@ impl Host {
         let leaving_backend = self.bound.is_some();
         self.generation = self.generation.wrapping_add(1);
         // A reply being written waits for its server, and is never offered to another one.
-        let server = |b: &Option<Backend>| b.as_ref()?.client.server_identity().map(str::to_owned);
         let mut drafts = std::mem::take(&mut self.drafts);
         drafts.retain(|_, draft| !draft.text.is_empty());
-        if let Some(former) = server(&self.bound).filter(|_| !drafts.is_empty()) {
-            self.kept.insert(former, drafts);
+        // The former connection is revoked once its stream drops: only a mismatch disowns it.
+        let former = self.bound.as_ref();
+        if let Some(former) = former.filter(|b| !b.client.server_identity_mismatch())
+            && let Some(server) = former.client.server_identity()
+            && !drafts.is_empty()
+        {
+            self.kept.insert(server.to_owned(), drafts);
         }
-        self.drafts = server(&next)
-            .and_then(|next| self.kept.remove(&next))
-            .unwrap_or_default();
         self.bound = next;
+        self.restore_kept();
         self.view = View::Inbox;
         self.threads.clear();
         self.details.clear();
@@ -414,11 +416,22 @@ impl Host {
         self.list_dirty = self.bound.is_some();
     }
 
+    /// The replies kept for the bound server come back once it is trusted.
+    fn restore_kept(&mut self) {
+        if let Some(bound) = self.bound.as_ref().filter(|b| b.same_server(b))
+            && let Some(server) = bound.client.server_identity()
+            && let Some(kept) = self.kept.remove(server)
+        {
+            self.drafts.extend(kept);
+        }
+    }
+
     /// The same local server under a renewed sign-in: the view and the replies being written stay,
     /// and lists are read again. A reply still in flight keeps its ID for its retry.
     fn renew_backend(&mut self, next: Option<Backend>) {
         self.generation = self.generation.wrapping_add(1);
         self.bound = next;
+        self.restore_kept();
         self.list_in_flight = None;
         self.list_error = false;
         self.thread_in_flight = None;

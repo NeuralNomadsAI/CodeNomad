@@ -682,7 +682,8 @@ impl Ui {
             return;
         }
         let dir_changed = self.catalog_directory != catalog_dir;
-        if dir_changed {
+        // Without a folder, the lists kept through a reattachment belong to nothing.
+        if dir_changed || catalog_dir.is_none() {
             self.models.clear();
             self.agents.clear();
             self.provider_names.clear();
