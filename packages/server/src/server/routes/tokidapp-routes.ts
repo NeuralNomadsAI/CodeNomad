@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify"
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { mayUseSession, readGuest } from "./tokidapp-direct-helpers"
+import { uploadedFileHeaders } from "./tokidapp-uploads"
 import { addLocalRecording, getLocalRecordings } from "./local-recordings"
 import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession, isOwnWorkflow, mayAnswerApproval } from "../../lib/tokidapp-queries"
 import fs from "fs"
@@ -437,7 +438,7 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
           .type(contentType)
           .headers({
             "Cache-Control": "private, max-age=3600",
-            "X-Content-Type-Options": "nosniff",
+            ...uploadedFileHeaders(filePath),
           })
           .send(fs.readFileSync(filePath))
       } catch (error) {

@@ -140,7 +140,14 @@ function extractImageDimensions(buffer: Buffer, mimeType: string): { width: numb
   return { width, height }
 }
 
-export function registerFileUploadRoutes(app: FastifyInstance) {
+/** Uploads are named by whoever sent them, so ones a browser would run as a page get no scripts and no access to this site. */
+export function uploadedFileHeaders(filePath: string): Record<string, string> {
+  const headers: Record<string, string> = { "X-Content-Type-Options": "nosniff" }
+  if (/\.(html?|svg|xml)$/i.test(filePath)) headers["Content-Security-Policy"] = "sandbox; script-src 'none'"
+  return headers
+}
+
+export function registerFileUploadRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   const uploadsDir = path.join(os.homedir(), ".config", "codenomad", "uploads")
   fs.mkdirSync(uploadsDir, { recursive: true })
 
@@ -213,6 +220,16 @@ export function registerFileUploadRoutes(app: FastifyInstance) {
       if (!sessionId) {
         reply.code(400)
         return { error: "sessionId field is required" }
+      }
+      // It names a folder below, so it must be one
+      if (/[/\\\0]/.test(sessionId) || sessionId === "." || sessionId === "..") {
+        reply.code(400)
+        return { error: "sessionId is not valid" }
+      }
+      const guest = await readGuest(request, starGuardJwtHandler)
+      if (guest && !(await mayUseSession(guest, sessionId))) {
+        reply.code(404)
+        return { error: "Session not found" }
       }
 
       // Sanitize filename and build storage path
@@ -287,7 +304,7 @@ export function registerFileUploadRoutes(app: FastifyInstance) {
         .type(contentType)
         .headers({
           "Cache-Control": "private, max-age=86400",
-          "X-Content-Type-Options": "nosniff",
+          ...uploadedFileHeaders(filename),
         })
         .send(fs.readFileSync(filePath))
     } catch (error) {

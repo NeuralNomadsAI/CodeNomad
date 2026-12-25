@@ -79,6 +79,9 @@ export async function generateFile(options: {
   markdownContent: string
 }> {
   const { type, content, title } = options
+  // The name comes from a model or a chat user: only its last part counts, so it cannot leave the directory
+  const baseName = options.fileName?.split(/[/\\]/).pop()?.trim()
+  const requestedName = baseName && !/^\.+$/.test(baseName) ? baseName : undefined
   const timestamp = Date.now()
   const safeTitle = (title || "file").replace(/[^a-zA-Z0-9_-]/g, "_")
   const sanitized = content.replace(/^```(?:mermaid|svg|typescript|javascript|python|solidity|bash)?\s*\n?/gm, "").replace(/```\s*$/gm, "").trim()
@@ -97,15 +100,15 @@ export async function generateFile(options: {
       break
     }
     case "document": {
-      fileName = options.fileName || `${safeTitle}-${timestamp}.txt`
+      fileName = requestedName || `${safeTitle}-${timestamp}.txt`
       mimeType = "text/plain"
       fileContent = sanitized
       languageTag = ""
       break
     }
     case "code": {
-      const ext = options.fileName?.includes(".") ? options.fileName.split(".").pop() : "txt"
-      fileName = options.fileName || `${safeTitle}-${timestamp}.${ext}`
+      const ext = requestedName?.includes(".") ? requestedName.split(".").pop() : "txt"
+      fileName = requestedName || `${safeTitle}-${timestamp}.${ext}`
       mimeType = "text/plain"
       fileContent = sanitized
       languageTag = ext === "txt" ? "" : ext || ""

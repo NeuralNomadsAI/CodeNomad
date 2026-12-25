@@ -495,7 +495,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
   registerTokidappRoutes(app, deps.starGuardJwtHandler)
   registerRecordingRoutes(app, deps.starGuardJwtHandler)
-  registerFileUploadRoutes(app)
+  registerFileUploadRoutes(app, deps.starGuardJwtHandler)
   // Direct DB-backed routes (registered BEFORE sidecar proxy to take precedence)
   registerTokidappDirectRoutes(app, deps.starGuardJwtHandler)
   registerSidecarProxyMiddleware(app)
