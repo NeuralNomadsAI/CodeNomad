@@ -528,7 +528,7 @@ fn hydrate_cold_preview(
                 }
                 let skip = disk_skip;
                 // An older page kept in memory has messages after it.
-                reader.set_gap(snapshot.ends_early);
+                reader.set_history_gap(snapshot.ends_early);
                 s.history_detached = snapshot.ends_early;
                 s.messages = snapshot.messages.into_iter().skip(skip).collect();
                 s.can_older = snapshot.can_older || skip > 0;

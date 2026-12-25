@@ -391,7 +391,7 @@ impl Reader {
     }
 
     /// Whether the rows painted stop before the latest message, as an older page read does.
-    pub(crate) fn set_gap(&mut self, gap: bool) {
+    pub(crate) fn set_history_gap(&mut self, gap: bool) {
         self.gap = gap;
     }
 

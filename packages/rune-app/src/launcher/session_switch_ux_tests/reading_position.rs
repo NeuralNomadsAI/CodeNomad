@@ -89,7 +89,6 @@ pub(super) fn place(rt: &Runtime<State>) -> (String, f32) {
     }
 }
 
-#[track_caller]
 pub(super) fn assert_same_place(rt: &Runtime<State>, saved: &(String, f32)) {
     let now = place(rt);
     assert_eq!(

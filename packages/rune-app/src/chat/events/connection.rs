@@ -370,7 +370,7 @@ pub(super) fn handle_content_failed(s: &mut State, unreadable: bool) {
             .note_content_layout_change();
         if let Some(reader) = &mut s.reader {
             reader.anchor_in_place(chat::reading::Bookmark::Latest);
-            reader.set_gap(false);
+            reader.set_history_gap(false);
         }
         crate::timeline::structure_changed(s);
     }
