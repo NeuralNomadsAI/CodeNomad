@@ -438,6 +438,11 @@ impl Picker {
             );
             combined.extend(builtins[1..].iter().cloned());
             matching(&combined, text, &mut self.entries);
+            let query = text.trim().to_lowercase();
+            self.entries.sort_by_cached_key(|item| {
+                let name = item.label().to_lowercase();
+                (!name.starts_with(&query), !name.contains(&query))
+            });
         } else {
             self.mentions.entries(text, &mut self.entries);
             if !self.attachments_supported {
