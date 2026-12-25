@@ -222,10 +222,11 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
-            for destination in std::mem::take(&mut self.destinations) {
+            for destination in self.destinations() {
                 // An entry editor still open on it lets go of its answer.
-                destination.prefs.borrow_mut().memory.bind(false);
+                destination.borrow_mut().memory.bind(false);
             }
+            self.destinations.clear();
             if let Some(previous) = &self.backend {
                 self.direct_updates
                     .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
