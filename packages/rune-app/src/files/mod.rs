@@ -181,26 +181,24 @@ pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
-    // Not after a sign-in screen: it may be another account.
-    let same_conversation = !s.surface_moved();
-    if let Some(ui) = s.files.as_mut().filter(|ui| {
-        ui.backend.workspace == backend.workspace
+    // The same conversation on a renewed sign-in or a new process, which gives the folder a new
+    // ID and may listen elsewhere: what is open stays. Not after a sign-in screen.
+    let reattached = !s.surface_moved();
+    if let Some(ui) = s.files.as_mut() {
+        if reattached && ui.backend.session == backend.session && !ui.uses_connection(backend) {
+            if ui.backend.same_server(backend) {
+                ui.reattach(backend);
+                return;
+            }
+        } else if ui.backend.workspace == backend.workspace
             && ui.backend.base == backend.base
-            && (ui.uses_connection(backend) || ui.same_server_identity(backend))
-            && (ui.backend.session.is_empty()
-                // The conversation on screen under a renewed sign-in keeps its tree and search.
-                || same_conversation
-                    && ui.backend.session == backend.session
-                    && !ui.uses_connection(backend))
-    }) {
-        ui.rebind_session(backend);
-        return;
+            && (ui.uses_connection(backend) || ui.backend.same_server(backend))
+            && ui.backend.session.is_empty()
+        {
+            ui.rebind_session(backend);
+            return;
+        }
     }
-    // A replaced server gives the folder a new ID: the conversation's file search follows it.
-    let former = s
-        .files
-        .take()
-        .filter(|ui| same_conversation && ui.backend.session == backend.session);
     s.files = s.screen.launcher().and_then(|launcher| {
         let project = launcher
             .project
@@ -229,9 +227,6 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
             .with_draft_project(project.clone()),
         )
     });
-    if let (Some(ui), Some(former)) = (&mut s.files, former) {
-        ui.content_search.adopt_query(*former.content_search);
-    }
 }
 
 pub(crate) fn detach_session(s: &mut crate::State) -> bool {

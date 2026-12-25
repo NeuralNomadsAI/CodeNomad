@@ -134,6 +134,14 @@ impl Http {
             http
         })
     }
+    /// The address answers as another installation: the connection is no longer trusted.
+    pub async fn mismatch(&self) {
+        let backend = self.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await.is_err() });
+        let meta = serde_json::json!({"apiContract": 1, "serverId": "intruder"});
+        self.accept().await.reply(200, meta).await;
+        assert!(wait(attest).await.unwrap());
+    }
     pub fn ui(&self, store: Store, instance: &str) -> Ui {
         let mut ui = Ui::new(
             self.backend.clone(),

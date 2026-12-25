@@ -267,6 +267,8 @@ pub struct Ui {
     providers_reading: bool,
     catalog_generation: u64,
     catalog_directory: Option<String>,
+    /// The lists were carried through a reattachment and the new server has not placed them yet.
+    lists_kept: bool,
     models_directory: Option<String>,
     agents_directory: Option<String>,
     providers_directory: Option<String>,
@@ -620,6 +622,7 @@ impl Ui {
             providers_reading: false,
             catalog_generation: 0,
             catalog_directory: None,
+            lists_kept: false,
             models_directory: None,
             agents_directory: None,
             providers_directory: None,
@@ -700,6 +703,10 @@ impl Ui {
             || !self.known
             || (!self.online && !stream_disconnected)
             || self.stopping
+    }
+    /// A read is in flight, after which the conversation may say otherwise.
+    pub(crate) fn refreshing(&self) -> bool {
+        !self.online || self.busy || self.reading || self.catalog_reading
     }
     pub fn model_locked(&self) -> bool {
         self.scope_missing

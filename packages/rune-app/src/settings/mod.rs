@@ -113,6 +113,8 @@ pub(crate) use delivery::{
     notification_fixture, notification_fixture_for, notification_test_config,
 };
 pub(crate) use external_link::ExternalLink;
+#[cfg(test)]
+pub(crate) use fixtures::FixtureWindow;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use fixtures::fixture_config;
 #[cfg(any(test, feature = "test-support"))]

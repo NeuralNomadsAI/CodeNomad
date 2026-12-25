@@ -354,7 +354,12 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(
                             transcript::rows(s, touch)
-                                .drawn_rect_into(s.transcript_display.reading().rows_bounds()),
+                                .drawn_rect_into(s.transcript_display.reading().rows_bounds())
+                                // A send leaves the keyboard on the conversation: a click says
+                                // it is used there. On the rows, where Space still scrolls.
+                                .chain_on_background_press(|s: &mut State| {
+                                    s.composer.forget_focus()
+                                }),
                         ),
                 );
                 let history = super::selection::attach(s, cx, history, &mut overlays);

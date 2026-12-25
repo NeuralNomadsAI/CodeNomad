@@ -28,13 +28,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // 1. Track bound backend switches and reset stale state before applying pending SSE updates.
-    let current = active_backend(s);
+    // The sign-in screen has no server: nothing of the former one stays usable there.
+    let signed_out = s.screen.launcher().is_some_and(|l| l.signed_out());
+    if signed_out && s.shell.direct.opened {
+        super::view::close(s, tx);
+        changed = true;
+    }
+    let current = active_backend(s).filter(|_| !signed_out);
     let same = match (&s.shell.direct.bound, &current) {
         (None, None) => true,
         (Some(a), Some(b)) => a.client.same_connection(&b.client),
         _ => false,
     };
     if !same {
+        // Words said but not acknowledged return to their field.
+        for (tid, flight) in std::mem::take(&mut s.shell.direct.send_in_flight) {
+            if let Some(sent) = flight.spoken {
+                super::talk::keep_unsent(s, &tid, sent);
+            }
+        }
+        super::talk::end(s);
         let local = s.screen.launcher().is_some_and(|l| l.local_connection());
         let former = s.shell.direct.bound.as_ref();
         if local
@@ -42,13 +55,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 .zip(current.as_ref())
                 .is_some_and(|(a, b)| a.same_server(b))
         {
-            // Words said but not acknowledged return to their field.
-            for (tid, flight) in std::mem::take(&mut s.shell.direct.send_in_flight) {
-                if let Some(sent) = flight.spoken {
-                    super::talk::keep_unsent(s, &tid, sent);
-                }
-            }
-            super::talk::end(s);
             s.shell.direct.renew_backend(current.clone());
         } else {
             s.shell.direct.reset_for_backend(current.clone());

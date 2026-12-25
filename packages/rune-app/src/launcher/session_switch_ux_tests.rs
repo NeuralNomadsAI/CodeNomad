@@ -50,6 +50,8 @@ struct Gates {
     restarted: Arc<std::sync::atomic::AtomicBool>,
     /// ses-warm asks one question.
     question: Arc<std::sync::atomic::AtomicBool>,
+    /// The server is gone: nothing answers, and the open event stream ends.
+    down: Arc<std::sync::atomic::AtomicBool>,
     /// The server dies before it answers a send.
     dead: Arc<std::sync::atomic::AtomicBool>,
     /// Another installation answers.
@@ -208,6 +210,9 @@ async fn ux_fixture(
                 let Some(mut request) = Http::read_until_closed(socket, &hold).await else {
                     return;
                 };
+                if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let line = request.header.lines().next().unwrap();
                 let target = line.split_whitespace().nth(1).unwrap();
                 let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -222,6 +227,9 @@ async fn ux_fixture(
                     while let Some(Ok(frame)) =
                         codenomad_client::runtime::until_closed(&hold, incoming.recv()).await
                     {
+                        if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
                         request
                             .send_open("", format!("data: {frame}\n\n").as_bytes())
                             .await;
@@ -605,6 +613,14 @@ async fn ux_fixture(
                     && gates.closed.load(std::sync::atomic::Ordering::SeqCst)
                 {
                     json!([])
+                } else if let Some(workspace) = path
+                    .strip_prefix("/api/workspaces/")
+                    .and_then(|rest| rest.strip_suffix("/files/preview"))
+                {
+                    json!({"workspaceId": workspace, "relativePath": "notes.txt",
+                        "encoding": "base64", "contents": "", "version": "v1"})
+                } else if path.ends_with("/instance/api/location") {
+                    json!({"directory": "/private", "project": {"id": "global"}})
                 } else if path.starts_with("/api/direct/threads") {
                     let thread = json!({
                         "id": "dth_a", "target": {"sessionId": "ses-a", "directory": "/private"},

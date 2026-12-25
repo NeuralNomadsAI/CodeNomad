@@ -267,3 +267,26 @@ fn remote_server_mutations_fence_in_flight_pre_mutation_state_gets_and_stale_own
         assert!(!unbound.state.refreshing());
     });
 }
+
+#[test]
+fn settings_another_address_inherits_unsent_writes_only_from_the_windows_own_server() {
+    platform::block_on(async {
+        for own_server in [false, true] {
+            let (listener, mut prefs) = fixture().await;
+            attest(&listener, prefs.backend.as_ref().unwrap(), "profile").await;
+            // A copied data directory or a saved remote server answers with the same identity.
+            let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", elsewhere.local_addr().unwrap());
+            let after = Backend::connect(&address, "").await.unwrap();
+            attest(&elsewhere, &after, "profile").await;
+            prefs.own_server = own_server;
+            prefs.set_locale("fr");
+            let picked = crate::settings::opencode::remote::Target::Remote("lan".into());
+            prefs.server_choices.pick("general", picked.clone());
+            prefs.bind(Some(after));
+            assert_eq!(prefs.locale_display(), own_server.then_some("fr"));
+            // The server picked on a page stays through a restart of the window's own one.
+            assert_eq!(prefs.server_choices.wanted("general") == picked, own_server);
+        }
+    });
+}

@@ -20,6 +20,47 @@ pub(crate) fn fixture_model_preferences(
     std::rc::Rc::new(std::cell::RefCell::new(preferences))
 }
 
+/// The Preferences window over the application's preferences, as the desktop opens it.
+#[cfg(test)]
+pub(crate) struct FixtureWindow(rune::Runtime<super::view::Window>);
+
+#[cfg(test)]
+impl FixtureWindow {
+    pub(crate) fn open(s: &State) -> Self {
+        let shared = s.settings.shared.clone();
+        let window = super::view::Window::new(shared, Default::default());
+        let env = rune::Env::new(false, 1.0);
+        let size = rune_theme_codenomad::settings::WINDOW_SIZE;
+        let mut window = Self(rune::Runtime::new(window, super::view::view, size, env));
+        window.frame();
+        window
+    }
+
+    pub(crate) fn frame(&mut self) {
+        let poll = super::view::spec().poll.unwrap();
+        self.0.update(|s, tx| {
+            poll(s, 0.0, tx);
+        });
+        self.0.frame(1.0 / 60.0);
+    }
+
+    pub(crate) fn focus(&mut self, key: &'static str) {
+        self.0.update(|_, tx| tx.focus(key, false));
+        self.frame();
+    }
+
+    pub(crate) fn key(&mut self, key: rune::Key) {
+        self.0.key(key.into());
+        self.frame();
+    }
+
+    /// The focused element's path and shown text.
+    pub(crate) fn focused(&mut self) -> Option<(String, Option<String>)> {
+        let mut elements = self.0.elements().into_iter();
+        elements.find(|e| e.focused).map(|e| (e.path, e.text))
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn fixture_refreshing(s: &State) -> bool {
     s.settings.shared.borrow().fixture_refreshing()
