@@ -233,7 +233,7 @@ impl Remote {
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
-                if is_local && let Some(recommended) = self.direct.recommended_origin() {
+                if let Some(recommended) = self.direct.recommended_origin() {
                     origins.sort_by_key(|origin| *origin != recommended);
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {

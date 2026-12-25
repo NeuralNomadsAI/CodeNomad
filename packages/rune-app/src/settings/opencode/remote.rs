@@ -52,14 +52,32 @@ pub(in crate::settings) trait ServerPicker {
 
     /// Moves to the server Settings is about, unless the page cannot leave its own yet.
     fn follow(&mut self, prefs: &mut Preferences, support: ServersSupport) -> bool {
+        // Gone for good: back to this computer rather than waiting for it.
+        let withdrawn = withdrawn(prefs, support, &prefs.server_choices.wanted(Self::KEY));
+        if withdrawn {
+            prefs.server_choices.pick(Self::KEY, Target::Local);
+        }
         let wanted = prefs.server_choices.wanted(Self::KEY);
         let picker = self.picker();
         if picker.selected == wanted || picker.picker_open || !offers(prefs, support, &wanted) {
-            return false;
+            return withdrawn;
         }
         self.choose(prefs, wanted.clone());
-        self.picker().selected == wanted
+        withdrawn || self.picker().selected == wanted
     }
+}
+
+/// Deleted, or this computer offers no saved server: known, not merely still loading.
+fn withdrawn(prefs: &Preferences, support: ServersSupport, target: &Target) -> bool {
+    let Target::Remote(id) = target else {
+        return false;
+    };
+    prefs.can_retry()
+        && (support == ServersSupport::Unsupported
+            || !prefs.multi_backend()
+            || (support == ServersSupport::Usable
+                && prefs.state_loaded()
+                && !prefs.remote_servers().iter().any(|server| server.id == *id)))
 }
 
 fn offers(prefs: &Preferences, support: ServersSupport, target: &Target) -> bool {

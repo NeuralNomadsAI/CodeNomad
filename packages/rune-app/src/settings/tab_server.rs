@@ -101,6 +101,11 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn poll_destinations(&mut self) -> bool {
+        // A page, a draft or a tidy run holds its server's preferences; otherwise only a write
+        // without its answer keeps them.
+        self.destinations.retain(|destination| {
+            Rc::strong_count(&destination.prefs) > 1 || destination.prefs.borrow().awaits_answer()
+        });
         let mut changed = false;
         let mut voice = false;
         for destination in &self.destinations {
@@ -369,6 +374,22 @@ impl ServerSettings {
         };
         Slot { selector, prefs }
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn a_withdrawn_server_gives_the_page_back_to_this_computer() {
+    let mut home = Preferences::default();
+    home.fixture_config("http://127.0.0.1:9/", serde_json::json!({}));
+    home.fixture_servers("en");
+    home.server_choices
+        .opened_from(Some("one".into()), Target::Remote("deleted".into()));
+    let mut page = ServerSettings::default();
+    // Still asking what this computer offers.
+    page.follow(&mut home, ServersSupport::Pending);
+    assert!(page.with_prefs(&mut home, |_| ()).is_none());
+    page.follow(&mut home, ServersSupport::Usable);
+    assert!(page.with_prefs(&mut home, |_| ()).is_some());
 }
 
 #[cfg(test)]

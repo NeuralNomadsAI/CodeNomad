@@ -202,6 +202,18 @@ impl Preferences {
                     && old.client.server_identity().is_some()
                     && old.client.server_identity() == new.client.server_identity()
             });
+        // Another host's saved servers: what was recorded or picked named the previous one's.
+        let moved = self
+            .backend
+            .as_ref()
+            .zip(owner.as_ref())
+            .is_some_and(|(old, new)| old.base != new.base);
+        if moved {
+            if self.server_choices.tab_server() != super::opencode::remote::Target::Local {
+                self.provider_target = None;
+            }
+            self.server_choices = Default::default();
+        }
         self.unwatch();
         self.revoke_send_authority();
         self.park_sidecar_destination();
@@ -248,6 +260,21 @@ impl Preferences {
     pub fn refresh(&mut self) {
         self.config.invalidate();
         self.state.invalidate();
+    }
+
+    /// Whether something written to this server has no answer yet.
+    pub(in crate::settings) fn awaits_answer(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.has_unconfirmed_writes();
+        // The browser warns about no lost write: only what is still on its way counts.
+        #[cfg(target_arch = "wasm32")]
+        return self.config.unsettled()
+            || self.state.unsettled()
+            || self.server.unsettled()
+            || self.visibility_draining()
+            || self.missions.config_write_in_flight()
+            || self.memory.busy()
+            || self.memory.has_pending_entry_write();
     }
 
     pub(super) fn retry_general(&mut self) {

@@ -27,6 +27,8 @@ pub(in crate::settings) struct Approval {
     flight: Option<Receiver<(Option<Error>, Result<Snapshot, Error>)>>,
     /// The read in flight repeats a confirmed one: a decision does not wait for it.
     quiet: bool,
+    /// The read in flight follows a decision.
+    decided: bool,
     error: Option<Error>,
     notified: Option<String>,
 }
@@ -44,6 +46,10 @@ impl Approval {
         self.backend
             .as_ref()
             .is_some_and(|target| target.client.same_connection(&backend.client))
+    }
+
+    pub(super) fn deciding(&self) -> bool {
+        self.decided && self.flight.is_some()
     }
 
     pub(super) fn available(&self) -> bool {
@@ -146,6 +152,7 @@ impl Approval {
     ) {
         self.dirty = false;
         self.quiet = false;
+        self.decided = decision.is_some();
         let (out, input) = bounded(1);
         self.flight = Some(input);
         let (backend, wake) = (backend.clone(), wake.clone());

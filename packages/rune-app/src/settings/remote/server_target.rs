@@ -100,6 +100,8 @@ impl Remote {
     /// A request in flight keeps the chosen server.
     pub(in crate::settings) fn holds_server(&self) -> bool {
         self.flight.is_some()
+            || self.direct.writing()
+            || self.approval.deciding()
             || self.starting.is_some()
             || !self.detached_mutations.is_empty()
             || self.telegram.has_write_in_flight()

@@ -122,15 +122,21 @@ impl Speech {
         open_providers: fn(&mut S, &mut rune::Tx),
     ) -> El {
         let prefs = shared.borrow();
-        // One retry for the whole page while the server cannot be read.
-        let unreachable = (self.cap_failed() || prefs.speech_server_failed()).then(|| {
+        // One retry for the whole page while the server cannot be read, this computer included.
+        let own_failed = !Rc::ptr_eq(shared, device) && device.borrow().speech_server_failed();
+        let failed = self.cap_failed() || prefs.speech_server_failed() || own_failed;
+        let unreachable = failed.then(|| {
             let retry_shared = shared.clone();
+            let retry_device = own_failed.then(|| device.clone());
             rune_theme_codenomad::feedback::retry_row(
                 t("settings.speech.status.error"),
                 chrome::secondary_action(
                     t("settings.voice.retry"),
                     !active || prefs.speech.saving() || !prefs.can_retry(),
                     move |s: &mut S| {
+                        if let Some(device) = &retry_device {
+                            device.borrow_mut().refresh_speech_server();
+                        }
                         let sp = access(s);
                         sp.conversation.retry();
                         sp.request_retry(&mut retry_shared.borrow_mut());
