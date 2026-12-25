@@ -1,7 +1,7 @@
 import type { VoiceEngine as FallbackVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { resolveDefaultVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocketServer } from "ws"
-import { findOrchestratorById, findOrchestratorBySessionId } from "../../lib/tokidapp-queries"
+import { findOrchestratorById, findOrchestratorBySessionId, isOwnWorkflow } from "../../lib/tokidapp-queries"
 import { visionAnalyze } from "../../plugins/tokidapp/concierge/codebase-tools"
 
 export const WORKSPACE_ROOT = process.env.CLI_WORKSPACE_ROOT || process.cwd()
@@ -82,6 +82,8 @@ export async function sendOrchestratorStateForSession(
   dbSessionId: string | null,
   orchestratorSessions: Map<string, string>,
   socketRef: { send: (msg: string) => void },
+  /** Set for a chat user who is not an owner: they only get their own workflow. */
+  guestId: string | null,
 ): Promise<void> {
   let orchestratorId = orchestratorSessions.get(wsSessionId) ?? null
   if (!orchestratorId) {
@@ -93,6 +95,7 @@ export async function sendOrchestratorStateForSession(
   }
   if (!orchestratorId) return
   try {
+    if (guestId !== null && !(await isOwnWorkflow(orchestratorId, guestId))) return
     const data = await findOrchestratorById(orchestratorId)
     if (data) {
       socketRef.send(JSON.stringify({ type: "orchestrator_state", ...data }))

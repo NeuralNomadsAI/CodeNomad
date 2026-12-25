@@ -3,7 +3,7 @@ import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-sha
 import { isOwnerIdentity } from "../../auth/owner-allowlist"
 import { readStarGuardToken, type StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { addLocalRecording, getLocalRecordings } from "./local-recordings"
-import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession, mayAnswerApproval } from "../../lib/tokidapp-queries"
+import { createOrchestratorSession, createRecording, createSessionAutoId, ensureUserExists, findApprovalsByOrchestrator, findOrchestratorById, findRecordingsBySession, isOwnWorkflow, mayAnswerApproval } from "../../lib/tokidapp-queries"
 import fs from "fs"
 import { getTokidappSocket, tokidappSessionId } from "../ws-socket-registry"
 import { getWorkflowDefinitions } from "./tokidapp-workflows"
@@ -283,6 +283,16 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     }
   })
 
+  /**
+   * The caller's user ID if they are not an owner. The server lets in owners' sessions and any valid
+   * token, so only a token can belong to someone else.
+   */
+  const guestId = async (request: FastifyRequest): Promise<string | null> => {
+    const token = readStarGuardToken(request)
+    const payload = token ? await starGuardJwtHandler?.verify(token) : null
+    return !payload || isOwnerIdentity(payload) ? null : payload.userId ?? ""
+  }
+
   // ── Orchestrator Routes ────────────────────────────────────
 
   app.post("/api/tokidapp/orchestrator", async (request, reply) => {
@@ -307,7 +317,8 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
   app.get("/api/tokidapp/orchestrator/:id", async (request, reply) => {
     try {
       const { id } = request.params as Record<string, string>
-      const result = await findOrchestratorById(id)
+      const guest = await guestId(request)
+      const result = guest === null || (await isOwnWorkflow(id, guest)) ? await findOrchestratorById(id) : null
       if (!result) {
         reply.code(404)
         return { error: "Not found" }
@@ -326,7 +337,9 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
       const query = request.query as Record<string, string>
       if (query.orchestratorId) {
         const approvals = await findApprovalsByOrchestrator(query.orchestratorId)
-        return approvals
+        const guest = await guestId(request)
+        if (guest === null || (await isOwnWorkflow(query.orchestratorId, guest))) return approvals
+        return approvals.filter((approval) => approval.assignedToUserId === guest)
       }
       return []
     } catch {
@@ -335,18 +348,12 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     }
   })
 
-  // The server lets in owners' sessions and any valid token, so only a token can belong to someone else
-  const mayDecide = async (request: FastifyRequest, id: string) => {
-    const token = readStarGuardToken(request)
-    const payload = token ? await starGuardJwtHandler?.verify(token) : null
-    return !payload || isOwnerIdentity(payload) || mayAnswerApproval(id, payload.userId)
-  }
-
   app.post("/api/tokidapp/approvals/:id/approve", async (request, reply) => {
     try {
       const { id } = request.params as Record<string, string>
       const { comment } = (request.body || {}) as Record<string, string>
-      if (!(await mayDecide(request, id))) {
+      const guest = await guestId(request)
+      if (guest !== null && !(await mayAnswerApproval(id, guest))) {
         reply.code(403)
         return { error: APPROVAL_REFUSED }
       }
@@ -366,7 +373,8 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
     try {
       const { id } = request.params as Record<string, string>
       const { comment } = (request.body || {}) as Record<string, string>
-      if (!(await mayDecide(request, id))) {
+      const guest = await guestId(request)
+      if (guest !== null && !(await mayAnswerApproval(id, guest))) {
         reply.code(403)
         return { error: APPROVAL_REFUSED }
       }

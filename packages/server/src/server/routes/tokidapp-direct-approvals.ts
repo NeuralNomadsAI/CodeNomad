@@ -3,7 +3,7 @@ import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { getTokidappDb } from "../../lib/db"
 import { requireAuth } from "./tokidapp-direct-helpers"
 import { isOwnerIdentity } from "../../auth/owner-allowlist"
-import { mayAnswerApproval } from "../../lib/tokidapp-queries"
+import { isOwnSession, isOwnWorkflow, mayAnswerApproval, mayViewApproval } from "../../lib/tokidapp-queries"
 import { APPROVAL_REFUSED } from "../../plugins/tokidapp/orchestrator/approval-queue"
 
 export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
@@ -19,6 +19,12 @@ export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, star
     if (!sessionId && !orchestratorId) {
       reply.code(400)
       return { error: "sessionId or orchestratorId required" }
+    }
+
+    if (!isOwnerIdentity(auth)
+      && ((sessionId && !(await isOwnSession(sessionId, auth.userId)))
+        || (orchestratorId && !(await isOwnWorkflow(orchestratorId, auth.userId))))) {
+      return { nodes: [], total: 0 }
     }
 
     const db = getTokidappDb()
@@ -139,7 +145,7 @@ export function registerTokidappDirectApprovalsRoutes(app: FastifyInstance, star
       .selectAll()
       .executeTakeFirst()
 
-    if (!approval) {
+    if (!approval || (!isOwnerIdentity(auth) && !(await mayViewApproval(id, auth.userId)))) {
       reply.code(404)
       return { error: "Not found" }
     }

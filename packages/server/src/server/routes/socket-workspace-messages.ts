@@ -28,6 +28,7 @@ export interface SocketContext {
 /** Handles `msg` if it is a workspace message; returns whether it was one. */
 export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
   const { sessionId, socketRef, orchestratorSessions, taskWatchers } = ctx
+  const guestId = ctx.isOwner ? null : getUserIdFromSessionId(sessionId) ?? ""
 
   if (msg.type === "session_bind" && msg.sessionId) {
     const candidate = String(msg.sessionId).trim()
@@ -62,8 +63,8 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
       const decision = msg.decision as string
       if (decision === "approve" || decision === "reject") {
         // A failed lookup counts as a no
-        const allowed = ctx.isOwner
-          || await mayAnswerApproval(String(msg.approvalId), getUserIdFromSessionId(sessionId) ?? "").catch(() => false)
+        const allowed = guestId === null
+          || await mayAnswerApproval(String(msg.approvalId), guestId).catch(() => false)
         if (!allowed) {
           socketRef.send(JSON.stringify({ type: "error", content: APPROVAL_REFUSED }))
           return
@@ -94,7 +95,7 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
   if (msg.type === "dag_query") {
     // Return current DAG state
     ;(async () => {
-      await sendOrchestratorStateForSession(sessionId, ctx.dbSessionId, orchestratorSessions, socketRef)
+      await sendOrchestratorStateForSession(sessionId, ctx.dbSessionId, orchestratorSessions, socketRef, guestId)
     })()
     return true
   }

@@ -169,17 +169,37 @@ export async function findApprovalById(id: string) {
     .executeTakeFirst()
 }
 
-/** Whether a chat user who is not an owner may decide this approval: it was assigned to them, or to nobody in their own workflow. */
-export async function mayAnswerApproval(id: string, userId: string): Promise<boolean> {
-  const db = getTokidappDb()
-  const approval = await db.selectFrom('TokiDAPPApprovalRequest as a')
-    .leftJoin('TokiDAPPOrchestratorSession as o', 'o.id', 'a.orchestratorId')
-    .leftJoin('TokiDAPPSession as s', 's.id', 'o.sessionId')
-    .where('a.id', '=', id)
-    .select(['a.assignedToUserId', 's.userId'])
+// ─── What chat users who are not owners may see and decide ───
+
+export async function isOwnSession(sessionId: string, userId: string): Promise<boolean> {
+  const session = await getTokidappDb().selectFrom('TokiDAPPSession')
+    .where('id', '=', sessionId)
+    .select('userId')
     .executeTakeFirst()
+  return session?.userId === userId
+}
+
+/** A workflow belongs to whoever owns the chat session it runs in. */
+export async function isOwnWorkflow(orchestratorId: string, userId: string): Promise<boolean> {
+  const workflow = await getTokidappDb().selectFrom('TokiDAPPOrchestratorSession')
+    .where('id', '=', orchestratorId)
+    .select('sessionId')
+    .executeTakeFirst()
+  return workflow !== undefined && isOwnSession(workflow.sessionId, userId)
+}
+
+/** They may see an approval assigned to them, and all of those in their own workflow. */
+export async function mayViewApproval(id: string, userId: string): Promise<boolean> {
+  const approval = await findApprovalById(id)
   if (!approval) return false
-  return (approval.assignedToUserId ?? approval.userId) === userId
+  return approval.assignedToUserId === userId || isOwnWorkflow(approval.orchestratorId, userId)
+}
+
+/** They may decide an approval assigned to them, or to nobody in their own workflow. */
+export async function mayAnswerApproval(id: string, userId: string): Promise<boolean> {
+  const approval = await findApprovalById(id)
+  if (!approval) return false
+  return approval.assignedToUserId ? approval.assignedToUserId === userId : isOwnWorkflow(approval.orchestratorId, userId)
 }
 
 export async function createApproval(data: {
