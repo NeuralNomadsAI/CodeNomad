@@ -40,25 +40,6 @@ export async function mayUseSession(auth: StarGuardPayload, sessionId: string): 
   return isOwnSession(sessionId, auth.userId)
 }
 
-// ── Role mapping ─────────────────────────────────────────────
-
-const ROLE_MAP: Record<string, string> = {
-  user: "USER",
-  assistant: "ASSISTANT",
-  system: "SYSTEM",
-  tool_call: "TOOL_CALL",
-  tool_result: "TOOL_RESULT",
-  USER: "USER",
-  ASSISTANT: "ASSISTANT",
-  SYSTEM: "SYSTEM",
-  TOOL_CALL: "TOOL_CALL",
-  TOOL_RESULT: "TOOL_RESULT",
-}
-
-export function mapRole(role: string): string {
-  return ROLE_MAP[role] || "SYSTEM"
-}
-
 // ── Event enum guards ────────────────────────────────────────
 // TokiDAPPEventType and TokiDAPPEventSeverity are Postgres enums —
 // an unknown label raises 22P02, so unrecognised input is coerced

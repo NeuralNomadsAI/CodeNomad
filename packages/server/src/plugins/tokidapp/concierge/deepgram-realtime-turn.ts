@@ -11,6 +11,24 @@ import { meterVoiceTurn } from "../../../lib/ai-usage"
 import { sanitizeSpeechText } from "./speech-sanitize"
 import { tools } from "./deepgram-realtime-tools"
 
+const MAX_CONTEXT_MESSAGES = 30
+
+/** The instructions, which open the conversation, and its latest messages. */
+function recentContext(session: DeepgramSession): ChatMessage[] {
+  const [instructions, ...rest] = session.conversation
+  if (!instructions) return []
+  return [instructions, ...rest.slice(1 - MAX_CONTEXT_MESSAGES)].map(({ role, content }) => ({ role, content }))
+}
+
+/** Save to the chat this session belongs to, if any, without waiting for it. */
+function saveMessage(session: DeepgramSession, role: "assistant" | "tool", content: string): void {
+  if (!session.chatSessionId) return
+  const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  createMessage({ id, sessionId: session.chatSessionId, role, content }).catch((err) => {
+    console.error(`[deepgram-realtime] Failed to persist ${role} message:`, err.message)
+  })
+}
+
 /**
  * Process a user message through the full LLM pipeline:
  * 1. Build conversation context
@@ -72,12 +90,7 @@ export async function processUserMessage(
     }
 
     // Build messages for LLM (include only recent context to avoid token limits)
-    const maxContextMessages = 30
-    const recentConversation = session.conversation.slice(-maxContextMessages)
-    const llmMessages: ChatMessage[] = recentConversation.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }))
+    const llmMessages = recentContext(session)
 
     // Call LLM with fallback
     const llmResponse = await callLLMWithFallback(llmMessages, tools)
@@ -111,12 +124,7 @@ export async function processUserMessage(
         })
 
         // Persist assistant response to DB (fire-and-forget)
-        if (session.chatSessionId) {
-          const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-          createMessage({ id: msgId, sessionId: session.chatSessionId!, role: "assistant", content: assistantContent }).catch((err) => {
-            console.error("[deepgram-realtime] Failed to persist assistant response:", err.message)
-          })
-        }
+        saveMessage(session, "assistant", assistantContent)
 
         session.transcript.push(`[assistant] ${sanitizeSpeechText(assistantContent)}`)
         onTextDelta(assistantContent)
@@ -153,12 +161,7 @@ export async function processUserMessage(
         })
 
         // Persist tool result to DB (fire-and-forget)
-        if (session.chatSessionId) {
-          const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-          createMessage({ id: msgId, sessionId: session.chatSessionId!, role: "tool", content: `[Tool Result: ${toolCall.name}]\n${toolResult.slice(0, 500)}` }).catch((err) => {
-            console.error("[deepgram-realtime] Failed to persist tool result:", err.message)
-          })
-        }
+        saveMessage(session, "tool", `[Tool Result: ${toolCall.name}]\n${toolResult.slice(0, 500)}`)
 
         // Send tool result to client for UI rendering
         try {
@@ -197,10 +200,7 @@ export async function processUserMessage(
       }
 
       // After tool execution, call LLM again to generate final response
-      const followUpMessages: ChatMessage[] = session.conversation.slice(-maxContextMessages).map((m) => ({
-        role: m.role as "system" | "user" | "assistant",
-        content: m.content,
-      }))
+      const followUpMessages = recentContext(session)
 
       const followUpResponse = await callLLMWithFallback(followUpMessages, tools)
       session.llmCallCount++
@@ -222,6 +222,7 @@ export async function processUserMessage(
           content: followUpResponse.content,
           timestamp: Date.now(),
         })
+        saveMessage(session, "assistant", followUpResponse.content)
         session.transcript.push(`[assistant] ${sanitizeSpeechText(followUpResponse.content)}`)
         onTextDelta(followUpResponse.content)
 
@@ -238,12 +239,7 @@ export async function processUserMessage(
       })
 
       // Persist assistant response to DB (fire-and-forget)
-      if (session.chatSessionId) {
-        const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-        createMessage({ id: msgId, sessionId: session.chatSessionId!, role: "assistant", content: llmResponse.content }).catch((err) => {
-          console.error("[deepgram-realtime] Failed to persist assistant text response:", err.message)
-        })
-      }
+      saveMessage(session, "assistant", llmResponse.content)
 
       session.transcript.push(`[assistant] ${sanitizeSpeechText(llmResponse.content)}`)
       onTextDelta(llmResponse.content)

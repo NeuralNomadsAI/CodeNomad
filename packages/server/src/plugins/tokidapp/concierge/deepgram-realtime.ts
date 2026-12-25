@@ -134,12 +134,12 @@ export async function createDeepgramSession(
   let previousMessages: Array<{ role: string; content: string }> = []
   if (chatSessionId) {
     try {
-      const dbMessages = await findMessagesBySession(sessionId)
+      const dbMessages = await findMessagesBySession(chatSessionId)
       previousMessages = dbMessages
+        .map(m => ({ role: m.role.toLowerCase(), content: m.content })) // stored as "USER"
         .filter(m => m.role === "user" || m.role === "assistant")
         .slice(-50) // Last 50 messages for LLM context
-        .map(m => ({ role: m.role, content: m.content }))
-      console.log(`[deepgram-realtime] Loaded ${previousMessages.length} previous messages for session ${sessionId}`)
+      console.log(`[deepgram-realtime] Loaded ${previousMessages.length} previous messages for chat session ${chatSessionId}`)
     } catch (err) {
       console.error("[deepgram-realtime] Failed to load previous messages:", err)
     }

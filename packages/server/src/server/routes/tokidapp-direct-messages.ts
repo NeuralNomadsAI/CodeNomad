@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { findMessagesBySessionPaginated, setSessionTitleFromFirstMessage } from "../../lib/tokidapp-queries"
 import { getTokidappDb } from "../../lib/db"
-import { mapRole, mayUseSession, requireAuth } from "./tokidapp-direct-helpers"
+import { mapRole } from "../../lib/message-role"
+import { mayUseSession, requireAuth } from "./tokidapp-direct-helpers"
 
 export function registerTokidappDirectMessagesRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   // ── Messages (POST — save messages) ────────────────────────

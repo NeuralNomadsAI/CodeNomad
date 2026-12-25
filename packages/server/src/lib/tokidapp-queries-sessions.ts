@@ -1,3 +1,4 @@
+import { mapRole } from "./message-role"
 import { getTokidappDb } from "./db"
 
 // ─── Sessions ────────────────────────────────────────────────
@@ -206,7 +207,7 @@ export async function createMessage(data: {
     .values({
       id: data.id,
       sessionId: data.sessionId,
-      role: data.role,
+      role: mapRole(data.role),
       content: data.content,
       contentType: data.contentType ?? 'text',
       createdAt: new Date(),
@@ -228,7 +229,7 @@ export async function createMessages(data: Array<{
     .values(data.map(d => ({
       id: d.id,
       sessionId: d.sessionId,
-      role: d.role,
+      role: mapRole(d.role),
       content: d.content,
       contentType: d.contentType ?? 'text',
       createdAt: now,
