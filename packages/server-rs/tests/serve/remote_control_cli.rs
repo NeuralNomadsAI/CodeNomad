@@ -320,8 +320,14 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
     assert_eq!(sidecar().send().await.unwrap().text().await.unwrap(), "docs sidecar");
     assert_eq!(get("/sidecars/docs/", HOST).header("origin", ALIAS).send().await.unwrap().status(), 404);
     sidecar_server.abort();
-    let host_only = post(pairings, HOST).header("cookie", cookie).header("origin", ALIAS).send().await.unwrap();
-    assert_eq!(host_only.status(), 404);
+    let link = post(pairings, HOST)
+        .header("cookie", cookie)
+        .header("origin", ALIAS)
+        .json(&json!({"origin": ALIAS}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(link.status(), 200);
 
     let logout = || post("/api/auth/logout", HOST).header("cookie", cookie);
     let referer = format!("{ALIAS}/");

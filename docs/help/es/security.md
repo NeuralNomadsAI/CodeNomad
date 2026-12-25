@@ -4,7 +4,7 @@ Cualquiera con acceso a CodeNomad puede ejecutar comandos, a través de OpenCode
 
 ## Qué puede hacer un dispositivo emparejado {#paired-device-access}
 
-Un dispositivo emparejado puede enviar prompts, leer archivos y aprobar permisos, y no está limitado a la pestaña que esperas que vea. Empareja solo dispositivos y personas a los que confiarías el equipo entero. Consulta [qué está disponible](remote-control.md#remote-surface).
+Un dispositivo emparejado tiene los mismos derechos que la aplicación en el equipo: puede ejecutar tus agentes, leer archivos, cambiar la configuración y la contraseña del servidor, y emparejar o revocar dispositivos. Empareja solo dispositivos y personas a los que confiarías el equipo entero. Consulta [qué está disponible](remote-control.md#remote-surface).
 
 Para cortar el acceso de un dispositivo, abre **Configuración → Acceso remoto → Control remoto → Dispositivos emparejados** y elige **Revocar**.
 
@@ -31,7 +31,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 ```
 
 2. En un navegador del mismo equipo, abre `<Local Connection URL>/auth/token#<token>`, con la dirección mostrada y el valor que sigue a `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
-3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
+3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor**.
 4. Elige **Configurar contraseña**, o **Cambiar contraseña** si ya hay una. Escríbela dos veces, con al menos ocho caracteres, y elige **Guardar contraseña**.
 
 El token sirve una vez, durante 60 segundos, y no desde otro dispositivo. Si ha caducado, reinicia el servidor para obtener otro.

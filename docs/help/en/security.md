@@ -4,7 +4,7 @@ Anyone with access to CodeNomad can run commands on the computer that hosts it, 
 
 ## What a paired device can do {#paired-device-access}
 
-A paired device can send prompts, read files and approve permissions, and it is not limited to the tab you expect it to see. Pair only devices and people you trust with the whole computer. See [what is available](remote-control.md#remote-surface).
+A paired device has the same rights as the app on the computer: it can run your agents, read files, change settings and the server password, and pair or revoke devices. Pair only devices and people you trust with the whole computer. See [what is available](remote-control.md#remote-surface).
 
 To cut a device off, open **Settings → Remote Access → Remote Control → Paired devices** and choose **Revoke**.
 
@@ -31,7 +31,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 ```
 
 2. In a browser on the same computer, open `<Local Connection URL>/auth/token#<token>`, with the printed address and the value after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
-3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password (this machine only)**.
+3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password**.
 4. Choose **Set password**, or **Change password** if there is one. Enter it twice, at least eight characters, and choose **Save password**.
 
 The token works once, for 60 seconds, and not from another device. If it expired, restart the server to get a new one.

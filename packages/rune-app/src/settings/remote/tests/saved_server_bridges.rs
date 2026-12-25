@@ -247,7 +247,7 @@ fn a_server_that_stops_confirming_itself_is_not_asked_forever() {
 }
 
 #[test]
-fn a_paired_browser_manages_bridges_without_host_controls() {
+fn a_paired_browser_manages_bridges() {
     platform::block_on(async {
         let server = MockServer::start(|method, path, _| {
             let body = match (method, path) {
@@ -270,7 +270,6 @@ fn a_paired_browser_manages_bridges_without_host_controls() {
         backend.attest_server().await.unwrap();
         let mut rt = crate::settings::web_tests::inline_runtime((1150.0, 2400.0));
         rt.update(|s, _| {
-            s.settings.web.browser_host_gate = true;
             let mut prefs = s.settings.shared.borrow_mut();
             prefs.bind(Some(backend));
             prefs.main_wake = Some(s.wake.clone());
@@ -306,14 +305,5 @@ fn a_paired_browser_manages_bridges_without_host_controls() {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(rt.find("remote-control-start").is_none());
-        assert!(
-            !server
-                .log
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(_, path, _)| path == "/api/remote-control/status")
-        );
     });
 }

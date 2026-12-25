@@ -376,9 +376,10 @@ impl DirectAccess {
         if self.mutating(prefs)
             || self.meta_flight.is_some()
             || !self.form_matches_backend(prefs, backend)
-            || !self.meta.as_ref().is_some_and(|m| {
-                !m.listening_locked && m.local_request && m.saved_listening_mode.is_some()
-            })
+            || !self
+                .meta
+                .as_ref()
+                .is_some_and(|m| !m.listening_locked && m.saved_listening_mode.is_some())
         {
             return;
         }
@@ -412,10 +413,7 @@ impl DirectAccess {
     }
 
     pub(super) fn submit_password(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
-        if self.mutating(prefs)
-            || !self.form_matches_backend(prefs, backend)
-            || !self.meta.as_ref().is_some_and(|m| m.local_request)
-        {
+        if self.mutating(prefs) || !self.form_matches_backend(prefs, backend) {
             return;
         }
         self.password_error = None;

@@ -116,7 +116,7 @@ and its transfers (`packages/server-rs/src/previews/remote.rs`,
 `packages/server-rs/src/auth/mod.rs`).
 `DELETE /api/backends/:id/preview-capabilities/:capability` revokes one capability
 and its HTTP/WS transfers. Collection `DELETE /api/backends/:id/preview-capabilities`
-is local-only and detaches the generation's previews across listeners. Both
+detaches the generation's previews across listeners. Both
 operations require its current authority header (`packages/server-rs/src/previews/remote.rs`).
 Retargeting, removal, Forget, observed identity change and
 backend shutdown also revoke transfers. Remote token deletion is best-effort

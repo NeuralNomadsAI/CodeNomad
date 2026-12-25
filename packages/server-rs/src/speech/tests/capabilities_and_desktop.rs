@@ -16,7 +16,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
         ),
         false,
     );
-    let caps = super::super::config::capabilities_json(&h.app.settings, true).unwrap();
+    let caps = super::super::config::capabilities_json(&h.app.settings).unwrap();
     assert_eq!(caps["available"], true);
     assert_eq!(caps["configured"], true);
     assert_eq!(caps["separateProviders"], false);
@@ -59,7 +59,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
         )),
         false,
     );
-    let caps = super::super::config::capabilities_json(&h_sep.app.settings, true).unwrap();
+    let caps = super::super::config::capabilities_json(&h_sep.app.settings).unwrap();
     assert_eq!(caps["separateProviders"], true);
     assert_eq!(caps["sttConfigured"], true);
     assert_eq!(caps["ttsConfigured"], false, "directional key without URL must not combine with shared URL");
@@ -79,7 +79,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
     //     default URL or the host's OPENAI_BASE_URL; foreign YAML baseUrls never receive the env key.
     let h_env_default = Harness::new("speech-env-default", Some("server:\n  speech: {}\n"), false);
     h_env_default.app.settings.set_speech_env_for_test(Some("sk-host-env-secret"), None);
-    let caps_env = super::super::config::capabilities_json(&h_env_default.app.settings, true).unwrap();
+    let caps_env = super::super::config::capabilities_json(&h_env_default.app.settings).unwrap();
     assert_eq!(caps_env["configured"], true);
     assert_eq!(caps_env["sttConfigured"], true);
     assert_eq!(caps_env["ttsConfigured"], true);
@@ -113,7 +113,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
         false,
     );
     h_env_custom_url.app.settings.set_speech_env_for_test(Some("sk-host-env-secret"), None);
-    let caps_blocked = super::super::config::capabilities_json(&h_env_custom_url.app.settings, true).unwrap();
+    let caps_blocked = super::super::config::capabilities_json(&h_env_custom_url.app.settings).unwrap();
     assert_eq!(caps_blocked["configured"], false);
     assert_eq!(caps_blocked["sttConfigured"], false);
     assert_eq!(caps_blocked["ttsConfigured"], false);
@@ -146,7 +146,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
         )),
         false,
     );
-    let caps = super::super::config::capabilities_json(&h_pair.app.settings, true).unwrap();
+    let caps = super::super::config::capabilities_json(&h_pair.app.settings).unwrap();
     assert_eq!(caps["sttConfigured"], true);
     assert_eq!(caps["ttsConfigured"], false);
 
@@ -162,7 +162,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
 }
 
 #[tokio::test]
-async fn desktop_engine_and_consent_isolate_by_profile_and_reject_remote() {
+async fn desktop_engine_and_consent_isolate_by_profile() {
     let h = Harness::new("speech-desktop", None, false);
     let (base, server) = h.serve_local(CancellationToken::new()).await;
     let client = test_client();

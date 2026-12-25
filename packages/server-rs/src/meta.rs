@@ -20,7 +20,6 @@ async fn read(
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
-    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -61,9 +60,6 @@ async fn read(
             (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
-        }
-        if server_admin.is_none() {
-            crate::auth::remote::strip_server_admin_meta(&mut meta);
         }
     }
     let device_approval = if let Some(channel) = channel.as_ref() {
@@ -526,7 +522,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_tls_channel_denies_remote_server_management_and_advertises_false() {
+    async fn remote_tls_channel_without_a_paired_device_cannot_manage_saved_servers() {
         let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-tls-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();

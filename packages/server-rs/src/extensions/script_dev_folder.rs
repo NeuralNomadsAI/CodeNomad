@@ -1,4 +1,4 @@
-//! Loopback-only local developer loader (`POST /api/panel-scripts/dev-folder`) for unpacked
+//! Local developer loader (`POST /api/panel-scripts/dev-folder`) for unpacked
 //! right-panel script folders (`manifest.json` + root modules + optional `opencode/` files).
 
 use std::{
@@ -277,10 +277,9 @@ pub(super) async fn dev_folder(
     Extension(principal): Extension<Principal>,
     req: Request,
 ) -> Response {
-    let remote = crate::auth::tls::https_only(&req).is_some();
     response(
         async {
-            if remote || principal.0.is_cancelled() {
+            if principal.0.is_cancelled() {
                 return Err(DISABLED);
             }
             let body: DevFolderRequest = payload(req, REQUEST_LIMIT).await?;
@@ -510,7 +509,7 @@ mod tests {
         assert_eq!(expanded["changed"], true);
         assert_eq!(expanded["enabled"], false);
 
-        // 5. Remote HTTPS channel is refused with 403 FORBIDDEN.
+        // 5. A paired device loads it over the HTTPS channel too.
         let remote_router = super::super::scripts::routes()
             .layer(Extension(Principal(tokio_util::sync::CancellationToken::new())))
             .layer(Extension(crate::auth::tls::Channel {
@@ -530,7 +529,7 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(remote_resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(remote_resp.status(), StatusCode::OK);
         remote_task.abort();
 
         task.abort();
