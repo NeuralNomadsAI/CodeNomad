@@ -66,6 +66,11 @@ export function handleToolMessage({ socketRef, isOwner }: SocketContext, msg: an
   }
 
   if (msg.type === "start_execution") {
+    // Workflow steps are handed to NomadWorks agents
+    if (!isOwner) {
+      socketRef.send(JSON.stringify({ type: "error", content: OWNER_ONLY_MESSAGE }))
+      return true
+    }
     const executionId = msg.executionId as string
     if (!executionId) {
       socketRef.send(JSON.stringify({ type: "error", content: "executionId is required" }))

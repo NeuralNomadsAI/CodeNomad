@@ -44,6 +44,7 @@ const { executeTool } = await import("../../plugins/tokidapp/concierge/openai-re
 const { executeTool: executeDeepgramTool } = await import("../../plugins/tokidapp/concierge/deepgram-realtime-exec")
 const { executeDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine")
 const { buildLifecycleDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine-lifecycle")
+const { handleHandover } = await import("../../plugins/tokidapp/concierge/deepgram-realtime-handover")
 const { default: Fastify } = await import("fastify")
 
 afterAll(() => {
@@ -231,6 +232,45 @@ describe("owner-only actions", () => {
     expect(sent[0].content).toContain("Available commands")
     await asOwner("read change.txt", (m) => sent.push(JSON.parse(m)))
     expect(sent.at(-1).summary).toContain("change.txt")
+  })
+
+  test("guests cannot send tasks to agents by message, command or voice; owners can", async () => {
+    const tasks = () => fs.existsSync(path.join(workspace, "tasks"))
+      ? (fs.readdirSync(path.join(workspace, "tasks"), { recursive: true }) as string[]).filter((f) => /TASK-.*\.md$/.test(f)).length
+      : 0
+    const before = tasks()
+    const socket = new FakeSocket()
+    attachTokidappSocket(socket as any, "user-guest", false)
+    socket.sent = []
+    socket.receive({ type: "session_bind", sessionId: "db1" })
+    socket.receive({ type: "nomadworks_invoke", intent: "x" })
+    socket.receive({ type: "start_execution", executionId: "e1" })
+    await until(() => socket.sent.length === 3)
+    expect(socket.sent.slice(1).map((m) => m.content)).toEqual(Array(2).fill("Only the owner of this CodeNomad can do that."))
+
+    const say = async (text: string, isOwner: boolean, agentType?: string) => {
+      const sent: any[] = []
+      await routeMessage(text, (m) => sent.push(JSON.parse(m)), undefined, undefined, agentType, "db1", undefined, new Map(), isOwner)
+      return sent.at(-1)
+    }
+    for (const text of ["/deep-research why", "/dispatch auditor look", "/agent auditor", "@auditor look"]) {
+      expect((await say(text, false)).content).toContain("Only the owner")
+    }
+    expect((await say("hello", false, "auditor")).content).toContain("Only the owner")
+
+    const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: guest }
+    for (const run of [executeTool, executeDeepgramTool]) {
+      for (const tool of ["nomadworks_invoke", "create_task", "delegate_to_agent"]) {
+        expect(await run(tool, '{"title":"t","intent":"t"}', config)).toContain("Only the owner")
+      }
+    }
+    expect(await handleHandover({ sessionId: guest, conversation: [] } as any, "auditor")).toContain("Only the owner")
+    expect(calls).toEqual([])
+    expect(tasks()).toBe(before)
+
+    expect((await say("/dispatch auditor look", true)).status).toBe("created")
+    expect(tasks()).toBe(before + 1)
+    socket.emit("close")
   })
 
   test("guests cannot call MCP servers, by message or by voice", async () => {

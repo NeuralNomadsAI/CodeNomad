@@ -22,6 +22,10 @@ const DESTRUCTIVE_VOICE_TOOLS: ReadonlySet<string> = new Set([
 /** Not destructive enough to ask first, but still not for ordinary chat users. */
 const OWNER_TOOLS: ReadonlySet<string> = new Set([
   "read_file",
+  // Agents act on these tasks with their own tools
+  "nomadworks_invoke",
+  "create_task",
+  "delegate_to_agent",
   "git_branch",
   "solidity_cli",
   "bridge_validator",

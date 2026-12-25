@@ -1,3 +1,5 @@
+import { isOwnerSession } from "../../../server/ws-socket-registry"
+import { OWNER_ONLY_MESSAGE } from "./voice-tool-guard"
 import { bridge } from "../../../server/routes/nomadworks-bridge"
 import type { DeepgramSession } from "./deepgram-realtime-state"
 
@@ -38,6 +40,9 @@ export async function handleHandover(
   session: DeepgramSession,
   targetAgent: string,
 ): Promise<string> {
+  // Same rule as delegate_to_agent: a handover creates an agent task
+  if (!isOwnerSession(session.sessionId)) return OWNER_ONLY_MESSAGE
+
   console.log("[deepgram-realtime] Handing over to agent:", targetAgent)
 
   // Build context from conversation

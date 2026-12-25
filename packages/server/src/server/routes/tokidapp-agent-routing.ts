@@ -1,5 +1,6 @@
 import { bridge } from "./nomadworks-bridge"
 import { findAgent } from "../../plugins/tokidapp/concierge/command-registry"
+import { OWNER_ONLY_MESSAGE } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { resolveStarworldSessionId } from "./tokidapp-shared"
 
 // ── Agent-Aware Routing Helper ──────────────────────────────
@@ -12,8 +13,14 @@ export async function handleAgentRouting(
   content: string,
   dbSessionId: string | null,
   send: (msg: string) => void,
+  isOwner: boolean,
   taskWatchers?: Map<string, () => void>,
 ): Promise<void> {
+  if (!isOwner) {
+    send(JSON.stringify({ type: 'message', content: OWNER_ONLY_MESSAGE }))
+    return
+  }
+
   const starworldSessionId = resolveStarworldSessionId(dbSessionId)
   if (!starworldSessionId) {
     send(JSON.stringify({

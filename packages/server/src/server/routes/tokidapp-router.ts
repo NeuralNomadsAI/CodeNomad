@@ -57,7 +57,7 @@ export async function routeMessage(
               status: "running",
               summary: `Routing to @${action.targetAgent}${roleHint}...`,
             }))
-            await handleAgentRouting(action.targetAgent, action.instruction || parseResult.cleanText, dbSessionId ?? null, send, taskWatchers)
+            await handleAgentRouting(action.targetAgent, action.instruction || parseResult.cleanText, dbSessionId ?? null, send, isOwner, taskWatchers)
             return
           }
           break
@@ -118,7 +118,7 @@ export async function routeMessage(
                 return
               }
               send(JSON.stringify({ type: "tool_call", id: `cmd-agent-${targetAgent.name}`, tool: `dispatch_${targetAgent.name}`, status: "running", summary: `Routing to @${targetAgent.name}...` }))
-              await handleAgentRouting(targetAgent.name, "", dbSessionId ?? null, send, taskWatchers)
+              await handleAgentRouting(targetAgent.name, "", dbSessionId ?? null, send, isOwner, taskWatchers)
               return
             }
 
@@ -136,7 +136,7 @@ export async function routeMessage(
                 return
               }
               send(JSON.stringify({ type: "tool_call", id: `cmd-dispatch-${targetAgent.name}`, tool: `dispatch_${targetAgent.name}`, status: "running", summary: `Dispatching to @${targetAgent.name}...` }))
-              await handleAgentRouting(targetAgent.name, instruction, dbSessionId ?? null, send, taskWatchers)
+              await handleAgentRouting(targetAgent.name, instruction, dbSessionId ?? null, send, isOwner, taskWatchers)
               return
             }
 
@@ -147,7 +147,7 @@ export async function routeMessage(
                 send(JSON.stringify({ type: "error", content: "Usage: /deep-research <question>" }))
                 return
               }
-              await handleAgentRouting(DEEP_RESEARCH_AGENT, question, dbSessionId ?? null, send, taskWatchers)
+              await handleAgentRouting(DEEP_RESEARCH_AGENT, question, dbSessionId ?? null, send, isOwner, taskWatchers)
               return
             }
 
@@ -438,7 +438,7 @@ export async function routeMessage(
               status: "running",
               summary: `[→${action.targetAgent}]: ${action.instruction}`,
             }))
-            await handleAgentRouting(action.targetAgent, action.instruction || "", dbSessionId ?? null, send, taskWatchers)
+            await handleAgentRouting(action.targetAgent, action.instruction || "", dbSessionId ?? null, send, isOwner, taskWatchers)
             return
           }
           break
@@ -459,7 +459,7 @@ export async function routeMessage(
 
   // ── Agent-Aware Routing ───────────────────────────────────
   if (agentType) {
-    await handleAgentRouting(agentType, content, dbSessionId ?? null, send, taskWatchers)
+    await handleAgentRouting(agentType, content, dbSessionId ?? null, send, isOwner, taskWatchers)
     return
   }
   // ── End Agent-Aware Routing ───────────────────────────────

@@ -111,6 +111,10 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
   }
 
   if (msg.type === "nomadworks_invoke") {
+    if (!ctx.isOwner) {
+      socketRef.send(JSON.stringify({ type: "error", content: OWNER_ONLY_MESSAGE }))
+      return true
+    }
     ;(async () => {
       try {
         const starworldSessionId = resolveStarworldSessionId(ctx.dbSessionId)
