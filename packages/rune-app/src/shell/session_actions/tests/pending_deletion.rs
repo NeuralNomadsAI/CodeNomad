@@ -277,6 +277,38 @@ fn a_lost_answer_is_settled_by_reading_the_conversation() {
 }
 
 #[test]
+fn a_deletion_confirmed_while_the_server_is_checked_again_is_still_sent() {
+    let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let deleted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent = deleted.clone();
+    let base = serve(move |method, path| match (method, session_id(path)) {
+        ("DELETE", "second") => {
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            (204, String::new())
+        }
+        ("GET", _) if path == "/api/meta" => {
+            match checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => (200, r#"{"serverId":"server","apiContract":1}"#.into()),
+                _ => (400, "{}".into()),
+            }
+        }
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let s = state_with_sessions(&base);
+    let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    crate::platform::block_on(backend.attest_server()).unwrap();
+    assert!(crate::platform::block_on(backend.attest_server()).is_err());
+    assert!(backend.client.attestation_revoked());
+    let mut rt = runtime(s);
+
+    delete(&mut rt, "second");
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    assert!(deleted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(visible_session_ids(&rt.state), ["first"]);
+    assert!(rt.state.notifications.queued_messages().is_empty());
+}
+
+#[test]
 fn a_refusal_needs_no_second_read_unlike_the_relays_own_403() {
     let base = serve(move |method, path| match (method, session_id(path)) {
         // The saved-server relay, after forwarding the request.
