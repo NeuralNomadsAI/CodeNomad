@@ -204,11 +204,12 @@ impl Preferences {
                 (self.own_server || old.base == new.base) && old.same_server(new)
             });
         // Another host's saved servers: what was recorded or picked named the previous one's.
-        let moved = self
-            .backend
-            .as_ref()
-            .zip(owner.as_ref())
-            .is_some_and(|(old, new)| old.base != new.base);
+        let moved = !same_server
+            && self
+                .backend
+                .as_ref()
+                .zip(owner.as_ref())
+                .is_some_and(|(old, new)| old.base != new.base);
         if moved {
             if self.server_choices.tab_server() != super::opencode::remote::Target::Local {
                 self.provider_target = None;

@@ -752,7 +752,7 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
 }
 
 #[test]
-fn a_reply_is_neither_kept_from_nor_returned_to_an_untrusted_connection() {
+fn a_reply_is_only_returned_to_a_trusted_connection_of_its_server() {
     use crate::files::test_http::Http;
     let trusted = Http::attested("installation", &[]);
     let untrusted = Http::attested("installation", &[]);
@@ -773,5 +773,5 @@ fn a_reply_is_neither_kept_from_nor_returned_to_an_untrusted_connection() {
 
     let mut host = bound_to(&untrusted.backend);
     host.reset_for_backend(Some(trusted.backend.clone()));
-    assert_eq!(host.kept_reply("dth_a"), None, "kept from it");
+    assert_eq!(host.kept_reply("dth_a"), Some("ab"), "lost with it");
 }

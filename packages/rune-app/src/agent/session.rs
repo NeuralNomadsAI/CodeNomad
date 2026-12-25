@@ -258,6 +258,7 @@ impl Ui {
             replacement.models = std::mem::take(&mut self.models);
             replacement.agents = std::mem::take(&mut self.agents);
             replacement.provider_names = std::mem::take(&mut self.provider_names);
+            replacement.lists_kept = true;
             replacement.mark_unread();
         } else {
             self.retain_edit_provenance();
@@ -683,7 +684,8 @@ impl Ui {
         }
         let dir_changed = self.catalog_directory != catalog_dir;
         // Without a folder, the lists kept through a reattachment belong to nothing.
-        if dir_changed || catalog_dir.is_none() {
+        let orphaned = std::mem::take(&mut self.lists_kept) && catalog_dir.is_none();
+        if dir_changed || orphaned {
             self.models.clear();
             self.agents.clear();
             self.provider_names.clear();

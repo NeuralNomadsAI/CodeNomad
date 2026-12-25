@@ -281,8 +281,12 @@ fn settings_another_address_inherits_unsent_writes_only_from_the_windows_own_ser
             attest(&elsewhere, &after, "profile").await;
             prefs.own_server = own_server;
             prefs.set_locale("fr");
+            let picked = crate::settings::opencode::remote::Target::Remote("lan".into());
+            prefs.server_choices.pick("general", picked.clone());
             prefs.bind(Some(after));
             assert_eq!(prefs.locale_display(), own_server.then_some("fr"));
+            // The server picked on a page stays through a restart of the window's own one.
+            assert_eq!(prefs.server_choices.wanted("general") == picked, own_server);
         }
     });
 }

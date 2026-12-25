@@ -375,13 +375,14 @@ impl Host {
         // A reply being written waits for its server, and is never offered to another one.
         let mut drafts = std::mem::take(&mut self.drafts);
         drafts.retain(|_, draft| !draft.text.is_empty());
-        // The former connection is revoked once its stream drops: only a mismatch disowns it.
-        let former = self.bound.as_ref();
-        if let Some(former) = former.filter(|b| !b.client.server_identity_mismatch())
-            && let Some(server) = former.client.server_identity()
+        // A connection keeps the identity it first proved, even once another server answers it.
+        if let Some(server) = self.bound.as_ref().and_then(|b| b.client.server_identity())
             && !drafts.is_empty()
         {
-            self.kept.insert(server.to_owned(), drafts);
+            self.kept
+                .entry(server.to_owned())
+                .or_default()
+                .extend(drafts);
         }
         self.bound = next;
         self.restore_kept();

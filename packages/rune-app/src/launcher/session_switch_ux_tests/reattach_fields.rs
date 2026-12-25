@@ -408,6 +408,8 @@ fn a_setting_being_typed_stays() {
 
 #[test]
 fn a_direct_reply_is_only_offered_to_its_own_server() {
+    let again = crate::files::test_http::Http::attested("ux-switch-fixture", &[]);
+    let again = again.backend.clone();
     reattaching(
         Server::Another,
         |rt, _| {
@@ -424,9 +426,15 @@ fn a_direct_reply_is_only_offered_to_its_own_server() {
             poll(rt);
             assert!(rt.find(reply).is_none(), "the former server stays usable");
             assert_eq!(direct_reply(&rt.state), "");
-            // Its own server again, as its identity says.
+            // Another server answered on the former connection.
             let launcher = rt.state.screen.launcher_mut().unwrap();
             launcher.authentication_required = false;
+            poll(rt);
+            let kept = rt.state.shell.direct.kept_reply("dth_a");
+            assert_eq!(kept, None, "offered to an untrusted connection");
+            // Its own server again, as its identity says.
+            let launcher = rt.state.screen.launcher_mut().unwrap();
+            launcher.connection = Some(again);
             poll(rt);
             let kept = rt.state.shell.direct.kept_reply("dth_a");
             assert_eq!(kept, Some("ab"), "the reply was lost");
