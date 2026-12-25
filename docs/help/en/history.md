@@ -86,7 +86,7 @@ Deletion cannot be undone. If a later batch fails, earlier deletions still apply
 
 ## Delete and scrub sessions {#delete-scrub}
 
-Deleting a parent session also deletes its descendant subsessions and their history. Inspect the conversation family before confirming. Mission specialist cleanup is different: it keeps sessions that have children.
+Deleting a parent session also deletes its descendant subsessions and their history. Inspect the conversation family before confirming.
 
 1. Prefer a specific row's **Delete session** when you know exactly which conversation should go.
 2. For broader maintenance, run **Scrub Sessions** and read the **Deep Clean Sessions** confirmation.

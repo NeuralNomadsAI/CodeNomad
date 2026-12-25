@@ -174,4 +174,4 @@ Choose **More actions → Edit selected mission**. The creation form opens with 
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
-To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. This also deletes the coordinator's conversation and all its subsessions when CodeNomad created it for the Mission, scheduled or not. A conversation you chose yourself or that another Mission uses is kept. Removing a saved configuration keeps the Mission.
+To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. This also deletes the coordinator's conversation and all its subsessions when CodeNomad created it for the Mission, scheduled or not. A conversation you chose yourself or that another unfinished Mission uses is kept. Removing a saved configuration keeps the Mission.
