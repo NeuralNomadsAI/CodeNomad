@@ -45,7 +45,7 @@ La aplicación web sigue el idioma del navegador hasta que elijas uno. Añadir `
 
 ## Mantener el equipo activo {#keep-computer-awake}
 
-**General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está en la aplicación de escritorio y desactivado de forma predeterminada.
+**General → Mantener el equipo activo mientras CodeNomad esté en ejecución** está en la aplicación de escritorio y desactivado de forma predeterminada.
 
 - Activado: el equipo no se suspende mientras su servidor CodeNomad está en marcha, incluso con todas las ventanas cerradas, hasta que salgas por completo.
 - Desactivado: se mantiene activo solo mientras trabaja una conversación, una Misión o un shell en segundo plano.
@@ -95,8 +95,8 @@ En **General**:
 
 | Opción | Predeterminado | Efecto al activarla |
 | --- | --- | --- |
-| **Mostrar la cronología de mensajes** | Activada | Muestra la [línea de tiempo](history.md#timeline-navigation). |
-| **Colocar las flechas de primer/último mensaje bajo la cronología** | Desactivada | Mueve las dos flechas. |
+| **Mostrar la línea de tiempo de mensajes** | Activada | Muestra la [línea de tiempo](history.md#timeline-navigation). |
+| **Colocar las flechas de primer/último mensaje bajo la línea de tiempo** | Desactivada | Mueve las dos flechas. |
 | **Dividir los diffs de las llamadas a herramientas** | Activada | Muestra los cambios en paralelo en lugar de en una columna. |
 | **Expandir subsesiones automáticamente** | Activada | Abre una rama de la lista cuando sus subsesiones empiezan a trabajar o te necesitan. |
 | **Poner en cola los prompts enviados** | Desactivada | Un mensaje enviado mientras el agente trabaja [espera su turno](conversations.md#follow-ups) en lugar de intervenir. |
@@ -126,7 +126,7 @@ En **Notificaciones**, elige para cada tipo de evento dónde aparece: **En panta
 | Opción | Predeterminado | Efecto |
 | --- | --- | --- |
 | **Limpieza automática de sesiones en blanco** | Activada | Al crear una conversación [se eliminan las vacías](history.md#delete-scrub) del proyecto. |
-| **Mantener marcadores idle de subagentes** | Activada | Mantiene un marcador no visto hasta que mires, en lugar de cinco segundos. |
+| **Mantener los marcadores de subagentes inactivos** | Activada | Mantiene un marcador no visto hasta que mires, en lugar de cinco segundos. |
 | **Enfocar la ventana existente en el segundo inicio** | Desactivada | Solo en la aplicación de escritorio. |
 | **Saldo de créditos del proveedor** | Desactivada | Añade los saldos de créditos a **Uso**. |
 | **Ocultar cambios solo de espacios** | Activada | Los archivos no preparados con solo [cambios de espacios](files.md#whitespace-line-endings) desaparecen de **Cambios**, y sus acciones en bloque los omiten. |

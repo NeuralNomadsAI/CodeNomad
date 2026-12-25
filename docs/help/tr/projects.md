@@ -37,7 +37,7 @@ Sekmenizden ayrılmadan son bir projeyi veya bir SideCar'ı açmak için **+** d
 
 İki ajanın aynı depoyu değiştirmesine izin vermeden önce bunu yapın.
 
-1. **Yeni Session** seçeneğini seçin.
+1. **Yeni Oturum** seçeneğini seçin.
 2. Mesaj alanının yanındaki worktree seçicisini açın. **Çalışma alanı** asıl klasörünüzdür.
 3. **+ Worktree oluştur** seçeneğini seçin, bir **Ad** girin, ardından **Worktree oluştur ve kullan** seçeneğini seçin.
 4. İsteğinizi gönderin. Paralel yürüyen her iş için yineleyin.
@@ -51,7 +51,7 @@ Var olan bir worktree'yi kullanmak için aynı listeden seçin.
 - Yeni worktree'ler depo içinde `.codenomad/worktrees` klasörüne konur.
 - Bir konuşma, alt oturumlarıyla birlikte ve yalnızca hiçbiri çalışmıyorken taşınır.
 - Projeniz bir deponun içindeki bir klasörse, worktree oluşturmadan önce Git'in o klasörü izliyor olması gerekir.
-- [Dosyalar](files.md#browse-workspace) bölümündeki **İncelenecek çalışma ağacı**, yalnızca ne okuduğunuzu değiştirir; konuşmanın nerede çalıştığını değiştirmez.
+- [Dosyalar](files.md#browse-workspace) bölümündeki **İncelenecek worktree**, yalnızca ne okuduğunuzu değiştirir; konuşmanın nerede çalıştığını değiştirmez.
 
 ## Bir worktree'yi kaldırın {#remove-worktree}
 
@@ -65,7 +65,7 @@ Worktree'de commit edilmemiş değişiklikler varsa (zorlanmadıkça), çalışa
 
 ## Proje sekmesini kapatın {#close-stop}
 
-Sekmenin kapatma düğmesini seçin veya Ctrl+W'ye basın (macOS'ta Cmd+W). Konuşmalarınız çalışmayı sürdürür ve dosyalarınız kalır. Onları bulmak için klasörü yeniden açın. Bir ajanı durdurmak için konuşmasında **Session'ı durdur** seçeneğini kullanın.
+Sekmenin kapatma düğmesini seçin veya Ctrl+W'ye basın (macOS'ta Cmd+W). Konuşmalarınız çalışmayı sürdürür ve dosyalarınız kalır. Onları bulmak için klasörü yeniden açın. Bir ajanı durdurmak için konuşmasında **Oturumu durdur** seçeneğini kullanın.
 
 Klasörü aynı pencerede yeniden açtığınızda gönderilmemiş metin ve ekler geri gelir. Bu, son kapatılan 16 proje için geçerlidir.
 

@@ -32,10 +32,10 @@ Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dah
 | Amaç | Kullanın | Ne olur |
 | --- | --- | --- |
 | Daha az okumak | **Mesaj içeriği** | Gizler veya daraltır. Hiçbir şey silinmez. |
-| Bağlamda yer açmak | [**Session'ı Sıkıştır**](#compact-session) | Model için özetler. Eski mesajlar okunabilir kalır. |
+| Bağlamda yer açmak | [**Oturumu Sıkıştır**](#compact-session) | Model için özetler. Eski mesajlar okunabilir kalır. |
 | Tek bir yanıtın teknik çıktısını kaldırmak | **Diğer eylemler → Bu yanıttan araçları ve akıl yürütmeyi kaldır** | Kalıcı olarak silinir. Son metin kalır. |
 | Tüm bir konuşmayı temizlemek | [**Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**](#technical-cleanup) | Kalıcı olarak silinir. |
-| Bir konuşmayı kaldırmak | [**Session'ı sil**](#delete-scrub) | Kalıcı olarak silinir. |
+| Bir konuşmayı kaldırmak | [**Oturumu sil**](#delete-scrub) | Kalıcı olarak silinir. |
 
 **Mesaj içeriği** tüm konuşmalara uygulanır. **Hiçbir şey**, **Minimal**, **Dengeli** veya **Her şey** seçeneğini seçin, sonra her satırı ayarlayın. **Araç grupları** araç çağrılarını bir araya toplar. Çok uzun bir mesaj veya çıktı ekranda kesilir: **Tümünü göster** veya **{count} tane daha göster** onu açar.
 
@@ -52,7 +52,7 @@ OpenCode'unuz bu rakamları vermiyorsa pencere bunu söyler.
 
 ## Bir konuşmayı sıkıştırın {#compact-session}
 
-Komut paletini açıp **Session'ı Sıkıştır** komutunu çalıştırın veya `/compact` yazın. Ajan bir özetten devam eder. Önceki mesajlar aranabilir kalır. **Sıkıştırma başarısız** görünürse yeniden denemeden önce nedenini okuyun.
+Komut paletini açıp **Oturumu Sıkıştır** komutunu çalıştırın veya `/compact` yazın. Ajan bir özetten devam eder. Önceki mesajlar aranabilir kalır. **Sıkıştırma başarısız** görünürse yeniden denemeden önce nedenini okuyun.
 
 ## Araçları ve akıl yürütmeyi kaldırın {#technical-cleanup}
 
@@ -68,9 +68,9 @@ Son yanıtlar kalır. Tamamlanmamış, değiştirilmiş veya çok büyük (16 MB
 
 ## Konuşmaları silin ve temizleyin {#delete-scrub}
 
-**Session'ı sil**, onayınızdan sonra bir konuşmayı ve alt oturumlarını kaldırır. Geri alınamaz. Yalnızca listeden çıkarmak için [arşivleyin](conversations.md#archive).
+**Oturumu sil**, onayınızdan sonra bir konuşmayı ve alt oturumlarını kaldırır. Geri alınamaz. Yalnızca listeden çıkarmak için [arşivleyin](conversations.md#archive).
 
-Boş konuşmaları kaldırmak için komut paletinden **Session'ları Temizle** komutunu çalıştırın. Yalnızca boş, etkin olmayan ve alt oturumu bulunmayan konuşmaları kaldırır, favorileri korur. CodeNomad bunu bir konuşma oluşturduğunuzda da yapar; [Ayarlar](settings.md#advanced) bölümünden kapatabilirsiniz.
+Boş konuşmaları kaldırmak için komut paletinden **Oturumları Temizle** komutunu çalıştırın. Yalnızca boş, etkin olmayan ve alt oturumu bulunmayan konuşmaları kaldırır, favorileri korur. CodeNomad bunu bir konuşma oluşturduğunuzda da yapar; [Ayarlar](settings.md#advanced) bölümünden kapatabilirsiniz.
 
 Gönderilmemiş metni olan bir konuşma temizlenirse metni ve dosyaları yeni bir konuşmanın mesaj alanında bulursunuz.
 

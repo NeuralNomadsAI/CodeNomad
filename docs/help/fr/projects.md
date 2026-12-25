@@ -61,7 +61,7 @@ Pour utiliser un worktree existant, choisissez-le dans la même liste.
 
 Le dossier est supprimé, y compris les fichiers que Git ignore comme `.env`, et on ne peut pas revenir en arrière. Ses conversations reviennent dans **Espace de travail**.
 
-La suppression est refusée tant que le worktree a des changements non validés (sauf suppression forcée), a une conversation au travail ou un terminal en marche, ou est ouvert dans un autre onglet. Si un programme utilise encore le dossier, fermez les éditeurs, les terminaux et les outils qui surveillent les fichiers, puis réessayez. **Copier la version nettoyée** copie l’erreur pour la partager ; relisez-la d’abord.
+La suppression est refusée tant que le worktree a des changements non validés (sauf suppression forcée), a une conversation au travail ou un terminal en marche, ou est ouvert dans un autre onglet. Si un programme utilise encore le dossier, fermez les éditeurs, les terminaux et les outils qui surveillent les fichiers, puis réessayez. **Copier l’erreur expurgée** copie l’erreur pour la partager ; relisez-la d’abord.
 
 ## Fermer un onglet de projet {#close-stop}
 

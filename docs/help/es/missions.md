@@ -159,7 +159,7 @@ Mientras CodeNomad está en ejecución, los agentes pueden buscar en las convers
 
 ## Qué sigue funcionando {#lifetime}
 
-Las Misiones continúan cuando cierras un proyecto o todas las ventanas, mientras el equipo siga encendido. **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** evita además que se suspenda entre ejecuciones programadas.
+Las Misiones continúan cuando cierras un proyecto o todas las ventanas, mientras el equipo siga encendido. **Configuración → General → Mantener el equipo activo mientras CodeNomad esté en ejecución** evita además que se suspenda entre ejecuciones programadas.
 
 Cuando el servidor CodeNomad se detiene, un agente que ya está trabajando termina su turno. La Misión continúa cuando vuelve el servidor, y lo que pausaste o detuviste sigue así. Para volver a una versión anterior, consulta [Actualizaciones](updates.md).
 

@@ -15,7 +15,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 | **Chat** | Telegram, Discord und Slack | [Chat-Apps](direct.md#chat-apps) |
 | **Tastenkürzel** | Eigene Tastenbelegungen | [Tastenkürzel](shortcuts.md#customize) |
 | **Benachrichtigungen** | Was Sie benachrichtigt und wo | [Benachrichtigungen](#notifications) |
-| **Sprache** | Diktat, Wiedergabe und Sprachgespräch | [Sprache](voice.md#configure) |
+| **Sprachfunktionen** | Diktat, Wiedergabe und Sprachgespräch | [Sprachfunktionen](voice.md#configure) |
 | **Remote-Zugriff** | Zugriff von Ihren anderen Geräten | [Fernsteuerung](remote-control.md#start-and-pair), [direkter Zugriff](remote-access.md#enable-direct-access) |
 | **Server** | Andere gespeicherte CodeNomad-Server | [Gespeicherte Server](remote-access.md#saved-servers) |
 | **OpenCode** | Welches OpenCode läuft, seine Updates und Logs, Start beim Hochfahren | [OpenCode](opencode.md) |
@@ -95,7 +95,7 @@ Unter **Allgemein**:
 
 | Schalter | Standard | Wirkung, wenn ein |
 | --- | --- | --- |
-| **Nachrichten-Zeitleiste anzeigen** | Ein | Zeigt die [Timeline](history.md#timeline-navigation). |
+| **Nachrichten-Zeitleiste anzeigen** | Ein | Zeigt die [Zeitleiste](history.md#timeline-navigation). |
 | **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** | Aus | Verschiebt die beiden Pfeile. |
 | **Diffs von Tool-Aufrufen geteilt anzeigen** | Ein | Zeigt Änderungen nebeneinander statt in einer Spalte. |
 | **Untersitzungen automatisch aufklappen** | Ein | Klappt einen Zweig der Liste auf, wenn seine Untersitzungen zu arbeiten beginnen oder Ihre Hilfe brauchen. |

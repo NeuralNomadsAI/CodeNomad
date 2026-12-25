@@ -10,8 +10,8 @@ CodeNomad, OpenCode ajanlarıyla çalışmak için bir uygulamadır. Birkaç pro
 
 1. [CodeNomad'ı kurun](install.md) ve açın. OpenCode yoksa **Ayarlar → OpenCode** bölümünden kurun.
 2. Boş sekmede **Gözat** altından projenizin klasörünü seçin.
-3. **Ayarlar → Provider'lar** bölümünü açın ve [bir model sağlayıcısı bağlayın](providers.md#connect).
-4. Projenize dönün, **Yeni Session** seçeneğini seçin, ardından mesaj alanının altından bir model seçin.
+3. **Ayarlar → Sağlayıcılar** bölümünü açın ve [bir model sağlayıcısı bağlayın](providers.md#connect).
+4. Projenize dönün, **Yeni Oturum** seçeneğini seçin, ardından mesaj alanının altından bir model seçin.
 5. İsteğinizi yazın ve Enter'a basın.
 
 Ajan, açtığınız klasörde çalışır: oradaki dosyaları okuyup değiştirebilir ve komut çalıştırabilir. Düzenlemeleri ve komutları önce sizin onaylamanız için konuşmayı [Denetimli](permissions.md#conversation-mode) moda alın.

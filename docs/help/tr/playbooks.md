@@ -79,7 +79,7 @@ Yeniden üretilebilen bir hata, başarısız bir test veya bir gerileme için.
 | --- | --- | --- |
 | Teşhis | Tanı uzmanı | Herhangi bir düzenlemeden önce hatayı ve nedenini kanıtlar. |
 | Uygulama | Uygulayıcı | Önce başarısız, sonra başarılı görülen bir testle en küçük düzeltmeyi yapar. |
-| İnceleme | Standart inceleyicisi ve Gereksinim inceleyicisi | Aynı değişiklikleri, düzenleme yapmadan paralel kontrol eder. |
+| İnceleme | Standartlar inceleyicisi ve Gereksinim inceleyicisi | Aynı değişiklikleri, düzenleme yapmadan paralel kontrol eder. |
 | Çözüm | Uygulayıcının devamı | Bulguları giderir. |
 | Doğrulama | Yeni bir doğrulayıcı | Projenin denetimlerini ve testi çalıştırır. |
 

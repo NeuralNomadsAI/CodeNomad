@@ -61,9 +61,9 @@ O bilgisayarda veya [eşleştirilmiş bir cihazda](remote-control.md#start-and-p
 1. **Ayarlar → Sohbet** bölümünü açın ve [Telegram](#telegram), [Discord](#discord) veya [Slack](#slack) kısmını genişletin.
 2. Botu oluşturun, belirtecini yapıştırın ve **Doğrula ve kaydet** seçeneğini seçin.
 3. **Eşleştirme kodu oluştur** seçeneğini seçin ve kodu bota gönderin.
-4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin ve **Konuyu bağla** seçeneğini seçin. **Test gönder** ile deneyin.
+4. **Bağlı Doğrudan konuları** altında bir **Doğrudan konusu** seçin ve **Konuyu bağla** seçeneğini seçin. **Test gönder** ile deneyin.
 
-Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek için **Gelişmiş** altında **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açın ve o sohbeti orada seçin.
+Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek için **Gelişmiş** altında **Yeni Doğrudan konularını otomatik yansıt** seçeneğini açın ve o sohbeti orada seçin.
 
 ### Telegram {#telegram}
 

@@ -59,7 +59,7 @@ Ouvrez la palette de commandes et lancez **Compacter la session**, ou tapez `/co
 Cela allège une conversation lourde en supprimant des données pour de bon. On ne peut pas revenir en arrière.
 
 1. Lancez **Supprimer les outils et raisonnements de la session** depuis la palette de commandes.
-2. Laissez **Pensées** et **Outils** cochés, ou décochez l’un des deux.
+2. Laissez **Raisonnements** et **Outils** cochés, ou décochez l’un des deux.
 3. Choisissez **Supprimer**.
 
 **Tous les messages au-delà des 64 Mo les plus récents** est désactivé par défaut. L’activer supprime aussi les échanges plus anciens, vos prompts compris. Vérifiez le nombre de messages avant de confirmer.

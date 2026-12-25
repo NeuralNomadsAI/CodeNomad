@@ -25,7 +25,7 @@ La **Línea de tiempo de mensajes** muestra toda la conversación. Pasa el punte
 - Los marcadores de herramientas siguen **Contenido de los mensajes**: una herramienta oculta no tiene marcador, salvo que esté esperando un permiso.
 - Un grupo de herramientas plegado tiene un solo marcador.
 - La línea de tiempo se oculta cuando la conversación es demasiado estrecha.
-- Para poner las flechas bajo la línea de tiempo, usa **Colocar las flechas de primer/último mensaje bajo la cronología** en **Configuración → General**.
+- Para poner las flechas bajo la línea de tiempo, usa **Colocar las flechas de primer/último mensaje bajo la línea de tiempo** en **Configuración → General**.
 
 ## Ocultar, compactar o eliminar {#operation-reference}
 

@@ -33,7 +33,7 @@ Aucun assistant vocal ne s’interpose entre vous et l’agent. Cela utilise vot
 ### Détails et limites {#talk-details}
 
 - Dans un fil, la dictée **Système** demande Android 13 ou une version plus récente sur un téléphone.
-- Avec **Dictée Windows**, Windows tape vos paroles dans le champ de réponse : appuyez sur Entrée pour les envoyer. Utilisez un casque, sinon ce que dit votre haut-parleur risque d’être tapé aussi. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
+- Avec **Saisie vocale Windows**, Windows tape vos paroles dans le champ de réponse : appuyez sur Entrée pour les envoyer. Utilisez un casque, sinon ce que dit votre haut-parleur risque d’être tapé aussi. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
 - **Échap** abandonne les mots pas encore envoyés, puis arrête la lecture.
 
 ## Appeler pour passer vos fils en revue {#voice-call}

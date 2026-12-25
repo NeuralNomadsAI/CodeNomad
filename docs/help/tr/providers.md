@@ -4,8 +4,8 @@ Modellerinizi çalıştıran hizmetleri bağlayın, sonra ne kadar kullanım hak
 
 ## Bir model veya arama sağlayıcısı bağlayın {#connect}
 
-1. Bir klasör açıkken **Ayarlar → Provider'lar** bölümünü açın.
-2. **Modeller** altında **Provider seç** listesinden bir sağlayıcı seçin, sonra **Bağlan** seçeneğini seçin.
+1. Bir klasör açıkken **Ayarlar → Sağlayıcılar** bölümünü açın.
+2. **Modeller** altında **Sağlayıcı seç** listesinden bir sağlayıcı seçin, sonra **Bağlan** seçeneğini seçin.
 3. İstenirse bir **Kimlik doğrulama yöntemi** seçin: API anahtarı, OAuth veya komut. OAuth için **Yetkilendirme sayfasını aç** seçeneğini kullanın; yalnızca istenirse bir kod yapıştırın.
 4. Bir konuşmada **Model** seçicisini açın ve bir model seçin.
 
@@ -95,7 +95,7 @@ Cursor ekip kullanımı için hesabınızın ekip panosunu okuma izni olmalıdı
 
 ## Web araması varsayılanı ve proje geçersiz kılması {#web-search}
 
-1. **Ayarlar → Provider'lar** bölümünde **Web araması** kısmını açın ve anahtar gerekiyorsa bir arama sağlayıcısı bağlayın.
+1. **Ayarlar → Sağlayıcılar** bölümünde **Web araması** kısmını açın ve anahtar gerekiyorsa bir arama sağlayıcısı bağlayın.
 2. Tüm projeler için **Varsayılan arama** seçeneğini belirleyin.
 3. Tek bir proje için geçersiz kılmak üzere **Geçerli proje için** seçeneğini kullanın.
 
@@ -103,11 +103,11 @@ Değişiklikler kendiliğinden kaydedilir. **Devre dışı** aramayı kapatır, 
 
 ## Ses sağlayıcıları {#voice}
 
-**Ayarlar → Provider'lar** içindeki **Ses** altında OpenAI, Gemini veya OpenAI konuşma API'siyle uyumlu bir hizmet ekleyin. Bunlar CodeNomad sunucu ayarlarıdır ve açık proje gerektirmez. Hangisinin kullanılacağını [Ses](voice.md#configure) bölümü belirler.
+**Ayarlar → Sağlayıcılar** içindeki **Ses** altında OpenAI, Gemini veya OpenAI konuşma API'siyle uyumlu bir hizmet ekleyin. Bunlar CodeNomad sunucu ayarlarıdır ve açık proje gerektirmez. Hangisinin kullanılacağını [Ses](voice.md#configure) bölümü belirler.
 
 ## Görsel oluşturma ve depolama {#images}
 
-**Ayarlar → Provider'lar** içinde **Görseller** bölümünü açın. İki ayar da tüm projelere uygulanır.
+**Ayarlar → Sağlayıcılar** içinde **Görseller** bölümünü açın. İki ayar da tüm projelere uygulanır.
 
 - **Görsel oluşturma**, **Açık, otomatik model** durumundadır. Bir model veya **Kapalı** seçin. Ajanlar görsel aracını yalnızca bağlı bir sağlayıcı görsel modeli sunarken alır.
 - **Görselleri bir kez sakla**, her yeni eklenen veya üretilen görselin, her mesajda bir kopya yerine tek kopyasını tutar.
