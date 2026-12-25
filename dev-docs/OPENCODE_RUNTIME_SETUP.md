@@ -21,12 +21,19 @@ Opening a folder in Rune ([`open_path`](../packages/rune-app/src/launcher/projec
 
 ### Unavailable versus incompatible
 
-[`admission::Refusal`](../packages/server-rs/src/opencode/admission.rs) separates both outcomes:
+[`admission::Refusal`](../packages/server-rs/src/opencode/admission.rs) separates three outcomes:
 
 - **Incompatible (`Refusal::Unsupported`):** A below-minimum release or failing `/openapi.json` schema returns HTTP `426` (`opencode_update_required`, `reason`) from [`workspaces::create`](../packages/server-rs/src/workspaces.rs) and the [workspace proxy](../packages/server-rs/src/opencode_proxy/request.rs). [`update::status`](../packages/server-rs/src/opencode/update.rs) reports `serviceState: "incompatible"` (or `"restart_required"` with a newer binary).
-- **Unavailable (`Refusal::Failed`):** An acquisition failure such as a missing
-  CLI, failed start or unreachable daemon returns HTTP `400` on workspace
-  creation and HTTP `502` on the proxy.
+- **Missing (`Refusal::Missing`):** Without an OpenCode CLI to run, workspace
+  creation returns the same `426` with `reason: "missing"`; the proxy returns
+  HTTP `502`.
+- **Unavailable (`Refusal::Failed`):** Another acquisition failure, such as a
+  failed start or unreachable daemon, returns HTTP `400` on workspace creation
+  and HTTP `502` on the proxy.
+
+The launcher shows the first two on the refused folder, with the way to
+Settings, and opens it again once the service runs
+([`opencode_update.rs`](../packages/rune-app/src/launcher/opencode_update.rs)).
 
 The [status route](../packages/server-rs/src/opencode/update.rs) only discovers
 an existing service. It probes the CLI first. A missing executable yields

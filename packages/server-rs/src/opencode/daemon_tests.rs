@@ -269,9 +269,8 @@ async fn discovery_authenticates_a_running_daemon_and_starts_a_missing_one() {
         format!("Host OpenCode service status timed out after {}ms", TIMEOUT.as_millis())
     );
     let missing = Lifecycle::new(dir.join("absent-opencode").to_string_lossy().into_owned(), client());
-    assert!(
-        missing.discover(soon()).await.unwrap_err().starts_with("Host OpenCode service status failed: code ENOENT")
-    );
+    let absent = Refusal::from(missing.discover(soon()).await.unwrap_err());
+    assert!(matches!(absent, Refusal::Missing(_)), "{absent}");
     let wsl = Lifecycle::new(r"\\wsl$\Ubuntu\usr\bin\opencode".into(), client());
     assert_eq!(wsl.ensure(soon()).await.unwrap_err(), "WSL OpenCode is not supported by this backend");
     fs::remove_dir_all(dir).unwrap();

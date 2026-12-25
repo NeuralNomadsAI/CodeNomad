@@ -340,7 +340,7 @@ where
                             status["incompatibilityReason"] = json!(reason);
                             status["serviceState"] = json!(if older { "restart_required" } else { "incompatible" });
                         }
-                        Err(Refusal::Failed(_)) => {
+                        Err(Refusal::Failed(_) | Refusal::Missing(_)) => {
                             (status["serviceState"], status["serviceError"]) =
                                 (json!("error"), json!("service_check_failed"))
                         }

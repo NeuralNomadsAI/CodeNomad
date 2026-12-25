@@ -143,6 +143,11 @@ async fn create(
                         "actualVersion": actual, "minimumVersion": admission::MINIMUM_VERSION, "reason": reason})),
                 )
                     .into_response(),
+                Refusal::Missing(message) => (
+                    Status::UPGRADE_REQUIRED,
+                    Json(json!({"error": "opencode_update_required", "message": message, "reason": "missing"})),
+                )
+                    .into_response(),
                 Refusal::Failed(message) => bad_request(message),
             };
         }
