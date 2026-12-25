@@ -61,7 +61,6 @@ async fn read_higher(rt: &mut Runtime<State>, start: Instant) -> (String, f32) {
 }
 
 /// The file as it would be left now, which must hold no text of any message.
-#[track_caller]
 fn file_without_messages(rt: &Runtime<State>) -> Vec<u8> {
     let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
     let saved = String::from_utf8_lossy(&disk);
@@ -78,7 +77,7 @@ async fn restart(backend: &super::Backend, disk: &[u8]) -> (Runtime<State>, Inst
 
 #[test]
 fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
-    use Change::*;
+    use Change::{Cleanup, Committed, Redo, UndoElsewhere, UndoHere};
     for change in [UndoHere, UndoElsewhere, Redo, Committed, Cleanup] {
         eprintln!("case {change:?}");
         crate::platform::block_on(async {
