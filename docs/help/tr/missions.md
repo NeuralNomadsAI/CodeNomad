@@ -170,10 +170,8 @@ Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğ
 
 ## Düzenleme, silme ve konuşma temizliği {#cleanup}
 
-İş konuşması temizliği tek seferlik Görevlerin seçeneğidir. Yerel programları silmek konuşmalarını korur.
-
 **Diğer eylemler → Seçili görevi düzenle** seçeneğini kullanın. Oluşturma formunda başlık, hedef, notlar, üst görev, çalışma planı, ajanlar, modeller ve düşünme düzeyleri görünür. Zamanlama ekleyebilir, değiştirebilir veya kaldırabilir, çalıştırmalar arasında otomatik başlatmayı ayarlayabilirsiniz. Kaydettiğinizde aynı görev güncellenir ve koordinatörün konuşması korunur.
 
 Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
 
-Uygun alt iş konuşmalarını da kaldırmak için **Ayarlar → Görevler** bölümünde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. Koordinatör konuşmaları, yeniden kullanılan veya paylaşılan konuşmalar ve sahipliği belirlenemeyen konuşmalar korunur. Kayıtlı yapılandırmayı kaldırmak görevi korur.
+Uygun alt iş konuşmalarını da kaldırmak için **Ayarlar → Görevler** bölümünde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. CodeNomad’in Görev için oluşturduğu koordinatör konuşması da, Görev zamanlanmış olsun ya da olmasın, tüm alt oturumlarıyla birlikte silinir. Kendi seçtiğiniz veya henüz bitmemiş başka bir Görevin kullandığı konuşma korunur. Kayıtlı yapılandırmayı kaldırmak görevi korur.

@@ -93,8 +93,8 @@ impl Reader {
         self.ask_last_messages(backend, wake, None);
     }
 
-    /// Not for a reader who was at an older message. `behind` is a staged undo already known to
-    /// take most of the fast tail.
+    /// Not for a reader who was at an older message, unless the read around it failed with nothing
+    /// on screen. `behind` is a staged undo already known to take most of the fast tail.
     fn ask_last_messages(
         &mut self,
         backend: &crate::backend::Backend,
@@ -103,7 +103,7 @@ impl Reader {
     ) {
         if self.installed
             || self.hidden
-            || !matches!(self.bookmark, Bookmark::Latest)
+            || !matches!(self.bookmark, Bookmark::Latest) && !(self.opening_place && self.parked)
             || self.resuming_oldest()
         {
             return;
@@ -388,6 +388,11 @@ impl Reader {
         let prior = self.tail_fallback.take().unwrap_or_default();
         self.revoke_prefetch();
         prior
+    }
+
+    /// Whether the rows painted stop before the latest message, as an older page read does.
+    pub(crate) fn set_gap(&mut self, gap: bool) {
+        self.gap = gap;
     }
 
     /// The rows are cleared: until a read installs a window again, a preview may take their place.

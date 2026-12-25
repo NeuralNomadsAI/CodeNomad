@@ -170,10 +170,8 @@ Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión 
 
 ## Editar, eliminar y limpiar conversaciones {#cleanup}
 
-La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
-
 Elige **Más acciones → Editar la misión seleccionada**. El formulario de creación muestra el título, objetivo, notas, misión superior, playbook, agentes, modelos y niveles de razonamiento. Puedes añadir, cambiar o quitar la programación y ajustar el inicio automático entre ejecuciones. Al guardar se actualiza la misma misión y se conserva la conversación del coordinador.
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 
-Para eliminar también las conversaciones de tareas que cumplan los requisitos, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en **Configuración → Misiones**. Se conservan las conversaciones de coordinadores, las reutilizadas o compartidas y aquellas cuya propiedad no se puede determinar. Eliminar una configuración guardada conserva la misión.
+Para eliminar también las conversaciones de tareas que cumplan los requisitos, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en **Configuración → Misiones**. También se elimina la conversación del coordinador, con todas sus subsesiones, si CodeNomad la creó para la Misión, programada o no. Se conserva una conversación que hayas elegido tú o que use otra Misión no finalizada. Eliminar una configuración guardada conserva la misión.

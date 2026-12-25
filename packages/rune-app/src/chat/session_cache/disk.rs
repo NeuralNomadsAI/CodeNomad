@@ -1,7 +1,8 @@
 #[cfg(test)]
 use super::Cache;
+use super::store::position_only;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
-use crate::{Message, State, platform};
+use crate::{Message, State, chat::reading::Bookmark, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
 
@@ -14,11 +15,18 @@ pub(super) struct Disk {
     dirty: bool,
     loading: Option<Receiver<Vec<Entry>>>,
     saving: Option<Receiver<()>>,
+    /// How many times the file was marked for writing.
+    #[cfg(test)]
+    pub(super) changes: usize,
 }
 
 impl Disk {
     pub(super) fn changed(&mut self) {
         self.dirty = true;
+        #[cfg(test)]
+        {
+            self.changes += 1;
+        }
     }
 
     pub(super) fn invalidated(&mut self) {
@@ -41,44 +49,40 @@ impl DiskPayload {
             .iter()
             .rev()
             .filter_map(|entry| {
-                if entry
-                    .fence
-                    .as_ref()
-                    .is_some_and(|fence| !fence.is_current())
-                {
-                    return None;
-                }
-                let disk = entry.disk.as_ref()?;
-                if disk.messages.is_empty() {
-                    return None;
-                }
-                Some(Self {
+                Self {
                     scope: entry.scope.clone(),
                     fence: entry.fence.clone(),
-                    disk: disk.clone(),
-                })
+                    disk: entry.disk.clone()?,
+                }
+                .writable()
             })
             .take(MAX_DISK_SESSIONS)
             .collect();
         payloads.reverse();
         payloads
     }
+
+    /// Rows whose history changed since they were read are not written; where it was read is.
+    /// Asked again as the file is encoded, off the thread which hears of changes.
+    fn writable(mut self) -> Option<Self> {
+        if self.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+            self.fence = None;
+            self.scope.placement.clear();
+            self.disk = position_only(self.disk.bookmark);
+        }
+        (!self.disk.messages.is_empty() || !self.disk.holds_place()).then_some(self)
+    }
 }
 
 pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
     let rows: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| {
-            if entry
-                .fence
-                .as_ref()
-                .is_some_and(|fence| !fence.is_current())
-            {
-                return None;
-            }
-            if entry.disk.messages.is_empty() {
-                return None;
-            }
+        .into_iter()
+        .filter_map(DiskPayload::writable)
+        .map(|entry| {
+            let place = match &entry.disk.bookmark {
+                Bookmark::Latest => Value::Null,
+                Bookmark::Message { id, offset } => json!([id, offset]),
+            };
             let scope = &entry.scope;
             let messages: Vec<_> = entry
                 .disk
@@ -86,7 +90,7 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
-            Some(json!([
+            json!([
                 scope.server,
                 scope.root,
                 scope.session,
@@ -94,9 +98,10 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 entry.disk.can_older,
                 messages,
                 entry.disk.avail_tokens,
-                // Read by position: an application without this field ignores it.
-                entry.disk.cut_at
-            ]))
+                // Read by position: an application without these fields ignores them.
+                entry.disk.cut_at,
+                place
+            ])
         })
         .collect();
     for start in 0..rows.len() {
@@ -130,7 +135,18 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
             };
             let can_older = value[4].as_bool()?;
             let rows = value[5].as_array()?;
-            if !scope.valid() || rows.is_empty() || rows.len() > MAX_ROWS {
+            let bookmark = match (value[8][0].as_str(), value[8][1].as_f64()) {
+                (Some(id), Some(offset)) if super::valid_row_id(id) => Bookmark::Message {
+                    id: id.into(),
+                    offset: offset as f32,
+                },
+                _ => Bookmark::Latest,
+            };
+            if !scope.valid()
+                || scope.placement.is_empty() && !rows.is_empty()
+                || rows.is_empty() && bookmark == Bookmark::Latest
+                || rows.len() > MAX_ROWS
+            {
                 return None;
             }
             let mut bytes = 0;
@@ -172,7 +188,8 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     can_older,
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
-                    bookmark: crate::chat::reading::Bookmark::Latest,
+                    ends_early: false,
+                    bookmark,
                     filter_header: None,
                     cut_at: value[7]
                         .as_str()
@@ -244,6 +261,7 @@ pub(crate) fn poll(s: &mut State) {
     {
         cache.disk.saving = None;
     }
+    cache.drop_outdated_rows();
     if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
         let payloads = DiskPayload::from_entries(&cache.entries);
         let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));

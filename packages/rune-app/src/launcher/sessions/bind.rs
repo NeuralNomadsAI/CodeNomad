@@ -159,11 +159,13 @@ pub(crate) fn bind_search(
     title: String,
     slug: &str,
     message: String,
+    proof: PlacementProof,
     tx: &mut Tx,
 ) {
     // This choice replaces a conversation still waiting to open.
     super::super::selection::cancel_opening(s, tx);
-    bind_at(s, b, title, None, slug, Some(message), false, None, tx);
+    let cold = cold_from_proof(proof);
+    bind_at(s, b, title, None, slug, Some(message), false, cold, tx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -384,6 +386,7 @@ fn bind_at(
     let filter_header = crate::settings::window_filter_header(s);
     b.set_window_filter(filter_header.clone());
     let bound_for_tail = b.clone();
+    let searched = anchor.is_some();
     crate::transport::start_bound_at(
         s,
         b,
@@ -392,17 +395,37 @@ fn bind_at(
         fence,
         initial_window,
     );
-    let restored_bookmark = hydrate_cold_preview(
+    // A message asked for wins over the saved place: only the scope is kept, to record the next.
+    if searched
+        && let Some(reader) = &mut s.reader
+        && let Some(cold) = &cold
+    {
+        reader.snapshot_scope = cache_scope
+            .clone()
+            .map(|scope| Box::new((scope, cold.fence.clone())));
+    }
+    let place = hydrate_cold_preview(
         s,
-        cold,
+        cold.filter(|_| !searched),
         cache_scope,
         filter_header.as_deref(),
         &bound_for_tail,
     );
-    if let Some(bookmark) = &restored_bookmark {
-        if let Some(reader) = &mut s.reader {
-            reader.anchor_in_place(bookmark.clone());
+    let restored_bookmark = place
+        .as_ref()
+        .filter(|(_, shown)| *shown)
+        .map(|(bookmark, _)| bookmark.clone());
+    if let Some((bookmark, shown)) = place
+        && let Some(reader) = &mut s.reader
+    {
+        // A rebind of the conversation on screen keeps the position read there.
+        if !transition.same_session {
+            reader.resume_place(bookmark, s.transcript_display.reading(), shown);
+        } else if shown {
+            reader.anchor_in_place(bookmark);
         }
+    }
+    if let Some(bookmark) = &restored_bookmark {
         s.transcript_display
             .reading_mut()
             .apply_restored(bookmark, s.revision, false);
@@ -425,13 +448,14 @@ fn hydrate_cold_preview(
     cache_scope: Option<crate::session_snapshot::Scope>,
     filter_header: Option<&str>,
     bound_for_tail: &Backend,
-) -> Option<crate::session_snapshot::Bookmark> {
+) -> Option<(crate::session_snapshot::Bookmark, bool)> {
     let hooks = s.transcript_display.launcher_hooks();
     let may_restore = s
         .workspace
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
-    let mut restored_bookmark: Option<crate::session_snapshot::Bookmark> = None;
+    // The saved place, and whether the rows shown here hold it.
+    let mut place: Option<(crate::session_snapshot::Bookmark, bool)> = None;
     let mut moved = false;
     // Rows known to be cut at a staged undo: a vouched copy, the last messages, the prefetched page.
     let mut cut = false;
@@ -472,6 +496,11 @@ fn hydrate_cold_preview(
         // That undo is then why the placement differs.
         (may_restore && (!moved || undone)).then_some((shown, true))
     });
+    // The rows of another placement are gone, where the conversation was read is not.
+    let cached_snapshot = cached_snapshot.or_else(|| {
+        let scope = cache_scope.as_ref().filter(|_| moved)?;
+        s.session_snapshots.get_for_filter(scope, filter_header)
+    });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
     {
@@ -480,7 +509,13 @@ fn hydrate_cold_preview(
         }
         if let Some((snapshot, current)) = cached_snapshot {
             let lost = !current || !cold.fence.is_current();
-            if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
+            if let crate::session_snapshot::Bookmark::Message { .. } = snapshot.bookmark {
+                place = Some((snapshot.bookmark.clone(), false));
+            }
+            if !lost && !snapshot.holds_place() {
+                // Other messages painted first would jump: the history around the place is read.
+                (cold.window, cold.fast_tail) = (None, None);
+            } else if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
                 // Only a conversation known to be empty says so.
                 if current && reader.mark_cached_empty_preview(cold.fence.clone()) {
                     s.messages.clear();
@@ -497,18 +532,16 @@ fn hydrate_cold_preview(
                 }
             {
                 cut = undone || vouched && !lost;
-                let hydrated = snapshot.hydrated;
-                let bookmark = snapshot.bookmark;
+                if let Some((_, shown)) = &mut place {
+                    *shown = snapshot.holds_place();
+                }
                 let skip = disk_skip;
+                // An older page kept in memory has messages after it.
+                reader.set_gap(snapshot.ends_early);
+                s.history_detached = snapshot.ends_early;
                 s.messages = snapshot.messages.into_iter().skip(skip).collect();
                 s.can_older = snapshot.can_older || skip > 0;
                 reader.cached_context_avail = snapshot.avail_tokens;
-                if hydrated
-                    && let crate::session_snapshot::Bookmark::Message { ref id, .. } = bookmark
-                    && s.messages.iter().any(|row| row.id == *id)
-                {
-                    restored_bookmark = Some(bookmark);
-                }
             }
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
@@ -593,7 +626,7 @@ fn hydrate_cold_preview(
             s.transcript_display.messages.admit_preview(&s.messages);
         }
     }
-    restored_bookmark
+    place
 }
 
 #[cfg(target_arch = "wasm32")]

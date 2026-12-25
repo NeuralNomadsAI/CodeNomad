@@ -95,6 +95,8 @@ pub(crate) struct Cache {
     max_warm_bytes: usize,
     #[cfg(not(target_arch = "wasm32"))]
     disk: disk::Disk,
+    /// The position on screen, and when to record it.
+    seen: Option<(String, crate::chat::reading::Bookmark, Option<f64>)>,
 }
 
 impl Default for Cache {
@@ -106,6 +108,7 @@ impl Default for Cache {
             max_warm_bytes,
             #[cfg(not(target_arch = "wasm32"))]
             disk: disk::Disk::default(),
+            seen: None,
         }
     }
 }
@@ -118,28 +121,101 @@ fn warm_weight(row: &Row) -> usize {
     crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
 }
 
+struct Place {
+    scope: Scope,
+    fence: codenomad_client::backend::HistoryFence,
+    workspace: String,
+    bookmark: crate::chat::reading::Bookmark,
+    /// The rows can be saved too, not only the position.
+    with_rows: bool,
+    history_changed: bool,
+}
+
+/// What can be recorded of the screen now. It copies no row: an owed position asks on every frame.
+fn recordable(s: &State) -> Option<Place> {
+    if s.history_error {
+        return None;
+    }
+    let reader = s.reader.as_ref()?;
+    let (scope, fence) = reader.snapshot_scope.as_deref()?;
+    let (_, workspace, session) = s.transcript_display.scope()?;
+    let with_rows = !reader.history_changed
+        && matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+        && reader.has_visible_window()
+        && !reader.provisional()
+        && fence.is_current();
+    // Without its rows, a copy not yet scrolled to its place says nothing about it.
+    if scope.session != session
+        || !with_rows && (s.messages.is_empty() || reader.has_pending_scroll())
+    {
+        return None;
+    }
+    let bookmark = reader.bookmark_at(
+        s.transcript_display.reading(),
+        s.tool_diff_preferences.history_bounds.get(),
+    );
+    // An older page not yet measured has no end to speak of.
+    if s.history_detached && bookmark == crate::chat::reading::Bookmark::Latest {
+        return None;
+    }
+    Some(Place {
+        scope: scope.clone(),
+        fence: fence.clone(),
+        workspace: workspace.into(),
+        bookmark,
+        with_rows,
+        history_changed: reader.history_changed,
+    })
+}
+
 /// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
 /// where it was read.
 pub(crate) fn remember(s: &mut State) {
-    // An older page, a failed one or a copy not yet scrolled to its place says nothing about it.
-    if !save(s)
-        && !s.messages.is_empty()
-        && !s.history_detached
-        && !s.history_error
-        && let Some(reader) = &s.reader
-        && !reader.has_pending_scroll()
-        && let Some((scope, _)) = reader.snapshot_scope.as_deref()
-    {
-        let bookmark = reader.bookmark_at(
-            s.transcript_display.reading(),
-            s.tool_diff_preferences.history_bounds.get(),
-        );
-        let filter_header = shown_filter(s);
-        s.session_snapshots
-            .keep_position(scope, filter_header.as_deref(), bookmark);
+    if let Some(place) = recordable(s) {
+        record(s, place);
     }
 }
+/// How long a reading position holds before it is recorded.
+const PLACE_SETTLE: f64 = 0.5;
 
+/// Records where the reader stopped: closing the application tells nothing, so a position only
+/// recorded on leaving the conversation is lost.
+pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
+    let Some(reader) = &s.reader else { return };
+    let place = reader.bookmark_at(
+        s.transcript_display.reading(),
+        s.tool_diff_preferences.history_bounds.get(),
+    );
+    let Some((_, _, session)) = s.transcript_display.scope() else {
+        return;
+    };
+    let seen = &mut s.session_snapshots.seen;
+    if seen
+        .as_ref()
+        .is_none_or(|(at, last, _)| at != session || !last.near(&place))
+    {
+        *seen = Some((session.to_owned(), place, Some(now + PLACE_SETTLE)));
+        tx.wake_after(std::time::Duration::from_secs_f64(PLACE_SETTLE));
+    } else if seen
+        .as_ref()
+        .is_some_and(|(_, _, due)| due.is_some_and(|due| now >= due))
+    {
+        let moved = reader
+            .snapshot_scope
+            .as_deref()
+            .is_some_and(|(scope, _)| s.session_snapshots.moved(scope, &place));
+        let found = moved.then(|| recordable(s)).flatten();
+        // Owed until it can really be recorded.
+        if (!moved || found.is_some())
+            && let Some((_, _, due)) = &mut s.session_snapshots.seen
+        {
+            *due = None;
+        }
+        if let Some(found) = found {
+            record(s, found);
+        }
+    }
+}
 /// The filter of the rows on screen.
 fn shown_filter(s: &State) -> Option<String> {
     s.reader
@@ -148,72 +224,61 @@ fn shown_filter(s: &State) -> Option<String> {
         .unwrap_or_else(|| crate::settings::window_filter_header(s))
 }
 
-fn save(s: &mut State) -> bool {
-    if s.history_detached
-        || s.history_error
-        || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
-    {
-        return false;
-    }
-    let Some((scope, fence)) = s
-        .reader
-        .as_ref()
-        .filter(|reader| reader.has_visible_window() && !reader.provisional())
-        .and_then(|reader| reader.snapshot_scope.as_deref())
-    else {
-        return false;
-    };
-    if fence.is_current()
-        && let Some((_, workspace, session)) = s.transcript_display.scope()
-        && scope.session == session
-    {
-        let rows: Vec<_> = s
-            .messages
-            .iter()
-            .filter(|row| !s.composer.is_optimistic(&row.id))
-            .cloned()
-            .collect();
-        let avail = s.shell.context_avail_tokens(s);
-        let history_bounds = s.tool_diff_preferences.history_bounds.get();
-        let bookmark = s.reader.as_ref().map_or_else(
-            || {
-                s.transcript_display
-                    .reading()
-                    .live_bookmark(history_bounds, false)
-            },
-            |reader| reader.bookmark_at(s.transcript_display.reading(), history_bounds),
+fn record(s: &mut State, place: Place) {
+    if place.history_changed {
+        s.session_snapshots.keep_position_only(
+            &place.scope,
+            Some(&place.workspace),
+            place.bookmark,
         );
-        let fence = fence.clone();
-        let scope = scope.clone();
-        let filter_header = shown_filter(s);
-        // Kept with the copy: read back from disk, it has no fence to say where it was cut.
-        let history = &s.transcript_display.messages;
-        let cut_at = history
-            .confirmed_revert()
-            .filter(|_| history.visible(&s.messages).len() == s.messages.len())
-            .map(str::to_owned);
-        s.session_snapshots.save_filtered(
-            scope,
-            workspace,
-            Some(fence),
-            &rows,
-            s.can_older,
-            avail,
-            bookmark,
-            filter_header,
-            cut_at,
-        );
-        return true;
+        return;
     }
-    false
+    if !place.with_rows {
+        s.session_snapshots.keep_position(
+            &place.scope,
+            &place.workspace,
+            &place.fence,
+            place.bookmark,
+        );
+        return;
+    }
+    let rows: Vec<_> = s
+        .messages
+        .iter()
+        .filter(|row| !s.composer.is_optimistic(&row.id))
+        .cloned()
+        .collect();
+    let avail = s.shell.context_avail_tokens(s);
+    let filter_header = shown_filter(s);
+    // Kept with the copy: read back from disk, it has no fence to say where it was cut.
+    let history = &s.transcript_display.messages;
+    let cut_at = history
+        .confirmed_revert()
+        .filter(|_| history.visible(&s.messages).len() == s.messages.len())
+        .map(str::to_owned);
+    s.session_snapshots.save_filtered(
+        place.scope,
+        &place.workspace,
+        Some(place.fence),
+        &rows,
+        s.can_older,
+        avail,
+        place.bookmark,
+        filter_header,
+        cut_at,
+        s.history_detached,
+    );
 }
-
 pub(super) fn invalidate_current(s: &mut State) {
+    let mut read = None;
     if let Some(reader) = &mut s.reader {
-        reader.snapshot_scope = None;
+        reader.history_changed = true;
+        reader.clear_sync_undo();
+        read = reader.snapshot_scope.as_deref().map(|(scope, _)| scope);
     }
     if let Some((_, workspace, session)) = s.transcript_display.scope() {
-        s.session_snapshots.remove_session(workspace, session);
+        let read = read.filter(|scope| scope.session == session);
+        s.session_snapshots.drop_rows(workspace, session, read);
     }
 }
 

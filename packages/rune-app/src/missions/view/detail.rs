@@ -417,7 +417,13 @@ pub(in crate::missions) fn mission_status_and_tone(
     fallback_run_state: Option<RunState>,
 ) -> (&'static str, StatusTone) {
     if let Some(item) = ui.summaries.iter().find(|row| row.id == id) {
-        let (_, text, tone, _, _) = mission_row_state(ui, item);
+        let mut item = item.clone();
+        // The list is not read while its panel is closed: an open Mission can know better.
+        let open = ui.detail.snapshot.as_ref().map(|open| &open.header.root);
+        if let Some(root) = open.filter(|root| root.id == id && root.revision > item.revision) {
+            (item.status, item.run_state) = (root.status, root.run_state);
+        }
+        let (_, text, tone, _, _) = mission_row_state(ui, &item);
         return (text, tone);
     }
     (

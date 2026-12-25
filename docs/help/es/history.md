@@ -86,7 +86,7 @@ La eliminación es irreversible. Si falla un lote posterior, las eliminaciones a
 
 ## Eliminar y depurar sesiones {#delete-scrub}
 
-Eliminar una sesión padre también elimina sus subsesiones descendientes y su historial. Inspecciona la familia de conversaciones antes de confirmar. La limpieza de especialistas de Misiones es distinta: conserva las sesiones que tienen hijos.
+Eliminar una sesión padre también elimina sus subsesiones descendientes y su historial. Inspecciona la familia de conversaciones antes de confirmar.
 
 1. Prefiere **Eliminar sesión** en una fila específica cuando sepas exactamente qué conversación debe desaparecer.
 2. Para un mantenimiento más amplio, ejecuta **Depurar sesiones** y lee la confirmación **Limpieza profunda de sesiones**.

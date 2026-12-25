@@ -194,10 +194,10 @@ pub(super) fn decide_sync_admission(input: SyncAdmissionInput) -> SyncAdmission 
     if quiescent {
         return SyncAdmission::Quiescent;
     }
-    let streaming_admitted = !input.historical_target
-        && input.wire_history_current
-        && input.cold_boundary_current
-        && !input.page_has_newer;
+    // A window which reaches the end is live, whatever it was read around: waiting for a quiet one
+    // would freeze the answer being written.
+    let streaming_admitted =
+        input.wire_history_current && input.cold_boundary_current && !input.page_has_newer;
     if streaming_admitted {
         SyncAdmission::Streaming
     } else {

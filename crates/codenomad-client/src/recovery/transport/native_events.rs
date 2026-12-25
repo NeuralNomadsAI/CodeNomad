@@ -352,6 +352,9 @@ impl TransportLoop<'_> {
             _ => {}
         }
         let waiting_for_tail = self.reading.is_some() && self.reader.latest_snapshot_pending();
+        // A read the screen waits for, of the end or over an older page, is tried again when the
+        // turn ends.
+        let read_owed = waiting_for_tail || self.reading.is_some() && self.reader.owes_older_page();
         if !self.reader.active_reader
             || self.reading.is_some() && self.reader.historical
             || waiting_for_tail
@@ -380,7 +383,7 @@ impl TransportLoop<'_> {
                         native["created"].as_u64().filter(|&at| at > 0);
                     self.reader.last_repair_at = None;
                     self.reader.busy = false;
-                    if waiting_for_tail {
+                    if read_owed {
                         self.reader.unpark();
                         self.reader.dirty = true;
                         self.reader.quiet = Instant::now();
@@ -421,7 +424,7 @@ impl TransportLoop<'_> {
                 "session.compaction.ended"
                 | "session.compaction.failed"
                 | "session.step.failed"
-                    if waiting_for_tail =>
+                    if read_owed =>
                 {
                     self.reader.unpark();
                     self.reader.dirty = true;

@@ -6,12 +6,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod after_a_turn;
 mod cold_progressive;
+mod kept_page;
+mod live_return;
+mod reading_position;
 mod reattach_fields;
 mod reconnect;
 mod reopen;
 mod selection;
 mod send_from_older_page;
+mod undone_place;
 mod warm_disk_and_prefetch;
 mod warm_preview;
 
@@ -29,6 +34,18 @@ struct Gates {
     moved: Arc<Mutex<std::collections::HashSet<String>>>,
     reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
+    /// The history comes in pages: the last twelve messages, or those around an anchor.
+    paged: Arc<std::sync::atomic::AtomicBool>,
+    /// The history around an anchor cannot be read.
+    unreadable_around: Arc<std::sync::atomic::AtomicBool>,
+    /// The answer of a conversation still being written.
+    reply: live_return::Reply,
+    /// Messages of new turns, as (conversation, row).
+    turns: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// This workspace's history can never be read.
+    blocked: Arc<std::sync::atomic::AtomicBool>,
+    /// The window around a place reaches the latest message.
+    around_to_end: Arc<std::sync::atomic::AtomicBool>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
     restarted: Arc<std::sync::atomic::AtomicBool>,
     /// ses-warm asks one question.
@@ -232,6 +249,9 @@ async fn ux_fixture(
                     }
                     if !outline {
                         gates.record("window");
+                        if id == "ses-cold" && request.body["target"]["kind"] == "latest" {
+                            gates.record("latest-cold");
+                        }
                         let gate = gates.window.lock().unwrap().clone();
                         if let Some(gate) = gate
                             && codenomad_client::runtime::until_closed(&hold, gate.recv())
@@ -390,6 +410,14 @@ async fn ux_fixture(
                             "text": "Anchor session message"
                         })],
                     };
+                    rows.extend(gates.reply.row(id));
+                    let turns = gates.turns.lock().unwrap().clone();
+                    rows.extend(
+                        turns
+                            .into_iter()
+                            .filter(|(of, _)| of == id)
+                            .map(|turn| turn.1),
+                    );
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
                     if let Some(boundary) = revert.as_deref() {
                         let cut = rows
@@ -398,17 +426,62 @@ async fn ux_fixture(
                             .unwrap_or(rows.len());
                         rows.truncate(cut);
                     }
+                    let mut older = json!(null);
+                    let mut newer = json!(null);
+                    if !outline && gates.paged.load(std::sync::atomic::Ordering::SeqCst) {
+                        let target = &request.body["target"];
+                        let at = target["messageID"]
+                            .as_str()
+                            .and_then(|at| rows.iter().position(|row| row["id"] == at));
+                        let (start, end) = match (target["kind"].as_str(), at) {
+                            (Some("around"), Some(at)) => {
+                                let to_end = &gates.around_to_end;
+                                let end = if to_end.load(std::sync::atomic::Ordering::SeqCst) {
+                                    rows.len()
+                                } else {
+                                    rows.len().min(at + 8)
+                                };
+                                (at.saturating_sub(4), end)
+                            }
+                            _ => (rows.len().saturating_sub(12), rows.len()),
+                        };
+                        if start > 0 {
+                            older = json!({"kind": "before", "messageID": rows[start]["id"]});
+                        }
+                        if end < rows.len() {
+                            newer = json!({"kind": "after", "messageID": rows[end - 1]["id"]});
+                        }
+                        rows = rows[start..end].to_vec();
+                    }
+                    if gates
+                        .unreadable_around
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        && request.body["target"]["kind"] == "around"
+                    {
+                        newer = json!("not a cursor");
+                    }
+                    // As the server does, which reads nothing past a staged undo.
+                    let target = &request.body["target"];
+                    let undone_anchor = revert.is_some()
+                        && target["kind"] == "around"
+                        && !rows.iter().any(|row| row["id"] == target["messageID"]);
                     let value = if outline {
                         json!({"status": "outline", "rows": []})
+                    } else if undone_anchor {
+                        json!({"status": "blocked", "reason": "anchor_missing"})
+                    } else if gates.blocked.load(std::sync::atomic::Ordering::SeqCst) {
+                        json!({"status": "blocked", "reason": "unavailable",
+                            "cause": "unsupported_opencode"})
                     } else {
                         json!({
                             "status": "window",
                             "messages": rows,
-                            "older": null,
-                            "newer": null,
-                            "latest": true
+                            "older": older,
+                            "latest": newer.is_null(),
+                            "newer": newer
                         })
                     };
+                    gates.reply.outlast_words(id).await;
                     let row = session_record_with_revert(id, revert.as_deref());
                     let scope = json!([
                         row["id"],
@@ -431,6 +504,13 @@ async fn ux_fixture(
                         body.len()
                     );
                     request.send_cancellable(&head, body.as_bytes()).await;
+                    return;
+                }
+                if header.starts_with("post")
+                    && path.ends_with("/prompt")
+                    && gates.dead.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    gates.record("prompt-dropped");
                     return;
                 }
                 if let Some(rest) = path.rsplit_once("/api/session/").map(|(_, r)| r)
@@ -458,7 +538,10 @@ async fn ux_fixture(
                         _ => None,
                     };
                     let value = if let Some(rows) = source {
-                        let tail: Vec<_> = rows.iter().rev().take(limit).cloned().collect();
+                        let tail: Vec<_> = (gates.reply.row(id).into_iter())
+                            .chain(rows.iter().rev().cloned())
+                            .take(limit)
+                            .collect();
                         let has_older = rows.len() > tail.len();
                         json!({
                             "data": tail,
@@ -479,14 +562,26 @@ async fn ux_fixture(
                         .await;
                     return;
                 }
-                let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
-                if header.starts_with("post")
-                    && path.ends_with("/prompt")
-                    && gates.dead.load(std::sync::atomic::Ordering::SeqCst)
+                if let Some(rest) = path.rsplit_once("/api/session/").map(|(_, r)| r)
+                    && let Some(id) = rest.strip_suffix("/prompt")
                 {
-                    gates.record("prompt-dropped");
+                    let body = request.body.clone();
+                    let row = json!({"id": body["id"], "type": "user",
+                        "time": {"created": 1_700_000_200_000u64}, "text": body["text"]});
+                    gates.turns.lock().unwrap().push((id.into(), row));
+                    let data = json!({"data": {"id": body["id"], "sessionID": id}});
+                    request.reply(200, data).await;
                     return;
                 }
+                if path.ends_with("/revert/stage") {
+                    let message = request.body["messageID"].as_str().unwrap().to_owned();
+                    let id = path.rsplit('/').nth(2).unwrap().to_owned();
+                    gates.reverted.lock().unwrap().insert(id, message.clone());
+                    let data = json!({"data": {"messageID": message}});
+                    request.reply(200, data).await;
+                    return;
+                }
+                let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
                 let value = if path == "/api/workspaces" && restarted {
                     if request.header.starts_with("POST") {
                         json!({
