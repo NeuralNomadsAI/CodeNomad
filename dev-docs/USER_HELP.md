@@ -1,16 +1,32 @@
 # Public user help
 
-The guide covers CodeNomad with OpenCode V2. Assume readers already know OpenCode:
-document CodeNomad's controls, workflow differences and state/scope boundaries
-instead of teaching agents, prompts, Git or MCP. Keep pages focused and link
-to the official V2 docs for native configuration details.
+The guide covers CodeNomad with OpenCode V2. Most readers already use OpenCode, some
+are new to it: open each page with the common case in plain words, then give experienced
+readers the details. Link to the official V2 docs for OpenCode's own configuration.
+
+## Writing rules
+
+- Start a page or section with what it is for, then the usual steps. Limits, exceptions
+  and rare cases go under a `### Details and limits` heading.
+- One fact, one page; elsewhere, link to it. Closing and quitting live in `desktop`,
+  pairing in `remote-control`, certificates in `remote-access`, headless start in `server`,
+  downloads in `download`, restarting and reloading OpenCode in `opencode`.
+- Write "conversation"; use "session" only to quote a label. Prefer server, folder and
+  OpenCode to backend, location, native, admission or daemon.
+- Bold is for what the reader clicks or sees on screen, spelled exactly as in the app's
+  catalogue for that language.
+- Warn only where it prevents a loss or a surprise, once, in one sentence.
+- Check every statement in the code of the version it documents. Leave out what you could
+  not check, and say so in the pull request.
+- Developer content (building, packaging, plugin and extension formats) belongs in
+  `BUILD.md`, `CONTRIBUTING.md` or `dev-docs/`.
 
 ## Sources and navigation
 
 - `docs/help/site.json`: the ten app locales and the ordered section/page list.
-  Section ids are `start`, `workflows`, `opencode-setup`, `remote-access`,
-  `customize`, `extensions`, `desktop`, `help`. Each page appears once; `index` comes first,
-  then `download`, which the header **Download** link (`download.label`) opens on every page. The `help`
+  Section ids are `start`, `work`, `delegate`, `anywhere`, `configure`, `server`,
+  `help`. Each page appears once and `index` comes first. The header **Download** link
+  (`download.label`) opens `download` on every page. The `help`
   section ends with `support` (bug reports and source builds) and `sponsor` (**Support CodeNomad**:
   why and how to fund development).
 - `docs/help/<locale>/<page>.md`: one H1 supplies the title and navigation label.
@@ -74,7 +90,7 @@ href: the Rune Windows x64, macOS arm64 and Linux x64 assets from `downloads.jso
 with a detail line and size, a secondary Intel Mac link (macOS x64), and
 `mobile.html` for phones and tablets. Without release data the desktop targets
 open `releases/latest`.
-Labels are the `download.*` chrome strings; search excerpts omit the hidden block.
+Labels are the `download.*` chrome strings; the search index omits the hidden block.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
 `<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
 `aria-label`) whose poster and single `<source>` are `docs/screenshots/codenomad-tour-poster.jpg`
@@ -155,11 +171,20 @@ bun run test:help
 bun run build:help
 # Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
 bun ./node_modules/playwright/cli.js install chromium
-bun scripts/test-help-browser.mjs
+node scripts/test-help-browser.mjs
 ```
 
 Output is `dist/help/<locale>/<page>.html`, with `index.html` also serving each
-locale directory. Shared assets live under `dist/help/assets/`. Serve `dist/help`
+locale directory. Shared assets live under `dist/help/assets/`.
+
+Each page also has `<locale>/<page>.md`, linked as its `text/markdown` alternate: the
+source Markdown without `{#id}` suffixes or `{{...}}` directives, with page, anchor,
+image, repository and `release:` links made absolute (page links go to the HTML page,
+which has the anchors); code is left as written. The **Copy page** button above each
+article (`copyPage.*` strings, hidden without JavaScript) copies that file.
+`dist/help/llms.txt` lists the English `.md` addresses by menu group.
+
+Serve `dist/help`
 with any static HTTP server; no backend, credentials or OpenCode service is
 needed. The builder uses the `marked` dependency. To exercise a
 throwaway source tree without editing real content:
@@ -181,6 +206,7 @@ The optional Playwright check renders English, Hebrew, Nepali, Japanese and Chin
 at desktop/intermediate/mobile widths in light/dark mode with all four header items
 (Download, Sponsor, GitHub, language) inside the viewport, checks project-site links,
 the funding buttons (exact label, square 44px targets spanning 390px screens, English and Hebrew),
+the Copy page button (clipboard content, announced states, hidden without JavaScript),
 search states/keyboard/IME, skip-link focus and the script-free fallback, the home tour
 (muted playback at 1440px; at 720px, 390px and with reduced motion an empty `currentSrc`,
 no clip request and the visible poster; 16:9 boxes without overflow), and writes captures to `%TEMP%/codenomad-help/` (the OS
@@ -193,10 +219,10 @@ with scripting disabled. Never add analytics, remote fonts or remote runtime
 requests. Navigation/alternate links work under the GitHub project-site path.
 
 Article pages load first-party scripts only, copied unchanged to assets and allowed
-by article CSP (`script-src 'self'`). Tests require exactly `help-search.js` on every
-page plus `help-download.js` on `download.html` alone, and reject any other, inline or
-remote script, `on*` attributes and inline styles. The build records both scripts in
-`.help-output.json` like every owned output file.
+by article CSP (`script-src 'self'`). Tests require exactly `help-search.js` and
+`help-copy.js` on every page plus `help-download.js` on `download.html` alone, and reject
+any other, inline or remote script, `on*` attributes and inline styles. The build records
+the scripts in `.help-output.json` like every owned output file.
 
 The article CSP permits same-origin media. Tests allow exactly the home tour's
 `<video>` and `<source>` on `index.html`, reject media elsewhere and any iframe, audio,
@@ -219,10 +245,14 @@ tests (`scripts/test-help-download.mjs`, imported by `test-help.mjs`) run the sc
 a `node:vm` context against the real built page with a minimal fake DOM; the Playwright
 check verifies one revealed platform, its 44px target and the no-JavaScript state.
 
-`docs/help/help-search.js` (`connect-src 'self'`) loads only the current locale's build-time `search-index.json`; entries contain
-article title, explicit heading id/text and a short section excerpt. Tests resolve
-every result to its real HTML anchor. Normalized substring matching supports CJK,
-Devanagari and Hebrew without libraries or remote requests. Ctrl/Cmd+K focuses,
+`docs/help/help-search.js` (`connect-src 'self'`) loads only the current locale's build-time `search-index.json`: one
+entry per H2-H6 section with the article title, heading, anchor and the section's whole
+text, plus one without a heading for the page lead. A result holds every query word, in
+any order, in its text, heading or page title; heading matches rank first, then title,
+then text, and the excerpt shows the place found. Words are split on spaces only and
+matched as normalized substrings, which serves CJK, Devanagari and Hebrew without
+libraries or remote requests. Tests resolve every entry to its real HTML anchor and run
+the script against a built index. Ctrl/Cmd+K focuses,
 arrows select, Enter follows the real link, Escape dismisses/restores focus;
 composition and browser Ctrl/Cmd+F are untouched. Empty/no-results/load-failure
 states are localized. Search is hidden without JS. Desktop navigation and outline

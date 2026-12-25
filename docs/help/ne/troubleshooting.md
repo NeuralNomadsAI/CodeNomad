@@ -1,103 +1,108 @@
 # समस्या समाधान
 
-## desktop launch समस्या {#desktop-launch}
+सन्देश वा लक्षण खोज्नुहोस्, त्यसपछि चरणहरू पछ्याउनुहोस्।
 
-### macOS quarantine {#macos-quarantine}
+## फोल्डर खुल्दैन {#opencode-runtime}
 
-Apple को नोटराइजेसन नभएको जस्ता अवस्थामा macOS ले क्वारेन्टिनमा रहेको बिल्ड पहिलो पटक खोल्न रोक्न सक्छ। चलाउन दिनुअघि आधिकारिक रिलिजसँग आर्काइभ रुजु गर्नुहोस्।
+### खोल्न असफल · फोल्डर वा सत्र जाँच्नुहोस् {#opening-failed}
 
-1. download स्रोत र installed app path जाँच्नुहोस्।
-2. यदि एप `/Applications/CodeNomad.app` मा स्थापित छ भने, यसको quarantine attribute हटाउनुहोस्:
+1. CodeNomad चलिरहेको कम्प्युटरमा फोल्डर अझै छ कि जाँच्नुहोस्।
+2. OpenCode स्थापना छ कि जाँच्नुहोस्: **सेटिङहरू → OpenCode** मा **OpenCode स्थापना गरी सुरु गर्नुहोस्** देखिए रोज्नुहोस्।
+
+OpenCode स्थापना नभएको बेला परियोजना खोल्दा त्यो जनाइन्छ र **OpenCode सेटिङहरू खोल्नुहोस्** उपलब्ध हुन्छ। त्यहाँ **OpenCode स्थापना गरी सुरु गर्नुहोस्** छान्नुहोस्, त्यसपछि परियोजना आफैँ खुल्छ।
+
+### OpenCode अद्यावधिक आवश्यक · स्थापित {version}, न्यूनतम {minimum} {#opencode-update-required}
+
+**OpenCode सेटिङहरू खोल्नुहोस्** रोज्नुहोस्, OpenCode अद्यावधिक गर्नुहोस्, अनि **पुनः प्रयास गर्नुहोस्**। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
+
+### OpenCode ले अझै जवाफ दिँदैन {#opencode-service}
+
+1. **सेटिङहरू → OpenCode** मा **स्थिति र अपडेट जाँच गर्नुहोस्** रोज्नुहोस्।
+2. **जडान गरी जारी राख्नुहोस्** वा **साझा सेवा पुनः सुरु गर्नुहोस्** मध्ये जुन देखिन्छ त्यो रोज्नुहोस्।
+
+[पुनः सुरु गर्दा जोडिएका हरेक एपको काम रोकिन्छ](opencode.md#maintenance)।
+
+Windows मा CodeNomad ले WSL मा स्थापना गरिएको OpenCode चलाउन सक्दैन: [CodeNomad लाई WSL भित्रै चलाउनुहोस्](opencode.md#execution-host) वा Windows मा OpenCode स्थापना गर्नुहोस्।
+
+## Git भेटिँदैन {#git-and-workspaces}
+
+**CodeNomad का लागि Git उपलब्ध छैन।** तपाईंका फोल्डर भएको कम्प्युटरमा [Git स्थापना गर्नुहोस्](install.md#requirements), त्यसपछि **फाइल → पूर्ण रूपमा बन्द गर्नुहोस्** रोजेर CodeNomad फेरि खोल्नुहोस्। WSL मा मात्र स्थापना गरिएको Git Windows का लागि गनिँदैन।
+
+**यो फोल्डर Git रिपोजिटरी होइन।** वर्कट्री, परिवर्तन र कमिट चाहनुहुन्छ भने [**Git सुरु गर्नुहोस्**](files.md#initialize-git) रोज्नुहोस्। कुराकानी यसबिना पनि चल्छन्।
+
+वर्कट्री खुल्न सकेन भने त्यसको फोल्डर सिधै खोल्नुहोस्। यो ठीक गर्न बलपूर्वक नमेटाउनुहोस्: त्यसका कमिट नगरिएका फाइल गुम्नेछन्।
+
+## साइन-इन र जडान {#login-and-tls}
+
+| के देखिन्छ | के गर्ने |
+| --- | --- |
+| **जडान असफल · ठेगाना र पासवर्ड जाँच्नुहोस्** | सर्भरको ठेगाना र पासवर्ड, तथा सर्भर चलिरहेको छ कि जाँच्नुहोस्। |
+| **CodeNomad मा फेरि साइन इन गर्नुहोस्** | प्रयोगकर्ता नाम र पासवर्ड लेखेर **साइन इन गर्नुहोस्**। मस्यौदा जोगाउन पृष्ठ खुला राख्नुहोस्। |
+| **यो उपकरण फेरि जोड्नुहोस्** | [जोडी बनाउने](#pairing) हेर्नुहोस्। |
+| **इन्स्ट्यान्स विच्छेद भयो** | **ट्याब बन्द गर्नुहोस्** रोज्नुहोस्, सर्भर जाँच्नुहोस्, त्यसपछि फोल्डर फेरि खोल्नुहोस्। |
+| प्रमाणपत्रको नाम वा विश्वासको त्रुटि | ठेगानालाई प्रमाणपत्रसँग मिलाएर जाँच्नुहोस् र त्यसको जारीकर्तालाई विश्वास गर्नुहोस्। CodeNomad ले बनाएको प्रमाणपत्र बदलिएको भए फेरि जोडी बनाउनुहोस्। [प्रमाणपत्र](remote-access.md#generated-certificates) हेर्नुहोस्। |
+| जडान अस्वीकार | ठेगाना, पोर्ट, HTTP वा HTTPS सेटिङ र फायरवाल जाँच्नुहोस्। |
+
+## रिमोट कन्ट्रोलको जोडी {#pairing}
+
+1. CodeNomad चलिरहेको कम्प्युटरमा [नयाँ लिङ्क बनाउनुहोस्](remote-control.md#start-and-pair)।
+2. म्याद सकिनुअघि अर्को उपकरणमा त्यसलाई खोल्नुहोस् वा त्यसको QR कोड स्क्यान गर्नुहोस्। हरेक लिङ्क एक पटक मात्र चल्छ।
+3. **जडान जाँच्नुहोस्** रोज्नुहोस्।
+
+पहुँच हटाइएको वा धेरै समय प्रयोग नभएको उपकरणको [जोडी फेरि बनाउनुपर्छ](remote-control.md#re-pair)।
+
+## एप सुरु हुँदैन {#desktop-launch}
+
+### macOS को क्वारेन्टाइन {#macos-quarantine}
+
+macOS ले डाउनलोड गरिएको बिल्ड पहिलो पटक रोक्न सक्छ। अनुमति दिनुअघि त्यो आधिकारिक रिलिजबाट आएको हो कि जाँच्नुहोस्।
+
+**Not Opened** सन्देशपछि **System Settings → Privacy & Security** खोलेर CodeNomad का लागि **Open Anyway** रोज्नुहोस् र पुष्टि गर्नुहोस्। वा क्वारेन्टाइन चिन्ह हटाउनुहोस्:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
-3. फेरि launch गर्नुहोस्। **Not Opened** सन्देशका लागि, रोकिएको launch पछि **System Settings → Privacy & Security** मा CodeNomad का लागि **Open Anyway** रोजेर administrator password ले पुष्टि गर्न पनि सकिन्छ।
+यसले बिग्रिएको डाउनलोड सच्याउँदैन वा नचिनेको फाइललाई सुरक्षित बनाउँदैन।
 
-यसले त्यही app को macOS quarantine attribute बदल्छ। corrupted download मर्मत वा अज्ञात binary विश्वसनीय बनाउँदैन।
+### Linux ग्राफिक्स र FUSE {#linux-graphics}
 
-### Linux graphics र FUSE {#linux-graphics}
-
-FUSE उपलब्ध नभएकाले AppImage mount हुन नसके extraction-and-run मोड प्रयोग गर्नुहोस् (ARM64 होस्टमा `arm64` राख्नुहोस्); [Linux स्थापना](install.md#linux-install) हेर्नुहोस्:
+FUSE छैन भने AppImage यसरी चलाउनुहोस् (ARM कम्प्युटरमा `arm64` प्रयोग गर्नुहोस्):
 
 ```sh
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux विन्डो नखुले वा खाली देखिए ग्राफिक्स ड्राइभर जाँच्नुहोस्। Debian वा Ubuntu मा उपयुक्त Vulkan लोडर र Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) राख्नुहोस्। GPU सुरुवात जाँच्न CPU-प्राथमिक सेटिङबाट चलाउनुहोस्:
+विन्डो खुलेन वा खाली रह्यो भने ग्राफिक्स ड्राइभर जाँच्नुहोस् (Debian वा Ubuntu मा `libvulkan1` र `mesa-vulkan-drivers`), वा ग्राफिक्स कार्ड बिना रेन्डर गरेर हेर्नुहोस्:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
-मिल्ने अपारदर्शी विन्डो GPU मात्र चाहिने फ्रेम नआएसम्म CPU मा रहन्छन्। पारदर्शी विन्डोले अझै GPU चलाउन सक्छन्। स्थानीय `codenomad-rs` सुरु नभए त्रुटि पढ्न र आर्किटेक्चर तथा glibc संस्करण मिलेको जाँच्न टर्मिनलबाट AppImage चलाउनुहोस्।
+त्रुटि पढ्न AppImage टर्मिनलबाट सुरु गर्नुहोस्। फाइल तपाईंको प्रोसेसरसँग मिल्छ कि जाँच्नुहोस्। [Linux मा स्थापना](install.md#linux-install) हेर्नुहोस्।
 
-## Git र workspace उपलब्धता {#git-and-workspaces}
+## प्लगइन, विस्तार वा टाइमलाइन देखिँदैन {#providers-and-addons}
 
-1. agent shell मा मात्र होइन backend खाताको `PATH` मा Git जाँच्नुहोस्।
-2. नभए त्यस host/account मा Git स्थापना गरी updated environment लिन CodeNomad backend restart गर्नुहोस्।
-3. workspace reopen/refresh गरी repository status जाँच्नुहोस्।
-
-Git बिना directory-only कुराकानी उपलब्ध रहन्छन्; worktree र Git नियन्त्रण हुँदैनन्। Windows मा WSL भित्र मात्र Git पर्याप्त होइन। repository नभएको ज्ञात folder ले **Git सुरु गर्नुहोस्** दिन सक्छ; Git executable नै नहुनु फरक अवस्था हो र पहिले ठीक गर्नुपर्छ। [आवश्यकता](install.md#requirements) र [फाइल](files.md) हेर्नुहोस्।
-
-owned worktree वा conversation placement verify गर्न नसके मनपरी path वा native storage सम्पादन गर्नुको सट्टा physical folder स्पष्ट खोल्नुहोस्। force-removing ले uncommitted file नष्ट गर्न सक्छ; connection मर्मतका लागि प्रयोग नगर्नुहोस्।
-
-## OpenCode runtime र WSL {#opencode-runtime}
-
-वातावरण चर बदल्न **उन्नत → वातावरण चरहरू (Environment Variables)** प्रयोग गर्नुहोस्।
-
-1. **सेटिङहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
-2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.6.7**।
-3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
-
-OpenCode minimum भन्दा पुरानो हुँदा project खोल्दा दुवै संस्करण देखाइन्छ र **OpenCode सेटिङहरू खोल्नुहोस्** उपलब्ध हुन्छ। अद्यावधिकपछि उही सन्देशमा **साझा सेवा पुनः सुरु गर्नुहोस्** उपलब्ध हुन्छ, त्यसपछि project आफैँ खुल्छ।
-
-**समस्या समाधान** अन्तर्गत **OpenCode सेवा पुनः सुरु गर्नुहोस्** तुरुन्तै चल्छ। यसले जडान भएका सबै क्लाइन्टको सक्रिय काम रोक्छ र सत्रको इतिहास राख्छ। **OpenCode कन्फिगरेसन पुनः लोड गर्नुहोस्** पनि तुरुन्तै चल्छ; यसले प्रक्रिया चलिरहने राख्छ, लोड भएका स्थान फेरि बनाउँछ र बाँकी प्रश्न र अनुमति रद्द गर्छ। यी काम गर्नुअघि काम रोकिने समय मिलाउनुहोस्।
-
-WSL executable मा अभिप्रेत वितरण र Windows localhost forwarding जाँच्नुहोस्। service lifecycle Linux भित्र चल्छ; CodeNomad ले Windows बाट loopback endpoint पुग्नुपर्छ। service registration/database सम्पादन वा अनुमानित Linux process ID लाई Windows बाट signal नगर्नुहोस्।
-
-## login, TLS र direct connectivity {#login-and-tls}
-
-| लक्षण | सुरक्षित जाँच र पुनःप्राप्ति |
+| के देखिन्छ | के गर्ने |
 | --- | --- |
-| **CodeNomad मा फेरि साइन इन गर्नुहोस्** | लुपब्याक HTTP मा प्रमाण राख्नुहोस् र **साइन इन गर्नुहोस्** छान्नुहोस्। जोडीको जडानमा [फेरि जोडी बनाउनुहोस्](remote-control.md#re-pair)। ड्राफ्ट राख्न पृष्ठ खुलै राख्नुहोस्। |
-| server पुगिँदैन | backend चलिरहेको र छापिएको address/actual port प्रयोग भएको जाँच्नुहोस्। |
-| certificate name/trust त्रुटि | ब्राउजरमा IP वा होस्टनाम प्रमाणपत्रका SAN सँग मिल्छ कि जाँच्नुहोस् र जारी गर्ने CA विश्वास गर्नुहोस्। CodeNomad मा पिन गरिएको बनाइएको प्रमाणपत्र बदलिए नयाँ लिङ्कबाट फेरि जोडी बनाउनुहोस्। [बनाइएको स्थानीय CA](remote-access.md#generated-certificates) हेर्नुहोस्। |
-| direct connection refused | प्रभावकारी HTTP/HTTPS binding, firewall र routing जाँच्नुहोस्। |
+| तपाईंले थपेको प्लगइन असफल भयो वा **पुष्टि भएको छैन** देखिन्छ | OpenCode चलिरहेको कम्प्युटरबाट त्यसको नाम, संस्करण र रजिस्ट्री पहुँच जाँच्नुहोस्, त्यसपछि त्यसको टुलटिपमा भएको सन्दर्भ (reference) लगमा खोज्नुहोस्। निष्क्रिय प्लगइनमा पनि **पुष्टि भएको छैन** देखिन्छ। |
+| स्थापित विस्तार देखिँदैन | [प्यानल अनुकूलन](extensions.md) मा त्यसलाई खोल्नुहोस्। |
+| **पूरा टाइमलाइन उपलब्ध छैन** | **पुनः प्रयास गर्नुहोस्** रोज्नुहोस्। |
 
-runtime password हरेक backend start मा दिनुपर्छ; settings बाट सुरक्षित password रहिरहन्छ। [सुरक्षा](security.md), [TLS/binding नियम](remote-access.md) र [server सन्दर्भ](server.md) हेर्नुहोस्।
+[प्रदायक](providers.md) र [एकीकरण](integrations.md) पनि हेर्नुहोस्।
 
-## Remote Control pairing {#pairing}
+## इतिहास पढ्न सकिँदैन {#history-and-requests}
 
-1. होस्टमा पहिलेकै जडानका लागि नयाँ लिङ्क बनाउनुहोस् ([रिमोट कन्ट्रोल](remote-control.md#start-and-pair) वा [प्रत्यक्ष HTTPS](remote-control.md#direct-https))। म्याद सकिनुअघि चाहेको उपकरणमा QR स्क्यान गर्नुहोस् वा लिङ्क खोल्नुहोस्।
-2. client मा **यो उपकरण फेरि जोड्नुहोस्** देखिए host बाट pair गरी client मा **जडान जाँच्नुहोस्** चयन गर्नुहोस्।
+- **इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।** CodeNomad उही प्रणालीमा चलाउनुहोस्, जस्तै WSL भित्र।
+- **इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।** [CodeNomad अद्यावधिक गर्नुहोस्](updates.md)।
 
-revoked वा inactivity-expired device credential लाई re-pair चाहिन्छ। डेस्कटप विन्डो बन्द गर्दा सर्भर र Remote Control चलिरहन्छन्; **फाइल → पूर्ण रूपमा बन्द गर्नुहोस्** ले दुवै रोक्छ, र enabled service अर्को app launch मा फर्किन्छ। host-only अनुपलब्ध सतह र revocation का लागि [Remote Control](remote-control.md) हेर्नुहोस्।
+त्यतिन्जेल पछिल्ला सन्देश मात्र देखिन्छन्।
 
-## provider, plugin र extension अवस्था {#providers-and-addons}
+कुनै सफाइ रद्द भएको वा आंशिक मात्र भएको भए अर्को सुरु गर्नुअघि त्यसको प्रगति पढ्नुहोस्: रद्द गर्दा पहिले नै पठाइएको कुरा उल्टिँदैन। OpenCode को डेटाबेस कहिल्यै सम्पादन नगर्नुहोस्। [इतिहास](history.md) हेर्नुहोस्।
 
-- थपेको plugin असफल भयो वा **पुष्टि भएको छैन** देखाउँछ — OpenCode host बाट package नाम, संस्करण र रजिस्ट्री पहुँच जाँच्नुहोस्। plugin tooltip को त्रुटि सन्दर्भ OpenCode लगमा खोज्नुहोस्। निष्क्रिय plugin का लागि पनि **पुष्टि भएको छैन** देखिन्छ।
-- स्थापित extension हराएको — panel customization मा यसलाई सक्रिय गर्नुहोस्।
-- **पूरा टाइमलाइन उपलब्ध छैन** — **पुन: प्रयास गर्नुहोस्** छान्नुहोस्।
+## लग र सुरक्षित निदान {#diagnostics}
 
-[प्रदायक](providers.md), [एकीकरण](integrations.md) र [विस्तार](extensions.md) हेर्नुहोस्।
+- **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** ले लगको अन्तिम भाग देखाउँछ। **OpenCode लग स्तर** ले थप विवरण दर्ता गर्छ।
+- **सेटिङहरू → जानकारी → निदान** मा **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** र **.txt डाउनलोड गर्नुहोस्** हुन्छन्।
 
-## इतिहास, pending request र सफाइ {#history-and-requests}
-
-full-history search हाल loaded transcript row मा सीमित छैन। display filter ले नमेटी सामग्री लुकाउँछ; search, compaction, technical cleanup र deletion छुट्याउन [इतिहास](history.md) प्रयोग गर्नुहोस्।
-
-cancelled वा partial cleanup मा अर्को deletion अघि progress/receipt पढ्नुहोस्। cancel ले dispatched batch undo गर्दैन। native database सम्पादन गरी history मर्मत नगर्नुहोस्।
-
-- **इतिहास पढ्न सकिँदैन: CodeNomad OpenCode चलेकै प्रणालीमा चल्नुपर्छ।** OpenCode WSL वा अर्को कम्प्युटरमा चलिरहेको छ: CodeNomad त्यही प्रणालीमा चलाउनुहोस्।
-- **इतिहास पढ्न सकिँदैन: यो OpenCode संस्करणका लागि CodeNomad अद्यावधिक गर्नुहोस्।** यो OpenCode ले तपाईंको CodeNomad ले पढ्न नसक्ने तरिकाले कुराकानी भण्डारण गर्छ: CodeNomad अद्यावधिक गर्नुहोस्।
-
-दुवै अवस्थामा पछिल्ला सन्देशहरू मात्र देखिन्छन्।
-
-## log र सुरक्षित निदान {#diagnostics}
-
-1. **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको ग्लोबल लगको अन्तिम बढीमा 128 KiB देखिन्छ। फेरि पढ्न **रिफ्रेस** छान्नुहोस्।
-2. थप विवरणका लागि **सेटिङहरू → OpenCode** मा **OpenCode लग स्तर** खोल्नुहोस्। CodeNomad सर्भर लगका लागि [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
-3. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोली **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्।
-
-logging विवरणले path, output र application data देखाउन सक्छ। log/capture साझा अघि credential, pairing link, network address, private path र conversation content redact गर्नुहोस्। पूर्ण diagnostic report मा path/address हुन्छन्; prefilled bug form ले जानाजानी समावेश गर्दैन। [bug report गर्नुहोस्](support.md#report-a-bug) हेर्नुहोस्।
+लग वा रिपोर्ट साझा गर्नुअघि पासवर्ड, जोडी लिंक, नेटवर्क ठेगाना, निजी पथ र कुराकानीको पाठ हटाउनुहोस्। [त्रुटि रिपोर्ट गर्ने](support.md#report-a-bug) हेर्नुहोस्।

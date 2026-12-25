@@ -1,127 +1,156 @@
 # 独立服务器
 
-在项目和工具所在位置运行 `codenomad-rs`，然后通过 WebAssembly 浏览器工作区、移动应用（Android 或 iOS）或桌面客户端连接。
-
-浏览器和移动设备访问不会将执行移离主机。
-
-## 准备主机 {#prerequisites}
-
-1. 解压完整的服务器压缩包，或[从源码构建](support.md#build-from-source)，并将 `public/`（WebAssembly 界面）放在 `codenomad-rs` 文件旁。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
-2. 将 Git 加入**后端进程的 PATH**。仅 WSL 内的 Git 不满足 Windows 后端。
-3. 安装或选择 OpenCode：必需最低版本为 **2.6.7**。参阅 [OpenCode 设置](opencode.md)。
-4. 选择启动服务器的文件夹，或显式传入 `--workspace-root`。
-
-没有 Git 时，对话仅在显式打开的物理文件夹内可用；Git 和工作树操作会失败。安装 Git，更改 PATH 后重启后端。工作区根目录限制打开/浏览，而非智能体执行：参阅[安全](security.md)。
+在没有桌面应用的机器（例如家用服务器）上运行 CodeNomad，并从浏览器、手机或桌面应用使用它。项目和智能体都留在那台机器上。
 
 ## 运行或安装 {#run}
 
-要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)或[局域网上的无头服务器](remote-access.md#headless-local-network)。
-
-在工作区目录中，用完整路径启动解压后的可执行文件，并使用一次性本地初始化令牌。请替换下方的示例路径；在 Windows PowerShell 中使用 `& "C:\path\to\codenomad-rs.exe"`：
+1. [安装服务器](download.md#standalone-server)，并检查[它需要什么](#prerequisites)。
+2. 进入存放项目的文件夹并启动它：
 
 ```sh
-"/path/to/codenomad-rs" serve --generate-token
+codenomad-rs serve --remote-control
 ```
 
-默认情况下，`codenomad-rs` 从二进制文件旁的 `public/` 目录（或 macOS `.app` 应用包中的 `Contents/Resources/public`）提供 WebAssembly 界面包。传入 `--ui-dir <path>` 可指向其他界面包目录。
+3. 在手机或电脑上打开它打印的配对链接。
 
-1. 在主机的浏览器中打开 `<Local Connection URL>/auth/token#<token>`。使用输出的 **Local Connection URL**，并将 `<token>` 替换为 `CODENOMAD_BOOTSTRAP_TOKEN:` 后输出的值。然后[保存持久服务器密码](security.md)。
-2. 后续启动省略 `--generate-token`；也可在每次启动时提供 `CODENOMAD_SERVER_PASSWORD`。
-3. 使用同一个可执行文件路径并加上 `--help`，查看可用选项。
+这使用[远程控制](remote-control.md#headless-server)：无需密码，无需开放端口。运行 `codenomad-rs --help` 查看所有选项。如果 `codenomad-rs` 不在 `PATH` 中，请用完整路径启动。
 
-`codenomad-rs` 在前台运行。关闭终端或发送 Ctrl+C 会停止该后端及其远程控制连接。需要无人值守可用性时，在操作系统进程/服务管理器下运行同一命令，并显式指定配置、工作目录、环境和重启策略。不要将秘密写入服务日志或公开 unit 文件。
+### 在同一台机器上使用浏览器 {#local-browser}
 
-关闭浏览器后，独立后端仍会运行。关闭项目标签页会立即断开该标签页，CodeNomad 会尝试在后台删除服务器上对应的工作区记录。**恢复上次状态**会根据客户端保存的状态重新打开标签页。离开浏览器页面时，CodeNomad 可以保存该状态，并在后台发送删除旧工作区记录的请求。即使 CodeNomad 后端关闭，OpenCode 会话仍会继续运行。依赖后端的功能在 CodeNomad 恢复运行前不可用；原生调度的独立生命周期参阅[任务](missions.md)。
+```sh
+codenomad-rs serve --generate-token
+```
 
-## 地址与端口 {#addresses}
+然后用打印出的令牌[设置密码](security.md#bootstrap)。以后启动时，去掉 `--generate-token`，或每次设置 `CODENOMAD_SERVER_PASSWORD`。
 
-启动时打印 **Local Connection URL** 和 **Remote Connection URL**。仅启用 HTTP 时，**Remote Connection URL** 是同一个回环监听器的 `localhost` 别名。请使用输出中的协议和端口。回环地址只能从主机访问；局域网地址需要路由和防火墙放行。
+### 使用自己的网络 {#local-network}
 
-HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分配的端口，只有显式启用 HTTP 时才首选 **9899**。若未指定端口且首选端口已被占用，则由操作系统分配其他端口。显式指定非零端口时不会回退；`0` 表示由操作系统分配。端口接受 0 至 65535 的整数。
+不使用 `--remote-control` 时，服务器需要密码：[保存一个密码](security.md#bootstrap)或设置 `CODENOMAD_SERVER_PASSWORD`。然后使用你服务器的 IP 地址：
 
-有关监听、证书以及配对其他设备的步骤，请参阅 [直接远程访问](remote-access.md)。若要在不开放入站端口的情况下访问，请使用[远程控制](remote-control.md)。
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
 
-## 公共 CLI 参考 {#cli-reference}
+接着[配对设备](remote-access.md#headless-local-network)。
 
-需要启动桌面应用（`CodeNomad`）？请参阅[桌面应用启动参数](desktop.md#desktop-cli)，了解 `--new-window`、桌面配置文件和可执行文件示例。下表适用于独立的 `codenomad-rs` 服务器二进制文件。
+### 保持运行 {#keep-running}
 
-标志覆盖对应环境变量。带值标志接受 `--flag <value>` 或 `--flag=<value>`；开关不带值。HTTPS/HTTP 值不区分大小写，将 `1`、`true`、`yes`、`y` 和 `on` 识别为启用；为清晰起见请显式使用 `true`/`false`。
+关闭浏览器后服务器继续运行。关闭它的终端或按 Ctrl+C 会停止它，远程控制也随之停止。要在无人值守时保持运行，请使用系统的服务管理器，并避免密码出现在日志和公开的服务文件中。
 
-**严格布尔环境变量**（`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH`）在值为 `1`、`true`、`yes` 或 `on` 时启用相应开关，忽略大小写及两端空白。`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让开关保持关闭。任何其他值都会阻止服务器启动，即使指定了对应的 CLI 标志。CLI 标志可覆盖有效的关闭值并启用开关；否则使用下列 `false` 默认值。
+CodeNomad 停止时对话在 OpenCode 中继续，但它自己的功能要等它恢复。定时工作参阅[任务](missions.md)。
 
-| 标志或命令 | 环境变量 | 默认值与影响 |
-| --- | --- | --- |
-| `-h, --help` | — | 打印帮助并退出。 |
-| `-v, --version` | — | 打印服务器版本并退出。 |
-| `--host <host>` | `CLI_HOST` | `127.0.0.1`；`localhost` 规范化为 IPv4 回环。必须是 IP 地址；拒绝 IPv6 区域标识符。HTTP 始终仅绑定到 `127.0.0.1`。 |
-| `--https <enabled>` | `CLI_HTTPS` | `true`；HTTPS 监听器。HTTPS 和 HTTP 必须至少启用一项。 |
-| `--http <enabled>` | `CLI_HTTP` | `false`，指定 `--http-port` 时为 `true`；设为 `true` 后可选择回环 HTTP 端口。否则由操作系统为专用监听器分配端口。 |
-| `--https-port <number>` | `CLI_HTTPS_PORT` | 首选 `9898`；`0` 自动。 |
-| `--http-port <number>` | `CLI_HTTP_PORT` | 设置回环 HTTP 端口并启用 HTTP，除非指定 `--http=false`；首选 `9899`，`0` 表示自动分配。即使设置了 `--http=false`，无效值也会阻止启动。 |
-| `--tls-key <path>` | `CLI_TLS_KEY` | 未设置；PEM 私钥，要求 `--tls-cert`。 |
-| `--tls-cert <path>` | `CLI_TLS_CERT` | 未设置；PEM 证书，要求 `--tls-key`。 |
-| `--tls-ca <path>` | `CLI_TLS_CA` | 未设置；所提供证书的可选 PEM CA 链。 |
-| `--tlsSANs <list>` | `CLI_TLS_SANS` | 未设置；为生成证书添加的逗号分隔 DNS 名/IP。 |
-| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | 进程工作目录；用作打开工作区根目录的本地绝对目录。 |
-| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`；允许浏览整个文件系统。不是智能体沙箱设置。 |
-| `--config <path>` | `CLI_CONFIG` | 解析后的活动默认值：`~/.config/codenomad/config.yaml`。接受目录或 YAML 文件以显式指定位置。 |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | 服务器日志的最低级别：`trace`、`debug`、`info`（默认）、`warn`、`error`。 |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | 服务器日志文件，默认为配置目录下的 `logs/server.log`。`stdout` 会关闭文件日志。 |
-| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`；运行时认证用户名。没有运行时密码覆盖时，已存储认证文件保留其用户名。 |
-| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 未设置；仅运行时密码，优先于受管理认证文件。 |
-| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`；字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
-| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`；打印一次性、有效 60 秒的本地初始化令牌。 |
-| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`；启动远程控制，无需密码。标准输出连接到终端时，会打印一次性配对链接和二维码。 |
-| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | 在运行服务器的主机终端中以服务器用户身份运行，打印新的一次性配对链接和二维码。默认使用运行中的远程控制隧道，无隧道时使用推荐的直接 HTTPS 地址；`--address` 指定直接 HTTPS 地址，即使隧道运行中也会签发直接链接。请使用与 `serve` 相同的配置。 |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性隧道邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
-| `pair --invites` | `CLI_CONFIG` | 列出邀请名称、创建和到期日期、使用状态及最后使用时间。 |
-| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 撤销邀请。添加 `--with-devices` 可同时撤销通过该邀请配对的设备的访问权限。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；仅跳过回环 HTTP 的密码验证。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。参阅[安全](security.md)。 |
-| `--ui-dir <path>` | `CLI_UI_DIR` | 二进制文件旁的 `public/`（或 macOS `.app` 应用包中的 `Contents/Resources/public`）；显式覆盖时提供该 WebAssembly 界面包。 |
-| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
-| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
+## 准备主机 {#prerequisites}
 
-`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。对于从便携归档包解压的服务器，可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新。更新会替换可执行文件及其所在目录下的 `public/`。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
+- OpenCode 2.6.7 或更高版本。参阅 [OpenCode 设置](opencode.md)。
+- Git 位于服务器的 `PATH` 中。在 Windows 上，仅 WSL 内的 Git 不够。
+- 程序旁边的 `public/` 文件夹。下载的压缩包已包含它；如果[从源码构建](support.md#build-from-source)，请把它放在那里。
 
-### 其他部署环境 {#deployment-environment}
+不需要 Node.js。没有 Git 时，只能在你打开的文件夹中使用对话，Git 和工作树操作会失败。更改 `PATH` 后请重启服务器。
 
-| 变量 | 默认值与范围 |
-| --- | --- |
-| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`；查询发行版本的仓库。 |
-| `CODENOMAD_REMOTE_CONTROL_API` | 未设置：托管 OpenTunnel API。自托管中继部署时设置 `http`/`https` 来源。 |
-| `CODENOMAD_REMOTE_CONTROL` | 未设置或值为空时不启用管理员策略。`disabled` 会关闭远程控制（[策略](remote-control.md#administrator-policy)），忽略大小写和首尾空白字符。其他值（包括仅含空白字符的值）会阻止启动。 |
-| `CODENOMAD_LOCKED_HOST` | 未设置或为空时不锁定地址；仅含空白字符会阻止启动。锁定的地址优先于 `--host`、`CLI_HOST` 和监听开关（[策略](remote-access.md#administrator-policy)）。HTTP 始终使用 `127.0.0.1`；锁定到 `0.0.0.0` 等非回环地址会阻止独立服务器以仅 HTTP 模式启动。 |
-| `CODENOMAD_ALLOWED_ORIGINS` | 逗号分隔的精确 HTTP(S) 来源；无效条目会阻止启动。只有符合条件的 HTTPS 条目才会添加配对地址。参阅[允许的来源](remote-access.md#upgrading)。 |
-| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接会话过期的正整数秒数（默认：空闲 `86400`，绝对 `604800`）。 |
-| `NODE_EXTRA_CA_CERTS` | 可选的额外 PEM CA 文件，用于 SideCar 上游 HTTPS 验证，并在启动缺失的 OpenCode 守护进程时传递。不改变已运行守护进程。 |
+`--workspace-root` 限制你能打开哪些文件夹，而不限制[智能体能做什么](security.md#host-boundary)。
 
-## 配置与存储归属 {#storage}
+## 地址和端口 {#addresses}
 
-以下默认路径使用后端用户主目录。显式 `--config` 目录改变配置根目录；YAML 文件名选择该文件及同级状态/存储。每个部署请有意识地使用一个配置身份，并用操作系统权限保护整个目录。
+启动时服务器打印其 Local Connection URL，如果有的话还打印 Remote Connection URL。请按打印的原样使用：带 `127.0.0.1` 或 `localhost` 的地址只能在服务器本机使用。
 
-| 所有者/数据 | 默认位置或规则 |
-| --- | --- |
-| 稳定 CodeNomad 偏好 | `~/.config/codenomad/config.yaml` |
-| 可变 CodeNomad 状态 | `~/.config/codenomad/state.yaml` |
-| CodeNomad 实例元数据 | `~/.config/codenomad/instances/` |
-| 密码哈希 | 活动 YAML 配置旁的 `auth.json`；应用管理。 |
-| 生成的 TLS 证书和私钥 | 配置根目录下的 `tls/`。 |
-| 远程控制路由、启用选择和设备哈希 | 配置根目录下的 `remote-control-devices.json`。 |
-| 临时工作区注册表和文件夹 | 该根目录下的 `temporary-workspaces.json` 和 `temporary-workspaces/`。 |
-| 已安装的 HTML 面板扩展和权限回执 | 该根目录下的 `panel-extensions.json` 和 `permission-receipts/`。 |
-| OpenCode 对话、消息、服务注册和提供商连接 | 执行主机上 OpenCode 自身的全局存储，而非 CodeNomad 实例目录。 |
-| 桌面恢复状态 | `<localData>/CodeNomad/rune/`（Windows 为 `%LOCALAPPDATA%\CodeNomad\rune`，macOS 为 `~/Library/Application Support/CodeNomad/rune`，Linux 为 `~/.local/share/CodeNomad/rune`）；配置文件/窗口范围参阅[桌面](desktop.md)。 |
+HTTPS 使用端口 9898，启用 HTTP 时使用端口 9899。如果端口被占用，会改用空闲端口。你自己设置的端口必须空闲；`0` 表示挑选空闲端口。
 
-启动环境仅影响新启动的守护进程。另行配置的完整会话环境会在每条提示词、自定义命令或会话 Shell 请求前应用，而非仅查看或编辑偏好时。参阅 [OpenCode 设置](opencode.md)。
-
-## 事件与重新连接 {#events}
-
-重新连接不意味着允许重复回复丢失的发送、删除、回答或其他修改操作。请先检查结果状态。恢复不完整时保留已知待处理请求和草稿；参阅[权限](permissions.md)和[故障排查](troubleshooting.md)。
+要向其他设备开放服务器，参阅[直接远程访问](remote-access.md)。
 
 ## 维护与更新 {#maintenance}
 
-要隔离 CodeNomad 数据，请为 `--config` 指定单独的目录。同一目录中不同名称的 YAML 文件共用 `state.yaml`、`instances/`、`auth.json` 和 `remote-control-devices.json`。OpenCode 存储仍然共享。**设置 → 信息 → 更新 → 更新通道**决定应用内提供哪些更新。独立服务器的 `upgrade` 命令依次使用通道参数、有效的 `CODENOMAD_UPDATE_FEED` 值和已安装版本的标签。
+对于从压缩包安装的服务器：
 
-要手动更新便携服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 目录一起替换，或从同一源码版本重新构建这两项。然后使用所需配置和标志重新启动服务器。共享 OpenCode 服务会以当前版本继续运行。如果使用[签名的用户服务安装方式](../../../packages/server-rs/install/README.md)，请遵循并排安装各发行版本的服务更新流程。保持当前版本和回滚目标不变：请勿在这些目录中原地更新或手动替换文件。
+```sh
+codenomad-rs upgrade --check
+codenomad-rs upgrade
+```
 
-桌面和 Android 维护参阅[更新](updates.md)，源码构建命令参阅[从源码构建](support.md#build-from-source)，提供商计划用量参阅[提供商](providers.md)。
+`--check` 只做检查，服务器运行时也可用。升级前停止服务器，之后再启动。升级会检查下载内容的签名，并替换程序及其 `public/` 文件夹。
+
+要自己替换文件，参阅[更新](updates.md)。OpenCode 保持当前版本继续运行。
+
+### 细节与限制 {#upgrade-details}
+
+- 添加 `stable`、`preview` 或 `alpha` 选择通道。未指定时，先用 `CODENOMAD_UPDATE_FEED`，再用已安装版本的通道。`--upgrade` 与 `upgrade` 作用相同。
+- 从源码构建的服务器或未签名的预览版无法自行升级。属于桌面应用的服务器随应用一起更新。
+- [签名服务安装](../../../packages/server-rs/install/README.md)会并排保留多个版本：请按其流程操作，切勿原地升级或替换正在使用或用于回滚的版本。
+- 要让两个服务器分开，为每个 `--config` 指定单独的文件夹。同一文件夹中的文件共享状态、密码和已配对设备。OpenCode 的数据在任何情况下都是共享的。
+
+## 公开 CLI 参考 {#cli-reference}
+
+桌面应用参阅[桌面启动参数](desktop.md#desktop-cli)。
+
+命令行参数优先于对应的环境变量。值写作 `--flag <value>` 或 `--flag=<value>`；开关类参数不带值。
+
+| 参数或命令 | 环境变量 | 默认值与作用 |
+| --- | --- | --- |
+| `-h, --help` | | 打印帮助。 |
+| `-v, --version` | | 打印版本。 |
+| `--host <host>` | `CLI_HOST` | `127.0.0.1`。IP 地址或 `localhost`。HTTP 仍在 `127.0.0.1` 上。 |
+| `--https <enabled>` | `CLI_HTTPS` | `true`。必须启用 HTTPS 或 HTTP。 |
+| `--http <enabled>` | `CLI_HTTP` | `false`，使用 `--http-port` 时为 `true`。 |
+| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898`；`0` 挑选空闲端口。 |
+| `--http-port <number>` | `CLI_HTTP_PORT` | `9899`；除非 `--http=false`，否则启用 HTTP；`0` 挑选空闲端口。 |
+| `--tls-key <path>` | `CLI_TLS_KEY` | 你的 PEM 私钥；需要 `--tls-cert`。 |
+| `--tls-cert <path>` | `CLI_TLS_CERT` | 你的 PEM 证书；需要 `--tls-key`。 |
+| `--tls-ca <path>` | `CLI_TLS_CA` | 可选的 PEM 证书链。 |
+| `--tlsSANs <list>` | `CLI_TLS_SANS` | 生成证书的额外名称或 IP，用逗号分隔。 |
+| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | 当前文件夹。打开项目的根目录。 |
+| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`。浏览整个磁盘。 |
+| `--config <path>` | `CLI_CONFIG` | `~/.config/codenomad/config.yaml`。文件夹或 YAML 文件。 |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | `trace`、`debug`、`info`（默认）、`warn` 或 `error`。 |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | 配置文件夹中的 `logs/server.log`；`stdout` 不写文件。 |
+| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`。已保存的密码保留自己的用户名。 |
+| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 仅本次运行的密码；覆盖已保存的密码。 |
+| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`。字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
+| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。打印登录令牌，60 秒内一次性有效。 |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。启动远程控制，不要求密码。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。移除密码：请先阅读[风险](security.md#transport)。 |
+| `--ui-dir <path>` | `CLI_UI_DIR` | 程序旁的 `public/`（macOS `.app` 中为 `Contents/Resources/public`）。 |
+| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 供开发使用：通过本地 HTTP（`--https=false --http=true`）代理界面。 |
+| `--ui-no-update`、`--ui-auto-update <enabled>`、`--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`、`CLI_UI_AUTO_UPDATE`、`CLI_UI_MANIFEST_URL` | 接受但无效果。 |
+| `upgrade [stable\|preview\|alpha] [--check]` | `CODENOMAD_UPDATE_FEED` | 参阅[更新](#maintenance)。 |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | 为运行中的服务器打印一次性配对链接：经由远程控制；指定 `--address` 或隧道关闭时为直接连接。 |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 打印隧道邀请，有效 7 天（1 到 30）。 |
+| `pair --invites` | `CLI_CONFIG` | 列出邀请。 |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 撤销邀请，加 `--with-devices` 同时撤销其设备。 |
+
+不支持 `--launch`（`CLI_LAUNCH`），使用时会报错停止。
+
+`CLI_HTTPS` 和 `CLI_HTTP` 在值为 `1`、`true`、`yes`、`y` 或 `on` 时开启。`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH` 在值为 `1`、`true`、`yes` 或 `on` 时开启，值为 `0`、`false`、`no`、`off`、空或未设置时关闭。忽略大小写和首尾空格。任何其他值都会关闭 `CLI_HTTPS` 或 `CLI_HTTP`；对其余六个变量，则会导致服务器无法启动。
+
+### 其他部署环境变量 {#deployment-environment}
+
+| 变量 | 作用 |
+| --- | --- |
+| `CODENOMAD_GITHUB_REPO` | 检查发行版的仓库。默认：`NeuralNomadsAI/CodeNomad`。 |
+| `CODENOMAD_REMOTE_CONTROL_API` | 自托管中继的 `http` 或 `https` 源地址。 |
+| `CODENOMAD_REMOTE_CONTROL` | `disabled` [关闭远程控制](remote-control.md#administrator-policy)。未设置或为空：无效果。其他值阻止启动。 |
+| `CODENOMAD_LOCKED_HOST` | [固定监听地址](remote-access.md#administrator-policy)。仅含空格会阻止启动。非 `127.0.0.1` 的地址会阻止仅 HTTP 启动。 |
+| `CODENOMAD_ALLOWED_ORIGINS` | [额外接受的地址](remote-access.md#upgrading)。无效条目阻止启动。 |
+| `CODENOMAD_SESSION_IDLE_SECONDS`、`CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 登录过期时间（秒）。默认：未使用 `86400`，总计 `604800`。 |
+| `NODE_EXTRA_CA_CERTS` | SideCar HTTPS 的额外 PEM 证书颁发机构，也会传给 CodeNomad 启动的 OpenCode 服务。 |
+
+## 配置与存储归属 {#storage}
+
+请用系统权限保护整个配置文件夹。这些路径位于运行服务器的用户的主目录中；`--config` 可移动它们。
+
+| 数据 | 位置 |
+| --- | --- |
+| 偏好设置 | `~/.config/codenomad/config.yaml` |
+| 状态 | `~/.config/codenomad/state.yaml` |
+| 运行中的实例 | `~/.config/codenomad/instances/` |
+| 密码（以哈希存储） | 配置文件旁的 `auth.json` |
+| 证书和私钥 | `tls/` |
+| 远程控制与已配对设备 | `remote-control-devices.json` |
+| 临时项目 | `temporary-workspaces.json` 和 `temporary-workspaces/` |
+| 面板扩展和权限记录 | `panel-extensions.json` 和 `permission-receipts/` |
+| 对话和提供商连接 | OpenCode 自己的存储，不在 CodeNomad 的文件夹中 |
+| 桌面应用恢复数据 | Windows 上为 `%LOCALAPPDATA%\CodeNomad\rune`，macOS 上为 `~/Library/Application Support/CodeNomad/rune`，Linux 上为 `~/.local/share/CodeNomad/rune`。参阅[桌面](desktop.md)。 |
+
+智能体命令的环境变量在 [OpenCode 设置](opencode.md#session-environment)中设置。
+
+## 事件与重新连接 {#events}
+
+连接中断后，重新操作之前先检查发送、删除或回答是否已经发生。草稿和待处理请求会保留。参阅[权限](permissions.md)和[故障排查](troubleshooting.md)。

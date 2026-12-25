@@ -1,157 +1,136 @@
-# Direkter Fernzugriff
+# Direkter Remote-Zugriff
 
-Andere Geräte werden direkt oder per [Fernsteuerung](remote-control.md) über HTTPS gekoppelt. Unverschlüsseltes HTTP und die Anmeldung mit Serverpasswort sind auf die Loopback-Verbindung des Hosts beschränkt.
+Öffnen Sie CodeNomad von einem anderen Gerät aus über Ihr eigenes Netzwerk oder VPN, ohne das Relay. Um es von überall zu erreichen, ohne einen Port zu öffnen, verwenden Sie stattdessen die [Fernsteuerung](remote-control.md).
 
-## Zugriffsweg wählen {#access-paths}
-
-| Weg | Was Sie verwalten |
-| --- | --- |
-| Browser auf demselben Rechner | Loopback-Bindung beibehalten; ausgegebene lokale URL verwenden. |
-| LAN oder VPN | Eine erreichbare HTTPS-Schnittstelle binden, den Firewallzugang einschränken und das Gerät koppeln. |
-| Reverse-Proxy | Vertrauenswürdiges TLS für die öffentliche Adresse verwenden und den Server über [HTTPS](#upgrading) anbinden. Das Gerät an der öffentlichen Adresse koppeln. |
-| Fernsteuerung | Das Gerät über den Tunnel koppeln; ein eingehender Port ist nicht nötig. |
-| Gespeicherter SSH-Server | Leiten Sie die Verbindung an die Loopback-Schnittstelle des Zielservers weiter und melden Sie sich dort an. Siehe [Entfernten Server speichern](#saved-servers). |
-
-Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Veröffentlichen Sie keinen nicht authentifizierten HTTP-Listener im Internet. Ein Arbeitsbereichs-Stammverzeichnis ist keine Sicherheits-Sandbox; lesen Sie vor der Freigabe des Servers [Sicherheit](security.md).
+Ein Gerät, das sich direkt verbindet, verwendet HTTPS und muss gekoppelt sein. Lesen Sie [Sicherheit](security.md), bevor Sie den Server zugänglich machen.
 
 ## Direktzugriff aktivieren {#enable-direct-access}
 
-1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
-2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, wählen Sie dann **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut.
-3. Verwenden Sie eine LAN- oder Tailscale-Adresse unter **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). Bei einer direkten Adresse mit generiertem Zertifikat prüft CodeNomad das Zertifikat anhand des Kopplungslinks oder QR-Codes. Browser und konfigurierte Aliase nutzen [vertrauenswürdiges TLS](#tls).
-4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
-5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
+1. Öffnen Sie auf dem Computer, auf dem CodeNomad läuft, **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
+2. Aktivieren Sie unter **Lauschmodus (Listening mode)** die Option **Verbindungen von anderen IPs zulassen** und wählen Sie **Bestätigen**.
+3. Wählen Sie **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut.
+4. [Koppeln Sie Ihr Gerät](remote-control.md#direct-https) mit einer der **Erreichbare Adressen**.
 
-Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhost` lauscht. Damit der Server nicht mehr auf Netzwerkschnittstellen lauscht, schalten Sie die Option aus, wählen Sie **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut, oder starten Sie den Server mit Loopback-Bindung. Bis dahin lauscht der Server weiter. Wenn Sie auch einen Reverse-Proxy verwenden, entfernen Sie dessen Route, um den Zugriff darüber zu beenden.
+Ein gekoppelter Browser verbindet sich erneut, indem er dieselbe HTTPS-Adresse öffnet. **QR anzeigen** zeigt diese Adresse, ohne Kopplungscode.
 
-Um einen anderen HTTPS-Port zu verwenden, geben Sie ihn unter **Abhörmodus (Listening mode)** in **Port** ein (1024 bis 65535; leer für 9898), wählen Sie **Speichern**, dann **Datei → Vollständig beenden**, und öffnen Sie CodeNomad erneut. Ist der Port beim Start belegt, verwendet CodeNomad einen freien Port und zeigt ihn unter **Erreichbare Adressen** an. Über direktes HTTPS gekoppelte Geräte müssen nach einer Portänderung neu gekoppelt werden.
+### Details und Grenzen {#direct-access-details}
 
-### Headless-Server im lokalen Netzwerk {#headless-local-network}
+- Um den Zugriff zu beenden, schalten Sie den Schalter aus, beenden CodeNomad vollständig und öffnen es erneut: Bis dahin lauscht der Server weiter. Wenn Sie einen Reverse-Proxy verwenden, entfernen Sie auch dessen Route.
+- Um den HTTPS-Port zu ändern, geben Sie ihn unter **Port** ein (1024 bis 65535, leer für 9898), wählen **Speichern**, beenden CodeNomad vollständig und öffnen es erneut. Über direktes HTTPS gekoppelte Geräte müssen erneut gekoppelt werden.
+- Ist der Port beim Start belegt, verwendet CodeNomad einen freien und zeigt ihn unter **Erreichbare Adressen** an.
+- CodeNomad richtet weder Ihre Firewall noch Portweiterleitung, DNS oder VPN ein. Lassen Sie nur die vorgesehenen Geräte den Port erreichen.
 
-1. Starten Sie den Server auf einer erreichbaren Schnittstelle. Ein eigenständiges `serve` ohne `--remote-control` erfordert weiterhin ein Passwort (`CODENOMAD_SERVER_PASSWORD`, `--password` oder eine gespeicherte `auth.json`), `--generate-token` oder `--dangerously-skip-auth` (siehe [Authentifizierung](security.md#authentication)). Übergeben Sie beim generierten Zertifikat `--tlsSANs` mit der IP-Adresse oder dem Hostnamen, die Clients verwenden:
+## Einen Zugriffsweg wählen {#access-paths}
 
-```sh
-codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
-```
+| Sie möchten | So geht es |
+| --- | --- |
+| Einen Browser auf demselben Computer verwenden | Nichts zu ändern: Öffnen Sie die lokale Adresse. |
+| Sich über Ihr Netzwerk oder VPN verbinden | [Aktivieren Sie den Direktzugriff](#enable-direct-access). |
+| CodeNomad hinter Ihre eigene Domain stellen | Richten Sie einen [Reverse-Proxy](#upgrading) ein. |
+| Sich von überall verbinden, ohne offenen Port | Verwenden Sie die [Fernsteuerung](remote-control.md). |
+| Einen Server erreichen, auf den Sie per SSH zugreifen können | [Speichern Sie ihn als SSH-Server](#saved-servers). |
 
-2. Beim Start in einem Terminal mit einer zulässigen direkten HTTPS-Adresse gibt der Server den auszuführenden Befehl `codenomad-rs pair` aus (beim Start werden keine Kopplungszugangsdaten ausgegeben). Führen Sie `codenomad-rs pair` in einem Terminal auf dem Server-Host als Serverbenutzer mit derselben Konfiguration aus (`--config <path>` oder `CLI_CONFIG`, falls gesetzt).
-3. Hat der Server mehrere direkte HTTPS-Adressen, verwendet `pair` die empfohlene Adresse und listet die übrigen auf. Übergeben Sie `--address <address>` (z. B. `codenomad-rs pair --address 192.0.2.10` oder `codenomad-rs pair --address https://192.0.2.10:9898`), um eine bestimmte Adresse zu wählen oder auch bei laufendem [Fernsteuerungs](remote-control.md)-Tunnel einen direkten Link zu erstellen.
-4. Öffnen Sie den Einmallink oder scannen Sie den QR-Code auf dem Zielgerät. CodeNomad-Apps prüfen das generierte Zertifikat anhand des Links. Browser zeigen eine Zertifikatswarnung, bis dem Zertifikat vertraut wird; siehe [Vertrauenswürdiges TLS konfigurieren](#tls).
+### Server ohne Bildschirm im lokalen Netzwerk {#headless-local-network}
 
-### Listener-Bindungsmatrix {#binding-matrix}
+1. [Starten Sie den Server in Ihrem Netzwerk](server.md#local-network).
+2. Führen Sie in einem Terminal auf dem Server `codenomad-rs pair` als derselbe Benutzer aus, mit demselben `--config` oder `CLI_CONFIG` wie der Server. Wird der Server in einem Terminal gestartet, gibt er diesen Befehl für Sie aus.
+3. Öffnen Sie den Link oder scannen Sie den QR-Code auf dem anderen Gerät.
 
-`--host` ist standardmäßig `127.0.0.1`; `localhost` wird auf diese Adresse normalisiert. Für aktivierte Listener gelten folgende Regeln:
+Bei mehreren Adressen wählt `pair` eine und listet die anderen auf. Wählen Sie eine mit `--address`, zum Beispiel `codenomad-rs pair --address https://192.0.2.10:9898`. Das liefert auch einen direkten Link, während die [Fernsteuerung](remote-control.md) läuft.
 
-| Start/Modus | HTTP bindet an | HTTPS bindet an |
-| --- | --- | --- |
-| Eigenständig, nur HTTPS (Standard) | Nur privater Loopback-Listener | `--host` |
-| Eigenständig, nur HTTP | Nur `127.0.0.1` | Nicht aktiviert |
-| Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
-| Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
+### Adressen, auf denen der Server lauscht {#binding-matrix}
 
-Eine explizite HTTPS-Bindeadresse muss eine Loopback-Adresse, eine private IPv4-Adresse oder eine Unique-Local-IPv6-Adresse sein. Der Server lehnt explizite öffentliche Adressen ab. `0.0.0.0` lauscht auf allen IPv4-Schnittstellen; `::` lauscht auf allen IPv6-Schnittstellen und akzeptiert IPv4 nur, wenn die Dual-Stack-Einrichtung gelingt. Verwenden Sie im Browser eine erreichbare Adresse. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
+- `--host` legt fest, wo HTTPS lauscht. Standard ist `127.0.0.1` (nur dieser Computer); `localhost` bedeutet dasselbe.
+- Einfaches HTTP lauscht immer nur auf `127.0.0.1`, auch in der Desktop-App.
+- `--host` akzeptiert diesen Computer, eine private IPv4-Adresse oder eine eindeutige lokale IPv6-Adresse. Eine öffentliche Adresse können Sie nicht angeben, aber `0.0.0.0` und `::` lauschen auch auf jeder öffentlichen Adresse des Rechners: Geben Sie dort eine private Adresse an oder verwenden Sie eine Firewall.
+- `0.0.0.0` lauscht auf jeder IPv4-Schnittstelle. `::` lauscht auf jeder IPv6-Schnittstelle und, wenn das System es zulässt, auch auf IPv4. IPv6-Zonenkennungen werden nicht akzeptiert.
 
-Ein eigenständiger HTTPS-Start ohne `--remote-control` erfordert ein konfiguriertes Passwort oder ein Bootstrap-Token (siehe [Authentifizierung](security.md#authentication)); anschließend können Sie Geräte im Terminal mit `codenomad-rs pair` oder über die lokale Oberfläche koppeln. Ersetzen Sie bei einem generierten Zertifikat `192.0.2.10` durch die angezeigte Adresse, die der Client verwendet:
+Zu den Ports siehe [Adressen und Ports](server.md#addresses).
 
-```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
-```
+## Vorgabe des Administrators {#administrator-policy}
 
-Für reines Loopback-HTTP:
+Um die Lauschadresse festzulegen, setzen Sie `CODENOMAD_LOCKED_HOST` für den ganzen Rechner und starten CodeNomad neu (auf dem Desktop zuerst **Datei → Vollständig beenden**). Das hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie eine Intranet-Adresse oder `127.0.0.1`, um nur diesen Computer zuzulassen.
 
-```sh
-codenomad-rs serve --host 127.0.0.1 --https=false --http=true
-```
-
-Setzen Sie Port 9898 oder 9899 nicht voraus: Nicht angegebene Ports können bei Belegung ausweichen. Ein expliziter von null verschiedener `--https-port` oder ein `--http-port` bei aktiviertem HTTP legt den Port fest und schlägt bei fehlgeschlagener Bindung fehl; `0` fordert eine OS-Zuweisung an. Die ausgegebenen **Local Connection URL** und **Remote Connection URL** sowie aktualisierte **Erreichbare Adressen** sind für diesen Lauf maßgeblich. Siehe die vollständige [Server-CLI-Referenz](server.md).
-
-## Administratorrichtlinie {#administrator-policy}
-
-Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeben und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie für direktes HTTPS eine Intranet-Adresse oder für lokalen Zugriff `127.0.0.1`. `CODENOMAD_REMOTE_CONTROL=disabled` schaltet den Tunnel ab und sperrt neue Kopplungen und bestehende Gerätekennungen, auch für direktes HTTPS. Siehe [Administratorrichtlinie](remote-control.md#administrator-policy). Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
+Um Fernsteuerung und Kopplung zu verbieten, siehe [Vorgabe zur Fernsteuerung](remote-control.md#administrator-policy).
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
-Geben Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` kommagetrennte exakte Origins an, etwa `https://code.example.test,https://vpn.example.test:8443`. Verwenden Sie Schema, Host und gegebenenfalls den vom Standard abweichenden Port, ohne Pfade, Zugangsdaten oder Platzhalter. Das Backend entfernt Leerraum an den Rändern, überspringt leere Einträge und verweigert bei einem ungültigen Eintrag den Start. Nur HTTPS-Einträge erweitern die akzeptierten Origins des Direkt-Listeners; Einträge ohne Loopback- oder unspezifizierte Adresse können zudem zur Kopplung dienen. Wählen Sie nach dem Neustart den vom Gerät verwendeten Origin unter **HTTPS-Adresse** oder führen Sie `codenomad-rs pair --address <origin>` aus, um [über direktes HTTPS zu koppeln](remote-control.md#direct-https).
-
-Für dieses Beispiel mit einem Proxy auf demselben Host muss bereits ein Serverpasswort eingerichtet sein. Richten Sie ein neues Profil zuerst [beim ersten Start auf dem Host](security.md#bootstrap) ein.
+Um einen eigenen Domainnamen oder einen Reverse-Proxy zu verwenden, listen Sie die Adressen, die Geräte öffnen werden, in `CODENOMAD_ALLOWED_ORIGINS` auf:
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
 ```
 
-Der Proxy braucht ein Zertifikat für `code.example.test`, dem die Clients vertrauen. Verbinden Sie den Proxy mit der ausgegebenen HTTPS-Adresse des Servers und leiten Sie den ursprünglichen `Host`-Header und einen vorhandenen `Origin`-Header unverändert weiter. Der Proxy muss dem Serverzertifikat vertrauen und dessen Namen oder IP-Adresse prüfen. Fehlt bei einem generierten Zertifikat der Servername oder die IP-Adresse, ergänzen Sie ihn über `CLI_TLS_SANS`.
+1. [Legen Sie zuerst ein Passwort](security.md#bootstrap) auf dem Server fest.
+2. Geben Sie dem Proxy ein Zertifikat für diesen Namen, dem Ihre Geräte vertrauen.
+3. Leiten Sie den Proxy auf die HTTPS-Adresse des Servers, nicht auf die HTTP-Adresse, und behalten Sie die Header `Host` und `Origin` bei. Der Proxy muss dem Zertifikat des Servers vertrauen.
+4. [Koppeln Sie über direktes HTTPS](remote-control.md#direct-https) mit dieser Adresse: Wählen Sie sie unter **HTTPS-Adresse** oder führen Sie `codenomad-rs pair --address https://code.example.test` aus.
 
-Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
+Laden Sie nach einem Update des Servers offene Tabs und Fenster neu. Wenn Sie die Weboberfläche separat hosten, aktualisieren Sie diese und laden Sie sie neu, bevor Sie den Server aktualisieren.
 
-Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
+### Details und Grenzen {#origin-details}
 
-Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten Geräten zur Verfügung. Web-Vorschauen (`/previews/`) erfordern ein gültiges Berechtigungstoken und die Host-Einstellung **Web-Vorschauen**. Hinweise zur Serververwaltung: [Remote-Server speichern](#saved-servers).
+- Trennen Sie mehrere Adressen durch Kommas. Geben Sie Schema, Host und gegebenenfalls einen abweichenden Port an, ohne Pfade, Zugangsdaten oder Platzhalter. Ein ungültiger Eintrag verhindert den Start des Servers.
+- Für den Direktzugriff funktionieren nur HTTPS-Adressen.
+- Fügen Sie bei einem erzeugten Zertifikat den Namen oder die IP, die der Proxy verwendet, bei Bedarf zu `CLI_TLS_SANS` hinzu.
 
-## Vertrauenswürdiges TLS konfigurieren {#tls}
+## Vertrauenswürdiges TLS einrichten {#tls}
+
+Bei einer direkten IP-Adresse prüfen die CodeNomad-Apps ein erzeugtes Zertifikat anhand des Kopplungslinks, es muss also nichts installiert werden. Browser und eigene Domainnamen brauchen ein Zertifikat, dem das Gerät vertraut: Stellen Sie eines bereit oder installieren Sie die Zertifizierungsstelle von CodeNomad. Schalten Sie die Zertifikatsprüfung nicht ab.
+
+Bleibt eine Warnung, prüfen Sie den Namen oder die IP-Adresse, den Ablauf des Zertifikats und die vertrauenswürdigen Zertifikate des Geräts.
 
 ### Eigenes Zertifikat bereitstellen {#custom-certificates}
 
-1. Verwenden Sie ein Zertifikat, dessen Subject Alternative Names (SANs) die im Browser geöffnete Adresse abdecken: die angezeigte IP oder den Hostnamen eines [konfigurierten HTTPS-Alias](#upgrading). Verwenden Sie für eine private LAN-IP die [generierte lokale CA](#generated-certificates) oder eine andere CA, der der Browser vertraut.
-2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie bei Bedarf `--tls-ca <path>` für die Zertifikatskette. Terminiert ein Reverse-Proxy die TLS-Verbindung des Browsers, hinterlegen Sie das Browser-Zertifikat am Proxy und konfigurieren Sie das Backend-Zertifikat für die HTTPS-Verbindung des Proxys separat.
-3. Starten Sie CodeNomad neu, wählen Sie die passende **HTTPS-Adresse** für die Kopplung und öffnen Sie den Link in einem Browser, der dem Zertifikat für diese Adresse vertraut. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
+1. Verwenden Sie ein Zertifikat, das genau den Namen oder die IP-Adresse abdeckt, die der Browser öffnet.
+2. Starten Sie den Server mit `--tls-key <path>` und `--tls-cert <path>` (PEM-Dateien) sowie bei Bedarf mit `--tls-ca <path>` für eine Zertifikatskette.
+3. Starten Sie neu und koppeln Sie dann mit der passenden **HTTPS-Adresse**.
 
-Eigene Zertifikatsdateien werden beim Start gelesen und niemals von CodeNomad umgeschrieben. Erneuerung und erforderlicher Neustart zum Laden erneuerter Dateien liegen bei Ihnen. `--tlsSANs` konfiguriert erzeugte Zertifikate; es kann einem bereitgestellten Zertifikat keine Namen hinzufügen. Schützen Sie private Schlüssel und vertrauen Sie nur Zertifikaten mit überprüfter Hostidentität.
+Diese Dateien erneuern Sie selbst und starten neu, um sie zu laden; CodeNomad überschreibt sie nie. `--tlsSANs` kann Ihrem Zertifikat keine Namen hinzufügen. Halten Sie den privaten Schlüssel geheim.
 
-### Erzeugte lokale CA verwenden {#generated-certificates}
+### Die erzeugte lokale Zertifizierungsstelle verwenden {#generated-certificates}
 
-Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt CodeNomad lokale CA und Serverzertifikat unter der Konfigurationsbasis:
+Ohne eigenes Zertifikat erzeugt CodeNomad eines im Ordner `tls/` seiner [Konfiguration](server.md#storage).
 
-| Datei | Zweck |
-| --- | --- |
-| `tls/ca-cert.pem` | Öffentliches CA-Zertifikat zur sicheren Verteilung an von Ihnen verwaltete Clients. |
-| `tls/ca-key.pem` | Privater CA-Schlüssel; niemals verteilen. |
-| `tls/server-cert.pem` | Serverzertifikat. |
-| `tls/server-key.pem` | Privater Serverschlüssel; niemals verteilen. |
+1. Fügen Sie die Namen oder IP-Adressen hinzu, die Geräte verwenden werden: `CLI_TLS_SANS` oder `--tlsSANs "host.example.test,192.0.2.10"`. Bei `0.0.0.0` nehmen Sie Ihre Netzwerk-IP mit auf.
+2. Starten Sie CodeNomad neu.
+3. Kopieren Sie `tls/ca-cert.pem` über einen vertrauenswürdigen Weg auf jedes Gerät und fügen Sie es den vertrauenswürdigen Zertifikaten hinzu.
 
-1. Tragen Sie die DNS-Namen oder IP-Adressen für den TLS-Zugriff auf das Backend vor dem Start von CodeNomad kommagetrennt in `CLI_TLS_SANS` ein, oder übergeben Sie einem eigenständigen Server `--tlsSANs "host.example.test,192.0.2.10"`. Geben Sie bei einer Wildcard-Bindung die angezeigte LAN-IP ausdrücklich an, wenn Clients sie verwenden.
-2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
-3. Prüfen Sie Host/CA über einen vertrauenswürdigen Kanal und importieren Sie dann **nur das CA-Zertifikat** in den Vertrauensspeicher jedes vorgesehenen Clients/Browsers. Alternativ verwenden Sie ein öffentlich vertrauenswürdiges Zertifikat.
+Geben Sie `tls/ca-key.pem` und `tls/server-key.pem` niemals weiter.
 
-Verwenden Sie für die Browserkopplung die angezeigte IP oder den konfigurierten HTTPS-Alias und stellen Sie sicher, dass der Browser dem empfangenen Zertifikat vertraut. Bei einem generierten Zertifikat für eine direkte LAN- oder Tailscale-Adresse [koppeln Sie CodeNomad per Link oder QR-Code](remote-control.md#direct-https); CodeNomad prüft das Zertifikat anhand des Fingerabdrucks im Link. Konfigurierte Aliase und bereitgestellte Zertifikate verwenden die normale TLS-Vertrauensprüfung.
+Das Serverzertifikat gilt 30 Tage und wird beim Start erneuert, wenn noch drei Tage oder weniger verbleiben. Über direktes HTTPS gekoppelte CodeNomad-Apps müssen dann [erneut gekoppelt](remote-control.md#re-pair) werden; Browser, die der Zertifizierungsstelle vertrauen, brauchen nichts. Die Zertifizierungsstelle gilt 365 Tage und wird beim ersten Start nach ihrem Ablauf ersetzt: Jeder Browser muss dann der neuen vertrauen.
 
-Das generierte Serverzertifikat gilt 30 Tage. Der Server erneuert es beim Start innerhalb von drei Tagen vor Ablauf, bei fehlenden SANs, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei. Die CA gilt 365 Tage und wird beim Start bei Ablauf, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei ersetzt. Dabei wird auch das Serverzertifikat neu ausgestellt. Browser müssen der neuen CA vertrauen. Planen Sie vor Ablauf einen Neustart.
+## Einen Remote-Server speichern {#saved-servers}
 
-Prüfen Sie bei einer Zertifikatswarnung Hostname, SANs, Truststore und Ablaufdatum. Nutzen Sie vertrauenswürdiges HTTPS für Browserzugriff und [Mikrofon](mobile.md#secure-context).
+Behalten Sie andere CodeNomad-Server griffbereit und öffnen Sie deren Projekte. Fügen Sie unter **Einstellungen → Server** eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein. Gekoppelte Geräte teilen sich diese Liste mit dem Computer.
 
-## Remote-Server speichern {#saved-servers}
+**Server bearbeiten** ändert **URL** oder **Name**. **Entfernen** schließt nach Ihrer Bestätigung dessen Tabs in diesem Fenster; bei temporären Projekten löscht **Verwerfen** deren Dateien und Unterhaltungen, **Behalten** lässt sie bestehen.
 
-Gekoppelte und lokale Clients können dieselben gespeicherten Server nutzen und verwalten. Verwenden Sie für die direkte Netzwerkverbindung den HTTPS-Kopplungslink des Zielservers. Für dessen Loopback-HTTP-Listener verwenden Sie einen gespeicherten SSH-Server.
+Für einen per SSH erreichbaren Server:
 
-Wenn CodeNomad **Kein Kopplungslink für diesen Server.** meldet, kopieren Sie den vollständigen Kopplungslink für den ausgewählten Server.
+1. Starten Sie CodeNomad darauf und prüfen Sie, dass dieser Computer OpenSSH, Schlüsselauthentifizierung und den Schlüssel des Servers in `known_hosts` hat.
+2. Wählen Sie **SSH-Server hinzufügen**. Geben Sie unter **URL** die lokale Adresse des Servers (`http://127.0.0.1:<port>`) und unter **SSH-Host (optional)** den Host oder Alias ein. Wählen Sie **Speichern**.
+3. Öffnen Sie ihn unter **Durchsuchen** und melden Sie sich mit seinem CodeNomad-Benutzernamen und -Passwort an.
 
-Öffnen Sie **Einstellungen → Server**: Fügen Sie eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein oder bestätigen Sie die Eingabe mit Enter. Das speichert den Server, ohne ein Projekt zu öffnen. **Server bearbeiten** ändert **URL** oder den optionalen **Name**; Umbenennen bei gleicher URL und TLS-Richtlinie funktioniert offline. Nach der Bestätigung schließt **Entfernen** die Tabs des Servers in diesem Fenster und entfernt seine Einträge aus der Liste der zuletzt verwendeten Projekte. Bei temporären Projekten wählen Sie **Behalten** oder **Verwerfen**; **Verwerfen** löscht ihre Dateien und Unterhaltungen. Andere Projekte und Unterhaltungen bleiben auf dem Server.
+### Details und Grenzen {#saved-servers-details}
 
-Auf dem CodeNomad-Host muss OpenSSH installiert sein, und am Ziel muss CodeNomad bereits laufen. Wählen Sie unter **Einstellungen** → **Server** die Option **SSH-Server hinzufügen**. Geben Sie unter **URL** die am Ziel angezeigte **Local Connection URL** (`http://127.0.0.1:<port>`) und unter **SSH-Host (optional)** den SSH-Host oder Alias ein. Wählen Sie **Speichern**. OpenSSH erfordert Schlüsselauthentifizierung und einen geprüften Hostschlüssel in `known_hosts`.
+- **Kein Kopplungslink für diesen Server.** bedeutet, dass der Link zu einer anderen Adresse gehört: Kopieren Sie den vollständigen Link des ausgewählten Servers.
+- **TLS-Prüfung überspringen** entfernt die Prüfung, dass Sie den richtigen Server erreichen: Vermeiden Sie das. Beim Koppeln wird das Zertifikat immer geprüft.
 
-Öffnen Sie den gespeicherten Server über **Durchsuchen** und geben Sie bei Aufforderung den CodeNomad-Benutzernamen und das Passwort dieses Servers ein. Die SSH-Weiterleitung erreicht den Loopback-HTTP-Listener des Zielservers, an dem die Passwortanmeldung verfügbar ist.
+## Ein entferntes Projekt in einem Tab öffnen {#remote-project-tabs}
 
-Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. Das Feld **Serveradresse oder -link** bietet die Option erst nach einem Zertifikatsfehler für diese Adresse an; eine neue Adresse setzt die Auswahl zurück. Bei der Kopplung wird TLS immer geprüft.
+1. Öffnen Sie in einem leeren Tab **Durchsuchen** und wählen Sie einen gespeicherten Server, oder fügen Sie einen neuen Kopplungslink in **Serveradresse oder -link** ein.
+2. Melden Sie sich bei Aufforderung an, unter **Zuletzt verwendete Tabs**.
+3. Öffnen Sie dort ein zuletzt verwendetes Projekt. Für einen anderen Ordner wählen Sie beim Server die Schaltfläche **Ordner auswählen**, gehen zum Ordner und wählen **Öffnen**.
 
-## Ein Remote-Projekt in einem Tab öffnen {#remote-project-tabs}
+In der Tab-Leiste kennzeichnet ein Serversymbol ein entferntes Projekt.
 
-In der Tableiste steht ein Serversymbol für ein Remote-Projekt und ein App-Fenster für einen SideCar.
+### Details und Grenzen {#remote-tabs-details}
 
-Auf einem gekoppelten Smartphone oder in einem gekoppelten Browser zeigt **Zuletzt verwendete Tabs** zuerst die dort geöffneten Tabs. Um die Tabs des Hostcomputers oder eines anderen Geräts zu sehen, wählen Sie es unter **Durchsuchen** aus.
+- **Zuletzt verwendete Tabs** führt für jedes Gerät einen eigenen Verlauf. Wählen Sie ein gekoppeltes Smartphone, um seine zuletzt verwendeten und offenen Tabs zu sehen; wenn Sie einen öffnen, bleibt er auf dem Smartphone offen.
+- Lokale Ordner verwenden auf Computern die Ordnerauswahl Ihres Systems.
+- Um Tabs nach einem Neustart zurückzubekommen, siehe [Entfernte Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
-Unter **Durchsuchen** erscheinen Name und Symbol des ausgewählten Geräts in der Akzentfarbe des Designs. Beim Scrollen bleiben die Felder für Serveradresse und Suche über der jeweiligen Liste. **SideCars** bleibt unten unter der Trennlinie.
+### Mit einem gespeicherten Server verbinden {#connect-server}
 
-Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser Computer** und Ihre gespeicherten Server sichtbar bleiben. Fügen Sie zum Koppeln eines neuen Servers den Link in **Serveradresse oder -link** ein. Die Auswahl eines gespeicherten Servers schaltet **Zuletzt verwendete Tabs** auf diesen Server um; erforderliche Anmelde- oder Gerätefreigabe-Steuerelemente erscheinen direkt in **Zuletzt verwendete Tabs**. Sobald der Server verbunden ist, klicken Sie erneut auf den aktiven Server, wählen Sie seine Schaltfläche **Ordner auswählen** oder drücken Sie `Ctrl+O`, um **Zu einem Ordner wechseln** zu öffnen, navigieren Sie zum Zielordner und wählen Sie **Öffnen**.
-
-Gekoppelte Telefone bleiben sichtbar, wenn Sie einen Server durchsuchen. Wählen Sie das Serversymbol in der Kopfzeile **Zuletzt verwendete Tabs**, um Name und Adresse anzuzeigen. Nur mit dem Server gekoppelte Telefone erscheinen unter **Zuletzt verwendete Tabs** des Servers.
-
-Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems. Lässt sich diese nicht öffnen, erscheint stattdessen die eigene Ordnerauswahl der App.
-
-**Zuletzt verwendete Tabs** gruppiert Ordner und SideCars nach dem Gerät, auf dem sie geöffnet wurden. Remote-Ordner bleiben im Verlauf dieses Computers, wenn Sie sie hier öffnen. Wählen Sie ein gekoppeltes Telefon, um seine letzten und bei der letzten Synchronisierung offenen Tabs zu sehen. Sie bleiben beim Öffnen hier auf dem Telefon geöffnet. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
-
-Unter Android und iOS hat jede Kopplung einen eigenen Verlauf, ob in der nativen App, im Browser oder in der installierten Web-App.
-
-Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuchen** und verwendet einen bereits geöffneten leeren Tab, falls vorhanden.
-
-### Gespeicherten Server erneut verbinden {#connect-server}
-
-Ist die Kopplung abgelaufen, fügen Sie einen neuen Link für dieselbe Adresse in das Verbindungsformular in **Zuletzt verwendete Tabs** oder in der Projektzeile ein.
+Ist die Kopplung abgelaufen, erstellen Sie einen neuen Link für dieselbe Adresse und fügen Sie ihn im Formular des Servers unter **Zuletzt verwendete Tabs** ein.

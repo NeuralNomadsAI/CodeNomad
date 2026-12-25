@@ -1,5 +1,5 @@
 use super::{Reply, Server, project, reply, run};
-use crate::backend::Backend;
+use crate::{backend::Backend, catalog::RefusedOpenCode};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -263,6 +263,7 @@ fn an_outdated_opencode_refusal_names_the_minimum_only_when_the_release_is_why()
             (None, Some("2.6.7")),
             (Some("native_contract"), Some("2.6.7")),
             (Some("canonical_api"), None),
+            (Some("missing"), None),
         ] {
             let mut body = json!({"error":"opencode_update_required","actualVersion":"2.6.6","minimumVersion":"2.6.7"});
             if let Some(reason) = reason {
@@ -280,8 +281,14 @@ fn an_outdated_opencode_refusal_names_the_minimum_only_when_the_release_is_why()
                 .downcast_ref::<crate::catalog::CreationRefused>()
                 .expect("nothing was published");
             assert_eq!(
-                refused.opencode_update,
-                Some(("2.6.6".into(), minimum.map(str::to_owned))),
+                refused.opencode,
+                Some(match reason {
+                    Some("missing") => RefusedOpenCode::Missing,
+                    _ => RefusedOpenCode::Outdated {
+                        installed: "2.6.6".into(),
+                        minimum: minimum.map(str::to_owned),
+                    },
+                }),
                 "{reason:?}"
             );
         }

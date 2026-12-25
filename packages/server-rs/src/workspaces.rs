@@ -20,7 +20,7 @@ use crate::{
     auth,
     fs_util::paths,
     now,
-    opencode::{Refusal, admission, daemon},
+    opencode::{Refusal, admission, adopt_configured_binary, daemon},
 };
 
 pub fn routes() -> Router<Shared> {
@@ -143,6 +143,11 @@ async fn create(
                         "actualVersion": actual, "minimumVersion": admission::MINIMUM_VERSION, "reason": reason})),
                 )
                     .into_response(),
+                Refusal::Missing(message) => (
+                    Status::UPGRADE_REQUIRED,
+                    Json(json!({"error": "opencode_update_required", "message": message, "reason": "missing"})),
+                )
+                    .into_response(),
                 Refusal::Failed(message) => bad_request(message),
             };
         }
@@ -172,7 +177,13 @@ pub(crate) async fn open(app: &Shared, folder: &str) -> Result<(), String> {
 /// Where OpenCode sees the folder.
 async fn locate(app: &Shared, path: &std::path::Path) -> Result<Option<Value>, Refusal> {
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
-    app.native.acquire(deadline).await?;
+    let mut connected = app.native.acquire(deadline).await;
+    if matches!(connected, Err(Refusal::Missing(_))) {
+        // OpenCode may have been installed since the server chose its command.
+        adopt_configured_binary(app).await;
+        connected = app.native.acquire(deadline).await;
+    }
+    connected?;
     let ask =
         || app.native.get("/api/location").query(&[("location[directory]", path)]).timeout(Duration::from_secs(15));
     let mut response = ask().send().await;

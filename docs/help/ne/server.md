@@ -1,127 +1,156 @@
 # स्वतन्त्र सर्भर
 
-परियोजना र उपकरण भएको ठाउँमा `codenomad-rs` चलाउनुहोस्, त्यसपछि WebAssembly ब्राउजर कार्यस्थान, Android वा iOS एप, वा डेस्कटप क्लाइन्टबाट जोडिनुहोस्।
+घरको सर्भरजस्ता डेस्कटप एप नभएको मेसिनमा CodeNomad चलाउनुहोस् र ब्राउजर, फोन वा डेस्कटप एपबाट प्रयोग गर्नुहोस्। तपाईंका परियोजना र एजेन्ट त्यही मेसिनमा रहन्छन्।
 
-ब्राउजर र मोबाइल पहुँचले कार्यान्वयनलाई होस्टबाहिर सार्दैन।
+## चलाउने वा स्थापना गर्ने {#run}
 
-## host तयार गर्नुहोस् {#prerequisites}
-
-1. पूरा सर्भर आर्काइभ खोल्नुहोस्, वा [स्रोतबाट सर्भर बनाउनुहोस्](support.md#build-from-source) र `public/` (WebAssembly इन्टरफेस) लाई `codenomad-rs` सँगै राख्नुहोस्। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
-2. Git लाई **backend प्रक्रियाको PATH** मा राख्नुहोस्। WSL भित्रको Git मात्र Windows backend का लागि पुग्दैन।
-3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.6.7**। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
-4. server सुरु गर्ने फोल्डर रोज्नुहोस्, वा `--workspace-root` स्पष्ट दिनुहोस्।
-
-Git बिना स्पष्ट खोलिएको physical folder मा मात्र कुराकानी उपलब्ध हुन्छन्; Git र worktree कार्य असफल हुन्छन्। Git स्थापना र PATH परिवर्तनपछि backend restart गर्नुहोस्। workspace root ले opening/browsing सीमित गर्छ, agent execution होइन: [सुरक्षा](security.md) हेर्नुहोस्।
-
-## चलाउनुहोस् वा स्थापना {#run}
-
-pair गरिएका उपकरणसँग headless सर्भर चलाउन [Remote Control](remote-control.md#headless-server) वा [स्थानीय नेटवर्कमा headless सर्भर](remote-access.md#headless-local-network) हेर्नुहोस्।
-
-आफ्नो कार्यस्थान डाइरेक्टरीबाट आर्काइभ खोल्दा प्राप्त बाइनरीलाई पूरा पथ र एकपटक मात्र प्रयोग हुने स्थानीय bootstrap टोकनसहित सुरु गर्नुहोस्। तलको उदाहरण पथ बदल्नुहोस्; Windows PowerShell मा `& "C:\path\to\codenomad-rs.exe"` प्रयोग गर्नुहोस्:
+1. [सर्भर स्थापना गर्नुहोस्](download.md#standalone-server) र [त्यसलाई के चाहिन्छ](#prerequisites) जाँच्नुहोस्।
+2. आफ्ना परियोजना भएको फोल्डरमा गएर सुरु गर्नुहोस्:
 
 ```sh
-"/path/to/codenomad-rs" serve --generate-token
+codenomad-rs serve --remote-control
 ```
 
-पूर्वनिर्धारित रूपमा, `codenomad-rs` ले बाइनरी छेउको `public/` (वा macOS `.app` बन्डलभित्र `Contents/Resources/public`) बाट WebAssembly UI बन्डल serve गर्छ। अर्को UI बन्डल डाइरेक्टरी देखाउन `--ui-dir <path>` पास गर्नुहोस्।
+3. यसले देखाएको जोडी लिंक आफ्नो फोन वा कम्प्युटरमा खोल्नुहोस्।
 
-1. होस्टको ब्राउजरमा `<Local Connection URL>/auth/token#<token>` खोल्नुहोस्। छापिएको **Local Connection URL** प्रयोग गर्नुहोस् र `<token>` को सट्टा `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान राख्नुहोस्। त्यसपछि [स्थायी सर्भर पासवर्ड बचत गर्नुहोस्](security.md)।
-2. पछिका start मा `--generate-token` नदिनुहोस्; वा हरेक start मा `CODENOMAD_SERVER_PASSWORD` दिनुहोस्।
-3. बाइनरीका विकल्प हेर्न त्यही पथसँग `--help` प्रयोग गर्नुहोस्।
+यसले [रिमोट कन्ट्रोल](remote-control.md#headless-server) प्रयोग गर्छ: पासवर्ड चाहिँदैन, पोर्ट खोल्नु पर्दैन। सबै विकल्प हेर्न `codenomad-rs --help` चलाउनुहोस्। `codenomad-rs` तपाईंको `PATH` मा छैन भने पूरा पथबाट सुरु गर्नुहोस्।
 
-`codenomad-rs` foreground मा चल्छ। टर्मिनल बन्द वा Ctrl+C गर्दा त्यो ब्याकएन्ड र यसको Remote Control जडान रोकिन्छ। unattended उपलब्धतामा स्पष्ट configuration, working directory, environment र restart policy सहित OS process/service manager अन्तर्गत उही आदेश चलाउनुहोस्। service log वा सार्वजनिक unit file मा secret नराख्नुहोस्।
+### उही मेसिनमा ब्राउजर प्रयोग गर्ने {#local-browser}
 
-ब्राउजर बन्द गर्दा छुट्टै चलिरहेको ब्याकएन्ड चलिरहन्छ। परियोजना ट्याब बन्द गर्दा त्यो तुरुन्तै अलग हुन्छ र CodeNomad ले सर्भरमा रहेको त्यसको कार्यस्थान रेकर्ड पृष्ठभूमिमा मेटाउन प्रयास गर्छ। **अघिल्लो अवस्था पुनर्स्थापना गर्नुहोस्** ले क्लाइन्टमा बचत गरिएको अवस्थाबाट ट्याबहरू फेरि खोल्छ। ब्राउजरको पृष्ठ छोड्दा CodeNomad ले त्यो अवस्था बचत गर्न र पुराना कार्यस्थान रेकर्ड मेटाउन पृष्ठभूमिमा अनुरोध पठाउन सक्छ। CodeNomad ब्याकएन्ड बन्द भए पनि OpenCode सत्र चलिरहन्छन्। CodeNomad नफर्केसम्म ब्याकएन्डमा निर्भर सुविधा उपलब्ध हुँदैनन्; नेटिभ तालिकाको छुट्टै जीवनचक्रका लागि [मिसन](missions.md) हेर्नुहोस्।
+```sh
+codenomad-rs serve --generate-token
+```
 
-## ठेगाना र port {#addresses}
+त्यसपछि देखाइएको टोकनबाट [पासवर्ड सेट गर्नुहोस्](security.md#bootstrap)। अर्को पटकदेखि `--generate-token` नराख्नुहोस्, वा हरेक पटक `CODENOMAD_SERVER_PASSWORD` सेट गर्नुहोस्।
 
-सुरु हुँदा **Local Connection URL** र **Remote Connection URL** छापिन्छन्। HTTP मात्र चलाउँदा **Remote Connection URL** loopback listener को `localhost` उपनाम हो। छापिएको scheme र port प्रयोग गर्नुहोस्। Loopback ठेगाना होस्टबाट मात्र खुल्छ; LAN ठेगानाका लागि routing र firewall पहुँच चाहिन्छ।
+### आफ्नै नेटवर्क प्रयोग गर्ने {#local-network}
 
-HTTPS ले port **9898** लाई प्राथमिकता दिन्छ। निजी HTTP listener ले पूर्वनिर्धारित रूपमा अपरेटिङ सिस्टमले तोकेको port प्रयोग गर्छ; HTTP स्पष्ट रूपमा सक्रिय गर्दा मात्र **9899** लाई प्राथमिकता दिन्छ। अर्को port नतोकिएको र प्राथमिक port व्यस्त भएको अवस्थामा अपरेटिङ सिस्टमले अर्को port तोक्छ। स्पष्ट रूपमा तोकिएको शून्यबाहेकको port बदलिँदैन; `0` ले अपरेटिङ सिस्टमलाई port तोक्न दिन्छ। Port का मान 0 देखि 65535 सम्मका पूर्णाङ्क हुन्।
+`--remote-control` बिना सर्भरलाई पासवर्ड चाहिन्छ: [एउटा सुरक्षित गर्नुहोस्](security.md#bootstrap) वा `CODENOMAD_SERVER_PASSWORD` सेट गर्नुहोस्। त्यसपछि आफ्नो सर्भरको IP ठेगानासहित:
 
-लिस्नर, प्रमाणपत्र र अर्को उपकरणसँग जोडा बनाउन [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। आगमन पोर्ट नखोली पहुँचका लागि [रिमोट कन्ट्रोल](remote-control.md) प्रयोग गर्नुहोस्।
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+अनि [उपकरणको जोडी बनाउनुहोस्](remote-access.md#headless-local-network)।
+
+### चलाइराख्ने {#keep-running}
+
+ब्राउजर बन्द गर्दा सर्भर चलिरहन्छ। त्यसको टर्मिनल बन्द गर्दा वा Ctrl+C थिच्दा सर्भर र रिमोट कन्ट्रोल दुवै रोकिन्छन्। कोही नबसी चलाइराख्न प्रणालीको सेवा व्यवस्थापक प्रयोग गर्नुहोस्, र पासवर्ड लग तथा सार्वजनिक सेवा फाइलमा नराख्नुहोस्।
+
+CodeNomad रोकिँदा पनि कुराकानी OpenCode मा जारी रहन्छन्, तर CodeNomad का आफ्नै सुविधा त्यो फर्कन पर्खन्छन्। तालिकाबद्ध कामका लागि [मिसन](missions.md) हेर्नुहोस्।
+
+## होस्ट तयार पार्ने {#prerequisites}
+
+- OpenCode 2.6.7 वा पछिको। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
+- सर्भरको `PATH` मा Git। Windows मा WSL भित्रको Git पर्याप्त हुँदैन।
+- कार्यक्रमको छेउमा `public/` फोल्डर। डाउनलोड गरिएको अभिलेखमा यो हुन्छ; [स्रोतबाट निर्माण](support.md#build-from-source) गर्नुभए यसलाई त्यहीँ राख्नुहोस्।
+
+Node.js चाहिँदैन। Git बिना, तपाईंले खोलेको फोल्डरमा मात्र कुराकानी प्रयोग गर्न सकिन्छ, र Git तथा वर्कट्रीका कार्य असफल हुन्छन्। `PATH` बदलेपछि सर्भर पुनः सुरु गर्नुहोस्।
+
+`--workspace-root` ले तपाईं कुन फोल्डर खोल्न सक्नुहुन्छ त्यो सीमित गर्छ, [एजेन्टले के गर्न सक्छ](security.md#host-boundary) त्यो होइन।
+
+## ठेगाना र पोर्ट {#addresses}
+
+सुरु हुँदा सर्भरले Local Connection URL र, भए, Remote Connection URL देखाउँछ। तिनलाई देखाइएजस्तै प्रयोग गर्नुहोस्: `127.0.0.1` वा `localhost` भएको ठेगाना सर्भरमा मात्र चल्छ।
+
+HTTPS ले पोर्ट 9898 र HTTP ले, सक्षम गरिएमा, पोर्ट 9899 प्रयोग गर्छ। त्यो पोर्ट व्यस्त भए खाली पोर्ट प्रयोग हुन्छ। तपाईंले आफैँ सेट गरेको पोर्ट खाली हुनुपर्छ; `0` ले खाली पोर्ट रोज्छ।
+
+सर्भर अरू उपकरणका लागि खोल्न [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्।
+
+## मर्मत र अद्यावधिक {#maintenance}
+
+अभिलेखबाट स्थापना गरिएको सर्भरमा:
+
+```sh
+codenomad-rs upgrade --check
+codenomad-rs upgrade
+```
+
+`--check` ले हेर्ने मात्र गर्छ, र सर्भर चलिरहँदा पनि चल्छ। अद्यावधिक गर्नुअघि सर्भर रोकेर पछि फेरि सुरु गर्नुहोस्। अद्यावधिकले डाउनलोडको हस्ताक्षर जाँच्छ र कार्यक्रम तथा त्यसको `public/` फोल्डर बदल्छ।
+
+फाइल आफैँ बदल्न [अद्यावधिक](updates.md) हेर्नुहोस्। OpenCode आफ्नै हालको संस्करणमा चलिरहन्छ।
+
+### विवरण र सीमा {#upgrade-details}
+
+- च्यानल रोज्न `stable`, `preview` वा `alpha` थप्नुहोस्। नथपे पहिले `CODENOMAD_UPDATE_FEED`, अनि तपाईंको स्थापित संस्करणको च्यानल लागू हुन्छ। `--upgrade` ले पनि `upgrade` कै काम गर्छ।
+- स्रोतबाट निर्माण गरिएको सर्भर वा हस्ताक्षर नभएको पूर्वावलोकनले आफूलाई अद्यावधिक गर्न सक्दैन। डेस्कटप एपको सर्भर एपसँगै अद्यावधिक हुन्छ।
+- [हस्ताक्षर गरिएको सेवा स्थापना](../../../packages/server-rs/install/README.md) ले रिलिजहरू सँगसँगै राख्छ: त्यसको प्रक्रिया पछ्याउनुहोस्, र सक्रिय वा रोलब्याक रिलिज त्यहीँ कहिल्यै अद्यावधिक वा प्रतिस्थापन नगर्नुहोस्।
+- दुई सर्भर अलग राख्न हरेकको `--config` लाई आफ्नै फोल्डर दिनुहोस्। उही फोल्डरका फाइलले अवस्था, पासवर्ड र जोडिएका उपकरण साझा गर्छन्। OpenCode को डेटा जुनसुकै अवस्थामा साझा हुन्छ।
 
 ## सार्वजनिक CLI सन्दर्भ {#cli-reference}
 
-डेस्कटप एप (`CodeNomad`) सुरु गर्दै हुनुहुन्छ? `--new-window`, डेस्कटप प्रोफाइल र executable उदाहरणहरूका लागि [डेस्कटप सुरुवाती आर्गुमेन्टहरू](desktop.md#desktop-cli) हेर्नुहोस्। तलको तालिका स्वतन्त्र `codenomad-rs` सर्भर बाइनरीका लागि हो।
+डेस्कटप एपका लागि [डेस्कटप एप चलाउँदाका आर्गुमेन्ट](desktop.md#desktop-cli) हेर्नुहोस्।
 
-flag ले environment counterpart override गर्छन्। मान लिने flag ले `--flag <value>` वा `--flag=<value>` स्वीकार्छन्; switch ले मान लिँदैनन्। HTTPS/HTTP मानले case-insensitive `1`, `true`, `yes`, `y` र `on` लाई enabled मान्छन्; स्पष्टताका लागि `true`/`false` प्रयोग गर्नुहोस्।
+फ्ल्याग र त्यसको वातावरण चर दुवै भए फ्ल्याग लागू हुन्छ। मान `--flag <value>` वा `--flag=<value>` रूपमा लेख्नुहोस्; स्विचले मान लिँदैनन्।
 
-**कडा boolean environment variable** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH`) ले `1`, `true`, `yes` वा `on` हुँदा switch सक्षम गर्छन्; ठूला/साना अक्षर र सुरु तथा अन्त्यका whitespace बेवास्ता गरिन्छन्। `0`, `false`, `no`, `off`, खाली वा whitespace मात्र भएका मान र unset variable ले switch बन्द नै राख्छन्। अन्य कुनै मानले सम्बन्धित CLI flag भए पनि server सुरु हुन दिँदैन। CLI flag ले मान्य बन्द मानलाई उछिनेर switch सक्षम गर्छ; अन्यथा तलका `false` default लागू हुन्छन्।
-
-| Flag वा आदेश | Environment | Default र असर |
+| फ्ल्याग वा आदेश | वातावरण चर | पूर्वनिर्धारित र असर |
 | --- | --- | --- |
-| `-h, --help` | — | मद्दत छापेर बाहिरिने। |
-| `-v, --version` | — | सर्भर संस्करण छापेर बाहिरिने। |
-| `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` IPv4 loopback मा normalize हुन्छ। IP ठेगाना हुनैपर्छ; IPv6 zone identifier अस्वीकार हुन्छन्। HTTP सधैँ `127.0.0.1` मा मात्र bind हुन्छ। |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। HTTPS वा HTTP मध्ये कम्तीमा एउटा सक्रिय हुनुपर्छ। |
-| `--http <enabled>` | `CLI_HTTP` | `false`, वा `--http-port` सँग `true`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
-| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic। |
-| `--http-port <number>` | `CLI_HTTP_PORT` | loopback HTTP पोर्ट तोक्छ र `--http=false` नभएसम्म HTTP सक्रिय गर्छ; `9899` प्राथमिक हो र `0` ले स्वतः तोक्छ। अमान्य मान भए `--http=false` हुँदा पनि सर्भर सुरु हुँदैन। |
-| `--tls-key <path>` | `CLI_TLS_KEY` | unset; PEM private key, `--tls-cert` चाहिन्छ। |
-| `--tls-cert <path>` | `CLI_TLS_CERT` | unset; PEM certificate, `--tls-key` चाहिन्छ। |
-| `--tls-ca <path>` | `CLI_TLS_CA` | unset; supplied certificate को ऐच्छिक PEM CA chain। |
-| `--tlsSANs <list>` | `CLI_TLS_SANS` | unset; generated certificate का थप comma-separated DNS नाम/IP। |
-| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | process working directory; workspace खोल्न root का रूपमा प्रयोग हुने स्थानीय पूर्ण डाइरेक्टरी। |
-| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; full-filesystem browsing अनुमति। agent sandbox सेटिङ होइन। |
-| `--config <path>` | `CLI_CONFIG` | resolved active default: `~/.config/codenomad/config.yaml`। स्पष्ट स्थानका लागि directory वा YAML file स्वीकार्छ। |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | सर्भर लगको न्यूनतम स्तर: `trace`, `debug`, `info` (पूर्वनिर्धारित), `warn`, `error`। |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | सर्भर लग फाइल; पूर्वनिर्धारित रूपमा कन्फिगरेसन डाइरेक्टरीमुनि `logs/server.log`। `stdout` ले फाइलमा लग लेख्न बन्द गर्छ। |
-| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; runtime auth username। runtime password override नभए stored auth file ले आफ्नै username राख्छ। |
-| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | unset; runtime-only password, managed auth file भन्दा अघि पर्छ। |
-| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; अक्षर, अङ्क, `_` र `-` बाहेक character `_` बन्छन्। |
-| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
-| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
-| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | सर्भर चलिरहेको होस्टको टर्मिनलमा सर्भर प्रयोगकर्ताकै रूपमा नयाँ एकपटक प्रयोग हुने pairing link र QR कोड छाप्छ। पूर्वनिर्धारित रूपमा चलिरहेको Remote Control टनेल प्रयोग गर्छ, वा टनेल नभए सिफारिस गरिएको प्रत्यक्ष HTTPS ठेगाना प्रयोग गर्छ; `--address` ले प्रत्यक्ष HTTPS ठेगाना छान्छ र टनेल चलिरहँदा पनि प्रत्यक्ष लिङ्क दिन्छ। `serve` कै configuration प्रयोग गर्नुहोस्। |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने टनेल निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
-| `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको नाम, सिर्जना र म्याद सकिने मिति, प्रयोगको स्थिति र अन्तिम प्रयोग देखाउँछ। |
-| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ। त्यसबाट pair भएको उपकरणको पहुँच पनि हटाउन `--with-devices` थप्नुहोस्। |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; loopback HTTP मा मात्र पासवर्ड प्रमाणीकरण छोड्छ। सिधा HTTPS र OpenTunnel मा अझै जोडी बनाइएको उपकरण चाहिन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |
-| `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
-| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
-| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |
+| `-h, --help` | | मद्दत देखाउँछ। |
+| `-v, --version` | | संस्करण देखाउँछ। |
+| `--host <host>` | `CLI_HOST` | `127.0.0.1`। IP ठेगाना वा `localhost`। HTTP `127.0.0.1` मै रहन्छ। |
+| `--https <enabled>` | `CLI_HTTPS` | `true`। HTTPS वा HTTP सक्षम हुनुपर्छ। |
+| `--http <enabled>` | `CLI_HTTP` | `false`, वा `--http-port` सँग `true`। |
+| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898`; `0` ले खाली पोर्ट रोज्छ। |
+| `--http-port <number>` | `CLI_HTTP_PORT` | `9899`; `--http=false` नभए HTTP सक्षम गर्छ; `0` ले खाली पोर्ट रोज्छ। |
+| `--tls-key <path>` | `CLI_TLS_KEY` | तपाईंको PEM निजी कुञ्जी; `--tls-cert` चाहिन्छ। |
+| `--tls-cert <path>` | `CLI_TLS_CERT` | तपाईंको PEM प्रमाणपत्र; `--tls-key` चाहिन्छ। |
+| `--tls-ca <path>` | `CLI_TLS_CA` | ऐच्छिक PEM चेन। |
+| `--tlsSANs <list>` | `CLI_TLS_SANS` | बनाइएको प्रमाणपत्रका लागि थप नाम वा IP, अल्पविरामले छुट्याइएका। |
+| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | हालको फोल्डर। परियोजना खोल्ने मूल फोल्डर। |
+| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`। पूरै डिस्क हेर्न दिन्छ। |
+| `--config <path>` | `CLI_CONFIG` | `~/.config/codenomad/config.yaml`। फोल्डर वा YAML फाइल। |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | `trace`, `debug`, `info` (पूर्वनिर्धारित), `warn` वा `error`। |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | कन्फिगरेसन फोल्डरको `logs/server.log`; `stdout` ले फाइल लेख्दैन। |
+| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`। सुरक्षित पासवर्डले आफ्नै प्रयोगकर्ता नाम राख्छ। |
+| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | यही सञ्चालनका लागि मात्र पासवर्ड; सुरक्षित पासवर्डको सट्टा यही लागू हुन्छ। |
+| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`। अक्षर, अङ्क, `_` र `-` बाहेकका क्यारेक्टर `_` बन्छन्। |
+| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`। साइन-इन टोकन देखाउँछ, 60 सेकेन्डसम्म एक पटक मान्य। |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`। पासवर्ड नमागी रिमोट कन्ट्रोल सुरु गर्छ। |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`। पासवर्ड हटाउँछ: पहिले [जोखिम](security.md#transport) पढ्नुहोस्। |
+| `--ui-dir <path>` | `CLI_UI_DIR` | कार्यक्रमको छेउको `public/` (macOS को `.app` मा `Contents/Resources/public`)। |
+| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | विकासका लागि: इन्टरफेसलाई स्थानीय HTTP मार्फत प्रोक्सी गर्छ (`--https=false --http=true`)। |
+| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | स्वीकार गरिन्छन्, कुनै असर छैन। |
+| `upgrade [stable\|preview\|alpha] [--check]` | `CODENOMAD_UPDATE_FEED` | [अद्यावधिक](#maintenance) हेर्नुहोस्। |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | चलिरहेको सर्भरका लागि एक पटक मात्र चल्ने जोडी लिंक देखाउँछ: रिमोट कन्ट्रोलबाट, वा `--address` दिँदा अथवा टनेल बन्द हुँदा प्रत्यक्ष। |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टनेल निमन्त्रणा देखाउँछ, 7 दिन मान्य (1 देखि 30)। |
+| `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको सूची देखाउँछ। |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ, र `--with-devices` सँग त्यसको उपकरण पनि। |
 
-`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। पोर्टेबल सर्भर आर्काइभका लागि `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्। अपडेटले बाइनरी र त्यही डाइरेक्टरीको `public/` बदल्छ। सर्भर चलिरहेको बेला `--check` चलाउन सकिन्छ। अपडेट लागू गर्नुअघि सर्भर रोक्नुहोस् र त्यसपछि फेरि सुरु गर्नुहोस्। दुवै मोडलाई बिल्ड गर्दा समावेश गरिएको अपडेटको सार्वजनिक कुञ्जी (`TAURI_UPDATER_PUBKEY`) चाहिन्छ; कुञ्जी नभएको स्रोत बिल्ड वा हस्ताक्षर नगरिएको Preview बिल्ड जाँच गर्नुअघि नै बन्द हुन्छ। स्थिर संस्करणका लागि म्यानिफेस्टको छुट्टै हस्ताक्षर `latest-rune.json.sig` अनिवार्य छ; पूर्वरिलिजमा हस्ताक्षर उपलब्ध भए जाँचिन्छ। सबै च्यानलमा स्थापना गर्नुअघि आर्काइभको हस्ताक्षर जाँचिन्छ।
+`--launch` (`CLI_LAUNCH`) समर्थित छैन र त्रुटिसहित रोकिन्छ।
 
-### थप deployment environment {#deployment-environment}
+`CLI_HTTPS` र `CLI_HTTP` `1`, `true`, `yes`, `y` वा `on` हुँदा सक्रिय हुन्छन्। `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH` `1`, `true`, `yes` वा `on` हुँदा सक्रिय, र `0`, `false`, `no`, `off`, खाली वा सेट नगरिएको हुँदा निष्क्रिय हुन्छन्। अक्षरको आकार र वरिपरिका खाली ठाउँ बेवास्ता गरिन्छ। अरू कुनै मानले `CLI_HTTPS` वा `CLI_HTTP` लाई निष्क्रिय पार्छ; बाँकी छवटामा त्यसले सर्भर सुरु हुन दिँदैन।
 
-| Variable | Default र दायरा |
+### तैनातीका थप वातावरण चर {#deployment-environment}
+
+| चर | असर |
 | --- | --- |
-| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; release offer का लागि query गरिने repository। |
-| `CODENOMAD_REMOTE_CONTROL_API` | unset: hosted OpenTunnel API। self-hosted relay deployment का लागि `http`/`https` origin सेट गर्नुहोस्। |
-| `CODENOMAD_REMOTE_CONTROL` | सेट नगरिएको वा खाली: प्रशासकको नीति छैन। `disabled` ले रिमोट कन्ट्रोल बन्द गर्छ ([नीति](remote-control.md#administrator-policy)); ठूला वा साना अक्षरको भेद र सुरु वा अन्त्यको खाली ठाउँलाई बेवास्ता गरिन्छ। खाली ठाउँ मात्र भएको मानसहित अरू मानले सर्भर सुरु हुन दिँदैनन्। |
-| `CODENOMAD_LOCKED_HOST` | सेट नगरिएको वा खाली भए ठेगाना तोकिँदैन; खाली ठाउँ मात्र भए सर्भर सुरु हुँदैन। तोकिएको ठेगानाले `--host`, `CLI_HOST` र सुन्ने स्विचलाई उछिन्छ ([नीति](remote-access.md#administrator-policy))। HTTP `127.0.0.1` मै रहन्छ; `0.0.0.0` जस्तो loopback बाहिरको ठेगाना तोक्दा स्वतन्त्र सर्भर HTTP मात्रको मोडमा सुरु हुँदैन। |
-| `CODENOMAD_ALLOWED_ORIGINS` | अल्पविरामले छुट्याइएका ठ्याक्कै मिल्ने HTTP(S) ओरिजिनहरू; अमान्य प्रविष्टि भए सर्भर सुरु हुँदैन। जोडीका लागि योग्य HTTPS प्रविष्टिले मात्र नयाँ ठेगाना थप्छन्। [अनुमति प्राप्त ओरिजिनहरू](remote-access.md#upgrading) हेर्नुहोस्। |
-| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | प्रत्यक्ष सत्र म्याद सकिने सेकेन्डमा धनात्मक पूर्ण अङ्क (पूर्वनिर्धारित: `86400` निष्क्रिय, `604800` पूर्ण)। |
-| `NODE_EXTRA_CA_CERTS` | SideCar अपस्ट्रिम HTTPS प्रमाणीकरणका लागि लोड गरिने र हराइरहेको OpenCode डेमन सुरु गर्दा पठाइने ऐच्छिक अतिरिक्त PEM CA फाइल। चलिरहेको डेमन बदल्दैन। |
+| `CODENOMAD_GITHUB_REPO` | रिलिज जाँचिने भण्डार। पूर्वनिर्धारित: `NeuralNomadsAI/CodeNomad`। |
+| `CODENOMAD_REMOTE_CONTROL_API` | आफैँ होस्ट गरिएको रिलेको `http` वा `https` ठेगाना (origin)। |
+| `CODENOMAD_REMOTE_CONTROL` | `disabled` ले [रिमोट कन्ट्रोल बन्द गर्छ](remote-control.md#administrator-policy)। सेट नगरिएको वा खाली: कुनै असर छैन। अन्य मानले सुरु हुन रोक्छ। |
+| `CODENOMAD_LOCKED_HOST` | [सुन्ने ठेगाना स्थिर राख्छ](remote-access.md#administrator-policy)। खाली ठाउँ मात्र भए सुरु हुन रोक्छ। `127.0.0.1` बाहेकको ठेगानाले HTTP मात्रको सुरुवात रोक्छ। |
+| `CODENOMAD_ALLOWED_ORIGINS` | [थप स्वीकार गरिने ठेगाना](remote-access.md#upgrading)। अमान्य प्रविष्टिले सुरु हुन रोक्छ। |
+| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | साइन-इनको म्याद, सेकेन्डमा। पूर्वनिर्धारित: प्रयोग नहुँदा `86400`, जम्मा `604800`। |
+| `NODE_EXTRA_CA_CERTS` | SideCar को HTTPS का लागि थप PEM प्रमाणपत्र प्राधिकरण, जुन CodeNomad ले सुरु गर्ने OpenCode सेवालाई पनि दिइन्छ। |
 
-## configuration र storage स्वामित्व {#storage}
+## कन्फिगरेसन र भण्डारण {#storage}
 
-तलका default path backend user को home मा छन्। स्पष्ट `--config` directory ले configuration base बदल्छ; YAML filename ले त्यो file र छेउको state/storage चयन गर्छ। deployment का लागि एउटा अभिप्रेत configuration identity प्रयोग गरी पूरा directory OS permission बाट जोगाउनुहोस्।
+पूरै कन्फिगरेसन फोल्डरलाई प्रणालीका अनुमतिले जोगाउनुहोस्। यी पथ सर्भर चलाउने प्रयोगकर्ताको होम फोल्डरमा हुन्छन्; `--config` ले तिनलाई सार्छ।
 
-| स्वामी/data | Default स्थान वा नियम |
+| डेटा | कहाँ |
 | --- | --- |
-| स्थिर CodeNomad preference | `~/.config/codenomad/config.yaml` |
-| परिवर्तनशील CodeNomad state | `~/.config/codenomad/state.yaml` |
-| CodeNomad instance metadata | `~/.config/codenomad/instances/` |
-| password hash | सक्रिय YAML configuration छेउ `auth.json`; app-managed। |
-| generated TLS certificate र private key | configuration base मुनि `tls/`। |
-| Remote Control route, enabled चयन र device hash | configuration base मुनि `remote-control-devices.json`। |
-| temporary workspace registry र folder | त्यही base मुनि `temporary-workspaces.json` र `temporary-workspaces/`। |
-| स्थापित HTML panel extension र permission receipt | त्यही base मुनि `panel-extensions.json` र `permission-receipts/`। |
-| OpenCode कुराकानी, message, service registration र provider connection | execution host को OpenCode global storage, CodeNomad instance directory होइन। |
-| desktop restore state | `<localData>/CodeNomad/rune/` (Windows मा `%LOCALAPPDATA%\CodeNomad\rune`, macOS मा `~/Library/Application Support/CodeNomad/rune`, Linux मा `~/.local/share/CodeNomad/rune`); profile/window दायराका लागि [डेस्कटप](desktop.md) हेर्नुहोस्। |
+| रुचिहरू | `~/.config/codenomad/config.yaml` |
+| अवस्था | `~/.config/codenomad/state.yaml` |
+| चलिरहेका इन्स्ट्यान्स | `~/.config/codenomad/instances/` |
+| पासवर्ड (ह्यासका रूपमा) | कन्फिगरेसन फाइलको छेउको `auth.json` |
+| प्रमाणपत्र र निजी कुञ्जी | `tls/` |
+| रिमोट कन्ट्रोल र जोडिएका उपकरण | `remote-control-devices.json` |
+| अस्थायी परियोजना | `temporary-workspaces.json` र `temporary-workspaces/` |
+| प्यानल विस्तार र अनुमति अभिलेख | `panel-extensions.json` र `permission-receipts/` |
+| कुराकानी र प्रदायक जडान | CodeNomad को फोल्डर होइन, OpenCode को आफ्नै भण्डारण |
+| डेस्कटप एपको पुनर्स्थापना डेटा | Windows मा `%LOCALAPPDATA%\CodeNomad\rune`, macOS मा `~/Library/Application Support/CodeNomad/rune`, Linux मा `~/.local/share/CodeNomad/rune`। [डेस्कटप](desktop.md) हेर्नुहोस्। |
 
-startup environment ले नयाँ सुरु daemon मात्र प्रभावित गर्छ। छुट्टै, configured complete session environment प्रत्येक prompt, custom command वा session shell अनुरोधअघि लागू हुन्छ, preference हेर्दा/सम्पादन गर्दा होइन। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
+एजेन्टका आदेशका वातावरण चर [OpenCode सेटअप](opencode.md#session-environment) मा सेट गरिन्छन्।
 
-## event र reconnect {#events}
+## घटना र पुनः जडान {#events}
 
-reconnect जवाफ हराएको send, delete, answer वा अन्य mutation दोहोर्‍याउने अनुमति होइन। पहिले परिणाम अवस्था जाँच्नुहोस्। recovery अपूर्ण हुँदा ज्ञात pending request र draft राखिन्छन्; [अनुमति](permissions.md) र [समस्या समाधान](troubleshooting.md) हेर्नुहोस्।
-
-## मर्मत र अपडेट {#maintenance}
-
-CodeNomad डेटा अलग राख्न `--config` का लागि छुट्टै डाइरेक्टरी प्रयोग गर्नुहोस्। एउटै डाइरेक्टरीमा फरक नामका YAML फाइलले `state.yaml`, `instances/`, `auth.json` र `remote-control-devices.json` साझा गर्छन्। OpenCode भण्डारण साझा नै रहन्छ। **सेटिङहरू → जानकारी → अपडेटहरू → अपडेट फिड** ले एपमा देखाइने अपडेटहरू निर्धारण गर्छ। स्ट्यान्डअलोन `upgrade` आदेशले पहिले फिड आर्गुमेन्ट, त्यसपछि मान्य `CODENOMAD_UPDATE_FEED` र अन्त्यमा स्थापित संस्करणको लेबल प्रयोग गर्छ।
-
-पोर्टेबल सर्भर म्यानुअल रूपमा अपडेट गर्न चलिरहेको प्रक्रिया रोक्नुहोस्। `codenomad-rs` बाइनरी र यसको `public/` डाइरेक्टरी एउटै रिलिजका फाइलले सँगै बदल्नुहोस्, वा एउटै स्रोत संशोधनबाट दुवै फेरि बनाउनुहोस्। चाहेको कन्फिगरेसन र फ्ल्यागसहित सर्भर फेरि सुरु गर्नुहोस्। साझा OpenCode सेवा हालकै संस्करणमा चलिरहन्छ। [हस्ताक्षरित प्रयोगकर्ता-सेवा स्थापना](../../../packages/server-rs/install/README.md) का लागि सेवा अपडेट प्रक्रिया प्रयोग गर्नुहोस्; त्यसले रिलिजहरू छुट्टाछुट्टै राख्छ। सक्रिय रिलिज र रोलब्याक लक्ष्य जस्ताको तस्तै राख्नुहोस्: ती डाइरेक्टरीमा यथास्थान अपडेट वा म्यानुअल प्रतिस्थापन नगर्नुहोस्।
-
-डेस्कटप र Android मर्मतका लागि [अपडेट](updates.md), स्रोत-build आदेशका लागि [स्रोतबाट build गर्नुहोस्](support.md#build-from-source), र प्रदायक योजना प्रयोगका लागि [प्रदायक](providers.md) हेर्नुहोस्।
+जडान टुटेपछि पठाउने, मेटाउने वा जवाफ दिने कार्य फेरि गर्नुअघि त्यो भइसक्यो कि जाँच्नुहोस्। मस्यौदा र बाँकी अनुरोध रहन्छन्। [अनुमति](permissions.md) र [समस्या समाधान](troubleshooting.md) हेर्नुहोस्।

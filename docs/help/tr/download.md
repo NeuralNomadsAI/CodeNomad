@@ -1,4 +1,4 @@
-# CodeNomad'i indirin
+# CodeNomad'ı indirin
 
 Ücretsiz ve açık kaynaklıdır (MIT). Masaüstü uygulaması `codenomad-rs` ile gelir ve OpenCode hizmetinize bağlanır. Önce [gereksinimleri](install.md#requirements) kontrol edin.
 
@@ -18,7 +18,7 @@ Masaüstünde otomatik düğme ve aşağıdaki tablo en son kararlı CodeNomad s
 | Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
 | iPhone ve iPad | [En son sürüm](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | İmzasız `CodeNomad-ios-<version>-unsigned.ipa`; bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
-Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
+Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar önizlemelerde web sayfalarını her sistemde açıp okuyabilir; [tıklama, yazma ve ekran görüntüsü alma](browser-sidecars.md#signins-automation) için Windows gerekir. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 
@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 Windows’ta kararlı sürümleri WinGet ile `winget install NeuralNomadsAI.CodeNomad` komutunu çalıştırarak veya yukarıdaki [yükleyici](#desktop) ile kurabilirsiniz.
 
-CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, ana bilgisayarda `codenomad-rs` aracını `public/` WebAssembly arayüz paketiyle başlatın:
+CodeNomad'ı bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, ana bilgisayarda `codenomad-rs` aracını `public/` WebAssembly arayüz paketiyle başlatın:
 
 ```sh
 codenomad-rs serve --generate-token
@@ -58,7 +58,7 @@ Windows’ta tek komutla kurulumdan sonra kullanıcı `PATH` değerini almak iç
 
 Yalnızca bu sayfadan veya [resmî sürümlerden](https://github.com/NeuralNomadsAI/CodeNomad/releases) indirin ve güvenilmeyen bir arşivi asla yalnızca bir uyarıyı atlamak için çalıştırmayın.
 
-- **Linux**: AppImage'ı çalıştırılabilir yapın (veya FUSE yoksa `--appimage-extract-and-run` ile çalıştırın); bkz. [Linux üzerine kurulum](install.md#linux-install).
+- **Linux**: AppImage'ı çalıştırılabilir yapın (veya FUSE yoksa `--appimage-extract-and-run` ile çalıştırın); bkz. [Linux'ta kurulum](install.md#linux-install).
 - **macOS**: `CodeNomad.app` uygulamasını çıkarın; macOS ilk başlatmayı engellerse bkz. [macOS karantinası](troubleshooting.md#macos-quarantine).
 - **Android**: APK'yı kurun ve ana bilgisayarınızla eşleştirin. Dosya adı `-debug.apk` ile biten önizleme sürümlerinde güncellemeleri elle kurun. Bkz. [Android uygulaması](mobile.md#android-app).
-- **Sunucu ana makinesi**: [Gereksinimlere](install.md#requirements) göre Git ve uyumlu OpenCode CLI kurun. Masaüstünde [ilk başlatmada OpenCode’u seçin](install.md#first-launch).
+- **Sunucu bilgisayarı**: [Gereksinimlere](install.md#requirements) göre Git ve uyumlu OpenCode CLI kurun. Masaüstü kullanıcıları [OpenCode’u ilk başlatmada seçebilir](install.md#first-launch).

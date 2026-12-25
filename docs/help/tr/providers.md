@@ -1,127 +1,117 @@
 # Sağlayıcılar ve hesaplar
 
-Sağlayıcı kimlik doğrulaması, tarayıcı cihazına veya bir CodeNomad projesine değil, bağlı OpenCode hizmetine aittir. Model görüntüleme tercihleri, abonelik kotaları ve web arama seçeneklerinin farklı kapsamları vardır.
+Modellerinizi çalıştıran hizmetleri bağlayın, sonra ne kadar kullanım hakkınız kaldığını takip edin. Oturum açma bilgilerini OpenCode sunucusu kaydeder; bu yüzden tüm projelerinize ve onu kullanan diğer uygulamalara uygulanır.
 
-## Bir modeli veya arama sağlayıcısını bağlayın {#connect}
+## Bir model veya arama sağlayıcısı bağlayın {#connect}
 
-1. Çalışma alanı açıp **Ayarlar → Provider'lar** yoluna gidin. **Modeller** açık olarak başlar; arama sağlayıcıları için **Web araması** bölümünü genişletin. **Görseller** görsel ayarlarını içerir. **Ses** ise [ses sağlayıcılarını](#voice) içerir.
-2. O grupta **Provider seç** öğesini, ardından **Bağlan** öğesini seçin. Aşağıda zaten listelenen bir model sağlayıcısının ilk bağlantısı için de kendi satırındaki **Hesap ekle** (+) öğesini kullanın.
-3. Model sağlayıcısı için sunulan yerel **Kimlik doğrulama yöntemi** öğesini tamamlayın: API anahtarı, OAuth veya komut. OAuth için **Yetkilendirme sayfasını aç** öğesini kullanın ve yalnızca istendiğinde bir yetkilendirme kodu gönderin. Arama sağlayıcıları API anahtarıyla bağlanır.
-4. Tamamlandıktan sonra yapılandırılmış sağlayıcı satırını kontrol edin.
+1. Bir klasör açıkken **Ayarlar → Sağlayıcılar** bölümünü açın.
+2. **Modeller** altında **Sağlayıcı seç** listesinden bir sağlayıcı seçin, sonra **Bağlan** seçeneğini seçin.
+3. İstenirse bir **Kimlik doğrulama yöntemi** seçin: API anahtarı, OAuth veya komut. OAuth için **Yetkilendirme sayfasını aç** seçeneğini kullanın; yalnızca istenirse bir kod yapıştırın.
+4. Bir konuşmada **Model** seçicisini açın ve bir model seçin.
 
-Yalnızca arama entegrasyonları **Modeller** altında değil, **Web araması** altında görünür. Kimlik doğrulamanın kaydedilmesi bir model seçmez veya varsayılan arama sağlayıcısını değiştirmez. API anahtarları ve OAuth kimlik bilgileri, etkin OpenCode sunucusu tarafından kaydedilir. Tarayıcı, kayıtlı kimlik bilgisi sırlarını değil, bağlantı meta verilerini alır. Ortam değişkenlerinden kaynaklanan bir bağlantı bu kullanıcı arayüzünde salt okunurdur: bağlantıyı burada kesmeye çalışmak yerine sahibi olduğu ortamı değiştirin.
+Yetkilendirme bağlantısını veya kodunu paylaşmayın. Ortam değişkeninden gelen bağlantı burada salt okunurdur: bunun yerine değişkeni değiştirin.
 
-Yetkilendirme bağlantısını veya kodunu teşhiste yayınlamayın.
+Arama sağlayıcıları aynı şekilde **Web araması** altında, bir API anahtarıyla bağlanır.
+
+## Hangi modelleri göreceğinizi seçin {#models}
+
+- **Model** seçicisinde adla arayın ve **Favorilere ekle** seçeneğini kullanın. Favoriler ve son kullanılan modeller önce gelir.
+- Listeyi kısaltmak için bir sağlayıcının yanındaki **Modelleri yönet** seçeneğini seçin ve kutuların işaretini kaldırın. **Tümünü göster** hepsini geri getirir. Modeller yalnızca CodeNomad'da gizlenir.
+- Bazı modeller, modelin yanından seçilen **Düşünme** düzeyleri sunar. Sonraki mesajlarınıza uygulanır.
 
 ## Hesapları seçin ve yönetin {#accounts}
 
-1. Sağlayıcının satırında, kayıtlı bir kimlik bilgisini seçmek için **Etkin hesap** öğesini kullanın.
-2. Başka bir bağlantının kimliğini doğrulamak için **Hesap ekle** öğesini kullanın.
-3. Farklı bir kayıtlı hesabı yönetmek için önce hesabı seçin, ardından **Hesabı yeniden adlandır** veya **Hesabı kaldır** öğesini kullanın. Yeniden adlandırma **Hesap adı** ve **Kaydet** öğesini kullanır; **Hesabı kaldır** onay istemeden hemen uygulanır.
+Bir sağlayıcı için birkaç oturum açma kaydedebilirsiniz.
 
-Seçme, yeniden adlandırma ve kaldırma, diğer projeler ve istemciler de dahil olmak üzere OpenCode hizmeti genelindeki entegrasyonu etkiler. Bir kimlik bilgisinin kaldırılması, bu istemcilerin kimlik doğrulaması olmadan kalmasına neden olabilir; konuşma geçmişini silmez veya sağlayıcının uzak hesabını iptal etmez. Ortam bağlantıları, yazılabilir kayıtlı kimlik bilgileri olarak seçilemez veya buradan kaldırılamaz.
+- **Hesap ekle** (+) bir tane ekler.
+- **Etkin hesap** kullanılanı seçer.
+- **Hesabı yeniden adlandır** ve **Hesabı kaldır** etkin hesaba uygulanır.
+
+**Hesabı kaldır** onay sormadan hemen işler. Buradaki bir değişiklik, bu OpenCode sunucusunu kullanan tüm projelere ve uygulamalara uygulanır. Bir oturum açmayı kaldırmak konuşmalarınızı veya sağlayıcıdaki hesabınızı silmez.
 
 ### Otomatik seçim sınırları {#automatic-selection}
 
-Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı otomatik seç**, CodeNomad üzerinden sonraki istem/özel komut kabulünden önce kota tabanlı seçimi etkinleştirir. Ayar CodeNomad yapılandırmasında entegrasyon başınadır; sonuçtaki hesap seçimi hizmet genelindedir.
+**Hesabı otomatik seç**, bir sağlayıcının iki kayıtlı hesabı olduğunda ve bunu desteklediğinde görünür. CodeNomad bu durumda kotalar tükendikçe başka bir hesaba geçer.
 
-| Uygun entegrasyon | Uygun hesap türü |
+| Sağlayıcı | Arasında geçiş yapabildiği hesaplar |
 | --- | --- |
-| OpenAI / Codex | Codex tarayıcı/cihaz OAuth abonelik hesapları; OpenAI kullandıkça öde anahtarları veya kullanım verisini OpenAI'ın sağlamadığı ChatGPT oturum açma yöntemi değil. |
-| OpenCode Go | Go anahtarı veya **yalnızca Go sağlayıcısı** için kullanılan OpenCode Console girişi/anahtarı; ücretli Console modelleri elle seçilir. |
-| Anthropic | OpenCode'un Claude Pro/Max OAuth girişi; Claude Code girişi **değil**. |
-| Google | OpenCode'un `gemini-cli` veya `antigravity` OAuth girişi (Antigravity kayıtlı bir proje gerektirir); kota model veya model ailesine göre kontrol edilir. |
-| GitHub Copilot | Okunabilir premium istek kotasına sahip OAuth; kurumsal uç nokta kimlik bilgileri okunabilir aday değildir. |
-| Kodlama planları | Anahtar tabanlı `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
+| OpenAI | Codex aboneliği oturumları (API anahtarları veya kullanım rakamı olmayan ChatGPT oturumu değil) |
+| OpenCode Go | Go anahtarları veya yalnızca Go için OpenCode Console oturumları ve anahtarları |
+| Anthropic | OpenCode'un Claude Pro/Max oturumu (Claude Code oturumu değil) |
+| Google | `gemini-cli` veya `antigravity` oturumları; kota model ailesine göre kontrol edilir |
+| GitHub Copilot | Okunabilir premium istekleri olan oturumlar (Enterprise değil) |
+| Kodlama planları | Z.AI, Zhipu AI, Kimi for Coding ve MiniMax anahtarları |
 
-İstemden veya özel komuttan önce ve kota reddinden sonra CodeNomad yalnızca dolmuş bir hesaptan geçiş yapar. Bir turun her adımının sonunda, geçerli hesabın bir penceresi %95 dolduğunda da %95'in altındaki bir hesaba geçer. Böyle bir hesap yoksa geçerli hesabı sonuna kadar kullanır, ardından kotası kalan sıradaki hesabı alır. %95 veya üzerindeyken sizin seçtiğiniz hesap, dolana kadar korunur. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir. Bu sağlayıcıda üç veya daha fazla konuşma çalışırken eşik %95 yerine %90'dır.
+- CodeNomad, kotası dolan bir hesaptan bir sonraki mesajınızdan önce veya bir kota reddinden sonra ayrılır.
+- Ajan çalışırken, kota penceresinin %95'ine ulaşan bir hesaptan da ayrılır; o sağlayıcıda üç veya daha fazla konuşma varsa bu sınır %90'dır. Bu sınırın üzerindeyken kendiniz seçtiğiniz hesap, dolana kadar kullanılır.
+- Kalan kotası bilinmeyen bir hesap OpenCode Go, Console, Anthropic ve Google için denenebilir.
 
-Bir tur kota reddiyle durduğunda ve 26 saat içinde bir sıfırlama duyurulduğunda CodeNomad konuşmayı o saatte bir kez yeniden başlatır. **Hesabı otomatik seç** seçeneğini destekleyen bir sağlayıcıda bu seçenek açık olmalıdır; yerleşik veya eklentiden gelen diğer sağlayıcılar ayar gerektirmez. Saat, sağlayıcının kullanım bilgisinden veya hatasından alınır. O zamana kadar konuşmadaki bir bildirim bu saati gösterir; **İptal** yeniden başlatmayı iptal eder. CodeNomad alt aracı veya Mission konuşmasını, sizin durdurduğunuz bir turu, o zamandan beri bir şey olmuş ya da modeli değişmiş bir konuşmayı asla yeniden başlatmaz. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
+### Kota tükendikten sonra {#quota-restart}
 
-**Hesabı otomatik seç** açıkken CodeNomad, OpenCode'un yeni bir denemeden önceki beklemesi sırasında da hesabı değiştirir. Bekleme süresi aynı kalır: yeni hesabı hemen kullanmak için turu durdurup yeniden gönderin. Bir tur kota reddiyle başarısız olduğunda hesabı değiştirir ve görünür bir mesaj olmadan konuşmayı bir kez yeniden başlatır.
+Konuşma **Kota tükendi** gösterir. Sıfırlamanın 26 saat içinde olacağı bildirilmişse CodeNomad konuşmayı o anda yeniden başlatır; bildirimdeki **İptal** bunu durdurur. Yukarıdaki tablodaki sağlayıcılar için **Hesabı otomatik seç** açık olmalıdır; bu iki kayıtlı hesap gerektirir. Diğerleri için hiçbir şey gerekmez.
 
-Kota tükendiğinde oturum başlığında **Kota tükendi** ve geri sayım görünür. İleti alanının üstünde bir sonraki otomatik denemenin yerel saati ve biliniyorsa sağlayıcının adı gösterilir. Bekleme bitince bildirim kaybolur ve konuşma geçmişine kaydedilmez.
+**Hesabı otomatik seç** açıkken başka bir hesap boştaysa hemen geçer ve yeniden başlatır.
 
-## Model görünürlüğü, favoriler ve Düşünme {#models}
+Alt ajanlar, Görev konuşmaları, durdurduğunuz turlar ve bu arada devam etmiş konuşmalar yeniden başlatılmaz. Bir hatadan sonra bir şeyi yeniden göndermeden önce konuşmayı kontrol edin.
 
-1. Model sağlayıcının yanında **Modelleri yönet** öğesini seçin.
-2. Ada veya kimliğe göre arayın ve her modelin görünürlüğünü kendi onay kutusuyla değiştirin. **Tümünü göster** ve **Tümünü gizle** sağlayıcının seçim listesinin tamamını etkiler.
-3. Bir konuşmanın **Model** seçicisinde model adı, sağlayıcı adı veya `provider_id/model_id` ile arama yapın ve **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır. Arama alanı boşken ve yalnızca favoriler filtresi kapalıyken uygun modeller tek bir satırda önce **Favoriler**, ardından **Son kullanılanlar** (en son seçilen üstte), sonra da sağlayıcı grupları altında listelenir; gizli veya mevcut olmayan modeller gösterilmez ve kullanılamayan geçerli model kendi sağlayıcı grubunda kalır. Bir arama sorgusu giriliyken yalnızca favoriler anahtarı devre dışıdır (değiştirmek için aramayı temizleyin) ve geçerli model görünmeye devam eder.
-4. Seçilen modelin sunduğu varyantlar için ileti düzenleyicisinde **Düşünme** öğesini kullanın.
+## Kullanım, token sayıları ve süresi dolmuş oturumlar {#usage}
 
-Görünürlük ve sık kullanılanlar, CodeNomad'in seçicilerini düzenler; modelleri kaldırmaz, kimlik bilgilerini kaldırmaz veya diğer OpenCode istemcilerinin bunları kullanmasını engellemez. Düşünme, zaten konuşma dökümünde bulunan akıl yürütmenin görünürlüğünü değil, sonraki gönderimler için bir model çeşidi seçer. Gizli modelleri **Modelleri yönet → Tümünü göster** ile geri yükleyin.
+Sağ paneldeki **Kullanım**, açık konuşmanın sağlayıcısının bildirdiği kota pencerelerini, sıfırlama zamanlarını ve bakiyeleri gösterir. Bir değerin olmaması, sıfır kullanım veya kalan kapasite anlamına gelmez; mesajların altında gösterilen token maliyetleri faturanız değildir.
 
-## Kullanım, belirteç sayıları ve süresi dolmuş oturum açma bilgileri {#usage}
+**Ayarlar → Gelişmiş → Sağlayıcı kredi bakiyesi** (varsayılan olarak kapalı) kredi bakiyelerini ekler.
 
-Etkin görüşmenin sağlayıcı planı pencereleri, sıfırlama süreleri ve desteklenen bakiyeler için sağ paneldeki **Kullanım** öğesini kullanın. Bu sağlayıcı okumaları, mesaj başına **Tokenlar** ve maliyet tahminlerinden farklıdır: abonelik kotası, görünür konuşma dökümünden hesaplanan bir fatura değildir. Eksik, eski veya bilinmeyen bir okuma, sıfır kullanım veya kalan kapasitenin kanıtı değildir. **Ayarlar → Gelişmiş** içindeki **Sağlayıcı kredi bakiyesi** ek bakiye ekranını kontrol eder.
+Google'ın [Antigravity SSS](https://antigravity.google/docs/faq/) sayfası, Antigravity oturumuyla üçüncü taraf yazılım kullanmanın koşullarını ihlal ettiğini ve hesabın askıya alınmasına veya sonlandırılmasına yol açabileceğini belirtir.
 
-Google'ın [Antigravity SSS](https://antigravity.google/docs/faq/) sayfası, Antigravity girişiyle üçüncü taraf yazılım kullanmanın hizmet koşullarını ihlal ettiğini ve hesabın askıya alınmasına veya kapatılmasına yol açabileceğini belirtir.
+### Bazı sağlayıcıların gösterdikleri {#usage-details}
 
-`opencode` entegrasyonunun ücretli modellerinde **OpenCode Console**, Console'un bildirdiği şekilde **24 saat**, **7 gün** ve **30 gün** için **İstekler** gösterir. **Modele göre istekler · 30 gün** her modeli sağlayıcısıyla listeler. Sayaçlar bağlı Console hesabını kapsar ve sayılar uygulamanın diline göre biçimlendirilir. **Hizmet hesabı bütçeleri** altında **Bütçeler kullanılamıyor.** görünür. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. OpenCode Go kendi kota okuyucusunu kullanır.
-
-Geçersiz veya süresi dolmuş Console OAuth bağlantısını, API anahtarı da kayıtlı olsa bile sahibi üzerinden düzeltin.
-
-Console bağlantı hatasında (401 veya 403) **Ayarlar → Provider'lar** altında oturum açmayı, kuruluş kimliğini ve **Usage › Read** iznini kontrol edin, ardından **Kullanım** bölümünü yenileyin. OAuth için `https://opencode.ai/console` gerekir.
-
-Ücretsiz OpenCode modellerinde (`big-pickle` ve kimliği `-free` ile biten modeller) **Kullanım** tek bir çubuk gösterir: bağlı Console hesabının Console'a göre son 24 saatteki ücretsiz istekleri, **800** referansıyla karşılaştırılır; gerçek sınırlar değişebilir. Sayaç hesabın diğer istemcilerini de kapsar ve sıfırlanma zamanı yoktur. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. Ücretsiz model isteklerini izlemek için **Ayarlar → Provider'lar** üzerinden OpenCode Console'u bağlayın.
-
-Ücretsiz kullanım ve ücretli Console sayaçları yalnızca görüntüleme içindir; otomatik hesap seçimi ayrı okuyucular ve kurallar kullanır.
-
-OpenAI, ChatGPT oturum açma yöntemlerinden biri için kullanım verisi sağlamaz: Kullanım, kota pencereleri göstermek yerine bunu belirtir. ChatGPT'de uygulama kullanımını incelemek ve planınıza ve kredilerinize erişimi yönetmek için [ChatGPT kullanımını görüntüle](https://chatgpt.com/settings/usage) seçeneğini kullanın.
-
-Claude, `anthropic`/`claude` üzerinden OpenCode'un Anthropic OAuth oturumunu kullanır. **Claude Agent** (`claude-agent`) ve `claude-code`, bu bilgisayardaki Claude Code oturumunu okur (`CLAUDE_CODE_OAUTH_TOKEN`, yoksa `CLAUDE_CONFIG_DIR` veya `~/.claude`); bu oturum Claude Agent'ın kullandığı hesaptan farklı olabilir.
-
-OpenRouter **Anahtar sınırı**, anahtarın harcama sınırına göre kalan USD tutarını gösterir; sınırı olmayan anahtarda bu satır bulunmaz. Kullanım, yol öneki dahil sağlayıcının yapılandırılmış `baseURL` değerini, yoksa `https://openrouter.ai/api/v1` adresini kullanır. Kimlik bilgisi, açık port, sorgu veya parça içermeyen, herkese açık bir HTTPS ana makine adı kullanın; IP adresleri ve localhost reddedilir. Geçersiz URL veya `/key` içermeyen ağ geçidi kullanımı erişilemez kılar; anahtar yapılandırılmış hedefte kalır ve yönlendirmeler reddedilir.
-
-GitHub Copilot **Kullanım**, tüketimi **kullanılan / sınır kullanıldı** biçiminde, GitHub sağladığında ise sınırsız havuzdaki tüketilen kredileri gösterir; aksi halde **Sınırsız** gösterilir. Enterprise bağlantıları, kayıtlı bağlantının ana makinesinden veya HTTPS kök URL'sinden `https://api.<host>/copilot_internal/user` adresini kullanır. Kimlik bilgisi, açık port (`:443` dahil), `/` ötesinde yol, sorgu veya parça içermeyen tam bir ana makine adı kullanın; IP adresleri ve localhost, belirteç gönderilmeden reddedilir. Yönlendirmeler reddedilir. Enterprise bağlantıları otomatik hesap seçiminin dışında kalır.
-
-Kimi, `kimi-code-plan-cn`, `kimi-code-plan-global`, `kimi-for-coding` ve `kimi` kimliklerini destekler. Kullanılabilir beş saatlik, haftalık, **Aylık** ve **Aylık kodlama** sınırları kullanılan yüzdeyi gösterir.
-
-Aylık sınırlar sağlayıcının sıfırlama tarihini izler; herhangi bir aylık sınırı tükenen `kimi-for-coding` hesabı, daha kısa bir pencerede kapasite kalsa bile otomatik seçim için kullanılamaz.
-
-OpenCode Go API anahtarları kullanılabilir tüketim yüzdelerini ve sıfırlama zamanlarını gösterir. OpenCode Console oturumu, faturalandırma izinleri uygunsa cüzdan bakiyesini de USD olarak okur. Bu ayrı bakiyeyi göstermek için **Sağlayıcı kredi bakiyesi** seçeneğini açın (varsayılan olarak kapalıdır); Go kotaları ve Extra Usage ayrı kalır. Yalnızca bakiye varsa otomatik seçim kotayı bilinmiyor olarak tutar.
-
-**Kullanım bilgisi geçici olarak kullanılamıyor.** veya **OpenCode Console'a ulaşılamıyor.** için ağ bağlantısını kontrol edip **Kullanım** bölümünü yenileyin.
-
-OpenCode Go anahtarının süresi dolduysa [OpenCode Console](https://opencode.ai/console/login) içindeki **Account → Personal API keys** altında yeni bir anahtar oluşturup sağlayıcı bağlantısı üzerinden kayıtlı anahtarı değiştirin.
-
-### İsteğe bağlı kullanım ortamı değişkenleri {#usage-environment}
-
-Aşağıdaki değişkenlerle güncel bir Cursor erişim belirteci sağlayın. Enterprise okumaları takımın pano verilerini okuma izni gerektirir; [Yönetici API'si](https://cursor.com/docs/account/teams/admin-api) ayrı bir yönetim anahtarı kullanır. Süresi dolmuş belirteci güncelleyin ve arka ucu güncel ortamla yeniden başlatın.
-
-Başlatmadan önce bu değişkenleri **CodeNomad sunucusunun** ortamında ayarlayın. Değişiklikleri uygulamak için bu sunucuyu yeniden başlatın.
-
-| Kullanım entegrasyonu | Ortam değişkeni |
+| Sağlayıcı | Bilmeniz gereken |
 | --- | --- |
-| Cursor | `CURSOR_ACCESS_TOKEN`, yoksa `CURSOR_TOKEN` |
+| OpenCode Console | 24 saatlik, 7 günlük ve 30 günlük istekler, ardından modele göre dağılım. |
+| Ücretsiz OpenCode modelleri | 800'lük bir referansa karşı son 24 saatteki ücretsiz istekleriniz; gerçek sınır farklı olabilir. |
+| OpenAI | ChatGPT ile oturum açma yöntemlerinden birinde kullanım rakamı yoktur: **ChatGPT kullanımını görüntüle** seçeneğini seçin. |
+| Claude | `anthropic`, OpenCode'un oturumunu okur. `claude-agent` ve `claude-code`, CodeNomad'ı çalıştıran bilgisayardaki Claude Code oturumunu okur; bu başka bir hesap olabilir. |
+| OpenRouter | **Anahtar sınırı** yalnızca harcama sınırı olan bir anahtarda görünür. Özel temel URL herkese açık bir HTTPS adresi olmalıdır. |
+| GitHub Copilot | Kullanılan ve toplam hak veya **Sınırsız**. |
+| Kimi | Beş saatlik, haftalık ve aylık sınırlar. |
+
+- OpenCode Console'dan 401 veya 403 alırsanız oturum açmayı, organizasyon kimliğini ve **Usage > Read** iznini kontrol edin.
+- Süresi dolmuş bir OpenCode Go anahtarı için [OpenCode Console](https://opencode.ai/console/login) içinde **Account → Personal API keys** altında yeni bir tane oluşturup yeniden bağlayın.
+- **Kullanım bilgisi geçici olarak kullanılamıyor.** veya **OpenCode Console'a ulaşılamıyor.** için ağı kontrol edip yenileyin.
+
+### İsteğe bağlı kullanım ortam değişkenleri {#usage-environment}
+
+Bazı kullanım değerleri için CodeNomad sunucusu başlamadan önce ayarlanmış bir değişken gerekir. Değişiklikten sonra sunucuyu yeniden başlatın.
+
+| Kullanım | Değişken |
+| --- | --- |
+| Cursor | `CURSOR_ACCESS_TOKEN` veya `CURSOR_TOKEN` |
 | Ollama Cloud | `OLLAMA_CLOUD_COOKIE` |
-| OpenCode Go ek kullanımı | `OPENCODE_GO_WORKSPACE_ID` ve `OPENCODE_GO_AUTH_COOKIE` birlikte |
-| ZenMux | `ZENMUX_PLATFORM_API_KEY` — çıkarım anahtarından farklı platform anahtarı |
+| OpenCode Go (ek kullanım) | Birlikte `OPENCODE_GO_WORKSPACE_ID` ve `OPENCODE_GO_AUTH_COOKIE` |
+| ZenMux | `ZENMUX_PLATFORM_API_KEY` (modeller için kullanılan anahtar değil) |
 | exe.dev | `EXE_DEV_USAGE_TOKEN` |
-| Command Code | Native kimlik bilgisi yoksa `COMMAND_CODE_API_KEY` kullanılır |
+| Command Code | Kayıtlı oturum yoksa `COMMAND_CODE_API_KEY` |
 
-Belirteçleri/çerezleri kabuk geçmişinden, ekran görüntülerinden ve raporlardan uzak tutun.
+Cursor ekip kullanımı için hesabınızın ekip panosunu okuma izni olmalıdır. Token ve çerezleri kabuk geçmişinden, ekran görüntülerinden ve raporlardan uzak tutun.
 
-## Web araması varsayılanı ve Proje geçersiz kılma {#web-search}
+## Web araması varsayılanı ve proje geçersiz kılması {#web-search}
 
-1. **Ayarlar → Provider'lar** bölümünde **Web araması** grubunu genişletin ve gerekiyorsa arama entegrasyonunu API anahtarıyla bağlayın.
-2. Genel yapılandırma için **Varsayılan arama** öğesini seçin.
-3. Etkin Location için geçersiz kılmak üzere **Geçerli proje için** öğesini kullanın. Etkili sonucu içeren **Bu projede arama** bilgisini görmek için bu seçicinin üzerine gelin veya odaklanın.
+1. **Ayarlar → Sağlayıcılar** bölümünde **Web araması** kısmını açın ve anahtar gerekiyorsa bir arama sağlayıcısı bağlayın.
+2. Tüm projeler için **Varsayılan arama** seçeneğini belirleyin.
+3. Tek bir proje için geçersiz kılmak üzere **Geçerli proje için** seçeneğini kullanın.
 
-Değişiklikler otomatik olarak kaydedilir. **Varsayılan / devralınan**, devralınan yapılandırmayı veya kaydedilen yerel seçimi kullanır; Proje geçersiz kılma Global'e galip gelir. **Devre dışı** seçilen kapsamda aramayı kapatır; **Otomatik sağlayıcı**, yerel otomatik sağlayıcı seçimi talep ediyor. **Bağlantıyı kes** kayıtlı bir arama anahtarını kaldırır; bir ortam değişkeninden sağlanan bağlantı salt okunur olarak etiketlenir ve **Bağlantıyı kes** eylemi yoktur.
-
-Arama kimlik bilgileri, sağlayıcı seçimi Proje kapsamında olsa bile hizmet geneli olarak kalır. Bir anahtarın kaydedilmesi, onu arama varsayılanı olarak seçmez. Yerel yapılandırma ayrıntıları için, bkz. [OpenCode belgeleri](https://opencode.ai/v2/docs/) ve [OpenCode kurulumu](opencode.md).
+Değişiklikler kendiliğinden kaydedilir. **Devre dışı** aramayı kapatır, **Otomatik sağlayıcı** seçimi OpenCode'a bırakır, **Varsayılan / devralınan** başka yerde yapılandırılanı korur. Bir anahtarı kaydetmek onu seçmez; anahtarlar tüm projelerde ortaktır. **Bağlantıyı kes** kayıtlı bir anahtarı kaldırır.
 
 ## Ses sağlayıcıları {#voice}
 
-**Ayarlar → Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI**, **Gemini** ve eklediğiniz OpenAI konuşma API'siyle uyumlu hizmetler; anahtar durumu, yapabildikleri ve eylemleriyle listelenir. Ekleme ve düzenleme bir iletişim kutusu açar; anahtarı temizlemek veya hizmeti kaldırmak önce onay ister. Bunlar CodeNomad sunucu ayarlarıdır, açık proje olmadan da kullanılabilir ve [Ses](voice.md#configure) aralarından seçim yapar.
+**Ayarlar → Sağlayıcılar** içindeki **Ses** altında OpenAI, Gemini veya OpenAI konuşma API'siyle uyumlu bir hizmet ekleyin. Bunlar CodeNomad sunucu ayarlarıdır ve açık proje gerektirmez. Hangisinin kullanılacağını [Ses](voice.md#configure) bölümü belirler.
 
-## Görsel oluşturma ve saklama {#images}
+## Görsel oluşturma ve depolama {#images}
 
-1. **Ayarlar → Provider'lar** içinde **Görseller** bölümünü genişletin.
-2. Siz değiştirmedikçe **Görsel oluşturma** **Açık, otomatik model** durumundadır: bunun yerine bağlı sağlayıcılarınızın sunduğu görsel modellerinden birini ya da Global yapılandırmada kapatmak için **Kapalı** seçeneğini seçin.
-3. Eklenen veya oluşturulan her görselin, onu kullanan her mesajın içinde değil yalnızca bir kez saklanması için **Görselleri bir kez sakla** seçeneğini işaretleyin.
+**Ayarlar → Sağlayıcılar** içinde **Görseller** bölümünü açın. İki ayar da tüm projelere uygulanır.
 
-Değişiklikler Global OpenCode yapılandırmasına otomatik kaydedilir ve tüm projelere uygulanır. İkisi de deneysel OpenCode özellikleridir: **Görseller** yalnızca bağlı OpenCode sürümünün desteklediği ayarları gösterir. Ajanlar görsel aracını yalnızca bağlı bir sağlayıcı görsel modeli sunduğu sürece alır. **Görselleri bir kez sakla** yeni mesajlara uygulanır. **Görselleri bir kez sakla** ayarını projenin kendi OpenCode yapılandırma dosyası belirliyorsa, kutu orada geçerli olan değeri gösterir ve kaydetmek değeri o dosyaya da yazar. Kaydetmek diğer OpenCode ayarlarını gizleyecekse, **Görseller** salt okunur kalır; seçenekleri uyarının araç ipucunda belirtilen yapılandırma dosyasında değiştirin.
+- **Görsel oluşturma**, **Açık, otomatik model** durumundadır. Bir model veya **Kapalı** seçin. Ajanlar görsel aracını yalnızca bağlı bir sağlayıcı görsel modeli sunarken alır.
+- **Görselleri bir kez sakla**, her yeni eklenen veya üretilen görselin, her mesajda bir kopya yerine tek kopyasını tutar.
 
-Görselleri ayrı bir sohbette oluşturmak, karşılaştırmak ve iyileştirmek için [Design uzantısıyla görsel oluşturun](extensions.md#design) bölümüne bakın.
+İkisi de deneysel OpenCode özelliğidir ve yalnızca OpenCode sürümünüz destekliyorsa gösterilir. Başka bir yapılandırma dosyası öncelik alıyorsa veya kaydetmek diğer ayarları gizleyecekse **Görseller** hangi dosyayı değiştireceğinizi söyler.
+
+Bir konuşmada görsel oluşturup iyileştirmek için [Design uzantısı](extensions.md#design) bölümüne bakın.

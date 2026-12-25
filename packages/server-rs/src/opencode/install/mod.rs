@@ -9,7 +9,11 @@ pub mod npmrc;
 pub mod package;
 pub mod plan;
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
@@ -305,6 +309,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
         return Err(Error::failed("Installed OpenCode version verification failed"));
     }
     layout::register_path(&prefix.commands()).await?;
+    PATH_REGISTERED.store(true, Ordering::Relaxed);
     Ok(installed(prefix))
 }
 
@@ -395,6 +400,13 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
     }
     let names = tried.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(" or ");
     Err(Error::failed(format!("Failed to install OpenCode. Try manually installing {names}.")))
+}
+
+/// This process keeps the PATH it started with, so it cannot see the registration there.
+static PATH_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn path_registered() -> bool {
+    PATH_REGISTERED.load(Ordering::Relaxed)
 }
 
 /// One update at a time in this process (`inFlightUpgrades`); the lock fences other processes.
