@@ -64,6 +64,16 @@ impl Sizes {
         size
     }
 
+    /// Reserves nothing more for the picture of `storage_key`, and returns its slot.
+    pub(super) fn forget(&self, storage_key: &str) -> u64 {
+        let slot = slot(storage_key);
+        let mut known = self.known.borrow_mut();
+        if let Some(known) = known.iter_mut().find(|known| known.slot == slot) {
+            known.pixels = None;
+        }
+        slot
+    }
+
     /// The sizes of the pictures drawn in the message row `row`, by slot.
     pub(super) fn of(&self, row: &str) -> Vec<(u64, [u32; 2])> {
         self.known

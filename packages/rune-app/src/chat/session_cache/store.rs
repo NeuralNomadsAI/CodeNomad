@@ -446,11 +446,29 @@ impl Cache {
         }
     }
 
-    /// The size saved for the picture of `storage_key`.
-    pub(in crate::chat) fn saved_size(&self, storage_key: &str) -> Option<[u32; 2]> {
+    /// The size saved for the picture of `storage_key`, in the conversation `session`.
+    pub(super) fn saved_size_in(&self, session: &str, storage_key: &str) -> Option<[u32; 2]> {
+        let mut entries = self.entries.iter().rev();
+        let entry = entries.find(|entry| entry.scope.session == session)?;
         let wanted = slot(storage_key);
-        let mut sizes = self.entries.iter().flat_map(|entry| &entry.sizes);
+        let mut sizes = entry.sizes.iter();
         sizes.find(|kept| kept.0 == wanted).map(|kept| kept.1)
+    }
+
+    /// A picture which cannot be drawn has no place to reserve.
+    pub(in crate::chat) fn forget_size(&mut self, slot: u64) {
+        let mut forgotten = false;
+        for entry in &mut self.entries {
+            let before = entry.sizes.len();
+            entry.sizes.retain(|kept| kept.0 != slot);
+            forgotten |= entry.sizes.len() != before;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if forgotten {
+            self.disk.changed();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = forgotten;
     }
 
     /// Keeps where a conversation was read and nothing of it: no row, identity or fence comes in.

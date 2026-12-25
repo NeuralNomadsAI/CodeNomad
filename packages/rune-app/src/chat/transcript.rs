@@ -197,8 +197,18 @@ pub fn rows(s: &State, touch: bool) -> El {
         pending.len(),
         &s.input_scope,
     );
-    let estimates_version =
-        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint);
+    let settling = s.transcript_display.reading().restore_settling();
+    let restoring = s
+        .reader
+        .as_ref()
+        .and_then(|reader| reader.restoring_place(settling));
+    // Estimates are kept until their version changes: a place to restore renews them.
+    let estimates_version = (
+        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint),
+        restoring
+            .as_ref()
+            .map(|(id, depth)| (id.clone(), depth.to_bits())),
+    );
     let groups_est = groups.clone();
     let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
     transcript::message_rows_with_estimates(
@@ -222,11 +232,13 @@ pub fn rows(s: &State, touch: bool) -> El {
                 .flatten()
                 .and_then(|row| {
                     // A row not yet measured is placed from its estimate: one shorter than the
-                    // depth to restore would land the view past it.
-                    let depth = s.reader.as_ref().and_then(|r| r.kept_depth(&row.id));
-                    depth.map(|depth| depth + 1.0).or_else(|| {
-                        row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
-                    })
+                    // depth to restore would land the view past it. A row painting nothing stays so.
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo).or_else(
+                        || {
+                            let (id, depth) = restoring.as_ref()?;
+                            (*id == row.id).then_some(depth + 1.0)
+                        },
+                    )
                 })
         },
         estimates_version,

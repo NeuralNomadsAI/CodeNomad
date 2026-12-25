@@ -9,11 +9,15 @@ use serde_json::{Value, json};
 
 pub(crate) const FILE: &str = crate::platform::storage::TRANSCRIPTS_CACHE_FILE;
 const FILE_BYTES: usize = 1024 * 1024;
+/// Further from the top of its message than any layout reaches.
+const MAX_OFFSET: f64 = 1e7;
 
 #[derive(Default)]
 pub(super) struct Disk {
     started: bool,
     dirty: bool,
+    /// Text left the cache: the file is written without waiting for the view to stop.
+    removed: bool,
     loading: Option<Receiver<Vec<Entry>>>,
     saving: Option<Receiver<()>>,
     /// How many times the file was marked for writing.
@@ -37,6 +41,7 @@ impl Disk {
         // A pre-invalidation disk read can't restore erased rows.
         self.started = true;
         self.loading = None;
+        self.removed = true;
         self.changed();
     }
 }
@@ -167,10 +172,14 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
             let can_older = value[4].as_bool()?;
             let rows = value[5].as_array()?;
             let bookmark = match (value[8][0].as_str(), value[8][1].as_f64()) {
-                (Some(id), Some(offset)) if super::valid_row_id(id) => Bookmark::Message {
-                    id: id.into(),
-                    offset: offset as f32,
-                },
+                (Some(id), Some(offset))
+                    if super::valid_row_id(id) && offset.abs() <= MAX_OFFSET =>
+                {
+                    Bookmark::Message {
+                        id: id.into(),
+                        offset: offset as f32,
+                    }
+                }
                 _ => Bookmark::Latest,
             };
             if !scope.valid()
@@ -295,7 +304,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     }
     cache.drop_outdated_rows();
     let moving = cache.still_at - now;
-    if moving > 0.0 {
+    if moving > 0.0 && !cache.disk.removed {
         if cache.disk.dirty {
             tx.wake_after(std::time::Duration::from_secs_f64(moving));
         }
@@ -317,6 +326,7 @@ fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + S
     {
         cache.disk.writes += 1;
     }
+    cache.disk.removed = false;
     let payloads = DiskPayload::from_entries(&cache.entries);
     let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));
     async move {
@@ -335,17 +345,19 @@ pub(crate) fn flush(s: &mut State) {
         return;
     };
     let cache = &mut *s.session_snapshots;
-    let wait = std::time::Duration::from_secs(2);
+    // One budget for both waits: closing is held no longer.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
     // Writes are not ordered: one started beside an earlier one could be replaced by it.
     if let Some(saving) = cache.disk.saving.take()
-        && platform::block_on(async { tokio::time::timeout(wait, saving.recv()).await }).is_err()
+        && platform::block_on(async { tokio::time::timeout_at(deadline, saving.recv()).await })
+            .is_err()
     {
         return;
     }
     // Before the file was read, what is held would replace the other conversations in it.
     if cache.disk.started && cache.disk.loading.is_none() && std::mem::take(&mut cache.disk.dirty) {
         let write = save(cache, store);
-        let _ = platform::block_on(async { tokio::time::timeout(wait, write).await });
+        let _ = platform::block_on(async { tokio::time::timeout_at(deadline, write).await });
     }
 }
 
@@ -389,6 +401,12 @@ fn disk_keeps_only_bounded_scoped_prose() {
     assert_eq!(restored.get(&scope).unwrap().messages[0].body, body);
     assert!(decode(&vec![0; FILE_BYTES + 1]).is_empty());
     assert!(decode(br#"[["unknown"]]"#).is_empty());
+    // A place further than any layout reaches is not one.
+    let place = |offset| {
+        format!(r#"[["b","/c","ses-a","",false,[],null,null,["msg-1",{offset}]]]"#).into_bytes()
+    };
+    assert_eq!(decode(&place("-100")).len(), 1);
+    assert!(decode(&place("-1e300")).is_empty());
     restored.remove_session("owned", "ses-known");
     assert!(restored.get(&scope).is_none());
 }

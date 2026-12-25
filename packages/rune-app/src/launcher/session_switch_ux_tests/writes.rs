@@ -53,6 +53,14 @@ fn the_file_waits_for_the_scrolling_to_stop() {
         turns(&mut rt, start, 3, 500).await;
         assert_eq!(saved_at(&store, "ses-cold").await, Some(left));
 
+        // Text which is removed does not wait for the view to stop.
+        rt.update(|s, _| {
+            let workspace = s.transcript_display.scope().unwrap().1.to_owned();
+            s.session_snapshots.remove_session(&workspace, "ses-cold");
+        });
+        turns(&mut rt, start, 1, 500).await;
+        assert_eq!(saved_at(&store, "ses-cold").await, None);
+
         choose(&mut rt, start, "ses-cold").await;
         turns(&mut rt, start, 2, 100).await;
         (rt, store, server)

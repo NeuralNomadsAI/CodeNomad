@@ -257,6 +257,12 @@ fn held_message(bookmark: &crate::chat::reading::Bookmark) -> Option<&str> {
     }
 }
 
+/// The size saved for a picture of the conversation on screen.
+pub(in crate::chat) fn saved_size(s: &State, storage_key: &str) -> Option<[u32; 2]> {
+    let (_, _, session) = s.transcript_display.scope()?;
+    s.session_snapshots.saved_size_in(session, storage_key)
+}
+
 /// Records `place`, and the sizes of the pictures its message holds.
 fn record(s: &mut State, place: Place) {
     // For an undone message only the position stays.

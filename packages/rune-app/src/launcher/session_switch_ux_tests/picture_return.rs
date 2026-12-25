@@ -201,5 +201,69 @@ fn a_place_below_a_picture_comes_back_without_loading_it() {
             (now - text).abs() < 1.0,
             "the text moved from {text} to {now}"
         );
+        // The depth sizes the row while the place is restored, not for the rest of the reading.
+        let settling = rt.state.transcript_display.reading().restore_settling();
+        let reader = rt.state.reader.as_ref().unwrap();
+        assert_eq!(reader.restoring_place(settling), None);
+    });
+}
+
+/// The sizes saved for `session`, an empty list when none is.
+fn saved_sizes(disk: &[u8], session: &str) -> Value {
+    let entries: Vec<Vec<Value>> = serde_json::from_slice(disk).unwrap();
+    let entry = entries.into_iter().find(|entry| entry[2] == session);
+    entry.unwrap().get(9).cloned().unwrap_or_else(|| json!([]))
+}
+
+#[test]
+fn a_picture_which_no_longer_draws_loses_its_saved_size() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        history(&gates, vec![picture_answer("shot", "tall.png", None)]);
+        gates.reads_open.store(true, SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-cold").await;
+        frames(&mut rt, start, 10).await;
+        for _ in 0..400 {
+            let inside = top(&rt).is_some_and(|(id, _)| id == "shot");
+            if picture_height(&rt) > 300.0 && !inside {
+                break;
+            }
+            rt.wheel(700.0, 420.0, 20.0);
+            frames(&mut rt, start, 1).await;
+        }
+        for _ in 0..400 {
+            if top(&rt).is_some_and(|(id, offset)| id == "shot" && offset <= -183.0) {
+                break;
+            }
+            rt.wheel(700.0, 420.0, -20.0);
+            frames(&mut rt, start, 1).await;
+        }
+        frames(&mut rt, start, 20).await;
+        choose(&mut rt, start, "ses-a").await;
+        let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        assert_ne!(saved_sizes(&disk, "ses-cold"), json!([]));
+        drop(rt);
+
+        // The same picture, cut short: it is admitted and cannot be decoded.
+        let gates = Gates::default();
+        let mut answer = picture_answer("shot", "tall.png", None);
+        answer.1["content"][0]["state"]["content"][0]["uri"] =
+            json!(format!("data:image/png;base64,{}", &TALL[..64]));
+        history(&gates, vec![answer]);
+        gates.reads_open.store(true, SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, Some(&disk));
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-a").await;
+        choose(&mut rt, start, "ses-cold").await;
+        frames(&mut rt, start, 20).await;
+        choose(&mut rt, start, "ses-a").await;
+        let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        assert_eq!(saved_sizes(&disk, "ses-cold"), json!([]));
     });
 }

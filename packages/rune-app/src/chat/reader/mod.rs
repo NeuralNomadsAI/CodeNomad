@@ -339,10 +339,15 @@ impl Reader {
         self.pending_scroll
     }
 
-    /// How far into `message` the place to restore is.
-    pub(crate) fn kept_depth(&self, message: &str) -> Option<f32> {
+    /// The message a place is being restored in, and how far into it. `settling`: the restored
+    /// place is still being laid out.
+    pub(crate) fn restoring_place(&self, settling: bool) -> Option<(String, f32)> {
         match &self.bookmark {
-            Bookmark::Message { id, offset } if id == message && *offset < 0.0 => Some(-offset),
+            Bookmark::Message { id, offset }
+                if (self.pending_scroll || settling) && *offset < 0.0 =>
+            {
+                Some((id.clone(), -offset))
+            }
             _ => None,
         }
     }

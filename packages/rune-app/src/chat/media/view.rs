@@ -611,7 +611,7 @@ fn view_on_platform_with_owner(
         .then(|| {
             pictures
                 .reserved_size(&storage_key)
-                .or_else(|| s.session_snapshots.saved_size(&storage_key))
+                .or_else(|| crate::chat::session_cache::saved_size(s, &storage_key))
         })
         .flatten();
     let external = external_url(source, unavailable, web);

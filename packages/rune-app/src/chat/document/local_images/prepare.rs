@@ -154,7 +154,7 @@ pub(in super::super) fn prepare(
             }
             LocalImageState::Pending(placeholder_size) => {
                 let placeholder_size =
-                    placeholder_size.or_else(|| s.session_snapshots.saved_size(&key));
+                    placeholder_size.or_else(|| crate::chat::session_cache::saved_size(s, &key));
                 plan.stamp.push((
                     raw_src.clone(),
                     key.clone(),
