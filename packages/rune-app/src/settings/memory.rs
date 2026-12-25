@@ -15,14 +15,23 @@ pub(super) mod editor;
 pub(super) mod review;
 mod seen;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+/// A saved server's preferences, `None` for this computer's.
+pub(in crate::settings) type ServerPrefs = Option<Rc<RefCell<Preferences>>>;
 
 #[derive(Default)]
 pub(super) struct Setting {
     pub visible: bool,
+    /// General shows another server's memory.
+    parked: bool,
     online: bool,
     current: Option<bool>,
     refresh: bool,
@@ -39,16 +48,51 @@ pub(super) struct Setting {
 }
 
 impl Setting {
-    pub fn show(&mut self, visible: bool) {
-        if visible && !self.visible {
+    pub fn shown(&self) -> bool {
+        self.visible && !self.parked
+    }
+
+    /// Both say whether the card just appeared, and so has to be read.
+    pub fn show(&mut self, visible: bool) -> bool {
+        let was = self.shown();
+        self.visible = visible;
+        if !visible {
+            self.hide();
+        }
+        self.appeared(was)
+    }
+
+    pub fn park(&mut self, parked: bool) -> bool {
+        let was = self.shown();
+        self.parked = parked;
+        if parked && was {
+            self.hide();
+        }
+        self.appeared(was)
+    }
+
+    fn hide(&mut self) {
+        self.prompt_token.fetch_add(1, Ordering::SeqCst);
+        self.review.suspend();
+    }
+
+    fn appeared(&mut self, was: bool) -> bool {
+        let appeared = !was && self.shown();
+        if appeared {
             self.review.begin_visit();
             self.invalidate();
         }
-        self.visible = visible;
-        if !visible {
-            self.prompt_token.fetch_add(1, Ordering::SeqCst);
-            self.review.suspend();
-        }
+        appeared
+    }
+
+    /// An older saved server refuses the route and never gets here.
+    pub fn answered(&self) -> bool {
+        self.current.is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn seen_store(&self) -> Option<crate::platform::storage::Store> {
+        self.review.seen_store()
     }
 
     pub fn prompt_token(&self) -> (Arc<AtomicU64>, u64) {
@@ -86,7 +130,8 @@ impl Setting {
             let owner_gen = self.owner_gen.wrapping_add(1);
             *self = Self {
                 visible: self.visible,
-                refresh: self.visible,
+                parked: self.parked,
+                refresh: self.shown(),
                 owner_gen,
                 ..Self::default()
             };
@@ -121,7 +166,7 @@ impl Setting {
                                 self.unconfirmed_desired = None;
                             } else {
                                 self.unconfirmed_desired = Some(desired);
-                                if !self.visible {
+                                if !self.shown() {
                                     self.hidden_write_failure = true;
                                 }
                             }
@@ -135,7 +180,7 @@ impl Setting {
                         if let Some(desired) = write_desired {
                             self.failed = true;
                             self.unconfirmed_desired = Some(desired);
-                            if !self.visible {
+                            if !self.shown() {
                                 self.hidden_write_failure = true;
                             }
                         }
@@ -148,7 +193,7 @@ impl Setting {
                     self.failed = true;
                     if let Some(desired) = write_desired {
                         self.unconfirmed_desired = Some(desired);
-                        if !self.visible {
+                        if !self.shown() {
                             self.hidden_write_failure = true;
                         }
                     }
@@ -198,7 +243,7 @@ impl Setting {
         if let Some((desired, _)) = self.pending.take() {
             self.failed = true;
             self.unconfirmed_desired = Some(desired);
-            if !self.visible {
+            if !self.shown() {
                 self.hidden_write_failure = true;
             }
         }
@@ -215,7 +260,7 @@ impl Setting {
         window: &Option<rune::Waker>,
     ) -> bool {
         self.review.poll(
-            (self.visible && self.current == Some(true)).then_some(backend),
+            (self.shown() && self.current == Some(true)).then_some(backend),
             project,
             transport_lost,
             prefs_authority,
@@ -259,7 +304,7 @@ impl Setting {
     }
 
     pub fn cleanup_current(&self, intent: &cleanup::Intent) -> bool {
-        self.visible
+        self.shown()
             && self.current == Some(true)
             && !self.busy()
             && !self.failed
@@ -330,7 +375,7 @@ impl Setting {
     }
 
     fn set(&mut self, next: bool, auth_gen: u64) {
-        if self.visible && !self.busy() && self.current.is_some_and(|current| current != next) {
+        if self.shown() && !self.busy() && self.current.is_some_and(|current| current != next) {
             if !next {
                 self.review.revoke_cleanup_disable();
             }
@@ -364,18 +409,18 @@ impl Setting {
             self.pending = None;
             self.failed = true;
             self.unconfirmed_desired = Some(desired);
-            if !self.visible {
+            if !self.shown() {
                 self.hidden_write_failure = true;
             }
             changed = true;
         }
         if !verified {
-            if self.visible {
+            if self.shown() {
                 self.refresh = true;
             }
             return changed;
         }
-        if self.pending.is_none() && (!self.visible || !self.refresh) {
+        if self.pending.is_none() && (!self.shown() || !self.refresh) {
             return changed;
         }
         let desired = self.pending.take();
@@ -469,6 +514,109 @@ impl Setting {
     }
 }
 
+/// General's memory card, on the server shown there; `None` while there is no card.
+pub(super) fn card<S: 'static>(
+    shared: &Rc<RefCell<Preferences>>,
+    server: Option<ServerPrefs>,
+    help: &super::ExternalLink,
+    layers: &mut Vec<El>,
+    help_link: fn(&mut S) -> Option<&mut super::ExternalLink>,
+    editor: fn(&mut S) -> &mut editor::Editor,
+) -> Option<El> {
+    let server = server?;
+    let owner = server.as_ref().unwrap_or(shared).clone();
+    let prefs = owner.borrow();
+    if !prefs.memory.shown() || (server.is_some() && !prefs.memory.answered()) {
+        return None;
+    }
+    let apply = {
+        let owner = owner.clone();
+        move |_: &mut S, desired: Option<bool>| action(&mut owner.borrow_mut(), desired)
+    };
+    let act = {
+        let owner = owner.clone();
+        move |_: &mut S, action: review::Action| {
+            review_action(&mut owner.borrow_mut(), action);
+        }
+    };
+    let open = move |s: &mut S, edit| editor(s).open_on(server.clone(), edit);
+    Some(view(&prefs, help, layers, apply, help_link, open, act))
+}
+
+/// This computer's preferences and every picked server's.
+pub(super) fn owners(shared: &Rc<RefCell<Preferences>>) -> Vec<Rc<RefCell<Preferences>>> {
+    std::iter::once(shared.clone())
+        .chain(shared.borrow().destinations().cloned())
+        .collect()
+}
+
+/// The open entry editor, or the tidy confirmation, of the server that asked for it.
+pub(super) fn dialog<S: 'static>(
+    shared: &Rc<RefCell<Preferences>>,
+    editor: &editor::Editor,
+    access: fn(&mut S) -> &mut editor::Editor,
+) -> Option<El> {
+    let asking = if editor.shown() {
+        vec![editor.server().unwrap_or(shared).clone()]
+    } else {
+        owners(shared)
+    };
+    asking.into_iter().find_map(|owner| {
+        let apply = {
+            let owner = owner.clone();
+            move |_: &mut S, action: review::Action| review_action(&mut owner.borrow_mut(), action)
+        };
+        let dialog = owner.borrow().memory.editor_view(editor, access, apply);
+        dialog
+    })
+}
+
+/// What reaches every server's memory: only the one on screen has anything open.
+impl Preferences {
+    pub(super) fn memory_entry_writing(&self) -> bool {
+        self.memory.has_pending_entry_write()
+            || self
+                .destinations()
+                .any(|server| server.borrow().memory.has_pending_entry_write())
+    }
+
+    pub(super) fn dismiss_memory_overlay(&mut self) -> bool {
+        let here = self.memory.dismiss_overlay();
+        self.destinations().fold(here, |any, server| {
+            server.borrow_mut().memory.dismiss_overlay() | any
+        })
+    }
+
+    pub(super) fn cancel_memory_cleanup_confirmation(&mut self) -> bool {
+        let here = self.memory.cancel_cleanup_confirmation();
+        self.destinations().fold(here, |any, server| {
+            server.borrow_mut().memory.cancel_cleanup_confirmation() | any
+        })
+    }
+
+    pub(super) fn invalidate_memory(&mut self) {
+        self.memory.invalidate();
+        for server in self.destinations() {
+            server.borrow_mut().memory.invalidate();
+        }
+    }
+
+    #[cfg(any(mobile, test))]
+    pub(super) fn acknowledge_memory_write_failure(&mut self) {
+        self.memory.acknowledge_write_failure();
+        for server in self.destinations() {
+            server.borrow_mut().memory.acknowledge_write_failure();
+        }
+    }
+
+    pub(super) fn poll_memory_editor(&self, editor: &mut editor::Editor) -> bool {
+        let server = editor.server().cloned();
+        let server = server.as_ref().map(|server| server.borrow());
+        let prefs = server.as_deref().unwrap_or(self);
+        prefs.memory.poll_editor(prefs.backend.as_ref(), editor)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn view<S: 'static>(
     prefs: &Preferences,
@@ -535,7 +683,7 @@ pub(super) fn view<S: 'static>(
                 (setting.current == Some(true) && (prefs.can_retry() || setting.fixture_enabled()))
                     .then(|| {
                         setting.review.view(
-                            prefs.provider_target.as_ref(),
+                            prefs.server_choices.project(&prefs.provider_target),
                             setting.busy(),
                             layers,
                             open,
@@ -549,7 +697,7 @@ pub(super) fn view<S: 'static>(
 
 pub(super) fn review_action(prefs: &mut Preferences, action: review::Action) -> bool {
     if (prefs.can_retry() || prefs.memory.fixture_enabled())
-        && prefs.memory.visible
+        && prefs.memory.shown()
         && prefs.memory.current == Some(true)
     {
         if matches!(
@@ -561,13 +709,11 @@ pub(super) fn review_action(prefs: &mut Preferences, action: review::Action) -> 
         }
         let write = matches!(action, review::Action::Write(..));
         let was_writing = prefs.memory.review.writing();
-        let scope_before = prefs.memory.active_scope(prefs.provider_target.as_ref());
         let authority = prefs.authority_handle();
-        prefs
-            .memory
-            .review
-            .action(action, prefs.provider_target.as_ref(), &authority);
-        if prefs.memory.active_scope(prefs.provider_target.as_ref()) != scope_before {
+        let project = prefs.server_choices.project(&prefs.provider_target);
+        let scope_before = prefs.memory.active_scope(project);
+        prefs.memory.review.action(action, project, &authority);
+        if prefs.memory.active_scope(project) != scope_before {
             prefs.memory.prompt_token.fetch_add(1, Ordering::SeqCst);
         }
         let started_write = write && !was_writing && prefs.memory.review.writing();
@@ -586,7 +732,7 @@ pub(super) fn action(prefs: &mut Preferences, desired: Option<bool>) {
             .backend
             .as_ref()
             .is_some_and(super::ServerOwner::backend_verified);
-    if verified && prefs.memory.visible {
+    if verified && prefs.memory.shown() {
         let auth_gen = prefs.authority_handle().load(Ordering::SeqCst);
         match desired {
             Some(desired) => prefs.memory.set(desired, auth_gen),

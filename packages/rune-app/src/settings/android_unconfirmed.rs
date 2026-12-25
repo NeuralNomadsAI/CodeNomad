@@ -56,7 +56,7 @@ fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static s
 pub(super) fn sync_android_unconfirmed(s: &State) {
     let prefs = s.settings.shared.borrow();
     let unresolved = prefs.has_unconfirmed_writes()
-        || prefs.memory.has_pending_entry_write()
+        || prefs.memory_entry_writing()
         || s.settings.web.has_unresolved_writes(&prefs);
     drop(prefs);
     if !unresolved {

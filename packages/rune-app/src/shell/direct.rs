@@ -624,13 +624,34 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
                 window::hide(s);
                 match (target.directory, target.session_id) {
                     (Some(directory), Some(session)) => {
-                        push_conversation::start(s, directory, session);
+                        push_conversation::start(s, directory, session, None);
                     }
                     _ => crate::shell::notifications::open_history(s, tx),
                 }
             }
         }
     }
+}
+
+fn follow_link(s: &mut State, href: &str, tx: &mut Tx) {
+    if !open_host_link(s, href, tx) {
+        crate::links::open_external(href, tx);
+    }
+}
+
+/// Opens a page on the server's computer in the preview of the thread's conversation. Returns
+/// whether the link names one.
+fn open_host_link(s: &mut State, href: &str, tx: &mut Tx) -> bool {
+    let (Some(url), View::Thread(id)) = (crate::preview::host_link(s, href), &s.shell.direct.view)
+    else {
+        return false;
+    };
+    let Some(target) = s.shell.direct.details.get(id).map(|d| d.target.clone()) else {
+        return false;
+    };
+    view::close(s, tx);
+    push_conversation::start(s, target.directory, target.session_id, Some(url));
+    true
 }
 
 pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {

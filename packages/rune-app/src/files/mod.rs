@@ -107,6 +107,23 @@ pub(crate) fn poll_notices(s: &mut crate::State) -> bool {
     saved.is_some() | view::poll_notices(s)
 }
 
+pub(crate) fn notify_open_failure(s: &mut crate::State, link: &str) {
+    if let Some(source) = crate::settings::notification_source(s) {
+        let message = rune_theme_codenomad::catalogue::format(
+            crate::strings::locale(),
+            "instanceShell.filesShell.toast.openError",
+            &[("message", link)],
+        );
+        s.notifications.enqueue_outcome(
+            source,
+            crate::settings::notification_routing::Category::Files,
+            None,
+            message,
+            true,
+        );
+    }
+}
+
 pub(crate) fn open_session_path(
     s: &mut crate::State,
     backend: &crate::backend::Backend,

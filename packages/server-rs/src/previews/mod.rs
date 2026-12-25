@@ -351,7 +351,13 @@ pub(crate) async fn create(State(app): State<Shared>, request: Request) -> Resul
         Some(fastify::Body::Text(s)) => json!(s),
     };
     let (session, url) = parse(&body)?;
-    let target = target(url)?;
+    let mut target = target(url)?;
+    if body["openPage"] == true
+        && let Some(page) = app.native_browser.open_page(session).await
+        && let Ok(page) = self::target(&page)
+    {
+        target = page;
+    }
     if let Some(principal) = &source_device {
         principal.live()?;
         if !device_allowed(&app) {

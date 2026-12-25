@@ -32,7 +32,7 @@ async fn pair(app: &Shared, agent: &str) -> String {
 }
 
 async fn inventory(app: &Shared) -> (u64, Vec<String>) {
-    let count = status(State(app.clone()), None).await.0["pairedDevices"].as_u64().unwrap();
+    let count = status(State(app.clone())).await.0["pairedDevices"].as_u64().unwrap();
     let response = list(State(app.clone())).await;
     assert_eq!(response.status(), Status::OK);
     let body = axum::body::to_bytes(response.into_body(), 32768).await.unwrap();

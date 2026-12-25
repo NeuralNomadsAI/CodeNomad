@@ -4,7 +4,7 @@ use crate::{
     State,
     chat::links,
     screen,
-    strings::{locale, t, with_locale},
+    strings::{locale, t},
 };
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
 use rune::{El, Tx};
@@ -164,9 +164,9 @@ pub(super) fn prose(s: &State, id: &str, source: &str) -> El {
             false,
             true,
             None,
-            links::on_open_external(scope.clone()),
-            links::on_menu_external(scope.clone(), locale),
-            move |href| with_locale(locale, || links::help(href)),
+            links::on_open_external(scope.clone(), super::follow_link),
+            links::on_menu_external(scope.clone(), locale, super::follow_link),
+            |_| None,
             |_, _| true,
             move |body, frame| {
                 let key = format!("direct-code-{code_id}-{}-copy", frame.index);

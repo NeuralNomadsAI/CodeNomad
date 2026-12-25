@@ -56,7 +56,7 @@ impl Window {
         if self.config_files.busy()
             || self.memory_editor.busy()
             || self.sidecars.busy()
-            || self.shared.borrow().memory.has_pending_entry_write()
+            || self.shared.borrow().memory_entry_writing()
         {
             if self
                 .close_request
@@ -91,6 +91,8 @@ impl Window {
         self.providers.suspend();
         self.servers.close();
         self.sidecars.close();
+        self.server_settings = Default::default();
+        self.shared.borrow().leave_destinations();
         if self.config_files.dirty() {
             self.confirm_close = Some(CloseConfirm::ConfigFiles);
         } else if self.general.dirty() {
@@ -123,7 +125,7 @@ impl Window {
             let guarded = !self.closing
                 && (self.memory_editor.has_unsaved()
                     || self.memory_editor.busy()
-                    || prefs.memory.has_pending_entry_write()
+                    || prefs.memory_entry_writing()
                     || self.config_files.dirty()
                     || self.config_files.has_unconfirmed_write()
                     || self.providers.visibility_pending()
@@ -175,6 +177,7 @@ impl Window {
         let mut prefs = self.shared.borrow_mut();
         prefs.open_section = None;
         prefs.window_wake = None;
+        prefs.leave_destinations();
         if let Some(wake) = &prefs.main_wake {
             wake();
         }
@@ -196,6 +199,7 @@ impl Window {
             prefs.show_environment(false);
             prefs.show_speech(false);
             prefs.show_sidecars(false);
+            prefs.leave_destinations();
             prefs.memory.show(false);
             self.providers.prepare_visibility_close(&mut prefs);
             prefs.open_section = None;

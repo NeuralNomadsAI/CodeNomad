@@ -252,10 +252,43 @@ impl Backend {
         {
             return Err(FileError::UnexpectedResponse.into());
         }
+        self.decode_preview(&data, path)
+    }
+    /// Any file of the server's computer, named by its absolute path there.
+    pub async fn preview_host_file(&self, path: &str) -> Result<Preview> {
+        let response = self
+            .client
+            .get(format!("{}api/filesystem/files/content", self.base))
+            .query(&[("path", path), ("encoding", "base64")])
+            .send()
+            .await
+            .map_err(|_| FileError::Transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            // This route answers its refusals in plain text.
+            let message = response.text().await.unwrap_or_default();
+            return Err(if message.starts_with("ENOENT") {
+                FileError::NotFound
+            } else if message.starts_with("EPERM") {
+                FileError::AccessDenied
+            } else {
+                classify_status(status, Some(&message))
+            }
+            .into());
+        }
+        let data = read_json_limited(response, MAX_PREVIEW_JSON)
+            .await
+            .map_err(map_json_error)?;
+        if data["path"].as_str() != Some(path) {
+            return Err(FileError::UnexpectedResponse.into());
+        }
+        self.decode_preview(&data, path)
+    }
+    fn decode_preview(&self, data: &Value, path: &str) -> Result<Preview> {
         if data["encoding"].as_str() != Some("base64") {
             return Err(FileError::InvalidEncoding.into());
         }
-        let contents = string(&data, "contents")?;
+        let contents = string(data, "contents")?;
         if contents.len() > MAX_CONTENTS {
             return Err(FileError::TooLarge.into());
         }
@@ -269,7 +302,7 @@ impl Backend {
             workspace_id: self.workspace.clone(),
             path: path.into(),
             bytes,
-            version: optional(&data, "version")?,
+            version: optional(data, "version")?,
         })
     }
     fn file_scope(&self, directory: &str, path: &str, listing: bool) -> Result<()> {
@@ -278,6 +311,12 @@ impl Backend {
         }
         relative(path, listing, directory)
     }
+}
+
+/// Whether a preview `path` under `directory` is absolute, naming a file of the server's computer
+/// rather than one of that directory.
+pub fn host_path(directory: &str, path: &str) -> bool {
+    path.starts_with('/') || !directory.starts_with('/') && crate::absolute_server_path(path)
 }
 
 async fn read_error_message(response: reqwest::Response) -> (reqwest::StatusCode, Option<String>) {

@@ -37,7 +37,10 @@ pub(crate) fn toggle_active_session(s: &mut State, tx: &mut Tx) {
         close_active(s, tx);
         return;
     }
+    // On another computer, the button shows the page open on the server's.
+    s.preview.host_page = true;
     open_session_preview(s, &session_id, &tab_key, None, None, tx);
+    s.preview.host_page = false;
 }
 
 pub(crate) fn open_session_preview(
@@ -73,6 +76,38 @@ pub(crate) fn open_session_preview(
     }
     let backend = active_backend(s);
     open_docked_preview(s, session_id, tab_key, url, transfer_revision, backend, tx);
+}
+
+/// The address of a link that names the computer of the conversation's server, not this one.
+pub(crate) fn host_link(s: &State, href: &str) -> Option<String> {
+    let url = crate::links::openable_http(href)?;
+    (codenomad_client::http::is_loopback_http_url(&url)
+        && active_backend(s).is_some_and(|backend| on_other_computer(&backend)))
+    .then_some(url)
+}
+
+fn on_other_computer(backend: &Backend) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        backend.client.relayed()
+            || platform::web_origin()
+                .is_some_and(|origin| !codenomad_client::http::is_loopback_http_url(&origin))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // The iOS app has no preview.
+        !cfg!(target_os = "ios") && needs_backend_proxy(backend)
+    }
+}
+
+/// Opens such a link in the conversation's preview. Returns whether it was one.
+pub(crate) fn open_host_link(s: &mut State, href: &str, tx: &mut Tx) -> bool {
+    let (Some(url), Some(session)) = (host_link(s, href), active_session_id(s)) else {
+        return false;
+    };
+    let tab = active_tab_key(s);
+    open_session_preview(s, &session, &tab, Some(&url), None, tx);
+    true
 }
 
 pub(super) fn open_docked_preview(
@@ -525,16 +560,18 @@ pub(super) fn start_proxy_preview_on(
     let target = url.to_owned();
     let wake = s.wake.clone();
     let flight_backend = backend.clone();
+    let host_page = s.preview.host_page;
     s.preview.proxy_flights.insert(
         sid.clone(),
         ProxyFlight {
             request_id,
+            host_page,
             backend: flight_backend,
             rx,
         },
     );
     platform::spawn(async move {
-        let result = previews::create(&backend, &sid, &target).await;
+        let result = previews::create(&backend, &sid, &target, host_page).await;
         let _ = out.send(result).await;
         wake();
     });

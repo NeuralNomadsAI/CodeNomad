@@ -2,9 +2,9 @@ mod tabs;
 use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
-    has_tab_key, hidden_temporary_recent_folders, local_temporary_recent_folder, new_tab,
-    open_tab_for_folder, open_tab_for_workspace_or_unbound_folder, remove_closed_recent,
-    rename_folder, rename_tab, select, select_index, select_relative, tab_folder, tab_rename_seed,
+    has_tab_key, hidden_temporary_recent_folders, new_tab, open_tab_for_folder,
+    open_tab_for_workspace_or_unbound_folder, remove_closed_recent, rename_folder, rename_tab,
+    select, select_index, select_relative, tab_folder, tab_rename_seed, temporary_recent_folder,
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
@@ -28,7 +28,7 @@ mod elsewhere;
 #[cfg(test)]
 pub(crate) use elsewhere::fixture_drafts;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use elsewhere::local_project_ids;
+pub(crate) use elsewhere::server_project_ids;
 pub(crate) use elsewhere::{forget_deleted_in, project_binding};
 mod idle_markers;
 #[cfg(test)]
@@ -555,11 +555,6 @@ impl Ui {
     }
     pub(crate) fn active_key(&self) -> &str {
         &self.entries[self.active].key
-    }
-    pub(crate) fn active_is_blank(&self) -> bool {
-        self.entries
-            .get(self.active)
-            .is_some_and(|entry| matches!(entry.saved, Tab::Blank))
     }
     pub(crate) fn clear_active_selected_server(&mut self) {
         if let Some(entry) = self.entries.get_mut(self.active) {

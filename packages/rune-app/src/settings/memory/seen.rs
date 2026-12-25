@@ -55,6 +55,11 @@ impl Seen {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub fn store(&self) -> Option<crate::platform::storage::Store> {
+        self.store.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_store(&mut self) -> Option<crate::platform::storage::Store> {
         self.store.take()
     }

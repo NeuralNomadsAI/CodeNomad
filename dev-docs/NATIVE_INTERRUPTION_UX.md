@@ -652,7 +652,7 @@ project's saved **Always Allow** rules even with no conversation selected.
 The [server](../packages/server-rs/src/sessions/saved_permissions/mod.rs)
 uses a dedicated route outside the generic proxy allowlist.
 The route is admitted for remote `GET` requests in
-`packages/server-rs/src/auth_types/catalog.rs` and returns `Cache-Control: no-store`.
+`packages/server-rs/src/auth_types/paths.rs` and returns `Cache-Control: no-store`.
 
 ### Does an empty list mean the project has no saved rules?
 

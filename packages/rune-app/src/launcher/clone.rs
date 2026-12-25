@@ -78,10 +78,11 @@ impl CloneState {
     }
 }
 
-pub(crate) fn host_supports_clone(s: &State) -> bool {
+/// The repository is cloned on the server of the tab on screen.
+pub(crate) fn supports_clone(s: &State) -> bool {
     s.screen
         .launcher()
-        .and_then(launcher::saved_server::host)
+        .and_then(|l| l.connection.as_ref())
         .is_some_and(|backend| backend.client.supports("workspace-clone"))
 }
 
@@ -128,13 +129,19 @@ fn suggested_clone_parent(s: &State) -> Option<String> {
     if let Some(parent) = l.clone.clone_parent.as_ref().filter(|p| !p.is_empty()) {
         return Some(parent.clone());
     }
+    // The saved setting names a folder of this computer, never of a saved server.
     if let Some(last) = l
         .clone
         .last_clone_parent
         .as_ref()
         .filter(|p| !p.is_empty())
         .cloned()
-        .or_else(|| crate::settings::last_clone_parent(s))
+        .or_else(|| {
+            l.saved_server
+                .is_none()
+                .then(|| crate::settings::last_clone_parent(s))
+                .flatten()
+        })
     {
         return Some(last);
     }
@@ -162,9 +169,9 @@ fn clone_destination_browse_path(s: &State) -> Option<String> {
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) -> bool {
     if is_open(s)
-        || !host_supports_clone(s)
+        || !supports_clone(s)
         || !workspace::input_ready(s)
-        || !launcher::saved_server::use_home(s, tx)
+        || s.screen.launcher().is_none_or(|l| l.pending)
         || blocked_by_higher_modal(s)
     {
         return false;
@@ -498,7 +505,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         l.clone.last_clone_parent = Some(parent.clone());
                     }
                 }
-                crate::settings::set_last_clone_parent(s, &parent);
+                if s.screen
+                    .launcher()
+                    .is_some_and(|l| l.saved_server.is_none())
+                {
+                    crate::settings::set_last_clone_parent(s, &parent);
+                }
                 launcher::choose_project(s, &path, tx);
             }
             Err(CloneError::Unauthorized(backend)) => {

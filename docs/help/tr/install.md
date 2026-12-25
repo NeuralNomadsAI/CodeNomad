@@ -2,6 +2,8 @@
 
 Uygulamayı kurun, OpenCode'un hazır olduğunu kontrol edin ve ilk klasörünüzü açın. Sisteminize uygun dosyayı [İndir](download.md) sayfasından alın.
 
+**Yalnızca sunucuyu ve web arayüzünü mü istiyorsunuz?** Doğrudan [Bağımsız sunucu](server.md) sayfasına gidin.
+
 ## Uygulamayı kurun {#desktop-downloads}
 
 | Sisteminiz | Yapmanız gereken |

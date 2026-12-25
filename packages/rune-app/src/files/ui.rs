@@ -618,6 +618,10 @@ impl Ui {
                     for (directory, path) in changes {
                         reader_changed |= self.reader.target().is_some_and(|target| {
                             codenomad_client::same_server_path(&directory, &target.directory)
+                                && !codenomad_client::files::host_path(
+                                    &target.directory,
+                                    &target.path,
+                                )
                         });
                         self.tree.invalidate(&directory, Some(&path));
                     }

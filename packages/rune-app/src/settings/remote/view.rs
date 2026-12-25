@@ -17,7 +17,6 @@ impl Remote {
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
-        host_ready: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
         approval_access: fn(&mut S) -> Option<&mut Self>,
@@ -27,15 +26,13 @@ impl Remote {
         let is_local = self.server.is_local();
         let busy = self.flight.is_some() || !self.detached_mutations.is_empty();
         let starting = self.starting.is_some();
-        let available = host_ready
-            && prefs.can_retry()
+        let available = prefs.can_retry()
             && self
                 .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        let approval_available = is_local
-            && prefs.can_retry()
+        let approval_available = prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.device_approval.available();
+            && approval::shown(self, &prefs).available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -86,9 +83,11 @@ impl Remote {
                     if let Some(wake) = &prefs.main_wake {
                         wake();
                     }
+                } else if !is_local && let Some(state) = approval_access(s) {
+                    state.approval.invalidate();
                 }
                 let prefs = refresh_shared.borrow();
-                let Some(state) = access(s).filter(|_| host_ready) else {
+                let Some(state) = access(s) else {
                     return;
                 };
                 let Some(backend) = state.active_backend(&prefs).cloned() else {
@@ -198,7 +197,7 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
-                let can_manage_tunnel = is_local && status.can_manage_tunnel();
+                let can_manage_tunnel = status.can_manage_tunnel();
                 let mut actions = layout::action_row();
                 let mut has_action = false;
                 if status.enabled || starting {
@@ -232,7 +231,7 @@ impl Remote {
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
-                if is_local && let Some(recommended) = self.direct.recommended_origin() {
+                if let Some(recommended) = self.direct.recommended_origin() {
                     origins.sort_by_key(|origin| *origin != recommended);
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {
@@ -328,7 +327,7 @@ impl Remote {
                             "shield-check",
                             t("remoteControl.devices.title"),
                         ));
-                if is_local && !prefs.device_approval.is_saved_server() {
+                if !approval::shown(self, &prefs).is_saved_server() {
                     list =
                         list.children(approval::inline_view(self, shared, approval_access, edit));
                 }
@@ -396,15 +395,14 @@ impl Remote {
             if let Some(err) = &self.error {
                 rc = rc.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
             }
-        } else if host_ready
-            && (!prefs.can_retry()
-                || prefs.transport_lost()
-                || if is_local {
-                    prefs.backend.as_ref()
-                } else {
-                    self.server.backend()
-                }
-                .is_some_and(|b| !ServerOwner::backend_verified(b)))
+        } else if !prefs.can_retry()
+            || prefs.transport_lost()
+            || if is_local {
+                prefs.backend.as_ref()
+            } else {
+                self.server.backend()
+            }
+            .is_some_and(|b| !ServerOwner::backend_verified(b))
         {
             rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
                 "rune.connect_error",
@@ -429,13 +427,11 @@ impl Remote {
             }))
             .children(devices_card)
             .children(
-                (is_local && (!has_devices_card || prefs.device_approval.is_saved_server()))
+                (!has_devices_card || approval::shown(self, &prefs).is_saved_server())
                     .then(|| approval::view(self, shared, approval_access, edit))
                     .flatten(),
             )
-            .children(
-                (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
-            )
+            .children(available.then(|| self.direct.view(shared, available, access, edit)))
     }
 
     /// Settings -> Chat: the Telegram, Discord and Slack cards of the selected server, or the

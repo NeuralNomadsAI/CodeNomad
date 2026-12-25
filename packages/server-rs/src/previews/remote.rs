@@ -53,6 +53,8 @@ struct Source {
 struct Create {
     session_id: String,
     url: String,
+    #[serde(default)]
+    open_page: bool,
 }
 struct Device {
     id: Uuid,
@@ -212,9 +214,14 @@ async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Requ
             &generation,
             Method::POST,
             "/api/previews",
-            Some(json!({"sessionId":session,"url":url})),
+            Some(json!({"sessionId":session,"url":url,"openPage":body.open_page})),
         )
         .await?;
+        if response.status() == Status::NOT_FOUND {
+            // The server hides its preview route while its Remote Access keeps previews off.
+            let off = Json(json!({ "error": "previews_off" }));
+            return Some((Status::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], off).into_response());
+        }
         if !response.status().is_success() {
             return None;
         }
@@ -326,7 +333,7 @@ async fn remove(State(app): State<Shared>, Path((id, token)): Path<(String, Uuid
     Status::NO_CONTENT.into_response()
 }
 async fn detach(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
-    if !backend::guard(&app, &request) || tls::https_only(&request).is_some() {
+    if !backend::guard(&app, &request) {
         return backend::deny();
     }
     let Some(g) = backend::proof(request.headers()).and_then(|p| app.previews.owners.exact(&app, &id, p)) else {

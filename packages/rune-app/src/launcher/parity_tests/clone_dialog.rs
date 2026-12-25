@@ -392,7 +392,7 @@ fn codenomad_rs_meta_workspace_clone_enables_clone_repository_button() {
         rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
         settle(&mut rt);
 
-        assert!(clone::host_supports_clone(&rt.state));
+        assert!(clone::supports_clone(&rt.state));
         assert!(
             rt.find("new-temporary-tab").is_none(),
             "temporary button must stay hidden when temporary-workspaces is undeclared"

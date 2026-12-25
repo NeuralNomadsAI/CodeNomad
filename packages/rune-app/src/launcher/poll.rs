@@ -41,7 +41,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let history_changed = s
         .screen
         .launcher_mut()
-        .is_some_and(|l| super::remote_recents::poll(l, home_visible));
+        .is_some_and(|l| super::remote_recents::poll(l, catalogue_visible));
     let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
     let dismiss_menu = s
         .screen
@@ -324,8 +324,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// Opens the folder on screen again if a replaced server dropped it. One kept waiting by a job, a
-/// write, a remote server or a background tab stays due.
+/// Opens the folder on screen again if a restarted server dropped it, whether local or saved. One
+/// kept waiting by a job, a write, a paired computer or a background tab stays due.
 #[cfg(not(target_arch = "wasm32"))]
 fn reopen_lost(s: &mut State) -> bool {
     if s.status_permissions.writing() || crate::workspace::active_workspace(s).is_none() {
@@ -334,12 +334,14 @@ fn reopen_lost(s: &mut State) -> bool {
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    if l.pending || l.authentication_required || !l.local_connection() {
+    if l.pending || l.authentication_required || !(l.local_connection() || l.saved_server.is_some())
+    {
         return false;
     }
     let due = l
         .project
         .as_ref()
+        .filter(|project| !l.closed_projects.contains(&project.id))
         .and_then(|project| l.lost_projects.get_mut(&project.id));
     if !due.is_some_and(std::mem::take) {
         return false;
@@ -411,6 +413,7 @@ pub(super) fn apply_connected_with_meta(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
+    l.unconfirmed_projects.clear();
     l.remote_recents = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
@@ -493,15 +496,20 @@ pub(super) fn apply_connected_with_meta(
             crate::workspace::settle_unconfirmed_pending(s);
         }
         // A restarted server gives each folder a new ID: each is opened again, as Retry does, once
-        // on screen. Unlisted projects count as new ones.
+        // on screen. Unlisted projects count as new ones. A saved server that no longer lists a
+        // folder it never announced as closed has restarted.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if server_replaced {
-                let mut ids = crate::workspace::local_project_ids(s);
+            let saved_server = s
+                .screen
+                .launcher()
+                .and_then(|l| l.saved_server.as_ref())
+                .map(|server| server.profile.id.clone());
+            if server_replaced || (saved_server.is_some() && live_ids.is_some()) {
+                let mut ids = crate::workspace::server_project_ids(s, saved_server.as_deref());
                 if let Some(l) = s.screen.launcher_mut() {
                     ids.extend(l.project.as_ref().map(|project| project.id.clone()));
-                    ids.retain(|id| live_ids.as_ref().is_none_or(|live| !live.contains(id)));
-                    l.lost_projects.extend(ids.into_iter().map(|id| (id, true)));
+                    l.lose_unlisted(ids, live_ids.as_ref());
                 }
             }
             let waiting = s.screen.launcher().is_some_and(|l| {

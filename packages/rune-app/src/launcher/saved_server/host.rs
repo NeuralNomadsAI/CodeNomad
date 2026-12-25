@@ -1,4 +1,4 @@
-use super::super::{Backend, Launcher, Project, VersionMeta};
+use super::super::{Backend, Launcher, VersionMeta};
 
 pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
     if l.saved_server.is_some() {
@@ -16,16 +16,6 @@ impl Launcher {
                 .map(|connection| &connection.backend)
         } else {
             self.connection.as_ref()
-        }
-    }
-
-    pub(crate) fn host_projects(&self) -> &[Project] {
-        if self.saved_server.is_some() {
-            self.home_server
-                .as_ref()
-                .map_or(&[], |connection| connection.projects.as_slice())
-        } else {
-            self.projects.as_slice()
         }
     }
 
@@ -107,10 +97,6 @@ pub(in crate::launcher) fn set_home_version_meta(
     }
     home.version_meta = Some(meta);
     true
-}
-
-pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
-    l.host_projects()
 }
 
 pub(crate) fn host_server_id(l: &Launcher) -> Option<&str> {

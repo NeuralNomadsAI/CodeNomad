@@ -33,10 +33,10 @@ impl DirectAccess {
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
-                    state.direct.submit_port(&prefs, backend, wake);
+                    state.direct.submit_port(&prefs, &backend, wake);
                 }
             }
         };

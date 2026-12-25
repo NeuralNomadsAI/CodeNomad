@@ -14,7 +14,7 @@ En una pestaña vacía, haz una de estas cosas:
 
 Para abrir una pestaña vacía, elige **+** o pulsa Ctrl+N (Cmd+N en macOS).
 
-Cuando eliges un servidor en **Explorar**, ves sus carpetas, no las de tu dispositivo. Consulta [Abrir un proyecto remoto en una pestaña](remote-access.md#remote-project-tabs).
+Cuando eliges un servidor en **Explorar**, ves sus carpetas, no las de tu dispositivo. Consulta [Abrir un proyecto remoto en una pestaña](remote-access.md#remote-project-tabs). **Clonar repo Git** y **Pestaña temporal** actúan entonces también en ese servidor.
 
 ### Clonar un repositorio {#clone-repository}
 
@@ -31,7 +31,7 @@ La casilla **Eliminar primero la carpeta de destino si ya existe.** borra todo l
 
 ## Usar el lanzador de pestañas nuevas {#new-instance-launcher}
 
-Para abrir un proyecto reciente o un SideCar sin salir de tu pestaña, haz clic derecho o mantén pulsado **+**, o haz clic en la flechita de su esquina. Con el teclado, pon el foco en **+** y pulsa Alt+Abajo. Escribe para filtrar, usa las flechas y después Intro. Esc cierra el lanzador.
+Para abrir un proyecto reciente o un SideCar sin salir de tu pestaña, haz clic derecho o mantén pulsado **+**, o haz clic en la flechita de su esquina. Con el teclado, pon el foco en **+** y pulsa Alt+Abajo. Escribe para filtrar, usa las flechas y después Intro. Esc cierra el lanzador. En una pestaña de un servidor guardado, muestra los proyectos y SideCars de ese servidor y los abre allí.
 
 ## Da a cada conversación su propio worktree {#select-create-worktree}
 
