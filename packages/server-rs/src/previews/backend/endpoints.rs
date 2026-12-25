@@ -17,8 +17,8 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Generation, PROOF,
     credentials::{
-        Credential, Destination, Secret, Ssh, credentials_path, erase_credential, normalize, profile,
-        read_credential_file, recall_key, remember_key, saved_origin,
+        Credential, Destination, Secret, Ssh, connecting_origin, credentials_path, erase_credential, normalize,
+        profile, read_credential_file, recall_key, remember_key, saved_origin,
     },
     deny, enabled, guard, id_ok,
     pairing::{StagedProfile, commit_pairing_profile, listed_profile, profile_matches, redeem_pairing},
@@ -54,7 +54,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
             return None;
         }
         let lane = app.previews.owners.lane(&id);
-        let dest = saved_origin(&app, &id)?;
+        let dest = connecting_origin(&app, &id)?;
         let admitted = lane.admit(Some(&dest))?;
         let _serialized = lane.serial.lock().await;
         if p != "bootstrap" {
@@ -267,7 +267,7 @@ pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Respon
         return endpoint_error(Status::BAD_REQUEST, "invalid");
     }
     if let Some(pin) = &body.tls_pin {
-        recall_key(&app, pin);
+        recall_key(&app, None, pin);
     }
     let Ok(client) = super::super::proxy::pinned_client(&app, &origin, skip, true, body.tls_pin.as_ref()).await else {
         return Json(json!({
@@ -410,7 +410,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     if !id_ok(&id) || !enabled(&app) {
         return refused();
     }
-    let original = saved_origin(&app, &id);
+    let original = connecting_origin(&app, &id);
     let lane = app.previews.owners.lane(&id);
     let Some(admitted) = lane.admit(original.as_ref()) else { return refused() };
     let principal = request.extensions().get::<Principal>().unwrap().0.clone();
@@ -600,7 +600,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             origin: dest.scope(),
             skip_tls_verify: dest.skip,
             tls_pin: dest.tls_pin.clone(),
-            tls_key: dest.tls_pin.as_ref().and_then(codenomad_tls_pin::TlsPin::key),
+            tls_key: None,
             server_id: target_identity.clone(),
             ssh_key: forward.as_deref().and_then(ssh::Tunnel::host_key).map(|key| URL_SAFE_NO_PAD.encode(key)),
             legacy_identity: saved.legacy_identity,
@@ -686,6 +686,8 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 json!({"servers":{}})
             };
             let previous = stored["servers"][&id].take();
+            // Read now: the connections above taught or corrected it.
+            credential.tls_key = dest.tls_pin.as_ref().and_then(codenomad_tls_pin::TlsPin::key);
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::fs_util::private_io::write_private(&file, stored.to_string().as_bytes()).ok()?;
             if (destination_changed || staged.is_some())

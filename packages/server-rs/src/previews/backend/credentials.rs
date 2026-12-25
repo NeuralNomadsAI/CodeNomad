@@ -121,20 +121,29 @@ pub(super) fn saved_origin(app: &crate::App, id: &str) -> Option<Destination> {
     if !id_ok(id) {
         return None;
     }
-    let dest = destination(&app.settings.private_state_owner("ui").ok()?, id)?;
+    destination(&app.settings.private_state_owner("ui").ok()?, id)
+}
+
+/// [`saved_origin`] with the server key already learned for it, to open a connection.
+pub(super) fn connecting_origin(app: &crate::App, id: &str) -> Option<Destination> {
+    let dest = saved_origin(app, id)?;
     if let Some(pin) = &dest.tls_pin {
-        recall_key(app, pin);
+        recall_key(app, Some(id), pin);
     }
     Some(dest)
 }
 
-/// Gives `pin` the server key already learned for it.
-pub(super) fn recall_key(app: &crate::App, pin: &TlsPin) {
+/// Gives `pin` the server key already learned for it, by the record of the server `id` before any
+/// other of the same pin.
+pub(super) fn recall_key(app: &crate::App, id: Option<&str>, pin: &TlsPin) {
     let Ok(stored) = read_credential_file(app) else { return };
-    let mut records = stored["servers"].as_object().into_iter().flat_map(|servers| servers.values());
-    if let Some(key) = records.find_map(|record| record["tlsKey"].as_str().filter(|_| record["tlsPin"] == pin.as_str()))
-    {
-        pin.learn(key);
+    let Some(servers) = stored["servers"].as_object() else { return };
+    let records = id.and_then(|id| servers.get(id)).into_iter().chain(servers.values());
+    // The first usable key stays.
+    for record in records.filter(|record| record["tlsPin"] == pin.as_str()) {
+        if let Some(key) = record["tlsKey"].as_str() {
+            pin.learn(key);
+        }
     }
 }
 

@@ -186,6 +186,22 @@ fn an_unreadable_key_is_replaced_and_a_read_error_is_not() {
 }
 
 #[test]
+fn a_certificate_that_cannot_be_read_stops_the_start() {
+    let dir = crate::shared::test_dir("tls-read-error");
+    material(&settings(&dir, "")).unwrap();
+    // A directory in its place: a read error other than an absent file.
+    let first = dir.join("server-cert-first.pem");
+    fs::create_dir(&first).unwrap();
+    assert!(material(&settings(&dir, "")).is_err());
+    fs::remove_dir(&first).unwrap();
+    // Unreadable content is replaced.
+    fs::write(dir.join("server-cert.pem"), [0xff_u8]).unwrap();
+    material(&settings(&dir, "")).unwrap();
+    assert!(fresh(&read(&dir, "server-cert.pem"), LEAF_DAYS - 1, &[]));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn keys_restored_from_elsewhere_do_not_stop_the_server() {
     let (dir, other) = (crate::shared::test_dir("tls-restored"), crate::shared::test_dir("tls-elsewhere"));
     material(&settings(&other, "")).unwrap();

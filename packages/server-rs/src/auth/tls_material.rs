@@ -124,6 +124,16 @@ fn kept_key(path: &Path) -> Result<(KeyPair, bool), Failure> {
     Ok((key, true))
 }
 
+/// The certificate saved at `path`; `None` when the file is absent or is no text, so it is made
+/// again. Another read error stops the start: the first leaf has no other copy.
+fn saved(path: &Path) -> Result<Option<String>, Failure> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(super) fn material(s: &Settings) -> Result<Material, Failure> {
     let (dir, host) = (s.dir.as_path(), s.name.as_str());
     let [key, cert, ca] = s.files.clone();
@@ -160,7 +170,7 @@ pub(super) fn material(s: &Settings) -> Result<Material, Failure> {
     let (ca_key, new_authority) = kept_key(&ca_key_path)?;
     let (key, _) = kept_key(&key_path)?;
     let server_key = Some(key_id(&key));
-    let mut certificate = fs::read_to_string(&leaf_path).unwrap_or_default();
+    let mut certificate = saved(&leaf_path)?.unwrap_or_default();
     let mut ca = fs::read_to_string(&ca_path).unwrap_or_default();
     // Nothing is written while the leaf and its authority are good: the folder may be read-only.
     let renew = new_authority
@@ -174,7 +184,7 @@ pub(super) fn material(s: &Settings) -> Result<Material, Failure> {
         write_private(&ca_path, ca.as_bytes())?;
     }
 
-    let mut first = fs::read_to_string(&first_path).ok().filter(|pem| key_in(pem) == server_key);
+    let mut first = saved(&first_path)?.filter(|pem| key_in(pem) == server_key);
     if renew {
         // Applications older than key recognition know the first leaf only: kept before it goes.
         if first.is_none() && key_in(&certificate) == server_key {

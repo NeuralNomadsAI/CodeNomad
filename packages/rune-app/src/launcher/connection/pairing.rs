@@ -314,6 +314,8 @@ pub(super) fn start_saved_pairing_job(
                 .await);
             }
         };
+        // The pinned connection is verified: keep its key even if what follows fails.
+        let _ = crate::platform::paired_device::remember_key(store_dir.as_deref(), &saved);
         if expected_server.is_some_and(|expected| expected != server_id) {
             return Ok(Reply::ConnectFailed {
                 error: "remoteBrowse.incompatible",
@@ -337,7 +339,6 @@ pub(super) fn start_saved_pairing_job(
                 .await);
             }
         };
-        let _ = crate::platform::paired_device::remember_key(store_dir.as_deref(), &saved);
         Ok(Reply::Paired(
             backend,
             projects,

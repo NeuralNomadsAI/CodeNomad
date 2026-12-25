@@ -8,11 +8,38 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::{
     Generation, PROOF,
-    credentials::{credentials_path, saved_origin},
+    credentials::{credentials_path, recall_key, saved_origin},
     routes, ssh,
 };
 use super::relay_app;
 use crate::settings::Kind;
+
+#[tokio::test]
+async fn a_damaged_record_does_not_hide_a_good_key() {
+    let directory = crate::shared::test_dir("pinned-recall");
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        directory.join("config.yaml").to_str().unwrap(),
+    ));
+    let app = relay_app(directory.clone(), settings, 1);
+    let (pin, first, second) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let records = json!({"servers":{
+        "damaged": {"tlsPin": pin, "tlsKey": "cut"},
+        "first": {"tlsPin": pin, "tlsKey": first},
+        "second": {"tlsPin": pin, "tlsKey": second},
+    }});
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(credentials_path(&app), records.to_string()).unwrap();
+    let recalled = |id| {
+        let pin = codenomad_tls_pin::TlsPin::try_from(pin.clone()).unwrap();
+        recall_key(&app, id, &pin);
+        pin.key()
+    };
+    // The asked server's own record comes first, then the first usable one.
+    assert_eq!(recalled(Some("second")), Some(second));
+    assert_eq!(recalled(Some("damaged")), Some(first.clone()));
+    assert_eq!(recalled(None), Some(first));
+    let _ = std::fs::remove_dir_all(directory);
+}
 
 #[tokio::test]
 async fn pinned_profile_follows_the_server_key_and_refuses_another_on_relay() {
