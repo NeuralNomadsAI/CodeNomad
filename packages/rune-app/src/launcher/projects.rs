@@ -407,6 +407,7 @@ impl Launcher {
     pub(crate) fn lose_saved_server_project(&mut self) {
         if self.saved_server.is_some()
             && let Some(project) = &self.project
+            && !self.closed_projects.contains(&project.id)
         {
             self.lost_projects.insert(project.id.clone(), true);
             (self.wake)();

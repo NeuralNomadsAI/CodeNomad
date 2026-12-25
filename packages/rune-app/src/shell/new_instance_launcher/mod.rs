@@ -372,10 +372,24 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             {
                 continue;
             }
+            // On the tab's own server the folder opens through its connection.
+            let (key, display_path, kind) = if remote.is_some() {
+                (
+                    format!("local:{}", row.path),
+                    row.display_path,
+                    RecentKind::Local,
+                )
+            } else {
+                (
+                    format!("device:{}", target.key),
+                    format!("{} · {}", target.source, row.display_path),
+                    RecentKind::Device(target),
+                )
+            };
             entries.push(RecentEntry {
-                key: format!("device:{}", target.key),
-                display_path: format!("{} · {}", target.source, row.display_path),
-                kind: RecentKind::Device(target),
+                key,
+                display_path,
+                kind,
                 path: row.path,
                 label: row.display_name,
                 open_tab_index: row
