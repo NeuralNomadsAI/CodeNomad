@@ -219,7 +219,8 @@ describe("owner-only actions", () => {
 
   const texts = ["/deploy", "/commit x", "deploy now", "rollback now", "/verify latest", "/solidity compile", "/bridge status",
     "/sidecar status", "/codenomad status", "read change.txt", "generate a page", "spawn an agent",
-    "investigate the router", "/analyze", "/task", "/task list", "show tasks", "assign task abc to me@example.com"]
+    "investigate the router", "/analyze", "/task", "/task list", "show tasks", "assign task abc to me@example.com",
+    "/test", "/clean", "/validate", "/build", "/optimize", "run the tests", "run an accessibility audit", "lint it", "typecheck it"]
   for (const text of texts) {
     test(`"${text}" is refused to a guest`, async () => {
       const sent: any[] = []
@@ -275,14 +276,14 @@ describe("owner-only actions", () => {
     socket.emit("close")
   })
 
-  test("a guest's everyday \"look\" or \"find\" is answered as chat; an owner's searches the code", async () => {
+  test("a guest's everyday \"look\", \"check\" or \"scan\" is answered as chat; an owner's searches the code", async () => {
     const tools = async (text: string, isOwner: boolean) => {
       const sent: any[] = []
       await route(isOwner)(text, (m) => sent.push(JSON.parse(m)))
       expect(sent.some((m) => m.content?.startsWith("Only the owner"))).toBe(false)
       return sent.filter((m) => m.type === "tool_call").map((m) => m.tool)
     }
-    for (const text of ["I look forward to it", "where do I find membership tiers?"]) {
+    for (const text of ["I look forward to it", "where do I find membership tiers?", "check my balance", "can I scan my ticket?", "is my wallet secure? what about security"]) {
       expect(await tools(text, false)).toEqual([])
     }
     expect(await tools("find the router", true)).toEqual(["investigate_codebase"])
@@ -300,12 +301,12 @@ describe("owner-only actions", () => {
     const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: guest }
     const names = ["investigate_codebase", "capture_git_diff", "search_obsidian_vault", "read_obsidian_note", "search_wiki", "read_wiki_page",
       "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status", "assign_task",
-      "query_chat_knowledge_base"]
+      "query_chat_knowledge_base", "run_tests", "run_lint", "run_typecheck", "run_a11y_audit", "check_a11y", "check_color_contrast"]
     for (const run of [executeTool, executeDeepgramTool]) {
       for (const name of names) expect(await run(name, "{}", config)).toContain("Only the owner")
     }
     // Ornith has its own names for some of these
-    for (const name of ["compile_to_wiki", "get_wiki_health", "update_wiki_from_session"]) {
+    for (const name of ["run_type_check", "check_a11y_scan", "compile_to_wiki", "get_wiki_health", "update_wiki_from_session"]) {
       expect(await runOrnithTool(name, "{}", { sessionId: guest, sendToClient: () => {} } as any)).toContain("Only the owner")
     }
     expect(calls).toEqual([])
@@ -342,6 +343,28 @@ describe("owner-only actions", () => {
       }
       const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: "tokidapp_user-destructive" }
       expect(await run("git_branch", '{"action":"list"}', config)).toContain("Branches")
+    }
+  })
+
+  test("a refused test step does not run the tests to find out why it failed", async () => {
+    fs.writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ scripts: { test: `touch ${marker}` } }))
+    const run = async (allow: boolean) => {
+      const { nodes } = buildLifecycleDAG("DEPLOY", "ship", {}, ["test"])
+      for (const node of nodes) node.maxRetries = 0
+      const noop = () => {}
+      return executeDAG("o2", { id: "d", nodes, createdAt: "" }, {
+        onNodeStart: noop, onNodeComplete: noop, onNodeFail: noop, onBroadcast: noop, onLog: noop, onCausalGraphUpdate: noop,
+        onApprovalRequired: async () => "approved",
+        authorizeTool: async () => allow,
+      })
+    }
+    try {
+      expect((await run(false)).failedNodes).toBe(1)
+      expect(fs.existsSync(marker)).toBe(false)
+      expect((await run(true)).failedNodes).toBe(0)
+      expect(fs.existsSync(marker)).toBe(true)
+    } finally {
+      fs.rmSync(path.join(workspace, "package.json"))
     }
   })
 

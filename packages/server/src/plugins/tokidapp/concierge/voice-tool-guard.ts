@@ -42,6 +42,16 @@ const OWNER_TOOLS: ReadonlySet<string> = new Set([
   "assign_task",
   // Built from chats, so it may hold other people's conversations. query_knowledge_base, the architecture entities, stays open
   "query_chat_knowledge_base",
+  // Commands that occupy the server; the audits also open any address it can reach, the contrast check any file
+  "run_tests",
+  "run_lint",
+  "run_typecheck",
+  "run_type_check",
+  "build_project",
+  "run_a11y_audit",
+  "check_a11y",
+  "check_color_contrast",
+  "security_scan",
   // Agents act on these tasks with their own tools
   "nomadworks_invoke",
   "create_task",

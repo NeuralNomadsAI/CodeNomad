@@ -66,6 +66,7 @@ export async function routeMessage(
           // Execute known slash commands
           switch (action.commandName) {
             case "test":
+              if (!ownerMay("run_tests")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-test", tool: "run_tests", status: "running", summary: "Running tests..." }))
               const testResult = await runTests(WORKSPACE_ROOT, send)
               send(JSON.stringify({ type: "tool_result", id: "cmd-test", tool: "run_tests", status: "complete", summary: testResult }))
@@ -92,12 +93,14 @@ export async function routeMessage(
               return
 
             case "clean":
+              if (!ownerMay("run_lint")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-clean", tool: "run_lint", status: "running", summary: "Running linter..." }))
               const cleanResult = await runLint(WORKSPACE_ROOT, send)
               send(JSON.stringify({ type: "tool_result", id: "cmd-clean", tool: "run_lint", status: "complete", summary: cleanResult }))
               return
 
             case "validate":
+              if (!ownerMay("run_typecheck")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-validate", tool: "run_typecheck", status: "running", summary: "Running type check..." }))
               const validateResult = await runTypeCheck(WORKSPACE_ROOT, send)
               send(JSON.stringify({ type: "tool_result", id: "cmd-validate", tool: "run_typecheck", status: "complete", summary: validateResult }))
@@ -213,6 +216,7 @@ export async function routeMessage(
             // ── Foundation Tier ──
 
             case "build": {
+              if (!ownerMay("build_project")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-build", tool: "build_project", status: "running", summary: "Building project..." }))
               const output = execSync("bun run build 2>&1", { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
               send(JSON.stringify({ type: "tool_result", id: "cmd-build", tool: "build_project", status: "complete", summary: `Build complete:\n${output.slice(-2000)}` }))
@@ -220,6 +224,7 @@ export async function routeMessage(
             }
 
             case "optimize": {
+              if (!ownerMay("build_project")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-optimize", tool: "optimize_code", status: "running", summary: "Running optimization..." }))
               const output = execSync("bun run lint 2>&1 && bun run type-check 2>&1", { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
               send(JSON.stringify({ type: "tool_result", id: "cmd-optimize", tool: "optimize_code", status: "complete", summary: `Optimization check:\n${output.slice(-2000)}` }))
@@ -491,7 +496,7 @@ export async function routeMessage(
     return words.some(w => new RegExp(`\\b${w}(?:s|ing|ed|es|er)?\\b`, 'i').test(lower))
   }
 
-  // "find" and "look" are everyday words: from guests they are chat, not a refused code search
+  // Everyday words such as "find", "check" or "scan" only start a tool for owners. From guests they are chat, not a refusal
   if (hasWord("investigate") || (isOwner && hasWord("search", "find", "look"))) {
     if (!ownerMay("investigate_codebase")) return
     send(JSON.stringify({ type: "tool_call", id: "1", tool: "investigate_codebase", status: "running", summary: "Searching codebase..." }))
@@ -504,7 +509,8 @@ export async function routeMessage(
     const result = await generateFeature(content, WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "2", tool: "generate_feature", status: "complete", summary: result }))
     emitCausalGraphUpdate(send, "generate_feature", result, "route-generate")
-  } else if (hasWord("test") || hasWord("verify") || hasWord("check")) {
+  } else if (hasWord("test") || (isOwner && hasWord("verify", "check"))) {
+    if (!ownerMay("run_tests")) return
     send(JSON.stringify({ type: "tool_call", id: "3", tool: "run_tests", status: "running", summary: "Running tests..." }))
     const result = await runTests(WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "3", tool: "run_tests", status: "complete", summary: result }))
@@ -548,6 +554,7 @@ export async function routeMessage(
     const result = await rollbackDeploy(send)
     send(JSON.stringify({ type: "tool_result", id: "11", tool: "rollback_deploy", status: "complete", summary: result }))
   } else if (hasWord("a11y") || hasWord("accessibility") || hasWord("wcag") || hasWord("lighthouse")) {
+    if (!ownerMay("run_a11y_audit")) return
     const urlMatch = content.match(/https?:\/\/[^\s]+/)
     const url = urlMatch ? urlMatch[0] : "https://tokenizin.com"
     send(JSON.stringify({ type: "tool_call", id: "12", tool: "run_a11y_audit", status: "running", summary: "Running accessibility audit..." }))
@@ -565,10 +572,12 @@ export async function routeMessage(
       send(JSON.stringify({ type: "message", content: "What file would you like to read? Specify the path like: read src/app/page.tsx" }))
     }
   } else if (hasWord("lint") || hasWord("eslint")) {
+    if (!ownerMay("run_lint")) return
     send(JSON.stringify({ type: "tool_call", id: "14", tool: "run_lint", status: "running", summary: "Running linter..." }))
     const result = await runLint(WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "14", tool: "run_lint", status: "complete", summary: result }))
   } else if (hasWord("typecheck") || hasWord("type-check") || hasWord("type check") || hasWord("tsc")) {
+    if (!ownerMay("run_typecheck")) return
     send(JSON.stringify({ type: "tool_call", id: "15", tool: "run_typecheck", status: "running", summary: "Running type check..." }))
     const result = await runTypeCheck(WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "15", tool: "run_typecheck", status: "complete", summary: result }))
@@ -583,7 +592,7 @@ export async function routeMessage(
     send(JSON.stringify({ type: "tool_call", id: "16", tool: "git_branch", status: "running", summary: `Branch action: ${action}...` }))
     const result = await gitBranchAction(action, branchName, WORKSPACE_ROOT)
     send(JSON.stringify({ type: "tool_result", id: "16", tool: "git_branch", status: "complete", summary: result }))
-  } else if (hasWord("scan") || hasWord("security") || lower.indexOf("vulnerabilit") !== -1) {
+  } else if (isOwner && (hasWord("scan") || hasWord("security") || lower.indexOf("vulnerabilit") !== -1)) {
     // Extract contract name from message
     const contractMatch = content.match(/(?:scan|check|audit)\s+(\w[\w-]*)/i)
     const contractName = contractMatch ? contractMatch[1] : ""

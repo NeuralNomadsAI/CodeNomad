@@ -150,7 +150,7 @@ export async function executeDAG(
               }
 
               // Auto-diagnose on test failure
-              if (node.toolName === 'run_tests' && node.retryCount >= node.maxRetries) {
+              if (node.toolName === 'run_tests' && !node.metadata?.refused && node.retryCount >= node.maxRetries) {
                 callbacks.onLog('HEALING_ACTION', 'WARN', `Tests failed after ${node.retryCount} retries — creating diagnostic report`, {})
                 try {
                   const { execSync } = await import('child_process')
