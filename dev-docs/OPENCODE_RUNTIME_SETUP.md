@@ -32,7 +32,7 @@ Opening a folder in Rune ([`open_path`](../packages/rune-app/src/launcher/projec
   and HTTP `502` on the proxy.
 
 The launcher shows the first two on the refused folder, with the way to
-Settings, and opens it again once the service runs
+Settings, and opens it again once OpenCode is installed or restarted
 ([`opencode_update.rs`](../packages/rune-app/src/launcher/opencode_update.rs)).
 
 The [status route](../packages/server-rs/src/opencode/update.rs) only discovers

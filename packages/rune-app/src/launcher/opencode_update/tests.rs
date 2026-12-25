@@ -232,7 +232,7 @@ fn a_second_folder_has_its_own_retry() {
 }
 
 #[test]
-fn a_folder_refused_without_opencode_reopens_once_it_runs() {
+fn a_folder_refused_without_opencode_reopens_once_it_is_installed() {
     let http = Http::attested("update-server", &[]);
     platform::block_on(async {
         let mut w = Window::new(http);
@@ -251,10 +251,10 @@ fn a_folder_refused_without_opencode_reopens_once_it_runs() {
             let l = rt.state.screen.launcher().unwrap();
             l.opencode_update.as_ref().is_some_and(|r| r.read.is_none())
         });
-        // The installation of Settings ends with the service running.
+        // The installation of Settings leaves the service stopped: opening the folder starts it.
         w.rt.update(|s, _| s.settings.shared.borrow_mut().opencode_actions += 1);
         w.step();
-        w.read("ready").await;
+        w.read("stopped").await;
         let again = w.expect("POST /api/workspaces ").await;
         assert_eq!(again.body["path"], "/repo");
     });

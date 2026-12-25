@@ -213,7 +213,7 @@ pub(crate) enum Service {
 
 impl Service {
     /// Nothing was installed, or the running service was seen too old: seeing a recent enough one
-    /// running later is what an installation or a restart does.
+    /// later is what an installation or a restart does.
     pub(crate) fn is_behind(&self) -> bool {
         matches!(
             self,

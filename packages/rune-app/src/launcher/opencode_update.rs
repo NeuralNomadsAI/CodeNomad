@@ -1,6 +1,7 @@
 //! A folder that does not open, or does not come back, because OpenCode must be installed or updated
 //! first. While the refusal shows, the shared service is read again each time it can have changed, and
-//! the folder is tried again once the service goes from missing or too old to running and recent enough.
+//! the folder is tried again once OpenCode is installed, or once the running service is seen going from
+//! too old to recent enough.
 use super::Launcher;
 use crate::{Phase, State, backend::Backend, platform, settings, strings};
 use codenomad_client::{
@@ -58,6 +59,8 @@ pub(super) struct Refusal {
     service: settings::Service,
     /// The service was read missing or too old, and no retry has followed that yet.
     behind: bool,
+    /// OpenCode was read missing: once installed, opening the folder starts it.
+    missing: bool,
     read: Option<Read>,
     restart: Option<settings::Restart>,
     restart_failed: bool,
@@ -68,6 +71,7 @@ pub(super) struct Refusal {
 impl Refusal {
     fn saw(&mut self, service: settings::Service) {
         self.behind |= service.is_behind();
+        self.missing |= service == settings::Service::Missing;
         self.service = service;
     }
 }
@@ -120,6 +124,7 @@ pub(super) fn record(l: &mut Launcher, error: &BoxError, temporary: bool) {
         refused,
         service,
         behind: false,
+        missing: false,
         read: None,
         restart: None,
         restart_failed: false,
@@ -270,7 +275,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(refusal) = &mut l.opencode_update else {
         return changed;
     };
-    let ready = matches!(refusal.service, settings::Service::Ready(_));
+    let ready = match refusal.service {
+        settings::Service::Ready(_) => true,
+        settings::Service::Stopped(_) => refusal.missing,
+        _ => false,
+    };
     if !(free && !pending && ready && refusal.behind && refusal.restart.is_none()) {
         return changed;
     }
