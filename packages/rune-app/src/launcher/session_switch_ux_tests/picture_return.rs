@@ -24,6 +24,13 @@ fn picture_height(rt: &Runtime<State>) -> f32 {
         .map_or(0.0, |node| node.rect[3])
 }
 
+/// Whether pixels are on screen, not the room kept for them: only they can be enlarged.
+fn picture_drawn(rt: &Runtime<State>) -> bool {
+    rt.elements()
+        .iter()
+        .any(|node| node.role == "button" && node.rect[3] > 300.0)
+}
+
 fn top(rt: &Runtime<State>) -> Option<(String, f32)> {
     let bounds = rt.state.tool_diff_preferences.history_bounds.get();
     match rt
@@ -72,7 +79,8 @@ fn history(gates: &Gates, answers: Vec<(String, Value)>) {
 
 #[test]
 fn a_place_inside_a_picture_comes_back() {
-    for below in [183.0, 283.0] {
+    // Most of the picture on screen, then a quarter of it.
+    for below in [183.0, 335.0] {
         crate::platform::block_on(async {
             let gates = Gates::default();
             history(&gates, vec![picture_answer("shot", "tall.png", None)]);
@@ -112,6 +120,7 @@ fn a_place_inside_a_picture_comes_back() {
             choose(&mut rt, start, "ses-a").await;
             choose(&mut rt, start, "ses-cold").await;
             frames(&mut rt, start, 20).await;
+            assert!(picture_drawn(&rt), "drawn on returning, {below} below");
             assert_same_place(&rt, &left);
             drop(rt);
 
@@ -121,10 +130,7 @@ fn a_place_inside_a_picture_comes_back() {
             choose(&mut rt, start, "ses-a").await;
             choose(&mut rt, start, "ses-cold").await;
             frames(&mut rt, start, 20).await;
-            assert!(
-                picture_height(&rt) > 300.0,
-                "the picture is displayed again"
-            );
+            assert!(picture_drawn(&rt), "drawn after a restart, {below} below");
             assert_same_place(&rt, &left);
         });
     }

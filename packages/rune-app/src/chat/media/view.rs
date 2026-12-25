@@ -723,7 +723,8 @@ fn view_on_platform_with_owner(
     let child = child.map(Rc::from);
     content
         .key(obs_key)
-        .on_visible(move |s: &mut State, visible, tx| {
+        // Its whole height is reserved: it loads as soon as any of it shows, not half of it.
+        .on_intersection(Default::default(), move |s: &mut State, entry, tx| {
             if s.current_scope(&scope)
                 && s.transcript_display.pictures.bind_gen() == bind_gen
                 && presentation_active(s)
@@ -733,7 +734,7 @@ fn view_on_platform_with_owner(
                     &mime,
                     child.as_ref(),
                     &lease,
-                    visible,
+                    entry.is_intersecting,
                 )
             {
                 tx.wake_after(std::time::Duration::ZERO);

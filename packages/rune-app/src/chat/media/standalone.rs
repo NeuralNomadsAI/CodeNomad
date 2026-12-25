@@ -68,10 +68,12 @@ pub(crate) fn thumbnail(
     );
     content
         .key(obs_key)
-        .on_visible(move |s: &mut State, visible, tx| {
+        // Its whole height is reserved: it loads as soon as any of it shows, not half of it.
+        .on_intersection(Default::default(), move |s: &mut State, entry, tx| {
+            let shown = entry.is_intersecting;
             if s.current_scope(&scope)
                 && owner(s).bind_gen() == bind_gen
-                && owner(s).visibility(&storage_key, &request, &mime, None, &lease, visible)
+                && owner(s).visibility(&storage_key, &request, &mime, None, &lease, shown)
             {
                 tx.wake_after(std::time::Duration::ZERO);
             }
