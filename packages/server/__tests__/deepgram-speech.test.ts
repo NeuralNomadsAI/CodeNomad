@@ -371,15 +371,13 @@ describe("deepgram-speech: TTS connection (AC-S1-6, AC-S1-7)", () => {
     expect(ws.options.headers.Authorization).toMatch(/^Token .+$/)
   })
 
-  test("speak sends JSON with text and voice", () => {
+  test("speak sends only the text; the voice is part of the connection", () => {
     ws.simulateOpen()
     ttsConn.speak("Hello world")
 
     expect(ws.sentMessages).toHaveLength(1)
-    const msg = JSON.parse(ws.sentMessages[0])
-    expect(msg.type).toBe("Speak")
-    expect(msg.text).toBe("Hello world")
-    expect(msg.voice).toBe("aura-luna-en")
+    expect(JSON.parse(ws.sentMessages[0])).toEqual({ type: "Speak", text: "Hello world" })
+    expect(new URL(ws.url).searchParams.get("model")).toBe("aura-luna-en")
   })
 
   test("what is said while connecting is spoken in order once connected", () => {
@@ -565,10 +563,7 @@ describe("deepgram-speech: voice normalization", () => {
     const ws = MockWebSocket.instances[0]
     ws.simulateOpen()
     conn.speak("test")
-
-    // The voice in the speak message should be the fallback
-    const msg = JSON.parse(ws.sentMessages[0])
-    expect(msg.voice).toBe("aura-asteria-en")
+    expect(new URL(ws.url).searchParams.get("model")).toBe("aura-asteria-en")
 
     consoleSpy.mockRestore()
   })

@@ -4,6 +4,7 @@ import type { VoiceSessionEndReason } from "../../plugins/tokidapp/concierge/voi
 import { buildAgentPersonaInstructions } from "../../plugins/tokidapp/concierge/agent-personas"
 import { buildVaultSessionContext } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { createAndRegisterVoiceSession, endVoiceSession as endOrchestratorVoiceSession, isEngineAvailable } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
+import { resolveDeepgramVoice } from "../../plugins/tokidapp/concierge/deepgram-speech"
 import { createDeepgramSession, endDeepgramSession, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import { createRealtimeSession, endVoiceSession, ensureSingleUserSession, getRealtimeSession, getRealtimeSessionVoice, resetInputAudio, resolveTranscriptionLanguage } from "../../plugins/tokidapp/concierge/openai-realtime"
 import { defaultLocalTtsVoice } from "../../plugins/tokidapp/concierge/voxcpm-tts"
@@ -678,17 +679,23 @@ export async function startDeepgramVoiceSession(
 ) {
   console.log("[voice-ws] startDeepgramVoiceSession sessionId:", sessionId, "voice:", requestedVoice)
 
+  const existing = getDeepgramSession(sessionId)
+  // Clients start again for every utterance; one that names no voice keeps the one it has
+  const voice = (!requestedVoice && existing?.voice) || resolveDeepgramVoice(requestedVoice)
+
   const notifyReady = () => {
     console.log("[voice-ws] Deepgram session ready — sending voice_ready to client")
-    socketRef.send(JSON.stringify({ type: "voice_ready", voice: requestedVoice || "aura-asteria-en", engine: "deepgram" }))
+    socketRef.send(JSON.stringify({ type: "voice_ready", voice, engine: "deepgram" }))
   }
 
   // End any existing session for this user first
   ensureSingleUserSession(sessionId)
 
   // Check if an existing Deepgram session is already active
-  const existing = getDeepgramSession(sessionId)
-  if (existing?.connected) {
+  if (existing?.connected && existing.voice !== voice) {
+    console.log("[voice-ws] voice changed, ending existing Deepgram session")
+    endDeepgramSession(sessionId, "replace")
+  } else if (existing?.connected) {
     console.log("[voice-ws] existing Deepgram session found, calling notifyReady directly")
     notifyReady()
     return
@@ -718,7 +725,7 @@ export async function startDeepgramVoiceSession(
     onUserTranscript: (transcript) =>
       socketRef.send(JSON.stringify({ type: "user_transcript", content: transcript })),
     onResponseDone: () => socketRef.send(JSON.stringify({ type: "voice_stream_complete" })),
-    voice: typeof requestedVoice === "string" ? requestedVoice as any : undefined,
+    voice,
     userId,
     enrichedInstructions: enrichedInstructions || undefined,
     chatSessionId,

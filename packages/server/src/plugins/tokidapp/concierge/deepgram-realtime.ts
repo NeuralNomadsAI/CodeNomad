@@ -24,8 +24,7 @@
 import { AudioBuffer, PreSessionAudioManager } from "./audio-buffer"
 import { sessions, voiceGreetingPlayedForChatSession } from "./deepgram-realtime-state"
 import type { ConversationMessage, DeepgramSession } from "./deepgram-realtime-state"
-import { DEFAULT_VOICE } from "./deepgram-realtime-config"
-import { createDeepgramSTTConnection, createDeepgramTTSConnection, isDeepgramEnabled } from "./deepgram-speech"
+import { createDeepgramSTTConnection, createDeepgramTTSConnection, isDeepgramEnabled, resolveDeepgramVoice } from "./deepgram-speech"
 import type { DeepgramVoiceId } from "./deepgram-speech"
 import type { VoiceSessionEndReason } from "./voice-session-end"
 import { buildSystemPrompt } from "./deepgram-realtime-prompts"
@@ -95,12 +94,12 @@ export async function createDeepgramSession(
     onReady,
     onUserTranscript,
     onResponseDone,
-    voice = DEFAULT_VOICE,
     userId,
     enrichedInstructions,
     chatSessionId,
     sendToClient,
   } = params
+  const voice = resolveDeepgramVoice(params.voice)
 
   if (!isDeepgramEnabled()) {
     const msg = "Deepgram is not enabled. Set DEEPGRAM_ENABLED=true and DEEPGRAM_API_KEY in .env."
