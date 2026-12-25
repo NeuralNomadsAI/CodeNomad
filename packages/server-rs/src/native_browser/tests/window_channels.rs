@@ -334,7 +334,13 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
         async move {
             let address = format!("http://{addr}{PREFIX}{id}/channel");
             let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
-            let reply = json!({"id":request["id"], "reply":{"type":"ok","value":value}});
+            // A null value is a missed probe.
+            let reply = if value.is_null() {
+                json!({"type":"error","message":"busy"})
+            } else {
+                json!({"type":"ok","value":value})
+            };
+            let reply = json!({"id":request["id"], "reply":reply});
             assert_eq!(http.post(&address).json(&reply).send().await.unwrap().status(), Status::NO_CONTENT);
             request
         }
@@ -372,14 +378,77 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
                 answer(writer, page(name, false)).await;
                 command
             },
-            async {
-                answer(other, page(stranger, true)).await;
-                answer(other, page(stranger, true)).await;
-            },
+            answer(other, page(stranger, true)),
         );
         assert_eq!(command["params"]["command"]["action"], "open");
         assert_eq!(opened["result"]["value"]["url"], url);
     }
+
+    // The agent fills a form in the PC's tab while the user writes from the tablet.
+    let plain = |name: &str| {
+        let mut page = page(name, false);
+        page["popupCapable"] = json!(false);
+        page
+    };
+    let owners = ["pc".to_owned(), "tablet".to_owned(), "back".to_owned()];
+    let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+    let list = json!({"action":{"type":"tabs.list"}});
+    let (listed, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(pc, plain("pc")), answer(tablet, plain("tablet")));
+    let form = listed["result"]["value"]["tabs"][0]["id"].clone();
+    crate::last_tab::note(&app, "ses_test", "tablet");
+    let click = json!({"action":{"type":"click","tabID":form,"ref":"e1"}});
+    let (clicked, command, _) = tokio::join!(
+        tab.run(&click, &owners),
+        async {
+            answer(pc, plain("pc")).await;
+            answer(pc, json!({"url":"http://pc.test/"})).await
+        },
+        answer(tablet, plain("tablet")),
+    );
+    assert_eq!(command["params"]["target"], "pc:1");
+    assert_eq!(clicked["result"]["value"]["id"], form);
+    let state = tab.state();
+    assert_eq!(state["tabs"][0]["url"], "http://tablet.test/");
+    assert_eq!(state["focusedTabID"], state["tabs"][0]["id"]);
+    assert_eq!(state["tabs"][1]["id"], form);
+
+    // The next page opens on the tablet.
+    let open = json!({"action":{"type":"tabs.open", "url":"https://example.test/"}});
+    let (_, command, _) = tokio::join!(
+        tab.run(&open, &owners),
+        async {
+            answer(tablet, plain("tablet")).await;
+            let command = answer(tablet, json!({"registration":"tablet","target":"tablet:1"})).await;
+            answer(tablet, plain("tablet")).await;
+            command
+        },
+        answer(pc, plain("pc")),
+    );
+    assert_eq!(command["params"]["command"]["action"], "open");
+
+    // The PC's tab is cut off: its page fails, and nothing goes to the tablet instead.
+    let failed = |outcome: Value| outcome["message"].as_str().unwrap().starts_with("No matching tab");
+    app.native_browser.release(pc);
+    let (cut, _) = tokio::join!(tab.run(&click, &owners), answer(tablet, plain("tablet")));
+    assert!(failed(cut));
+    // Reconnected, the same page keeps its ID; closed, it is gone.
+    let back = Uuid::new_v4();
+    app.native_browser.acquire(&app, back, super::target("back", "ses_test"), true).unwrap();
+    let (listed, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
+    assert_eq!(listed["result"]["value"]["tabs"][1]["id"], form);
+    let (closed, _, _) = tokio::join!(tab.run(&click, &owners), answer(back, empty), answer(tablet, plain("tablet")));
+    assert!(failed(closed));
+
+    // The written tab misses a probe: nothing opens elsewhere, and its page keeps its generation.
+    let (before, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
+    let (opened, _, _) = tokio::join!(tab.run(&open, &owners), answer(back, plain("pc")), answer(tablet, Value::Null));
+    assert!(opened["message"].as_str().unwrap().starts_with("Could not verify"));
+    let (after, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
+    assert_eq!(after["result"]["value"]["tabs"][0], before["result"]["value"]["tabs"][0]);
     stop.cancel();
     server.await.unwrap().unwrap();
     drop(app);
