@@ -683,9 +683,10 @@ impl Ui {
             return;
         }
         let dir_changed = self.catalog_directory != catalog_dir;
-        // Without a folder, the lists kept through a reattachment belong to nothing.
-        let orphaned = std::mem::take(&mut self.lists_kept) && catalog_dir.is_none();
-        if dir_changed || orphaned {
+        // Lists kept through a reattachment stay until the new read replaces them; without a
+        // folder they belong to nothing.
+        let kept = std::mem::take(&mut self.lists_kept);
+        if (dir_changed && !kept) || (kept && catalog_dir.is_none()) {
             self.models.clear();
             self.agents.clear();
             self.provider_names.clear();
@@ -699,6 +700,10 @@ impl Ui {
         if let Some(dir) = catalog_dir {
             if force_refresh || dir_changed {
                 self.refresh_catalog(dir);
+            }
+            // An agent selector left open is not opened again, which would read them.
+            if kept {
+                self.request_agents();
             }
             if self.picker {
                 self.request_providers();

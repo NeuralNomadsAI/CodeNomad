@@ -42,7 +42,7 @@ fn asking(
         asked(&gates).store(true, Ordering::SeqCst);
         let mut local = on_local_server(gates.clone()).await;
         before(&mut local.rt, &gates);
-        reattach(&mut local, &gates, server).await;
+        reattach(&mut local, &gates, server, |_| {}).await;
         after(&mut local.rt);
     });
 }
@@ -132,7 +132,12 @@ async fn drawn(rt: &mut Runtime<State>, start: Instant, server: Server) {
     }
 }
 
-async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
+async fn reattach(
+    local: &mut Local,
+    gates: &Gates,
+    server: Server,
+    meanwhile: impl FnOnce(&mut Runtime<State>),
+) {
     let Local {
         rt,
         start,
@@ -172,6 +177,7 @@ async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
     for _ in 0..100 {
         drawn(rt, start, server).await;
     }
+    meanwhile(rt);
     gates.down.store(false, Ordering::SeqCst);
     let deadline = Instant::now() + SETTLE_DEADLINE;
     loop {
@@ -622,7 +628,7 @@ fn keeps_the_place(server: Server, older_page: bool) {
             run(rt, start, 800, 0.0).await;
         }
         let saved = place(rt);
-        reattach(&mut local, &gates, server).await;
+        reattach(&mut local, &gates, server, |_| {}).await;
         run(&mut local.rt, local.start, 1_500, 0.0).await;
         assert_same_place(&local.rt, &saved);
     });
@@ -667,4 +673,72 @@ fn an_untrusted_connection_takes_no_open_file_over() {
             assert_eq!(files.reader.target().is_some(), takes_over);
         }
     });
+}
+
+/// Confirmed while the server is away, it says so and sends nothing; confirmed again, it goes once.
+#[test]
+fn a_rename_or_delete_dialog_survives_a_reattachment() {
+    use crate::shell::session_actions::{open_rename, request_delete};
+    use rune_theme_codenomad::shell::dialogs::DELETE_CONFIRM;
+    for (server, folder) in [
+        (Server::Replaced, Some("reopened")),
+        (Server::Same, Some("owned")),
+        (Server::Another, None),
+    ] {
+        for rename in [true, false] {
+            crate::platform::block_on(async {
+                let gates = Gates::default();
+                let mut local = on_local_server(gates.clone()).await;
+                local.rt.update(|s, tx| {
+                    let (id, title) = ("ses-cold".to_owned(), "Title".to_owned());
+                    match rename {
+                        true => open_rename(s, id, title, None, tx),
+                        false => request_delete(s, id, title, None, tx),
+                    }
+                });
+                local.rt.frame(1.0 / 60.0);
+                let (method, key, error) = match rename {
+                    true => ("PATCH", "session-rename-input", "sessionList.rename.error"),
+                    false => ("DELETE", DELETE_CONFIRM, "sessionList.delete.error"),
+                };
+                if rename {
+                    type_text(&mut local.rt, "New");
+                }
+                let confirm = |rt: &mut Runtime<State>| match rename {
+                    true => {
+                        rt.key(Key::Enter.into());
+                        rt.frame(1.0 / 60.0);
+                    }
+                    false => click(rt, DELETE_CONFIRM),
+                };
+                let says = |rt: &mut Runtime<State>| {
+                    let error = Some(crate::strings::t(error));
+                    rt.elements().iter().any(|e| e.text.as_deref() == error)
+                };
+                reattach(&mut local, &gates, server, |rt| {
+                    assert!(rt.find(key).is_some(), "the dialog closed with the server");
+                    confirm(rt);
+                    assert!(says(rt), "nothing says it did not go");
+                })
+                .await;
+                let Some(folder) = folder else {
+                    assert!(local.rt.find(key).is_none(), "another server keeps it");
+                    return;
+                };
+                assert!(gates.changes.lock().unwrap().is_empty(), "sent unasked");
+                confirm(&mut local.rt);
+                let deadline = Instant::now() + SETTLE_DEADLINE;
+                while local.rt.find(key).is_some() || gates.changes.lock().unwrap().is_empty() {
+                    assert!(Instant::now() < deadline, "not sent");
+                    frame(&mut local.rt, local.start).await;
+                }
+                for _ in 0..10 {
+                    frame(&mut local.rt, local.start).await;
+                }
+                let sent = gates.changes.lock().unwrap().clone();
+                let to = format!("{method} /workspaces/{folder}/instance/api/session/ses-cold ");
+                assert!(sent.len() == 1 && sent[0].starts_with(&to), "{sent:?}");
+            });
+        }
+    }
 }

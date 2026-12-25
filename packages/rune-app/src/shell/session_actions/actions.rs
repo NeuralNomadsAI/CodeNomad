@@ -137,6 +137,7 @@ pub(crate) fn open_rename(
         label,
         input,
         submitting: false,
+        failed: false,
         flight: None,
         return_focus,
     }));
@@ -167,11 +168,17 @@ pub(crate) fn commit_rename(s: &mut State, tx: &mut Tx) {
     {
         return;
     }
+    let connected = active_scope(s).is_some();
     let Some(dialog) = s.session_actions.rename.as_mut() else {
         return;
     };
     let trimmed = dialog.input.text.trim().to_owned();
     if trimmed.is_empty() {
+        return;
+    }
+    // Nothing is sent later on the person's behalf: they confirm again once reconnected.
+    dialog.failed = !connected;
+    if !connected {
         return;
     }
     dialog.submitting = true;
@@ -256,6 +263,7 @@ pub(crate) fn request_delete(
         is_bulk: false,
         label,
         favorite_warning,
+        failed: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -292,6 +300,7 @@ pub(crate) fn request_bulk_delete(
         is_bulk: true,
         label: String::new(),
         favorite_warning,
+        failed: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -311,13 +320,28 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
+    let connected = active_scope(s).is_some();
+    if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+        dialog.failed = !connected;
+    }
+    if !connected {
+        return;
+    }
     let titles = if let Some(dialog) = &s.session_actions.delete_confirm
         && dialog.is_bulk
     {
         let visible = crate::shell::sidebar::visible_session_titles(s);
+        // A search still being read again, after a reattachment, can be confirmed once it is.
         if s.screen
             .launcher()
-            .is_none_or(|l| !l.show_search || !crate::launcher::search::Search::confirmed(s, l))
+            .is_some_and(|l| l.show_search && !crate::launcher::search::Search::confirmed(s, l))
+        {
+            if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+                dialog.failed = true;
+            }
+            return;
+        }
+        if s.screen.launcher().is_none_or(|l| !l.show_search)
             || dialog
                 .session_ids
                 .iter()

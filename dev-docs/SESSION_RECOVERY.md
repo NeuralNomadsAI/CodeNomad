@@ -271,8 +271,9 @@ untrusted connection. Unsent preference edits follow a new address only on the
 window's own server: elsewhere two addresses may share an identity.
 
 Whatever holds a folder ID, a base or a connection takes the new one. A rename or
-delete dialog asks through it; a cleanup confirmation closes, its plan being bound
-to the former one.
+delete dialog stays through the outage and asks through it; confirmed without a
+connection, it shows an error and sends nothing. A cleanup confirmation closes, its
+plan being bound to the former one.
 
 What came from the former connection dies with it: requests in flight, their
 answers and their busy states. A kept permission or question is

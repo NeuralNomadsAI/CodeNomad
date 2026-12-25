@@ -84,32 +84,39 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= s.session_actions.filters.close_menus();
     }
 
-    // Dismiss open modals if input scope changed.
-    if s.session_actions
-        .rename
-        .as_ref()
-        .is_some_and(|d| !s.current_scope(&d.scope))
-    {
+    // The dialogs stay, with what is typed in them, while the server is away. They close when the
+    // screen moves, on the sign-in screen, and when another server or project answers.
+    let signed_out = s.screen.launcher().is_some_and(|l| l.signed_out());
+    let gone = |scope: &_, former: &Backend, folder: &str| {
+        signed_out
+            || !s.current_scope(scope)
+            || current.as_ref().is_some_and(|(backend, project, _)| {
+                folder != project.path
+                    || !(former.client.same_connection(&backend.client)
+                        || former.same_server(backend))
+            })
+    };
+    let rename_gone = (s.session_actions.rename.as_ref())
+        .is_some_and(|d| gone(&d.scope, &d.backend, &d.project.path));
+    let delete_gone = (s.session_actions.delete_confirm.as_ref())
+        .is_some_and(|d| gone(&d.scope, &d.backend, &d.project.path));
+    if rename_gone {
         s.session_actions.rename = None;
         changed = true;
     }
-    if s.session_actions
-        .delete_confirm
-        .as_ref()
-        .is_some_and(|d| !s.current_scope(&d.scope))
-    {
+    if delete_gone {
         s.session_actions.delete_confirm = None;
         changed = true;
     }
-    // A dialog left open through a reattachment asks through the new connection and folder ID.
-    if (s.session_actions.rename.is_some() || s.session_actions.delete_confirm.is_some())
-        && let Some((backend, project, _)) = active_scope(s)
-    {
-        if let Some(dialog) = s.session_actions.rename.as_mut() {
+    // Then they ask through the new connection and folder ID. A rename in flight keeps its own.
+    if let Some((backend, project, _)) = &current {
+        if let Some(dialog) = s.session_actions.rename.as_mut()
+            && dialog.flight.is_none()
+        {
             (dialog.backend, dialog.project) = (backend.clone(), project.clone());
         }
         if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
-            (dialog.backend, dialog.project) = (backend, project);
+            (dialog.backend, dialog.project) = (backend.clone(), project.clone());
         }
     }
 
@@ -276,14 +283,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
                 changed = true;
             }
-            Ok(Err(true)) => {
+            // Only the current connection's refusal signs the window out.
+            Ok(Err(true))
+                if (s.session_actions.rename.as_ref().zip(current.as_ref()))
+                    .is_some_and(|(d, (b, ..))| d.backend.client.same_connection(&b.client)) =>
+            {
                 let backend = s.session_actions.rename.take().map(|d| d.backend);
                 unauthorized_backend = unauthorized_backend.or(backend);
                 changed = true;
             }
-            Ok(Err(false)) | Err(TryRecvError::Closed) => {
+            Ok(Err(_)) | Err(TryRecvError::Closed) => {
                 if let Some(d) = s.session_actions.rename.as_mut() {
                     d.submitting = false;
+                    d.failed = true;
                     d.flight = None;
                 }
                 notifications::emit_outcome(

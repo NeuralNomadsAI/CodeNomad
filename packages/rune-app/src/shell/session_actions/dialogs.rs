@@ -10,8 +10,15 @@ use crate::{
 use rune::{El, Key, KeyEvent, Mods, Tx};
 use rune_theme_codenomad::{catalogue, form_controls, layout, shell::dialogs as theme};
 
+/// A local server being reattached does not come in front of these dialogs.
+fn covered(s: &State) -> bool {
+    let reattaching = (s.screen.launcher())
+        .is_some_and(|l| l.authentication_required && l.renewing_managed_session());
+    !reattaching && blocked_by_higher_modal(s)
+}
+
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if blocked_by_higher_modal(s) {
+    if covered(s) {
         return false;
     }
     if let Some(dialog) = s.session_actions.rename.as_ref()
@@ -51,7 +58,7 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
-    if blocked_by_higher_modal(s) {
+    if covered(s) {
         return None;
     }
     if let Some(dialog) = s.session_actions.rename.as_ref()
@@ -117,6 +124,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             confirm_label,
             confirm_disabled,
             dialog.submitting,
+            dialog.failed.then(|| t("sessionList.rename.error")),
             s.session_actions.viewport,
             {
                 let scope = scope.clone();
@@ -176,6 +184,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             title,
             &message,
             detail,
+            dialog.failed.then(|| t("sessionList.delete.error")),
             cancel_label,
             confirm_label,
             s.session_actions.viewport,

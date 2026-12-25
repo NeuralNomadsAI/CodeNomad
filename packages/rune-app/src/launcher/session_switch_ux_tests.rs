@@ -60,6 +60,8 @@ struct Gates {
     permission: Arc<std::sync::atomic::AtomicBool>,
     /// Someone closed the project: the same server lists no folder.
     closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The renames and deletions it received, by request line.
+    changes: Arc<Mutex<Vec<String>>>,
 }
 
 impl Gates {
@@ -588,6 +590,9 @@ async fn ux_fixture(
                     let data = json!({"data": {"messageID": message}});
                     request.reply(200, data).await;
                     return;
+                }
+                if header.starts_with("patch ") || header.starts_with("delete ") {
+                    gates.changes.lock().unwrap().push(line.into());
                 }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
                 let value = if path == "/api/workspaces" && restarted {

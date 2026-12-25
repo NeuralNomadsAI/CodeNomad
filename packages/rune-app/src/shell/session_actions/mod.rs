@@ -87,6 +87,8 @@ struct RenameDialog {
     label: String,
     input: TextEdit,
     submitting: bool,
+    /// The last confirmation went nowhere.
+    failed: bool,
     flight: Option<Receiver<Result<String, bool>>>,
     return_focus: Option<String>,
 }
@@ -173,6 +175,8 @@ struct DeleteDialog {
     is_bulk: bool,
     label: String,
     favorite_warning: bool,
+    /// The last confirmation went nowhere.
+    failed: bool,
     return_focus: Option<String>,
 }
 
@@ -334,8 +338,6 @@ impl Host {
         self.archive_writes.clear();
         // Deletions under way outlive the scope, each with the project it belongs to.
         self.delete_refresh_pending = false;
-        self.rename = None;
-        self.delete_confirm = None;
         self.expanded = restored.expanded;
         self.activity = restored.activity;
         self.activity.revision = None;
