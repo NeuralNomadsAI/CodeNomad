@@ -29,7 +29,7 @@ describe("tokidapp socket with the ultron engine", () => {
     ultron.stop.mockClear()
     ultron.finishInput.mockClear()
     ws = new FakeSocket()
-    attachTokidappSocket(ws as any, "user-1")
+    attachTokidappSocket(ws as any, "user-1", true)
     setActiveVoiceEngine(tokidappSessionId("user-1"), "ultron")
   })
 

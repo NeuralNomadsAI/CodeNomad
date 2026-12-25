@@ -5,7 +5,7 @@ import { SignJWT } from "jose"
 import WebSocket from "ws"
 import { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import { registerTokidappWebSocket } from "../routes/tokidapp-ws"
-import { getTokidappSocket, tokidappSessionId } from "../ws-socket-registry"
+import { getTokidappSocket, isOwnerSession, tokidappSessionId } from "../ws-socket-registry"
 
 const SECRET = "test-secret-1234567890-test-secret-1234567890"
 const handler = (secret?: string) => new StarGuardJwtHandler(secret, {} as never)
@@ -37,6 +37,23 @@ describe("tokidapp socket authentication", () => {
     const token = await sign({ userId: "u-signed" })
     expect(await connect(token, handler(SECRET), () => { registered = !!getTokidappSocket(tokidappSessionId("u-signed")) })).toBe("open")
     expect(registered).toBe(true)
+  })
+
+  test("only allowlisted emails connect as owner", async () => {
+    const before = process.env.CODENOMAD_OWNER_EMAILS
+    process.env.CODENOMAD_OWNER_EMAILS = "owner@example.com"
+    try {
+      for (const [email, expected] of [["owner@example.com", true], ["guest@example.com", false], [undefined, false]] as const) {
+        let owner: boolean | undefined
+        const token = await sign({ userId: "u-owner", email })
+        await connect(token, handler(SECRET), () => { owner = isOwnerSession(tokidappSessionId("u-owner")) })
+        expect(owner).toBe(expected)
+        await app?.close()
+      }
+    } finally {
+      if (before === undefined) delete process.env.CODENOMAD_OWNER_EMAILS
+      else process.env.CODENOMAD_OWNER_EMAILS = before
+    }
   })
 
   test("bare user ids and missing tokens are refused", async () => {

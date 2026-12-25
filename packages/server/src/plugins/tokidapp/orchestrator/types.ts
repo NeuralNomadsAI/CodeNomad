@@ -50,6 +50,8 @@ export interface ExecutionCallbacks {
   onNodeStart: (node: DAGNode) => void
   onNodeComplete: (node: DAGNode) => void
   onNodeFail: (node: DAGNode, error: string) => void
+  /** Asked before every tool step, and before an automatic rollback; false stops the step. */
+  authorizeTool: (toolName: string) => Promise<boolean>
   onApprovalRequired: (node: DAGNode, context: Record<string, unknown>) => Promise<'approved' | 'rejected' | 'pending'>
   onBroadcast: (channel: string, event: string, data: unknown) => void
   onLog: (eventType: string, severity: string, title: string, metadata?: Record<string, unknown>) => void

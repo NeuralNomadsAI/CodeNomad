@@ -28,7 +28,7 @@ let ws: FakeSocket
 beforeEach(() => {
   startLocalVoiceSession.mockClear()
   ws = new FakeSocket()
-  attachTokidappSocket(ws as any, "user-messages")
+  attachTokidappSocket(ws as any, "user-messages", true)
   ws.sent = []
 })
 

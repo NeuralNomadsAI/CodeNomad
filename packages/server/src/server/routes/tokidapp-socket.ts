@@ -1,7 +1,7 @@
 import { enrichAttachmentWithVision, REALTIME_ENABLED } from "./tokidapp-shared"
 import { clearActiveVoiceEngine, getActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
-import { registerTokidappSocket, tokidappSessionId, unregisterTokidappSocket } from "../ws-socket-registry"
+import { registerTokidappSocket, setOwnerSession, tokidappSessionId, unregisterTokidappSocket } from "../ws-socket-registry"
 import type { WsSocketRef } from "../ws-socket-registry"
 import { clearAudioBuffer } from "../../plugins/tokidapp/concierge/openai-realtime"
 import { clearEngineAttempts, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
@@ -18,8 +18,9 @@ import { handleVoiceMessage } from "./tokidapp-socket-voice"
 // flood the chat with duplicate "Assistant ready" system messages.
 const greetedSessions = new Set<string>()
 
-export function attachTokidappSocket(ws: WebSocket, token: string) {
-  const sessionId = tokidappSessionId(token)
+export function attachTokidappSocket(ws: WebSocket, userId: string, isOwner: boolean) {
+  const sessionId = tokidappSessionId(userId)
+  setOwnerSession(sessionId, isOwner)
   const socketRef: WsSocketRef = {
     send: (msg: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(msg)
@@ -52,6 +53,7 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
   const ctx: SocketContext = {
     sessionId,
     socketRef,
+    isOwner,
     dbSessionId: null,
     orchestratorSessions: new Map(),
     taskWatchers: new Map(),
@@ -135,6 +137,7 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
           ctx.dbSessionId,
           msg.provider,
           taskWatchers,
+          isOwner,
         )
         return
       }

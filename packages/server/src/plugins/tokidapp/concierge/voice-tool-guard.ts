@@ -3,6 +3,7 @@
  *
  * @module voice-tool-guard
  */
+import { isOwnerSession } from "../../../server/ws-socket-registry"
 import { askUserConfirm } from "./interactive-tools"
 
 /** DAG / voice tools that mutate repo, chain, or deployments without an approval UI. */
@@ -18,6 +19,23 @@ const DESTRUCTIVE_VOICE_TOOLS: ReadonlySet<string> = new Set([
   "write_to_wiki",
 ])
 
+/** Not destructive enough to ask first, but still not for ordinary chat users. */
+const OWNER_TOOLS: ReadonlySet<string> = new Set([
+  "read_file",
+  "git_branch",
+  "solidity_cli",
+  "bridge_validator",
+  "sidecar_manager",
+  "codenomad_manager",
+])
+
+export const OWNER_ONLY_MESSAGE = "Only the owner of this CodeNomad can do that."
+
+/** Whether `toolName` is limited to owners. VOICE_ALLOW_DESTRUCTIVE does not lift this. */
+export function requiresOwner(toolName: string): boolean {
+  return DESTRUCTIVE_VOICE_TOOLS.has(toolName.trim()) || OWNER_TOOLS.has(toolName.trim())
+}
+
 export const VOICE_ALLOW_DESTRUCTIVE = process.env.VOICE_ALLOW_DESTRUCTIVE?.trim() === "true"
 
 export function isDestructiveVoiceTool(toolName: string | undefined | null): boolean {
@@ -31,6 +49,12 @@ export function destructiveVoiceRefusal(toolName: string): string {
     `Refused destructive tool "${toolName}" on the voice path. ` +
     `Approve from the Orchestration tab, or set VOICE_ALLOW_DESTRUCTIVE=true to opt in.`
   )
+}
+
+/** Why a voice session may not run `toolName`, or null if it may. */
+export function voiceToolRefusal(toolName: string, sessionId: string | undefined): string | null {
+  if (requiresOwner(toolName) && !isOwnerSession(sessionId)) return OWNER_ONLY_MESSAGE
+  return isDestructiveVoiceTool(toolName) ? destructiveVoiceRefusal(toolName) : null
 }
 
 /**

@@ -2,6 +2,7 @@ import type { DAGDefinition, DAGNode, ExecutionCallbacks } from "../../plugins/t
 import { REALTIME_ENABLED, resolveStarworldSessionId, toDbEventType, toDbSeverity } from "./tokidapp-shared"
 import { buildLifecycleDAG, executeDAG } from "../../plugins/tokidapp/orchestrator/dag-engine"
 import { createApprovalRequest, waitForApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
+import { approveDestructive, requiresOwner } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { createEvent, createOrchestratorSession } from "../../lib/tokidapp-queries"
 
 // ── Orchestrate Message Handler ──────────────────────────────
@@ -13,6 +14,7 @@ export async function handleOrchestrateMessage(
   context: Record<string, unknown>,
   socketRef: { send: (msg: string) => void },
   orchestratorSessions: Map<string, string>,
+  isOwner: boolean,
 ): Promise<void> {
   try {
     const starworldSessionId = resolveStarworldSessionId(dbSessionId)
@@ -87,6 +89,10 @@ export async function handleOrchestrateMessage(
           progress: 0,
           error,
         }))
+      },
+      authorizeTool: async (tool) => {
+        if (requiresOwner(tool) && !isOwner) return false
+        return approveDestructive(tool, `Run "${tool}" for: ${intent}?`, (outgoing) => socketRef.send(outgoing))
       },
       onApprovalRequired: async (node: DAGNode, ctx: Record<string, unknown>) => {
         const approvalId = await createApprovalRequest(

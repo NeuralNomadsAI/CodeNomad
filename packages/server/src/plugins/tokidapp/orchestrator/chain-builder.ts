@@ -11,6 +11,7 @@
  * @module chain-builder
  */
 
+import { requiresOwner } from "../concierge/voice-tool-guard"
 import type { DAGNode, DAGDefinition, ExecutionCallbacks, DAGResult } from "./types"
 
 // ── Types ─────────────────────────────────────────────────────
@@ -204,6 +205,7 @@ export async function executeChain(
       const idx = stepIndexMap.get(node.title) ?? 0
       options?.onStepFail?.(idx, node.title, error)
     },
+    authorizeTool: async (tool) => !requiresOwner(tool),
     onApprovalRequired: async () => "approved", // Auto-approve for voice chains
     onBroadcast: () => {}, // No-op for voice
     onLog: () => {}, // No-op for voice

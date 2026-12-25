@@ -8,7 +8,7 @@ import { forceRefresh as forceDigestRefresh, getDigest as getWarmDigest } from "
 import { formatParseSummary, parseInput, resolveActions } from "../../plugins/tokidapp/concierge/commands-router"
 import { handleAgentRouting } from "./tokidapp-agent-routing"
 import { listSecurityScans, listSolidityContracts, scanContract } from "../../plugins/tokidapp/concierge/security-tools"
-import { approveDestructive } from "../../plugins/tokidapp/concierge/voice-tool-guard"
+import { approveDestructive, OWNER_ONLY_MESSAGE, requiresOwner } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { plainWords } from "./command-args"
 
 // ── Message Router ────────────────────────────────────────────
@@ -22,9 +22,16 @@ export async function routeMessage(
   dbSessionId?: string | null,
   provider?: string,
   taskWatchers?: Map<string, () => void>,
+  isOwner = false,
 ): Promise<void> {
   // ── Command Parsing (@mentions, /commands, [directives], pipelines) ──
+  const ownerMay = (tool: string) => {
+    if (isOwner || !requiresOwner(tool)) return true
+    send(JSON.stringify({ type: "message", content: OWNER_ONLY_MESSAGE }))
+    return false
+  }
   const approve = async (tool: string, question: string) => {
+    if (!ownerMay(tool)) return false
     if (await approveDestructive(tool, question, send)) return true
     send(JSON.stringify({ type: "message", content: "Cancelled: it was not approved." }))
     return false
@@ -226,6 +233,7 @@ export async function routeMessage(
             }
 
             case "sidecar": {
+              if (!ownerMay("sidecar_manager")) return
               const sidecarAction = (action.commandArgs || "status").trim().toLowerCase()
               const parts = sidecarAction.split(/\s+/)
               const cmd = parts[0] // status | start | restart | stop
@@ -241,6 +249,7 @@ export async function routeMessage(
             }
 
             case "codenomad": {
+              if (!ownerMay("codenomad_manager")) return
               const codaAction = (action.commandArgs || "status").trim().toLowerCase()
               try {
                 let output: string
@@ -261,6 +270,7 @@ export async function routeMessage(
             }
 
             case "bridge": {
+              if (!ownerMay("bridge_validator")) return
               const bridgeAction = (action.commandArgs || "status").trim().toLowerCase()
               try {
                 const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run validator:${bridgeAction === "start" ? "sepolia" : plainWords(bridgeAction)} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 120000, maxBuffer: 512 * 1024 })
@@ -272,6 +282,7 @@ export async function routeMessage(
             }
 
             case "solidity": {
+              if (!ownerMay("solidity_cli")) return
               const solAction = (action.commandArgs || "compile").trim().toLowerCase()
               if (solAction.includes("deploy") && !(await approve("deploy_contract", `Run the contract script "${solAction}"?`))) return
               try {
@@ -438,7 +449,7 @@ export async function routeMessage(
           for (const step of action.pipelineSteps || []) {
             send(JSON.stringify({ type: "tool_call", id: `pipeline-${step}`, tool: "pipeline_step", status: "running", summary: `Step: ${step}` }))
             // Recurse into routeMessage for each step
-            await routeMessage(step, send, undefined, undefined, undefined, dbSessionId, undefined, taskWatchers)
+            await routeMessage(step, send, undefined, undefined, undefined, dbSessionId, undefined, taskWatchers, isOwner)
           }
           return
       }
@@ -484,6 +495,7 @@ export async function routeMessage(
     send(JSON.stringify({ type: "tool_result", id: "1", tool: "investigate_codebase", status: "complete", summary: result }))
     emitCausalGraphUpdate(send, "investigate_codebase", result, "route-investigate")
   } else if (hasWord("generate") || hasWord("create") || hasWord("add") || hasWord("make")) {
+    if (!ownerMay("generate_feature")) return
     send(JSON.stringify({ type: "tool_call", id: "2", tool: "generate_feature", status: "running", summary: "Generating feature..." }))
     const result = await generateFeature(content, WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "2", tool: "generate_feature", status: "complete", summary: result }))
@@ -508,6 +520,7 @@ export async function routeMessage(
     send(JSON.stringify({ type: "tool_result", id: "6", tool: "trigger_deploy", status: "complete", summary: deployResult }))
     emitCausalGraphUpdate(send, "trigger_deploy", deployResult, "route-deploy")
   } else if (hasWord("spawn") || lower.includes("start agent") || lower.includes("launch agent")) {
+    if (!ownerMay("spawn_agent")) return
     send(JSON.stringify({ type: "tool_call", id: "7", tool: "spawn_agent", status: "running", summary: "Spawning agent..." }))
     const result = await spawnAgent(content, STARGUARD_BASE, WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "7", tool: "spawn_agent", status: "complete", summary: result }))
@@ -538,6 +551,7 @@ export async function routeMessage(
     const fileMatch = content.match(/\b(?:read|show|view|open|list)\s+([^\s]+(?:\/[^\s]+)*)/i)
     const filePath = fileMatch ? fileMatch[1] : (content.replace(/\b(?:read|show|view|open|list)\s*/gi, "").trim())
     if (filePath && filePath.length > 1) {
+      if (!ownerMay("read_file")) return
       send(JSON.stringify({ type: "tool_call", id: "13", tool: "read_file", status: "running", summary: `Reading ${filePath}...` }))
       const result = await readFileContent(filePath, WORKSPACE_ROOT)
       send(JSON.stringify({ type: "tool_result", id: "13", tool: "read_file", status: "complete", summary: result }))
@@ -559,6 +573,7 @@ export async function routeMessage(
     const nameMatch = content.match(/(?:branch\s+)?(\w[\w/-]+)/i)
     const branchName = (!isCreate && !isDelete && !isSwitch) ? undefined : (nameMatch ? nameMatch[1] : undefined)
     const action = isCreate ? "create" : isDelete ? "delete" : isSwitch ? "switch" : "list"
+    if (!ownerMay("git_branch")) return
     send(JSON.stringify({ type: "tool_call", id: "16", tool: "git_branch", status: "running", summary: `Branch action: ${action}...` }))
     const result = await gitBranchAction(action, branchName, WORKSPACE_ROOT)
     send(JSON.stringify({ type: "tool_result", id: "16", tool: "git_branch", status: "complete", summary: result }))

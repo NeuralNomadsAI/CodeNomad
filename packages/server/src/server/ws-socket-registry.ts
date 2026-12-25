@@ -29,6 +29,18 @@ export function getTokidappSocket(sessionId: string): WsSocketRef | undefined {
   return tokidappSockets.get(sessionId)
 }
 
+/** Sessions whose latest connection authenticated as an owner of this CodeNomad. */
+const ownerSessions = new Set<string>()
+
+export function setOwnerSession(sessionId: string, isOwner: boolean): void {
+  if (isOwner) ownerSessions.add(sessionId)
+  else ownerSessions.delete(sessionId)
+}
+
+export function isOwnerSession(sessionId: string | undefined): boolean {
+  return sessionId !== undefined && ownerSessions.has(sessionId)
+}
+
 /** Extract user ID from a sessionId (supports "tokidapp_*" and "voice_*" prefixes). */
 export function getUserIdFromSessionId(sessionId: string): string | null {
   if (sessionId.startsWith("tokidapp_")) return sessionId.slice(9)

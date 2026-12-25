@@ -7,7 +7,7 @@ import { checkTaskStatus, createLinearChain, createTask, delegateToAgent, findRe
 import { formatParseSummary, parseInput, resolveActions } from "./commands-router"
 import { getTokidappSocket, getUserIdFromSessionId, tokidappSessionId } from "../../../server/ws-socket-registry"
 import { sessions } from "./deepgram-realtime-state"
-import { destructiveVoiceRefusal, isDestructiveVoiceTool } from "./voice-tool-guard"
+import { voiceToolRefusal } from "./voice-tool-guard"
 
 export const TOOL_TIMEOUT_MS = 30_000
 
@@ -25,9 +25,10 @@ export async function executeTool(
     sendFn?: (msg: string) => void
   },
 ): Promise<string> {
-  if (isDestructiveVoiceTool(name)) {
-    console.warn(`[deepgram-realtime-exec] ${destructiveVoiceRefusal(name)}`)
-    return destructiveVoiceRefusal(name)
+  const refusal = voiceToolRefusal(name, config.sessionId)
+  if (refusal) {
+    console.warn(`[deepgram-realtime-exec] ${name}: ${refusal}`)
+    return refusal
   }
   try {
     switch (name) {
@@ -242,6 +243,7 @@ export async function executeTool(
                   error,
                 }))
               },
+              authorizeTool: async (tool) => voiceToolRefusal(tool, config.sessionId) === null,
               onApprovalRequired: async () => "approved" as const,
               onBroadcast: () => {},
               onLog: () => {},
@@ -257,6 +259,7 @@ export async function executeTool(
               onNodeStart: () => {},
               onNodeComplete: () => {},
               onNodeFail: () => {},
+              authorizeTool: async (tool) => voiceToolRefusal(tool, config.sessionId) === null,
               onApprovalRequired: async () => "approved" as const,
               onBroadcast: () => {},
               onLog: () => {},

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
 import { attachTokidappSocket } from "./tokidapp-socket"
 import { tokidappWss } from "./tokidapp-shared"
 
@@ -30,7 +31,7 @@ export function registerTokidappWebSocket(
     starGuardJwtHandler.verify(parsed.searchParams.get("token") || "").then((payload) => {
       if (!payload?.userId) return refuse("missing, invalid or expired token")
       tokidappWss.handleUpgrade(request, socket, head, (ws) => {
-        attachTokidappSocket(ws, payload.userId)
+        attachTokidappSocket(ws, payload.userId, isOwnerIdentity(payload))
       })
     }).catch((err) => refuse(err?.message || String(err)))
   })

@@ -13,6 +13,7 @@ import type { VoiceRealtimeSocket } from "./tokidapp-shared"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import type { AuthManager } from "../../auth/manager"
 import { authenticateVoiceUpgrade } from "./voice-socket-auth"
+import { setOwnerSession } from "../ws-socket-registry"
 import { handleWorkspaceMessage } from "./socket-workspace-messages"
 import type { SocketContext } from "./socket-workspace-messages"
 
@@ -20,6 +21,9 @@ const voiceSockets = new Map<string, VoiceRealtimeSocket>()
 
 function attachVoiceSocket(ws: WebSocket, userId: string) {
   const sessionId = `voice_${userId}`
+  // authenticateVoiceUpgrade lets nobody else in
+  const isOwner = true
+  setOwnerSession(sessionId, isOwner)
   const socketRef: VoiceRealtimeSocket = {
     send: (msg: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(msg)
@@ -33,6 +37,7 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
   const ctx: SocketContext = {
     sessionId,
     socketRef,
+    isOwner,
     dbSessionId: null,
     orchestratorSessions: new Map(),
     taskWatchers: new Map(),
@@ -334,6 +339,7 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
           ctx.dbSessionId,
           msg.provider as string | undefined,
           taskWatchers,
+          isOwner,
         )
         return
       }

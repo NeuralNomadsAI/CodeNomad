@@ -8,13 +8,15 @@ import { bridge } from "./nomadworks-bridge"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
-import { approveDestructive } from "../../plugins/tokidapp/concierge/voice-tool-guard"
+import { approveDestructive, OWNER_ONLY_MESSAGE } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 
 /** What a connected chat or voice socket keeps between messages. */
 export interface SocketContext {
   sessionId: string
   socketRef: WsSocketRef
+  /** Owners may deploy, commit, read files and so on; other chat users may not. */
+  isOwner: boolean
   /** StarWorld DB session, once the client has bound one. */
   dbSessionId: string | null
   orchestratorSessions: Map<string, string>
@@ -48,6 +50,7 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
       (msg.context as Record<string, unknown>) || {},
       socketRef,
       orchestratorSessions,
+      ctx.isOwner,
     )
     return true
   }
@@ -88,6 +91,10 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
   }
 
   if (msg.type === "deploy" && msg.commitMsg) {
+    if (!ctx.isOwner) {
+      socketRef.send(JSON.stringify({ type: "deploy_status", status: "failed", commitMsg: msg.commitMsg, logs: OWNER_ONLY_MESSAGE }))
+      return true
+    }
     ;(async () => {
       const question = `Commit all changes as "${msg.commitMsg}", push them and deploy to production?`
       if (!(await approveDestructive("trigger_deploy", question, (outgoing) => socketRef.send(outgoing)))) {

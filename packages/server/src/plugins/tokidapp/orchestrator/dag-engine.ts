@@ -135,7 +135,7 @@ export async function executeDAG(
 
               // ── Healing Actions ─────────────────────────────
               // Auto-rollback on deploy failure
-              if (node.toolName === 'trigger_deploy') {
+              if (node.toolName === 'trigger_deploy' && !node.metadata?.refused && await callbacks.authorizeTool('rollback_deploy')) {
                 callbacks.onLog('HEALING_ACTION', 'WARN', `Deploy failed — initiating rollback for ${node.title}`, {})
                 const result = await rollbackToPreviousCommit(true)
                 if (result.success) {
@@ -333,6 +333,11 @@ async function executeNode(
 async function executeToolNode(ctx: DAGContext, node: DAGNode, outputs: Record<string, unknown>): Promise<void> {
   const toolName = node.toolName
   if (!toolName) throw new Error('tool_exec node requires toolName')
+
+  if (!(await ctx.callbacks.authorizeTool(toolName))) {
+    node.metadata = { ...node.metadata, refused: true }
+    throw new Error(`Not approved: ${toolName}`)
+  }
 
   // Call the existing tool implementations
   const input = node.toolInput || {}

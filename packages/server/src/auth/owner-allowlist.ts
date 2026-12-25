@@ -29,7 +29,14 @@ export function isOwnerIdentity(payload: Pick<StarGuardPayload, "email"> | null 
   return Boolean(email && owners.includes(email))
 }
 
-/** Paths that serve StarWorld chat users (not the instance owner) and keep accepting any valid portal JWT. */
+/** Paths that serve StarWorld chat users and accept any valid portal JWT. Deploying is left to the owner. */
 export function isMultiUserChatPath(pathname: string): boolean {
-  return pathname === "/api/tokidapp" || pathname.startsWith("/api/tokidapp/")
+  let path: string
+  try {
+    path = decodeURIComponent(pathname) // as the router does, so an encoded letter cannot hide the deploy route
+  } catch {
+    return false
+  }
+  if (path === "/api/tokidapp/deploy") return false
+  return path === "/api/tokidapp" || path.startsWith("/api/tokidapp/")
 }

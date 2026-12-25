@@ -44,6 +44,8 @@ describe("owner allowlist", () => {
   it("treats only StarWorld chat routes as multi-user", () => {
     expect(isMultiUserChatPath("/api/tokidapp/messages")).toBe(true)
     expect(isMultiUserChatPath("/api/tokidapp")).toBe(true)
+    expect(isMultiUserChatPath("/api/tokidapp/deploy")).toBe(false)
+    expect(isMultiUserChatPath("/api/tokidapp/deplo%79")).toBe(false)
     expect(isMultiUserChatPath("/api/tokidappx")).toBe(false)
     expect(isMultiUserChatPath("/api/workspaces")).toBe(false)
     expect(isMultiUserChatPath("/workspaces/abc/files")).toBe(false)

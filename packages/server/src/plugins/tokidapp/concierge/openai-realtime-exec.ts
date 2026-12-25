@@ -9,7 +9,7 @@ import { checkAgentReputation } from "./reputation-checker"
 import { checkTaskStatus, createLinearChain, createTask, delegateToAgent, findRepoRoot, requestApproval, voiceAskUserConfirm, voiceAskUserPickOne } from "./voice-orchestrator-tools"
 import { formatParseSummary, parseInput, resolveActions } from "./commands-router"
 import { getTokidappSocket, getUserIdFromSessionId, tokidappSessionId } from "../../../server/ws-socket-registry"
-import { destructiveVoiceRefusal } from "./voice-tool-guard"
+import { voiceToolRefusal } from "./voice-tool-guard"
 import { relayTaskEvent } from "./openai-realtime-relay"
 
 /** Shared by OpenAI Realtime and Ornith engines — keep signatures identical. */
@@ -23,9 +23,10 @@ export async function executeTool(
     sendFn?: (msg: string) => void  // For ClickFlow tools that need to send WS messages to client
   },
 ): Promise<string> {
-  if (isDestructiveVoiceNode(name)) {
-    console.warn(`[openai-realtime-exec] ${destructiveVoiceRefusal(name)}`)
-    return destructiveVoiceRefusal(name)
+  const refusal = voiceToolRefusal(name, config.sessionId)
+  if (refusal) {
+    console.warn(`[openai-realtime-exec] ${name}: ${refusal}`)
+    return refusal
   }
   try {
     switch (name) {
@@ -367,6 +368,7 @@ export async function executeTool(
                   error,
                 }))
               },
+              authorizeTool: async (tool) => voiceToolRefusal(tool, config.sessionId) === null,
               onApprovalRequired: async (node, ctx) => {
                 // There is no approval modal over voice, so an unattended
                 // "approve everything" would let a spoken sentence push to git
@@ -412,6 +414,7 @@ export async function executeTool(
               onNodeStart: () => {},
               onNodeComplete: () => {},
               onNodeFail: () => {},
+              authorizeTool: async (tool: string) => voiceToolRefusal(tool, config.sessionId) === null,
               onApprovalRequired: async (node: { toolName?: string; title?: string }) => {
                 const toolName = String((node as { toolName?: string }).toolName ?? "")
                 if (!isDestructiveVoiceNode(toolName)) {

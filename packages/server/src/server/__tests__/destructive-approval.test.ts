@@ -41,6 +41,9 @@ const { routeMessage } = await import("../routes/tokidapp-router")
 const { registerTokidappRoutes } = await import("../routes/tokidapp-routes")
 const { gitBranchAction, gitCommitPush, runA11yAudit } = await import("../../plugins/tokidapp/concierge/codebase-tools")
 const { executeTool } = await import("../../plugins/tokidapp/concierge/openai-realtime-exec")
+const { executeTool: executeDeepgramTool } = await import("../../plugins/tokidapp/concierge/deepgram-realtime-exec")
+const { executeDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine")
+const { buildLifecycleDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine-lifecycle")
 const { default: Fastify } = await import("fastify")
 
 afterAll(() => {
@@ -69,6 +72,10 @@ async function until<T>(find: () => T | undefined | false): Promise<T> {
   throw new Error("timed out")
 }
 
+const route = (isOwner: boolean) => (text: string, send: (m: string) => void) =>
+  routeMessage(text, send, undefined, undefined, undefined, null, undefined, undefined, isOwner)
+const asOwner = route(true)
+
 let ws: FakeSocket
 beforeEach(() => {
   calls = []
@@ -76,7 +83,7 @@ beforeEach(() => {
   fs.rmSync(deployed, { force: true })
   fs.writeFileSync(path.join(workspace, "change.txt"), String(Math.random()))
   ws = new FakeSocket()
-  attachTokidappSocket(ws as any, "user-destructive")
+  attachTokidappSocket(ws as any, "user-destructive", true)
 })
 afterEach(() => { ws.emit("close") })
 
@@ -111,7 +118,7 @@ describe("deploy approval", () => {
     test(`"${text}" asks first`, async () => {
       const head = git("rev-parse", "HEAD")
       const sent: any[] = []
-      void routeMessage(text, (m) => sent.push(JSON.parse(m)))
+      void asOwner(text, (m) => sent.push(JSON.parse(m)))
       const prompt = await until(() => sent.find((m) => m.type === "interactive_prompt"))
       ws.receive({ type: "interactive_response", promptId: prompt.promptId, response: { choice: "no" } })
       await until(() => sent.find((m) => String(m.content).startsWith("Cancelled")))
@@ -133,7 +140,7 @@ describe("deploy approval", () => {
   })
 
   test("the OpenAI voice engine refuses to deploy", async () => {
-    const out = await executeTool("trigger_deploy", "{}", { workspaceRoot: workspace, starguardBase: "http://sg" })
+    const out = await executeTool("trigger_deploy", "{}", { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: "tokidapp_user-destructive" })
     expect(out).toContain("Refused destructive tool")
     expect(fs.existsSync(deployed)).toBe(false)
   })
@@ -147,7 +154,7 @@ describe("shell input", () => {
     }
     await runA11yAudit(`"; touch ${marker}; "`, workspace)
     const sent: any[] = []
-    for (const cmd of ["sidecar", "bridge", "solidity"]) await routeMessage(`/${cmd} x;touch ${marker}`, (m) => sent.push(JSON.parse(m)))
+    for (const cmd of ["sidecar", "bridge", "solidity"]) await asOwner(`/${cmd} x;touch ${marker}`, (m) => sent.push(JSON.parse(m)))
     expect(sent.filter((m) => m.status === "error")).toHaveLength(3)
     expect(fs.existsSync(marker)).toBe(false)
   })
@@ -190,5 +197,68 @@ describe("tool_invoke", () => {
     ws.sent = []
     await invoke({ Other: { url: "http://other/mcp" }, HyperAgent: { url: "http://hyper/mcp" } })
     expect(calls).toEqual([{ url: "http://other/mcp", auth: undefined }])
+  })
+})
+
+describe("owner-only actions", () => {
+  const guest = "tokidapp_user-guest"
+
+  test("a guest's deploy message is refused without asking", async () => {
+    const head = git("rev-parse", "HEAD")
+    const socket = new FakeSocket()
+    attachTokidappSocket(socket as any, "user-guest", false)
+    socket.sent = []
+    socket.receive({ type: "deploy", commitMsg: "ship" })
+    await until(() => socket.sent.find((m) => m.type === "deploy_status" && m.status === "failed"))
+    expect(socket.sent).toHaveLength(1)
+    expect(git("rev-parse", "HEAD")).toBe(head)
+    socket.emit("close")
+  })
+
+  const texts = ["/deploy", "/commit x", "deploy now", "rollback now", "/verify latest", "/solidity compile", "/bridge status",
+    "/sidecar status", "/codenomad status", "read change.txt", "generate a page", "spawn an agent"]
+  for (const text of texts) {
+    test(`"${text}" is refused to a guest`, async () => {
+      const sent: any[] = []
+      await route(false)(text, (m) => sent.push(JSON.parse(m)))
+      expect(sent).toEqual([{ type: "message", content: "Only the owner of this CodeNomad can do that." }])
+    })
+  }
+
+  test("guests keep ordinary chat; owners can read files", async () => {
+    const sent: any[] = []
+    await route(false)("/help", (m) => sent.push(JSON.parse(m)))
+    expect(sent[0].content).toContain("Available commands")
+    await asOwner("read change.txt", (m) => sent.push(JSON.parse(m)))
+    expect(sent.at(-1).summary).toContain("change.txt")
+  })
+
+  test("both voice tool runners refuse guests, and unknown sessions, file reading and branches", async () => {
+    for (const run of [executeTool, executeDeepgramTool]) {
+      for (const sessionId of [guest, undefined]) {
+        const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId }
+        expect(await run("read_file", '{"filePath":"change.txt"}', config)).toContain("Only the owner")
+        expect(await run("git_branch", '{"action":"list"}', config)).toContain("Only the owner")
+      }
+      const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: "tokidapp_user-destructive" }
+      expect(await run("git_branch", '{"action":"list"}', config)).toContain("Branches")
+    }
+  })
+
+  test("an orchestrated workflow stops at a commit or deploy step that is not authorized, without rolling back", async () => {
+    const head = git("rev-parse", "HEAD")
+    for (const phase of ["release", "deploy"] as const) {
+      const { nodes } = buildLifecycleDAG("DEPLOY", "ship", {}, [phase])
+      const asked: string[] = []
+      const noop = () => {}
+      const result = await executeDAG("o1", { id: "d", nodes, createdAt: "" }, {
+        onNodeStart: noop, onNodeComplete: noop, onNodeFail: noop, onBroadcast: noop, onLog: noop, onCausalGraphUpdate: noop,
+        onApprovalRequired: async () => "approved",
+        authorizeTool: async (tool) => { asked.push(tool); return false },
+      })
+      expect(asked).toEqual([phase === "release" ? "commit_push" : "trigger_deploy"])
+      expect(result.failedNodes).toBe(1)
+    }
+    expect(git("rev-parse", "HEAD")).toBe(head)
   })
 })
