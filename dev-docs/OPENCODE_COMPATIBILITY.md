@@ -2,6 +2,8 @@
 
 ## Qualification policy
 
+CodeNomad integrates with an independently installed and updated OpenCode service: compatibility depends only on the API/capability contracts actually consumed; the versions pinned to build or test CodeNomad only make its own build reproducible. Never turn tested versions into a daemon allowlist or block a runtime/feature only because its version is untested; a version-specific restriction needs a demonstrated failing test or an identified breaking change in a consumed contract, cited with why the restriction is necessary. Review upstream changes and affected callers rigorously (private API use needs contract scrutiny) instead of exhaustively retesting unchanged contracts. Missing capabilities must fail safely without destructive or mass-loading fallbacks.
+
 The minimum is **2.6.7** (`packages/server-rs/src/opencode/admission.rs`), with **2.6.7** recommended (`packages/server-rs/src/opencode/update.rs`). The minimum is a support choice (one version to maintain), not a technical need. Admission checks authenticated runtime contracts. See [runtime setup](OPENCODE_RUNTIME_SETUP.md#admission).
 
 The placement broker uses native family-cascading `Session.move` for same-Location descendants (`packages/server-rs/src/worktrees/linked/placement.rs` and `packages/server-rs/src/worktrees/linked_move_tests.rs`). Qualify changes against the minimum and `@opencode/cli@latest`. Compare exact published packages and an authenticated isolated `/openapi.json`; retain qualification results in the PR and CI. Optional capabilities use their consumed API shape, such as `POST /api/experimental/automation/{automationID}/run`.

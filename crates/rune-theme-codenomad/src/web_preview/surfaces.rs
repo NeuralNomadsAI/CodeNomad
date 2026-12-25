@@ -127,7 +127,7 @@ pub fn comment_dialog<S: 'static>(
         .build()
 }
 
-/// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).
+/// Compact SideCar status badge (rounded pill via `--chip-radius` per dev-docs/UI_RULES.md).
 pub fn sidecar_status_badge(label: &str, running: bool) -> El {
     let t = tokens(layout::dark());
     let ink = t.color(if running {
