@@ -7,8 +7,9 @@ use super::{
     window_filter::{non_blank_text_sql, ordinary_text_sql},
     window_scan::FILTER_MAX_SCAN,
 };
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, Statement, types::ValueRef};
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 
 /// The `codenomad_envelope` column of `message-storage.ts`: the inline message of a split row,
 /// `NULL` unless both stores are consistent and within the message limit.
@@ -186,7 +187,12 @@ pub(super) struct PriorUsage<'a> {
     pub(super) boundary: Option<&'a str>,
     pub(super) split: bool,
     pub(super) cancelled: &'a dyn Fn() -> bool,
+    /// Prepared once for the window: preparing it costs far more than one read.
+    pub(super) skipped: RefCell<Option<Statement<'a>>>,
 }
+
+/// Rows between two sequences, the first one open when nothing precedes.
+const GAP: &str = "AND seq > ? AND seq < ?";
 
 /// The fields added to a message, and how many non-integer numbers they hold.
 pub(super) type Summary = (Map<String, Value>, usize);
@@ -199,7 +205,7 @@ impl PriorUsage<'_> {
     fn params(&self, after: Option<i64>, before: i64) -> Vec<rusqlite::types::Value> {
         let mut params: Vec<rusqlite::types::Value> = vec![self.session_id.to_owned().into()];
         params.extend(self.boundary.map(|b| b.to_owned().into()));
-        params.extend(after.map(Into::into));
+        params.push(after.unwrap_or(i64::MIN).into());
         params.push(before.into());
         params
     }
@@ -212,9 +218,14 @@ impl PriorUsage<'_> {
         before: i64,
         join: Option<(&str, i64)>,
     ) -> Result<Option<Summary>, ReadError> {
-        let gap_clause = if after.is_some() { "AND seq > ? AND seq < ?" } else { "AND seq < ?" };
-        let sql = skipped_sql(self.split, self.where_clause, gap_clause);
-        let mut stmt = self.conn.prepare(&sql).map_err(|_| self.error("window_usage_prepare"))?;
+        let mut skipped = self.skipped.borrow_mut();
+        let stmt = match &mut *skipped {
+            Some(stmt) => stmt,
+            none => {
+                let sql = skipped_sql(self.split, self.where_clause, GAP);
+                none.insert(self.conn.prepare(&sql).map_err(|_| self.error("window_usage_prepare"))?)
+            }
+        };
         let mut rows = stmt
             .query(rusqlite::params_from_iter(self.params(after, before)))
             .map_err(|_| self.error("window_usage_query"))?;
@@ -284,11 +295,8 @@ impl PriorUsage<'_> {
 
     /// Whether the walk stopped at its cap inside the turn.
     fn turn_continues(&self, after: Option<i64>, seq: i64) -> Result<bool, ReadError> {
-        let gap_clause = if after.is_some() { "AND seq > ? AND seq < ?" } else { "AND seq < ?" };
-        let sql = format!(
-            "SELECT type FROM session_message WHERE {} {gap_clause} ORDER BY seq DESC LIMIT 1",
-            self.where_clause
-        );
+        let sql =
+            format!("SELECT type FROM session_message WHERE {} {GAP} ORDER BY seq DESC LIMIT 1", self.where_clause);
         match self.conn.query_row(&sql, rusqlite::params_from_iter(self.params(after, seq)), |r| r.get::<_, String>(0))
         {
             Ok(kind) => Ok(!starts_turn(&kind)),
