@@ -4,7 +4,7 @@ CodeNomad'a erişimi olan herkes, OpenCode aracılığıyla onu barındıran bil
 
 ## Eşleştirilmiş bir cihaz neler yapabilir {#paired-device-access}
 
-Eşleştirilmiş bir cihaz istem gönderebilir, dosya okuyabilir ve izin onaylayabilir; göreceğini düşündüğünüz sekmeyle de sınırlı değildir. Yalnızca tüm bilgisayarı emanet edeceğiniz cihazları ve kişileri eşleştirin. Bkz. [neler kullanılabilir](remote-control.md#remote-surface).
+Eşleştirilmiş bir cihaz, bilgisayardaki uygulamayla aynı haklara sahiptir: ajanlarınızı çalıştırabilir, dosya okuyabilir, ayarları ve sunucu şifresini değiştirebilir, cihaz eşleştirip iptal edebilir. Yalnızca tüm bilgisayarı emanet edeceğiniz cihazları ve kişileri eşleştirin. Bkz. [neler kullanılabilir](remote-control.md#remote-surface).
 
 Bir cihazın erişimini kesmek için **Ayarlar → Uzak Erişim → Uzaktan Kontrol → Eşleştirilmiş cihazlar** bölümünü açın ve **İptal et** seçeneğini seçin.
 
@@ -31,7 +31,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 ```
 
 2. Aynı bilgisayardaki bir tarayıcıda, yazdırılan adres ve `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasındaki değerle `<Local Connection URL>/auth/token#<token>` adresini açın. Bu çıktıyı paylaşmayın.
-3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** bölümünü açın.
+3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi** bölümünü açın.
 4. **Şifre belirle** seçeneğini, parola zaten varsa **Şifreyi değiştir** seçeneğini seçin. En az sekiz karakterli parolayı iki kez girin ve **Şifreyi kaydet** seçeneğini seçin.
 
 Token 60 saniye içinde bir kez çalışır ve başka bir cihazdan çalışmaz. Süresi dolduysa yenisini almak için sunucuyu yeniden başlatın.

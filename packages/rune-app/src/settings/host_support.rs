@@ -60,7 +60,6 @@ impl DeferredOpen {
 
 #[derive(Clone, Copy, Default)]
 struct Capabilities {
-    local: bool,
     sidecars_allowed: bool,
     config_files: bool,
     servers_usable: bool,
@@ -122,7 +121,6 @@ impl HostSupport {
                         let caps = meta.ok().map(|meta| {
                             let local = meta["localRequest"] == true;
                             Capabilities {
-                                local,
                                 sidecars_allowed: local || meta["sidecarsAllowed"] == true,
                                 config_files: meta["capabilities"].as_array().is_some_and(
                                     |items| {
@@ -200,11 +198,6 @@ impl HostSupport {
             })
     }
 
-    #[cfg(any(target_arch = "wasm32", mobile, test))]
-    pub fn local_unsupported(&self, prefs: &Preferences) -> bool {
-        self.current(prefs) && self.loaded && !self.capabilities.local
-    }
-
     pub fn failed(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.failed
     }
@@ -213,15 +206,8 @@ impl HostSupport {
         self.current(prefs) && (self.loaded || self.failed)
     }
 
-    #[cfg(any(target_arch = "wasm32", mobile, test))]
-    pub fn local_failed(&self, prefs: &Preferences) -> bool {
-        self.failed(prefs)
-    }
-
     pub fn section_unsupported(&self, prefs: &Preferences, section: Section) -> bool {
         match section {
-            #[cfg(any(target_arch = "wasm32", mobile, test))]
-            Section::Remote => self.local_unsupported(prefs),
             Section::Servers => !prefs.multi_backend() || self.servers_unsupported(prefs),
             Section::ConfigFiles => self.config_files_unsupported(prefs),
             _ => false,
@@ -229,13 +215,7 @@ impl HostSupport {
     }
 
     pub fn can_defer(&self, prefs: &Preferences, section: Section) -> bool {
-        let deferrable = match section {
-            Section::Servers | Section::ConfigFiles => true,
-            #[cfg(any(target_arch = "wasm32", mobile, test))]
-            Section::Remote => true,
-            _ => false,
-        };
-        deferrable
+        matches!(section, Section::Servers | Section::ConfigFiles)
             && prefs.can_retry()
             && !prefs.transport_lost()
             && prefs
@@ -244,10 +224,6 @@ impl HostSupport {
                 .is_some_and(ServerOwner::backend_verified)
             && !self.resolved(prefs)
             && !self.section_unsupported(prefs, section)
-    }
-
-    pub fn is_local(&self, prefs: &Preferences) -> bool {
-        self.current(prefs) && self.loaded && self.capabilities.local
     }
 
     pub fn sidecars_allowed(&self, prefs: &Preferences) -> bool {

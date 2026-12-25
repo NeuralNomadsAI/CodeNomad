@@ -276,8 +276,11 @@ fn previews_kept_off_by_the_server_read_apart_from_a_lost_one() {
                 let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
                 socket.write_all(reply.as_bytes()).await.unwrap();
             };
-            let (created, ()) =
-                tokio::join!(create(&backend, "ses-1", "localhost:3000", false), answer);
+            let (created, ()) = futures_lite::future::zip(
+                create(&backend, "ses-1", "localhost:3000", false),
+                answer,
+            )
+            .await;
             assert_eq!(created.unwrap_err(), expected);
         }
     });

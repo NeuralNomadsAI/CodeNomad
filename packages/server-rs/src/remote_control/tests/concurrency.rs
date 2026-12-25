@@ -50,7 +50,7 @@ async fn stop_cancels_in_flight_start_and_allows_clean_restart() {
     entered.notified().await;
 
     // While first start is in-flight, status reports connecting.
-    let mid = auth::devices::status(State(app.clone()), None).await.0;
+    let mid = auth::devices::status(State(app.clone())).await.0;
     assert_eq!(mid["state"], "connecting");
     assert_eq!(mid["enabled"], true);
 
@@ -163,11 +163,10 @@ async fn explicit_start_remains_visible_and_cancellable_with_another_lease_owner
     assert_eq!(started["status"]["state"], "connected");
     assert!(matches!(joined_start.await, Err(super::super::StartError::Failed(_))));
     let pairing = started["pairing"]["id"].as_str().unwrap();
-    assert_eq!(app.remote_control.status(&app, true)["tunnelPairingId"], pairing);
-    assert!(app.remote_control.status(&app, false).get("tunnelPairingId").is_none());
+    assert_eq!(app.remote_control.status(&app)["tunnelPairingId"], pairing);
     let response = client.post(format!("{base}/api/remote-control/stop")).send().await.unwrap();
     assert_eq!(response.status(), Status::OK);
-    assert!(app.remote_control.status(&app, true).get("tunnelPairingId").is_none());
+    assert!(app.remote_control.status(&app).get("tunnelPairingId").is_none());
 
     server.abort();
     owner.release();

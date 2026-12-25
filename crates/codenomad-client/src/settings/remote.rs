@@ -183,7 +183,6 @@ pub struct DirectAccessMeta {
     /// The running Direct HTTPS port.
     pub https_port: Option<u16>,
     pub listening_locked: bool,
-    pub local_request: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
     pub addresses: Vec<NetworkAddress>,
@@ -191,7 +190,7 @@ pub struct DirectAccessMeta {
 
 impl DirectAccessMeta {
     pub fn listening_config_unavailable(&self) -> bool {
-        self.local_request && !self.listening_locked && self.saved_listening_mode.is_none()
+        !self.listening_locked && self.saved_listening_mode.is_none()
     }
 }
 
@@ -210,7 +209,6 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
         .map(ListeningMode::from_str)
         .unwrap_or(ListeningMode::Local);
     let listening_locked = value["listeningLocked"].as_bool().unwrap_or(false);
-    let local_request = value["localRequest"].as_bool().unwrap_or(true);
     let host = clean_text(value["host"].as_str(), 256);
     let local_url = value["localUrl"].as_str().and_then(listener_origin);
     let addresses = value["addresses"]
@@ -244,7 +242,6 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
             .as_u64()
             .and_then(|p| u16::try_from(p).ok()),
         listening_locked,
-        local_request,
         host,
         local_url,
         addresses,
@@ -269,8 +266,7 @@ pub async fn direct_access_meta(backend: &Backend) -> Result<DirectAccessMeta> {
     }
     let mut meta = parse_direct_access_meta(&value);
     // The listener stays on its current interface until the next launch.
-    if meta.local_request
-        && !meta.listening_locked
+    if !meta.listening_locked
         && let Ok(config) = super::Owner::Server.read(backend).await
     {
         meta.saved_listening_mode = match config.get("listeningMode") {

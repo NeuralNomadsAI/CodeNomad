@@ -333,7 +333,7 @@ async fn remove(State(app): State<Shared>, Path((id, token)): Path<(String, Uuid
     Status::NO_CONTENT.into_response()
 }
 async fn detach(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
-    if !backend::guard(&app, &request) || tls::https_only(&request).is_some() {
+    if !backend::guard(&app, &request) {
         return backend::deny();
     }
     let Some(g) = backend::proof(request.headers()).and_then(|p| app.previews.owners.exact(&app, &id, p)) else {

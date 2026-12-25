@@ -18,10 +18,10 @@ async fn regression_devices_direct_link_expires_before_the_next_sweep() {
     let devices = open_for_test(&dir, origin.into(), vec![origin.into()]);
     let app = test_app(&dir, devices.clone());
     let link = devices.lock().unwrap().issue_with_base(Some(origin.into()), origin).unwrap();
-    let active = status(State(app.clone()), None).await.0;
+    let active = status(State(app.clone())).await.0;
     assert!(link["id"].is_string() && active["directPairingId"] == link["id"]);
     devices.lock().unwrap().pairing.as_mut().unwrap().until = Instant::now();
-    let expired = status(State(app), None).await.0;
+    let expired = status(State(app)).await.0;
     assert_eq!(expired.get("directPairingId"), Some(&Value::Null));
     assert!(expired.get("tunnelPairingId").is_none());
     let _ = fs::remove_dir_all(dir);
@@ -58,7 +58,7 @@ async fn diagnostic_read_after_external_write() {
     let disk = fs::read(&file).unwrap();
     assert_eq!(Devices::read_disk(&file).unwrap().unwrap().devices.len(), 1);
     async fn read(counter: &Shared, rows: &Shared) -> (u64, usize) {
-        let count = status(State(counter.clone()), None).await.0["pairedDevices"].as_u64().unwrap();
+        let count = status(State(counter.clone())).await.0["pairedDevices"].as_u64().unwrap();
         let response = list(State(rows.clone())).await;
         let bytes = axum::body::to_bytes(response.into_body(), 32768).await.unwrap();
         (count, serde_json::from_slice::<Value>(&bytes).unwrap()["devices"].as_array().unwrap().len())
