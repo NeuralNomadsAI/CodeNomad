@@ -287,7 +287,7 @@ where
         (Some(_), None) => Some(true),
         _ => None,
     };
-    let needs_shared = source == Some("user");
+    let needs_shared = source == Some("user") && !install::path_registered();
     let notice = if default_selection { install::plan::notice(&plan) } else { json!({}) };
     let replaceable_or_foreign = notice.get("foreignInstallation").and_then(|v| v["path"].as_str()) == Some(&binary)
         || notice.get("legacyReplacement").and_then(|v| v["path"].as_str()) == Some(&binary);
