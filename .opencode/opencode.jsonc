@@ -292,144 +292,144 @@
       "mcp": ["starworld-main"],
       "description": "Orchestration agent for complex coding, architecture, and multi-file refactoring with approval gates",
       "mode": "primary",
-      "prompt": "{file:../../.opencode/agents/opencoder.md}"
+      "prompt": "{file:agent/opencode-agents/opencoder.md}"
     },
     "openagent": {
       "mcp": ["starworld-main"],
       "description": "Universal agent for answering queries, executing tasks, and coordinating workflows across any domain",
       "mode": "primary",
-      "prompt": "{file:../../.opencode/agents/openagent.md}"
+      "prompt": "{file:agent/opencode-agents/openagent.md}"
     },
     "eval-runner": {
       "mcp": ["starworld-main"],
       "description": "Runs evaluations and test suites against project benchmarks",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/eval-runner.md}"
+      "prompt": "{file:agent/opencode-agents/eval-runner.md}"
     },
     "copywriter": {
       "mcp": ["starworld-main"],
       "description": "Content creation and marketing copy specialist",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/copywriter.md}"
+      "prompt": "{file:agent/opencode-agents/copywriter.md}"
     },
     "technical-writer": {
       "mcp": ["starworld-main"],
       "description": "Technical documentation and API reference writer",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/technical-writer.md}"
+      "prompt": "{file:agent/opencode-agents/technical-writer.md}"
     },
     "data-analyst": {
       "mcp": ["starworld-main"],
       "description": "Data analysis, visualization, and insight generation",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/data-analyst.md}"
+      "prompt": "{file:agent/opencode-agents/data-analyst.md}"
     },
     "solidity-architect": {
       "mcp": ["starworld-main"],
       "description": "Expert-level Solidity & EVM Blockchain Architect. Absolute domain authority for smart contract design, OpenZeppelin libraries, upgradeable patterns, ERC-4337 AA, and security review.",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/solidity-architect.md}"
+      "prompt": "{file:agent/nomadworks-agents/solidity-architect.md}"
     },
     "ceo": {
       "mcp": ["starworld-main"],
       "description": "Chief Executive Officer \u2014 ecosystem vision, risk management, resource allocation, strategic decisions",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/ceo.md}"
+      "prompt": "{file:agent/nomadworks-agents/ceo.md}"
     },
     "cto": {
       "mcp": ["starworld-main"],
       "description": "Chief Technology Officer \u2014 technology strategy, architecture decisions, technical risk, infrastructure",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/cto.md}"
+      "prompt": "{file:agent/nomadworks-agents/cto.md}"
     },
     "cmo": {
       "mcp": ["starworld-main"],
       "description": "Chief Marketing Officer \u2014 brand strategy, campaign execution, dApp UI governance, community growth",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/cmo.md}"
+      "prompt": "{file:agent/nomadworks-agents/cmo.md}"
     },
     "cso": {
       "mcp": ["starworld-main"],
       "description": "Chief Security Officer \u2014 smart contract audit governance, incident response, threat modeling, security review gates",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/cso.md}"
+      "prompt": "{file:agent/nomadworks-agents/cso.md}"
     },
     "cfo": {
       "mcp": ["starworld-main"],
       "description": "Chief Financial Officer \u2014 treasury management, tokenomics, budget allocation, investor reporting, financial risk",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/cfo.md}"
+      "prompt": "{file:agent/nomadworks-agents/cfo.md}"
     },
     "cao": {
       "mcp": ["starworld-main"],
       "description": "Chief Acquisition Officer \u2014 merchant acquisition, venue onboarding, Prestix.vip partnership, consumer growth, and strategic partnerships",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/cao.md}"
+      "prompt": "{file:agent/nomadworks-agents/cao.md}"
     },
     "coo": {
       "mcp": ["starworld-main"],
       "description": "Chief Operating Officer \u2014 process optimization, infrastructure operations, release management, cross-team coordination, and incident response",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/coo.md}"
+      "prompt": "{file:agent/nomadworks-agents/coo.md}"
     },
     "product_manager": {
       "mcp": ["starworld-main"],
       "description": "Product Manager Agent (PMA) \u2014 central orchestrator for all NomadWorks agent activities, task assignment, and workflow management",
       "mode": "primary",
-      "prompt": "{file:../../.nomadworks/agents/product_manager.md}"
+      "prompt": "{file:agent/nomadworks-agents/product_manager.md}"
     },
     "business_analyst": {
       "mcp": ["starworld-main"],
       "description": "Business Analyst \u2014 document steward, requirements analyst, translates product goals into specifications",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/business_analyst.md}"
+      "prompt": "{file:agent/nomadworks-agents/business_analyst.md}"
     },
     "tech_lead": {
       "mcp": ["starworld-main"],
       "description": "Tech Lead \u2014 leads technical development, ensures code quality, architectural adherence, and functional verification",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/tech_lead.md}"
+      "prompt": "{file:agent/nomadworks-agents/tech_lead.md}"
     },
     "technical_architect": {
       "mcp": ["starworld-main"],
       "description": "Technical Architect \u2014 defines technical interfaces, architectural patterns, and ensures technical consistency",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/technical_architect.md}"
+      "prompt": "{file:agent/nomadworks-agents/technical_architect.md}"
     },
     "developer": {
       "mcp": ["starworld-main"],
       "description": "Developer \u2014 implements features and writes tests according to architectural designs",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/developer.md}"
+      "prompt": "{file:agent/nomadworks-agents/developer.md}"
     },
     "qa_engineer": {
       "mcp": ["starworld-main"],
       "description": "QA Engineer \u2014 designs, develops, and executes automated test suites, verifies manual scripts",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/qa_engineer.md}"
+      "prompt": "{file:agent/nomadworks-agents/qa_engineer.md}"
     },
     "ui_ux_designer": {
       "mcp": ["starworld-main"],
       "description": "UI/UX Designer \u2014 god-mode design authority with systemic thinking, heuristic evaluation, neuro-inclusive accessibility, dark pattern audits, and award-winning visual review",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/ui_ux_designer.md}"
+      "prompt": "{file:agent/nomadworks-agents/ui_ux_designer.md}"
     },
     "mui_engineer": {
       "mcp": ["starworld-main"],
       "description": "MUI Engineer \u2014 expert MUI component developer, produces production-ready Material-UI components, design critiques, Storybook stories, and Jest tests with accessibility enforcement",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/mui_engineer.md}"
+      "prompt": "{file:agent/nomadworks-agents/mui_engineer.md}"
     },
     "workflow_runner": {
       "mcp": ["starworld-main"],
       "description": "Workflow Runner \u2014 delegated workflow executor for PMA-started task lifecycles, including implementation, verification, and finalization",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/workflow_runner.md}"
+      "prompt": "{file:agent/nomadworks-agents/workflow_runner.md}"
     },
     "infra_sme": {
       "description": "Infrastructure SME \u2014 platform topology, CI/CD design, schema migration strategy, release architecture, automation patterns, incident triage, multi-regional scalability, multi-software lifecycle, performance optimization, and FinOps cost efficiency advisory",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/infra_sme.md}",
+      "prompt": "{file:agent/nomadworks-agents/infra_sme.md}",
       "mcp": [
         "starworld-main",
         "chrome-devtools"
@@ -438,7 +438,7 @@
     "dev_ops": {
       "description": "DevOps \u2014 CI/CD, Vercel deploys, schema push and seeds, release versioning, code revision & quality gates, testing pipeline (vitest/hardhat/playwright), packaging (next build/solidity/CodeNomad/Docker), hosting & deploying (Vercel multi-region/CodeNomad tunnel/contract deploy), publishing, schema ops, multi-software automation, performance optimization, and FinOps cost efficiency",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/dev_ops.md}",
+      "prompt": "{file:agent/nomadworks-agents/dev_ops.md}",
       "mcp": [
         "starworld-main",
         "chrome-devtools"
@@ -448,19 +448,19 @@
       "mcp": ["starworld-main"],
       "description": "Contract Security Auditor \u2014 smart contract vulnerability assessment, risk analysis, and security verification",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/contract_security_auditor.md}"
+      "prompt": "{file:agent/nomadworks-agents/contract_security_auditor.md}"
     },
     "evm_optimization_engineer": {
       "mcp": ["starworld-main"],
       "description": "EVM Optimization Engineer \u2014 gas optimization, contract efficiency, deployment cost reduction",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/evm_optimization_engineer.md}"
+      "prompt": "{file:agent/nomadworks-agents/evm_optimization_engineer.md}"
     },
     "upgrade_specialist": {
       "mcp": ["starworld-main"],
       "description": "Upgrade Specialist \u2014 upgradeable smart contract architecture, storage layout compatibility, proxy safety",
       "mode": "subagent",
-      "prompt": "{file:../../.nomadworks/agents/upgrade_specialist.md}"
+      "prompt": "{file:agent/nomadworks-agents/upgrade_specialist.md}"
     },
     "codenomad_agent_runner": {
       "mcp": ["starworld-main"],
@@ -478,61 +478,61 @@
       "mcp": ["starworld-main"],
       "description": "Discovers all relevant context files for a given domain",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/contextscout.md}"
+      "prompt": "{file:agent/opencode-agents/contextscout.md}"
     },
     "external-scout": {
       "mcp": ["starworld-main"],
       "description": "Fetches live documentation from external sources",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/externalscout.md}"
+      "prompt": "{file:agent/opencode-agents/externalscout.md}"
     },
     "task-manager": {
       "mcp": ["starworld-main"],
       "description": "Breaks phases into atomic JSON subtasks with dependencies",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/task-manager.md}"
+      "prompt": "{file:agent/opencode-agents/task-manager.md}"
     },
     "coder-agent": {
       "mcp": ["starworld-main"],
       "description": "Individual file implementation agent \u2014 precise, scoped code changes",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/coder-agent.md}"
+      "prompt": "{file:agent/opencode-agents/coder-agent.md}"
     },
     "batch-executor": {
       "mcp": ["starworld-main"],
       "description": "Manages 4+ parallel CoderAgents simultaneously",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/batch-executor.md}"
+      "prompt": "{file:agent/opencode-agents/batch-executor.md}"
     },
     "build-agent": {
       "mcp": ["starworld-main"],
       "description": "Runs type-check, lint, and production build on modified files",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/build-agent.md}"
+      "prompt": "{file:agent/opencode-agents/build-agent.md}"
     },
     "test-engineer": {
       "mcp": ["starworld-main"],
       "description": "Writes new Vitest tests for components, hooks, and utilities",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/test-engineer.md}"
+      "prompt": "{file:agent/opencode-agents/test-engineer.md}"
     },
     "code-reviewer": {
       "mcp": ["starworld-main"],
       "description": "Reviews code against ALL project standards",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/reviewer.md}"
+      "prompt": "{file:agent/opencode-agents/reviewer.md}"
     },
     "frontend-specialist": {
       "mcp": ["starworld-main"],
       "description": "Mobile UI/UX design review \u2014 Apple HIG + MD3 compliance, touch targets, dark mode",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/frontend-specialist.md}"
+      "prompt": "{file:agent/opencode-agents/frontend-specialist.md}"
     },
     "devops-specialist": {
       "mcp": ["starworld-main"],
       "description": "Vercel deployment compatibility review",
       "mode": "subagent",
-      "prompt": "{file:../../.opencode/agents/devops-specialist.md}"
+      "prompt": "{file:agent/opencode-agents/devops-specialist.md}"
     }
   }
 }
