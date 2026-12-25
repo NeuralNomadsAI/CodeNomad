@@ -6,7 +6,7 @@ Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konu
 
 Ses sağlayıcısı, sözlerinizi yazıya döken, metni sesli okuyan veya konuşan bir hizmettir.
 
-1. **Ayarlar → Provider'lar** bölümünü açın, **Ses** kısmını genişletin, **OpenAI**, **Gemini** veya **Uyumlu hizmet** seçeneğini seçin, sonra **Bağlan** seçeneğine basın.
+1. **Ayarlar → Sağlayıcılar** bölümünü açın, **Ses** kısmını genişletin, **OpenAI**, **Gemini** veya **Uyumlu hizmet** seçeneğini seçin, sonra **Bağlan** seçeneğine basın.
 2. **API anahtarı** girin. Uyumlu hizmet ayrıca ad, temel URL ve modeller ister. **Devam et** seçeneğini seçin.
 3. **Ayarlar → Ses** bölümünde **Dikte**, **Oynatma** ve **Sohbet** altında neyin kullanılacağını seçin.
 

@@ -35,10 +35,10 @@ Görüntü veya FUSE hataları için [Linux grafikleri ve FUSE](troubleshooting.
 
 1. **OpenCode'u kontrol edin.** **Ayarlar → OpenCode** bölümünü açın. OpenCode yoksa **OpenCode'u kur ve başlat** seçeneğini seçin. Sizinki 2.6.7'den eskiyse orada önerilen güncellemeyi veya değiştirmeyi kullanın.
 2. Git yoksa **Git'i kurun** (bkz. [gerekenler](#requirements)).
-3. **Ayarlar → Provider'lar** bölümünde **bir model sağlayıcısı bağlayın**: bkz. [sağlayıcı bağlama](providers.md#connect).
+3. **Ayarlar → Sağlayıcılar** bölümünde **bir model sağlayıcısı bağlayın**: bkz. [sağlayıcı bağlama](providers.md#connect).
 4. **Bir klasör açın.** Boş sekmede **Gözat** altından **Bu bilgisayar** seçeneğini seçin, projenizin klasörünü belirleyin ve **Aç** seçeneğini seçin.
 
-Ardından bir [konuşma](conversations.md) başlatmak için **Yeni Session** seçeneğini seçin.
+Ardından bir [konuşma](conversations.md) başlatmak için **Yeni Oturum** seçeneğini seçin.
 
 OpenCode çok eski olduğu için bir klasör açılmıyorsa **OpenCode Ayarlarını Aç** seçeneğini seçin, güncelleyin, sonra **Yeniden dene** seçeneğine basın. Belirli bir kurulumu seçmek veya OpenCode hizmetini yeniden başlatmak için [OpenCode kurulumu](opencode.md) sayfasına bakın.
 

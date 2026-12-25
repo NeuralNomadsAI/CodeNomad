@@ -103,7 +103,7 @@ Für die Cursor-Teamnutzung braucht Ihr Konto die Berechtigung, das Team-Dashboa
 
 ## Sprachanbieter {#voice}
 
-Unter **Sprache** in **Einstellungen → Anbieter** fügen Sie OpenAI, Gemini oder einen mit der OpenAI-Sprach-API kompatiblen Dienst hinzu. Das sind Einstellungen des CodeNomad-Servers, für die kein Projekt geöffnet sein muss. Unter [Sprache](voice.md#configure) wählen Sie zwischen ihnen.
+Unter **Sprachfunktionen** in **Einstellungen → Anbieter** fügen Sie OpenAI, Gemini oder einen mit der OpenAI-Sprach-API kompatiblen Dienst hinzu. Das sind Einstellungen des CodeNomad-Servers, für die kein Projekt geöffnet sein muss. Unter [Sprachfunktionen](voice.md#configure) wählen Sie zwischen ihnen.
 
 ## Bildgenerierung und Speicherung {#images}
 

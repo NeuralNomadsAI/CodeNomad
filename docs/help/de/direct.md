@@ -44,7 +44,7 @@ Der Anruf erreicht auch Ihre anderen Unterhaltungen: Fragen Sie nach ihrem Statu
 
 Der Assistent sendet Nachrichten, ohne Sie um Bestätigung zu bitten. Berechtigungen kann er nicht freigeben.
 
-Für den Anruf ist **Gemini Live** oder **OpenAI Realtime** nötig, [eingerichtet unter Sprache](voice.md#conversation). Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen.
+Für den Anruf ist **Gemini Live** oder **OpenAI Realtime** nötig, [eingerichtet unter Sprachfunktionen](voice.md#conversation). Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen.
 
 ### Details und Grenzen {#voice-call-details}
 
@@ -61,9 +61,9 @@ Auf diesem Computer oder einem [gekoppelten Gerät](remote-control.md#start-and-
 1. Öffnen Sie **Einstellungen → Chat** und klappen Sie [Telegram](#telegram), [Discord](#discord) oder [Slack](#slack) auf.
 2. Erstellen Sie den Bot, fügen Sie sein Token ein und wählen Sie **Prüfen und speichern**.
 3. Wählen Sie **Kopplungscode erstellen** und senden Sie den Code an den Bot.
-4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread** und dann **Thread verknüpfen**. **Test senden** prüft die Verbindung.
+4. Wählen Sie unter **Verknüpfte Direkt-Threads** einen **Direkt-Thread** und dann **Thread verknüpfen**. **Test senden** prüft die Verbindung.
 
-Um neue Threads automatisch an Ihren Standard-Chat oder -Kanal zu senden, aktivieren Sie unter **Erweitert** die Option **Neue Direct-Threads automatisch spiegeln** und wählen Sie dort diesen Chat.
+Um neue Threads automatisch an Ihren Standard-Chat oder -Kanal zu senden, aktivieren Sie unter **Erweitert** die Option **Neue Direkt-Threads automatisch spiegeln** und wählen Sie dort diesen Chat.
 
 ### Telegram {#telegram}
 

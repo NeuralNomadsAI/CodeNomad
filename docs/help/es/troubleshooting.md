@@ -87,7 +87,7 @@ Inicia la AppImage desde un terminal para leer los errores. Comprueba que el arc
 | --- | --- |
 | Un plugin que añadiste falló o muestra **Sin confirmar** | Comprueba su nombre, versión y acceso al registro desde el equipo que ejecuta OpenCode, y busca en el registro la referencia de su etiqueta emergente. **Sin confirmar** aparece también en un plugin desactivado. |
 | Falta una extensión instalada | Actívala en la [personalización de paneles](extensions.md). |
-| **Cronología completa no disponible** | Elige **Reintentar**. |
+| **Línea de tiempo completa no disponible** | Elige **Reintentar**. |
 
 Consulta también [Proveedores](providers.md) e [Integraciones](integrations.md).
 

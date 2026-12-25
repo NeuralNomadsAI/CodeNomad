@@ -54,7 +54,7 @@ Komut Paleti'ni açın ve adın bir kısmını yazın. Eylemleri, ayar bölümle
 2. **Düzenle** seçeneğini seçin, sonra tuşlara basın. Hemen kaydedilir.
 3. **Kısayolu temizle** kısayolu kaldırır, **Sıfırla** varsayılanı geri getirir, **Tümünü sıfırla** tüm değişikliklerinizi kaldırır.
 
-İki eylem aynı tuşları paylaştığında bir uyarı görünür: birini değiştirin. **Session'ı Sıkıştır** gibi eylemlerin, siz bir tane verene kadar kısayolu yoktur.
+İki eylem aynı tuşları paylaştığında bir uyarı görünür: birini değiştirin. **Oturumu Sıkıştır** gibi eylemlerin, siz bir tane verene kadar kısayolu yoktur.
 
 Kısayollarınız, aynı CodeNomad yapılandırmasının kullanıldığı her yerde geçerlidir. OpenCode'un kendi kısayollarını veya aşağıdaki menü kısayollarını değiştirmez. `F6` ve `Shift+F6`, pencerenin bölümleri arasında geçiş için ayrılmıştır.
 

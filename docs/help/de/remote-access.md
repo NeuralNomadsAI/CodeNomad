@@ -7,7 +7,7 @@ Ein Gerät, das sich direkt verbindet, verwendet HTTPS und muss gekoppelt sein. 
 ## Direktzugriff aktivieren {#enable-direct-access}
 
 1. Öffnen Sie auf dem Computer, auf dem CodeNomad läuft, **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
-2. Aktivieren Sie unter **Abhörmodus (Listening mode)** die Option **Verbindungen von anderen IPs zulassen** und wählen Sie **Bestätigen**.
+2. Aktivieren Sie unter **Lauschmodus (Listening mode)** die Option **Verbindungen von anderen IPs zulassen** und wählen Sie **Bestätigen**.
 3. Wählen Sie **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut.
 4. [Koppeln Sie Ihr Gerät](remote-control.md#direct-https) mit einer der **Erreichbare Adressen**.
 

@@ -20,12 +20,12 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 
 ## In einer langen Unterhaltung springen {#timeline-navigation}
 
-Die **Nachrichten-Timeline** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
+Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
 
 - Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
 - Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung.
-- Ist die Unterhaltung zu schmal, wird die Timeline ausgeblendet.
-- Um die Pfeile unter die Timeline zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
+- Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
+- Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
 
 ## Ausblenden, komprimieren oder löschen {#operation-reference}
 

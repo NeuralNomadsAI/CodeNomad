@@ -87,7 +87,7 @@ Démarrez l’AppImage depuis un terminal pour lire les erreurs. Vérifiez que l
 | --- | --- |
 | Un plugin ajouté a échoué ou affiche **Non confirmé** | Vérifiez son nom, sa version et l’accès au registre depuis l’ordinateur qui exécute OpenCode, puis cherchez dans le journal la référence indiquée dans son infobulle. **Non confirmé** apparaît aussi pour un plugin désactivé. |
 | Une extension installée manque | Activez-la dans [la personnalisation du panneau](extensions.md). |
-| **Timeline complète indisponible** | Choisissez **Réessayer**. |
+| **Chronologie complète indisponible** | Choisissez **Réessayer**. |
 
 Voir aussi [Fournisseurs](providers.md) et [Intégrations](integrations.md).
 
@@ -102,7 +102,7 @@ Si un nettoyage a été annulé ou seulement fait en partie, lisez sa progressio
 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
-- **Paramètres → OpenCode → Afficher les journaux OpenCode** montre la fin du journal. **Niveau de logs OpenCode** enregistre plus de détails.
+- **Paramètres → OpenCode → Afficher les journaux OpenCode** montre la fin du journal. **Niveau de journalisation d’OpenCode** enregistre plus de détails.
 - **Paramètres → Info → Diagnostics** propose **Signaler un bug**, **Copier dans le presse-papiers** et **Télécharger .txt**.
 
 Avant de partager des journaux ou un rapport, retirez les mots de passe, les liens d’appairage, les adresses réseau, les chemins privés et le texte des conversations. Voir [Signaler un bug](support.md#report-a-bug).

@@ -123,7 +123,7 @@ Un agente puede pasar parte de su trabajo a un subagente, que tiene su propia co
 - Las conversaciones marcadas como **Trabajando**, y las que se están compactando, están ocupadas.
 - Una conversación que necesita tu respuesta aparece la primera de la lista.
 - **Inactiva** significa que el agente ha terminado desde la última vez que miraste. Abrir la conversación quita la insignia.
-- **Interrumpido** significa que el trabajo se detuvo antes de terminar. Haz clic en la insignia para quitarla.
+- **Interrumpida** significa que el trabajo se detuvo antes de terminar. Haz clic en la insignia para quitarla.
 
 Para quitar muchas insignias, arrastra sobre ellas con el ratón, o haz clic derecho en un chevrón y elige **Marcar como leído**.
 

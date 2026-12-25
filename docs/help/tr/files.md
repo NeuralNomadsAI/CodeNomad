@@ -7,7 +7,7 @@ Projenizin dosyalarını okuyup düzenleyin, ajanların neyi değiştirdiğini k
 1. **Çalışma alanı** seçeneğini seçin ve klasörleri açın.
 2. Bir dosyayı konuşmanın yanında okumak için üzerindeki göz düğmesini seçin. Kapatmak için yeniden seçin.
 
-Başka bir worktree'yi okumak için **İncelenecek çalışma ağacı** listesinden seçin. Konuşma olduğu yerde kalır.
+Başka bir worktree'yi okumak için **İncelenecek worktree** listesinden seçin. Konuşma olduğu yerde kalır.
 
 Dosya ve klasörlerde **Yolu kopyala** gibi eylemler bulunur. Masaüstü uygulamasında, bu bilgisayardaki bir proje için bunları sisteminizle de açabilirsiniz.
 

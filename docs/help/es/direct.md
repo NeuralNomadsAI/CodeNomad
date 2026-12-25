@@ -61,7 +61,7 @@ En ese equipo o en un [dispositivo emparejado](remote-control.md#start-and-pair)
 1. Abre **Configuración → Chat** y despliega [Telegram](#telegram), [Discord](#discord) o [Slack](#slack).
 2. Crea el bot, pega su token y elige **Verificar y guardar**.
 3. Elige **Crear código de vinculación** y envía el código al bot.
-4. En **Hilos Direct vinculados**, escoge un **Hilo Direct** y elige **Vincular hilo**. **Enviar prueba** lo comprueba.
+4. En **Hilos de Directo vinculados**, escoge un **Hilo de Directo** y elige **Vincular hilo**. **Enviar prueba** lo comprueba.
 
 Para enviar automáticamente los hilos nuevos a tu chat o canal predeterminado, activa **Reflejar automáticamente nuevos hilos directos** en **Avanzado** y elige ahí ese chat.
 

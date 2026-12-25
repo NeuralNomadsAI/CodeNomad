@@ -81,7 +81,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Starten Sie das AppImage aus einem Terminal, um Fehler zu lesen. Prüfen Sie, ob die Datei zu Ihrem Prozessor passt. Siehe [Unter Linux installieren](install.md#linux-install).
 
-## Ein Plugin, eine Erweiterung oder die Timeline fehlt {#providers-and-addons}
+## Ein Plugin, eine Erweiterung oder die Zeitleiste fehlt {#providers-and-addons}
 
 | Was Sie sehen | Was zu tun ist |
 | --- | --- |

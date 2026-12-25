@@ -4,8 +4,8 @@ Konuşma, bir ajandan bir şey istediğiniz ve çalışmasını takip ettiğiniz
 
 ## Konuşma başlatın veya yeniden açın {#navigate-conversations}
 
-- Yeni bir konuşma için **Yeni Session** seçeneğini seçin. Varsayılan ajanınız ve izinlerinizle başlar.
-- Bir konuşmayı yeniden açmak için **Session'lar** altından seçin. Liste uzunsa **Session ara…** alanını kullanın.
+- Yeni bir konuşma için **Yeni Oturum** seçeneğini seçin. Varsayılan ajanınız ve izinlerinizle başlar.
+- Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın.
 
 Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
 
@@ -44,7 +44,7 @@ Bunun yerine mevcut iş bittikten sonra ele alınması için **Diğer eylemler �
 
 Bir mesaj beklerken onu kopyalayabilir, düzenleyebilir veya kaldırabilir ya da yönlendirme ile kuyruk arasında değiştirebilirsiniz.
 
-Ajanı durdurmak için Esc'ye iki kez basın veya **Session'ı durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır.
+Ajanı durdurmak için Esc'ye iki kez basın veya **Oturumu durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır.
 
 ## Geri alın, yineleyin veya fork'layın {#fork-errors}
 
@@ -106,7 +106,7 @@ Bir otomasyon tek bir konuşmaya aittir. Plan ve birkaç ajan gerektiren yinelen
 Sağ panelde **Durum** bölümünü açın:
 
 - **Arka Plan İşleri**: bu konuşma için sürmekte olan alt ajanlar, görseller ve videolar. Ayrıntıları için birini seçin veya **Durdur** seçeneğini seçin.
-- **Arka Plan Shell'leri**: geliştirme sunucusu gibi, bu klasörde hâlâ çalışan komutlar. Çıktısını okumak için birine tıklayın. **Durdur ve kaldır** komutu sonlandırır.
+- **Arka Plan Kabukları**: geliştirme sunucusu gibi, bu klasörde hâlâ çalışan komutlar. Çıktısını okumak için birine tıklayın. **Durdur ve kaldır** komutu sonlandırır.
 
 Uzun bir komutu bekleyen ajanı serbest bırakmak için Ctrl+B'ye basın (macOS'ta Cmd+B): komut arka planda devam eder.
 
@@ -127,7 +127,7 @@ Ajan işinin bir kısmını alt ajana verebilir; alt ajan, ilk konuşmanın alt�
 
 Birçok rozeti temizlemek için fareyle üzerlerinden sürükleyin veya bir ok simgesine sağ tıklayıp **Okundu olarak işaretle** seçeneğini seçin.
 
-Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Ad** ya da **Çalışma ağacı** ile sıralayabilirsiniz. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
+Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
 
 Alt oturumlar çalışmaya başladığında listede açılır. Kapalı kalmaları için **Ayarlar → Genel** bölümünde **Alt oturumları otomatik genişlet** seçeneğini kapatın.
 
@@ -137,7 +137,7 @@ Alt oturumlar çalışmaya başladığında listede açılır. Kapalı kalmalar�
 
 ### Arşiv {#archive}
 
-Hiçbir şey silmeden bir konuşmayı listeden çıkarmak için **Oturumu arşivle** seçeneğini seçin. Yeniden bulmak için **Session ara…** alanını açın, **Arşivlenmiş oturumlar** seçeneğini, ardından **Oturumu geri yükle** seçeneğini seçin.
+Hiçbir şey silmeden bir konuşmayı listeden çıkarmak için **Oturumu arşivle** seçeneğini seçin. Yeniden bulmak için **Oturum ara…** alanını açın, **Arşivlenmiş oturumlar** seçeneğini, ardından **Oturumu geri yükle** seçeneğini seçin.
 
 ### Dışa aktarma {#export-conversation}
 
