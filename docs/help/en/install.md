@@ -2,6 +2,8 @@
 
 Install the app, check that OpenCode is ready and open your first folder. Get the file for your system from [Download](download.md).
 
+**Only want the server and its web interface?** Go straight to [Standalone server](server.md).
+
 ## Install the app {#desktop-downloads}
 
 | Your system | What to do |

@@ -2,6 +2,8 @@
 
 Installieren Sie die App, prüfen Sie, ob OpenCode bereit ist, und öffnen Sie Ihren ersten Ordner. Die Datei für Ihr System finden Sie unter [Download](download.md).
 
+**Sie möchten nur den Server und seine Weboberfläche?** Gehen Sie direkt zu [Eigenständiger Server](server.md).
+
 ## Die App installieren {#desktop-downloads}
 
 | Ihr System | Was zu tun ist |
