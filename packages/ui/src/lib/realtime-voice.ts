@@ -1,3 +1,4 @@
+import type { ConversationRecorder } from "./conversation-recorder"
 import { getStarGuardBearerToken } from "./starguard-auth"
 
 const SAMPLE_RATE = 24000
@@ -102,6 +103,12 @@ export async function startPCM16Capture(
 let audioQueue: Float32Array[] = []
 let isPlaying = false
 let playingSource: AudioBufferSourceNode | null = null
+let recorder: ConversationRecorder | null = null
+
+/** Pass on what is captured and played to `next`, or to nobody. */
+export function setConversationRecorder(next: ConversationRecorder | null) {
+  recorder = next
+}
 let audioCtx: AudioContext | null = null
 let onPlaybackQueueEmpty: (() => void) | null = null
 
@@ -147,6 +154,7 @@ async function scheduleNextChunk() {
   source.onended = () => scheduleNextChunk()
   playingSource = source
   source.start()
+  recorder?.playReply(buffer)
 }
 
 /** Register a callback that fires when the playback queue drains completely (agent TTS finished). */
@@ -162,6 +170,7 @@ export function clearAudioQueue() {
     playingSource.onended = null
     playingSource.stop()
     playingSource = null
+    recorder?.stopReply()
   }
 }
 
@@ -447,6 +456,7 @@ export class RealtimeVoiceClient {
         return
       }
       this.capture = capture
+      recorder?.setMicrophone(capture.stream)
       this.onStateChange("recording")
     } catch {
       this.isRecording = false
@@ -469,6 +479,7 @@ export class RealtimeVoiceClient {
   private cleanupCapture(): void {
     this.wantsCapture = false
     if (this.capture) {
+      recorder?.setMicrophone(null)
       this.capture.stop()
       this.capture = null
     }
