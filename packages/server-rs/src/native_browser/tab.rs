@@ -98,9 +98,9 @@ impl<'a> Tab<'a> {
             if value["hasPreview"] == true || value["available"] == true {
                 let available = value["available"] == true
                     && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512);
-                // The agent stays in the window it works in, then prefers this computer's: a preview
-                // opened on another one is a copy, with fewer tools and without the sign-ins.
-                let priority = (available, used, value["activePreview"] == true, Reverse(rank));
+                // The preview in front of the user first, on whichever computer; then where the agent
+                // last worked. This computer only breaks a tie.
+                let priority = (available, value["activePreview"] == true, used, Reverse(rank));
                 if next.as_ref().is_none_or(|(best, _, _)| priority > *best) {
                     next = Some((priority, id, value));
                 }
