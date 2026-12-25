@@ -18,13 +18,17 @@
   "tagline": "Un espace de travail OpenCode, entre projets, sessions et worktrees.",
   "sections": {
     "start": "Commencer ici",
-    "workflows": "Méthodes de travail",
-    "opencode-setup": "Configurer OpenCode",
-    "remote-access": "Accès à distance",
-    "customize": "Personnaliser",
-    "extensions": "Extensions",
-    "desktop": "Application de bureau",
+    "work": "Travailler avec les agents",
+    "delegate": "Déléguer",
+    "anywhere": "Depuis n’importe où",
+    "configure": "Configurer",
+    "server": "Serveur et réseau",
     "help": "Obtenir de l’aide"
+  },
+  "copyPage": {
+    "label": "Copier la page",
+    "copied": "Copié",
+    "failure": "Impossible de copier la page"
   },
   "onThisPage": "Sur cette page",
   "skipToContent": "Aller au contenu",

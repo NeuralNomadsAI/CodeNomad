@@ -9,7 +9,9 @@ export const HELP_BASE_URL = "https://codenomad.neuralnomadsai.org/"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const chrome = resolve(root, "docs/help")
 const repo = "https://github.com/NeuralNomadsAI/CodeNomad"
-export const SECTION_IDS = ["start", "workflows", "opencode-setup", "remote-access", "customize", "extensions", "desktop", "help"]
+export const SECTION_IDS = ["start", "work", "delegate", "anywhere", "configure", "server", "help"]
+// First-party scripts, copied unchanged; pageDocument decides which pages load which.
+const SCRIPTS = ["help-search.js", "help-copy.js", "help-download.js"]
 // Translation gaps still build (English fallback); every other problem is a broken page.
 export const TRANSLATION_PROBLEMS = new Set(["missing-translation"])
 const RTL_LOCALES = new Set(["he"])
@@ -93,7 +95,7 @@ const DOWNLOAD_KEYS = ["label", "windows", "windowsDetail", "macos", "macosDetai
 export async function readChromeStrings(locales, directory = chrome) {
   const strings = {}
   for (const locale of locales) strings[locale] = await readJson(resolve(directory, `i18n/${locale}.json`))
-  const expected = ["language", "siteTitle", "brand", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem", "github", ...DOWNLOAD_KEYS.map((key) => `download.${key}`), "languageLabel", "projectLinks", "helpTopics", "scope", "findHint", "untranslated", ...SECTION_IDS.map((id) => `sections.${id}`), ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`), ...["published", "unavailable"].map((key) => `release.${key}`), ...["label", "poster", "caption"].map((key) => `tour.${key}`), ...["label", "action"].map((key) => `funding.${key}`)].sort().join()
+  const expected = ["language", "siteTitle", "brand", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem", "github", ...DOWNLOAD_KEYS.map((key) => `download.${key}`), "languageLabel", "projectLinks", "helpTopics", "scope", "findHint", "untranslated", ...SECTION_IDS.map((id) => `sections.${id}`), ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`), ...["label", "copied", "failure"].map((key) => `copyPage.${key}`), ...["published", "unavailable"].map((key) => `release.${key}`), ...["label", "poster", "caption"].map((key) => `tour.${key}`), ...["label", "action"].map((key) => `funding.${key}`)].sort().join()
   for (const locale of locales) {
     if (flatKeys(strings[locale]).join() !== expected) throw new Error(`docs/help/i18n/${locale}.json: keys differ from en.json`)
     if (Object.keys(strings[locale].sections).join() !== SECTION_IDS.join()) throw new Error(`docs/help/i18n/${locale}.json: section labels must follow site.json order`)
@@ -160,8 +162,24 @@ export function validateRelease(release, downloads) {
   return { version, published, assets }
 }
 
+// The page's Markdown for agents: the source without heading ids or directives, its links absolute.
+// Code is matched first so samples stay as written.
+function pageMarkdown(source, targets) {
+  return source.replace(/\r\n/g, "\n").replace(
+    /(^[ \t]*(`{3,}|~{3,})[\s\S]*?^[ \t]*\2[ \t]*$|(`+)[^\n]*?\3)|^\{\{([a-z0-9-]+)\}\}[ \t]*(?:\n{1,2}|$)|^(#{2,6} .*?)[ \t]*\{#[^}\n]*\}[ \t]*$|\]\(([^)\s]+)/gm,
+    (match, code, fence, tick, directive, heading, href) => {
+      if (code) return match
+      if (directive) return DIRECTIVES.has(directive) ? "" : match
+      return heading ?? `](${targets.get(href) ?? href}`
+    },
+  )
+}
+
 function renderMarkdown(markdown, file, media, report, { locale, page, strings, release, downloads, funding }) {
   const downloadsById = new Map(downloads.map((entry) => [entry.id, entry]))
+  // Source href -> the absolute address the Markdown copy uses.
+  const targets = new Map()
+  const absolute = (href, target) => targets.set(href, SCHEME.test(target) ? target : new URL(target, pageUrl(locale, page)).href)
   const headings = []
   const links = []
   const directives = []
@@ -222,6 +240,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
         } else if (path.startsWith("/")) report("broken-link", `absolute paths do not work on a project site: ${href}`)
         else target = repoLink(path, fragment)
       }
+      absolute(href, target)
       return `<a href="${escape(target)}"${/^https?:\/\//i.test(stripTags(text)) ? ' dir="ltr"' : ""}${linkTitle ? ` title="${escape(linkTitle)}"` : ""}>${text}</a>${suffix}`
     },
     image(href, imageTitle, text) {
@@ -232,6 +251,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
         if (!isFile(path) || !insideRepo(path)) report("missing-image", `repository image not found: ${href}`)
         else src = `../assets/media/${mediaName(media, realpathSync(path))}`
       }
+      absolute(href, src)
       return `<img src="${escape(src)}" alt="${escape(text)}"${imageTitle ? ` title="${escape(imageTitle)}"` : ""}>`
     },
   } })
@@ -305,7 +325,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     report("unknown-directive", `${match} is not a known directive on a paragraph of its own`)
   }
   if (title === null) report("missing-h1", "page has no H1 title")
-  return { html: html.replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>'), title: title ?? "", description, headings, links, directives }
+  return { html: html.replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>'), title: title ?? "", description, headings, links, directives, source: pageMarkdown(markdown, targets) }
 }
 
 // Shared screenshots are copied once; distinct files with the same name get a suffix.
@@ -353,9 +373,11 @@ function pageDocument({ site, strings, locale, page, rendered, fallback, availab
   <title>${pageTitle}</title>
   <link rel="canonical" href="${pageUrl(locale, page)}">
   ${alternates}
+  <link rel="alternate" type="text/markdown" href="${page}.md">
   <link rel="icon" href="../assets/logo.png">
   <link rel="stylesheet" href="../assets/help.css">
-  <script src="../assets/help-search.js" defer></script>${rendered.directives.includes("download-button") ? `\n  <script src="../assets/help-download.js" defer></script>` : ""}
+  <script src="../assets/help-search.js" defer></script>
+  <script src="../assets/help-copy.js" defer></script>${rendered.directives.includes("download-button") ? `\n  <script src="../assets/help-download.js" defer></script>` : ""}
 </head>
 <body>
   <a class="skip-link" href="#content">${escape(t.skipToContent)}</a>
@@ -376,6 +398,7 @@ function pageDocument({ site, strings, locale, page, rendered, fallback, availab
     </aside>
     <main id="content" tabindex="-1">
       ${fallback ? `<p class="translation-notice" role="note">${escape(t.untranslated)}</p>` : ""}
+      <div class="page-actions" hidden data-copied="${escape(t.copyPage.copied)}" data-failure="${escape(t.copyPage.failure)}"><span role="status"></span><button type="button">${escape(t.copyPage.label)}</button></div>
       <article${fallback ? ` lang="en" dir="ltr"` : ""}>${rendered.html}</article>
       <footer><a href="${source}">${escape(fallback ? t.translatePage : t.editPage)}</a><a href="${repo}/issues/new/choose">${escape(t.reportProblem)}</a></footer>
     </main>
@@ -422,6 +445,26 @@ function chooserDocument(site, strings) {
 </body>
 </html>
 `
+}
+
+// One search entry per section, holding all of its text; the page's lead is the entry without a heading.
+function searchEntries(page, rendered) {
+  // Hidden per-platform download blocks would repeat every label.
+  const [lead, ...sections] = rendered.html.replace(/<div class="download-primary" hidden>[\s\S]*?<\/div><\/div>/, "").split(/(?=<h[2-6]\b)/)
+  const texts = new Map(sections.map((section) => [/ id="([^"]*)"/.exec(section)?.[1], stripTags(section.slice(section.indexOf("</h") + 5))]))
+  return [
+    { title: rendered.title, heading: "", text: stripTags(lead.replace(/<h1>[\s\S]*?<\/h1>/, "")), href: `${page}.html` },
+    ...rendered.headings.map((heading) => ({ title: rendered.title, heading: heading.text, text: texts.get(heading.id) ?? "", href: `${page}.html#${heading.id}` })),
+  ]
+}
+
+// https://llmstxt.org: the English pages' Markdown, in menu order.
+function llmsText(site, strings, rendered) {
+  const groups = site.sections.flatMap((section) => {
+    const links = section.pages.filter((page) => rendered.has(`en/${page}`)).map((page) => `- [${rendered.get(`en/${page}`).title}](${HELP_BASE_URL}en/${page}.md)`)
+    return links.length ? ["", `## ${strings.en.sections[section.id]}`, "", ...links] : []
+  })
+  return `${[`# ${strings.en.siteTitle}`, "", `> ${strings.en.tagline}`, ...groups].join("\n")}\n`
 }
 
 /**
@@ -493,7 +536,7 @@ export async function buildHelp({ content = chrome, output = resolve(root, "dist
   const ownership = resolve(output, ".help-output.json")
   if (isFile(ownership)) {
     for (const name of await readJson(ownership)) {
-      if (!/^(?:[a-zA-Z-]+\/[a-z0-9-]+\.html|assets\/(?:media\/[^/\\]+|help\.css|help-(?:search|download)\.js|logo\.png)|[a-zA-Z-]+\/search-index\.json|index\.html|\.nojekyll)$/.test(name)) throw new Error("invalid help output ownership record")
+      if (!/^(?:[a-zA-Z-]+\/[a-z0-9-]+\.(?:html|md)|assets\/(?:media\/[^/\\]+|help\.css|help-(?:search|copy|download)\.js|logo\.png)|[a-zA-Z-]+\/search-index\.json|index\.html|llms\.txt|\.nojekyll)$/.test(name)) throw new Error("invalid help output ownership record")
       const target = resolve(output, name)
       if (isFile(target) && relative(realpathSync(output), realpathSync(target)).startsWith("..")) throw new Error("help output symlink escape")
       await rm(target, { force: true })
@@ -501,33 +544,26 @@ export async function buildHelp({ content = chrome, output = resolve(root, "dist
   }
   await mkdir(resolve(output, "assets/media"), { recursive: true })
   await Promise.all([
-    copyFile(resolve(chrome, "help.css"), resolve(output, "assets/help.css")),
-    copyFile(resolve(chrome, "help-search.js"), resolve(output, "assets/help-search.js")),
-    copyFile(resolve(chrome, "help-download.js"), resolve(output, "assets/help-download.js")),
+    ...["help.css", ...SCRIPTS].map((name) => copyFile(resolve(chrome, name), resolve(output, "assets", name))),
     copyFile(resolve(root, "images/CodeNomad-Icon.png"), resolve(output, "assets/logo.png")),
     ...[...media].map(([path, name]) => copyFile(path, resolve(output, "assets/media", name))),
     writeFile(resolve(output, ".nojekyll"), ""),
     writeFile(resolve(output, "index.html"), chooserDocument(site, strings)),
+    writeFile(resolve(output, "llms.txt"), llmsText(site, strings, rendered)),
   ])
   for (const locale of site.locales) {
     await mkdir(resolve(output, locale), { recursive: true })
-    const index = [...available.keys()].flatMap((page) => {
-      const result = rendered.get(`${locale}/${page}`)
-      return result.headings.map((heading) => {
-        // Hidden per-platform download blocks would repeat every label in the excerpt.
-        const section = result.html.split(`id="${heading.id}"`)[1]?.split(/<h[1-6]\b/)[0].replace(/<div class="download-primary" hidden>[\s\S]*?<\/div><\/div>/, "") ?? ""
-        return { title: result.title, heading: heading.text, excerpt: stripTags(section.slice(section.indexOf("</h") + 5)).slice(0, 240), href: `${page}.html#${heading.id}` }
-      })
-    })
+    const index = [...available.keys()].flatMap((page) => searchEntries(page, rendered.get(`${locale}/${page}`)))
     await writeFile(resolve(output, locale, "search-index.json"), JSON.stringify(index))
     const labels = new Map([...available.keys()].map((page) => [page, rendered.get(`${locale}/${page}`).title]))
     for (const page of available.keys()) {
       const result = rendered.get(`${locale}/${page}`)
       const html = pageDocument({ site, strings, locale, page, rendered: result, fallback: result.fallback, available: labels, sponsor })
       await writeFile(resolve(output, locale, `${page}.html`), html)
+      await writeFile(resolve(output, locale, `${page}.md`), result.source)
     }
   }
-  await writeFile(ownership, JSON.stringify(["index.html", ".nojekyll", "assets/help.css", "assets/help-search.js", "assets/help-download.js", "assets/logo.png", ...[...media.values()].map((name) => `assets/media/${name}`), ...site.locales.flatMap((locale) => [`${locale}/search-index.json`, ...[...available.keys()].map((page) => `${locale}/${page}.html`)])]))
+  await writeFile(ownership, JSON.stringify(["index.html", ".nojekyll", "llms.txt", ...["help.css", ...SCRIPTS, "logo.png"].map((name) => `assets/${name}`), ...[...media.values()].map((name) => `assets/media/${name}`), ...site.locales.flatMap((locale) => [`${locale}/search-index.json`, ...[...available.keys()].flatMap((page) => [`${locale}/${page}.html`, `${locale}/${page}.md`])])]))
   return { site, problems, pages: [...available.keys()] }
 }
 

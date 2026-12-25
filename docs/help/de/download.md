@@ -1,6 +1,6 @@
 # CodeNomad herunterladen
 
-Kostenlos und quelloffen (MIT). Die Desktop-App enthält `codenomad-rs` und verbindet sich mit Ihrem OpenCode-Dienst. Prüfen Sie die [Voraussetzungen](install.md#requirements).
+Kostenlos und quelloffen (MIT). Die Desktop-App enthält `codenomad-rs` und verbindet sich mit Ihrem OpenCode-Dienst. Prüfen Sie zuerst die [Voraussetzungen](install.md#requirements).
 
 ## Desktop- und Mobil-Apps {#desktop}
 
@@ -15,14 +15,14 @@ Auf Desktop-Systemen laden der automatische Button und die Tabelle unten das neu
 | Windows 10 oder neuer | [Installationsprogramm, x64](release:rune-windows-x64) | Benutzer-Installationsprogramm (`setup.exe`); eingebettete Vorschauen nutzen WebView2. |
 | macOS 14 oder neuer (Vorschauen pro Profil) | [Archiv, Apple Silicon](release:rune-macos-arm64) · [Archiv, Intel](release:rune-macos-x64) | Entpackt `CodeNomad.app`; eingebettete Vorschauen nutzen WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Erfordert Vulkan/OpenGL-Treiber und WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android 8.0 (API 26) oder neuer | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Mobiler Zugriff](mobile.md#android-app). |
+| Android 8.0 (API 26) oder neuer | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Android-App](mobile.md#android-app). |
 | iPhone und iPad | [Neuestes Release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Unsigniertes `CodeNomad-ios-<version>-unsigned.ipa`; siehe [Installation auf iPhone und iPad](mobile.md#ios-app). |
 
-Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das WebAssembly-Browserpaket – mit In-App-Updates und ohne Node.js oder npm. Native Browser-Automatisierung durch Agenten wird unter Windows, macOS und Linux unterstützt; macOS und Linux nutzen WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. [Plattformdetails](install.md#desktop-downloads).
+Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das WebAssembly-Browserpaket – mit In-App-Updates und ohne Node.js oder npm. Agenten können Webseiten in Vorschauen auf allen Systemen öffnen und lesen; [Klicken, Tippen und Screenshots](browser-sidecars.md#signins-automation) erfordern Windows. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. [Plattformdetails](install.md#desktop-downloads).
 
 ## Eigenständiger Rust-Server {#standalone-server}
 
-Für eine Headless-Installation von CodeNomad laden Sie das passende Archiv für Ihre Plattform herunter. Jedes Archiv enthält `codenomad-rs`, und seine Weboberfläche.
+Für eine Headless-Installation von CodeNomad laden Sie das passende Archiv für Ihre Plattform herunter. Jedes Archiv enthält `codenomad-rs` und seine Weboberfläche.
 
 | Plattform | Download |
 | --- | --- |
@@ -30,7 +30,7 @@ Für eine Headless-Installation von CodeNomad laden Sie das passende Archiv für
 | macOS 14+ | [Archiv, Apple Silicon](release:server-macos-arm64) · [Archiv, Intel](release:server-macos-x64) |
 | Linux | [Archiv, x64](release:server-linux-x64) · [Archiv, arm64](release:server-linux-arm64) |
 
-Für die Installation des neuesten stabilen Servers mit einem Befehl (für Vorschauen `CODENOMAD_UPDATE_FEED=preview` setzen oder unter macOS und Linux an `sh -s -- --channel preview` weiterleiten) nutzen Sie das folgende Skript. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` liegen. Das Installationsprogramm prüft das Archiv anhand der SHA-256-Prüfsumme, wenn `latest-rune.json` eine enthält:
+Mit dem folgenden Skript installieren Sie den neuesten stabilen Server mit einem Befehl. Für Vorschauen setzen Sie `CODENOMAD_UPDATE_FEED=preview` oder leiten unter macOS und Linux per Pipe an `sh -s -- --channel preview` weiter. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` liegen. Das Installationsprogramm prüft das Archiv anhand der SHA-256-Prüfsumme, wenn `latest-rune.json` eine enthält:
 
 ```sh
 # Linux / macOS
@@ -50,9 +50,9 @@ Um CodeNomad als eigenständigen Server zu betreiben und im Browser zu verwenden
 codenomad-rs serve --generate-token
 ```
 
-Öffnen Sie unter Windows nach der Installation mit einem Befehl das Terminal erneut, um den Benutzer-`PATH` zu laden. Verwenden Sie bei Bedarf in PowerShell `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` statt `codenomad-rs`. Unter macOS und Linux liegt der Standard-Symlink unter `~/.local/bin/codenomad-rs`; nutzen Sie den Pfad, falls `~/.local/bin` nicht im `PATH` liegt. Unter macOS und Linux bleibt der `PATH` unverändert.
+Öffnen Sie unter Windows nach der Ein-Befehl-Installation ein neues Terminal, um den Benutzer-`PATH` zu laden. Verwenden Sie bei Bedarf in PowerShell `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` statt `codenomad-rs`. Unter macOS und Linux lässt das Installationsprogramm den `PATH` unverändert. Liegt `~/.local/bin` nicht in Ihrem `PATH`, nutzen Sie den Standard-Symlink `~/.local/bin/codenomad-rs`.
 
-Die Seite [Eigenständiger Server](server.md#run) behandelt die erste Anmeldung, den Ablageort des UI-Pakets, Adressen und Authentifizierung; die [Anforderungen](install.md#requirements) nennen Git und OpenCode (auf dem Server-Host ist keine Node.js-Laufzeit erforderlich).
+Die Seite [Eigenständiger Server](server.md#run) behandelt die erste Anmeldung, den Ablageort des UI-Pakets, Adressen und Authentifizierung; die [Voraussetzungen](install.md#requirements) nennen Git und OpenCode (auf dem Server-Host ist keine Node.js-Laufzeit erforderlich).
 
 ## Installation und erster Start {#verify-and-install}
 

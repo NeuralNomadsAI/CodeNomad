@@ -1,127 +1,156 @@
 # Serveur autonome
 
-Exécutez `codenomad-rs` là où se trouvent vos projets et outils, puis connectez-vous depuis un espace de travail navigateur WebAssembly, l’application Android ou iOS, ou un client de bureau.
+Faites tourner CodeNomad sur une machine sans l’application de bureau, comme un serveur domestique, et utilisez-le depuis un navigateur, un téléphone ou l’application de bureau. Vos projets et vos agents restent sur cette machine.
 
-L’accès par navigateur ou mobile ne déplace pas l’exécution hors de l’hôte.
+## Lancer ou installer {#run}
 
-## Préparer l’hôte {#prerequisites}
-
-1. Extrayez l’archive complète du serveur ou [compilez-le depuis les sources](support.md#build-from-source) et placez le dossier `public/` (interface WebAssembly) à côté de `codenomad-rs`. Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
-2. Placez Git dans le **PATH du processus backend**. Git dans WSL seul ne suffit pas pour un backend Windows.
-3. Installez ou sélectionnez OpenCode : **2.6.7** est le minimum requis. Consultez la [configuration d’OpenCode](opencode.md).
-4. Choisissez le dossier depuis lequel démarrer le serveur, ou passez explicitement `--workspace-root`.
-
-Sans Git, les conversations restent disponibles uniquement dans le dossier physique explicitement ouvert ; les opérations Git et worktree échouent. Installez Git et redémarrez le backend après une modification de PATH. Une racine d’espace de travail limite l’ouverture/la navigation, pas l’exécution de l’agent : voir [Sécurité](security.md).
-
-## Exécuter ou installer {#run}
-
-Pour utiliser un serveur sans écran avec des appareils appairés, consultez [Contrôle à distance](remote-control.md#headless-server) ou [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network).
-
-Depuis votre répertoire de travail, lancez le binaire extrait par son chemin complet, avec un jeton d’initialisation locale à usage unique. Remplacez le chemin d’exemple ci-dessous ; dans Windows PowerShell, utilisez `& "C:\path\to\codenomad-rs.exe"` :
+1. [Installez le serveur](download.md#standalone-server) et vérifiez [ce qu’il lui faut](#prerequisites).
+2. Allez dans le dossier qui contient vos projets et démarrez-le :
 
 ```sh
-"/path/to/codenomad-rs" serve --generate-token
+codenomad-rs serve --remote-control
 ```
 
-Par défaut, `codenomad-rs` sert le paquet d’interface WebAssembly depuis `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS). Passez `--ui-dir <path>` pour cibler un autre répertoire de paquet d’interface.
+3. Ouvrez le lien d’appairage qu’il affiche, sur votre téléphone ou votre ordinateur.
 
-1. Dans un navigateur sur l’hôte, ouvrez `<Local Connection URL>/auth/token#<token>`. Utilisez la **Local Connection URL** affichée et remplacez `<token>` par la valeur affichée après `CODENOMAD_BOOTSTRAP_TOKEN:`. Puis [enregistrez un mot de passe serveur permanent](security.md).
-2. Aux démarrages suivants, omettez `--generate-token` ; sinon, fournissez `CODENOMAD_SERVER_PASSWORD` à chaque démarrage.
-3. Utilisez le même chemin vers le binaire avec `--help` pour consulter ses options.
+Cela utilise le [Contrôle à distance](remote-control.md#headless-server) : pas de mot de passe, pas de port ouvert. Lancez `codenomad-rs --help` pour voir toutes les options. Si `codenomad-rs` n’est pas dans votre `PATH`, démarrez-le avec son chemin complet.
 
-`codenomad-rs` s’exécute au premier plan. Fermer le terminal ou envoyer Ctrl+C arrête ce backend et sa connexion de Contrôle à distance. Pour une disponibilité sans surveillance, exécutez la même commande sous le gestionnaire de processus/services de votre système, avec une configuration, un répertoire de travail, un environnement et une politique de redémarrage explicites. Ne mettez pas de secrets dans les journaux du service ou un fichier d’unité public.
+### Utiliser un navigateur sur la même machine {#local-browser}
 
-Fermer le navigateur laisse le serveur autonome en fonctionnement. Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer en arrière-plan son enregistrement d’espace de travail sur le serveur. **Restaurer l’état précédent** rouvre les onglets à partir de l’état enregistré côté client. Quand vous quittez la page du navigateur, CodeNomad peut enregistrer cet état et demander en arrière-plan la suppression des anciens enregistrements. Les sessions OpenCode continuent même si le serveur CodeNomad s’arrête. Les fonctions qui dépendent du serveur restent indisponibles jusqu’à son retour ; voir [Missions](missions.md) pour le cycle de vie indépendant de la planification native.
+```sh
+codenomad-rs serve --generate-token
+```
+
+Puis [définissez un mot de passe](security.md#bootstrap) avec le jeton affiché. Aux démarrages suivants, retirez `--generate-token`, ou définissez `CODENOMAD_SERVER_PASSWORD` à chaque fois.
+
+### Utiliser votre propre réseau {#local-network}
+
+Sans `--remote-control`, le serveur a besoin d’un mot de passe : [enregistrez-en un](security.md#bootstrap) ou définissez `CODENOMAD_SERVER_PASSWORD`. Puis, avec l’adresse IP de votre serveur :
+
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+Ensuite, [appairez un appareil](remote-access.md#headless-local-network).
+
+### Le garder en marche {#keep-running}
+
+Fermer un navigateur laisse le serveur tourner. Fermer son terminal ou appuyer sur Ctrl+C l’arrête, et le Contrôle à distance avec lui. Pour le garder en marche sans surveillance, utilisez le gestionnaire de services de votre système, et gardez les mots de passe hors des journaux et des fichiers de service publics.
+
+Les conversations continuent dans OpenCode pendant que CodeNomad est arrêté, mais ses propres fonctions attendent son retour. Voir [Missions](missions.md) pour le travail programmé.
+
+## Préparer la machine {#prerequisites}
+
+- OpenCode 2.6.7 ou plus récent. Voir [Configuration d’OpenCode](opencode.md).
+- Git dans le `PATH` du serveur. Sous Windows, Git dans WSL ne suffit pas.
+- Le dossier `public/` à côté du programme. L’archive téléchargée le contient ; si vous [compilez depuis les sources](support.md#build-from-source), placez-le à cet endroit.
+
+Node.js n’est pas nécessaire. Sans Git, vous ne pouvez utiliser les conversations que dans le dossier que vous avez ouvert, et les actions Git et worktree échouent. Redémarrez le serveur après avoir modifié le `PATH`.
+
+`--workspace-root` limite les dossiers que vous pouvez ouvrir, pas ce que les [agents peuvent faire](security.md#host-boundary).
 
 ## Adresses et ports {#addresses}
 
-Le démarrage affiche **Local Connection URL** et **Remote Connection URL**. En mode HTTP seul, **Remote Connection URL** est un alias `localhost` de l’écoute sur la boucle locale. Utilisez le protocole et le port affichés. Les adresses de boucle locale ne sont accessibles que sur l’hôte ; les adresses LAN nécessitent un routage et un accès autorisé par le pare-feu.
+Au démarrage, le serveur affiche sa Local Connection URL et, s’il y en a une, sa Remote Connection URL. Utilisez-les telles qu’affichées : une adresse avec `127.0.0.1` ou `localhost` ne fonctionne que sur le serveur lui-même.
 
-HTTPS privilégie le port **9898**. L’écoute HTTP privée utilise par défaut un port attribué par le système et privilégie **9899** uniquement si HTTP est activé explicitement. Sans port imposé, si le port préféré est occupé, le système en attribue un autre. Un port explicite non nul n’a pas de solution de repli ; `0` demande un port attribué par le système. Les ports acceptent les entiers de 0 à 65535.
+HTTPS utilise le port 9898 et HTTP, quand vous l’activez, le port 9899. Si ce port est occupé, un port libre est utilisé. Un port que vous fixez vous-même doit être libre ; `0` en choisit un libre.
 
-Consultez [Accès distant direct](remote-access.md) pour l’écoute, les certificats et l’appairage d’un autre appareil. Pour accéder sans port entrant, utilisez le [Contrôle à distance](remote-control.md).
-
-## Référence CLI publique {#cli-reference}
-
-Vous lancez l’application de bureau (`CodeNomad`) ? Voir [Arguments de lancement de l’application](desktop.md#desktop-cli) pour `--new-window`, les profils de bureau et des exemples d’exécutables. Le tableau ci-dessous concerne le binaire du serveur autonome `codenomad-rs`.
-
-Les options remplacent leurs équivalents d’environnement. Les options à valeur acceptent `--flag <value>` ou `--flag=<value>` ; les commutateurs ne prennent pas de valeur. Les valeurs HTTPS/HTTP reconnaissent `1`, `true`, `yes`, `y` et `on` comme activées, sans distinction de casse ; utilisez explicitement `true`/`false` pour plus de clarté.
-
-**Les variables d’environnement booléennes strictes** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH`) activent leur commutateur avec `1`, `true`, `yes` ou `on`, sans tenir compte de la casse ni des espaces autour. `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie laissent le commutateur désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI correspondante. L’option CLI active le commutateur malgré une valeur valide de désactivation ; sinon, les valeurs par défaut `false` ci-dessous s’appliquent.
-
-| Option ou commande | Environnement | Valeur par défaut et effet |
-| --- | --- | --- |
-| `-h, --help` | — | Affiche l’aide et quitte. |
-| `-v, --version` | — | Affiche la version du serveur et quitte. |
-| `--host <host>` | `CLI_HOST` | `127.0.0.1` ; `localhost` est normalisé en boucle locale IPv4. Doit être une adresse IP ; les identifiants de zone IPv6 sont refusés. HTTP écoute toujours uniquement sur `127.0.0.1`. |
-| `--https <enabled>` | `CLI_HTTPS` | `true` ; écoute HTTPS. Au moins l’un des deux protocoles, HTTPS ou HTTP, doit être activé. |
-| `--http <enabled>` | `CLI_HTTP` | `false`, ou `true` avec `--http-port` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
-| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` préféré ; `0` automatique. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port HTTP de la boucle locale et active HTTP, sauf avec `--http=false` ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
-| `--tls-key <path>` | `CLI_TLS_KEY` | Non défini ; clé privée PEM, nécessite `--tls-cert`. |
-| `--tls-cert <path>` | `CLI_TLS_CERT` | Non défini ; certificat PEM, nécessite `--tls-key`. |
-| `--tls-ca <path>` | `CLI_TLS_CA` | Non défini ; chaîne d’AC PEM facultative pour les certificats fournis. |
-| `--tlsSANs <list>` | `CLI_TLS_SANS` | Non défini ; noms DNS/IP supplémentaires séparés par des virgules pour les certificats générés. |
-| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Répertoire de travail du processus ; répertoire local absolu utilisé comme racine pour ouvrir les espaces de travail. |
-| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false` ; autorise la navigation sur tout le système de fichiers. Ce n’est pas un réglage de bac à sable pour l’agent. |
-| `--config <path>` | `CLI_CONFIG` | Valeur active résolue par défaut : `~/.config/codenomad/config.yaml`. Accepte un répertoire ou un fichier YAML pour un emplacement explicite. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | Niveau minimum du journal serveur : `trace`, `debug`, `info` (par défaut), `warn`, `error`. |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Fichier journal du serveur ; par défaut, `logs/server.log` dans le répertoire de configuration sélectionné par `--config`. `stdout` désactive la journalisation dans un fichier. |
-| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad` ; nom d’utilisateur d’authentification à l’exécution. Un fichier d’authentification conserve son nom enregistré quand aucun mot de passe d’exécution ne le remplace. |
-| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Non défini ; mot de passe limité à l’exécution, prioritaire sur le fichier d’authentification géré. |
-| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session` ; les caractères autres que lettres, chiffres, `_` et `-` deviennent `_`. |
-| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false` ; affiche un jeton d’initialisation locale à usage unique valable 60 secondes. |
-| `--remote-control` | `CLI_REMOTE_CONTROL` | `false` ; démarre le Contrôle à distance sans mot de passe. Affiche un lien d’appairage à usage unique et un QR code lorsque la sortie standard est reliée à un terminal. |
-| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Affiche dans un terminal un nouveau lien d’appairage à usage unique et un QR code sur la machine qui héberge le serveur, sous le compte du serveur. Utilise le tunnel de Contrôle à distance actif par défaut, ou l’adresse HTTPS directe recommandée lorsqu’aucun tunnel n’est actif ; `--address` choisit une adresse HTTPS directe et force un lien direct même quand un tunnel fonctionne. Utilisez la même configuration que `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Affiche dans un terminal un lien d’invitation de tunnel à usage unique et un QR code. Par défaut : 7 jours ; de 1 à 30. |
-| `pair --invites` | `CLI_CONFIG` | Liste les noms, les dates de création et d’expiration, l’état et la dernière utilisation des invitations. |
-| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Révoque une invitation. Ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false` ; contourne l’authentification par mot de passe uniquement en HTTP sur la boucle locale. L’accès HTTPS direct et OpenTunnel exigent toujours un appareil appairé. Voir [Sécurité](security.md). |
-| `--ui-dir <path>` | `CLI_UI_DIR` | `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS) ; un remplacement explicite sert ce paquet d’interface WebAssembly. |
-| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |
-| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées pour la compatibilité CLI ; `codenomad-rs` sert directement son interface intégrée ou celle indiquée par `--ui-dir`. |
-
-`codenomad-rs` refuse `--launch` (`CLI_LAUNCH`) et renvoie une erreur si cette option est passée. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour un serveur extrait d’une archive portable. La mise à jour remplace le binaire et `public/` dans le répertoire du binaire. Vous pouvez lancer `--check` pendant que le serveur tourne. Arrêtez le serveur avant d’appliquer la mise à jour, puis relancez-le. Les deux modes nécessitent la clé publique de mise à jour intégrée à la compilation (`TAURI_UPDATER_PUBKEY`) ; un binaire compilé depuis les sources ou une Preview non signée dépourvue de cette clé quitte avant la vérification. La signature détachée du manifeste `latest-rune.json.sig` est obligatoire pour les versions stables et vérifiée si elle est présente pour les préversions. La signature de l’archive est vérifiée avant l’installation sur tous les canaux.
-
-### Environnement de déploiement supplémentaire {#deployment-environment}
-
-| Variable | Valeur par défaut et portée |
-| --- | --- |
-| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad` ; dépôt interrogé pour les versions proposées. |
-| `CODENOMAD_REMOTE_CONTROL_API` | Non défini : API OpenTunnel hébergée. Définissez une origine `http`/`https` pour un déploiement de relais auto-hébergé. |
-| `CODENOMAD_REMOTE_CONTROL` | Non définie ou vide : aucune politique administrateur. `disabled` désactive le contrôle à distance ([politique](remote-control.md#administrator-policy)) ; la casse et les espaces en début ou fin de valeur sont ignorés. Toute autre valeur, y compris une valeur composée uniquement d’espaces, empêche le démarrage. |
-| `CODENOMAD_LOCKED_HOST` | Non définie ou vide : aucune adresse imposée ; une valeur composée uniquement d’espaces empêche le démarrage. L’adresse imposée prime sur `--host`, `CLI_HOST` et le réglage de l’écoute ([politique](remote-access.md#administrator-policy)). L’écoute HTTP reste sur `127.0.0.1` ; une adresse imposée hors boucle locale, comme `0.0.0.0`, empêche le serveur autonome de démarrer en mode HTTP seul. |
-| `CODENOMAD_ALLOWED_ORIGINS` | Origines HTTP(S) exactes séparées par des virgules ; une entrée invalide bloque le démarrage. Seules les origines HTTPS admissibles ajoutent des adresses d’appairage. Voir [Origines autorisées](remote-access.md#upgrading). |
-| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Entiers positifs en secondes pour l’expiration des sessions directes (par défaut : `86400` d’inactivité, `604800` absolu). |
-| `NODE_EXTRA_CA_CERTS` | Fichier d’AC PEM supplémentaire facultatif chargé pour la vérification HTTPS amont des SideCars et transmis au lancement d’un démon OpenCode manquant. Ne modifie pas un démon déjà actif. |
-
-## Propriété de la configuration et du stockage {#storage}
-
-Les chemins par défaut ci-dessous utilisent le dossier personnel de l’utilisateur du backend. Un répertoire `--config` explicite change la base de configuration ; un nom de fichier YAML sélectionne ce fichier avec l’état/le stockage à côté. Choisissez une identité de configuration intentionnelle pour un déploiement et protégez tout le répertoire par les permissions du système.
-
-| Propriétaire/données | Emplacement ou règle par défaut |
-| --- | --- |
-| Préférences stables CodeNomad | `~/.config/codenomad/config.yaml` |
-| État modifiable CodeNomad | `~/.config/codenomad/state.yaml` |
-| Métadonnées d’instance CodeNomad | `~/.config/codenomad/instances/` |
-| Hachage du mot de passe | `auth.json` à côté de la configuration YAML active ; géré par l’application. |
-| Certificats TLS et clés privées générés | `tls/` sous la base de configuration. |
-| Route du Contrôle à distance, choix d’activation et hachages d’appareil | `remote-control-devices.json` sous la base de configuration. |
-| Registre et dossiers des espaces de travail temporaires | `temporary-workspaces.json` et `temporary-workspaces/` sous cette base. |
-| Extensions de panneau HTML installées et reçus d’autorisation | `panel-extensions.json` et `permission-receipts/` sous cette base. |
-| Conversations, messages, enregistrement du service et connexions fournisseurs OpenCode | Stockage global propre à OpenCode sur l’hôte d’exécution, pas le répertoire d’instance CodeNomad. |
-| État de restauration du bureau | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` sous Windows, `~/Library/Application Support/CodeNomad/rune` sur macOS, `~/.local/share/CodeNomad/rune` sous Linux) ; voir [Bureau](desktop.md) pour la portée profil/fenêtre. |
-
-L’environnement de démarrage n’affecte qu’un démon nouvellement lancé. Séparément, l’environnement complet configuré pour les sessions est appliqué avant chaque prompt, commande personnalisée ou demande shell de session, pas lors de la simple consultation ou modification des préférences. Voir [Configuration d’OpenCode](opencode.md).
-
-## Événements et reconnexions {#events}
-
-Une reconnexion n’autorise pas à répéter un envoi, une suppression, une réponse ou une autre modification dont la réponse a été perdue. Vérifiez d’abord l’état résultant. Les demandes connues en attente et les brouillons sont conservés si la récupération est incomplète ; voir [Autorisations](permissions.md) et [Dépannage](troubleshooting.md).
+Pour ouvrir le serveur à d’autres appareils, voir [Accès direct à distance](remote-access.md).
 
 ## Maintenance et mises à jour {#maintenance}
 
-Utilisez un répertoire distinct pour `--config` afin d’isoler les données CodeNomad. Des fichiers YAML de noms différents dans le même répertoire partagent `state.yaml`, `instances/`, `auth.json` et `remote-control-devices.json`. Le stockage d’OpenCode reste partagé. **Paramètres → Info → Mises à jour → Flux de mises à jour** contrôle les mises à jour proposées dans l’application. La commande autonome `upgrade` utilise d’abord son argument de canal, puis une valeur valide de `CODENOMAD_UPDATE_FEED`, puis le libellé de la version installée.
+Sur un serveur installé depuis l’archive :
 
-Pour mettre à jour manuellement un serveur portable, arrêtez le processus en cours. Remplacez ensemble le binaire `codenomad-rs` et son dossier `public/` par ceux de la même version, ou reconstruisez les deux à partir de la même révision des sources. Relancez le serveur avec la configuration et les options prévues. Le service OpenCode partagé continue de tourner dans sa version actuelle. Pour une [installation signée en service utilisateur](../../../packages/server-rs/install/README.md), suivez la procédure de mise à jour du service, qui installe les versions côte à côte. Gardez intactes la version active et la version de repli : ne faites pas de mise à jour sur place ni de remplacement manuel dans ces répertoires.
+```sh
+codenomad-rs upgrade --check
+codenomad-rs upgrade
+```
 
-Consultez [Mises à jour](updates.md) pour la maintenance sur ordinateur et Android, [Compiler depuis les sources](support.md#build-from-source) pour les commandes de compilation, et [Fournisseurs](providers.md) pour l’utilisation des forfaits fournisseurs.
+`--check` se contente de regarder, et fonctionne pendant que le serveur tourne. Arrêtez le serveur avant la mise à niveau, puis redémarrez-le. La mise à niveau vérifie la signature du téléchargement et remplace le programme et son dossier `public/`.
+
+Pour remplacer les fichiers vous-même, voir [Mises à jour](updates.md). OpenCode continue avec sa version actuelle.
+
+### Détails et limites {#upgrade-details}
+
+- Ajoutez `stable`, `preview` ou `alpha` pour choisir le canal. Sans cela, `CODENOMAD_UPDATE_FEED` s’applique, puis le canal de votre version installée. `--upgrade` fait la même chose que `upgrade`.
+- Un serveur compilé depuis les sources, ou une préversion non signée, ne peut pas se mettre à niveau. Un serveur qui appartient à l’application de bureau est mis à jour avec elle.
+- Une [installation de service signée](../../../packages/server-rs/install/README.md) conserve les versions côte à côte : suivez sa procédure, et ne mettez jamais à niveau ni ne remplacez sur place la version active ou de retour arrière.
+- Pour garder deux serveurs séparés, donnez à chaque `--config` son propre dossier. Les fichiers d’un même dossier partagent l’état, le mot de passe et les appareils appairés. Les données d’OpenCode sont partagées dans tous les cas.
+
+## Référence de la ligne de commande {#cli-reference}
+
+Pour l’application de bureau, voir [Arguments de lancement](desktop.md#desktop-cli).
+
+Une option l’emporte sur sa variable d’environnement. Écrivez les valeurs `--flag <value>` ou `--flag=<value>` ; les interrupteurs n’en prennent pas.
+
+| Option ou commande | Environnement | Défaut et effet |
+| --- | --- | --- |
+| `-h, --help` | | Affiche l’aide. |
+| `-v, --version` | | Affiche la version. |
+| `--host <host>` | `CLI_HOST` | `127.0.0.1`. Une adresse IP ou `localhost`. HTTP reste sur `127.0.0.1`. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`. HTTPS ou HTTP doit être activé. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, ou `true` avec `--http-port`. |
+| `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` ; `0` choisit un port libre. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` ; active HTTP sauf avec `--http=false` ; `0` choisit un port libre. |
+| `--tls-key <path>` | `CLI_TLS_KEY` | Votre clé privée PEM ; demande `--tls-cert`. |
+| `--tls-cert <path>` | `CLI_TLS_CERT` | Votre certificat PEM ; demande `--tls-key`. |
+| `--tls-ca <path>` | `CLI_TLS_CA` | Chaîne PEM facultative. |
+| `--tlsSANs <list>` | `CLI_TLS_SANS` | Noms ou IP supplémentaires du certificat généré, séparés par des virgules. |
+| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Dossier courant. Racine pour ouvrir des projets. |
+| `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`. Parcourir tout le disque. |
+| `--config <path>` | `CLI_CONFIG` | `~/.config/codenomad/config.yaml`. Un dossier ou un fichier YAML. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | `trace`, `debug`, `info` (défaut), `warn` ou `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | `logs/server.log` dans le dossier de configuration ; `stdout` n’écrit aucun fichier. |
+| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`. Un mot de passe enregistré garde son propre nom d’utilisateur. |
+| `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Mot de passe pour ce lancement seulement ; l’emporte sur celui enregistré. |
+| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`. Les caractères autres que lettres, chiffres, `_` et `-` deviennent `_`. |
+| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`. Affiche un jeton de connexion, valable une fois pendant 60 secondes. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`. Démarre le Contrôle à distance, sans exiger de mot de passe. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`. Retire le mot de passe : lisez d’abord [le risque](security.md#transport). |
+| `--ui-dir <path>` | `CLI_UI_DIR` | `public/` à côté du programme (`Contents/Resources/public` dans une `.app` macOS). |
+| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Pour le développement : relaie l’interface par HTTP local (`--https=false --http=true`). |
+| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées, sans effet. |
+| `upgrade [stable\|preview\|alpha] [--check]` | `CODENOMAD_UPDATE_FEED` | Voir [mises à jour](#maintenance). |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Affiche un lien d’appairage à usage unique pour le serveur en marche : par le Contrôle à distance, ou directement avec `--address` ou quand le tunnel est coupé. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Affiche une invitation par tunnel, valable 7 jours (de 1 à 30). |
+| `pair --invites` | `CLI_CONFIG` | Liste les invitations. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Révoque une invitation, et avec `--with-devices` son appareil. |
+
+`--launch` (`CLI_LAUNCH`) n’est pas pris en charge : le programme s’arrête avec une erreur.
+
+`CLI_HTTPS` et `CLI_HTTP` sont activées avec `1`, `true`, `yes`, `y` ou `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH` sont activées avec `1`, `true`, `yes` ou `on`, désactivées avec `0`, `false`, `no`, `off`, vides ou absentes. La casse et les espaces autour sont ignorés. Toute autre valeur désactive `CLI_HTTPS` ou `CLI_HTTP` ; pour les six autres, elle empêche le serveur de démarrer.
+
+### Variables de déploiement supplémentaires {#deployment-environment}
+
+| Variable | Effet |
+| --- | --- |
+| `CODENOMAD_GITHUB_REPO` | Dépôt consulté pour les versions. Défaut : `NeuralNomadsAI/CodeNomad`. |
+| `CODENOMAD_REMOTE_CONTROL_API` | Origine `http` ou `https` d’un relais que vous hébergez. |
+| `CODENOMAD_REMOTE_CONTROL` | `disabled` [désactive le Contrôle à distance](remote-control.md#administrator-policy). Absente ou vide : aucun effet. Les autres valeurs empêchent le démarrage. |
+| `CODENOMAD_LOCKED_HOST` | [Fige l’adresse d’écoute](remote-access.md#administrator-policy). Des espaces seuls empêchent le démarrage. Une adresse autre que `127.0.0.1` empêche un démarrage en HTTP seul. |
+| `CODENOMAD_ALLOWED_ORIGINS` | [Adresses acceptées supplémentaires](remote-access.md#upgrading). Les entrées non valides empêchent le démarrage. |
+| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Expiration des connexions en secondes. Défauts : `86400` sans utilisation, `604800` au total. |
+| `NODE_EXTRA_CA_CERTS` | Autorité de certification PEM supplémentaire pour le HTTPS des SideCars, aussi transmise à un service OpenCode que CodeNomad démarre. |
+
+## Configuration et emplacement des données {#storage}
+
+Protégez tout le dossier de configuration avec les droits de votre système. Ces chemins sont dans le dossier personnel de l’utilisateur qui fait tourner le serveur ; `--config` les déplace.
+
+| Données | Emplacement |
+| --- | --- |
+| Préférences | `~/.config/codenomad/config.yaml` |
+| État | `~/.config/codenomad/state.yaml` |
+| Instances en cours | `~/.config/codenomad/instances/` |
+| Mot de passe (conservé sous forme de hachage) | `auth.json`, à côté du fichier de configuration |
+| Certificats et clés privées | `tls/` |
+| Contrôle à distance et appareils appairés | `remote-control-devices.json` |
+| Projets temporaires | `temporary-workspaces.json` et `temporary-workspaces/` |
+| Extensions de panneau et relevés de permissions | `panel-extensions.json` et `permission-receipts/` |
+| Conversations et connexions aux fournisseurs | Le stockage propre d’OpenCode, pas le dossier de CodeNomad |
+| Données de restauration de l’application de bureau | `%LOCALAPPDATA%\CodeNomad\rune` sous Windows, `~/Library/Application Support/CodeNomad/rune` sur macOS, `~/.local/share/CodeNomad/rune` sous Linux. Voir [Fenêtres et données sur ordinateur](desktop.md). |
+
+Les variables d’environnement des commandes des agents se règlent dans la [Configuration d’OpenCode](opencode.md#session-environment).
+
+## Événements et reconnexions {#events}
+
+Après une perte de connexion, vérifiez si un envoi, une suppression ou une réponse a eu lieu avant de le refaire. Les brouillons et les demandes en attente restent. Voir [Permissions](permissions.md) et [Dépannage](troubleshooting.md).

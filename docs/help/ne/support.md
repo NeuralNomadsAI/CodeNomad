@@ -1,79 +1,35 @@
-# bug report र source build
+# त्रुटि रिपोर्ट र स्रोतबाट निर्माण
 
-bug report, current release र contribution का लागि repository प्रयोग गर्नुहोस्। issue report अघिको सुरक्षित recovery [समस्या समाधान गाइड](troubleshooting.md) मा छ।
+केही चलेन? पहिले [समस्या समाधान](troubleshooting.md) हेर्नुहोस्, त्यसपछि रिपोर्ट गर्नुहोस्।
 
-## bug report गर्नुहोस् {#report-a-bug}
+## त्रुटि रिपोर्ट गर्ने {#report-a-bug}
 
 1. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोल्नुहोस्।
-2. GitHub issue form खोल्न **बग रिपोर्ट गर्नुहोस्** चयन गर्नुहोस्।
-3. prefilled version/client जानकारी समीक्षा गर्नुहोस्। न्यूनतम reproduction, अपेक्षित व्यवहार र वास्तविक नतिजा थपेर GitHub बाट बुझाउनुहोस्।
+2. GitHub मा फारम खोल्न **बग रिपोर्ट गर्नुहोस्** रोज्नुहोस्।
+3. तपाईंले के गर्नुभयो, के अपेक्षा थियो र के भयो लेख्नुहोस्, पाठ जाँच्नुहोस्, अनि पेश गर्नुहोस्।
 
-कार्यले CodeNomad र OpenCode संस्करण (चलिरहेको सेवा स्थापितभन्दा फरक भए त्यो पनि), क्लाइन्ट OS र रनटाइम, सञ्झ्याल सन्दर्भ, UI स्रोत र सर्भरको OS तथा आर्किटेक्चर भर्छ। ब्राउजरमा user agent पनि समेटिन्छ। GitHub मा पठाउनुअघि मस्यौदा समीक्षा गर्नुहोस्।
+फारम तपाईंको CodeNomad र OpenCode का संस्करण, प्रणाली र एपको विवरणसहित भरिएको हुन्छ। **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** र **.txt डाउनलोड गर्नुहोस्** ले स्थानीय पथ र नेटवर्क ठेगाना हुन सक्ने पूरा रिपोर्ट दिन्छन्: संलग्न गर्नुअघि निजी कुरा हटाउनुहोस्, र स्क्रिनसट तथा लगमा गोप्य कुरा छन् कि जाँच्नुहोस्।
 
-थप निदान चाहिए **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** ले छुट्टै report बनाउँछ। त्यस विस्तृत report मा local path र network address हुन सक्छन्: attach अघि review/redact गर्नुहोस्। automatic diagnostic report ले authentication secret हटाए पनि screenshot वा log अंशमा secret हुन सक्छन्।
+## समुदाय र रिलिज {#community}
 
-## समुदाय र release {#community}
-
-| स्रोत | प्रयोग |
+| कहाँ | केका लागि |
 | --- | --- |
-| [CodeNomad repository](https://github.com/NeuralNomadsAI/CodeNomad) | source, project गतिविधि र documentation। |
-| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | reproducible bug वा feature request खोल्नुअघि विद्यमान report खोज्नुहोस्। |
-| [Pull requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | प्रस्तावित परिवर्तन समीक्षा वा contribution समन्वय। |
-| [डाउनलोड पृष्ठ](download.md) | तपाईंको प्लेटफर्मका लागि नवीनतम stable desktop build। |
-| [नवीनतम release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | stable download artifact। |
-| [सबै release](https://github.com/NeuralNomadsAI/CodeNomad/releases) | published preview र release note। |
-| [Neural Nomads](https://github.com/NeuralNomadsAI) | project संगठन। |
-| [MIT license](../../../LICENSE) | license सर्त। |
+| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | खोज्नुहोस्, त्यसपछि त्रुटि रिपोर्ट गर्नुहोस् वा सुविधा माग्नुहोस्। |
+| [Pull request](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | परिवर्तन पछ्याउनुहोस् र प्रस्ताव गर्नुहोस्। |
+| [डाउनलोड](download.md) | नवीनतम स्थिर संस्करण। |
+| [सबै रिलिज](https://github.com/NeuralNomadsAI/CodeNomad/releases) | पूर्वावलोकन संस्करण र रिलिज टिप्पणी। |
+| [स्रोत कोड](https://github.com/NeuralNomadsAI/CodeNomad) | [MIT लाइसेन्स](../../../LICENSE)। |
 
-CodeNomad नियन्त्रणभन्दा native OpenCode configuration का समस्यामा [OpenCode दस्तावेज](https://opencode.ai/v2/docs/) र [upstream release](https://github.com/anomalyco/opencode/releases) हेर्नुहोस्।
+OpenCode को आफ्नै कन्फिगरेसनका लागि [OpenCode को कागजात](https://opencode.ai/v2/docs/) हेर्नुहोस्।
 
-## source बाट build {#build-from-source}
+## स्रोतबाट निर्माण {#build-from-source}
 
-Windows मा MSVC C++ टुलचेनसहित Visual Studio Build Tools र `nasm` (`codenomad-rs` / `aws-lc-sys` निर्माणका लागि) स्थापना गर्नुहोस्। macOS मा Xcode Command Line Tools (`xcode-select --install`) स्थापना गर्नुहोस्। Rust `1.99.1` (`rustup`), Git, compatible OpenCode CLI र `.opencode-bun` मा pinned OpenCode को अन्तर्निहित Bun (bundling र help script का लागि; Node.js आवश्यक छैन) प्रयोग गर्नुहोस्। Linux मा Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 र `pkg-config` विकास हेडर चाहिन्छ। development checkout बाट आदेश चलाउनुहोस्:
+[भण्डार](https://github.com/NeuralNomadsAI/CodeNomad) को `dev` ब्रान्च क्लोन गर्नुहोस्, त्यसपछि हरेक प्लेटफर्मका उपकरण र आदेशका लागि [BUILD.md](../../../BUILD.md) पछ्याउनुहोस्।
 
-```sh
-git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
-cd CodeNomad
-export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
-bun install --frozen-lockfile --ignore-scripts
-cargo build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo build --locked --manifest-path packages/server-rs/Cargo.toml
-```
+### निर्माण र जाँच {#build-and-validate}
 
-प्याकेज बनाउन BUILD.md का [WebAssembly बन्डल](../../../BUILD.md#web--webassembly-bundle) वा [Android APK](../../../BUILD.md#android-apk-arm64) का पूरा आदेश प्रयोग गर्नुहोस्। `CARGO_TARGET_DIR` को निरपेक्ष पथ दिनुहोस्; वेबलाई `--wasm`, Android लाई `--lib` र `--abi` चाहिन्छ।
+कुनै परिवर्तनमा चलाउनुपर्ने जाँच [CONTRIBUTING.md](../../../CONTRIBUTING.md) मा छन्।
 
-native packaging लाई उचित target tool चाहिन्छ; target OS मै build प्राथमिकता दिनुहोस्।
+## प्याकेज संरचना र योगदान {#contribute}
 
-### build र validation {#build-and-validate}
-
-| repository root बाट command | उद्देश्य |
-| --- | --- |
-| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | डेस्कटप क्लाइन्ट (`codenomad-rune`) build। |
-| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | standalone Rust सर्भर (`codenomad-rs`) build। |
-| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | ब्राउजर र मोबाइल पहुँचका लागि WebAssembly क्लाइन्ट build। |
-| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android arm64 लाइब्रेरी build (`scripts/rune/bundle-android.mjs` बाट प्याकेज)। |
-| `cargo test --locked --workspace` | Rust क्लाइन्ट र साझा crate परीक्षण चलाउनुहोस्। |
-| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Rust सर्भर परीक्षण चलाउनुहोस्। |
-| `cargo fmt --all -- --check` | Rust workspace ढाँचा जाँच (सर्भरका लागि `--manifest-path packages/server-rs/Cargo.toml`)। |
-| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy शुद्धता र शङ्कास्पद कोड जाँच। |
-| `cargo run --locked -p rune-style-policy` | थिम टोकन र शैली नीति पालना प्रमाणीकरण। |
-| `bun run test:help` | सबै public-help locale र link validation। |
-| `bun run build:help` | standalone public help `dist/help` मा build। |
-
-help build लाई running CodeNomad वा OpenCode service चाहिँदैन। packaging विवरणका लागि [BUILD.md](../../../BUILD.md), scoped validation र PR convention का लागि [CONTRIBUTING.md](../../../CONTRIBUTING.md) हेर्नुहोस्।
-
-## package नक्सा र योगदान {#contribute}
-
-| Package / crate | जिम्मेवारी |
-| --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | डेस्कटप, WebAssembly, Android र iOS क्लाइन्ट, नियन्त्रण र एडाप्टर। |
-| `packages/server-rs` (`codenomad-rs`) | Rust सर्भर: workspace/API/Git नियन्त्रण, OpenCode जडान, auth, Remote Control, event र speech। |
-| `crates/rune-theme-codenomad` | थिम टोकन, साझा UI कम्पोनेन्ट, Markdown/गणित रेन्डरिङ र दस-भाषा सूची। |
-| `crates/codenomad-*` | क्लाइन्ट प्रोटोकल (`codenomad-client`), PsychoScript प्यानल-स्क्रिप्ट रनटाइम (`codenomad-panel-script`), डेस्कटप webview, host process, updater, installer र सूचना। |
-| `crates/rune-style-policy` | build-समय थिम र शैली-नीति जाँचकर्ता। |
-
-1. overlap हुने काम लागू गर्नुअघि सम्बन्धित issue मा scope छलफल गर्नुहोस्।
-2. `dev` बाट branch बनाई परिवर्तन केन्द्रित राख्नुहोस्।
-3. प्रभावित क्षेत्रका check चलाउनुहोस्, व्यवहारसँग user help update गर्नुहोस् र PR `dev` मा लक्षित गर्नुहोस्।
-
-public help स्रोत `docs/help/<locale>/` मा छन्। अनुवादमा हरेक English heading को explicit ID, level र order जोगाउनुहोस्; translated heading ले deep link बिगार्नु हुँदैन। [help maintenance contract](../../../dev-docs/USER_HELP.md) ले कडा completeness check र static publishing pipeline बताउँछ।
+पहिले issue मा आफ्नो विचार छलफल गर्नुहोस्, त्यसपछि `dev` तर्फ pull request खोल्नुहोस्, व्यवहार बदलिए मद्दत पृष्ठ पनि अद्यावधिक गरेर। [CONTRIBUTING.md](../../../CONTRIBUTING.md) ले परियोजनाको संरचना बताउँछ।

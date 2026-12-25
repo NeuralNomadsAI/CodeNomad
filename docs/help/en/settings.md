@@ -1,135 +1,137 @@
 # Settings and layout
 
-The desktop **Settings** window uses the selected project's server for project settings, providers and statistics. **Memory** and **Tidy up** use that server on local and direct connections and are unavailable through the saved-server relay. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
+Find a setting, what it does and where it is explained.
 
-## Open settings and identify the scope {#open-settings}
+## Open and find a setting {#open-settings}
 
-1. Use the **Open settings** gear in the tab bar. Click the gear again to close the window. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
-2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
-3. Check the setting's scope and any **Save** action before leaving.
+1. Choose the **Open settings** gear in the tab bar. Click it again to close.
+2. Pick a section. To jump to any section except **General** from anywhere, open the Command Palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) and type its name.
 
-Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice providers, voice names, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
+Most changes apply at once. Custom colors, fonts, voice providers and **Config Files** have their own **Save**. The **i** beside a setting explains it.
 
-| State | What it controls |
-| --- | --- |
-| CodeNomad configuration | Shared UI preferences and **Server setting** controls, including voice providers and Voice choices, SideCars, Remote Control and Environment Variables. |
-| Voice engines | The [desktop dictation engine](voice.md#desktop-dictation) applies across projects on this device. The [conversation engine](voice.md#conversation) is selected for the desktop profile or the browser profile and connected server. |
-| Window/project-tab layout | CodeNomad view state: open panels, selected tabs, reader state and restorable drafts and layout. |
-| Global/Project OpenCode settings | Native plugin/configuration changes at their displayed scope. Project controls require an active project/Location. |
-| Desktop data profile | Native windows, restore state and browser storage, independently of the configuration file and shared OpenCode service. See [Desktop windows and data](desktop.md). |
+| Section | What you set there | More |
+| --- | --- | --- |
+| **General** | Language, look, startup, conversation switches, memory | [Language](#language-appearance), [memory](#agent-memory) |
+| **Chat** | Telegram, Discord and Slack | [Chat apps](direct.md#chat-apps) |
+| **Keyboard shortcuts** | Your own key bindings | [Shortcuts](shortcuts.md#customize) |
+| **Notifications** | What notifies you, and where | [Notifications](#notifications) |
+| **Voice** | Dictation, playback and voice conversation | [Voice](voice.md#configure) |
+| **Remote Access** | Access from your other devices | [Remote Control](remote-control.md#start-and-pair), [direct access](remote-access.md#enable-direct-access) |
+| **Servers** | Other CodeNomad servers you saved | [Saved servers](remote-access.md#saved-servers) |
+| **OpenCode** | Which OpenCode runs, its updates and logs, launch at startup | [OpenCode](opencode.md) |
+| **Providers** | Accounts, models, web search and images | [Providers](providers.md#connect) |
+| **Missions** | Defaults for new Missions, subagent depth | [Missions](missions.md#agents-models) |
+| **Stats** | Tokens and cost recorded by OpenCode | [Scope](#settings-scope) |
+| **SideCars** | Your own web tools, opened in a tab | [SideCars](browser-sidecars.md#register-sidecar) |
+| **Config Files** | OpenCode's global configuration files | [Config files](opencode.md#configuration-files) |
+| **Advanced** | Less common switches and environment variables | [Advanced](#advanced) |
+| **Info** | Version, updates, diagnostics and support | [Updates](updates.md), [report a bug](support.md#report-a-bug) |
 
-The selected right-panel tab and Files mode are saved separately for each project tab. Your latest explicit choices supply defaults for new tabs; panel sizes, tab order, customization and appearance remain shared layout/preferences.
+### Details and limits {#settings-scope}
 
-**Stats** defaults to **Entire service** (all projects, independent clones and subsessions on the connected OpenCode service) with **Tools** set to **None** for the last 7, 30, 90 or 365 days. Use **Scope** to filter to the **Current project** (the opened workspace's OpenCode project; workspaces in the shared global scope report an error instead of falling back to the service), **Tools** to show **Summary** totals or per-tool **Detail** (including median duration), and **Previous period**, **Next period** and **Latest** to step through contiguous non-overlapping windows with their exact effective dates (**Next period** stays aligned to the initial window until you choose **Latest**). It needs an open project and shows OpenCode's recorded tokens and cost, not provider invoices or subscription allowances; previous saved totals can appear only while refreshing the default service view. Large model or tool tables paginate in 25-row pages across all returned items using **First**, **Previous**, **Next** and **Last**, and windows that exceed server size limits ask for a shorter period or fewer tool details. Plan quotas belong to the **Usage** Status section.
+- Some sections and switches appear only where your server and device support them.
+- Project settings apply to the server of the selected project. Where there is a **Server** selector, you can manage another saved server.
+- **Stats** starts with everything on the connected OpenCode over the last 7 days. It is not your provider's bill or your plan's quota.
 
 ## Language and appearance {#language-appearance}
 
-1. In **General**, select **Language**: English, Spanish, French, Russian, Japanese, Simplified Chinese, Hebrew, German, Nepali or Turkish.
-2. In **Color scheme**, choose **Mode**: **Auto**, **Dark** or **Light**. Auto follows the operating system.
-3. Beside **Mode**, choose **Contrast**: **Auto** (the default) follows the system's contrast preference; **On** increases contrast with any palette; **Off** uses normal contrast.
-4. Choose a palette for the displayed appearance. Light and dark selections are saved independently; Auto uses the matching one.
-5. For custom colors, use the swatches and **Save**; **Reset** restores a built-in palette's colors. Use **New** to name a separate palette and **Delete** to remove one you created.
-6. In **Fonts**, optionally enter comma-separated font names for **Interface font** and **Monospace font**, then choose **Save** (or press Enter). Use **Reset** to return to the default fonts.
+In **General**:
 
-Contrast applies and saves immediately, independently of **Save** for colors. It adapts rendering while preserving your selected palette, editable colors and conversation draft. The **i** shows the current contrast state in Auto.
+- **Language**: English, Spanish, French, Russian, Japanese, Simplified Chinese, Hebrew, German, Nepali or Turkish. It changes the interface, not messages or agents.
+- **Color scheme**: on **Auto**, **Mode** follows your system. **Contrast** does too by default; choose **On** if colors are hard to read. Light and dark keep their own palette.
+- Custom colors and **Fonts** (comma-separated names) need **Save**. **Reset** restores them.
 
-The UI updates without restarting a conversation. Hebrew uses right-to-left layout; code and technical values remain readable in their own direction. Language selection changes interface text, not the language of existing messages or agent instructions. Native desktop menus switch to the interface language once a CodeNomad window has loaded. In the web app, the interface follows the browser's language until a language is selected in Settings, which works before signing in and keeps the choice on the device until a connected server's settings take over; adding `?locale=<code>` to the web address overrides it.
-
-If colors become hard to read, set **Contrast → On**. You can also select a built-in palette or reset the edited one. Switching palettes can ask you to discard unsaved color edits; your conversation draft is preserved.
+The web app follows the browser's language until you choose one. Adding `?locale=fr` to its address overrides it.
 
 ## Keep the computer awake {#keep-computer-awake}
 
-In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep on Windows, macOS, and Linux for as long as the local desktop server runs, even with all windows closed or after starting at login, until you quit the server completely. With it off, active agent sessions, running Missions, and a background shell in the displayed conversation still prevent system sleep; once work finishes, the system sleeps normally. The screen can turn off in either case.
+**General → Keep the computer awake while CodeNomad is running** is in the desktop app and off by default.
 
-## Autonomous permissions for new conversations {#new-conversation-permissions}
+- On: the computer does not sleep while its CodeNomad server runs, even with every window closed, until you quit completely.
+- Off: it stays awake only while a conversation, Mission or background shell is working.
 
-In **Settings → General**, **Autonomous permissions for new conversations** is on by default so new top-level conversations you create in CodeNomad start in **Autonomous** mode. Turn it off to start new conversations in **Supervised** mode. This leaves existing conversations unchanged. To change one, open [Status → Permissions](permissions.md#conversation-mode) in that conversation.
+The screen can still turn off.
+
+## Permissions of new conversations {#new-conversation-permissions}
+
+**General → Autonomous permissions for new conversations** is on by default. New conversations then follow OpenCode's permission rules, which may let an agent edit files and run commands without asking. Turn it off to start them **Supervised**. Existing conversations keep their mode: [change it there](permissions.md#conversation-mode).
 
 ## Persistent agent memory {#agent-memory}
 
-Review and edit memory on a local or direct connection. Paired browsers and installed PWAs using Remote Control or direct HTTPS require `ui.settings.multiBackend: true` in the host's `config.yaml`.
+Memory lets agents keep useful facts and preferences from one conversation to the next. It is off by default.
 
-In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
+1. In **General**, turn on **Memory**.
+2. Choose **About you** (every project) or **Project** (the selected project and its worktrees), then open the entry count to list the entries.
+3. Select an entry, change **Title**, **Type** or **Text**, and choose **Save**. To drop it, choose **Forget** in its menu.
 
-- **About you**: up to 60 entries shared across projects using this configuration.
-- **Project**: up to 200 entries. This interface uses the project selected in the desktop **Settings** window, or the main window's active project in embedded **Settings**. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.
+**Tidy up** asks for confirmation, then opens a new conversation that checks the entries and merges duplicates.
 
-1. Select a scope, unfold its entry count (for example **7/200**) and select an entry. **New** and **Modified** mark changes since this browser or desktop view last showed that scope's entries; the folded count line repeats them, and they stay visible during the current visit.
-2. Edit **Title**, **Type** (**Fact**, **Preference** or **Reference**) and **Text**, then **Save**. Titles allow 60 characters and text 2,000. **Cancel** restores the selected entry's saved content. If another writer changed it, use **Reload** and review before saving again.
-3. To remove an entry, open its action menu and confirm **Forget**. It leaves active memory; local Git retains its history, including the old text. Treat forgetting as removal from agent use, not secure erasure.
-4. If memory is full, merge or forget entries before retrying. Matching titles or strongly overlapping text replace an existing entry while Git keeps its previous text.
+- **Forget** stops agents from using an entry, but the local Git history keeps its text.
+- A new entry with a matching title or very similar text replaces the older one. Git keeps the previous text.
+- Turning memory off keeps the entries. Memory instructions already given to a conversation can remain if their removal fails.
+- **Needs review** marks an entry that could bypass safeguards or expose credentials. Agents do not see it until you correct or forget it.
 
-**Needs review** marks suspected instructions that could bypass safeguards or expose credentials. Such entries remain editable here, count toward the limit and are excluded from agent titles and reads. Checks run on every read; correct the content and save, or **Forget** it.
+### Details and limits {#agent-memory-details}
 
-**Tidy up** asks for confirmation, then opens a new conversation in the project shown in **Settings** to verify and merge the selected scope. It preserves unverifiable entries and external references and reports its changes. It requires an open project and enabled, readable, writable memory with at least one unflagged entry.
-
-Memory is agent-maintained. An agent already keeping memory elsewhere, such as `.claude/…/MEMORY.md`, records a **Reference** to it; external memory files stay under their own management. Storage is local-only, without remote synchronization. See [Desktop windows and data](desktop.md) for configuration and profile boundaries.
+- Up to 60 entries about you and 200 per project, with titles up to 60 characters and text up to 2,000. When it is full, merge or forget entries.
+- **New** and **Modified** show what changed since your last visit.
+- Memory stays on the CodeNomad server and is not synchronized. Without Git there, it is read-only.
+- It is not available for a project opened through a saved server. A paired browser needs `ui.settings.multiBackend: true` in the server's `config.yaml`.
 
 ## Panels and Status sections {#panels-status}
 
-**Status** comes first by default; a saved tab order takes precedence. It stays available. In **Customize right panel**, its chevron folds or unfolds the list of section checkboxes without hiding the sections themselves.
+Show or hide the side panels with **Left panel** and **Right panel** at the corners of the header, and drag a panel's inner edge to resize it. In a narrow window, a panel opens over the conversation.
 
-Drag a docked panel's inner edge to resize it.
+**Customize right panel** chooses the tabs and the sections of **Status**. Drag tabs to reorder them, drag a section by its grip to move it, and use **Reset** to restore the built-in layout.
 
-1. Use **Left panel** and **Right panel** at the outer header corners, or their **View** menu items, to show or hide each panel.
-2. Open **Customize right panel** in the right panel. Use checkboxes to choose built-in tabs and Status sections; at least one Status section remains visible. Drag across these checkboxes with a pointer to toggle several at once.
-3. Drag right-panel tabs to reorder them. Use **Reset** to restore built-in layout choices.
-
-Reorder any Status section by dragging its grip or with Up/Down keys. Visibility and order persist across reloads.
-
-Status includes token information, Permissions, provider Usage, background shells, MCP and Plugins. While the conversation has a [goal](conversations.md#goal), a goal line above these sections shows it; that line is not a section and cannot be hidden or moved. Hiding a section does not disable its service or revoke permissions. Narrow layouts close panels that no longer fit instead of squeezing the conversation; a panel opened there floats over it, and opening one floating panel closes the other.
-
-Built-in layout belongs to the window. The [Missions checkbox](missions.md#activation) also turns Missions on or off, and is skipped when dragging across checkboxes. Extension checkboxes activate code across all projects using the configuration. **Reset** does not change extension consent. See [Panel extensions](extensions.md).
+- Hiding a section does not turn off its service or withdraw permissions.
+- The **Missions** checkbox also [turns Missions off](missions.md#activation), and an extension checkbox [runs its code](extensions.md#activate-scope) for every project.
 
 ## Transcript detail and composer size {#transcript-composer}
 
-1. Open the conversation's **Message content** popup to choose transcript detail defaults. Presets are **Nothing**, **Minimal**, **Balanced** and **Everything**; individual changes produce **Custom**.
-2. Show or hide each row with its eye button, and expand or collapse it with its chevron button. In **Tool groups**, turn off the eye to show each call on its own, or use the chevron to open groups by default.
-3. In **General**, check **Show the message timeline**, **Put the first/latest message arrows under the timeline**, **Split tool-call diffs** and **Queue sent prompts** (queue prompts sent while a session works instead of steering it) as needed.
-4. Resize the composer using its resize control; long drafts scroll inside the field.
+**Message content**, in a conversation, chooses [how much detail you see](history.md#operation-reference). Hiding never deletes anything or frees context. To make the message field taller, drag its resize control.
 
-The timeline has one marker for each reply, thinking block, tool, compaction and system context shown in the conversation, in the same order. Its markers follow **Message content**: hiding a tool type, thinking or system messages there also hides their markers, except a tool with a pending permission, and **Nothing** hides every tool marker. Visibility and expansion settings only change presentation. They do not remove stored tools/reasoning or compact the model context. See [History and cleanup](history.md) for destructive operations.
+In **General**:
 
-Manual composer sizing uses the conversation height without the on-screen keyboard: minimum 8% with a 44 px floor, maximum 60%. Narrow width and long text do not raise those limits. When the keyboard opens, the field can shrink temporarily to leave room for controls and messages, without changing the saved height proportion. An expanded permission/question temporarily minimizes the composer without changing its saved height or draft. Collapse or settle the request to resume resizing.
+| Switch | Default | Effect when on |
+| --- | --- | --- |
+| **Show the message timeline** | On | Shows the [timeline](history.md#timeline-navigation). |
+| **Put the first/latest message arrows under the timeline** | Off | Moves the two arrows. |
+| **Split tool-call diffs** | On | Shows changes side by side instead of in one column. |
+| **Automatically expand subsessions** | On | Opens a branch of the list when its subsessions start working or need you. |
+| **Queue sent prompts** | Off | A message sent while the agent works [waits its turn](conversations.md#follow-ups) instead of steering it. |
 
 ## Notifications and badges {#notifications}
 
-For a project tab on another CodeNomad server, notifications include the server name. **View conversation** opens that exact project and conversation; detaching the server clears its notices.
+In **Notifications**, choose for each kind of event where it appears: **On screen** (a temporary bubble), **History** (the bell in the tab bar) and **System** (your operating system). Errors always appear on screen and in History.
 
-Compaction of technical Mission sessions is silent.
+| By default | Appears |
+| --- | --- |
+| **A session needs your answer**, **A session finished** | System |
+| **Updates** | On screen, History and System |
+| **Git and files**, **Projects and tabs**, **OpenCode and plugin messages** | On screen and History |
+| The others | On screen |
 
-1. Open **Notifications**. For each kind of notification, check where it appears: **On screen** (a temporary bubble), **History** (kept in the notification history of the bell in the tab bar) and **System** (an operating-system notification). Drag across a row or column of boxes to set several at once.
-2. Checking a **System** box asks for permission if needed. Under **System notifications**, **Request permission** asks again while permission is missing.
-3. Enable **Notify when the app is focused** to keep system notifications while this window is focused. Otherwise they appear whenever it is not, even if it stays open on screen.
+- The first two events concern main conversations, not subagents. A conversation you stop yourself is not announced.
+- System notifications need your permission; **Request permission** asks again. They appear when CodeNomad is not focused, or always with **Notify when the app is focused**.
+- The Android app has no system notifications.
 
-By default, **A session needs your answer** and **A session finished** go to System only, so passing session states do not pile up in History; they concern main sessions, not subagents, and a session you stop yourself is not announced. Errors always appear on screen and in History, whatever the table says, and short progress messages stay on screen only.
+### Phone alerts and app icon {#notification-details}
 
-Browser/OS permission belongs to the device and application origin; a saved preference cannot override a denial. If blocked, enable notifications in browser or operating-system settings, then return here. Unsupported environments, including the Android app, keep the **System** column and **Notify when the app is focused** disabled (in-app notifications and history still work).
-
-The bell/history unread count, which only counts notifications routed to History, drives the browser favicon dot and native application badge. Viewing a conversation marks its notifications as read. Under **App icon**, **Show conversation status** makes the icon count conversations waiting for an answer or finished and not yet viewed instead; on Windows, the taskbar button also shows an amber bar while one waits and a moving bar while one works.
-
-If your system supports notification actions, clicking a notification opens the conversation if it’s still open. Whether the window comes to the front depends on your desktop environment.
-
-In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; after authentication, opening one shows the Direct thread or the conversation it is about, and unpairing or revoking the device unsubscribes it automatically.
+- **Push notifications** sends alerts for **Direct messages**, **Needs input** and **Session completed** to a compatible browser or installed web app over HTTPS; on iOS, add CodeNomad to the Home Screen first. The alerts carry no message text. Unpairing or revoking the device stops them.
+- The app icon counts unread History entries. With **Show conversation status**, it counts conversations waiting for you or finished and not yet seen; on Windows, the taskbar also shows an amber bar while one waits and a moving bar while one works.
 
 ## Advanced options {#advanced}
 
-Click or tap the **i** beside an unavailable switch to learn why it is disabled. Config Files reports JSON/JSONC syntax errors by line and still lets you save.
+| Option | Default | Effect |
+| --- | --- | --- |
+| **Auto-cleanup blank sessions** | On | Creating a conversation [deletes the empty ones](history.md#delete-scrub) of the project. |
+| **Keep subagent idle markers** | On | Keeps an unseen marker until you look, instead of five seconds. |
+| **Focus existing window on second launch** | Off | Desktop app only. |
+| **Provider credit balance** | Off | Adds credit balances to **Usage**. |
+| **Hide whitespace-only changes** | On | Unstaged files with only [whitespace changes](files.md#whitespace-line-endings) leave **Changes**, and its bulk actions skip them. |
+| **Respect .gitignore files** | Off | Hides ignored files from the Files panel and `@` file search. |
+| **Hold long assistant replies** | On | Stops following a reply that grows taller than the view. |
+| **Environment Variables** | Empty | [Applied](opencode.md#session-environment) before each prompt or command you send. |
 
-Config Files requires a connection to a running OpenCode service. If a save reports a conflict or a possible partial write, CodeNomad keeps your draft. Copy any edits you want to keep before reloading the file. Older servers can save without checking for changes on disk. A newer client cannot confirm a save if an older server’s reply is lost: the older server does not return the resolved path or content hash.
-
-1. Open **Advanced**.
-2. Check or clear only the options you need; each change saves through CodeNomad preferences. To change the session execution environment, expand the folded **Environment Variables** group at the end.
-
-| Option | Effect and caution |
-| --- | --- |
-| Auto-cleanup blank sessions | On by default: creating a session deletes the blank sessions of the current project. Tabs on other servers keep their visit history. Turn it off to keep blank sessions. |
-| Keep subagent idle markers | Retains unseen idle markers until viewed rather than hiding them after five seconds. |
-| Focus existing window on second launch | Native desktop only; changes second-launch window behavior, not tab creation. |
-| Provider credit balance | Shows supplemental balances in Usage; it does not buy credits or switch accounts. |
-| Hide whitespace-only changes | Omits whitespace/line-ending-only unstaged files from Changes and its bulk actions; staged files stay visible. See [Files](files.md). |
-| Respect .gitignore files | Off by default. When enabled, hides gitignored files and folders from the Files panel (Workspace) and `@` file search; `.ignore` rules (including `!` negations) always apply to `@` search. See [Files](files.md). |
-| Hold long assistant replies | Stops automatic following when a streaming reply grows beyond the viewport. |
-| Environment Variables | Applied server-side before each prompt or session command; reads do not update already-running execution. See [OpenCode setup](opencode.md). |
-
-For keyboard configuration use [Keyboard shortcuts](shortcuts.md); **Voice** groups [Dictation, Playback and Conversation](voice.md). Startup restore and desktop data profiles are covered in [Desktop windows and data](desktop.md).
+Restoring the previous state and desktop data profiles are in [Desktop windows and data](desktop.md#preferences-startup).

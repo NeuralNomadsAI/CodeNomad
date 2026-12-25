@@ -130,7 +130,7 @@ test("the download button reveals the Rune build on supported desktops, the Mobi
 test("the download page shows the release line once and links every asset in the static table", async (ctx) => {
   const downloads = JSON.parse(await readFile(resolve(root, "docs/help/downloads.json"), "utf8"))
   const { output, site } = await buildSite(ctx, { release })
-  assert.equal(site.sections[0].pages[1], "download", "the download page follows the home page")
+  assert.ok(site.sections[0].pages.includes("download"), "the download page belongs to the first group")
   for (const locale of site.locales) {
     const html = await readFile(join(output, locale, "download.html"), "utf8")
     const lang = /<article lang="en"/.test(html) ? "en" : locale
@@ -144,8 +144,8 @@ test("the download page shows the release line once and links every asset in the
     for (const entry of downloads) assert.equal(table.split(`href="${release.assets[entry.id].url}"`).length, 2, `${locale}: the table links ${entry.id} once`)
     assert.equal((html.match(/<div data-download-os="[a-z]+" hidden>/g) ?? []).length, 4, "every platform block is hidden until the script selects one")
     const index = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))
-    const desktop = index.find((entry) => entry.href === "download.html#desktop")
-    assert.ok(desktop && !desktop.excerpt.includes(strings.download.windows), "hidden button labels stay out of search excerpts")
+    const sections = index.filter((entry) => entry.href.split("#")[0] === "download.html")
+    assert.ok(sections.length > 1 && sections.every((entry) => !entry.text.includes(strings.download.windows)), "hidden button labels stay out of the search text")
   }
 })
 
