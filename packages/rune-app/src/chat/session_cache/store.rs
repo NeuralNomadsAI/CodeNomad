@@ -14,7 +14,13 @@ impl Cache {
             #[cfg(not(target_arch = "wasm32"))]
             disk: super::disk::Disk::default(),
             seen: None,
+            still_at: 0.0,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn disk_writes(&self) -> usize {
+        self.disk.writes
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]

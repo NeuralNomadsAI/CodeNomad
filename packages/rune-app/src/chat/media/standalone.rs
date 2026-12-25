@@ -53,7 +53,7 @@ pub(crate) fn thumbnail(
     });
     let content = attachment::picture_with_enlarge(
         image,
-        entry.and_then(|entry| entry.last_size),
+        pictures.reserved_size(&storage_key),
         name,
         &picture.mime,
         None,

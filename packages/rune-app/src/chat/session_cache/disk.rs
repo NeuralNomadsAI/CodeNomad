@@ -2,7 +2,7 @@
 use super::Cache;
 use super::store::position_only;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
-use crate::{Message, State, chat::reading::Bookmark, platform};
+use crate::{Message, State, chat::reading::Bookmark, platform, platform::storage::Store};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
 
@@ -18,6 +18,9 @@ pub(super) struct Disk {
     /// How many times the file was marked for writing.
     #[cfg(test)]
     pub(super) changes: usize,
+    /// How many times it was written.
+    #[cfg(test)]
+    pub(super) writes: usize,
 }
 
 impl Disk {
@@ -203,7 +206,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
         .collect()
 }
 
-pub(crate) fn poll(s: &mut State) {
+pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     let Some(store) = s
         .workspace
         .as_ref()
@@ -262,9 +265,13 @@ pub(crate) fn poll(s: &mut State) {
         cache.disk.saving = None;
     }
     cache.drop_outdated_rows();
-    if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
-        let payloads = DiskPayload::from_entries(&cache.entries);
-        let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));
+    let moving = cache.still_at - now;
+    if moving > 0.0 {
+        if cache.disk.dirty {
+            tx.wake_after(std::time::Duration::from_secs_f64(moving));
+        }
+    } else if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
+        let write = save(cache, store);
         let (out, incoming) = bounded(1);
         cache.disk.saving = Some(incoming);
         let wake = s.wake.clone();
@@ -273,6 +280,41 @@ pub(crate) fn poll(s: &mut State) {
             let _ = out.send(()).await;
             wake();
         });
+    }
+}
+
+fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
+    #[cfg(test)]
+    {
+        cache.disk.writes += 1;
+    }
+    let payloads = DiskPayload::from_entries(&cache.entries);
+    let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));
+    async move {
+        let _ = write.await;
+    }
+}
+
+/// Closing leaves no frame to write from: the place on screen and what is owed go out before.
+pub(crate) fn flush(s: &mut State) {
+    super::remember(s);
+    let Some(store) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.transcript_cache_store())
+    else {
+        return;
+    };
+    let cache = &mut *s.session_snapshots;
+    let wait = std::time::Duration::from_secs(2);
+    // An earlier write must not land after this one.
+    if let Some(saving) = cache.disk.saving.take() {
+        let _ = platform::block_on(async { tokio::time::timeout(wait, saving.recv()).await });
+    }
+    // Before the file was read, what is held would replace the other conversations in it.
+    if cache.disk.started && cache.disk.loading.is_none() && std::mem::take(&mut cache.disk.dirty) {
+        let write = save(cache, store);
+        let _ = platform::block_on(async { tokio::time::timeout(wait, write).await });
     }
 }
 

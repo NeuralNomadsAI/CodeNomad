@@ -608,7 +608,7 @@ fn view_on_platform_with_owner(
     });
     let ready = image.filter(|image| is_valid_ready_image(image));
     let placeholder_size = (!unavailable)
-        .then(|| entry.and_then(|entry| entry.last_size))
+        .then(|| pictures.reserved_size(&storage_key))
         .flatten();
     let external = external_url(source, unavailable, web);
     let error_text = (unavailable && external.is_none()).then(|| t("toolCall.image.unavailable"));

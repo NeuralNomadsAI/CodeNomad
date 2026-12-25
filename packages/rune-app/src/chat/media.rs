@@ -66,6 +66,8 @@ pub(crate) struct Pictures {
     local_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
     gallery_stack: RefCell<Vec<Option<Gallery>>>,
     images: HashMap<String, Entry>,
+    /// Sizes of the pictures let go: their place is kept when they are drawn again.
+    sizes: HashMap<String, [u32; 2]>,
     waiting: VecDeque<String>,
     preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
@@ -226,8 +228,18 @@ impl Pictures {
         }
     }
 
+    fn reserved_size(&self, key: &str) -> Option<[u32; 2]> {
+        let kept = self.images.get(key).and_then(|entry| entry.last_size);
+        kept.or_else(|| self.sizes.get(key).copied())
+    }
+
     pub(crate) fn clear(&mut self) {
-        self.images.clear();
+        for (key, entry) in self.images.drain() {
+            let decoded = entry.image.as_ref().and_then(attachment::decoded_size);
+            if let Some(size) = decoded.or(entry.last_size) {
+                self.sizes.insert(key, size);
+            }
+        }
         self.waiting.clear();
         self.local_rects.borrow_mut().clear();
         self.cache = None;
