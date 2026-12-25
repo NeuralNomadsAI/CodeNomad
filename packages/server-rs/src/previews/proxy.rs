@@ -284,7 +284,9 @@ pub(super) async fn client_builder(
         .retry(reqwest::retry::never())
         .no_proxy()
         .http1_only()
-        .connect_timeout(Duration::from_secs(10));
+        .connect_timeout(Duration::from_secs(10))
+        // A long request notices a computer that left the network.
+        .tcp_keepalive(Duration::from_secs(30));
     if !decode {
         client = client.no_gzip().no_deflate().no_brotli();
     }

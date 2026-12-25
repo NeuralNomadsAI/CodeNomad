@@ -109,6 +109,7 @@ fn feature_header(name: &str) -> bool {
                 | "x-codenomad-server-pairing"
                 | "x-codenomad-device-request"
                 | "x-codenomad-local-pair"
+                | "x-frame-options"
         )
 }
 
@@ -129,13 +130,12 @@ pub(super) fn relay_request(
         "if-none-match",
         "if-modified-since",
         "last-event-id",
-        "prefer",
     ] {
         if let Some(value) = headers.get(name) {
             request = request.header(name, value);
         }
     }
-    for (name, value) in headers.iter().filter(|(name, _)| feature_header(name.as_str())) {
+    for (name, value) in headers.iter().filter(|(name, _)| feature_header(name.as_str()) || *name == "prefer") {
         request = request.header(name, value);
     }
     request
