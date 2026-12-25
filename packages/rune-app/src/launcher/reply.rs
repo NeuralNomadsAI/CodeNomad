@@ -447,7 +447,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         tx,
                     );
                 } else {
-                    if sel.cold.as_ref().is_some_and(|c| !c.placement_current()) {
+                    if sel.cold.as_ref().is_some_and(|c| c.needs_retry()) {
                         let ticket = sel
                             .ticket
                             .unwrap_or_else(|| s.notifications.navigation_ticket());

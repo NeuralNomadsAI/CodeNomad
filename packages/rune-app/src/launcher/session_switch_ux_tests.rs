@@ -17,6 +17,7 @@ mod reconnect;
 mod reopen;
 mod selection;
 mod send_from_older_page;
+mod stale_restore;
 mod undone_place;
 mod warm_disk_and_prefetch;
 mod warm_preview;

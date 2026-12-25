@@ -140,6 +140,15 @@ pub(crate) fn bind_restored(
     proof: PlacementProof,
     tx: &mut Tx,
 ) {
+    // A conversation on screen already holds its place: only one being opened reads it again.
+    let shown =
+        !s.screen.is_launcher() && crate::workspace::active_session(s) == Some(b.session.as_str());
+    if !shown
+        && proof.as_ref().is_some_and(|(fence, _)| !fence.is_current())
+        && super::select::reread_restored(s, b.session.clone(), title.clone())
+    {
+        return;
+    }
     bind_at(
         s,
         b,
