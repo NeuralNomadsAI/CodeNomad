@@ -42,6 +42,7 @@ const { registerTokidappRoutes } = await import("../routes/tokidapp-routes")
 const { gitBranchAction, gitCommitPush, runA11yAudit } = await import("../../plugins/tokidapp/concierge/codebase-tools")
 const { executeTool } = await import("../../plugins/tokidapp/concierge/openai-realtime-exec")
 const { executeTool: executeDeepgramTool } = await import("../../plugins/tokidapp/concierge/deepgram-realtime-exec")
+const { runOrnithTool } = await import("../../plugins/tokidapp/concierge/ornith-realtime-exec")
 const { executeDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine")
 const { buildLifecycleDAG } = await import("../../plugins/tokidapp/orchestrator/dag-engine-lifecycle")
 const { handleHandover } = await import("../../plugins/tokidapp/concierge/deepgram-realtime-handover")
@@ -217,7 +218,8 @@ describe("owner-only actions", () => {
   })
 
   const texts = ["/deploy", "/commit x", "deploy now", "rollback now", "/verify latest", "/solidity compile", "/bridge status",
-    "/sidecar status", "/codenomad status", "read change.txt", "generate a page", "spawn an agent"]
+    "/sidecar status", "/codenomad status", "read change.txt", "generate a page", "spawn an agent",
+    "investigate the router", "/analyze", "/task", "/task list", "show tasks"]
   for (const text of texts) {
     test(`"${text}" is refused to a guest`, async () => {
       const sent: any[] = []
@@ -270,6 +272,45 @@ describe("owner-only actions", () => {
 
     expect((await say("/dispatch auditor look", true)).status).toBe("created")
     expect(tasks()).toBe(before + 1)
+    socket.emit("close")
+  })
+
+  test("a guest's everyday \"look\" or \"find\" is answered as chat; an owner's searches the code", async () => {
+    const tools = async (text: string, isOwner: boolean) => {
+      const sent: any[] = []
+      await route(isOwner)(text, (m) => sent.push(JSON.parse(m)))
+      expect(sent.some((m) => m.content?.startsWith("Only the owner"))).toBe(false)
+      return sent.filter((m) => m.type === "tool_call").map((m) => m.tool)
+    }
+    for (const text of ["I look forward to it", "where do I find membership tiers?"]) {
+      expect(await tools(text, false)).toEqual([])
+    }
+    expect(await tools("find the router", true)).toEqual(["investigate_codebase"])
+  })
+
+  test("guests cannot see NomadWorks tasks, or search code, notes and tasks by voice", async () => {
+    const socket = new FakeSocket()
+    attachTokidappSocket(socket as any, "user-guest", false)
+    socket.sent = []
+    socket.receive({ type: "nomadworks_list" })
+    socket.receive({ type: "nomadworks_status", taskId: "TASK-1" })
+    await until(() => socket.sent.length === 2)
+    expect(socket.sent.map((m) => m.content)).toEqual(Array(2).fill("Only the owner of this CodeNomad can do that."))
+
+    const config = { workspaceRoot: workspace, starguardBase: "http://sg", sessionId: guest }
+    const names = ["investigate_codebase", "capture_git_diff", "search_obsidian_vault", "read_obsidian_note", "search_wiki", "read_wiki_page",
+      "get_entity_connections", "lint_wiki", "wiki_health", "suggest_repairs", "compile_wiki", "session_summary", "list_tasks", "check_task_status"]
+    for (const run of [executeTool, executeDeepgramTool]) {
+      for (const name of names) expect(await run(name, "{}", config)).toContain("Only the owner")
+    }
+    // Ornith has its own names for some of these
+    for (const name of ["compile_to_wiki", "get_wiki_health", "update_wiki_from_session"]) {
+      expect(await runOrnithTool(name, "{}", { sessionId: guest, sendToClient: () => {} } as any)).toContain("Only the owner")
+    }
+    expect(calls).toEqual([])
+    const asOwnerByVoice = { ...config, sessionId: "tokidapp_user-destructive" }
+    expect(await executeTool("list_tasks", "{}", asOwnerByVoice)).not.toContain("Only the owner")
+    expect(calls).toHaveLength(1)
     socket.emit("close")
   })
 

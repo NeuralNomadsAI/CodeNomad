@@ -22,6 +22,22 @@ const DESTRUCTIVE_VOICE_TOOLS: ReadonlySet<string> = new Set([
 /** Not destructive enough to ask first, but still not for ordinary chat users. */
 const OWNER_TOOLS: ReadonlySet<string> = new Set([
   "read_file",
+  "investigate_codebase",
+  "capture_git_diff",
+  // The owner's notes: the Obsidian vault and the wiki inside it
+  "search_obsidian_vault",
+  "read_obsidian_note",
+  "search_wiki",
+  "read_wiki_page",
+  "get_entity_connections",
+  "lint_wiki",
+  "wiki_health",
+  "suggest_repairs",
+  "compile_wiki",
+  "session_summary",
+  // Task lists show everyone's tasks
+  "list_tasks",
+  "check_task_status",
   // Agents act on these tasks with their own tools
   "nomadworks_invoke",
   "create_task",

@@ -1,7 +1,17 @@
 import type { FastifyInstance } from "fastify"
-import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import type { ExpressionBuilder } from "kysely"
+import type { StarGuardJwtHandler, StarGuardPayload } from "../../auth/starguard-jwt"
 import { coerceEventType, coerceSeverity, requireAuth } from "./tokidapp-direct-helpers"
-import { getTokidappDb } from "../../lib/db"
+import { getTokidappDb, type TokiDAPPDB } from "../../lib/db"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
+
+/** Owners reach every task, other chat users only those they created or were assigned. */
+function taskAccess(auth: StarGuardPayload) {
+  return (eb: ExpressionBuilder<TokiDAPPDB, "TokiDAPPTask">) =>
+    isOwnerIdentity(auth)
+      ? eb.lit(true)
+      : eb.or([eb("userId", "=", auth.userId), eb("assignedToUserId", "=", auth.userId)])
+}
 
 export function registerTokidappDirectTasksRoutes(app: FastifyInstance, starGuardJwtHandler?: StarGuardJwtHandler) {
   // ── Events (GET — list) ─────────────────────────────────────
@@ -81,7 +91,7 @@ export function registerTokidappDirectTasksRoutes(app: FastifyInstance, starGuar
     const status = query.status
 
     const db = getTokidappDb()
-    let baseQuery = db.selectFrom("TokiDAPPTask").orderBy("createdAt", "desc")
+    let baseQuery = db.selectFrom("TokiDAPPTask").where(taskAccess(auth)).orderBy("createdAt", "desc")
     if (sessionId) baseQuery = baseQuery.where("sessionId", "=", sessionId)
     if (status) baseQuery = baseQuery.where("status", "=", status)
 
@@ -131,7 +141,7 @@ export function registerTokidappDirectTasksRoutes(app: FastifyInstance, starGuar
 
     const { id } = request.params as Record<string, string>
     const db = getTokidappDb()
-    const task = await db.selectFrom("TokiDAPPTask").where("id", "=", id).selectAll().executeTakeFirst()
+    const task = await db.selectFrom("TokiDAPPTask").where("id", "=", id).where(taskAccess(auth)).selectAll().executeTakeFirst()
 
     if (!task) {
       reply.code(404)
@@ -149,7 +159,7 @@ export function registerTokidappDirectTasksRoutes(app: FastifyInstance, starGuar
     const body = (request.body ?? {}) as Record<string, unknown>
 
     const db = getTokidappDb()
-    const existing = await db.selectFrom("TokiDAPPTask").select("id").where("id", "=", id).executeTakeFirst()
+    const existing = await db.selectFrom("TokiDAPPTask").select("id").where("id", "=", id).where(taskAccess(auth)).executeTakeFirst()
     if (!existing) {
       reply.code(404)
       return { error: "Not found" }
@@ -180,7 +190,7 @@ export function registerTokidappDirectTasksRoutes(app: FastifyInstance, starGuar
     const { assignedToUserId } = body
 
     const db = getTokidappDb()
-    const existing = await db.selectFrom("TokiDAPPTask").select("id").where("id", "=", id).executeTakeFirst()
+    const existing = await db.selectFrom("TokiDAPPTask").select("id").where("id", "=", id).where(taskAccess(auth)).executeTakeFirst()
     if (!existing) {
       reply.code(404)
       return { error: "Not found" }

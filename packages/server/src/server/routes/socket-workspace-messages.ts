@@ -150,6 +150,11 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
     return true
   }
 
+  if ((msg.type === "nomadworks_status" || msg.type === "nomadworks_list") && !ctx.isOwner) {
+    socketRef.send(JSON.stringify({ type: "error", content: OWNER_ONLY_MESSAGE }))
+    return true
+  }
+
   if (msg.type === "nomadworks_status") {
     ;(async () => {
       try {

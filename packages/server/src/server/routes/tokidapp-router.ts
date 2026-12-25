@@ -154,6 +154,7 @@ export async function routeMessage(
             case "task": {
               const taskAction = (action.commandArgs || "").trim().toLowerCase()
               if (taskAction === "list" || !taskAction) {
+                if (!ownerMay("list_tasks")) return
                 send(JSON.stringify({ type: "tool_call", id: "cmd-task-list", tool: "list_tasks", status: "running", summary: "Fetching tasks..." }))
                 const tasks = await listTasks(content, STARGUARD_BASE, send)
                 send(JSON.stringify({ type: "tool_result", id: "cmd-task-list", tool: "list_tasks", status: "complete", summary: tasks }))
@@ -226,6 +227,7 @@ export async function routeMessage(
             }
 
             case "analyze": {
+              if (!ownerMay("investigate_codebase")) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-analyze", tool: "analyze_codebase", status: "running", summary: "Analyzing codebase patterns..." }))
               const result = await investigateCodebase("Analyze codebase for patterns, duplicates, and improvement opportunities", WORKSPACE_ROOT)
               send(JSON.stringify({ type: "tool_result", id: "cmd-analyze", tool: "analyze_codebase", status: "complete", summary: result }))
@@ -489,7 +491,9 @@ export async function routeMessage(
     return words.some(w => new RegExp(`\\b${w}(?:s|ing|ed|es|er)?\\b`, 'i').test(lower))
   }
 
-  if (hasWord("investigate") || hasWord("search") || hasWord("find") || hasWord("look")) {
+  // "find" and "look" are everyday words: from guests they are chat, not a refused code search
+  if (hasWord("investigate") || (isOwner && hasWord("search", "find", "look"))) {
+    if (!ownerMay("investigate_codebase")) return
     send(JSON.stringify({ type: "tool_call", id: "1", tool: "investigate_codebase", status: "running", summary: "Searching codebase..." }))
     const result = await investigateCodebase(content, WORKSPACE_ROOT, send)
     send(JSON.stringify({ type: "tool_result", id: "1", tool: "investigate_codebase", status: "complete", summary: result }))
@@ -529,6 +533,7 @@ export async function routeMessage(
     const result = await scheduleTask(content, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "8", tool: "schedule_task", status: "complete", summary: result }))
   } else if (lower.includes("list task") || lower.includes("show task") || lower.includes("my tasks") || lower.includes("all tasks")) {
+    if (!ownerMay("list_tasks")) return
     send(JSON.stringify({ type: "tool_call", id: "9", tool: "list_tasks", status: "running", summary: "Fetching tasks..." }))
     const result = await listTasks(content, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "9", tool: "list_tasks", status: "complete", summary: result }))
