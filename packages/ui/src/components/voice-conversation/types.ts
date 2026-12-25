@@ -48,6 +48,8 @@ export interface VoiceConversationPreferences {
 export interface VoiceConversationOptions {
   instanceId: string
   sessionId?: string
+  /** Read when a conversation starts; see conversation-voice.ts. */
+  voice?: Accessor<string>
   onTranscript?: (entry: TranscriptEntry) => void
   onStateChange?: (state: VoiceConversationState) => void
 }

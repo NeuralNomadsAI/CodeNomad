@@ -219,6 +219,12 @@ describe("deepgram-speech: STT connection (AC-S1-2, AC-S1-3)", () => {
     expect(ws.sentMessages[0]).toBeInstanceOf(Buffer)
   })
 
+  test("audio from clients, in base64, is sent as the bytes it stands for", () => {
+    ws.simulateOpen()
+    sttConn.sendAudio(Buffer.from([0, 1, 254, 255]).toString("base64"))
+    expect(ws.sentMessages).toEqual([Buffer.from([0, 1, 254, 255])])
+  })
+
   test("sendAudio is a no-op when connection is not open", () => {
     // ws.readyState = 0 (CONNECTING), not OPEN
     sttConn.sendAudio(Buffer.from("dropped"))

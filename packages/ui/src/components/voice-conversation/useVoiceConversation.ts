@@ -1,6 +1,8 @@
 import { onCleanup } from "solid-js"
 import { voiceConversationStore } from "./store"
 import { RealtimeVoiceClient, setOnPlaybackQueueEmpty, clearAudioQueue } from "../../lib/realtime-voice"
+import { DEFAULT_CONVERSATION_VOICE, conversationVoiceRequest } from "../../lib/conversation-voice"
+import { createUtteranceCollector } from "./utterance-collector"
 import { loadSpeechCapabilities } from "../../stores/speech"
 import { showToastNotification } from "../../lib/notifications"
 import {
@@ -9,7 +11,6 @@ import {
 } from "../../stores/conversation-speech"
 import type {
   VoiceConversationState,
-  TranscriptEntry,
   SessionRecording,
   VoiceConversationApi,
   VoiceConversationOptions,
@@ -33,6 +34,9 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
   let mediaRecorder: MediaRecorder | null = null
   let recordingTimer: ReturnType<typeof setInterval> | null = null
   let responseInProgress = false
+  const utterances = createUtteranceCollector((text) => {
+    options.onTranscript?.({ id: crypto.randomUUID(), role: "user", text, timestamp: Date.now() })
+  })
 
   // ── Start conversation ──
 
@@ -58,6 +62,8 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
       //    Disabled: toggleConversationMode(options.instanceId)
 
       // 5. Create RealtimeVoiceClient with custom callbacks
+      const { engine, voice } = conversationVoiceRequest(options.voice?.() ?? DEFAULT_CONVERSATION_VOICE)
+      utterances.nextUtterance()
       client = new RealtimeVoiceClient(
         options.instanceId,
         // onStateChange
@@ -78,6 +84,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
             case "speaking":
               voiceConversationStore.setState("speaking")
               responseInProgress = true
+              utterances.flush()
               // Stop capture while agent is speaking
               stopCaptureForAgentResponse()
               break
@@ -87,35 +94,29 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
           }
         },
         // onTranscript — receives ASR text or agent text deltas
-        (text: string) => {
-          if (!responseInProgress && text.trim()) {
-            // First transcript of a new user utterance
+        (text, speaker) => {
+          const finished = utterances.add(text, speaker, client?.engine ?? engine)
+          if (finished && !responseInProgress) {
             responseInProgress = true
             stopCaptureForAgentResponse()
-
-            const entry: TranscriptEntry = {
-              id: crypto.randomUUID(),
-              role: "user",
-              text,
-              timestamp: Date.now(),
-            }
-
-            // Auto-post transcript to chat
-            options.onTranscript?.(entry)
           }
         },
         // onError
         (message: string) => {
+          utterances.flush()
           voiceConversationStore.setLastError(message)
           voiceConversationStore.setState("error")
           showToastNotification({ title: "Voice conversation failed", message, variant: "error", duration: 8000 })
         },
+        engine,
+        voice,
       )
 
       // 6. Register playback-empty callback for VAD loop
       setOnPlaybackQueueEmpty(() => {
         if (!client || voiceConversationStore.state() === "paused") return
         responseInProgress = false
+        utterances.nextUtterance()
         voiceConversationStore.setState("listening")
         startCaptureAfterAgentResponse()
       })
@@ -165,11 +166,13 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
     if (voiceConversationStore.state() === "paused") {
       voiceConversationStore.setState("listening")
       responseInProgress = false
+      utterances.nextUtterance()
       startCaptureAfterAgentResponse()
     }
   }
 
   async function stopConversation(): Promise<void> {
+    utterances.flush()
     // Stop MediaRecorder and upload recording
     await finalizeRecording()
 
@@ -200,6 +203,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
     }
     clearAudioQueue()
     responseInProgress = false
+    utterances.nextUtterance()
     voiceConversationStore.setState("listening")
     startCaptureAfterAgentResponse()
   }

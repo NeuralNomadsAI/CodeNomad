@@ -12,6 +12,9 @@ export type RealtimeVoiceEngine =
   | "ornith"
   | "nomadworks-pma"
 
+/** Whose words a transcript holds. Notices of the voice server count as the assistant's. */
+export type TranscriptSpeaker = "user" | "assistant"
+
 export interface AudioCapture {
   stream: MediaStream
   source: AudioNode
@@ -45,7 +48,9 @@ const NOISE_GATE_THRESHOLD = 0.015
 
 export async function startPCM16Capture(
   onChunk: (base64: string) => void,
+  options: { dropSilence?: boolean } = {},
 ): Promise<AudioCapture> {
+  const { dropSilence = true } = options
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
   const context = new AudioContext()
   await context.resume()
@@ -70,7 +75,7 @@ export async function startPCM16Capture(
       rms += input[i] * input[i]
     }
     rms = Math.sqrt(rms / input.length)
-    if (rms < NOISE_GATE_THRESHOLD) return
+    if (dropSilence && rms < NOISE_GATE_THRESHOLD) return
 
     const resampled = resampleTo24k(input, context.sampleRate)
     const pcm16 = float32ToPCM16(resampled)
@@ -190,7 +195,7 @@ export class RealtimeVoiceClient {
   private ws: WebSocket | null = null
   private capture: AudioCapture | null = null
   private onStateChange: (state: RealtimeVoiceState) => void
-  private onTranscript: (text: string) => void
+  private onTranscript: (text: string, speaker: TranscriptSpeaker) => void
   private onError: (message: string) => void
   private isRecording = false
   private voiceReady = false
@@ -201,13 +206,20 @@ export class RealtimeVoiceClient {
   constructor(
     private instanceId: string,
     onStateChange: (state: RealtimeVoiceState) => void,
-    onTranscript: (text: string) => void,
+    onTranscript: (text: string, speaker: TranscriptSpeaker) => void,
     onError: (message: string) => void = () => {},
     private preferredEngine: RealtimeVoiceEngine = "ultron",
+    /** Voice to ask that engine for; its own default if absent. */
+    private voice?: string,
   ) {
     this.onStateChange = onStateChange
     this.onTranscript = onTranscript
     this.onError = onError
+  }
+
+  /** The engine in use, which after a fallback is not the one asked for. */
+  get engine(): RealtimeVoiceEngine {
+    return this.activeEngine ?? this.preferredEngine
   }
 
   get state(): RealtimeVoiceState {
@@ -288,13 +300,14 @@ export class RealtimeVoiceClient {
               clearTimeout(this.voiceReadyTimeout)
               this.voiceReadyTimeout = null
             }
-            this.startCapture()
+            // A greeting that is already playing has stopped the recording; it goes on after that
+            if (this.isRecording) this.startCapture()
             break
           case "voice_fallback":
             this.activeEngine = typeof msg.to === "string" ? (msg.to as RealtimeVoiceEngine) : this.activeEngine
             this.lastFallbackNotice =
               typeof msg.notice === "string" ? msg.notice : `Switched voice engine to ${String(msg.to ?? "fallback")}.`
-            this.onTranscript(`\n⚠️ ${this.lastFallbackNotice}\n`)
+            this.onTranscript(`\n⚠️ ${this.lastFallbackNotice}\n`, "assistant")
             break
           case "voice_status":
             if (msg.status === "speaking") this.onStateChange("speaking")
@@ -302,7 +315,7 @@ export class RealtimeVoiceClient {
             break
           case "transcript_partial":
             if (msg.transcript || msg.content) {
-              this.onTranscript(String(msg.transcript ?? msg.content))
+              this.onTranscript(String(msg.transcript ?? msg.content), "user")
             }
             break
           case "audio":
@@ -311,12 +324,12 @@ export class RealtimeVoiceClient {
             break
           case "stream":
             if (msg.delta || msg.content) {
-              this.onTranscript(String(msg.delta ?? msg.content))
+              this.onTranscript(String(msg.delta ?? msg.content), "assistant")
             }
             break
           case "user_transcript":
             if (msg.content) {
-              this.onTranscript(msg.content)
+              this.onTranscript(msg.content, "user")
             }
             break
           case "voice_cancelled":
@@ -377,6 +390,7 @@ export class RealtimeVoiceClient {
       JSON.stringify({
         type: "voice_start",
         engine: this.preferredEngine,
+        ...(this.voice ? { voice: this.voice } : {}),
       }),
     )
 
@@ -403,7 +417,8 @@ export class RealtimeVoiceClient {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: "audio", data: base64 }))
         }
-      })
+        // Deepgram tells from the silence that a sentence has ended
+      }, { dropSilence: this.engine !== "deepgram" })
       this.onStateChange("recording")
     } catch {
       this.isRecording = false

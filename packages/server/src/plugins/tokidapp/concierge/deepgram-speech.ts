@@ -261,7 +261,8 @@ export function createDeepgramSTTConnection(
         console.warn("[deepgram-speech] STT sendAudio dropped — connection not open")
         return
       }
-      ws.send(chunk)
+      // Clients send base64. Deepgram takes audio only as binary; text it reads as control messages
+      ws.send(typeof chunk === "string" ? Buffer.from(chunk, "base64") : chunk)
     },
 
     close(): void {

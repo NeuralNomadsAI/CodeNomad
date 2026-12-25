@@ -9,7 +9,7 @@
     "build": "vite build",
     "build:embed": "vite build --config vite.config.embed.ts",
     "preview": "vite preview",
-    "test": "node --import tsx --test src/lib/model-sync/*.test.ts src/lib/local-engine.test.ts src/lib/local-engine-workflows.test.ts",
+    "test": "node --import tsx --test src/lib/model-sync/*.test.ts src/lib/local-engine.test.ts src/lib/local-engine-workflows.test.ts src/lib/conversation-voice.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

@@ -4,7 +4,7 @@ import type { VoiceSessionEndReason } from "../../plugins/tokidapp/concierge/voi
 import { buildAgentPersonaInstructions } from "../../plugins/tokidapp/concierge/agent-personas"
 import { buildVaultSessionContext } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { createAndRegisterVoiceSession, endVoiceSession as endOrchestratorVoiceSession, isEngineAvailable } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
-import { resolveDeepgramVoice } from "../../plugins/tokidapp/concierge/deepgram-speech"
+import { isDeepgramEnabled, resolveDeepgramVoice } from "../../plugins/tokidapp/concierge/deepgram-speech"
 import { createDeepgramSession, endDeepgramSession, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import { createRealtimeSession, endVoiceSession, ensureSingleUserSession, getRealtimeSession, getRealtimeSessionVoice, resetInputAudio, resolveTranscriptionLanguage } from "../../plugins/tokidapp/concierge/openai-realtime"
 import { defaultLocalTtsVoice } from "../../plugins/tokidapp/concierge/voxcpm-tts"
@@ -679,6 +679,13 @@ export async function startDeepgramVoiceSession(
 ) {
   console.log("[voice-ws] startDeepgramVoiceSession sessionId:", sessionId, "voice:", requestedVoice)
 
+  // The voice is not passed on: it is one of Deepgram's, which the next engine does not have
+  const descend = (reason: string) => descendVoiceEngine(sessionId, "deepgram", socketRef, chatSessionId, reason)
+  if (!isDeepgramEnabled()) {
+    descend("Deepgram is not enabled on this server")
+    return
+  }
+
   const existing = getDeepgramSession(sessionId)
   // Clients start again for every utterance; one that names no voice keeps the one it has
   const voice = (!requestedVoice && existing?.voice) || resolveDeepgramVoice(requestedVoice)
@@ -714,9 +721,7 @@ export async function startDeepgramVoiceSession(
     onError: (error) => {
       console.log("[voice-ws] Deepgram error:", error)
       if (isVoiceFallbackError(error, "deepgram")) {
-        descendVoiceEngine(sessionId, "deepgram", socketRef, chatSessionId, error, {
-          voice: requestedVoice,
-        })
+        descend(error)
         return
       }
       socketRef.send(JSON.stringify({ type: "error", content: error, engine: "deepgram" }))

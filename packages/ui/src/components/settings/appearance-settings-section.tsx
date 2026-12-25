@@ -244,9 +244,9 @@ export const AppearanceSettingsSection: Component = () => {
 
     const enumSetting = setting as Extract<BehaviorSetting, { kind: "enum" }>
     const options = createMemo<SelectOption[]>(() =>
-      enumSetting.options.map((opt: { value: string; labelKey: string }) => ({
+      enumSetting.options.map((opt) => ({
         value: String(opt.value),
-        label: t(opt.labelKey),
+        label: "label" in opt ? opt.label : t(opt.labelKey),
       })),
     )
     const currentValue = createMemo(() => String(readSettingValue(setting) ?? ""))

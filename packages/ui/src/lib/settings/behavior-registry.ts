@@ -5,6 +5,7 @@ import type {
   ToolInputsVisibilityPreference,
 } from "../../stores/preferences"
 import type { Command } from "../commands"
+import { DEFAULT_CONVERSATION_VOICE, conversationVoiceOptions } from "../conversation-voice"
 import { tGlobal } from "../i18n"
 import { isTauriHost, isWebHost } from "../runtime-env"
 
@@ -27,7 +28,8 @@ export type BehaviorEnumSetting<T extends string = string> = {
   subtitleKey: string
   get: (preferences: Preferences) => T
   set: (next: T) => void
-  options: Array<{ value: T; labelKey: string }>
+  /** `label` is for names that are the same in every language. */
+  options: Array<{ value: T; labelKey: string } | { value: T; label: string }>
   disabled?: () => boolean
 }
 
@@ -313,6 +315,18 @@ export function getBehaviorSettings(actions: BehaviorRegistryActions): BehaviorS
           next,
         )
       },
+    },
+    {
+      kind: "enum",
+      id: "behavior.conversationVoice",
+      titleKey: "settings.behavior.conversationVoice.title",
+      subtitleKey: "settings.behavior.conversationVoice.subtitle",
+      options: [
+        { value: DEFAULT_CONVERSATION_VOICE, labelKey: "settings.behavior.conversationVoice.default" },
+        ...conversationVoiceOptions,
+      ],
+      get: (p) => p.conversationVoice,
+      set: (next) => updatePreferences?.({ conversationVoice: next }),
     },
     {
       kind: "toggle",

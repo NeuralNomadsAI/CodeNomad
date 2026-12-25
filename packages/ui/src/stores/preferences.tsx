@@ -1,3 +1,4 @@
+import { DEFAULT_CONVERSATION_VOICE, normalizeConversationVoice } from "../lib/conversation-voice"
 import { createContext, createMemo, createSignal, onMount, useContext } from "solid-js"
 import type { Accessor, ParentComponent } from "solid-js"
 import {
@@ -114,6 +115,8 @@ export interface UiSettings {
   holdLongAssistantReplies: boolean
   promptSubmitOnEnter: boolean
   showPromptVoiceInput: boolean
+  /** Deepgram voice for voice conversations, or "default"; see conversation-voice.ts. */
+  conversationVoice: string
   locale?: string
   diffViewMode: DiffViewMode
   toolCallExpansionDefaults: ToolCallExpansionDefaults
@@ -212,6 +215,7 @@ const defaultUiSettings: UiSettings = {
   holdLongAssistantReplies: true,
   promptSubmitOnEnter: false,
   showPromptVoiceInput: true,
+  conversationVoice: DEFAULT_CONVERSATION_VOICE,
   diffViewMode: "split",
   toolCallExpansionDefaults: defaultToolCallExpansionDefaults,
   toolOutputExpansion: "expanded",
@@ -347,6 +351,7 @@ function normalizeUiSettings(input?: Partial<UiSettings> | null): UiSettings {
     holdLongAssistantReplies: sanitized.holdLongAssistantReplies ?? defaultUiSettings.holdLongAssistantReplies,
     promptSubmitOnEnter: sanitized.promptSubmitOnEnter ?? defaultUiSettings.promptSubmitOnEnter,
     showPromptVoiceInput: sanitized.showPromptVoiceInput ?? defaultUiSettings.showPromptVoiceInput,
+    conversationVoice: normalizeConversationVoice(sanitized.conversationVoice),
     locale: sanitized.locale ?? defaultUiSettings.locale,
     diffViewMode: sanitized.diffViewMode ?? defaultUiSettings.diffViewMode,
     toolCallExpansionDefaults: normalizeToolCallExpansionDefaults(sanitized.toolCallExpansionDefaults, sanitized),

@@ -971,6 +971,7 @@ export default function PromptInput(props: PromptInputProps) {
   const voiceConversation = useVoiceConversation({
     instanceId: props.instanceId,
     sessionId: props.sessionId,
+    voice: () => preferences().conversationVoice,
     onTranscript: (entry) => {
       if ((preferences().showPromptVoiceInput ?? true) && entry.text.trim()) {
         void props.onSend(entry.text, [])
