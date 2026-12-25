@@ -199,3 +199,74 @@ fn native_websocket_client_handshakes_exchanges_json_and_handles_close() {
         server.await.unwrap();
     });
 }
+
+#[test]
+fn audio_queued_when_a_dictation_is_cancelled_never_leaves() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            let key = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-key"))
+                .map(|(_, key)| native::accept_key(key.trim()))
+                .unwrap();
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n\r\n"
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            // The opcodes of every frame until the client leaves.
+            let mut opcodes = Vec::new();
+            while let Ok(first) = stream.read_u8().await {
+                opcodes.push(first & 0x0F);
+                let len = match stream.read_u8().await.unwrap() & 0x7F {
+                    126 => usize::from(stream.read_u16().await.unwrap()),
+                    len => usize::from(len),
+                };
+                stream.read_exact(&mut vec![0; 4 + len]).await.unwrap();
+                if opcodes.len() == 1 {
+                    // The start message arrived.
+                    stream.write_all(b"\x81\x10{\"type\":\"ready\"}").await.unwrap();
+                }
+            }
+            opcodes
+        });
+        let backend = Backend {
+            client: Http::new().unwrap(),
+            base: format!("http://{addr}/"),
+            workspace: "ws_1".into(),
+            session: "ses_1".into(),
+            session_directory: None,
+            client_id: "c_1".into(),
+            fresh_mode: false,
+        };
+        let start = dictation::DictationStart {
+            sample_rate: 8_000,
+            language: None,
+            prompt: None,
+        };
+        let (mut session, socket) =
+            dictation::open_native(&backend, &start, std::sync::Arc::new(|| {}));
+        tokio::spawn(socket);
+        assert_eq!(
+            session.events.recv().await.unwrap(),
+            dictation::DictationEvent::Ready
+        );
+
+        assert!(session.push(&[1; 4_000]) && session.push(&[1; 4_000]));
+        session.cancel();
+
+        assert_eq!(server.await.unwrap(), [0x1, 0x8]);
+    });
+}

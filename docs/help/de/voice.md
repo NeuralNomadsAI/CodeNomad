@@ -54,6 +54,8 @@ Wählen Sie unter **Einstellungen → Sprachfunktionen → Diktat** der Desktop-
 | **Windows-Diktat** | An die [Online-Spracherkennung von Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **System**, unter Android 12 oder neuer mit Erkennung auf dem Gerät | Bleibt auf dem Smartphone. |
 
+In den Desktop- und Mobil-Apps kann OpenAI Ihre Worte schon beim Sprechen anzeigen: Tragen Sie unter **Einstellungen → Anbieter** als **Transkriptionsmodell** `gpt-live-transcribe` ein. Die Minute kostet mehr als mit `gpt-transcribe`, und Ihre Stimme wird beim Sprechen gesendet, auch wenn Sie danach abbrechen.
+
 Ein Browser verwendet den Anbieter des Servers.
 
 Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angezeigte Downloadgröße geprüft haben. Sie können die Aktivierung abbrechen und fortsetzen.

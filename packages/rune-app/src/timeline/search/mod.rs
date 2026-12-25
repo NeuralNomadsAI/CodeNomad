@@ -93,6 +93,11 @@ pub(crate) fn available(s: &State) -> bool {
     visible(s)
 }
 
+#[cfg(test)]
+pub(crate) fn query_text(s: &State) -> &str {
+    &s.transcript_display.timeline.search.query.text
+}
+
 /// Whether the header Search icon is shown: stays visible even while a file, Git diff,
 /// or mission summary preview covers the transcript, matching Solid `instance-shell2.tsx`.
 pub(crate) fn header_visible(s: &State) -> bool {
@@ -211,6 +216,13 @@ pub(crate) fn invalidate(s: &mut State) {
     let model = state(s);
     if model.open {
         model.reset();
+    }
+}
+
+/// Results of a search carried to a new connection are read again.
+pub(super) fn rebound(s: &mut State) {
+    if state(s).open {
+        invalidate(s);
     }
 }
 

@@ -3,8 +3,8 @@
 //! `GET /api/missions/playbooks?taskMode=...`.
 use super::{sections::local_plain_section_body, view::Scoped};
 use crate::{
-    missions::{directory::Panel, task_rows::role_label},
-    strings::t,
+    missions::directory::Panel,
+    strings::{role_label, t},
 };
 use codenomad_client::missions::Template;
 use rune::{El, text};

@@ -20,7 +20,7 @@ Berechtigungen werden nicht in einem Thread freigegeben: [Geben Sie sie in der U
 
 ### Details und Grenzen {#reply-details}
 
-- Zeigt eine Nachricht **Fehlgeschlagen**, wählen Sie **Erneut versuchen**.
+- Zeigt eine Nachricht **Fehlgeschlagen**, wählen Sie **Erneut versuchen**. Fehlt diese Schaltfläche, hängen Sie die Dateien erneut an und senden Sie die Nachricht noch einmal.
 - CodeNomad behält bis zu 128 Threads und 200 Nachrichten pro Thread. Die ältesten werden entfernt.
 - Um auf dem Smartphone benachrichtigt zu werden, aktivieren Sie **Direktnachrichten** unter [Push-Benachrichtigungen](settings.md#notifications).
 

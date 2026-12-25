@@ -127,3 +127,45 @@ fn a_question_can_be_dismissed_and_never_takes_the_free_reply() {
         vec![("dth_form".into(), "form_1".into(), None)]
     );
 }
+
+#[test]
+fn a_renewed_connection_keeps_the_answer_and_waits_for_the_thread() {
+    let mut rt = desktop_runtime((1100.0, 900.0));
+    rt.update(|s, tx| {
+        s.shell
+            .direct
+            .apply_thread(question(FormStatus::Pending, None));
+        open_inbox(s, tx);
+        open_thread(s, "dth_form".into(), tx);
+    });
+    settle(&mut rt);
+    let option = crate::agent_forms::string_option_key("direct:form_1:q1", "pg");
+    let target = crate::agent_forms::multi_option_key("direct:form_1:q2", "web");
+    click(&mut rt, &option);
+    click(&mut rt, &target);
+
+    let (_answer, rx) = bounded(1);
+    rt.update(|s, _| {
+        let direct = &mut s.shell.direct;
+        direct.forms.sending_for_test("form_1", "dth_form", rx);
+        direct.renew_backend(None);
+    });
+    settle(&mut rt);
+    assert!(!rt.state.shell.direct.forms.is_sending("form_1"));
+    let submit = "direct-form-submit-form_1";
+    click(&mut rt, submit);
+    assert!(rt.state.shell.direct.forms.test_requests.is_empty());
+
+    rt.update(|s, _| {
+        s.shell
+            .direct
+            .apply_thread(question(FormStatus::Pending, None))
+    });
+    settle(&mut rt);
+    click(&mut rt, submit);
+    let answer = json!({ "q1": "pg", "q2": ["web"] });
+    assert_eq!(
+        rt.state.shell.direct.forms.test_requests,
+        vec![("dth_form".into(), "form_1".into(), Some(answer))]
+    );
+}

@@ -20,7 +20,7 @@ Permissions are not approved from a thread: [approve them in the conversation](p
 
 ### Details and limits {#reply-details}
 
-- If a message shows **Failed**, choose **Retry**.
+- If a message shows **Failed**, choose **Retry**. Without that button, attach the files again and send the message again.
 - CodeNomad keeps up to 128 threads and 200 messages per thread. The oldest ones are removed.
 - To be alerted on your phone, turn on **Direct messages** under [Push notifications](settings.md#notifications).
 

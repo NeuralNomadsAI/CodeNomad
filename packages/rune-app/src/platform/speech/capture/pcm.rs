@@ -43,8 +43,9 @@ impl Pcm {
     }
 
     /// Lets `tail` read the recording while it grows.
-    #[cfg(all(unix, not(target_os = "android"), not(test)))]
+    #[cfg(all(unix, not(test)))]
     pub(super) fn tailed(mut self, tail: Tail) -> Self {
+        tail.set_rate(self.rate);
         self.tail = tail;
         self
     }

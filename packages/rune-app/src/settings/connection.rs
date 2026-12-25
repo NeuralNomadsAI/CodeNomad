@@ -229,9 +229,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             launcher.clear_pending_warm_preview(None);
         }
         if renewing {
+            // The same server's conversation stays on screen: so does what is open over it.
             s.phase = crate::Phase::Reconnecting;
-            s.command_palette.dismiss();
-            s.tab_rename.dismiss();
             s.temporary.cancel_for_auth();
             s.blank_cleanup.cancel();
             s.workspace_open.cancel();

@@ -1,15 +1,13 @@
 //! Lazy native agent/model/provider catalog for Mission execution profiles.
 use super::{
     Picker,
-    pickers::{
-        ModelLists, build_agent_picker, build_model_picker, build_variant_picker, role_label,
-    },
+    pickers::{ModelLists, build_agent_picker, build_model_picker, build_variant_picker},
 };
 use crate::{
     model_picker::PickerState,
     platform,
     settings::providers::Target,
-    strings::{locale, t},
+    strings::{locale, role_label, t},
 };
 use codenomad_client::{
     Receiver, Sender, bounded, same_server_path,
@@ -257,8 +255,11 @@ impl State {
             let title = role_label(role);
             let header = if inherited.is_some() {
                 let trailing = if customized {
-                    let revert_label =
-                        catalogue::format(locale(), "missions.defaults.revert", &[("role", title)]);
+                    let revert_label = catalogue::format(
+                        locale(),
+                        "missions.defaults.revert",
+                        &[("role", &title)],
+                    );
                     let change_role = change_role.clone();
                     chrome::secondary_action(
                         t("missions.preferences.reset"),
@@ -273,9 +274,9 @@ impl State {
                 } else {
                     text(t("missions.defaults.fromGlobal")).text_role(TextRole::Small)
                 };
-                chrome::setting_row(title, trailing)
+                chrome::setting_row(&title, trailing)
             } else {
-                text(title).text_role(TextRole::Button)
+                text(&*title).text_role(TextRole::Button)
             };
 
             let available_agents = legal_profile_agents(
@@ -285,7 +286,7 @@ impl State {
             );
             let agent_picker = build_agent_picker(
                 index,
-                title,
+                &title,
                 role,
                 selected.as_ref(),
                 &available_agents,
@@ -303,7 +304,7 @@ impl State {
             });
             let model_picker = build_model_picker(
                 index,
-                title,
+                &title,
                 role,
                 selected.as_ref(),
                 catalog_models,
@@ -322,7 +323,7 @@ impl State {
                 };
             let variant_picker = build_variant_picker(
                 index,
-                title,
+                &title,
                 role,
                 selected.as_ref(),
                 selected_model,

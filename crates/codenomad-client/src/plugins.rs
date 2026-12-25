@@ -174,14 +174,6 @@ pub struct ConfiguredSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ControllingRule {
-    pub selector: String,
-    pub enabled: bool,
-    pub scope: ConfigScope,
-    pub path: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivationControl {
     pub id: String,
     pub runtime: Option<RuntimeEntry>,
@@ -189,7 +181,6 @@ pub struct ActivationControl {
     pub effective: ScopeRuleState,
     pub global: ScopeRuleState,
     pub project: ScopeRuleState,
-    pub controlling_rule: Option<ControllingRule>,
     pub orphan: bool,
 }
 

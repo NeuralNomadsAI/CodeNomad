@@ -205,8 +205,10 @@ fn a_local_server_that_stays_away_leaves_the_text_with_retry() {
         .await;
         assert!(rt.state.phase == Phase::Failed);
         assert!(!crate::shell::launcher_replaces_project(&rt.state));
-        // Retry tries again.
-        rt.update(crate::retry_connection);
+        // Home has no project header to say it: Retry there tries again.
+        rt.update(|s, _| s.show_launcher());
+        rt.frame(1.0 / 60.0);
+        rt.click("connection-retry");
         wait_launcher(&mut rt, &wake_notify, "retry", |l| {
             l.managed_renewal.is_some()
         })

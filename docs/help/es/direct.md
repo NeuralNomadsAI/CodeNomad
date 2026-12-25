@@ -20,7 +20,7 @@ Los permisos no se aprueban desde un hilo: [apruébalos en la conversación](per
 
 ### Detalles y límites {#reply-details}
 
-- Si un mensaje muestra **Error**, elige **Reintentar**.
+- Si un mensaje muestra **Error**, elige **Reintentar**. Si no aparece ese botón, vuelve a adjuntar los archivos y envía el mensaje de nuevo.
 - CodeNomad conserva hasta 128 hilos y 200 mensajes por hilo. Los más antiguos se eliminan.
 - Para recibir avisos en el teléfono, activa **Mensajes directos** en [Notificaciones push](settings.md#notifications).
 

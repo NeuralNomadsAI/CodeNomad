@@ -287,6 +287,7 @@ fn bind_at(
         transition.same_checkout,
     );
     let timeline_rebind = crate::timeline::rebind_state(s);
+    let same_conversation = !s.surface_moved();
     if reopened {
         s.transcript_display
             .bind_reopened(&b.base, &b.workspace, &b.session);
@@ -323,7 +324,10 @@ fn bind_at(
         s.can_older = false;
     } else if let Some(agent) = &mut s.agent {
         if !agent.uses_connection(&b) {
-            agent.reauthenticate(crate::agent::start(b.clone(), s.wake.clone()));
+            agent.reauthenticate(
+                crate::agent::start(b.clone(), s.wake.clone()),
+                same_conversation,
+            );
             crate::files::bind(s, &b);
         } else {
             // This is the same owned occurrence and session; the in-flight reply guard stays live.
@@ -343,7 +347,12 @@ fn bind_at(
             files.close_reader();
         }
     }
-    s.draft = TextEdit::new(draft);
+    // The same conversation keeps its field: focus, caret and undo history belong to it.
+    if !transition.same_session {
+        s.draft = TextEdit::new(draft);
+    } else if s.draft.text != draft {
+        s.draft.replace_text_recorded(draft);
+    }
     s.composer.draft.restore_literal_marks(&mut s.draft);
     if transition.enter_loading_phase {
         s.phase = Phase::Loading;

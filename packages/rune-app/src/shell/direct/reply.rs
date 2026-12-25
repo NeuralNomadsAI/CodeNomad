@@ -9,6 +9,7 @@ use codenomad_client::{
     direct::{self, DirectMessage, ReplyRequest, SourceRef},
 };
 use rune::{Tx, edit::TextEdit};
+use rune_theme_codenomad::shell::direct as theme;
 
 /// Takes the delivered text out of the field in place: its caret, composition and undo history
 /// stay. A longer text is a new reply, unless the talk wrote words beside the delivered one.
@@ -106,7 +107,7 @@ pub(super) fn submit_choice_reply(
     source_ref: Option<SourceRef>,
     tx: &mut Tx,
 ) {
-    if s.shell.direct.is_sending(&thread_id) {
+    if s.shell.direct.is_sending(&thread_id) || s.shell.direct.unread.contains(&thread_id) {
         return;
     }
     let choice_key = (thread_id.clone(), message_id.clone(), choice_id.clone());
@@ -129,6 +130,14 @@ pub(super) fn submit_choice_reply(
         Some(choice_key),
         tx,
     );
+    focus_reply(tx);
+}
+
+/// The pressed button goes away with the delivery: the keyboard goes on from the field.
+fn focus_reply(tx: &mut Tx) {
+    if tx.focus_visible() {
+        tx.focus(theme::REPLY_INPUT_KEY, true);
+    }
 }
 
 pub(super) fn retry_failed_message(
@@ -155,6 +164,7 @@ pub(super) fn retry_failed_message(
         None,
         tx,
     );
+    focus_reply(tx);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -528,7 +528,8 @@ pub(super) fn apply_connected_with_meta(
             // Someone closed the project: only Retry opens it again.
             agent.mark_scope_missing();
             s.phase = Phase::Failed;
-            s.show_chat();
+            s.screen.show_chat();
+            s.renew_scope();
             return;
         }
         if has_project && let Some(id) = selected {

@@ -339,6 +339,19 @@ fn forget_elsewhere(s: &mut State, deletion: Deletion) {
     workspace::forget_deleted_in(s, &owner, &hidden, &(&backend).into());
 }
 
+/// The row after `root` which stays, else the one before.
+pub(super) fn neighbor<'a>(
+    visible: &'a [String],
+    root: &str,
+    stays: impl Fn(&str) -> bool,
+) -> Option<&'a String> {
+    let at = visible.iter().position(|id| id == root)?;
+    visible[at + 1..]
+        .iter()
+        .chain(visible[..at].iter().rev())
+        .find(|id| stays(id))
+}
+
 /// Takes the screen, else the focus, off what is going away: to the row after `root` in `visible`
 /// (the list as it stood with `root` in it), else the one before, else any other.
 pub(super) fn leave(
@@ -350,15 +363,7 @@ pub(super) fn leave(
     tx: &mut Tx,
 ) {
     let stays = |id: &str| !gone.contains(id) && !s.being_deleted(id);
-    let neighbor = visible
-        .iter()
-        .position(|id| id == root)
-        .and_then(|at| {
-            visible[at + 1..]
-                .iter()
-                .chain(visible[..at].iter().rev())
-                .find(|id| stays(id))
-        })
+    let neighbor = neighbor(visible, root, stays)
         .or_else(|| visible.iter().find(|id| stays(id)))
         .cloned()
         .or_else(|| {
@@ -422,28 +427,10 @@ fn detach(s: &mut State, session_id: &str) {
     let _ = workspace::unselect_session(s, session_id);
     s.notifications.supersede_navigation();
     crate::timeline::search::close(s);
-    s.attachments.cancel();
-    s.composer.picker.reset();
-    s.composer.device.cancel();
-    s.commands = None;
-    s.incoming = None;
-    s.reader = None;
-    s.agent = None;
-    s.attachments = Default::default();
-    s.composer = Default::default();
-    s.transcript_display.messages = Default::default();
-    s.transcript_display.pictures.unbind();
-    s.transcript_display.usage_family = Default::default();
+    // A refused deletion opens it again as it was displayed.
+    launcher::clear_conversation_only(s, false);
     s.status_permissions.detach();
-    s.status_services.attach(None);
     s.panel_scripts.bind(None);
-    s.status_usage.invalidate();
-    s.history_detached = false;
-    s.stream_offline = false;
-    s.messages.clear();
-    s.chat_title.clear();
-    s.draft = rune::edit::TextEdit::new("");
-    s.phase = crate::Phase::Ready;
     s.show_launcher();
     if let Some(files) = &mut s.files {
         files.close_reader();
@@ -504,9 +491,9 @@ fn ask_again(s: &State, deletion: &mut Deletion) {
     });
 }
 
-/// Nothing will tell any more: the project is closed, or its connection is not to be used.
+/// Nothing will tell any more: the project is closed, or another server answers at its address.
+/// A revoked attestation only lasts until the server is checked again, so it abandons nothing.
 fn abandoned(s: &State, deletion: &Deletion) -> bool {
     !shown(s, &deletion.owner) && workspace::project_binding(s, &deletion.owner).is_none()
-        || deletion.backend.client.attestation_revoked()
         || deletion.backend.client.server_identity_mismatch()
 }

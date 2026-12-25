@@ -699,7 +699,7 @@ fn finish_opened(
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    l.folder = TextEdit::new(&project.path);
+    l.reset_folder_fields(&project);
     l.removed_recents
         .retain(|path| !codenomad_client::same_server_path(path, &project.path));
     l.set_project(Some(project.clone()));
@@ -730,8 +730,6 @@ fn finish_opened(
     }
     connection::watch_catalogue(l);
     l.apply_listing(rows, false, None);
-    l.search = TextEdit::new("");
-    l.recent_query = TextEdit::new("");
     let auth_required = l.authentication_required;
     crate::workspace::opened(s, &project);
     match restored {

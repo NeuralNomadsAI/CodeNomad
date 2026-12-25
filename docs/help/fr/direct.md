@@ -20,7 +20,7 @@ On n’approuve pas les permissions depuis un fil : [approuvez-les dans la conve
 
 ### Détails et limites {#reply-details}
 
-- Si un message affiche **Échec**, choisissez **Réessayer**.
+- Si un message affiche **Échec**, choisissez **Réessayer**. Sans ce bouton, joignez de nouveau les fichiers et renvoyez le message.
 - CodeNomad conserve jusqu’à 128 fils et 200 messages par fil. Les plus anciens sont supprimés.
 - Pour être alerté sur votre téléphone, activez **Messages Fil direct** sous [Notifications push](settings.md#notifications).
 

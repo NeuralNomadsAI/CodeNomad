@@ -1,5 +1,5 @@
 use super::{
-    FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
+    ArchiveWrite, FAVORITES_MAX_RETRY_ATTEMPTS, MAX_AUTO_BYTES, MAX_AUTO_PAGES,
     actions::{apply_renamed_title, leave_deleted_conversation},
     active_scope, cursor_fingerprint, deletion, favorites_retry_delay,
     filters::{
@@ -292,11 +292,27 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut archive_errors: Vec<bool> = Vec::new();
     let mut remaining_arch = Vec::new();
     let arch_writes = std::mem::take(&mut s.session_actions.archive_writes);
-    for (id, archived, backend, rx) in arch_writes {
-        match rx.try_recv() {
+    for write in arch_writes {
+        let ArchiveWrite {
+            id,
+            archived,
+            backend,
+            visible,
+            reply,
+        } = write;
+        match reply.try_recv() {
             Ok(Ok(())) => {
                 s.session_actions.archiving.remove(&id);
                 archive_changed(s, &id, archived);
+                if s.session_actions.focused_row.as_ref() == Some(&id) {
+                    let shown = crate::shell::sidebar::visible_session_ids(s);
+                    let stays = |id: &str| shown.iter().any(|row| row == id);
+                    if !stays(&id)
+                        && let Some(next) = deletion::neighbor(&visible, &id, stays)
+                    {
+                        tx.focus(format!("session-{next}"), tx.focus_visible());
+                    }
+                }
                 workspace::schedule_catalogue_refresh(s);
                 changed = true;
             }
@@ -310,7 +326,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 archive_errors.push(archived);
                 changed = true;
             }
-            Err(TryRecvError::Empty) => remaining_arch.push((id, archived, backend, rx)),
+            Err(TryRecvError::Empty) => remaining_arch.push(ArchiveWrite {
+                id,
+                archived,
+                backend,
+                visible,
+                reply,
+            }),
         }
     }
     s.session_actions.archive_writes = remaining_arch;

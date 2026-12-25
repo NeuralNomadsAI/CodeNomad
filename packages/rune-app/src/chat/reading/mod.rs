@@ -350,6 +350,13 @@ impl Reading {
             .is_some_and(|anchor| anchor.manual_seq == self.scroll_state.get().manual_seq)
     }
 
+    /// A restored place is still being laid out: the screen does not show it yet.
+    pub(crate) fn restore_settling(&self) -> bool {
+        self.resize_anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.settling)
+    }
+
     pub(super) fn set_jump(&mut self, id: String) {
         self.discard_passage();
         self.jump = Some(id);

@@ -182,7 +182,7 @@ pub(in crate::launcher) fn can_rebind(s: &State, id: &str) -> bool {
     crate::workspace::can_rebind_session(s, id)
 }
 
-fn clear_conversation_only(s: &mut State, forget_display: bool) {
+pub(crate) fn clear_conversation_only(s: &mut State, forget_display: bool) {
     s.attachments.cancel();
     s.composer.picker.reset();
     s.composer.device.cancel();

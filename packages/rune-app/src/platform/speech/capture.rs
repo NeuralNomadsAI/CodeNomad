@@ -91,6 +91,7 @@ mod test_override {
     }
 
     static SERIALIZE: Mutex<()> = Mutex::new(());
+    pub(super) static TAIL: Mutex<Option<Tail>> = Mutex::new(None);
     pub(super) static MOCK: Mutex<Option<MockCapture>> = Mutex::new(None);
 
     pub(crate) struct CaptureMockGuard {
@@ -116,6 +117,14 @@ mod test_override {
         CaptureMockGuard { _lock: lock }
     }
 
+    /// What the last mocked capture writes its audio to: the test records through it.
+    pub(crate) fn mock_tail() -> Tail {
+        TAIL.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .expect("a capture started")
+    }
+
     pub(crate) fn mock_deferred_capture() -> (
         CaptureMockGuard,
         codenomad_client::Sender<CaptureEvent>,
@@ -134,7 +143,7 @@ mod test_override {
 }
 
 #[cfg(test)]
-pub(crate) use test_override::{mock_capture, mock_deferred_capture};
+pub(crate) use test_override::{mock_capture, mock_deferred_capture, mock_tail};
 
 pub fn microphone_available() -> bool {
     #[cfg(test)]
@@ -198,7 +207,10 @@ pub fn start_tailed_capture(
 ) -> Result<CaptureHandle, CaptureError> {
     #[cfg(test)]
     {
-        let _ = (sample_rate, max_audio_bytes, tail);
+        let _ = (sample_rate, max_audio_bytes);
+        *test_override::TAIL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(tail);
         let mock = test_override::MOCK
             .lock()
             .unwrap()
@@ -274,6 +286,7 @@ fn platform_start_capture(
         .name("rune-mic-capture".into())
         .spawn(move || {
             let mut tailed = 0;
+            let rate_told = tail.clone();
             let outcome = record_pcm16_mono(
                 sample_rate,
                 max_audio_bytes,
@@ -289,7 +302,8 @@ fn platform_start_capture(
                         _ => RecordControl::Record,
                     }
                 },
-                || {
+                |rate| {
+                    rate_told.set_rate(rate);
                     let _ = tx_start.try_send(CaptureEvent::Started);
                     wake_start();
                 },

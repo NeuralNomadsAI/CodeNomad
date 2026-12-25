@@ -54,6 +54,8 @@
 | **Windows 音声入力** | [Microsoft のオンライン音声認識](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f) へ。 |
 | **システム**（端末内認識のある Android 12 以降） | スマートフォンから出ません。 |
 
+デスクトップとモバイルのアプリでは、OpenAI で話しながら言葉を表示できます。**設定 → プロバイダー** で、**文字起こしモデル** に `gpt-live-transcribe` を入力します。1 分あたりの料金は `gpt-transcribe` より高く、音声は話している間に送信され、後でキャンセルしても取り消せません。
+
 ブラウザーは、サーバーのプロバイダーを使います。
 
 Hex はオフラインで動きます。表示されるダウンロードサイズを確認してから、**Hex を有効化** を選びます。有効化はキャンセルして、後で再開できます。

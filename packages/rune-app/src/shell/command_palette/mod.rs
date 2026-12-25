@@ -83,6 +83,11 @@ impl Palette {
     }
 
     #[cfg(test)]
+    pub(crate) fn query_text(&self) -> &str {
+        &self.query.text
+    }
+
+    #[cfg(test)]
     pub(in crate::shell) fn query_for_test(&mut self, text: &str) {
         self.query = TextEdit::new(text);
         self.query_generation = self.query_generation.wrapping_add(1);

@@ -28,6 +28,24 @@ const GITHUB_URL: &str = "https://github.com/NeuralNomadsAI/CodeNomad";
 const DISCORD_URL: &str =
     "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945";
 
+/// The local server does not come back by itself: the header of a project says so too.
+fn server_away(scope: &Rc<()>) -> El {
+    col()
+        .full_width()
+        .separate(Space::Xs)
+        .child(rune_theme_codenomad::feedback::inline_error(t(
+            "instanceShell.connection.disconnected",
+        )))
+        .child(
+            rune_theme_codenomad::layout::button_tx(
+                t("sessionList.loadError.retry"),
+                false,
+                screen::action_tx(scope, crate::retry_connection),
+            )
+            .key("connection-retry"),
+        )
+}
+
 fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key != rune::Key::Escape || event.mods != rune::Mods::default() {
         return false;
@@ -235,8 +253,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let stacked = theme::is_stacked(viewport_width);
     let mut hero = hero_section(s);
     // A saved server's card shows its own failure.
-    let mut failure =
-        launcher::opencode_update::failure(l, &scope).filter(|_| l.saved_server.is_none());
+    let mut failure = if l.saved_server.is_some() {
+        None
+    } else if l.server_unavailable && !busy {
+        Some(server_away(&scope))
+    } else {
+        launcher::opencode_update::failure(l, &scope)
+    };
     // A folder that stayed closed looks like lost work: say why where one looks first.
     if launcher::opencode_update::is_refused(l)
         && let Some(notice) = failure.take()

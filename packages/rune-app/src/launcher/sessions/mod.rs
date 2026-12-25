@@ -14,13 +14,13 @@ pub(crate) use bind::{bind, bind_restored, bind_search};
 pub(super) use bind::{bind_created, bind_selected};
 #[cfg(feature = "test-support")]
 pub use lifecycle::back;
-pub(crate) use lifecycle::can_close_session;
 #[cfg(test)]
 pub(super) use lifecycle::can_rebind;
 pub(super) use lifecycle::retire_session;
 pub use lifecycle::{
     can_change_session, can_open_child_session, close_session, create, create_blank,
 };
+pub(crate) use lifecycle::{can_close_session, clear_conversation_only};
 pub use listing::list;
 pub(super) use listing::protected_session_ids;
 pub use select::{can_visit, choose, reload_session, visit};

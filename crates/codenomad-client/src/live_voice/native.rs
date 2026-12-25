@@ -65,7 +65,7 @@ pub(super) fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-pub(super) fn accept_key(client_key: &str) -> String {
+pub fn accept_key(client_key: &str) -> String {
     let mut input = Vec::with_capacity(client_key.len() + WS_GUID.len());
     input.extend_from_slice(client_key.as_bytes());
     input.extend_from_slice(WS_GUID);
@@ -320,6 +320,7 @@ async fn run_socket<E>(
     }
     let (ctrl_tx, ctrl_rx) = bounded::<ControlOut>(8);
     let write_cmd_rx = cmd_rx.clone();
+    let drops_unsent = wire.queue_until_open;
     let write_task = tokio::spawn(async move {
         loop {
             enum Out {
@@ -332,7 +333,9 @@ async fn run_socket<E>(
                 })
                 .await;
             match next {
-                Out::Cmd(Ok(OutboundCommand::Text(text))) => {
+                Out::Cmd(Ok(OutboundCommand::Text(text)))
+                    if !(drops_unsent && write_cmd_rx.is_closed()) =>
+                {
                     if write_masked_frame(&mut writer, 0x1, text.as_bytes())
                         .await
                         .is_err()
@@ -340,7 +343,7 @@ async fn run_socket<E>(
                         break;
                     }
                 }
-                Out::Cmd(Ok(OutboundCommand::Close) | Err(_)) => {
+                Out::Cmd(_) => {
                     let _ = write_masked_frame(&mut writer, 0x8, &1000u16.to_be_bytes()).await;
                     break;
                 }

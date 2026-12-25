@@ -42,7 +42,7 @@ use rune_theme_codenomad::composer as theme_composer;
 
 use crate::{
     State,
-    platform::speech::{CaptureHandle, choice::Voice as ReadingVoice},
+    platform::speech::{CaptureHandle, LiveTranscription, choice::Voice as ReadingVoice},
 };
 
 enum CapState {
@@ -71,6 +71,13 @@ struct RecoveredTranscript {
     text: String,
 }
 
+/// Who turns a recording into text.
+enum Engine {
+    Hex,
+    /// The server, live while recording when it offers it.
+    Server(Option<LiveTranscription>),
+}
+
 struct PendingTranscription {
     occurrence: Rc<()>,
     scope: DictationScope,
@@ -88,7 +95,7 @@ enum DictationState {
         draft_snapshot: DraftSnapshot,
         started: bool,
         finishing: bool,
-        use_hex: bool,
+        engine: Engine,
         handle: CaptureHandle,
         /// Send was asked: whether with the alternate delivery.
         send: Option<bool>,

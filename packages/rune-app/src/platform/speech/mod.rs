@@ -12,6 +12,7 @@ mod core_audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod hex;
 pub(crate) mod live_audio;
+mod live_transcription;
 pub(crate) mod playback;
 pub(crate) mod recorded;
 pub(crate) mod system_voice;
@@ -27,6 +28,7 @@ pub(crate) use capture::{
     HEX_PCM_RATE, RecordedAudio, Tail, microphone_available, recognizer_available, start_capture,
     start_recognition, start_tailed_capture,
 };
+pub(crate) use live_transcription::LiveTranscription;
 pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_available};
 
 /// The speech input the device itself offers, chosen as the `System` engine.
@@ -36,6 +38,15 @@ pub(crate) enum SystemDictation {
     VoiceTyping,
     /// The phone's recognizer, see [`start_recognition`].
     Recognizer,
+}
+
+/// What to say when the microphone is refused.
+pub(crate) fn permission_error_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "promptInput.voiceInput.error.permissionDenied"
+    } else {
+        "promptInput.voiceInput.error.permission"
+    }
 }
 
 pub(crate) fn system_dictation() -> Option<SystemDictation> {

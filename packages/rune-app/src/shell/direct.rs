@@ -124,6 +124,8 @@ pub(crate) struct Host {
     pub(super) generation: u64,
     pub(super) threads: Vec<DirectThreadSummary>,
     pub(super) details: HashMap<String, DirectThread>,
+    /// Threads kept from a former connection and not read since.
+    pub(super) unread: HashSet<String>,
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
     files: files::Files,
@@ -177,6 +179,7 @@ impl Default for Host {
             generation: 0,
             threads: Vec::new(),
             details: HashMap::new(),
+            unread: HashSet::new(),
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
             files: files::Files::default(),
@@ -284,6 +287,12 @@ pub(crate) fn invalidate(s: &mut State, thread_id: Option<&str>) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn draft_text(s: &State) -> String {
+    let draft = s.shell.direct.active_draft();
+    draft.map_or_else(String::new, |d| d.text.clone())
+}
+
 pub(crate) fn active_backend(s: &State) -> Option<Backend> {
     s.screen
         .launcher()
@@ -388,6 +397,31 @@ impl Host {
         self.list_dirty = self.bound.is_some();
     }
 
+    /// The same local server under a renewed sign-in: the view and the replies being written stay,
+    /// and lists are read again. A reply still in flight keeps its ID for its retry.
+    fn renew_backend(&mut self, next: Option<Backend>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.bound = next;
+        self.list_in_flight = None;
+        self.list_error = false;
+        self.thread_in_flight = None;
+        self.thread_error = None;
+        // A read mark which never arrived is sent again.
+        if let Some(read) = self.read_in_flight.take() {
+            self.last_read_sent.remove(&read.thread_id);
+        }
+        self.call = call::Call::default();
+        self.push_route_in_flight = None;
+        self.forms.drop_flights();
+        self.images.drop_flights();
+        // Nothing answers a question before its thread is read again.
+        self.unread = self.details.keys().cloned().collect();
+        self.list_dirty = true;
+        if let View::Thread(id) = &self.view {
+            self.thread_dirty = Some(id.clone());
+        }
+    }
+
     fn bump_thread_revision(&mut self, thread_id: &str) {
         let rev = self
             .thread_revisions
@@ -408,6 +442,7 @@ impl Host {
         }
         sort_summaries(&mut self.threads);
         let tid = thread.id.clone();
+        self.unread.remove(&tid);
         self.forms.sync(&thread);
         self.details.insert(tid.clone(), thread);
         self.bump_thread_revision(&tid);

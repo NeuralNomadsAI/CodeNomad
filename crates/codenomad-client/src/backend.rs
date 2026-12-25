@@ -98,6 +98,22 @@ impl Backend {
             && self.client.same_connection(&next.client)
     }
 
+    /// Whether `next` reaches this trusted server again. The former connection is revoked as soon as
+    /// its stream drops, so only a mismatch disqualifies it.
+    pub fn same_server(&self, next: &Self) -> bool {
+        let server = self.client.server_identity();
+        !self.client.server_identity_mismatch()
+            && !next.client.server_identity_mismatch()
+            && !next.client.attestation_revoked()
+            && server.is_some()
+            && server == next.client.server_identity()
+    }
+
+    /// Whether `next` binds this conversation again. A replaced server gives the folder a new ID.
+    pub fn same_conversation(&self, next: &Self) -> bool {
+        self.same_server(next) && !self.session.is_empty() && self.session == next.session
+    }
+
     pub fn record_message_created(&self, message_id: &str, created_ms: u64) {
         self.client
             .record_message_created(&self.session, message_id, created_ms);

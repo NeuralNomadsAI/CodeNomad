@@ -4,8 +4,8 @@ use codenomad_client::{TryRecvError, bounded};
 use rune::Tx;
 
 use super::{
-    DictationState, Mode, PendingTranscription, Transcriber,
-    availability::listener,
+    DictationState, Engine, Mode, PendingTranscription, Transcriber,
+    availability::{listener, loaded_capabilities},
     guard::{DictationScope, DraftSnapshot},
     partial::Partial,
     unavailable_reason,
@@ -15,7 +15,8 @@ use crate::{
     platform::{
         self,
         speech::{
-            CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail, choice::Listener,
+            CaptureError, CaptureEvent, LiveTranscription, RecordedAudio, SystemDictation, Tail,
+            choice::Listener,
         },
     },
 };
@@ -26,17 +27,15 @@ fn begin_transcription(
     scope: DictationScope,
     draft_snapshot: DraftSnapshot,
     audio: RecordedAudio,
-    use_hex: bool,
+    engine: Engine,
     send: Option<bool>,
 ) {
-    let transcriber = if use_hex {
-        audio.canonical_wav.then_some(Transcriber::Hex)
-    } else {
-        s.composer
-            .picker
-            .backend()
-            .cloned()
-            .map(Transcriber::Server)
+    let (transcriber, live) = match engine {
+        Engine::Hex => (audio.canonical_wav.then_some(Transcriber::Hex), None),
+        Engine::Server(live) => {
+            let backend = s.composer.picker.backend().cloned();
+            (backend.map(Transcriber::Server), live)
+        }
     };
     let Some(transcriber) = transcriber else {
         s.composer
@@ -57,8 +56,21 @@ fn begin_transcription(
     let wake = s.wake.clone();
 
     platform::spawn(async move {
-        let Some(result) = transcriber.transcribe(audio, &cancelled).await else {
-            return;
+        let mut text = None;
+        if let Some(live) = live {
+            let finish = live.finish(&audio.bytes);
+            let Some(whole) = platform::reads::cancellable(&cancelled, finish).await else {
+                return;
+            };
+            text = whole;
+        }
+        // The recording is uploaded only when the live transcription gave no text.
+        let result = match text {
+            Some(text) => Ok(text),
+            None => match transcriber.transcribe(audio, &cancelled).await {
+                Some(result) => result,
+                None => return,
+            },
         };
         if done.send(result).await.is_ok() {
             wake();
@@ -87,6 +99,17 @@ fn answer_transcription(
         send,
     });
     (s.wake)();
+}
+
+/// The server's live transcription of what `tail` reads, and the words it hears.
+fn live_transcription(s: &State, tail: &Tail) -> Option<(Partial, LiveTranscription)> {
+    if !loaded_capabilities(s)?.supports_live_stt {
+        return None;
+    }
+    let backend = s.composer.picker.backend()?.clone();
+    let (heard, words) = bounded(1);
+    let live = LiveTranscription::start(backend, tail.clone(), heard, s.wake.clone())?;
+    Some((Partial::reading(words), live))
 }
 
 pub(super) fn start_recording(s: &mut State) -> bool {
@@ -130,19 +153,24 @@ pub(super) fn start_recording(s: &mut State) -> bool {
         Ok(handle) => {
             let scope = DictationScope::capture(s);
             let draft_snapshot = DraftSnapshot::capture(s);
-            // Only Hex previews its own audio: the API receives nothing before the stop.
-            s.composer.voice.partial = if use_hex {
-                Partial::local(tail, s.wake.clone())
-            } else {
-                Partial::default()
+            let live = match listener {
+                Listener::Server => live_transcription(s, &tail),
+                // The recognizer keeps the microphone and its audio to itself.
+                Listener::Hex | Listener::System(_) => None,
             };
+            let (partial, engine) = match live {
+                Some((words, live)) => (words, Engine::Server(Some(live))),
+                None if use_hex => (Partial::local(tail, s.wake.clone()), Engine::Hex),
+                None => (Partial::default(), Engine::Server(None)),
+            };
+            s.composer.voice.partial = partial;
             s.composer.voice.dictation = DictationState::Recording {
                 occurrence: Rc::new(()),
                 scope,
                 draft_snapshot,
                 started: false,
                 finishing: false,
-                use_hex,
+                engine,
                 handle,
                 send: None,
             };
@@ -151,7 +179,7 @@ pub(super) fn start_recording(s: &mut State) -> bool {
         Err(CaptureError::PermissionDenied) => {
             s.composer
                 .voice
-                .set_error(Some("promptInput.voiceInput.error.permission"));
+                .set_error(Some(crate::platform::speech::permission_error_key()));
             false
         }
         Err(_) => {
@@ -218,7 +246,7 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
             occurrence,
             scope,
             draft_snapshot,
-            use_hex,
+            engine,
             send,
             ..
         } = std::mem::take(&mut s.composer.voice.dictation)
@@ -227,12 +255,12 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
         s.composer.voice.partial.stop_local();
         match result {
             Ok(audio) => {
-                begin_transcription(s, occurrence, scope, draft_snapshot, audio, use_hex, send)
+                begin_transcription(s, occurrence, scope, draft_snapshot, audio, engine, send)
             }
             Err(CaptureError::PermissionDenied) => {
                 s.composer
                     .voice
-                    .set_error(Some("promptInput.voiceInput.error.permission"));
+                    .set_error(Some(crate::platform::speech::permission_error_key()));
             }
             Err(CaptureError::Empty) => {}
             Err(_) => {

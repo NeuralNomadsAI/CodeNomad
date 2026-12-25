@@ -2,14 +2,13 @@ use crate::{
     missions::{
         directory::Panel,
         one_time::{CreateDraft, CreatePicker, EditDraft},
-        task_rows::role_label,
         view::Scoped,
     },
     model_picker::{
         Highlight,
         mission::{self as model_field, Choices, Field, FieldView, Select},
     },
-    strings::t,
+    strings::{role_label, t},
 };
 use codenomad_client::settings::missions::{
     MissionModelRef, MissionTaskMode, ProfileModel, legal_profile_agents,

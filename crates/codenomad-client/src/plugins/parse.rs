@@ -1,8 +1,8 @@
 //! JSON parsing for plugin controls and native plugin inventory snapshots.
 use super::{
-    ActivationControl, ConfigScope, ConfiguredRule, ConfiguredSource, ControlTarget,
-    ControllingRule, MAX_ITEMS, RuntimeEntry, RuntimeSource, RuntimeState, Scope, ScopeRuleState,
-    Snapshot, location_matches, valid_revision,
+    ActivationControl, ConfigScope, ConfiguredRule, ConfiguredSource, ControlTarget, MAX_ITEMS,
+    RuntimeEntry, RuntimeSource, RuntimeState, Scope, ScopeRuleState, Snapshot, location_matches,
+    valid_revision,
 };
 use crate::history::Result;
 use serde_json::Value;
@@ -201,17 +201,6 @@ fn parse_controls(value: &Value) -> Result<Vec<ActivationControl>> {
             .as_str()
             .and_then(ScopeRuleState::parse)
             .ok_or("Invalid control project state")?;
-        let controlling_rule = item.get("controllingRule").and_then(|rule| {
-            let selector = rule["selector"].as_str().filter(|s| !s.is_empty())?;
-            let enabled = rule["enabled"].as_bool()?;
-            let scope = rule["scope"].as_str().and_then(ConfigScope::parse)?;
-            Some(ControllingRule {
-                selector: selector.to_owned(),
-                enabled,
-                scope,
-                path: rule["path"].as_str().map(str::to_owned),
-            })
-        });
         out.push(ActivationControl {
             id: id.to_owned(),
             runtime,
@@ -219,7 +208,6 @@ fn parse_controls(value: &Value) -> Result<Vec<ActivationControl>> {
             effective,
             global,
             project,
-            controlling_rule,
             orphan: item["orphan"] == Value::Bool(true),
         });
     }

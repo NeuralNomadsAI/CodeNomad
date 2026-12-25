@@ -463,7 +463,7 @@ pub fn view(
                     &a.reasons[&p.id],
                     reject_placeholder,
                     reject_placeholder,
-                    !a.can_reject_permission(),
+                    !a.can_write_reason(),
                     PERMISSION_REJECT_REASON_MAX_LENGTH,
                     crate::screen::edit(&scope, crate::screen::Editor::Reason(id)),
                 ));

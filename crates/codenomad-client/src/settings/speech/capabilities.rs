@@ -56,6 +56,8 @@ pub struct SpeechCapabilities {
     pub configured: bool,
     pub provider: String,
     pub supports_stt: bool,
+    /// The server also transcribes while the user speaks. An older one does not say.
+    pub supports_live_stt: bool,
     pub supports_tts: bool,
     pub supports_streaming_tts: bool,
     pub stt_model: String,
@@ -138,6 +140,10 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("supportsStt")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let supports_live_stt = map
+        .get("supportsLiveStt")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let supports_tts = map
         .get("supportsTts")
         .and_then(Value::as_bool)
@@ -202,6 +208,7 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         configured,
         provider,
         supports_stt,
+        supports_live_stt,
         supports_tts,
         supports_streaming_tts,
         stt_model: map
