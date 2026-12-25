@@ -65,6 +65,29 @@ pub(super) struct ColdSelection {
     pub(super) candidate: Backend,
     pub(super) fence: codenomad_client::backend::HistoryFence,
     pub(super) retried: bool,
+    /// A restored conversation asked again: it opens whatever that read finds.
+    pub(super) restored: bool,
+}
+
+impl ColdSelection {
+    /// A selection with nothing read yet: its placement is still to be asked.
+    pub(super) fn unread(candidate: Backend, id: String, title: String) -> Self {
+        Self {
+            id,
+            title,
+            stamp: super::bounded(1).1,
+            window: None,
+            fast_tail: None,
+            warm: None,
+            warm_from_cache: false,
+            preview_suppressed: false,
+            undo: None,
+            fence: candidate.history_fence(),
+            candidate,
+            retried: false,
+            restored: false,
+        }
+    }
 }
 
 pub(super) struct ColdHistory {
@@ -233,8 +256,17 @@ impl ColdSelection {
         self.fence.placement_current()
     }
 
+    /// A click asks again under an outdated proof; a restored conversation already did.
+    pub(super) fn needs_retry(&self) -> bool {
+        !self.restored && !self.placement_current()
+    }
+
     pub(super) fn confirmed(self, backend: &Backend) -> Option<ColdHistory> {
-        if self.id != backend.session || !self.fence.matches_backend_connection(backend) {
+        // A restored conversation read in vain twice opens without that proof.
+        if self.id != backend.session
+            || !self.fence.matches_backend_connection(backend)
+            || self.restored && !self.placement_current()
+        {
             return None;
         }
         let reusable = self.fence.history_current();
@@ -310,8 +342,6 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
         .connection
         .clone()
         .unwrap_or_else(|| Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
-    let fence = candidate.history_fence();
-    let (_stamp_out, stamp) = super::bounded(1);
     let occurrence = l.next_selection_occurrence();
     let connection_generation = l.connection_generation;
     l.pending_connection_generation = connection_generation;
@@ -319,20 +349,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
         occurrence,
         ticket,
         connection_generation,
-        cold: Some(ColdSelection {
-            id: id.into(),
-            title: title.into(),
-            stamp,
-            window: None,
-            fast_tail: None,
-            warm: None,
-            warm_from_cache: false,
-            preview_suppressed: false,
-            undo: None,
-            candidate,
-            fence,
-            retried: false,
-        }),
+        cold: Some(ColdSelection::unread(candidate, id.into(), title.into())),
         close_mission_reader: false,
         mission_navigation: None,
         rebinding_failed: false,

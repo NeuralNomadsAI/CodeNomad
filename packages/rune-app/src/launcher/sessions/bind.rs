@@ -140,6 +140,9 @@ pub(crate) fn bind_restored(
     proof: PlacementProof,
     tx: &mut Tx,
 ) {
+    if proof.as_ref().is_some_and(|(fence, _)| !fence.is_current()) {
+        return super::select::reread_restored(s, b.session, title);
+    }
     bind_at(
         s,
         b,
