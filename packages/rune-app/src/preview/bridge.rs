@@ -266,16 +266,6 @@ pub(super) fn route(expected_base: &str, comment_mode: bool, data: &Value) -> Op
     }
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(super) fn accepts_session(
-    platform_session: &str,
-    active_session: Option<&str>,
-    shown: bool,
-    has_conflict: bool,
-) -> bool {
-    shown && !has_conflict && active_session == Some(platform_session)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,10 +298,6 @@ mod tests {
             route(&scope.base, true, &selection),
             Some(Message::Select(target)) if target.label.as_deref() == Some("Save")
         ));
-        assert!(accepts_session("ses_a", Some("ses_a"), true, false));
-        assert!(!accepts_session("ses_a", Some("ses_b"), true, false));
-        assert!(!accepts_session("ses_a", Some("ses_a"), false, false));
-        assert!(!accepts_session("ses_a", Some("ses_a"), true, true));
     }
 
     #[test]

@@ -21,3 +21,8 @@ fn test_state() -> State {
     s.screen = crate::Screen::Chat { launcher: None };
     s
 }
+
+/// The page of the window without project tabs.
+fn direct() -> PreviewKey {
+    PreviewKey::new("direct", "direct-session")
+}

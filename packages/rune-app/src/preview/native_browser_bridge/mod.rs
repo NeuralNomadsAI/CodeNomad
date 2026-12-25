@@ -1,4 +1,4 @@
-//! Private parent-channel requests for Rune's session-owned native previews.
+//! Hold-channel commands for Rune's native previews, each for the page of its hold's tab.
 mod dispatch;
 mod document;
 mod poll;
@@ -13,7 +13,7 @@ use poll::allows_workspace;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -25,7 +25,7 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use serde_json::Value;
 
 use super::{
-    PlatformHost, PreviewHost, ViewKind, native_browser_hold,
+    PlatformHost, PreviewHost, PreviewKey, ViewKind, native_browser_hold,
     native_browser_page::{self, PageBegin, PageRunner},
     native_browser_upload,
 };
@@ -34,6 +34,8 @@ use crate::{State, backend::Backend};
 const CAPACITY: usize = 32;
 type Reply = Result<Value, String>;
 type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
+/// The tab and binding of the hold that received a command.
+type Holder = (String, Backend);
 
 enum Message {
     Request(Request),
@@ -43,7 +45,7 @@ enum Message {
 enum PageStep {
     Begin {
         params: Value,
-        binding: Option<Backend>,
+        holder: Holder,
         expires: Instant,
         cancelled: Cancelled,
         reply: Sender<Result<(u64, PageBegin), String>>,
@@ -81,7 +83,7 @@ enum PageStep {
 struct Request {
     method: String,
     params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
     reply: Sender<Reply>,
@@ -100,20 +102,10 @@ impl Request {
 #[derive(Clone)]
 pub(super) struct Delivery(Sender<Message>, Wake);
 
-static CHANNEL: Mutex<Option<Delivery>> = Mutex::new(None);
-
-pub(crate) fn accept(method: &str, params: Value, expires: Instant, cancelled: Cancelled) -> Reply {
-    let delivery = CHANNEL
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("Browser preview window is unavailable")?;
-    crate::platform::block_on(submit(&delivery, method, params, None, expires, cancelled))
-}
-
 impl Delivery {
     pub(super) async fn from_relay(
         &self,
+        tab: &str,
         backend: &Backend,
         command: &Value,
         stopped: Receiver<()>,
@@ -133,7 +125,7 @@ impl Delivery {
             self,
             method,
             command["params"].clone(),
-            Some(backend.clone()),
+            (tab.to_owned(), backend.clone()),
             expires,
             Arc::new(move || stopped.is_closed()),
         )
@@ -145,7 +137,7 @@ async fn submit(
     delivery: &Delivery,
     method: &str,
     mut params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
 ) -> Reply {
@@ -164,7 +156,7 @@ async fn submit(
             sender,
             wake,
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             dropped,
@@ -177,7 +169,7 @@ async fn submit(
         .try_send(Message::Request(Request {
             method: method.to_owned(),
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             reply,
@@ -196,7 +188,7 @@ struct BridgeRunner {
     sender: Sender<Message>,
     wake: Wake,
     params: Value,
-    binding: Option<Backend>,
+    holder: Holder,
     expires: Instant,
     cancelled: Cancelled,
     dropped: Arc<AtomicBool>,
@@ -247,7 +239,7 @@ impl PageRunner for BridgeRunner {
             .round_trip(
                 PageStep::Begin {
                     params: self.params.clone(),
-                    binding: self.binding.clone(),
+                    holder: self.holder.clone(),
                     expires: self.expires,
                     cancelled: self.cancelled.clone(),
                     reply,
@@ -353,7 +345,7 @@ impl PageRunner for BridgeRunner {
 pub(super) struct Bridge {
     delivery: Delivery,
     inbox: Receiver<Message>,
-    sessions: HashMap<String, Work>,
+    pages: HashMap<PreviewKey, Work>,
     next_lease: u64,
 }
 
@@ -366,9 +358,9 @@ struct Work {
 struct Lease {
     id: u64,
     params: Value,
-    binding: Backend,
+    holder: Holder,
     view: View,
-    session: String,
+    page: PreviewKey,
     registration: String,
     document: String,
     expires: Instant,
@@ -417,7 +409,7 @@ struct Navigation {
     request: Request,
     kind: NavKind,
     view: View,
-    session: String,
+    page: PreviewKey,
     registration: String,
     first_navigation: u64,
     initial_revision: u64,
@@ -453,15 +445,15 @@ impl View {
     }
 }
 
-/// The request's binding and view: the floating window serves its session first.
-/// Never falls back to the owner preview if `params["target"]` names a missing, malformed, or
+/// The request's binding, view and page, always the page of the holder's tab.
+/// Never falls back to the root view if `params["target"]` names a missing, malformed, or
 /// proxied child registration.
 fn route(
     s: &State,
     params: &Value,
-    binding: Option<&Backend>,
-) -> Result<(Backend, View, String), &'static str> {
-    let Some((backend, owner, tab)) = owner_route(s, params, binding) else {
+    holder: &Holder,
+) -> Result<(Backend, View, PreviewKey), &'static str> {
+    let Some((backend, root, page)) = root_route(s, params, holder) else {
         return Err("No connected desktop window has the owning project tab");
     };
     if let Some(raw_target) = params.get("target").filter(|v| !v.is_null()) {
@@ -472,7 +464,7 @@ fn route(
         else {
             return Err("Browser preview target changed");
         };
-        let Some(host) = platform(s, &owner, &backend.session) else {
+        let Some(host) = platform(s, &root, &page) else {
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
@@ -485,45 +477,40 @@ fn route(
                     (
                         backend,
                         View::Popup {
-                            floating: owner == View::Floating,
+                            floating: root == View::Floating,
                             registration: registration.to_owned(),
                         },
-                        tab,
+                        page,
                     )
                 })
                 .ok_or("Browser preview target changed");
         }
     }
-    Ok((backend, owner, tab))
+    Ok((backend, root, page))
 }
 
-fn owner_route(
+fn root_route(
     s: &State,
     params: &Value,
-    binding: Option<&Backend>,
-) -> Option<(Backend, View, String)> {
+    (tab, bound): &Holder,
+) -> Option<(Backend, View, PreviewKey)> {
     let session = params["sessionID"].as_str()?;
+    let page = PreviewKey::new(tab.as_str(), session);
     let matches = |b: &Backend| {
         b.session == session
             && allows_workspace(params, &b.workspace)
-            && binding.map_or_else(
-                || !b.client.relayed(),
-                |bound| native_browser_hold::same_target(bound, b),
-            )
+            && native_browser_hold::same_target(bound, b)
     };
-    if let Some(backend) = super::detached::hold_target(s).filter(matches) {
-        return Some((
-            backend,
-            View::Floating,
-            s.preview.detached.as_ref()?.tab_key.clone(),
-        ));
+    if s.preview.detached.as_ref().is_some_and(|d| d.page == page) {
+        let backend = super::detached::hold_target(s).filter(matches)?;
+        return Some((backend, View::Floating, page));
     }
-    native_browser_hold::docked_target(s, session, matches).map(|(b, tab)| (b, View::Main, tab))
+    native_browser_hold::docked_target(s, &page, matches).map(|b| (b, View::Main, page))
 }
 
-fn platform<'a>(s: &'a State, view: &View, session: &str) -> Option<&'a PlatformHost> {
+fn platform<'a>(s: &'a State, view: &View, page: &PreviewKey) -> Option<&'a PlatformHost> {
     match view {
-        View::Main => super::native_browser_views::platform(s, session),
+        View::Main => super::native_browser_views::platform(s, page),
         View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
         View::Popup {
             floating,
@@ -534,14 +521,18 @@ fn platform<'a>(s: &'a State, view: &View, session: &str) -> Option<&'a Platform
             } else {
                 View::Main
             };
-            platform(s, &owner, session)?.popup(registration)
+            platform(s, &owner, page)?.popup(registration)
         }
     }
 }
 
-fn platform_mut<'a>(s: &'a mut State, view: &View, session: &str) -> Option<&'a mut PlatformHost> {
+fn platform_mut<'a>(
+    s: &'a mut State,
+    view: &View,
+    page: &PreviewKey,
+) -> Option<&'a mut PlatformHost> {
     match view {
-        View::Main => super::native_browser_views::platform_mut(s, session),
+        View::Main => super::native_browser_views::platform_mut(s, page),
         View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
         View::Popup {
             floating,
@@ -552,31 +543,33 @@ fn platform_mut<'a>(s: &'a mut State, view: &View, session: &str) -> Option<&'a 
             } else {
                 View::Main
             };
-            platform_mut(s, &owner, session)?.popup_mut(registration)
+            platform_mut(s, &owner, page)?.popup_mut(registration)
         }
     }
 }
 
-fn doc_text<'a>(s: &State, view: &View, session: &str, raw: &'a str) -> std::borrow::Cow<'a, str> {
-    platform(s, view, session).map_or(raw.into(), |platform| platform.document().text(raw))
+fn doc_text<'a>(
+    s: &State,
+    view: &View,
+    page: &PreviewKey,
+    raw: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    platform(s, view, page).map_or(raw.into(), |platform| platform.document().text(raw))
 }
 
-fn is_target(s: &State, view: &View, session: &str) -> bool {
-    platform(s, view, session).is_some_and(|platform| {
-        platform.active_key() == Some(&(ViewKind::WebPreview, session.to_owned()))
+fn is_target(s: &State, view: &View, page: &PreviewKey) -> bool {
+    platform(s, view, page).is_some_and(|platform| {
+        platform.active_key() == Some(&(ViewKind::WebPreview, page.clone()))
     })
 }
 
 impl Bridge {
     pub(super) fn attach(wake: Wake) -> Self {
         let (sender, inbox) = bounded(CAPACITY);
-        let delivery = Delivery(sender, wake);
-        *CHANNEL.lock().unwrap() = Some(delivery.clone());
-        crate::platform::host::register_browser_bridge(accept);
         Self {
-            delivery,
+            delivery: Delivery(sender, wake),
             inbox,
-            sessions: HashMap::new(),
+            pages: HashMap::new(),
             next_lease: 0,
         }
     }
@@ -585,27 +578,14 @@ impl Bridge {
         self.delivery.clone()
     }
 
-    pub(super) fn holds_session(&self, session: &str) -> bool {
-        self.sessions.get(session).is_some_and(|work| {
+    pub(super) fn holds_page(&self, page: &PreviewKey) -> bool {
+        self.pages.get(page).is_some_and(|work| {
             work.flight.is_some() || work.lease.as_ref().is_some_and(Lease::live)
         })
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
-        !self.sessions.is_empty()
-    }
-}
-
-impl Drop for Bridge {
-    fn drop(&mut self) {
-        self.inbox.close();
-        let mut channel = CHANNEL.lock().unwrap();
-        if channel
-            .as_ref()
-            .is_some_and(|delivery| delivery.0.is_closed())
-        {
-            channel.take();
-        }
+        !self.pages.is_empty()
     }
 }

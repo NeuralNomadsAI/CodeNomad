@@ -162,7 +162,6 @@ pub(crate) fn preview_hooks() -> crate::preview::WorkspaceHooks {
             target_os = "linux"
         ))]
         draft_changed,
-        select_tab: select,
         close_tab: close,
     }
 }

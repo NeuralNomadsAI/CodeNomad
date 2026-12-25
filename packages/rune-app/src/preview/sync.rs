@@ -7,8 +7,8 @@
 ))]
 use super::comment;
 use super::{
-    PreviewHost, ViewKind, active_session_id, active_tab_key, is_active_sidecar, is_occluded,
-    is_showing_for_active_session, owns_session_preview, viewport_picker,
+    PreviewHost, PreviewKey, ViewKind, active_page, is_active_sidecar, is_occluded,
+    is_showing_for_active_session, viewport_picker,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use super::{SessionPreview, detached, native_browser_views};
@@ -50,7 +50,7 @@ pub(super) fn clip_to_stack(
     (width > 0.0 && height > 0.0).then_some([left, top, width, height])
 }
 
-/// Synchronize the native child WebView2 (or WASM iframe) with current ownership, bounds, and occlusion.
+/// Synchronize the native child WebView2 (or WASM iframe) with the current page, bounds, and occlusion.
 pub(crate) fn sync(s: &mut State) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached::sync(s);
@@ -67,7 +67,7 @@ pub(crate) fn sync(s: &mut State) {
         (!sidecar.current_url.is_empty()).then(|| {
             (
                 ViewKind::SideCar,
-                sidecar.platform_key(),
+                PreviewKey::sidecar(sidecar.platform_key()),
                 sidecar.current_url.clone(),
                 remote,
                 (!remote).then(|| (sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
@@ -76,16 +76,15 @@ pub(crate) fn sync(s: &mut State) {
     } else if !s.launcher_replaces_project()
         && crate::launcher::pending_selection(s).is_none()
         && is_showing_for_active_session(s)
-        && let Some(session_id) = active_session_id(s)
-        && owns_session_preview(s, &session_id, &active_tab_key(s))
-        && let Some(entry) = s.preview.sessions.get(&session_id)
+        && let Some(page) = active_page(s)
+        && let Some(entry) = s.preview.sessions.get(&page)
     {
         if !entry.can_navigate_resolved() {
             None
         } else {
             Some((
                 ViewKind::WebPreview,
-                session_id,
+                page,
                 entry.resolved_url.clone(),
                 entry.restricted,
                 None,
@@ -95,7 +94,7 @@ pub(crate) fn sync(s: &mut State) {
         None
     };
 
-    let Some((kind, id, url, restricted, sidecar_auth)) = desired else {
+    let Some((kind, key, url, restricted, sidecar_auth)) = desired else {
         #[cfg(target_arch = "wasm32")]
         s.preview.platform.set_comment_mode(false);
         s.preview.platform.hide();
@@ -114,7 +113,7 @@ pub(crate) fn sync(s: &mut State) {
     let preset = if kind == ViewKind::WebPreview {
         s.preview
             .sessions
-            .get(&id)
+            .get(&key)
             .map(|entry| entry.viewport)
             .unwrap_or_default()
     } else {
@@ -125,17 +124,17 @@ pub(crate) fn sync(s: &mut State) {
     let session_error = kind == ViewKind::WebPreview
         && s.preview
             .sessions
-            .get(&id)
+            .get(&key)
             .is_some_and(|entry| entry.error.is_some());
     if !occluded {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        native_browser_views::select(s, kind, &id);
+        native_browser_views::select(s, kind, &key);
         let auth_ref = sidecar_auth
             .as_ref()
             .map(|(backend, prefix)| (backend, prefix.as_str()));
         if kind == ViewKind::WebPreview
-            && !s.preview.is_target(kind, &id)
-            && let Some(entry) = s.preview.sessions.get_mut(&id)
+            && !s.preview.is_target(kind, &key)
+            && let Some(entry) = s.preview.sessions.get_mut(&key)
         {
             entry.native_history_known = false;
             #[cfg(target_arch = "wasm32")]
@@ -146,10 +145,10 @@ pub(crate) fn sync(s: &mut State) {
             }
         }
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        let site = s.preview.sessions.get(&id).and_then(SessionPreview::site);
+        let site = s.preview.sessions.get(&key).and_then(SessionPreview::site);
         s.preview.platform.ensure(
             s.preview.window.as_ref(),
-            (kind, id),
+            (kind, key),
             &url,
             restricted,
             auth_ref,

@@ -31,7 +31,6 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 - Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
-- Başka bir sekme aynı konuşmanın önizlemesini gösteriyorsa **Sekmeye git** seçeneğini veya onu taşımak için **Burada aç** seçeneğini seçin.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.

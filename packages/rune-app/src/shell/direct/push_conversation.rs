@@ -75,7 +75,7 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
         {
             let tab = crate::preview::active_tab_key(s);
             let link = goal.link.as_deref();
-            crate::preview::open_session_preview(s, &goal.session, &tab, link, None, tx);
+            crate::preview::open_session_preview(s, &goal.session, &tab, link, tx);
             return true;
         }
         if !crate::workspace::can_change_session(s) {

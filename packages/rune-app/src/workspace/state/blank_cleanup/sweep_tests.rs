@@ -151,10 +151,11 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             tab.idle_markers.observe_idle("ses_blank", Some(None), 1.0);
             ui.entries.push(tab);
         }
-        state
-            .preview
-            .owners
-            .request("ses_blank", "main", "renewed", None);
+        let renewed = crate::preview::PreviewKey::new("renewed", "ses_blank");
+        state.preview.sessions.insert(
+            renewed.clone(),
+            crate::preview::SessionPreview::new("https://example.test/".into(), false),
+        );
         if let Some(ui) = &mut state.workspace
             && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
         {
@@ -223,7 +224,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             .map(|row| row.id.as_str())
             .collect();
         assert_eq!(ids, ["ses_new", "ses_draft", "ses_used"]);
-        assert!(rt.state.preview.owners.get("ses_blank").is_none());
+        assert!(!rt.state.preview.sessions.contains_key(&renewed));
         let tabs = &rt.state.workspace.as_ref().unwrap().entries;
         for tab in &tabs[1..] {
             let retained = matches!(tab.key.as_str(), "other" | "unknown");

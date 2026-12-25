@@ -243,7 +243,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         None
     };
     if let Some((session_id, tab_key)) = pending_preview {
-        crate::preview::open_session_preview(s, &session_id, &tab_key, None, None, tx);
+        crate::preview::open_session_preview(s, &session_id, &tab_key, None, tx);
         changed = true;
     }
     changed || became_ready || error != previous_error

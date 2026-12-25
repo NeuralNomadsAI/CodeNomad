@@ -31,7 +31,6 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 - Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
-- Zeigt ein anderer Tab die Vorschau derselben Unterhaltung, wählen Sie **Zur Registerkarte** oder **Hier öffnen**, um sie zu verschieben.
 - Auf einem anderen Gerät öffnet die Vorschau-Schaltfläche die Seite, die die CodeNomad-App auf dem Computer des Servers für diese Unterhaltung anzeigt, falls es eine gibt. Die Seite wird getrennt geladen: Was Sie auf einer Seite eingeben, erscheint nicht auf der anderen, und Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.
 - Im Browser muss eine Website, die das Einbetten in eine andere Seite verweigert, in einem eigenen Tab geöffnet werden.

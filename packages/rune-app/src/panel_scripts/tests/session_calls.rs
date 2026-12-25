@@ -69,41 +69,6 @@ fn cited_prefill_cannot_edit_the_next_conversations_draft() {
 }
 
 #[test]
-fn a_preview_link_does_not_report_success_when_another_tab_owns_it() {
-    platform::block_on(async {
-        let mut http = Http::new().await;
-        http.backend.session = "direct-session".into();
-        let mut s = mounted(
-            &http,
-            "panel.links",
-            r#"
-            const cn = require("@codenomad");
-            let result = "";
-            module.exports = {
-                open() { cn.links.open({preview:"https://example.test/new"}).then(v => result = String(v)); },
-                result() { return result; },
-                render() { return null; }
-            };
-        "#,
-        );
-        let sid = crate::preview::active_session_id(&s).unwrap();
-        s.preview.owners.request(&sid, "main", "other-tab", None);
-        s.preview.sessions.insert(
-            sid.clone(),
-            crate::preview::SessionPreview::new("https://example.test/old".into(), false),
-        );
-        script(&s).call("open", []).unwrap();
-        let status = result(&mut s).await;
-        assert!(crate::preview::conflict_for_active(&s).is_some());
-        assert_eq!(
-            s.preview.sessions[&sid].target_url,
-            "https://example.test/old"
-        );
-        assert_eq!(status, "unavailable");
-    });
-}
-
-#[test]
 fn a_late_http_frame_cannot_replace_the_newer_displayed_frame() {
     platform::block_on(async {
         let http = Http::new().await;

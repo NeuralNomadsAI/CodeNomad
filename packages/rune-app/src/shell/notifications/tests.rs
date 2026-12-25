@@ -440,13 +440,12 @@ mod navigation {
 
     fn preview_chat() -> (State, Target) {
         let (mut s, target) = chat(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        let page = crate::preview::PreviewKey::new(target.tab.clone().unwrap(), &*target.session);
         s.preview.sessions.insert(
-            target.session.clone(),
+            page.clone(),
             crate::preview::SessionPreview::new("http://127.0.0.1:9/".into(), false),
         );
-        s.preview
-            .shown
-            .insert((target.tab.clone().unwrap(), target.session.clone()));
+        s.preview.shown.insert(page);
         assert!(crate::preview::is_showing_for_active_session(&s));
         (s, target)
     }

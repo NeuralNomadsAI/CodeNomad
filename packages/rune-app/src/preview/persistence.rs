@@ -38,11 +38,11 @@ pub(crate) fn history_key(session: &str, source: Option<&ServerSource>) -> Optio
 pub(crate) fn snapshot_entries(host: &super::Host) -> Vec<SavedSession> {
     let mut candidates: Vec<(String, u64, &BrowserHistory)> =
         Vec::with_capacity(host.sessions.len() + host.saved_histories.len());
-    for (session_id, preview) in &host.sessions {
+    for (page, preview) in &host.sessions {
         if !preview.history.is_empty()
-            && let Some(key) = history_key(session_id, preview.source.as_ref())
+            && let Some(key) = history_key(&page.session, preview.source.as_ref())
         {
-            let updated_at = host.history_touched.get(session_id).copied().unwrap_or(0);
+            let updated_at = host.history_touched.get(page).copied().unwrap_or(0);
             candidates.push((key, updated_at, &preview.history));
         }
     }
@@ -52,6 +52,9 @@ pub(crate) fn snapshot_entries(host: &super::Host) -> Vec<SavedSession> {
         }
     }
     candidates.sort_by(|a, b| Reverse(a.1).cmp(&Reverse(b.1)).then_with(|| a.0.cmp(&b.0)));
+    // Tabs showing one conversation share its entry: the last to navigate writes it.
+    let mut seen = HashSet::new();
+    candidates.retain(|(key, ..)| seen.insert(key.clone()));
     candidates.truncate(MAX_SESSIONS);
     candidates
         .into_iter()
@@ -174,7 +177,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<(String, BrowserHistory, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preview::{Host, SessionPreview};
+    use crate::preview::{Host, PreviewKey, SessionPreview};
     use serde_json::json;
 
     #[test]
@@ -295,18 +298,20 @@ mod tests {
         ]);
 
         let mut host = Host::new(crate::workspace::preview_hooks());
+        let live = PreviewKey::new("direct", "ses_live");
+        let direct = PreviewKey::new("direct", "direct-session");
         host.sessions.insert(
-            "ses_live".into(),
+            live.clone(),
             SessionPreview::new("http://localhost:9999/live".into(), false),
         );
         host.hydrate_history(&bytes);
         assert_eq!(host.history_revision(), 0);
         assert_eq!(
-            host.sessions["ses_live"].target_url,
+            host.sessions[&live].target_url,
             "http://localhost:9999/live"
         );
         // Unopened saved histories remain lightweight until a session actually opens its preview.
-        assert!(!host.sessions.contains_key("direct-session"));
+        assert!(!host.sessions.contains_key(&direct));
         assert!(host.saved_histories.contains_key("direct-session"));
         let saved = snapshot_entries(&host);
         assert!(
@@ -324,10 +329,10 @@ mod tests {
             let mut s = crate::init();
             s.screen = crate::Screen::Chat { launcher: None };
             s.preview.hydrate_history(&bytes);
-            assert!(!s.preview.sessions.contains_key("direct-session"));
+            assert!(!s.preview.sessions.contains_key(&direct));
             let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(true, 1.0));
             rt.update(|s, tx| {
-                open_session_preview(s, "direct-session", "direct", None, None, tx);
+                open_session_preview(s, "direct-session", "direct", None, tx);
                 sync(s);
             });
             assert!(
@@ -336,7 +341,7 @@ mod tests {
                     .saved_histories
                     .contains_key("direct-session")
             );
-            let entry = &rt.state.preview.sessions["direct-session"];
+            let entry = &rt.state.preview.sessions[&direct];
             assert_eq!(entry.target_url, "http://localhost:4173/two");
             assert_eq!(entry.resolved_url, "http://localhost:4173/two");
             assert!(!entry.restricted);

@@ -491,7 +491,7 @@ attestation; an identity mismatch blocks it. Unbound tabs use the
 In the [sweep fixture](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs),
 `peer` and `renewed` lose `ses_blank`. A different server and a separate
 connection with only the URL in common keep their rows, activity markers
-and visit history. Check the [preview owner](BROWSER_AUTOMATION.md#the-preview-owner-during-blank-session-cleanup)
+and visit history. Check [which pages close](BROWSER_AUTOMATION.md#which-pages-a-deleted-conversation-closes)
 separately.
 
 ### Cleanup stops before the first POST
@@ -777,7 +777,7 @@ to see which draft appears first and where to find the other.
 An active editor can defer transfer until leaving the conversation.
 The [window queue](../packages/rune-app/src/workspace/state/drafts/deletion.rs)
 keeps the originating project for draft recovery and the stream's server
-for [preview ownership](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
+for [preview pages](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
 When unselecting or switching conversations, or closing a tab and keeping
 its drafts, Rune drains queued confirmations and captures the draft state
 before processing deletion recovery. This keeps a confirmed prompt from

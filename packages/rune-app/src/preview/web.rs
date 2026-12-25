@@ -2,6 +2,7 @@
 mod bridge;
 
 use super::{
+    PreviewKey,
     bridge::{FrameScope, Message},
     host_common::{PreviewHost, ViewKind},
     viewport_picker::{Frame, Preset},
@@ -22,7 +23,7 @@ fn sandbox(retain_origin: bool) -> &'static str {
 
 #[derive(Default)]
 pub(super) struct PlatformHost {
-    active_key: Option<(ViewKind, String)>,
+    active_key: Option<(ViewKind, PreviewKey)>,
     active_restricted: bool,
     iframe: Option<HtmlIFrameElement>,
     current_src: String,
@@ -38,7 +39,7 @@ impl PreviewHost for PlatformHost {
         self.iframe.is_some() && self.unavailable_key.is_none()
     }
 
-    fn active_key(&self) -> Option<&(ViewKind, String)> {
+    fn active_key(&self) -> Option<&(ViewKind, PreviewKey)> {
         self.active_key.as_ref()
     }
 
@@ -95,7 +96,7 @@ impl PlatformHost {
     pub(super) fn ensure(
         &mut self,
         _window: Option<&WindowHandle>,
-        key: (ViewKind, String),
+        key: (ViewKind, PreviewKey),
         url: &str,
         restricted: bool,
         _sidecar_auth: Option<(&Backend, &str)>,

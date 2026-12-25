@@ -131,8 +131,9 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     );
 
     // Disable restore via switch -> writes restore-enabled.json = false and suppresses future saves.
+    let disabled = crate::preview::PreviewKey::new("tab-0", "ses_disabled");
     rt.state.preview.sessions.insert(
-        "ses_disabled".into(),
+        disabled.clone(),
         crate::preview::SessionPreview::new("https://example.test/disabled".into(), false),
     );
     pref_rt.frame(0.02);
@@ -155,7 +156,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     }
     assert!(!rt.state.workspace.as_ref().unwrap().restore_enabled());
     assert!(!crate::platform::block_on(store.restore_enabled()).unwrap());
-    assert!(!rt.state.preview.sessions.contains_key("ses_disabled"));
+    assert!(!rt.state.preview.sessions.contains_key(&disabled));
 
     // Normal quit after Clear (even if Restore is re-enabled then cleared) never rewrites state.json.
     pref_rt.frame(0.02);
@@ -171,16 +172,16 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     // Insert a live file draft before Clear, clear, then exit without further edits:
     // state.json stays absent while the live unsaved file draft is flushed on exit instead of lost.
     rt.state.documents.insert_test_file_draft("a.rs", "draft");
+    let open = crate::preview::PreviewKey::new("tab-0", "ses_open");
     for id in ["ses_closed", "ses_open"] {
-        rt.state.preview.sessions.insert(
-            id.into(),
-            crate::preview::SessionPreview::new(format!("https://example.test/{id}"), false),
-        );
+        let mut page =
+            crate::preview::SessionPreview::new(format!("https://example.test/{id}"), false);
+        page.open = id == "ses_open";
+        rt.state
+            .preview
+            .sessions
+            .insert(crate::preview::PreviewKey::new("tab-0", id), page);
     }
-    rt.state
-        .preview
-        .owners
-        .request("ses_open", "main", "tab-0", None);
     rt.state.preview.mark_history_dirty_if_nonempty();
     let history_path = root.join("preview-history.json");
     let entries = crate::preview::persistence::snapshot_entries(&rt.state.preview);
@@ -197,7 +198,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     rt.state
         .preview
         .sessions
-        .get_mut("ses_open")
+        .get_mut(&open)
         .unwrap()
         .history
         .visit("https://example.test/next");
@@ -242,7 +243,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     rt.state
         .preview
         .sessions
-        .get_mut("ses_open")
+        .get_mut(&open)
         .unwrap()
         .history
         .visit("https://example.test/last");

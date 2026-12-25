@@ -29,16 +29,14 @@ fn late_deletion_only_releases_the_preview_on_the_originating_server() {
         ui.entries.push(other);
         ui.active = 1;
         s.screen.launcher_mut().unwrap().connection = Some(target);
-        s.preview.owners.request(session, "main", "other", None);
-        s.preview.sessions.insert(
-            session.into(),
-            crate::preview::SessionPreview::new("https://example.test/".into(), false),
-        );
+        let page = crate::preview::PreviewKey::new("other", session);
+        let mut entry = crate::preview::SessionPreview::new("https://example.test/".into(), false);
+        entry.open = true;
+        s.preview.sessions.insert(page.clone(), entry);
 
         deleted();
         crate::workspace::state::drafts::drain_window_deleted_sessions(&mut s);
-        assert_eq!(s.preview.owners.get(session).is_some(), !same_server);
-        assert_eq!(s.preview.sessions.contains_key(session), !same_server);
+        assert_eq!(s.preview.sessions.contains_key(&page), !same_server);
     }
 }
 

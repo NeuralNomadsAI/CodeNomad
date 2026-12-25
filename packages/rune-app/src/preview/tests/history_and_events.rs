@@ -85,7 +85,8 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
     let mut entry = SessionPreview::new("https://app.test/a".into(), true);
     entry.proxy_token = Some("fixture".into());
     entry.resolved_url = "https://host.test/previews/fixture/a".into();
-    s.preview.sessions.insert("session".into(), entry);
+    let page = direct();
+    s.preview.sessions.insert(page.clone(), entry);
     let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
     let content = "https://host.test/previews/fixture/b?q=1#item";
     let logical = "https://app.test/b?q=1#item";
@@ -97,7 +98,7 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
         rt.update(|s, tx| {
             apply_session_events(
                 s,
-                "session",
+                &page,
                 vec![
                     WebViewEvent::SourceChanged(source.into()),
                     WebViewEvent::HistoryChanged {
@@ -108,22 +109,22 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
                 tx,
             );
         });
-        let entry = &rt.state.preview.sessions["session"];
+        let entry = &rt.state.preview.sessions[&page];
         assert_eq!(entry.resolved_url, content);
         assert_eq!(entry.address.text, logical);
         assert_eq!(entry.target_url, logical);
         assert_eq!(entry.history.current(), Some(logical));
     }
-    let entry = rt.state.preview.sessions.get_mut("session").unwrap();
+    let entry = rt.state.preview.sessions.get_mut(&page).unwrap();
     assert_eq!(entry.history.back(), Some("https://app.test/a"));
 }
 
 #[test]
 fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
     let mut s = test_state();
-    let session = "direct-session";
+    let page = direct();
     s.preview.sessions.insert(
-        session.into(),
+        page.clone(),
         SessionPreview::new("https://example.test/start".into(), false),
     );
     let sidecar = SideCar {
@@ -148,7 +149,7 @@ fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
             // flights) or mask the active WebView behind a persistent error banner.
             apply_session_events(
                 s,
-                session,
+                &page,
                 vec![
                     WebViewEvent::NavigationStarting("https://example.test/404".into()),
                     WebViewEvent::NavigationCompleted {
@@ -160,7 +161,7 @@ fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
                 ],
                 tx,
             );
-            let entry = &s.preview.sessions[session];
+            let entry = &s.preview.sessions[&page];
             assert!(!entry.loading);
             assert!(entry.error.is_none());
             assert!(entry.native_can_back);

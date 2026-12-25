@@ -1,6 +1,6 @@
-//! A session's Web preview in its own window owned by the main window. It stays bound to its
-//! session (and remains that session's browser-automation target) while the main window shows
-//! any conversation; closing the window closes the preview.
+//! A tab's Web preview page in its own window owned by the main window. It stays that tab's page
+//! (and the browser-automation target of its conversation there) while the main window shows
+//! anything else; closing the window closes the preview.
 //!
 //! One window serves the whole run (`keep_running`): docking the preview back hides it, so
 //! `on_close` distinguishes a failed first open from the person closing it.
@@ -16,7 +16,7 @@ pub(super) use lifecycle::{closed, poll, sync, take};
 pub(crate) use lifecycle::{detach_active, redock};
 pub(super) use view::{navigate, view};
 
-use super::{PlatformHost, PreviewHost, ViewKind};
+use super::{PlatformHost, PreviewHost, PreviewKey, ViewKind};
 use crate::{State, backend::Backend};
 use rune::WindowHandle;
 
@@ -27,8 +27,7 @@ enum Transfer {
 }
 
 pub(crate) struct Detached {
-    pub(super) session_id: String,
-    pub(super) tab_key: String,
+    pub(super) page: PreviewKey,
     workspace_id: Option<String>,
     window: WindowHandle,
     visible: bool,
@@ -36,7 +35,7 @@ pub(crate) struct Detached {
     pub(super) platform: PlatformHost,
     /// Until the destination and controller are ready the guest keeps its old parent.
     pending: Option<Transfer>,
-    next_detach: Option<(String, String)>,
+    next_detach: Option<PreviewKey>,
     /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
     /// the main window shows.
     connection: Option<Backend>,
@@ -63,34 +62,8 @@ pub(super) fn is_native_visible(s: &State) -> bool {
     })
 }
 
-pub(crate) fn is_detached(s: &State, session_id: &str) -> bool {
-    s.preview
-        .detached
-        .as_ref()
-        .is_some_and(|d| d.session_id == session_id)
-}
-
-/// `tab_key` owns the floating preview of `session_id`.
-pub(super) fn is_detached_from(s: &State, session_id: &str, tab_key: &str) -> bool {
-    s.preview
-        .detached
-        .as_ref()
-        .is_some_and(|d| d.session_id == session_id && d.tab_key == tab_key)
-}
-
-/// Raises the floating window showing `session_id`, if any.
-pub(super) fn focus(s: &State, session_id: &str) -> bool {
-    let Some(detached) = s
-        .preview
-        .detached
-        .as_ref()
-        .filter(|d| d.session_id == session_id)
-    else {
-        return false;
-    };
-    detached.window.open();
-    detached.window.focus();
-    true
+pub(crate) fn is_detached(s: &State, page: &PreviewKey) -> bool {
+    s.preview.detached.as_ref().is_some_and(|d| d.page == *page)
 }
 
 fn minimized(window: &WindowHandle) -> bool {
@@ -106,14 +79,14 @@ fn window_shown(s: &State, detached: &Detached) -> bool {
     detached.visible && detached.window.is_ready() && !minimized(&detached.window) && !owner_hidden
 }
 
-/// True while the floating window shows `session_id`'s ready page to the person.
-pub(super) fn showing(s: &State, session_id: &str) -> bool {
+/// True while the floating window shows that page, ready, to the person.
+pub(super) fn showing(s: &State, page: &PreviewKey) -> bool {
     s.preview.detached.as_ref().is_some_and(|d| {
         let document = d.platform.document();
-        d.session_id == session_id
+        d.page == *page
             && window_shown(s, d)
             && document.visible
             && document.ready
-            && d.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.to_owned()))
+            && d.platform.active_key() == Some(&(ViewKind::WebPreview, page.clone()))
     })
 }

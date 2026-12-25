@@ -39,7 +39,6 @@ mod native_browser_upload;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native_browser_views;
 mod navigation;
-pub(crate) mod owners;
 pub(crate) mod persistence;
 mod poll;
 mod session;
@@ -103,7 +102,6 @@ use codenomad_client::{previews::DEFAULT_PREVIEW_URL, sidecars::SideCar};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use detached::TabHoldState;
 pub(crate) use navigation::{go_back, go_forward, open_external, reload, submit_address};
-use owners::{BrowserPreviewOwners, PreviewOwner};
 #[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
 use poll::apply_session_events;
 #[cfg(test)]
@@ -117,12 +115,11 @@ use poll::{needs_native_wake, should_wake_native};
 use rune::{Tx, WindowHandle};
 use session::navigate_session;
 pub(crate) use session::{
-    close_active, close_all, focus_active_owner, host_link, on_catalogue_session_deleted,
-    on_session_deleted, on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
-    transfer_active_ownership,
+    close_active, close_all, host_link, on_catalogue_session_deleted, on_session_deleted,
+    on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use session::{open_docked_preview, release_session_owner, start_proxy_preview_on};
+use session::{close_page, open_docked_preview, start_proxy_preview_on};
 pub(crate) use sidecar::{
     close_sidecar_for_owner, close_sidecar_preview, on_sidecar_removed, on_sidecar_updated,
     open_sidecar, open_sidecar_with_backend, refresh_remote_sidecar, saved_remote_sidecar,
@@ -132,13 +129,11 @@ pub(crate) use sidecar::{
     any(target_os = "windows", target_os = "macos", target_os = "linux")
 ))]
 use sidecar::{poll_remote_registration, poll_sidecar_content};
-pub(crate) use state::{SessionPreview, SideCarPreview, apply_remote_sidecar_change};
+pub(crate) use state::{PreviewKey, SessionPreview, SideCarPreview, apply_remote_sidecar_change};
 use std::collections::{HashMap, HashSet};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use sync::clip_to_stack;
 pub(crate) use sync::{measure_session_stack, measure_viewport, sync};
-
-const MAIN_WINDOW_ID: &str = "main";
 
 struct ProxyFlight {
     request_id: u64,
@@ -158,7 +153,6 @@ pub(crate) struct WorkspaceHooks {
         target_os = "linux"
     ))]
     pub(crate) draft_changed: fn(&mut State, &mut Tx),
-    pub(crate) select_tab: fn(&mut State, &str, &mut Tx),
     pub(crate) close_tab: fn(&mut State, &str, &mut Tx),
 }
 
@@ -179,14 +173,13 @@ pub(crate) struct Host {
     /// Rune reports changes only. A second guest can inherit the same window layout.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached_bounds: Option<[f32; 4]>,
-    pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
-    pub(crate) sessions: HashMap<String, SessionPreview>,
+    pub(crate) sessions: HashMap<PreviewKey, SessionPreview>,
     pub(super) saved_histories: HashMap<String, (codenomad_client::previews::BrowserHistory, u64)>,
     history_revision: u64,
-    history_touched: HashMap<String, u64>,
-    /// Tabs currently displaying the web preview surface for their session: `(tab_key, session_id)`.
-    pub(crate) shown: HashSet<(String, String)>,
+    history_touched: HashMap<PreviewKey, u64>,
+    /// Tabs currently displaying the web preview surface for their session.
+    pub(crate) shown: HashSet<PreviewKey>,
     pub(crate) active_sidecar: Option<SideCarPreview>,
     /// The content capability requested for a saved server's SideCar, by its platform key.
     sidecar_flight: Option<(
@@ -208,7 +201,7 @@ pub(crate) struct Host {
     proxy_seq: u64,
     /// Set while the preview button opens a preview: see [`ProxyFlight::host_page`].
     host_page: bool,
-    proxy_flights: HashMap<String, ProxyFlight>,
+    proxy_flights: HashMap<PreviewKey, ProxyFlight>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
     platform: PlatformHost,
     #[cfg(test)]
@@ -231,7 +224,6 @@ impl Host {
             detached_window: None,
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             detached_bounds: None,
-            owners: Default::default(),
             window: None,
             sessions: HashMap::new(),
             saved_histories: HashMap::new(),
@@ -269,10 +261,10 @@ impl Host {
         self.platform.unavailable_key()
     }
 
-    fn is_target(&self, kind: ViewKind, id: &str) -> bool {
+    fn is_target(&self, kind: ViewKind, key: &PreviewKey) -> bool {
         self.platform
             .active_key()
-            .is_some_and(|(active_kind, active_id)| *active_kind == kind && active_id == id)
+            .is_some_and(|(active_kind, active)| *active_kind == kind && active == key)
     }
 }
 
@@ -302,6 +294,11 @@ pub(crate) fn active_session_id(s: &State) -> Option<String> {
         .or_else(|| {
             (!s.screen.is_launcher() && s.workspace.is_none()).then(|| "direct-session".to_owned())
         })
+}
+
+/// The page of the conversation the active tab shows.
+pub(crate) fn active_page(s: &State) -> Option<PreviewKey> {
+    Some(PreviewKey::new(active_tab_key(s), active_session_id(s)?))
 }
 
 pub(crate) fn active_backend(s: &State) -> Option<Backend> {
@@ -355,33 +352,16 @@ pub(crate) fn active_sidecar_backend_and_url(s: &State) -> Option<(&str, &str)> 
 }
 
 pub(crate) fn is_showing_for_active_session(s: &State) -> bool {
-    let Some(session_id) = active_session_id(s) else {
-        return false;
-    };
-    let tab_key = active_tab_key(s);
-    s.preview.shown.contains(&(tab_key, session_id))
-}
-
-fn owns_session_preview(s: &State, session_id: &str, tab_key: &str) -> bool {
-    s.preview
-        .owners
-        .get(session_id)
-        .is_some_and(|owner| owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key)
+    active_page(s).is_some_and(|page| s.preview.shown.contains(&page))
 }
 
 pub(crate) fn is_open_for_session(s: &State, session_id: &str, tab_key: &str) -> bool {
-    if !owns_session_preview(s, session_id, tab_key) {
-        return false;
-    }
-    if s.preview
-        .shown
-        .iter()
-        .any(|(tab, sid)| tab == tab_key && sid == session_id)
-    {
+    let page = PreviewKey::new(tab_key, session_id);
+    if s.preview.shown.contains(&page) {
         return true;
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if detached::is_detached_from(s, session_id, tab_key) {
+    if detached::is_detached(s, &page) {
         return true;
     }
     false
@@ -392,24 +372,23 @@ pub(crate) fn has_active_preview(s: &State) -> bool {
 }
 
 pub(crate) fn show_chat(s: &mut State, tx: &mut Tx) {
-    if let Some(session_id) = active_session_id(s) {
-        let tab = active_tab_key(s);
-        if s.preview.shown.remove(&(tab, session_id)) {
-            s.preview.viewport_picker_scope = None;
-            #[cfg(any(
-                test,
-                target_arch = "wasm32",
-                target_os = "windows",
-                target_os = "macos",
-                target_os = "linux"
-            ))]
-            {
-                s.preview.comment = Default::default();
-            }
-            s.preview.viewport_bounds = None;
-            sync(s);
-            tx.instant();
+    if let Some(page) = active_page(s)
+        && s.preview.shown.remove(&page)
+    {
+        s.preview.viewport_picker_scope = None;
+        #[cfg(any(
+            test,
+            target_arch = "wasm32",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        ))]
+        {
+            s.preview.comment = Default::default();
         }
+        s.preview.viewport_bounds = None;
+        sync(s);
+        tx.instant();
     }
 }
 
@@ -426,24 +405,13 @@ pub(crate) fn is_composing(s: &State) -> bool {
     if let Some(sidecar) = &s.preview.active_sidecar {
         return sidecar.path_edit.is_composing();
     }
-    if let Some(session_id) = active_session_id(s)
-        && is_showing_for_active_session(s)
-        && let Some(preview) = s.preview.sessions.get(&session_id)
+    if let Some(page) = active_page(s)
+        && s.preview.shown.contains(&page)
+        && let Some(preview) = s.preview.sessions.get(&page)
     {
         return preview.address.is_composing();
     }
     false
-}
-
-pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
-    let session_id = active_session_id(s)?;
-    let tab_key = active_tab_key(s);
-    let owner = s.preview.owners.get(&session_id)?;
-    if owner.window != MAIN_WINDOW_ID || owner.instance_id != tab_key {
-        Some(owner.clone())
-    } else {
-        None
-    }
 }
 
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
