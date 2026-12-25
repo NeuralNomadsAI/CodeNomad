@@ -104,7 +104,7 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-a
 
 ### 4. Commit
 
-Write clear, conventional-style commit messages. Explain **what** changed, **why**, important edge cases, and the validation run.
+Write clear, conventional-style commit messages. Explain **why** the change exists, **what** users see, the approach, important edge cases, and the validation run.
 
 ```bash
 git add .
@@ -127,7 +127,7 @@ Then open a pull request on GitHub targeting `dev`.
 - [ ] Branch is based on latest `upstream/dev`
 - [ ] One issue per PR (avoid mixing unrelated changes)
 - [ ] Formatting and the other checks that need no build pass
-- [ ] User-visible behavior changes update `docs/help/` across all ten locales (see [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md))
+- [ ] User-visible behavior changes update the help (see below)
 - [ ] PR description explains what changed, why, how it was verified, and links related issues
 
 **User help and merged branches:**
