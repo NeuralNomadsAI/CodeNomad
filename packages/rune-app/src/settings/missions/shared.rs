@@ -548,6 +548,11 @@ impl Shared {
         self.depth.suspend();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::settings) fn depth_saving(&self) -> bool {
+        self.depth.saving()
+    }
+
     pub(in crate::settings) fn config_write_in_flight(&self) -> bool {
         self.defaults.write_in_flight() || self.library.write_in_flight()
     }

@@ -618,7 +618,7 @@ impl Preferences {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn view<S: 'static>(
+pub(super) fn view<S: 'static>(
     prefs: &Preferences,
     help: &super::ExternalLink,
     layers: &mut Vec<El>,

@@ -222,7 +222,10 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
-            self.destinations.clear();
+            for destination in std::mem::take(&mut self.destinations) {
+                // An entry editor still open on it lets go of its answer.
+                destination.prefs.borrow_mut().memory.bind(false);
+            }
             if let Some(previous) = &self.backend {
                 self.direct_updates
                     .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
@@ -273,6 +276,8 @@ impl Preferences {
             || self.server.unsettled()
             || self.visibility_draining()
             || self.missions.config_write_in_flight()
+            || self.missions.depth_saving()
+            || self.speech.saving()
             || self.memory.busy()
             || self.memory.has_pending_entry_write();
     }

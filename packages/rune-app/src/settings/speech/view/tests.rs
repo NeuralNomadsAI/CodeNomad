@@ -21,7 +21,7 @@ fn audit_prefs_voice_unsupported_capabilities_end_conversation_loading() {
             chrome::render(cx, false, None, |_| {
                 crate::strings::with_locale("en", || {
                     let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
-                    s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
+                    s.0.view(&s.1, &s.1, true, &mut Vec::new(), speech, |_, _| {})
                 })
             })
         },
