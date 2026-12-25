@@ -236,7 +236,7 @@ async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
 }
 
 #[tokio::test]
-async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_agent_stays_put() {
+async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_agent_joins_the_user() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = crate::shared::test_dir("browser-holds-other-computer");
@@ -261,8 +261,8 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
             assert_eq!(sent.status(), Status::NO_CONTENT);
         }
     };
-    let page = |url: &str, proxied: bool| {
-        json!({"type":"ok","value":{"owns":true,"hasPreview":true,"activePreview":proxied,"available":true,
+    let page = |url: &str, proxied: bool, active: bool| {
+        json!({"type":"ok","value":{"owns":true,"hasPreview":true,"activePreview":active,"available":true,
             "target":url,"registration":url,"url":url,"proxied":proxied}})
     };
     let preview = || async {
@@ -272,34 +272,42 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
             .unwrap();
         crate::previews::create(State(app.clone()), request).await.unwrap().0["targetUrl"].clone()
     };
-    let (shown, ()) = tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/cart", false)));
+    let (shown, ()) =
+        tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/cart", false, false)));
     assert_eq!(shown, "http://localhost:5173/cart");
     // A page this computer itself relays belongs to a third one.
-    let (shown, ()) = tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/", true)));
+    let (shown, ()) =
+        tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/", true, true)));
     assert_eq!(shown, "http://localhost:3000/");
 
     let owners = ["here".to_owned(), "there".to_owned()];
-    let agent_page = || async {
-        let list = json!({"action":{"type":"tabs.list"}});
-        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
-        let (listed, (), ()) = tokio::join!(
-            tab.run(&list, &owners),
-            answer(here, "browser.probe", page("http://here.test/", false)),
-            answer(there, "browser.probe", page("http://there.test/", true)),
-        );
-        listed["result"]["value"]["tabs"][0]["url"].clone()
+    let agent_page = |here_active: bool, there_active: bool| {
+        let (app, answer, page, owners) = (&app, &answer, &page, &owners);
+        async move {
+            let list = json!({"action":{"type":"tabs.list"}});
+            let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+            let (listed, (), ()) = tokio::join!(
+                tab.run(&list, owners),
+                answer(here, "browser.probe", page("http://here.test/", false, here_active)),
+                answer(there, "browser.probe", page("http://there.test/", true, there_active)),
+            );
+            listed["result"]["value"]["tabs"][0]["url"].clone()
+        }
     };
-    assert_eq!(agent_page().await, "http://here.test/");
+    // The user looks at the other computer; then at both, where this one breaks the tie.
+    assert_eq!(agent_page(false, true).await, "http://there.test/");
+    assert_eq!(agent_page(true, true).await, "http://here.test/");
     // Once the agent worked in the other computer's window, it stays there.
     let mut tab = tab::Tab::new("ses_test", &app.native_browser);
     let read = json!({"action":{"type":"snapshot"}});
     let (read, ()) = tokio::join!(tab.run(&read, &owners[1..]), async {
-        answer(there, "browser.probe", page("http://there.test/", true)).await;
+        answer(there, "browser.probe", page("http://there.test/", true, true)).await;
         let snapshot = json!({"type":"ok","value":{"snapshot":"- heading","url":"http://there.test/"}});
         answer(there, "browser.execute", snapshot).await;
     });
     assert_eq!(read["result"]["value"]["content"], "- heading");
-    assert_eq!(agent_page().await, "http://there.test/");
+    assert_eq!(agent_page(true, true).await, "http://there.test/");
+    assert_eq!(agent_page(true, false).await, "http://here.test/");
     stop.cancel();
     server.await.unwrap().unwrap();
     drop(app);

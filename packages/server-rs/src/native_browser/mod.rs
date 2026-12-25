@@ -352,7 +352,7 @@ impl Holds {
         None
     }
 
-    /// The session's windows, this computer's first, then the latest.
+    /// The session's windows, the latest first.
     fn windows(&self, session: &str, owners: &[String]) -> (Vec<Candidate>, bool) {
         let now = Instant::now();
         let registry = self.registry.lock().unwrap();
@@ -361,7 +361,7 @@ impl Holds {
             .iter()
             .filter(|(_, hold)| hold.expires > now && hold.session == session && owners.contains(&hold.workspace))
             .collect();
-        candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse((hold.local, hold.sequence)));
+        candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
         let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
         let windows = candidates
             .into_iter()
