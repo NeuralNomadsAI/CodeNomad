@@ -110,9 +110,12 @@ pub(in crate::settings::speech) fn voice_field<S: 'static>(
 }
 
 impl Speech {
+    /// `shared` is the page's server, `device` this computer: what this device plays and shows stays
+    /// its own.
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        device: &Rc<RefCell<Preferences>>,
         active: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
@@ -139,6 +142,7 @@ impl Speech {
         let add = |key| add_provider(key, access, open_providers);
         let dictation_card = self.view_dictation_card(
             shared,
+            device,
             &prefs,
             active,
             add("speech-add-dictation"),
@@ -147,6 +151,7 @@ impl Speech {
         );
         let playback_card = self.view_playback_card(
             shared,
+            device,
             &prefs,
             active,
             add("speech-add-playback"),

@@ -351,7 +351,7 @@ impl Shared {
         self.location_failed = None;
     }
 
-    pub(super) fn open_epoch(&self) -> u64 {
+    pub(in crate::settings) fn open_epoch(&self) -> u64 {
         self.open_epoch
     }
 

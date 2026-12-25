@@ -167,6 +167,8 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.info.close();
     panel.missions.close();
     panel.speech.close();
+    panel.server_settings = Default::default();
+    prefs.leave_destinations();
     panel.recording_shortcut = false;
     panel.shortcut_capture = Default::default();
     #[cfg(target_arch = "wasm32")]
@@ -225,6 +227,17 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
         return true;
     }
     if panel.general.dismiss_overlay() {
+        return true;
+    }
+    if matches!(
+        panel.section,
+        Section::General
+            | Section::Advanced
+            | Section::Voice
+            | Section::Providers
+            | Section::Missions
+    ) && panel.server_settings.dismiss_picker()
+    {
         return true;
     }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {

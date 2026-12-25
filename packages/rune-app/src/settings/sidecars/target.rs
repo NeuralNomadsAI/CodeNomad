@@ -142,13 +142,8 @@ impl SideCarsSection {
                 codenomad_client::settings::servers::RemoteAdmissionError::Unauthorized,
             );
         }
-        if active
-            && !self.busy()
-            && !prefs.managed_sidecars().settings_mutation_active.get()
-            && let Some(target) = prefs.server_request.take()
-        {
-            self.choose(prefs, target);
-            changed = true;
+        if active {
+            changed |= self.follow(prefs, support);
         }
         let wake = prefs
             .window_wake

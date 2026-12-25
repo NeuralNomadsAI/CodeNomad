@@ -2,6 +2,7 @@ use super::super::{
     Preferences, notification_settings, opencode,
     providers::{self, Target},
     responsive::Section,
+    tab_server::Slot,
 };
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
@@ -73,6 +74,16 @@ fn request_notification_permission(s: &mut State) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = s;
+}
+
+fn server_slot(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> Slot {
+    let panel = &s.settings.web;
+    panel.server_settings.slot(
+        &s.settings.shared,
+        panel.servers_support(prefs),
+        layers,
+        |s: &mut State| &mut s.settings.web.server_settings,
+    )
 }
 
 pub(super) fn body(
@@ -158,33 +169,36 @@ pub(super) fn body(
                     },
                     None,
                 ))
-                .child(
-                    panel
-                        .behavior
-                        .view(&s.settings.shared, false, |s: &mut State| {
-                            &mut s.settings.web.behavior
-                        }),
-                )
+                .children(panel.behavior.view(
+                    &s.settings.shared,
+                    server_slot(s, prefs, layers),
+                    false,
+                    |s: &mut State| &mut s.settings.web.behavior,
+                ))
         }
         Section::Providers => {
             let available =
                 prefs.can_retry() && prefs.provider_target.as_ref().is_some_and(Target::online);
+            let projects = providers::content(
+                &panel.catalog,
+                available,
+                layers,
+                |s: &mut State| &mut s.settings.web.catalog,
+                may_enter_websearch_key(s).then_some(may_enter_websearch_key),
+            );
+            let server = server_slot(s, prefs, layers);
             col()
                 .full_width()
                 .separate(Space::Md)
-                .child(providers::content(
-                    &panel.catalog,
-                    available,
-                    layers,
-                    |s: &mut State| &mut s.settings.web.catalog,
-                    may_enter_websearch_key(s).then_some(may_enter_websearch_key),
-                ))
-                .child(panel.speech.sound_view(
-                    &s.settings.shared,
-                    panel.shown && panel.section == Section::Providers,
-                    layers,
-                    |s: &mut State| &mut s.settings.web.speech,
-                ))
+                .child(projects)
+                .children(server.page(|owner| {
+                    panel.speech.sound_view(
+                        owner,
+                        panel.shown && panel.section == Section::Providers,
+                        layers,
+                        |s: &mut State| &mut s.settings.web.speech,
+                    )
+                }))
         }
         Section::Servers => panel.servers.view(
             &s.settings.shared,
@@ -233,26 +247,43 @@ pub(super) fn body(
             panel.scope.sidecars_allowed(prefs),
             |s: &mut State| &mut s.settings.web.sidecars,
         ),
-        Section::Missions => panel.missions.view(
-            &s.settings.shared,
-            panel.shown && panel.section == Section::Missions,
-            layers,
-            |s: &mut State| {
-                let paired = !pairing_required(s);
-                let panel = &mut s.settings.web;
-                (paired && panel.shown && panel.section == Section::Missions)
-                    .then_some(&mut panel.missions)
-            },
-            |s: &mut State| s.settings.web.missions.model_search(),
-            Some(|s: &mut State, _| crate::settings::open_providers(s)),
-        ),
-        Section::Voice => panel.speech.view(
-            &s.settings.shared,
-            panel.shown && panel.section == Section::Voice,
-            layers,
-            |s: &mut State| &mut s.settings.web.speech,
-            |s: &mut State, _| crate::settings::open_providers(s),
-        ),
+        Section::Missions => {
+            let server = server_slot(s, prefs, layers);
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .children(server.page(|owner| {
+                    panel.missions.view(
+                        owner,
+                        panel.shown && panel.section == Section::Missions,
+                        layers,
+                        |s: &mut State| {
+                            let paired = !pairing_required(s);
+                            let panel = &mut s.settings.web;
+                            (paired && panel.shown && panel.section == Section::Missions)
+                                .then_some(&mut panel.missions)
+                        },
+                        |s: &mut State| s.settings.web.missions.model_search(),
+                        Some(|s: &mut State, _| crate::settings::open_providers(s)),
+                    )
+                }))
+        }
+        Section::Voice => {
+            let server = server_slot(s, prefs, layers);
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .children(server.page(|owner| {
+                    panel.speech.view(
+                        owner,
+                        &s.settings.shared,
+                        panel.shown && panel.section == Section::Voice,
+                        layers,
+                        |s: &mut State| &mut s.settings.web.speech,
+                        |s: &mut State, _| crate::settings::open_providers(s),
+                    )
+                }))
+        }
         Section::Notifications => col()
             .full_width()
             .separate(Space::Sm)
@@ -278,31 +309,26 @@ pub(super) fn body(
             host_sections::remote_view(s, prefs, remote_ready, layers)
         }
         Section::ConfigFiles => host_sections::config_files_view(s, prefs, layers),
-        Section::Advanced => col()
-            .full_width()
-            .child(super::super::advanced::view(
-                prefs,
+        Section::Advanced => {
+            let server = server_slot(s, prefs, layers);
+            col().full_width().children(super::super::advanced::page(
+                &s.settings.shared,
+                server,
                 false,
                 panel.advanced_help,
                 |s: &mut State, choice| {
                     let help = &mut s.settings.web.advanced_help;
                     *help = (*help != Some(choice)).then_some(choice);
                 },
-                |s: &mut State, toggle, checked| {
-                    s.settings
-                        .shared
-                        .borrow_mut()
-                        .set_advanced_toggle(toggle, checked);
+                |owner| {
+                    panel
+                        .environment
+                        .view(&owner.borrow(), owner, |s: &mut State| {
+                            &mut s.settings.web.environment
+                        })
                 },
-                |s: &mut State| s.settings.shared.borrow_mut().retry_advanced(),
             ))
-            .child(
-                panel
-                    .environment
-                    .view(prefs, &s.settings.shared, |s: &mut State| {
-                        &mut s.settings.web.environment
-                    }),
-            ),
+        }
         Section::Info => panel.info.view(
             &s.settings.shared,
             layers,

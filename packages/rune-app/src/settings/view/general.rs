@@ -53,8 +53,15 @@ pub(super) fn view(
                     &mut *s.data_profiles
                 }),
         ))
-        .child(
-            s.behavior
-                .view(&s.shared, true, |s: &mut Window| &mut s.behavior),
-        )
+        .children(s.behavior.view(
+            &s.shared,
+            s.server_settings.slot(
+                &s.shared,
+                s.servers_support(prefs),
+                layers,
+                |s: &mut Window| &mut *s.server_settings,
+            ),
+            true,
+            |s: &mut Window| &mut s.behavior,
+        ))
 }

@@ -30,7 +30,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 ### Details und Grenzen {#settings-scope}
 
 - Manche Abschnitte und Schalter erscheinen nur, wenn Ihr Server und Ihr Gerät sie unterstützen.
-- Projekteinstellungen gelten für den Server des ausgewählten Projekts. Wo es eine Auswahl **Server** gibt, können Sie einen anderen gespeicherten Server verwalten.
+- Aus einem Projekt auf einem gespeicherten Server geöffnet, zeigen die Einstellungen diesen Server. Wo es eine Auswahl **Server** gibt, können Sie einen anderen wählen. Die Einstellungen Ihres Geräts wie Sprache, Aussehen, Tastenkürzel und Benachrichtigungen bleiben bei jedem Server gleich.
 - **Statistik** zeigt zu Beginn alles auf dem verbundenen OpenCode aus den letzten 7 Tagen. Sie ist weder die Rechnung Ihres Anbieters noch das Kontingent Ihres Tarifs.
 
 ## Sprache und Aussehen {#language-appearance}

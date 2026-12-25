@@ -318,7 +318,7 @@ impl Preferences {
     }
 
     pub(super) fn poll_documents_inner(&mut self, revalidate_idle: bool) -> (bool, bool, bool) {
-        let install = self.opencode_install.poll();
+        let install = self.opencode_install.poll() | self.poll_destinations();
         let sidecars_polled =
             self.sidecars.poll(self.backend.as_ref()) | self.poll_detached_sidecar_write();
         if sidecars_polled {

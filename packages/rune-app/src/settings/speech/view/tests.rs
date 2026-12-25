@@ -102,9 +102,14 @@ fn dictation_card_names_its_problem_and_every_card_opens_the_providers() {
                     crate::strings::with_locale("en", || {
                         let mut layers = Vec::new();
                         let speech: fn(&mut Harness) -> &mut Speech = |h| &mut h.speech;
-                        let body = s
-                            .speech
-                            .view(&s.shared, true, &mut layers, speech, |_, _| {});
+                        let body = s.speech.view(
+                            &s.shared,
+                            &s.shared,
+                            true,
+                            &mut layers,
+                            speech,
+                            |_, _| {},
+                        );
                         layout::with_overlays(body, layers)
                     })
                 })

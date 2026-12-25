@@ -30,7 +30,7 @@ La mayoría de los cambios se aplican al momento. Los colores personalizados, la
 ### Detalles y límites {#settings-scope}
 
 - Algunas secciones y opciones solo aparecen si tu servidor y tu dispositivo las admiten.
-- Los ajustes de proyecto se aplican al servidor del proyecto seleccionado. Donde hay un selector **Servidor**, puedes gestionar otro servidor guardado.
+- Desde un proyecto de un servidor guardado, los ajustes se abren en ese servidor. Donde hay un selector **Servidor**, puedes elegir otro. Las preferencias de tu dispositivo, como el idioma, el aspecto, los atajos y las notificaciones, no cambian según el servidor.
 - **Estadísticas** muestra al principio todo lo del OpenCode conectado en los últimos 7 días. No es la factura de tu proveedor ni la cuota de tu plan.
 
 ## Idioma y aspecto {#language-appearance}

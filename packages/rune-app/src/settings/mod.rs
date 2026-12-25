@@ -43,6 +43,7 @@ mod snapshots;
 mod speech;
 pub(crate) mod startup_state;
 mod stats;
+mod tab_server;
 pub(crate) mod transcript_filters;
 mod transcript_preset;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]

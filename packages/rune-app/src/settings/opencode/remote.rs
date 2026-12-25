@@ -49,6 +49,27 @@ pub(in crate::settings) trait ServerPicker {
     fn picker(&mut self) -> &mut State;
     fn choose(&mut self, prefs: &mut Preferences, target: Target);
     fn retry(&mut self);
+
+    /// Moves to the server Settings is about, unless the page cannot leave its own yet.
+    fn follow(&mut self, prefs: &mut Preferences, support: ServersSupport) -> bool {
+        let wanted = prefs.server_choices.wanted(Self::KEY);
+        let picker = self.picker();
+        if picker.selected == wanted || picker.picker_open || !offers(prefs, support, &wanted) {
+            return false;
+        }
+        self.choose(prefs, wanted.clone());
+        self.picker().selected == wanted
+    }
+}
+
+fn offers(prefs: &Preferences, support: ServersSupport, target: &Target) -> bool {
+    let Target::Remote(id) = target else {
+        return true;
+    };
+    prefs.can_retry()
+        && support != ServersSupport::Unsupported
+        && prefs.multi_backend()
+        && (!prefs.state_loaded() || prefs.remote_servers().iter().any(|server| server.id == *id))
 }
 
 #[derive(Default)]
@@ -468,7 +489,13 @@ impl State {
                 })
                 .on_choose_index(move |s, index, _, _| {
                     if let Some(target) = targets_for_choose.get(index).cloned() {
-                        access(s).choose(&mut shared.borrow_mut(), target);
+                        let mut prefs = shared.borrow_mut();
+                        let page = access(s);
+                        page.choose(&mut prefs, target.clone());
+                        // A refused switch keeps what the page still shows.
+                        if page.picker().selected == target {
+                            prefs.server_choices.pick(P::KEY, target);
+                        }
                     }
                 }),
             layers,

@@ -39,6 +39,7 @@ pub(in crate::settings) fn open(s: &mut State) {
 
 fn open_panel(s: &mut State) {
     s.shell.leave_project();
+    super::super::tab_server::opened(s);
     let target = Target::capture(s);
     let opener = super::super::missions::opener_directory(s);
     #[cfg(mobile)]

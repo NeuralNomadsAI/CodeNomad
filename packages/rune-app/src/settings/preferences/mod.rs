@@ -80,7 +80,8 @@ pub(crate) struct Preferences {
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
     pub(crate) sidecars: super::sidecars::SharedSideCars,
-    pub(super) server_request: Option<super::opencode::remote::Target>,
+    pub(super) server_choices: super::tab_server::Choices,
+    pub(super) destinations: Vec<super::tab_server::ServerPreferences>,
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
@@ -168,7 +169,11 @@ impl Preferences {
     }
 
     pub(super) fn take_notification_failure(&mut self) -> bool {
-        self.config.take_notification_failure()
+        let elsewhere = self.destinations().fold(false, |any, destination| {
+            destination.borrow_mut().take_notification_failure() | any
+        });
+        elsewhere
+            | self.config.take_notification_failure()
             | self.state.take_notification_failure()
             | self.server.take_notification_failure()
             | self.memory.take_hidden_write_failure()
@@ -205,6 +210,7 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
+            self.destinations.clear();
             if let Some(previous) = &self.backend {
                 self.direct_updates
                     .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
@@ -645,6 +651,11 @@ impl Preferences {
 
     pub(super) fn binding_epoch(&self) -> u64 {
         self.binding_epoch
+    }
+
+    /// Distinct for every binding of every server's preferences.
+    pub(super) fn binding_identity(&self) -> (usize, u64) {
+        (Arc::as_ptr(&self.authority) as usize, self.binding_epoch)
     }
 
     #[cfg(test)]

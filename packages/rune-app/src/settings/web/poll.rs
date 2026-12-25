@@ -1,4 +1,9 @@
-use super::super::{Preferences, host_support::DeferredOutcome, opencode, responsive::Section};
+use super::super::{
+    Preferences,
+    host_support::DeferredOutcome,
+    opencode::{self, remote::ServerPicker},
+    responsive::Section,
+};
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
 #[cfg(not(target_arch = "wasm32"))]
@@ -161,12 +166,31 @@ impl Panel {
             }
         }
         let scope_changed = self.poll_scope(prefs, wake, paired);
-        let environment = self.environment.poll(
-            prefs,
-            self.shown && paired && self.section == Section::Advanced,
+        let server_page = matches!(
+            self.section,
+            Section::General
+                | Section::Advanced
+                | Section::Voice
+                | Section::Providers
+                | Section::Missions
         );
+        let support = self.servers_support(prefs);
+        let before = self.server_settings.destination().map(std::rc::Rc::as_ptr);
+        let server_changed =
+            self.server_settings
+                .poll(prefs, support, server_page && self.shown && paired, wake);
+        // A list or a confirmation opened for one server does not carry to another.
+        if self.server_settings.destination().map(std::rc::Rc::as_ptr) != before {
+            self.missions.close();
+        }
+        let visible = self.shown && paired && self.section == Section::Advanced;
+        let environment = self
+            .server_settings
+            .with_prefs(prefs, |prefs| self.environment.poll(prefs, visible))
+            .unwrap_or(false);
         let opencode = if self.shown && paired && self.section == Section::OpenCode {
             let servers_support = self.servers_support(prefs);
+            self.opencode.follow(prefs, servers_support);
             prefs.show_opencode()
                 | self
                     .opencode
@@ -177,15 +201,24 @@ impl Panel {
         let editor = prefs
             .memory
             .poll_editor(prefs.backend.as_ref(), &mut self.memory_editor);
-        let missions = self.missions.poll(
-            prefs,
-            wake,
-            self.shown && paired && self.section == Section::Missions,
-        );
+        let visible = self.shown && paired && self.section == Section::Missions;
+        let missions = self
+            .server_settings
+            .with_prefs(prefs, |prefs| self.missions.poll(prefs, wake, visible))
+            .unwrap_or(false);
         self.speech.sound.shown = self.shown && self.section == Section::Providers;
         let speech = if paired {
-            self.speech
-                .poll(prefs, wake, self.shown && self.section == Section::Voice)
+            let visible = self.shown && self.section == Section::Voice;
+            // Playback mode and format stay this device's, also under another server.
+            if visible && self.server_settings.destination().is_some() {
+                prefs.show_speech(true);
+            }
+            self.server_settings
+                .with_prefs(prefs, |prefs| self.speech.poll(prefs, wake, visible))
+                .unwrap_or_else(|| {
+                    self.speech.close();
+                    false
+                })
         } else {
             self.speech.suspend_for_auth();
             false
@@ -243,6 +276,7 @@ impl Panel {
             wake();
         }
         drain_settled
+            | server_changed
             | editor
             | palette_settled
             | scope_changed

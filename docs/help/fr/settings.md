@@ -30,7 +30,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 ### Détails et limites {#settings-scope}
 
 - Certaines sections et options n’apparaissent que là où votre serveur et votre appareil les prennent en charge.
-- Les réglages de projet s’appliquent au serveur du projet sélectionné. Là où il y a un sélecteur **Serveur**, vous pouvez gérer un autre serveur enregistré.
+- Depuis un projet d'un serveur enregistré, les réglages s'ouvrent sur ce serveur. Là où il y a un sélecteur **Serveur**, vous pouvez en choisir un autre. Les choix propres à votre appareil, comme la langue, l'apparence, les raccourcis et les notifications, restent les mêmes quel que soit le serveur.
 - **Stats** commence avec tout ce qui concerne l’OpenCode connecté sur les 7 derniers jours. Ce n’est ni la facture de votre fournisseur ni le quota de votre formule.
 
 ## Langue et apparence {#language-appearance}

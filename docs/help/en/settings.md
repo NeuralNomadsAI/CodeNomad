@@ -30,7 +30,7 @@ Most changes apply at once. Custom colors, fonts, voice providers and **Config F
 ### Details and limits {#settings-scope}
 
 - Some sections and switches appear only where your server and device support them.
-- Project settings apply to the server of the selected project. Where there is a **Server** selector, you can manage another saved server.
+- From a project on a saved server, Settings opens on that server. Where there is a **Server** selector, you can choose another. Your device's choices, such as language, look, shortcuts and notifications, stay the same whatever the server.
 - **Stats** starts with everything on the connected OpenCode over the last 7 days. It is not your provider's bill or your plan's quota.
 
 ## Language and appearance {#language-appearance}
