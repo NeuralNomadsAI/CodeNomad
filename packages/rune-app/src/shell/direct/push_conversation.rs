@@ -1,5 +1,5 @@
-//! Takes the tap on a "Needs input" or "Session done" alert to its conversation: the tab of its
-//! project folder, opened when no tab has it.
+//! Takes the tap on a "Needs input" or "Session done" alert, or a thread's link to a page on the
+//! server's computer, to its conversation: the tab of its project folder, opened when no tab has it.
 use crate::State;
 use codenomad_client::runtime::Instant;
 use rune::Tx;
@@ -9,20 +9,23 @@ use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(30);
 
 pub(super) struct Goal {
-    directory: String,
-    session: String,
+    pub(super) directory: String,
+    pub(super) session: String,
+    /// The page to open in the conversation's preview.
+    pub(super) link: Option<String>,
     /// Going anywhere else since the last step gives the goal up.
     ticket: u64,
     folder_asked: bool,
     pub(super) until: Instant,
 }
 
-pub(super) fn start(s: &mut State, directory: String, session: String) {
+pub(super) fn start(s: &mut State, directory: String, session: String, link: Option<String>) {
     let tapped = s.shell.direct.push_tapped.take();
     let ticket = s.notifications.supersede_navigation();
     s.shell.direct.push_conversation = Some(Goal {
         directory,
         session,
+        link,
         ticket,
         folder_asked: false,
         until: tapped.unwrap_or_else(Instant::now) + WAIT,
@@ -67,11 +70,21 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
             return give_up(s, tx);
         }
     } else if bound {
+        if goal.link.is_some()
+            && crate::preview::active_session_id(s).as_ref() == Some(&goal.session)
+        {
+            let tab = crate::preview::active_tab_key(s);
+            let link = goal.link.as_deref();
+            crate::preview::open_session_preview(s, &goal.session, &tab, link, None, tx);
+            return true;
+        }
         if !crate::workspace::can_change_session(s) {
             return wait(s, goal);
         }
-        crate::launcher::choose_destination(s, goal.session, Some(goal.ticket), tx);
-        return true;
+        crate::launcher::choose_destination(s, goal.session.clone(), Some(goal.ticket), tx);
+        if goal.link.is_none() {
+            return true;
+        }
     } else if tab.is_some() {
         // The tab's project is not restored yet.
         return wait(s, goal);

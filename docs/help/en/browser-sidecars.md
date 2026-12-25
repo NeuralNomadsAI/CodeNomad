@@ -8,7 +8,7 @@ See your web app beside the conversation, let agents test it, and open your own 
 2. Enter an `http` or `https` address in **Preview URL**, then choose **Go**.
 3. Choose **Close preview** to return to the conversation. Open it again to reload the same address.
 
-Links you click in a conversation open in your own browser. To preview one, copy its address into **Preview URL**.
+Links you click in a conversation open in your own browser. To preview one, copy its address into **Preview URL**. In a project on another server, a link to `localhost` opens in the preview instead.
 
 Save your work in the page first: closing the preview or its tab, or reloading it, can lose unsent input. In the desktop app, **Floating window** moves the preview out of the way and **Dock in conversation** brings it back. Closing that window closes the preview.
 
@@ -32,10 +32,11 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 - For a project on another server, `localhost` means that server. Service workers are off there.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
 - If another tab shows the same conversation's preview, choose **Go to tab**, or **Open here** to move it.
+- If the preview is open on another computer, the preview button names it. Choose **Open here** to bring the page to yours: it closes over there, and its sign-ins do not follow it.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.
 - In a browser, a site that refuses to be shown inside another page has to be opened in its own tab.
 - On Linux, the desktop preview needs an X11 window, not a Wayland one. The iPhone and iPad app has no preview: [use a browser](mobile.md#ios-app).
-- From a paired device, previews work while **Web previews** is on under **Settings → Remote Access → Remote Control** on the host. It is on by default. Keep a preview's internal address private.
+- From a paired device, previews work while **Web previews** is on under **Settings → Remote Access → Remote Control** on the host. It is on by default. Keep a preview's internal address private. When it is off, the preview says so and **Remote Access** opens the setting.
 
 ## What agents can do {#signins-automation}
 
@@ -52,6 +53,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - If Windows refuses an action on a hidden preview, show the preview and ask again.
 - On desktop, a site's popups and extra pages an agent opens get their own windows, up to eight per conversation. Remote previews and SideCars stay in one view.
+- An agent keeps the page already open. A new `localhost` page opens on the computer where you are following the conversation; other sites open on the computer running CodeNomad when its app has the project open, with the sign-ins kept there.
 
 ## Register a SideCar {#register-sidecar}
 

@@ -9,20 +9,47 @@ use rune::El;
 use rune_theme_codenomad::{layout, web_preview as theme};
 
 pub(crate) fn header_toggle(s: &State, touch: bool) -> Option<El> {
-    active_session_id(s)?;
+    let session = active_session_id(s)?;
     let active = is_showing_for_active_session(s) && s.preview.active_sidecar.is_none();
-    let label = t(if active {
-        "sessionPreview.chat.button"
+    let label = if active {
+        t("sessionPreview.chat.button").to_owned()
     } else {
-        "sessionPreview.open.button"
-    });
+        elsewhere_title(s, &session).unwrap_or_else(|| t("sessionPreview.open.button").to_owned())
+    };
     Some(theme::header_toggle(
-        label,
+        &label,
         active,
         false,
         touch,
         screen::action_tx(&s.input_scope, toggle_active_session),
     ))
+}
+
+/// Names the computer that shows the conversation's preview.
+fn elsewhere_title(s: &State, session: &str) -> Option<String> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if let Some(other) = super::elsewhere(s, session) {
+        return Some(rune_theme_codenomad::catalogue::format(
+            crate::strings::locale(),
+            "sessionPreview.owner.computer",
+            &[("computer", &other.computer)],
+        ));
+    }
+    let _ = (s, session);
+    None
+}
+
+/// Why the page is not there, with the way to its setting when Remote Access keeps previews off.
+pub(super) fn failure(error: &str) -> El {
+    let off = codenomad_client::previews::PreviewError::Off.i18n_key();
+    if error != t(off) {
+        return rune_theme_codenomad::feedback::error_banner("web-preview-error", error);
+    }
+    let settings = layout::button_tx(t("settings.nav.remote"), false, |s: &mut State, _| {
+        crate::settings::open_project_remote(s);
+    })
+    .key("web-preview-open-remote-access");
+    theme::status_card(error, None, vec![settings])
 }
 
 #[cfg(test)]
@@ -172,6 +199,28 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     let Some(session_id) = active_session_id(s) else {
         return rune::el();
     };
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if let Some(other) = super::elsewhere(s, &session_id) {
+        let title = elsewhere_title(s, &session_id).unwrap_or_default();
+        let page = if other.title.is_empty() {
+            &other.url
+        } else {
+            &other.title
+        };
+        let open = layout::button_tx(
+            t("sessionPreview.owner.transfer"),
+            false,
+            screen::action_tx(&scope, super::session::open_here),
+        )
+        .key("web-preview-open-here");
+        return theme::viewport_shell(
+            theme::dismiss_toolbar(t("sessionPreview.title"), close),
+            None,
+            None,
+            theme::status_card(&title, Some(page), vec![open]),
+            measure,
+        );
+    }
     let Some(entry) = s.preview.sessions.get(&session_id) else {
         return rune::el();
     };
@@ -286,7 +335,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     )))]
     let strip = None;
     let content = if let Some(error) = entry.error.as_deref() {
-        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
+        failure(error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

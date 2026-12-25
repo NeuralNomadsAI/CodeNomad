@@ -1,4 +1,5 @@
 //! Host-decided single web preview owner per session (mirrors Tauri `browser_preview_owners.rs`).
+use codenomad_client::runtime::SystemTime;
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -6,6 +7,8 @@ pub(crate) struct PreviewOwner {
     pub(crate) window: String,
     pub(crate) instance_id: String,
     pub(crate) revision: u64,
+    /// The latest opened of two computers' previews keeps the conversation.
+    pub(crate) opened: SystemTime,
 }
 
 #[derive(Default)]
@@ -62,6 +65,7 @@ impl BrowserPreviewOwners {
             window: window.into(),
             instance_id: instance_id.into(),
             revision: self.revision,
+            opened: SystemTime::now(),
         };
         let previous = self.owners.insert(session_id.into(), owner.clone());
         (owner, previous)

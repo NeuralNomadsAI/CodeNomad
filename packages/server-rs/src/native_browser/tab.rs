@@ -29,6 +29,8 @@ pub(super) struct Tab<'a> {
     window: Option<Uuid>,
     // Outer None refuses open; Some(None) names the native parent channel.
     open_window: Option<Option<Uuid>>,
+    // Where a site opens: the sign-ins it may need are in this computer's previews.
+    open_site: Option<Option<Uuid>>,
     details: Value,
     diagnostics: Diagnostics,
     // A child is addressable only under the same winning window and preview registration.
@@ -54,6 +56,7 @@ impl<'a> Tab<'a> {
             target: None,
             window: None,
             open_window: None,
+            open_site: None,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
             opener: None,
@@ -65,11 +68,11 @@ impl<'a> Tab<'a> {
     pub(super) async fn refresh(&mut self, owners: &[String]) {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let session = self.session;
-        let order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
+        let order: Vec<_> = windows.iter().map(|window| (window.id, window.local)).collect();
         let parent = legacy;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
-            .map(|(id, window)| (Some(id), Some(window)))
+            .map(|candidate| (Some(candidate.id), Some(candidate.window)))
             .chain(parent.then_some((None, None)))
             .enumerate()
             .map(|(rank, (id, window))| async move {
@@ -105,12 +108,13 @@ impl<'a> Tab<'a> {
             }
         }
         drop(probes);
-        self.open_window = next.as_ref().map(|(_, id, _)| *id).or_else(|| {
-            if missing_probe {
-                return None;
-            }
-            order.into_iter().find(|id| admitted.contains(id)).map(Some).or_else(|| parent_admitted.then_some(None))
-        });
+        let held = next.as_ref().map(|(_, id, _)| *id);
+        let free = |local: bool| {
+            order.iter().find(|(id, own)| admitted.contains(id) && (*own || !local)).map(|(id, _)| Some(*id))
+        };
+        let parent = parent_admitted.then_some(None);
+        self.open_window = held.or_else(|| free(false).or(parent).filter(|_| !missing_probe));
+        self.open_site = held.or_else(|| free(true).or(parent).or_else(|| free(false)).filter(|_| !missing_probe));
         let Some(((true, ..), window, next)) = next else {
             self.target = None;
             self.popups.clear();
@@ -210,12 +214,14 @@ impl<'a> Tab<'a> {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let opening = command["action"] == "open";
         let id = if opening {
-            self.open_window.ok_or("Could not verify the session's preview owner. Reconnect its project and retry.")?
+            let site = command["url"].as_str().is_none_or(|url| !crate::previews::names_this_computer(url));
+            if site { self.open_site } else { self.open_window }
+                .ok_or("Could not verify the session's preview owner. Reconnect its project and retry.")?
         } else {
             self.window
         };
-        let chosen = id.and_then(|id| windows.iter().find(|(candidate, _)| *candidate == id));
-        if let Some((_, window)) = chosen {
+        let chosen = id.and_then(|id| windows.iter().find(|candidate| candidate.id == id));
+        if let Some(super::Candidate { window, .. }) = chosen {
             let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});
             if !opening {
                 params["target"] = json!(self.target);

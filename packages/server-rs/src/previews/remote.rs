@@ -215,6 +215,11 @@ async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Requ
             Some(json!({"sessionId":session,"url":url})),
         )
         .await?;
+        if response.status() == Status::NOT_FOUND {
+            // The server hides its preview route while its Remote Access keeps previews off.
+            let off = Json(json!({ "error": "previews_off" }));
+            return Some((Status::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], off).into_response());
+        }
         if !response.status().is_success() {
             return None;
         }

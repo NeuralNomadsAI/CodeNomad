@@ -193,6 +193,17 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             | s.opencode
                                 .step_with_servers(&mut prefs, servers_support, &wake)
                     });
+                if s.section == Section::Remote
+                    && s.confirm_close.is_none()
+                    && !s.closing
+                    && let Some(target) = prefs.server_request.take()
+                {
+                    crate::settings::opencode::remote::ServerPicker::choose(
+                        &mut *s.remote,
+                        &mut prefs,
+                        target,
+                    );
+                }
                 let remote_changed = s.confirm_close.is_none()
                     && !s.closing
                     && prefs

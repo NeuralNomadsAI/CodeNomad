@@ -2,6 +2,7 @@
 mod attachment;
 mod channel;
 mod diagnostics;
+mod elsewhere;
 mod tab;
 
 use std::{
@@ -14,10 +15,11 @@ use axum::{
     Extension, Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode as Status},
+    response::{IntoResponse, Response},
     routing::put,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
@@ -70,6 +72,9 @@ struct Hold {
     sequence: u64,
     idle: bool,
     replaced: bool,
+    /// The window runs on this computer.
+    local: bool,
+    report: Option<elsewhere::Report>,
     channel: Option<Arc<channel::Window>>,
 }
 
@@ -79,6 +84,13 @@ impl Drop for Hold {
             channel.retire();
         }
     }
+}
+
+/// A window that can serve a session.
+struct Candidate {
+    id: Uuid,
+    local: bool,
+    window: Arc<channel::Window>,
 }
 
 impl Registry {
@@ -173,13 +185,20 @@ impl Registry {
         {
             previous.expires = now + HOLD;
             previous.idle = body.idle;
+            previous.local = body.local;
+            let turned = elsewhere::page_changed(previous.report.as_ref(), body.report.as_ref());
+            previous.report = body.report;
             if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
                 channel.renew_preview(has_preview);
+            }
+            let attach = !previous.replaced;
+            if turned {
+                self.announce(&body.session_id, id);
             }
             if !body.idle {
                 self.lasting.entry(body.session_id).or_default();
             }
-            return Ok(!previous.replaced);
+            return Ok(attach);
         }
         let previous = self.views.get(&id);
         let replaces_session = previous.is_some_and(|previous| {
@@ -214,6 +233,9 @@ impl Registry {
         if !body.idle {
             self.lasting.entry(body.session_id.clone()).or_default();
         }
+        if elsewhere::page_changed(None, body.report.as_ref()) {
+            self.announce(&body.session_id, id);
+        }
         self.views.insert(
             id,
             Hold {
@@ -223,6 +245,8 @@ impl Registry {
                 sequence: self.sequence,
                 idle: body.idle,
                 replaced: false,
+                local: body.local,
+                report: body.report,
                 channel: rune.then(|| {
                     let channel = Arc::new(channel::Window::default());
                     channel.renew_preview(body.has_preview.unwrap_or(false));
@@ -303,7 +327,8 @@ impl Holds {
         hold.channel.clone()
     }
 
-    fn windows(&self, session: &str, owners: &[String]) -> (Vec<(Uuid, Arc<channel::Window>)>, bool) {
+    /// The session's windows, the one the user last looked at first, else this computer's.
+    fn windows(&self, session: &str, owners: &[String]) -> (Vec<Candidate>, bool) {
         let now = Instant::now();
         let registry = self.registry.lock().unwrap();
         let mut candidates: Vec<_> = registry
@@ -311,14 +336,24 @@ impl Holds {
             .iter()
             .filter(|(_, hold)| hold.expires > now && hold.session == session && owners.contains(&hold.workspace))
             .collect();
-        candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
+        candidates.sort_unstable_by_key(|(_, hold)| {
+            std::cmp::Reverse((hold.report.as_ref().and_then(elsewhere::Report::watched), hold.local, hold.sequence))
+        });
         let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
-        (candidates.into_iter().filter_map(|(id, hold)| Some((*id, hold.channel.clone()?))).collect(), legacy)
+        let windows = candidates
+            .into_iter()
+            .filter_map(|(id, hold)| Some(Candidate { id: *id, local: hold.local, window: hold.channel.clone()? }))
+            .collect();
+        (windows, legacy)
     }
 
     fn release(&self, id: Uuid) {
         let mut registry = self.registry.lock().unwrap();
-        registry.views.remove(&id);
+        if let Some(hold) = registry.views.remove(&id)
+            && elsewhere::page_changed(hold.report.as_ref(), None)
+        {
+            registry.announce(&hold.session, id);
+        }
         registry.sync(Instant::now());
     }
 
@@ -383,6 +418,9 @@ struct Target {
     #[serde(default)]
     idle: bool,
     has_preview: Option<bool>,
+    report: Option<elsewhere::Report>,
+    #[serde(skip)]
+    local: bool,
 }
 
 fn hold_id(raw: &str) -> Result<Uuid, Error> {
@@ -409,7 +447,7 @@ async fn acquire(
     Path(id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<Target>, JsonRejection>,
-) -> Result<Status, Error> {
+) -> Result<Response, Error> {
     let caller = admitted(caller)?;
     let rune = headers.get(channel::HEADER).is_some_and(|header| header == "1");
     // Without a window of its own, a hold is served by this host's: a local view's privilege.
@@ -417,7 +455,7 @@ async fn acquire(
         return Err(local_only());
     }
     let id = hold_id(&id)?;
-    let Json(body) = payload
+    let Json(mut body) = payload
         .ok()
         .filter(|Json(body)| {
             [&body.workspace_id, &body.session_id].into_iter().all(|id| (1..=256).contains(&id.encode_utf16().count()))
@@ -429,8 +467,13 @@ async fn acquire(
     if !available {
         return Err(error(Status::CONFLICT, UNAVAILABLE));
     }
+    body.local = caller.local;
+    let reports = body.report.is_some();
     app.native_browser.acquire(&app, id, body, rune).map_err(|why| error(Status::CONFLICT, why))?;
-    Ok(Status::NO_CONTENT)
+    if !reports {
+        return Ok(Status::NO_CONTENT.into_response());
+    }
+    Ok(Json(json!({ "elsewhere": app.native_browser.elsewhere(id) })).into_response())
 }
 
 async fn release(

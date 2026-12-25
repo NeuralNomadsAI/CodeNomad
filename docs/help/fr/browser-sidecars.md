@@ -8,7 +8,7 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 2. Saisissez une adresse `http` ou `https` dans **URL de l’aperçu**, puis choisissez **Aller**.
 3. Choisissez **Fermer l’aperçu** pour revenir à la conversation. Rouvrez-le pour recharger la même adresse.
 
-Les liens sur lesquels vous cliquez dans une conversation s’ouvrent dans votre propre navigateur. Pour en voir un dans l’aperçu, copiez son adresse dans **URL de l’aperçu**.
+Les liens sur lesquels vous cliquez dans une conversation s’ouvrent dans votre propre navigateur. Pour en voir un dans l’aperçu, copiez son adresse dans **URL de l’aperçu**. Dans un projet situé sur un autre serveur, un lien vers `localhost` s’ouvre dans l’aperçu.
 
 Enregistrez d’abord votre travail dans la page : fermer l’aperçu ou son onglet, ou recharger la page, peut faire perdre les saisies non envoyées. Dans l’application de bureau, **Fenêtre flottante** met l’aperçu à part et **Rattacher à la conversation** le ramène. Fermer cette fenêtre ferme l’aperçu.
 
@@ -32,10 +32,11 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 - Pour un projet situé sur un autre serveur, `localhost` désigne ce serveur. Les service workers y sont désactivés.
 - Dans l’application de bureau, les aperçus partagent les connexions et le stockage des sites entre projets et conversations. Vous déconnecter d’un site dans l’un vous déconnecte dans les autres.
 - Si un autre onglet affiche l’aperçu de la même conversation, choisissez **Y aller**, ou **L’ouvrir ici** pour le déplacer.
+- Si l’aperçu est ouvert sur un autre ordinateur, le bouton d’aperçu nomme cet ordinateur. Choisissez **L’ouvrir ici** pour amener la page sur le vôtre : elle se ferme là-bas, et ses connexions ne la suivent pas.
 - Les adresses avec un nom d’utilisateur ou un mot de passe sont refusées. La caméra, le micro, la géolocalisation et les notifications sont bloqués. Sur ordinateur, les téléchargements vont dans votre dossier Téléchargements sans écraser de fichiers.
 - Dans un navigateur, un site qui refuse d’être affiché à l’intérieur d’une autre page doit s’ouvrir dans son propre onglet.
 - Sous Linux, l’aperçu de bureau a besoin d’une fenêtre X11, pas d’une fenêtre Wayland. L’application iPhone et iPad n’a pas d’aperçu : [utilisez un navigateur](mobile.md#ios-app).
-- Depuis un appareil appairé, les aperçus fonctionnent tant que **Aperçus web** est activé dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. C’est le cas par défaut. Gardez privée l’adresse interne d’un aperçu.
+- Depuis un appareil appairé, les aperçus fonctionnent tant que **Aperçus web** est activé dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. C’est le cas par défaut. Gardez privée l’adresse interne d’un aperçu. S’il est désactivé, l’aperçu le dit et **Accès distant** ouvre le réglage.
 
 ## Ce que les agents peuvent faire {#signins-automation}
 
@@ -52,6 +53,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Si Windows refuse une action sur un aperçu masqué, affichez l’aperçu et redemandez.
 - Sur ordinateur, les fenêtres surgissantes d’un site et les pages supplémentaires qu’un agent ouvre ont leurs propres fenêtres, jusqu’à huit par conversation. Les aperçus distants et les SideCars restent dans une seule vue.
+- Un agent garde la page déjà ouverte. Une nouvelle page `localhost` s’ouvre sur l’ordinateur où vous suivez la conversation ; les autres sites s’ouvrent sur l’ordinateur qui exécute CodeNomad si son application a le projet ouvert, avec les connexions qui y sont gardées.
 
 ## Ajouter un SideCar {#register-sidecar}
 

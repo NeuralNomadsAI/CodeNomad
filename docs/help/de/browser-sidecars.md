@@ -8,7 +8,7 @@ Sehen Sie Ihre Web-App neben der Unterhaltung, lassen Sie Agenten sie testen und
 2. Geben Sie eine `http`- oder `https`-Adresse in **Vorschau-URL** ein und wählen Sie **Los**.
 3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau erneut, um dieselbe Adresse neu zu laden.
 
-Links, die Sie in einer Unterhaltung anklicken, öffnen sich in Ihrem eigenen Browser. Um einen in der Vorschau zu sehen, kopieren Sie seine Adresse in **Vorschau-URL**.
+Links, die Sie in einer Unterhaltung anklicken, öffnen sich in Ihrem eigenen Browser. Um einen in der Vorschau zu sehen, kopieren Sie seine Adresse in **Vorschau-URL**. In einem Projekt auf einem anderen Server öffnet sich ein Link zu `localhost` stattdessen in der Vorschau.
 
 Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder ihres Tabs oder beim Neuladen kann nicht gesendete Eingabe verloren gehen. In der Desktop-App schiebt **Schwebendes Fenster** die Vorschau beiseite, und **In Unterhaltung andocken** holt sie zurück. Das Schließen dieses Fensters schließt die Vorschau.
 
@@ -32,10 +32,11 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 - Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
 - Zeigt ein anderer Tab die Vorschau derselben Unterhaltung, wählen Sie **Zur Registerkarte** oder **Hier öffnen**, um sie zu verschieben.
+- Ist die Vorschau auf einem anderen Computer geöffnet, nennt die Vorschau-Schaltfläche diesen Computer. Wählen Sie **Hier öffnen**, um die Seite zu sich zu holen: Dort wird sie geschlossen, und ihre Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.
 - Im Browser muss eine Website, die das Einbetten in eine andere Seite verweigert, in einem eigenen Tab geöffnet werden.
 - Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster. Die App für iPhone und iPad hat keine Vorschau: [Verwenden Sie einen Browser](mobile.md#ios-app).
-- Auf einem gekoppelten Gerät funktionieren Vorschauen, solange **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host aktiviert ist. Standardmäßig ist die Option aktiviert. Halten Sie die interne Adresse einer Vorschau geheim.
+- Auf einem gekoppelten Gerät funktionieren Vorschauen, solange **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host aktiviert ist. Standardmäßig ist die Option aktiviert. Halten Sie die interne Adresse einer Vorschau geheim. Ist die Option deaktiviert, sagt die Vorschau das, und **Remote-Zugriff** öffnet die Einstellung.
 
 ## Was Agenten tun können {#signins-automation}
 
@@ -52,6 +53,7 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
 - Auf dem Desktop bekommen die Popups einer Website und zusätzliche Seiten, die ein Agent öffnet, eigene Fenster, bis zu acht pro Unterhaltung. Entfernte Vorschauen und SideCars bleiben in einer Ansicht.
+- Ein Agent behält die bereits geöffnete Seite. Eine neue `localhost`-Seite öffnet sich auf dem Computer, auf dem Sie die Unterhaltung verfolgen; andere Websites öffnen sich auf dem Computer, auf dem CodeNomad läuft, wenn dessen App das Projekt geöffnet hat, mit den dort gespeicherten Anmeldungen.
 
 ## Ein SideCar registrieren {#register-sidecar}
 

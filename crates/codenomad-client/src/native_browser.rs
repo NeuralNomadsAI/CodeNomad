@@ -1,6 +1,10 @@
 //! Native desktop requests to the managed local server, using its authenticated connection.
-use std::time::Duration;
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant, SystemTime},
+};
 
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::{backend::Backend, history::Result};
@@ -41,25 +45,85 @@ async fn no_content(request: crate::http::RequestBuilder) -> Result<()> {
     Ok(())
 }
 
+/// What a window tells the server of the conversation it holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HoldState {
+    pub idle: bool,
+    pub has_preview: bool,
+    /// When the user last acted here while the conversation was shown.
+    pub watched: Option<Instant>,
+    pub page: Option<Page>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub url: String,
+    pub title: String,
+    /// By the clock: a computer that wakes up counts the time it slept.
+    pub opened: SystemTime,
+}
+
+/// The conversation's preview, open in the application of another computer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Elsewhere {
+    pub computer: String,
+    pub url: String,
+    pub title: String,
+}
+
+/// Names this application among those that hold the same conversation.
+fn client_id() -> Option<&'static str> {
+    static ID: OnceLock<Option<String>> = OnceLock::new();
+    ID.get_or_init(|| crate::http::random_uuid_v4().ok())
+        .as_deref()
+}
+
+fn computer() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| crate::pairing::computer_name().unwrap_or_default())
+}
+
 pub async fn hold_native_browser(
     backend: &Backend,
     hold_id: &str,
-    idle: bool,
-    has_preview: bool,
-) -> Result<()> {
-    no_content(
-        backend
-            .client
-            .put(endpoint(backend, hold_id)?)
-            .header("x-codenomad-preview-channel", "1")
-            .json(&json!({
-                "workspaceId": backend.workspace,
-                "sessionId": backend.session,
-                "idle": idle,
-                "hasPreview": has_preview,
+    state: &HoldState,
+) -> Result<Option<Elsewhere>> {
+    // Times travel as ages: two computers' clocks disagree.
+    let watched = state.watched.map(|at| at.elapsed().as_millis() as u64);
+    let page = state.page.as_ref().map(|page| {
+        let opened = page.opened.elapsed().unwrap_or_default();
+        json!({
+            "url": page.url,
+            "title": page.title,
+            "openedAgo": opened.as_millis() as u64,
+        })
+    });
+    let response = backend
+        .client
+        .put(endpoint(backend, hold_id)?)
+        .header("x-codenomad-preview-channel", "1")
+        .json(&json!({
+            "workspaceId": backend.workspace,
+            "sessionId": backend.session,
+            "idle": state.idle,
+            "hasPreview": state.has_preview,
+            "report": client_id().map(|client| json!({
+                "client": client,
+                "computer": computer(),
+                "watchedAgo": watched,
+                "page": page,
             })),
-    )
-    .await
+        }))
+        .timeout(TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?;
+    // A server that does not relate computers acknowledges without a body.
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(None);
+    }
+    let mut answer = crate::backend::read_json(response).await?;
+    Ok(serde_json::from_value(answer["elsewhere"].take())?)
 }
 
 pub async fn release_native_browser(backend: &Backend, hold_id: &str) -> Result<()> {
@@ -149,10 +213,14 @@ mod tests {
                 let mut bytes = vec![0; length];
                 stream.read_exact(&mut bytes).unwrap();
                 if method == "PUT" {
+                    let mut body = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+                    let page = body["report"].take()["page"].take();
                     assert_eq!(
-                        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true})
+                        body,
+                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true,"report":null})
                     );
+                    assert_eq!(page["url"], "http://localhost:3000/");
+                    assert!(page["openedAgo"].as_u64().is_some());
                 } else {
                     assert!(bytes.is_empty());
                 }
@@ -167,16 +235,23 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
+                let state = HoldState {
+                    has_preview: true,
+                    page: Some(Page {
+                        url: "http://localhost:3000/".into(),
+                        title: "Shop".into(),
+                        opened: SystemTime::now(),
+                    }),
+                    ..Default::default()
+                };
+                for _ in 0..2 {
+                    let elsewhere = hold_native_browser(&backend, &id, &state).await.unwrap();
+                    assert_eq!(elsewhere, None);
+                }
                 release_native_browser(&backend, &id).await.unwrap();
                 backend.base = "https://127.0.0.1:9/".into();
                 assert!(
-                    hold_native_browser(&backend, &id, false, true)
+                    hold_native_browser(&backend, &id, &state)
                         .await
                         .unwrap_err()
                         .to_string()

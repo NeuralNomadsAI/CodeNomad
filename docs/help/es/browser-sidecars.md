@@ -8,7 +8,7 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
 3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
 
-Los enlaces en los que haces clic en una conversación se abren en tu propio navegador. Para previsualizar uno, copia su dirección en **URL de vista previa**.
+Los enlaces en los que haces clic en una conversación se abren en tu propio navegador. Para previsualizar uno, copia su dirección en **URL de vista previa**. En un proyecto de otro servidor, un enlace a `localhost` se abre en la vista previa.
 
 Guarda antes tu trabajo en la página: cerrar la vista previa o su pestaña, o recargarla, puede hacer perder lo que no hayas enviado. En la aplicación de escritorio, **Ventana flotante** aparta la vista previa y **Acoplar en la conversación** la devuelve. Cerrar esa ventana cierra la vista previa.
 
@@ -32,10 +32,11 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 - En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
 - Si otra pestaña muestra la vista previa de la misma conversación, elige **Ir a la pestaña**, o **Abrir aquí** para traerla.
+- Si la vista previa está abierta en otro equipo, el botón de vista previa indica cuál. Elige **Abrir aquí** para traer la página al tuyo: allí se cierra, y sus inicios de sesión no la acompañan.
 - Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.
 - En un navegador, un sitio que no permite mostrarse dentro de otra página hay que abrirlo en su propia pestaña.
 - En Linux, la vista previa de escritorio necesita una ventana X11, no Wayland. La aplicación de iPhone y iPad no tiene vista previa: [usa un navegador](mobile.md#ios-app).
-- Desde un dispositivo emparejado, las vistas previas funcionan mientras **Vistas previas web** esté activado en **Configuración → Acceso remoto → Control remoto** en el equipo anfitrión. Está activado de forma predeterminada. Mantén en privado la dirección interna de una vista previa.
+- Desde un dispositivo emparejado, las vistas previas funcionan mientras **Vistas previas web** esté activado en **Configuración → Acceso remoto → Control remoto** en el equipo anfitrión. Está activado de forma predeterminada. Mantén en privado la dirección interna de una vista previa. Si está desactivado, la vista previa lo indica y **Acceso remoto** abre el ajuste.
 
 ## Qué pueden hacer los agentes {#signins-automation}
 
@@ -52,6 +53,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si Windows rechaza una acción en una vista previa oculta, muéstrala y vuelve a pedirlo.
 - En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. Las vistas previas remotas y los SideCars se quedan en una sola vista.
+- Un agente conserva la página que ya está abierta. Una página nueva de `localhost` se abre en el equipo donde sigues la conversación; los demás sitios se abren en el equipo que ejecuta CodeNomad si su aplicación tiene el proyecto abierto, con los inicios de sesión guardados allí.
 
 ## Registrar un SideCar {#register-sidecar}
 

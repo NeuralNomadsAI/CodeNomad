@@ -158,6 +158,20 @@ pub(crate) fn open_remote(s: &mut State) {
 }
 
 pub(crate) fn open_sidecars(s: &mut State) {
+    open_for_project(s, Section::SideCars);
+}
+
+/// Remote Access of the server the project is on.
+pub(crate) fn open_project_remote(s: &mut State) {
+    // A browser or a phone shows its own server's Remote Access, without a choice of server.
+    if cfg!(any(target_arch = "wasm32", mobile)) {
+        open_remote(s);
+    } else {
+        open_for_project(s, Section::Remote);
+    }
+}
+
+fn open_for_project(s: &mut State, section: Section) {
     use super::opencode::remote::Target;
     let target = s
         .screen
@@ -167,8 +181,8 @@ pub(crate) fn open_sidecars(s: &mut State) {
         .map_or(Target::Local, |server| {
             Target::Remote(server.profile.id.clone())
         });
-    s.settings.shared.borrow_mut().sidecar_request = Some(target);
-    open_section(s, Section::SideCars);
+    s.settings.shared.borrow_mut().server_request = Some(target);
+    open_section(s, section);
 }
 
 pub(crate) fn open_opencode(s: &mut State) {

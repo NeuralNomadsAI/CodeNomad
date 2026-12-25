@@ -71,8 +71,99 @@ pub(crate) fn open_session_preview(
         s.preview.viewport_bounds = None;
         close_sidecar_platform(s);
     }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if super::elsewhere(s, session_id).is_some() {
+        s.preview
+            .offers
+            .insert(session_id.to_owned(), url.map(str::to_owned));
+        s.preview
+            .shown
+            .insert((tab_key.to_owned(), session_id.to_owned()));
+        sync(s);
+        tx.instant();
+        return;
+    }
     let backend = active_backend(s);
     open_docked_preview(s, session_id, tab_key, url, transfer_revision, backend, tx);
+}
+
+/// Takes the conversation's preview over from another computer, at the address a link asked for,
+/// else at the one shown there.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn open_here(s: &mut State, tx: &mut Tx) {
+    let Some(session) = active_session_id(s) else {
+        return;
+    };
+    let Some(other) = super::elsewhere(s, &session) else {
+        return;
+    };
+    let asked = s.preview.offers.remove(&session).flatten();
+    let url = asked.unwrap_or(other.url);
+    let (tab, backend) = (active_tab_key(s), active_backend(s));
+    open_docked_preview(s, &session, &tab, Some(&url), None, backend, tx);
+}
+
+/// Closes the previews another computer took over, and the offers whose preview is gone.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn follow_other_computer(s: &mut State) {
+    let mut changed = false;
+    for (session, opened) in s.preview.native_browser_hold.taken_over() {
+        if s.preview
+            .owners
+            .get(&session)
+            .is_some_and(|owner| owner.opened == opened)
+        {
+            if detached::is_detached(s, &session) {
+                detached::take(s);
+            }
+            s.preview.owners.release_session(&session);
+            close_session_content(s, &session);
+            changed = true;
+        }
+    }
+    for session in s.preview.offers.keys().cloned().collect::<Vec<_>>() {
+        if super::elsewhere(s, &session).is_none() {
+            s.preview.offers.remove(&session);
+            if s.preview.owners.get(&session).is_none() {
+                s.preview.shown.retain(|(_, shown)| *shown != session);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        sync(s);
+    }
+}
+
+/// The address of a link that names the computer of the conversation's server, not this one.
+pub(crate) fn host_link(s: &State, href: &str) -> Option<String> {
+    let url = crate::links::openable_http(href)?;
+    (codenomad_client::http::is_loopback_http_url(&url)
+        && active_backend(s).is_some_and(|backend| on_other_computer(&backend)))
+    .then_some(url)
+}
+
+fn on_other_computer(backend: &Backend) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        backend.client.relayed()
+            || platform::web_origin()
+                .is_some_and(|origin| !codenomad_client::http::is_loopback_http_url(&origin))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        needs_backend_proxy(backend)
+    }
+}
+
+/// Opens such a link in the conversation's preview. Returns whether it was one.
+pub(crate) fn open_host_link(s: &mut State, href: &str, tx: &mut Tx) -> bool {
+    let (Some(url), Some(session)) = (host_link(s, href), active_session_id(s)) else {
+        return false;
+    };
+    let tab = active_tab_key(s);
+    open_session_preview(s, &session, &tab, Some(&url), None, tx);
+    true
 }
 
 pub(super) fn open_docked_preview(
@@ -300,6 +391,8 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
         s.preview
             .shown
             .remove(&(tab_key.clone(), session_id.clone()));
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        s.preview.offers.remove(&session_id);
         release_session_owner(s, &session_id, &tab_key);
         s.preview.viewport_bounds = None;
         sync(s);

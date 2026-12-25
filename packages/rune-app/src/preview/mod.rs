@@ -117,8 +117,9 @@ use poll::{needs_native_wake, should_wake_native};
 use rune::{Tx, WindowHandle};
 use session::navigate_session;
 pub(crate) use session::{
-    close_active, close_all, focus_active_owner, on_catalogue_session_deleted, on_session_deleted,
-    on_tab_closed, open_session_preview, toggle_active_session, transfer_active_ownership,
+    close_active, close_all, focus_active_owner, host_link, on_catalogue_session_deleted,
+    on_session_deleted, on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
+    transfer_active_ownership,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use session::{open_docked_preview, release_session_owner, start_proxy_preview_on};
@@ -177,6 +178,10 @@ pub(crate) struct Host {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached_bounds: Option<[f32; 4]>,
     pub(crate) owners: BrowserPreviewOwners,
+    /// Conversations showing the offer to take their preview over from another computer, with
+    /// the address a link asked for.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    offers: HashMap<String, Option<String>>,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
     pub(super) saved_histories: HashMap<String, (codenomad_client::previews::BrowserHistory, u64)>,
@@ -227,6 +232,8 @@ impl Host {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             detached_bounds: None,
             owners: Default::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            offers: HashMap::new(),
             window: None,
             sessions: HashMap::new(),
             saved_histories: HashMap::new(),
@@ -438,6 +445,17 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
     } else {
         None
     }
+}
+
+/// The conversation's preview open on another computer, while this one has none.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn elsewhere(s: &State, session: &str) -> Option<codenomad_client::native_browser::Elsewhere> {
+    s.preview
+        .owners
+        .get(session)
+        .is_none()
+        .then(|| s.preview.native_browser_hold.elsewhere(session))
+        .flatten()
 }
 
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
