@@ -46,7 +46,6 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
                             ServersSupport::Usable,
                             &mut layers,
                             true,
-                            true,
                             |h: &mut Harness| &mut h.section,
                         )
                     });

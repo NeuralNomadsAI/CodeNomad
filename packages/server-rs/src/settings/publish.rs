@@ -38,7 +38,16 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
         }
     }
     let (event_type, value) = match kind {
-        Kind::Config => ("storage.configChanged", sanitized(name, value, false)),
+        Kind::Config => {
+            let mut value = sanitized(name, value);
+            // The event names the owner; memory clients follow `memory.changed`.
+            if name == "server"
+                && let Some(server) = value.as_object_mut()
+            {
+                server.remove("memoryEnabled");
+            }
+            ("storage.configChanged", value)
+        }
         Kind::State => (
             "storage.stateChanged",
             if matches!(name, "sessionFavorites" | "sessionPermissionBlocks") { json!({}) } else { value },
@@ -69,14 +78,9 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
     app.emit(event);
 }
 
-pub(super) fn sanitized(name: &str, value: Value, include_memory: bool) -> Value {
+pub(super) fn sanitized(name: &str, value: Value) -> Value {
     match value {
-        Value::Object(mut server) if name == "server" => {
-            if !include_memory {
-                server.remove("memoryEnabled");
-            }
-            Value::Object(sanitize_server(server))
-        }
+        Value::Object(server) if name == "server" => Value::Object(sanitize_server(server)),
         value => value,
     }
 }

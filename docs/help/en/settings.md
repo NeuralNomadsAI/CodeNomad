@@ -76,8 +76,7 @@ Memory lets agents keep useful facts and preferences from one conversation to th
 - Up to 60 entries about you and 200 per project, with titles up to 60 characters and text up to 2,000. When it is full, merge or forget entries.
 - **New** and **Modified** show what changed since your last visit.
 - Memory stays on the CodeNomad server and is not synchronized. Without Git there, it is read-only.
-- In a project opened through a saved server, it is that server's memory; no card shows if the server does not allow it.
-- A paired browser needs `ui.settings.multiBackend: true` in the server's `config.yaml`.
+- In a project opened through a saved server, it is that server's memory.
 
 ## Panels and Status sections {#panels-status}
 

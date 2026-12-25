@@ -16,7 +16,7 @@ impl SideCarsSection {
     pub(in crate::settings) fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
-        local_request: bool,
+        own_server: bool,
         sidecars_allowed: bool,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
@@ -435,7 +435,7 @@ impl SideCarsSection {
             .child(chrome::card(form_body))
             .child(chrome::card(list_body));
 
-        if local_request {
+        if own_server {
             let checked = prefs.sidecars_over_direct_https();
             let pending = prefs.sidecars_over_direct_https_pending();
             let toggle_shared = shared.clone();

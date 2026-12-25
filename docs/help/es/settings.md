@@ -76,8 +76,7 @@ La memoria permite que los agentes conserven datos y preferencias útiles de una
 - Hasta 60 entradas sobre ti y 200 por proyecto, con títulos de hasta 60 caracteres y textos de hasta 2000. Cuando está llena, fusiona u olvida entradas.
 - **Nuevo** y **Modificado** muestran lo que ha cambiado desde tu última visita.
 - La memoria se queda en el servidor CodeNomad y no se sincroniza. Sin Git en él, es de solo lectura.
-- En un proyecto abierto a través de un servidor guardado, es la memoria de ese servidor; si el servidor no lo permite, no aparece la tarjeta.
-- Un navegador emparejado necesita `ui.settings.multiBackend: true` en el `config.yaml` del servidor.
+- En un proyecto abierto a través de un servidor guardado, es la memoria de ese servidor.
 
 ## Paneles y secciones de Estado {#panels-status}
 

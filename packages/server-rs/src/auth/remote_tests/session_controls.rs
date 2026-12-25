@@ -90,62 +90,12 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
         let instructions = send(Method::GET, instructions_url.clone(), None).await.unwrap();
         assert_eq!(instructions.status(), Status::OK);
         let data = instructions.json::<Value>().await.unwrap()["data"].as_array().unwrap().clone();
-        assert_eq!(data.len(), if is_server { 2 } else { 1 });
-        assert_eq!(data.last().unwrap()["key"], "codenomad.voice-mode");
-        if !is_server {
-            for method in [Method::PUT, Method::DELETE] {
-                let body = (method == Method::PUT).then(|| json!({"value":"fixture voice"}));
-                let memory =
-                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body.clone()).await.unwrap();
-                assert_eq!(memory.status(), Status::NOT_IMPLEMENTED);
-                let voice =
-                    send(method.clone(), format!("{instructions_url}/codenomad.voice-mode"), body).await.unwrap();
-                assert_eq!(voice.status(), Status::NO_CONTENT);
-                let calls = native_state.calls.lock().unwrap();
-                assert!(!calls.contains(&format!("{method} {entries}/codenomad.memory")));
-                assert!(calls.contains(&format!("{method} {entries}/codenomad.voice-mode")));
-            }
-            let large_url = format!("{instructions_url}?fixture-large=1");
-            let partial = request(Method::GET, format!("{instructions_url}?fixture-partial=1"))
-                .header(header::RANGE, "bytes=0-256")
-                .header(header::IF_NONE_MATCH, "\"fixture\"")
-                .header(header::IF_MODIFIED_SINCE, "Tue, 01 Dec 2026 12:00:00 GMT")
-                .header(header::ACCEPT_ENCODING, "fixture-codec")
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(partial.status(), Status::OK);
-            assert_eq!(
-                partial.json::<Value>().await.unwrap(),
-                json!({"data":[{"key":"codenomad.voice-mode","value":"fixture voice"}]})
-            );
-            let redacted = send(Method::GET, large_url.clone(), None).await.unwrap();
-            assert_eq!(redacted.status(), Status::OK);
-            let redacted = redacted.json::<Value>().await.unwrap();
-            let rows = redacted["data"].as_array().unwrap();
-            assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
-            assert!(
-                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok()
-            );
-            let large = send(Method::GET, large_url, None).await.unwrap();
-            assert_eq!(large.status(), Status::OK);
-            let large = large.json::<Value>().await.unwrap();
-            let rows = large["data"].as_array().unwrap();
-            assert_eq!(rows[0], json!({"key":"codenomad.memory","value":"fixture memory"}));
-            assert_eq!(rows[1]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
-            assert!(
-                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":false}})).is_ok()
-            );
-        } else {
-            assert!(!crate::previews::backend::explicitly_enabled(&app));
-            for method in [Method::PUT, Method::DELETE] {
-                let body = (method == Method::PUT).then(|| json!({"value":"fixture memory"}));
-                let response =
-                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body).await.unwrap();
-                assert_eq!(response.status(), Status::NO_CONTENT);
-                assert!(native_state.calls.lock().unwrap().contains(&format!("{method} {entries}/codenomad.memory")));
-            }
+        assert_eq!(data.len(), 2);
+        for method in [Method::PUT, Method::DELETE] {
+            let body = (method == Method::PUT).then(|| json!({"value":"fixture memory"}));
+            let response = send(method.clone(), format!("{instructions_url}/codenomad.memory"), body).await.unwrap();
+            assert_eq!(response.status(), Status::NO_CONTENT, "{label} {method}");
+            assert!(native_state.calls.lock().unwrap().contains(&format!("{method} {entries}/codenomad.memory")));
         }
         for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
             let response = send(
@@ -389,7 +339,7 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
         }
         assert_eq!(global_foreign.send().await.unwrap().status(), Status::FORBIDDEN, "{label} global form foreign dir");
 
-        // Out-of-scope refusals: foreign session (403), unallowlisted native route (403), host management (404)
+        // Out-of-scope refusals: foreign session (403), unallowlisted native route (403), local login (404)
         let foreign_prefix = format!("{base}/workspaces/{ws_id}/instance/api/session/ses_foreign");
         let foreign_perm =
             send(Method::POST, format!("{foreign_prefix}/permission/per_1/reply"), Some(json!({"decision": "once"})))
@@ -412,8 +362,8 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
                 .await
                 .unwrap();
         assert_eq!(unallowlisted.status(), Status::FORBIDDEN, "{label} unallowlisted native route");
-        let host_admin = send(Method::POST, format!("{base}/api/remote-control/start"), Some(json!({}))).await.unwrap();
-        assert_eq!(host_admin.status(), Status::NOT_FOUND, "{label} host-only route");
+        let login = send(Method::POST, format!("{base}/api/auth/token"), Some(json!({}))).await.unwrap();
+        assert_eq!(login.status(), Status::NOT_FOUND, "{label} host-only route");
     }
 
     // Unpaired client is refused with 401 on admitted session control routes.

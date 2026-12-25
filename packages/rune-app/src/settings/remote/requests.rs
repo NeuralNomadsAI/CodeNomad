@@ -59,62 +59,57 @@ impl Remote {
         {
             return;
         }
-        let eligible =
-            match &action {
-                Action::Refresh { .. } => true,
-                Action::CancelStart(..) => true,
-                Action::Start => {
-                    self.server.is_local()
-                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
-                            status.manageable
-                                && status.can_manage_tunnel()
-                                && !status.disabled_by_administrator
-                                && !status.enabled
-                        })
-                }
-                Action::Stop => {
-                    self.server.is_local()
-                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
-                            status.can_manage_tunnel() && can_stop(status)
-                        })
-                }
-                Action::SetPreviews(_) => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                    status.manageable && !status.disabled_by_administrator
-                }),
-                Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                    status.manageable
-                        && !status.disabled_by_administrator
-                        && status.enabled
-                        && status.state == TunnelState::Connected
-                        && status.remote_url.is_some()
-                }),
-                Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                    status.manageable
-                        && !status.disabled_by_administrator
-                        && self.selected_direct_origin(status).is_some()
-                }),
-                Action::Revoke(id) => {
-                    self.devices_verified
-                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                            status.manageable
-                                && devices.as_ref().is_some_and(|devices| {
-                                    devices.iter().any(|device| device.id == *id)
-                                })
-                        })
-                }
-                Action::Rename(id, name) => {
-                    self.devices_verified
-                        && codenomad_client::pairing::validate_device_name(name).is_some()
-                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                            status.manageable
-                                && devices.as_ref().is_some_and(|devices| {
-                                    devices.iter().any(|device| {
-                                        device.id == *id && !device.revocation_pending
-                                    })
-                                })
-                        })
-                }
-            };
+        let eligible = match &action {
+            Action::Refresh { .. } => true,
+            Action::CancelStart(..) => true,
+            Action::Start => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                status.manageable
+                    && status.can_manage_tunnel()
+                    && !status.disabled_by_administrator
+                    && !status.enabled
+            }),
+            Action::Stop => self
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| status.can_manage_tunnel() && can_stop(status)),
+            Action::SetPreviews(_) => self
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| status.manageable && !status.disabled_by_administrator),
+            Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                status.manageable
+                    && !status.disabled_by_administrator
+                    && status.enabled
+                    && status.state == TunnelState::Connected
+                    && status.remote_url.is_some()
+            }),
+            Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                status.manageable
+                    && !status.disabled_by_administrator
+                    && self.selected_direct_origin(status).is_some()
+            }),
+            Action::Revoke(id) => {
+                self.devices_verified
+                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                        status.manageable
+                            && devices.as_ref().is_some_and(|devices| {
+                                devices.iter().any(|device| device.id == *id)
+                            })
+                    })
+            }
+            Action::Rename(id, name) => {
+                self.devices_verified
+                    && codenomad_client::pairing::validate_device_name(name).is_some()
+                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                        status.manageable
+                            && devices.as_ref().is_some_and(|devices| {
+                                devices
+                                    .iter()
+                                    .any(|device| device.id == *id && !device.revocation_pending)
+                            })
+                    })
+            }
+        };
         if !eligible {
             return;
         }

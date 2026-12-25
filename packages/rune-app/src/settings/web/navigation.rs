@@ -207,10 +207,8 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
     }
     panel.deferred_open = None;
     if (section == Section::Stats && !super::super::stats::supported(&prefs))
-        || (matches!(
-            section,
-            Section::OpenCode | Section::Remote | Section::Servers
-        ) && !panel.can_open_section(&prefs, section))
+        || (matches!(section, Section::OpenCode | Section::Servers)
+            && !panel.can_open_section(&prefs, section))
         || (section == Section::ConfigFiles
             && !panel.can_open_section(&prefs, Section::ConfigFiles))
     {
@@ -291,13 +289,8 @@ pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, sect
 }
 
 pub(super) fn open_remote_from_info(s: &mut State) {
-    let prefs = s.settings.shared.borrow();
     let panel = &mut s.settings.web;
-    if panel.shown
-        && !panel.is_closing()
-        && panel.section == Section::Info
-        && panel.remote_ready(&prefs)
-    {
+    if panel.shown && !panel.is_closing() && panel.section == Section::Info {
         panel.deferred_open = None;
         panel.info.close();
         panel.section = Section::Remote;

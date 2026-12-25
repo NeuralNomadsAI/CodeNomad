@@ -46,7 +46,7 @@ pub(in crate::settings) fn view(
     let sections: Vec<_> = Section::ORDER
         .into_iter()
         .filter(|section| match section {
-            Section::Remote | Section::Servers => panel.can_open_section(prefs, *section),
+            Section::Servers => panel.can_open_section(prefs, *section),
             Section::ConfigFiles => panel.can_open_section(prefs, Section::ConfigFiles),
             Section::Stats => super::super::stats::supported(prefs),
             _ => true,

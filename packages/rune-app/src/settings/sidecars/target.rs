@@ -219,7 +219,6 @@ impl SideCarsSection {
         shared: &Rc<RefCell<Preferences>>,
         support: ServersSupport,
         layers: &mut Vec<El>,
-        local_request: bool,
         sidecars_allowed: bool,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
@@ -240,12 +239,7 @@ impl SideCarsSection {
         } else if !local && prefs.managed_backend().is_none() {
             rune_theme_codenomad::feedback::inline_error(t("remoteRestore.refused"))
         } else {
-            self.view(
-                shared,
-                local && local_request,
-                local && sidecars_allowed,
-                access,
-            )
+            self.view(shared, local, local && sidecars_allowed, access)
         };
         col()
             .full_width()

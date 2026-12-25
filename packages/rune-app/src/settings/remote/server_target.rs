@@ -82,7 +82,7 @@ impl Remote {
             self.server.status_card_view(&prefs, edit)
         } else {
             drop(prefs);
-            self.view_gated(shared, true, layers, access, access, edit)
+            self.view_gated(shared, layers, access, access, edit)
         };
         if let Some(selector) = selector {
             col()
