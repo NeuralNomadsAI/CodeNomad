@@ -2,6 +2,8 @@
 
 Installez l’application, vérifiez qu’OpenCode est prêt et ouvrez votre premier dossier. Prenez le fichier pour votre système sur la page [Télécharger](download.md).
 
+**Vous voulez seulement le serveur et son interface web ?** Allez directement à [Serveur autonome](server.md).
+
 ## Installer l’application {#desktop-downloads}
 
 | Votre système | Ce qu’il faut faire |
