@@ -1,15 +1,17 @@
 //! Remote HTTPS admission middleware (`admit` / `admit_inner`).
 use super::{
-    BrowserDevice, DeviceAdmission, MemoryOptInRequired, ServerAdmin,
-    admin::is_host_only_path,
-    in_catalog, is_server_admin_route,
+    BrowserDevice, DeviceAdmission, MemoryOptInRequired, ServerAdmin, is_server_admin_route,
     policy::{
         browser_metadata, cors, direct_sidecars_allowed, host_matches_origin, is_no_store_account_path,
-        memory_relay_route, preview_control, reply, route_path, server_memory_allowed, server_metadata, status,
+        memory_relay_route, preview_control, reply, server_memory_allowed, server_metadata, status,
         strip_authority_headers,
     },
 };
-use crate::{Shared, auth::Principal, auth::devices, auth::tls};
+use crate::{
+    Shared,
+    auth::{Principal, devices, tls},
+    auth_types::{is_host_only_path, paired_server_path, route_path},
+};
 use axum::{
     Json,
     extract::{Request, State},
@@ -213,7 +215,7 @@ async fn admit_inner(
         _ => None,
     };
     let server_authenticated = server && !server_metadata(h, live_voice_upgrade) && owner.is_some();
-    // Direct HTTPS server-device requests authenticate before origin/catalog checks
+    // Direct HTTPS server-device requests authenticate before origin/path checks
     // (TS `gate.ts:133-138`); ingress unauthenticated mutations fail origin check with 403
     // even when `x-codenomad-server-request: 1` is sent (`gate.ts:177-183`).
     if !channel.ingress && server && owner.is_none() {
@@ -235,7 +237,7 @@ async fn admit_inner(
     let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
-    let catalog_ok = in_catalog(&method, &path);
+    let server_path = paired_server_path(&path, &method);
     let server_admin = server_authenticated && paired_server && is_server_admin_route(&method, &path);
     let device_approval = direct
         && (!has_server_header || server_authenticated)
@@ -246,9 +248,7 @@ async fn admit_inner(
     {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
-    // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
-    // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
-    if server && !server_memory && !catalog_ok && !device_approval && !server_admin {
+    if server && !server_memory && !server_path && !device_approval && !server_admin {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
@@ -311,7 +311,7 @@ async fn admit_inner(
     // A paired server reaches live voice only as itself, relaying its own window's session.
     if (device_approval && server != paired_server)
         || (paired_server
-            && ((!server_memory && !catalog_ok && !device_approval && !server_admin)
+            && ((!server_memory && !server_path && !device_approval && !server_admin)
                 || remote_logout
                 || (live_voice_upgrade && !server)))
     {

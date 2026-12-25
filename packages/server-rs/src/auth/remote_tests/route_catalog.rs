@@ -8,7 +8,7 @@ use axum::{
 use uuid::Uuid;
 
 #[tokio::test]
-async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_server_catalog_stay_closed() {
+async fn paired_browser_and_computer_reach_mounted_routes_while_host_only_stays_closed() {
     let dir = TempDir(crate::shared::test_dir("remote-browser-routes"));
     let root = dir.0.join("project");
     std::fs::create_dir_all(&root).unwrap();
@@ -104,46 +104,24 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             req.send()
         };
 
-        // 1. Paired browser reaches session favorites (browser-only, not in server-device CATALOG).
-        let fav_list =
-            browser_req(Method::GET, format!("/api/workspaces/{ws_id}/session-favorites"), None).await.unwrap();
-        assert_eq!(fav_list.status(), Status::OK, "{mode} browser GET session-favorites");
-        let fav_put = browser_req(
-            Method::PUT,
-            format!("/api/workspaces/{ws_id}/session-favorites/ses_owned"),
-            Some(json!({"favorite": true})),
-        )
-        .await
-        .unwrap();
-        assert_eq!(fav_put.status(), Status::OK, "{mode} browser PUT session-favorites");
-
-        // Server device stays 404 on browser-only session favorites (with or without server header).
-        for with_header in [true, false] {
-            let srv_fav_get =
-                server_req(Method::GET, format!("/api/workspaces/{ws_id}/session-favorites"), None, with_header)
-                    .await
-                    .unwrap();
-            assert_eq!(
-                srv_fav_get.status(),
-                Status::NOT_FOUND,
-                "{mode} server GET session-favorites header={with_header}"
-            );
-            let srv_fav_put = server_req(
+        // 1. A paired computer keeps the same favorites as a paired browser.
+        for is_server in [false, true] {
+            let send = |method: Method, path: String, body: Option<Value>| {
+                if is_server { server_req(method, path, body, true) } else { browser_req(method, path, body) }
+            };
+            let list = send(Method::GET, format!("/api/workspaces/{ws_id}/session-favorites"), None).await.unwrap();
+            assert_eq!(list.status(), Status::OK, "{mode} server={is_server} GET session-favorites");
+            let put = send(
                 Method::PUT,
                 format!("/api/workspaces/{ws_id}/session-favorites/ses_owned"),
                 Some(json!({"favorite": true})),
-                with_header,
             )
             .await
             .unwrap();
-            assert_eq!(
-                srv_fav_put.status(),
-                Status::NOT_FOUND,
-                "{mode} server PUT session-favorites header={with_header}"
-            );
+            assert_eq!(put.status(), Status::OK, "{mode} server={is_server} PUT session-favorites");
         }
 
-        // 2. Both paired browser and paired server device pass the remote gate on mounted CATALOG routes
+        // 2. Both paired browser and paired server device pass the remote gate on mounted routes
         //    (automations, PATCH mission, login-start, git-branches, repository-source, filesystem folders).
         for (label, is_server) in [("browser", false), ("server", true)] {
             let send = |method: Method, path: String, body: Option<Value>| {

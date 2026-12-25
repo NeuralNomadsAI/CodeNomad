@@ -105,17 +105,9 @@ fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_wri
 }
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
-    if path.contains('\\')
-        || !(crate::auth_types::in_catalog(method, path) || crate::auth_types::paired_approval_route(path, method))
-    {
-        return false;
-    }
-    if !path.contains('%') {
-        return true;
-    }
-    // The target's instance-storage route accepts one encoded owned directory as its key.
-    let Some(segment) = path.strip_prefix("/api/storage/instances/") else { return false };
-    !segment.contains('/') && crate::shared::decode_component(segment).is_some()
+    use crate::auth_types::{paired_approval_route, paired_server_path, route_path};
+    path.parse::<axum::http::Uri>().is_ok_and(|uri| route_path(&uri).is_some())
+        && (paired_server_path(path, method) || paired_approval_route(path, method))
 }
 
 pub(crate) fn has_event_proof(req: &Request) -> bool {
@@ -140,15 +132,6 @@ fn event_proof(req: &Request) -> Option<String> {
     let mut fields = req.uri().query()?.split('&').filter_map(|field| field.strip_prefix("__codenomad_authority="));
     let raw = fields.next()?;
     (sound_proof(raw) && fields.next().is_none()).then(|| raw.to_owned())
-}
-
-#[cfg(test)]
-#[test]
-fn saved_relay_requires_a_full_amend_head() {
-    let path = "/api/workspaces/ws-1/worktrees/root/git-commit-amend";
-    assert!(allowed(&Method::POST, &format!("{path}/{}", "a".repeat(40))));
-    assert!(!allowed(&Method::POST, &format!("{path}/HEAD")));
-    assert!(!allowed(&Method::POST, path));
 }
 
 #[cfg(test)]

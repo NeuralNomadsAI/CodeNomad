@@ -841,16 +841,10 @@ async fn routing_uses_canonical_session_identity_not_display_label_and_enforces_
         );
     }
 
-    // Remote route catalog and no-store path predicate admit valid direct routes and reject invalid methods/IDs.
+    // The no-store path predicate also covers encoded and suffixed forms.
     assert!(crate::auth_types::is_direct_path("/api/direct/threads"));
     assert!(crate::auth_types::is_direct_path("/api/%64irect/threads;v=1"));
     assert!(!crate::auth_types::is_direct_path("/api/workspaces"));
-    assert!(crate::auth_types::in_catalog(&Method::GET, "/api/direct/threads"));
-    assert!(crate::auth_types::in_catalog(&Method::GET, &format!("/api/direct/threads/{tid_a}")));
-    assert!(crate::auth_types::in_catalog(&Method::POST, &format!("/api/direct/threads/{tid_a}/replies")));
-    assert!(crate::auth_types::in_catalog(&Method::POST, &format!("/api/direct/threads/{tid_a}/read")));
-    assert!(!crate::auth_types::in_catalog(&Method::DELETE, &format!("/api/direct/threads/{tid_a}")));
-    assert!(!crate::auth_types::in_catalog(&Method::GET, "/api/direct/threads/not-a-thread"));
 
     server.abort();
 }

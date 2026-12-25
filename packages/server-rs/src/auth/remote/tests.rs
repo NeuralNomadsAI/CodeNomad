@@ -1,4 +1,4 @@
-use super::{admit, catalog::CATALOG, in_catalog, policy::host_matches_origin};
+use super::{admit, policy::host_matches_origin};
 use crate::{
     App,
     auth::{self, devices, tls},
@@ -7,7 +7,7 @@ use crate::{
 use axum::{
     Extension,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode as Status, header},
+    http::{HeaderValue, StatusCode as Status, header},
     middleware::from_fn_with_state,
     response::IntoResponse,
     routing::any,
@@ -17,109 +17,6 @@ use serde_json::json;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, handshake::derive_accept_key};
 use tokio_util::sync::CancellationToken;
-
-fn admitted(method: &str, path: &str) -> bool {
-    let effective = if method == "HEAD" { "GET" } else { method };
-    CATALOG.iter().any(|(methods, pat)| methods.split(' ').any(|m| m == effective) && pat.is_match(path))
-}
-
-#[test]
-fn remote_catalog_admits_opencode_service_update_and_logs() {
-    assert!(admitted("GET", "/api/opencode/update"));
-    assert!(admitted("POST", "/api/opencode/update"));
-    assert!(admitted("POST", "/api/opencode/service"));
-    assert!(!admitted("GET", "/api/opencode/service"));
-    assert!(admitted("GET", "/api/opencode/logs"));
-    assert!(!admitted("POST", "/api/opencode/logs"));
-}
-
-#[test]
-fn remote_catalog_admits_mission_content_reads_and_v3_writes() {
-    let m = "/api/workspaces/ws-1/missions";
-    assert!(admitted("GET", "/api/missions/playbooks") && admitted("GET", "/api/missions/v3/playbooks"));
-    assert!(admitted("HEAD", &format!("{m}/msn_abc123/content")));
-    for p in
-        ["/msn_abc123/content", "/v3", "/v3/summaries", "/v3/msn_abc123", "/v3/msn_abc123/map", "/v3/msn_abc123/text"]
-    {
-        assert!(admitted("GET", &format!("{m}{p}")));
-    }
-    assert!(["", "/msn_abc123", "/msn_abc123/tasks"].iter().all(|p| !admitted("GET", &format!("{m}{p}"))));
-    assert!(!admitted("POST", &format!("{m}/msn_abc123/content")));
-    assert!(!admitted("GET", &format!("{m}/msn_abc123/content/extra")));
-    assert!(admitted("POST", &format!("{m}/v3")) && admitted("PATCH", &format!("{m}/v3/msn_abc123")));
-    assert!(admitted("DELETE", &format!("{m}/v3/msn_abc123")));
-    assert!(admitted("POST", &format!("{m}/v3/msn_abc123/control")));
-}
-
-#[test]
-fn remote_catalog_limits_mission_calendar_controls_to_pause_and_resume_posts() {
-    let calendars = "/api/workspaces/ws-1/missions/calendars";
-    for id in ["cal_Ab-12", "msn_abc123", "a-b", &"x".repeat(100)] {
-        for action in ["pause", "resume"] {
-            let path = format!("{calendars}/{id}/{action}");
-            assert!(in_catalog(&Method::POST, &path), "POST {path}");
-            for method in [Method::GET, Method::HEAD, Method::PUT, Method::PATCH, Method::DELETE] {
-                assert!(!in_catalog(&method, &path), "{method} {path}");
-            }
-        }
-    }
-    for tail in ["", "/cal_1", "/cal_1/run", "/cal_1/pause/", "/cal_1/resume/extra", "/ab/pause", "/a.b/resume"] {
-        assert!(!in_catalog(&Method::POST, &format!("{calendars}{tail}")), "POST {calendars}{tail}");
-    }
-    assert!(!in_catalog(&Method::POST, &format!("{calendars}/{}/pause", "x".repeat(101))));
-    for method in [Method::PUT, Method::DELETE] {
-        assert!(!in_catalog(&method, &format!("{calendars}/cal_1")));
-    }
-}
-
-#[test]
-fn remote_catalog_admits_only_post_with_a_full_amend_head() {
-    let route = "/api/workspaces/ws-1/worktrees/root/git-commit-amend";
-    for size in [40, 64] {
-        let path = format!("{route}/{}", "a".repeat(size));
-        assert!(admitted("POST", &path));
-        assert!(!admitted("GET", &path));
-    }
-    assert!(!admitted("POST", route));
-    assert!(!admitted("POST", &format!("{route}/HEAD")));
-    assert!(!admitted("POST", &format!("{route}/{}/extra", "a".repeat(40))));
-}
-
-#[test]
-fn remote_catalog_admits_raw_file_content_routes() {
-    assert!(admitted("GET", "/api/filesystem/files/content"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/files/content"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/files/content-search"));
-    assert!(admitted("PUT", "/api/workspaces/ws-1/files/content"));
-    assert!(!admitted("POST", "/api/filesystem/files/content"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/files/content-search"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content-search"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/permission/saved"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/permission/saved"));
-    assert!(!admitted("PUT", "/api/workspaces/ws-1/permission/saved"));
-    assert!(!admitted("PATCH", "/api/workspaces/ws-1/permission/saved"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/permission/saved"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
-    assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
-    assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
-    assert!(!admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/context/raw"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/export"));
-    assert!(admitted("POST", "/api/workspaces/ws-1/sessions/import"));
-    assert!(!admitted("GET", "/api/workspaces/ws-1/sessions/import"));
-    assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
-    assert!(admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs/cancel"));
-}
 
 #[tokio::test]
 async fn multi_origin_pairing_binds_cookie_to_selected_origin_and_refuses_foreign_host_or_origin() {

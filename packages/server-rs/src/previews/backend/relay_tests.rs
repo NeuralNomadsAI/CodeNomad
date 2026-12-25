@@ -2,44 +2,25 @@ use super::{allowed, relay_permission_review_response_header, relay_request};
 use axum::http::{HeaderMap, Method};
 
 #[test]
-fn panel_scripts_saved_relay_allows_exact_surface() {
-    for (method, path) in [
-        (Method::GET, "/api/panel-scripts"),
-        (Method::POST, "/api/panel-scripts"),
-        (Method::POST, "/api/panel-scripts/inspect"),
-        (Method::GET, "/api/panel-scripts/catalog"),
-        (Method::POST, "/api/panel-scripts/catalog/install"),
-        (Method::GET, "/api/panel-scripts/integrations"),
-        (Method::POST, "/api/panel-scripts/integrations/install"),
-        (Method::PATCH, "/api/panel-scripts/neuralnomads.design"),
-        (Method::DELETE, "/api/panel-scripts/neuralnomads.design"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/sources"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/call"),
-        (Method::PUT, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/worktree"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/viewport-frame"),
+fn encoded_names_pass_and_encoded_routes_do_not_escape() {
+    for path in [
+        "/api/workspaces/ws-1/worktrees/fix%20login",
+        "/api/storage/instances/C%3A%5Cwork%5Capp",
+        "/api/workspaces/ws-1/session-media/ses%2F1/msg%231/part/state/file",
     ] {
-        assert!(allowed(&method, path), "{method} {path} should be allowed");
+        assert!(allowed(&Method::GET, path), "{path}");
     }
-    for (method, path) in [
-        (Method::DELETE, "/api/panel-scripts"),
-        (Method::GET, "/api/panel-scripts/inspect"),
-        (Method::POST, "/api/panel-scripts/catalog"),
-        (Method::GET, "/api/panel-scripts/catalog/install"),
-        (Method::POST, "/api/panel-scripts/integrations"),
-        (Method::GET, "/api/panel-scripts/integrations/install"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design"),
-        (Method::PUT, "/api/panel-scripts/neuralnomads.design"),
-        (Method::PATCH, "/api/panel-scripts/catalog"),
-        (Method::PATCH, "/api/panel-scripts/a..b"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/sources"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/call"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::DELETE, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/unknown"),
+    for path in [
+        "/api/workspaces/%2e%2e/meta",
+        "/api/workspaces/a%2Fb",
+        "/api/workspaces/a%5Cb",
+        "/api/workspaces/a\\b",
+        "/api/workspaces/%2",
+        "/api//meta/%252e",
+        "/api/backends/other/api/meta",
+        "/api/remote-control/pairings",
     ] {
-        assert!(!allowed(&method, path), "{method} {path} should be rejected");
+        assert!(!allowed(&Method::GET, path), "{path}");
     }
 }
 

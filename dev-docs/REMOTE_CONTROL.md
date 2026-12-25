@@ -68,7 +68,7 @@ Server-to-server pairing uses `POST /api/remote-control/server-pair` with `X-Cod
 
 Routes requiring a paired device derive authority exclusively from a valid device credential for their channel. Missing, expired, revoked or wrong-channel credentials fail device admission; local password cookies and skipped-auth settings apply to the local listener (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/devices/mod.rs`, `packages/server-rs/src/auth/devices/storage.rs`).
 
-The closed method/path catalog applies to stored server devices even when they omit `X-CodeNomad-Server-Request`. With a valid paired credential, ordinary mutations without an `Origin` require `X-CodeNomad-Server-Request: 1` and the absence of browser metadata. On the [upstream voice hop](#live-voice-upgrades), the destination's HTTPS gateway requires that header, a paired server device and the exact channel `Origin`. Direct HTTPS rejects explicit server requests with browser metadata, allowing the voice handshake headers and its `Origin`. On the tunnel, an explicit request with the exact channel `Origin` can still pass the source and catalog checks with browser metadata (`packages/server-rs/src/auth/remote.rs`).
+A stored server device reaches the same routes as a paired browser: everything but the host's own (`paired_server_path` in `packages/server-rs/src/auth_types/paths.rs`), even when it omits `X-CodeNomad-Server-Request`. A new route is therefore open to both unless it is added to `is_host_only_path`. The browser's login, push subscription and `/sidecars/` stay closed to it; memory and administration follow their own rules below. With a valid paired credential, ordinary mutations without an `Origin` require `X-CodeNomad-Server-Request: 1` and the absence of browser metadata. On the [upstream voice hop](#live-voice-upgrades), the destination's HTTPS gateway requires that header, a paired server device and the exact channel `Origin`. Direct HTTPS rejects explicit server requests with browser metadata, allowing the voice handshake headers and its `Origin`. On the tunnel, an explicit request with the exact channel `Origin` can still pass the source and path checks with browser metadata (`packages/server-rs/src/auth/remote.rs`).
 
 The direct HTTPS memory exception covers `POST /api/memory` and `GET`, `HEAD` or `PUT /api/memory/settings`. It requires the server request class and a live credential registered as a server device for that HTTPS origin. On tunnel ingress these routes are available only to paired browsers with the host's explicit opt-in (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/memory/routes.rs`).
 
@@ -106,8 +106,8 @@ For a current, non-legacy password profile, metadata can restore the session aft
 
 The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket.
 
-[`business`](../packages/server-rs/src/previews/backend/relay.rs) checks the
-destination method and path against the closed catalog. Device approval
+[`business`](../packages/server-rs/src/previews/backend/relay.rs) applies
+the same `paired_server_path` rule to the destination path. Device approval
 reads and decisions require a paired server credential. Local callers can
 also use the [server administration routes](../packages/server-rs/src/auth_types/mod.rs).
 Nested `/api/backends/` relays, `/api/remote-servers/` management and
@@ -127,10 +127,9 @@ A replacement forward normally attests the same remote installation through an i
 
 Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
 and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
-A paired browser opens the same window for its own server. `GET /api/opencode/logs`
-is in the [remote catalog](../packages/server-rs/src/auth_types/catalog.rs), so the
-[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits paired browsers
-and paired servers, and the relay forwards it for local and remote callers.
+A paired browser opens the same window for its own server. The
+[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits `GET /api/opencode/logs`
+from paired browsers and paired servers, and the relay forwards it for local and remote callers.
 
 ### Remote UI operation lifetime
 

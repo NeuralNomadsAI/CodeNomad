@@ -1,6 +1,6 @@
 //! Leaf authentication types, cookie/redirect helpers, and route predicates shared
 //! across server domains without pulling in remote ingress or TLS listener orchestration.
-pub(crate) mod catalog;
+mod paths;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -12,7 +12,7 @@ use axum::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use catalog::in_catalog;
+pub(crate) use paths::{is_host_only_path, paired_server_path, route_path};
 
 use crate::{Error, error};
 

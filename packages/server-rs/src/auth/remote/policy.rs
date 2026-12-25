@@ -92,47 +92,6 @@ pub(in crate::auth) fn cors(mut response: Response, origin: Option<HeaderValue>)
     response
 }
 
-pub(super) fn route_path(uri: &axum::http::Uri) -> Option<String> {
-    let path = uri.path();
-    if uri.scheme().is_some()
-        || uri.authority().is_some()
-        || !path.starts_with('/')
-        || path.starts_with("//")
-        || path.contains(['\\', ';', '#'])
-        || path.as_bytes().iter().enumerate().any(|(i, b)| {
-            *b == b'%' && !path.as_bytes().get(i + 1..i + 3).is_some_and(|x| x.iter().all(u8::is_ascii_hexdigit))
-        })
-    {
-        return None;
-    }
-    let mut output = String::new();
-    let media_route = path.starts_with("/api/workspaces/") && path[1..].split('/').nth(3) == Some("session-media");
-    for (index, segment) in path[1..].split('/').enumerate() {
-        let decoded = percent_encoding::percent_decode_str(segment).decode_utf8().ok()?;
-        // The instance storage route accepts encoded physical paths as its
-        // final key, and rechecks them against an open workspace.
-        let storage = index == 3 && path.starts_with("/api/storage/instances/");
-        let media_id = media_route && matches!(index, 4 | 5);
-        // The capability tail belongs to the upstream path, not to the app router.
-        let preview_tail = index >= 2 && path.starts_with("/previews/");
-        if decoded == "."
-            || decoded == ".."
-            || decoded.contains('\0')
-            || (!media_id && !preview_tail && decoded.contains([';', '#', '?']))
-            || (!storage && !media_id && decoded.contains('/'))
-            || (!storage && !media_id && decoded.contains('\\'))
-            || (!storage && !media_id && !preview_tail && decoded.contains('%'))
-        {
-            return None;
-        }
-        output.push('/');
-        // Axum matches static segments literally; never classify an encoded
-        // alias as a static security route it won't actually dispatch.
-        output.push_str(segment);
-    }
-    Some(output)
-}
-
 pub(super) fn strip_authority_headers(headers: &mut HeaderMap, keep_backend_proof: bool) {
     for name in crate::auth::AUTHORITY_HEADERS {
         if !keep_backend_proof || name != crate::previews::backend::PROOF {

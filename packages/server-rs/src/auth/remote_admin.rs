@@ -1,54 +1,4 @@
 //! Paired-server administration marker, route predicate, and middleware tests.
-use axum::http::Method;
-
-/// Host-only remote gate matching `packages/server/src/remote-control/gate.ts`'s `isHostOnlyPath`.
-pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
-    // Paired browsers can clear their device cookie.
-    if path == "/api/auth/logout" && *method == Method::POST {
-        return false;
-    }
-    // Paired browsers manage their own Web Push subscription and resolve opaque route tokens.
-    if (matches!(*method, Method::GET | Method::HEAD) && path == "/api/push/status")
-        || (matches!(*method, Method::PUT | Method::DELETE) && path == "/api/push/subscription")
-        || (matches!(*method, Method::GET | Method::HEAD)
-            && path.strip_prefix("/api/push/routes/").is_some_and(crate::auth_types::valid_push_route_token))
-    {
-        return false;
-    }
-    if (path == crate::service::SHUTDOWN_PATH || path == "/api/server/restart") && *method == Method::POST {
-        return false;
-    }
-    // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
-    if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
-        return false;
-    }
-    if matches!(
-        path,
-        "/login"
-            | "/api/auth/login"
-            | "/api/auth/token"
-            | "/api/auth/password"
-            | "/api/auth/logout"
-            | "/api/server/update"
-            | "/api/server/restart"
-    ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
-    {
-        return true;
-    }
-    const LOCAL_ONLY_PREFIXES: &[&str] = &[
-        "/auth/",
-        "/api/backends/",
-        "/api/host/",
-        "/api/remote-control/",
-        "/api/remote-proxy/",
-        "/api/remote-servers/",
-        "/sidecars/",
-        "/previews/",
-        "/api/push/",
-    ];
-    LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
-}
-
 pub(crate) use crate::auth_types::{is_server_admin_route, strip_server_admin_meta};
 
 /// Marker inserted on requests authenticated as a paired CodeNomad server (`server: true`).
@@ -59,6 +9,7 @@ pub(crate) struct ServerAdmin;
 mod tests {
     use super::*;
     use crate::auth::{self, devices, remote, tls};
+    use crate::auth_types::is_host_only_path;
     use axum::{
         Extension,
         extract::State,
@@ -83,7 +34,6 @@ mod tests {
         ] {
             assert!(is_server_admin_route(&method, path), "{method} {path} should be server-admin");
             assert!(is_host_only_path(path, &method), "{method} {path} must remain host-only for browsers");
-            assert!(!remote::in_catalog(&method, path), "{method} {path} must not be in general catalog");
         }
         for (method, path) in [
             (Method::POST, "/api/remote-control/start"),
@@ -100,13 +50,10 @@ mod tests {
         }
         for method in [Method::GET, Method::DELETE] {
             assert!(!is_host_only_path("/api/native-developer/channel", &method));
-            assert!(remote::in_catalog(&method, "/api/native-developer/channel"));
         }
         // Any signed-in device or server can stop or restart this one.
         assert!(!is_host_only_path("/api/host/shutdown", &Method::POST));
-        assert!(remote::in_catalog(&Method::POST, "/api/host/shutdown"));
         assert!(!is_host_only_path("/api/server/restart", &Method::POST));
-        assert!(remote::in_catalog(&Method::POST, "/api/server/restart"));
         assert!(is_host_only_path("/api/server/restart", &Method::GET));
     }
 
