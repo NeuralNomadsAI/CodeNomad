@@ -1,10 +1,9 @@
 //! Remote HTTPS admission middleware (`admit` / `admit_inner`).
 use super::{
-    BrowserDevice, DeviceAdmission, MemoryOptInRequired, ServerAdmin, is_server_admin_route,
+    BrowserDevice, DeviceAdmission,
     policy::{
         browser_metadata, cors, direct_sidecars_allowed, host_matches_origin, is_no_store_account_path,
-        memory_relay_route, preview_control, reply, server_memory_allowed, server_metadata, status,
-        strip_authority_headers,
+        preview_control, reply, server_metadata, status, strip_authority_headers,
     },
 };
 use crate::{
@@ -164,8 +163,6 @@ async fn admit_inner(
         .filter(|_| !server && direct)
         .and_then(|bundle| bundle.path(&method, &path).map(|asset| (bundle, asset)));
     let has_server_header = h.contains_key("x-codenomad-server-request");
-    let memory_path = path == "/api/memory" || path.starts_with("/api/memory/");
-    let memory_route = memory_relay_route(&path, &method);
     let remote_logout = !server && method == Method::POST && path == "/api/auth/logout";
     if entry && path == "/remote-pair" {
         if let Some(crate::host::ui::RemoteBundle::Rune(dir)) = &bundle
@@ -224,31 +221,22 @@ async fn admit_inner(
     if !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) && !origin_ok && !server_authenticated {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
-    if !channel.ingress && owner.is_none() && memory_path {
-        return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
-    }
     let paired_server = owner
         .as_ref()
         .zip(app.devices.as_ref())
         .is_some_and(|((id, _), devices)| devices.lock().unwrap().is_server_device(*id));
-    let server_memory_relay = server_memory_allowed(server_authenticated, paired_server, channel.ingress);
-    let server_memory = server_memory_relay && memory_route;
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
     let preview_ui = multi_backend && backend_ui_route;
-    let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let server_path = paired_server_path(&path, &method);
-    let server_admin = server_authenticated && paired_server && is_server_admin_route(&method, &path);
     let device_approval = direct
         && (!has_server_header || server_authenticated)
         && !h.contains_key("x-codenomad-server-pairing")
         && devices::approval::paired(&path, &method);
-    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval && !server_admin)
-        || (memory_path && !memory_ui && !server_memory)
-    {
+    if is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
-    if server && !server_memory && !server_path && !device_approval && !server_admin {
+    if server && !server_path && !device_approval {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
@@ -259,7 +247,7 @@ async fn admit_inner(
             )
                 .into_response()
         } else {
-            status(false)
+            status(None)
         };
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
@@ -310,10 +298,7 @@ async fn admit_inner(
     };
     // A paired server reaches live voice only as itself, relaying its own window's session.
     if (device_approval && server != paired_server)
-        || (paired_server
-            && ((!server_memory && !server_path && !device_approval && !server_admin)
-                || remote_logout
-                || (live_voice_upgrade && !server)))
+        || (paired_server && ((!server_path && !device_approval) || remote_logout || (live_voice_upgrade && !server)))
     {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
@@ -345,7 +330,7 @@ async fn admit_inner(
         None
     };
     if path == "/api/auth/status" {
-        let mut response = status(!principal.is_cancelled());
+        let mut response = status((!principal.is_cancelled()).then(|| app.auth.identity()));
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
@@ -354,15 +339,9 @@ async fn admit_inner(
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
-    if !server_memory_relay {
-        req.extensions_mut().insert(MemoryOptInRequired);
-    }
     // A paired server relays the Rune window that serves the hold.
     if paired_server && path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(crate::auth::BrowserHoldCaller { local: false });
-    }
-    if server_authenticated && paired_server {
-        req.extensions_mut().insert(ServerAdmin);
     }
     if !has_server_header && !paired_server {
         req.extensions_mut().insert(BrowserDevice(id));

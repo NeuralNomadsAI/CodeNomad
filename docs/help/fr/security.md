@@ -4,7 +4,7 @@ Toute personne qui a accès à CodeNomad peut, par OpenCode, lancer des commande
 
 ## Ce qu’un appareil appairé peut faire {#paired-device-access}
 
-Un appareil appairé peut envoyer des prompts, lire des fichiers et accorder des permissions, et il n’est pas limité à l’onglet que vous pensez qu’il voit. N’appairez que des appareils et des personnes à qui vous confiez tout l’ordinateur. Voir [ce qui est disponible](remote-control.md#remote-surface).
+Un appareil appairé a les mêmes droits que l’application sur l’ordinateur : il peut lancer vos agents, lire des fichiers, changer les réglages et le mot de passe du serveur, et appairer ou révoquer des appareils. N’appairez que des appareils et des personnes à qui vous confiez tout l’ordinateur. Voir [ce qui est disponible](remote-control.md#remote-surface).
 
 Pour couper l’accès d’un appareil, ouvrez **Paramètres → Accès distant → Contrôle à distance → Appareils appairés** et choisissez **Révoquer**.
 
@@ -31,7 +31,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 ```
 
 2. Dans un navigateur du même ordinateur, ouvrez `<Local Connection URL>/auth/token#<token>`, avec l’adresse affichée et la valeur qui suit `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
-3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur (sur cet ordinateur uniquement)**.
+3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur**.
 4. Choisissez **Définir le mot de passe**, ou **Changer le mot de passe** s’il y en a un. Saisissez-le deux fois, au moins huit caractères, et choisissez **Enregistrer le mot de passe**.
 
 Le jeton fonctionne une seule fois, pendant 60 secondes, et pas depuis un autre appareil. S’il a expiré, redémarrez le serveur pour en obtenir un nouveau.

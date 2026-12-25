@@ -11,10 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::{PROOF, routes};
 use super::ssh_relay_app;
-use crate::settings::Kind;
 
 #[tokio::test]
-async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
+async fn saved_relay_forwards_a_paired_browsers_writes_except_saved_servers_and_identity() {
     const REVISION: &str = "x-codenomad-recent-folders-revision";
     use axum::{
         Extension, Json, Router,
@@ -40,13 +39,7 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
             "/api/storage/config/{owner}",
             patch(move |Path(owner): Path<String>, Json(body): Json<Value>| {
                 received.lock().unwrap().push((owner, body.clone()));
-                async move {
-                    if body.get("logLevel").is_some() {
-                        Json(json!({"memoryEnabled":true, "padding": "x".repeat(8 * 1024 * 1024)}))
-                    } else {
-                        Json(body)
-                    }
-                }
+                async move { Json(body) }
             }),
         )
         .route(
@@ -60,15 +53,7 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
                 }
             }),
         )
-        .route(
-            entries,
-            get(|| async {
-                Json(json!({"data":[
-                    {"key":"codenomad.memory","value":"fixture memory"},
-                    {"key":"codenomad.voice-mode","value":"x".repeat(8 * 1024 * 1024)}
-                ]}))
-            }),
-        )
+        .route(entries, get(|| async { Json(json!({"data":[{"key":"codenomad.memory","value":"fixture memory"}]})) }))
         .route(
             &format!("{entries}/{{key}}"),
             any(move |method: Method, Path(key): Path<String>| {
@@ -102,9 +87,9 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     let remote = TowerToHyperService::new(
         host.layer(Extension(crate::auth::remote::BrowserDevice(uuid::Uuid::new_v4()))).layer(Extension(channel)),
     );
-    let locale = json!({"settings":{"locale":"fr"}});
+    let multi_backend = json!({"settings":{"multiBackend":null}});
     let memory = json!({"memoryEnabled":false});
-    let log_level = json!({"logLevel":"INFO"});
+    let exposed = json!({"listeningMode":"all","httpsPort":10443,"sidecarsOverDirectHttps":true});
     let recent = json!({"recentFolders":[]});
     let read = Request::get("/api/backends/build/api/storage/state/ui?authoritative=1")
         .header(header::ORIGIN, origin)
@@ -113,38 +98,25 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
         .unwrap();
     let snapshot = remote.call(read).await.unwrap();
     assert_eq!(snapshot.headers()[REVISION], "snapshot");
-    for (opted_in, target_path, body, status) in [
-        (false, "/api/storage/config/ui", locale.clone(), Status::OK),
-        (false, "/api/storage/config/server", memory.clone(), Status::FORBIDDEN),
-        (true, "/api/storage/config/ui", json!({"settings":null}), Status::FORBIDDEN),
-        (true, "/api/storage/config/server", json!({"listeningMode":"all"}), Status::FORBIDDEN),
-        (false, "/api/storage/config/server", json!({"listeningMode":"all","logLevel":"WARN"}), Status::FORBIDDEN),
-        (true, "/api/storage/config/server", json!({"listeningMode":null}), Status::FORBIDDEN),
-        (true, "/api/storage/config/server", json!({"sidecarsOverDirectHttps":true}), Status::FORBIDDEN),
-        (true, "/api/storage/config/server", json!({"sidecarsOverDirectHttps":false}), Status::FORBIDDEN),
-        (false, "/api/storage/config/server", json!({"serverId":"forged"}), Status::FORBIDDEN),
-        (true, "/api/storage/config/server", json!({"serverId":null}), Status::FORBIDDEN),
+    for (target_path, body, status) in [
+        ("/api/storage/config/ui", multi_backend.clone(), Status::OK),
+        ("/api/storage/config/server", memory.clone(), Status::OK),
+        ("/api/storage/config/server", exposed.clone(), Status::OK),
+        ("/api/storage/config/server", json!({"serverId":"forged"}), Status::FORBIDDEN),
+        ("/api/storage/config/%73erver", json!({"serverId":null}), Status::FORBIDDEN),
         (
-            false,
             "/api/storage/config/server?conditional=atomic-v1",
             json!({"serverId":"forged","logLevel":"WARN"}),
             Status::FORBIDDEN,
         ),
-        (false, "/api/storage/state/ui", json!({"remoteServers":[]}), Status::FORBIDDEN),
-        (true, "/api/storage/state/ui", json!({"remoteServers":null}), Status::FORBIDDEN),
+        ("/api/storage/state/ui", json!({"remoteServers":[]}), Status::FORBIDDEN),
         (
-            false,
             "/api/storage/state/ui?conditional=atomic-v1",
             json!({"remoteServers":[{"id":"x"}],"recentFolders":[]}),
             Status::FORBIDDEN,
         ),
-        (false, "/api/storage/state/ui", recent.clone(), Status::OK),
-        (true, "/api/storage/config/server", memory.clone(), Status::OK),
-        (false, "/api/storage/config/server", log_level.clone(), Status::OK),
-        (true, "/api/storage/config/server", log_level.clone(), Status::OK),
+        ("/api/storage/state/ui", recent.clone(), Status::OK),
     ] {
-        let flag = opted_in.then_some(true);
-        assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
         let mut request = Request::patch(format!("/api/backends/build{target_path}"))
             .header(header::ORIGIN, origin)
             .header(header::CONTENT_TYPE, "application/json")
@@ -154,28 +126,18 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
         if body == recent {
             request.headers_mut().insert(REVISION, snapshot.headers()[REVISION].clone());
         }
-        let before = seen.lock().unwrap().len();
         let response = remote.call(request).await.unwrap();
         assert_eq!(response.status(), status, "{target_path} {body}");
-        if body == log_level {
-            let bytes = to_bytes(response.into_body(), 9 * 1024 * 1024).await.unwrap();
-            let saved: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(saved["padding"].as_str().unwrap().len(), 8 * 1024 * 1024);
-            assert_eq!(saved.get("memoryEnabled").and_then(Value::as_bool), flag);
-        }
-        assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK), "{target_path} {body}");
     }
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            ("ui".into(), locale),
-            ("state/ui".into(), recent),
+            ("ui".into(), multi_backend),
             ("server".into(), memory),
-            ("server".into(), log_level.clone()),
-            ("server".into(), log_level)
+            ("server".into(), exposed),
+            ("state/ui".into(), recent)
         ]
     );
-    assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":null}})).is_ok());
     let request = |method: Method, suffix: &str, body| {
         Request::builder()
             .method(method)
@@ -187,26 +149,22 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
             .unwrap()
     };
     for method in [Method::PUT, Method::DELETE] {
-        let body = || {
-            if method == Method::PUT { Body::from(json!({"value":"fixture voice"}).to_string()) } else { Body::empty() }
+        let body = if method == Method::PUT {
+            Body::from(json!({"value":"fixture memory"}).to_string())
+        } else {
+            Body::empty()
         };
-        let protected = remote.call(request(method.clone(), "/codenomad.memory", body())).await.unwrap();
-        assert_eq!(protected.status(), Status::NOT_FOUND);
-        let allowed = remote.call(request(method.clone(), "/codenomad.voice-mode", body())).await.unwrap();
-        assert_eq!(allowed.status(), Status::NO_CONTENT);
+        let response = remote.call(request(method, "/codenomad.memory", body)).await.unwrap();
+        assert_eq!(response.status(), Status::NO_CONTENT);
     }
     assert_eq!(
         *instruction_writes.lock().unwrap(),
-        [(Method::PUT, "codenomad.voice-mode".to_owned()), (Method::DELETE, "codenomad.voice-mode".to_owned())]
+        [(Method::PUT, "codenomad.memory".to_owned()), (Method::DELETE, "codenomad.memory".to_owned())]
     );
-    let projected = remote.call(request(Method::GET, "", Body::empty())).await.unwrap();
-    assert_eq!(projected.status(), Status::OK);
-    let projected: Value =
-        serde_json::from_slice(&to_bytes(projected.into_body(), 9 * 1024 * 1024).await.unwrap()).unwrap();
-    let rows = projected["data"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["key"], "codenomad.voice-mode");
-    assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
+    let listed = remote.call(request(Method::GET, "", Body::empty())).await.unwrap();
+    assert_eq!(listed.status(), Status::OK);
+    let listed: Value = serde_json::from_slice(&to_bytes(listed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(listed["data"][0]["key"], "codenomad.memory");
     assert!(app.previews.close().await);
     peer_task.abort();
     let _ = std::fs::remove_dir_all(directory);

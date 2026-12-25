@@ -30,34 +30,12 @@ use crate::{
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
-const UI_CONFIG: &str = "/api/storage/config/ui";
 const SERVER_CONFIG: &str = "/api/storage/config/server";
 const UI_STATE: &str = "/api/storage/state/ui";
 
-fn touches_host_multi_backend(patch: &Value) -> bool {
-    patch.get("settings").is_some_and(|settings| !settings.is_object() || settings.get("multiBackend").is_some())
-}
-
-fn admit_config_patch(path: &str, patch: &Value, missions_patch: bool, memory_opt_in: bool) -> Option<bool> {
-    if path == UI_CONFIG
-        && (touches_host_multi_backend(patch)
-            || missions_patch && patch.get("patch").is_some_and(touches_host_multi_backend))
-    {
-        return None;
-    }
-    if path == SERVER_CONFIG
-        && (patch.get("listeningMode").is_some()
-            || patch.get("httpsPort").is_some()
-            || patch.get("sidecarsOverDirectHttps").is_some()
-            || patch.get("serverId").is_some())
-    {
-        return None;
-    }
-    if path == UI_STATE && patch.get("remoteServers").is_some() {
-        return None;
-    }
-    let writes_memory = path == SERVER_CONFIG && patch.get("memoryEnabled").is_some();
-    (!writes_memory || memory_opt_in).then_some(writes_memory)
+/// Saved servers and the installation identity are not written through a relay.
+fn config_patch_refused(path: &str, patch: &Value) -> bool {
+    path == SERVER_CONFIG && patch.get("serverId").is_some() || path == UI_STATE && patch.get("remoteServers").is_some()
 }
 
 fn config_write_refused() -> Response {
@@ -66,42 +44,17 @@ fn config_write_refused() -> Response {
 
 #[cfg(test)]
 #[test]
-fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_writes() {
-    for settings in [Value::Null, json!(false), json!([]), json!({"multiBackend": null})] {
-        assert_eq!(admit_config_patch(UI_CONFIG, &json!({"settings": settings}), false, true), None);
-        assert_eq!(admit_config_patch(UI_CONFIG, &json!({"patch": {"settings": settings}}), true, true), None);
+fn relay_refuses_only_saved_server_and_identity_writes() {
+    for value in [Value::Null, json!("forged")] {
+        assert!(config_patch_refused(SERVER_CONFIG, &json!({"serverId": value, "logLevel": "WARN"})));
     }
-    let locale = json!({"settings": {"locale": "fr"}});
-    assert_eq!(admit_config_patch(UI_CONFIG, &locale, false, false), Some(false));
-    for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
-        let patch = json!({"memoryEnabled": value});
-        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, false), None);
-        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, true), Some(true));
+    for value in [Value::Null, json!([]), json!([{"id": "x"}])] {
+        assert!(config_patch_refused(UI_STATE, &json!({"remoteServers": value, "recentFolders": []})));
     }
-    for patch in [
-        json!({"listeningMode": "all"}),
-        json!({"listeningMode": Value::Null}),
-        json!({"httpsPort": 10443}),
-        json!({"httpsPort": Value::Null}),
-        json!({"sidecarsOverDirectHttps": true}),
-        json!({"sidecarsOverDirectHttps": false}),
-        json!({"sidecarsOverDirectHttps": Value::Null}),
-        json!({"serverId": "forged"}),
-        json!({"serverId": Value::Null}),
-        json!({"serverId": "forged", "logLevel": "WARN"}),
-    ] {
-        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, false), None);
-        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, true), None);
+    for patch in [json!({"memoryEnabled": true}), json!({"listeningMode": "all", "httpsPort": 10443})] {
+        assert!(!config_patch_refused(SERVER_CONFIG, &patch));
     }
-    for patch in [
-        json!({"remoteServers": []}),
-        json!({"remoteServers": Value::Null}),
-        json!({"remoteServers": [{"id": "x"}], "recentFolders": []}),
-    ] {
-        assert_eq!(admit_config_patch("/api/storage/state/ui", &patch, false, false), None);
-        assert_eq!(admit_config_patch("/api/storage/state/ui", &patch, false, true), None);
-    }
-    assert_eq!(admit_config_patch("/api/storage/state/ui", &json!({"recentFolders": []}), false, false), Some(false));
+    assert!(!config_patch_refused(UI_STATE, &json!({"recentFolders": []})));
 }
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
@@ -144,7 +97,7 @@ fn device_approval_saved_relay_allows_only_the_paired_surface() {
     assert!(!allowed(&Method::POST, root));
     assert!(!allowed(&Method::POST, "/api/remote-control/device-requests/claim"));
     assert!(!allowed(&Method::GET, decision));
-    assert!(!allowed(&Method::POST, "/api/remote-control/pairings"));
+    assert!(allowed(&Method::POST, "/api/remote-control/pairings"));
 }
 
 fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
@@ -190,7 +143,6 @@ pub(super) fn relay_request(
     target: reqwest::Url,
     server: &str,
     headers: &HeaderMap,
-    projected: bool,
 ) -> reqwest::RequestBuilder {
     use crate::sessions::history::{OUTLINE_TOOLS_HEADER, wants_outline_tools};
 
@@ -257,9 +209,6 @@ pub(super) fn relay_request(
         "x-opencode-directory",
         "x-opencode-workspace",
     ] {
-        if projected && matches!(name, "range" | "if-none-match" | "if-modified-since") {
-            continue;
-        }
         if let Some(value) = headers.get(name) {
             request = request.header(name, value);
         }
@@ -278,8 +227,7 @@ pub(super) async fn business(
     let remote = crate::auth_types::https_only(&req).is_some();
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
-        || !(allowed(req.method(), &path)
-            || super::relay_admin::is_local_server_admin_relay(req.method(), &path, remote))
+        || !allowed(req.method(), &path)
         || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
         return refused();
@@ -288,16 +236,6 @@ pub(super) async fn business(
         .strip_prefix("/workspaces/")
         .and_then(|tail| tail.split_once("/instance"))
         .map(|(_, route)| route.trim_end_matches('/'));
-    let instructions_mutation = remote
-        && workspace_route.is_some_and(|route| crate::opencode_proxy::memory_instruction_mutation(route, req.method()));
-    let project_instructions = remote
-        && workspace_route.is_some_and(|route| crate::opencode_proxy::instruction_collection(route, req.method()));
-    let project_config = remote && path == SERVER_CONFIG;
-    let project_remote_status = remote && *req.method() == Method::GET && path == "/api/remote-control/status";
-    let project_remote_meta = remote && *req.method() == Method::GET && path == "/api/meta";
-    if instructions_mutation && !super::explicitly_enabled(&app) {
-        return refused();
-    }
     let Some(principal) = req.extensions().get::<Principal>().map(|p| p.0.clone()) else { return deny() };
     // A native caller carries the exact proof header; EventSource uses the same-origin query.
     let event = event_proof(&req);
@@ -392,8 +330,9 @@ pub(super) async fn business(
     }
     let (parts, mut body) = req.into_parts();
     let method = parts.method;
-    let mut memory_config_write = false;
-    if remote && method == Method::PATCH && matches!(path.as_str(), UI_CONFIG | SERVER_CONFIG | UI_STATE) {
+    // The destination decodes route parameters (`%73erver`).
+    let decoded = percent_encoding::percent_decode_str(&path).decode_utf8_lossy();
+    if remote && method == Method::PATCH && matches!(decoded.as_ref(), SERVER_CONFIG | UI_STATE) {
         let bytes = tokio::select! {
             biased;
             _ = principal.cancelled() => return deny(),
@@ -414,12 +353,9 @@ pub(super) async fn business(
             }
             Err(error) => return error.into_response(),
         };
-        let missions_patch = target.query_pairs().any(|(key, value)| key == "conditional" && value == "missions-v1");
-        let Some(writes_memory) = admit_config_patch(&path, &patch, missions_patch, super::explicitly_enabled(&app))
-        else {
+        if config_patch_refused(&decoded, &patch) {
             return config_write_refused();
-        };
-        memory_config_write = writes_memory;
+        }
         body = Body::from(bytes);
     }
     let mut panel_viewport_call = false;
@@ -448,17 +384,7 @@ pub(super) async fn business(
         if !g.current(&app) || principal.is_cancelled() {
             return Err(ssh::Error::Network);
         }
-        if (instructions_mutation || memory_config_write) && !super::explicitly_enabled(&app) {
-            return Ok(None);
-        }
-        let mut request = relay_request(
-            &client,
-            &method,
-            target,
-            &g.server,
-            &parts.headers,
-            project_instructions || project_config || project_remote_status || project_remote_meta,
-        );
+        let mut request = relay_request(&client, &method, target, &g.server, &parts.headers);
         if let Some(cookie) = g.cookie.lock().unwrap().clone() {
             request = request.header(header::COOKIE, cookie);
         }
@@ -470,7 +396,7 @@ pub(super) async fn business(
         if !matches!(method, Method::GET | Method::HEAD) {
             request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
         }
-        request.send().await.map(Some).map_err(transport_failure)
+        request.send().await.map_err(transport_failure)
     };
     let relay_timeout = if method == Method::POST && path == "/api/server/update" {
         Duration::from_secs(180)
@@ -488,12 +414,7 @@ pub(super) async fn business(
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
         result = tokio::time::timeout(relay_timeout, call) => match result {
-            Ok(Ok(Some(res))) if g.current(&app) => res,
-            Ok(Ok(Some(res))) if project_config && method == Method::PATCH && res.status().is_success() => {
-                return (res.status(), [(header::CACHE_CONTROL, "no-store")]).into_response();
-            }
-            Ok(Ok(None)) if memory_config_write => return config_write_refused(),
-            Ok(Ok(None)) => return refused(),
+            Ok(Ok(res)) if g.current(&app) => res,
             Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
             _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
         },
@@ -541,63 +462,6 @@ pub(super) async fn business(
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
-    if (project_instructions || project_config)
-        && status.is_success()
-        && method != Method::HEAD
-        && !super::explicitly_enabled(&app)
-    {
-        let committed_patch = project_config && method == Method::PATCH;
-        // Keep the destination's status if cancellation or a broken upstream body prevents projection.
-        let unsupported = || {
-            if committed_patch {
-                (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
-            } else {
-                endpoint_error(Status::BAD_GATEWAY, "unreachable")
-            }
-        };
-        let value = tokio::select! {
-            biased;
-            _ = principal.cancelled() => return if committed_patch { unsupported() } else { deny() },
-            _ = g.signal.cancelled() => return if committed_patch { unsupported() } else { refused() },
-            result = tokio::time::timeout(Duration::from_secs(30), response.json::<Value>()) => {
-                match result { Ok(Ok(value)) if g.current(&app) => value, _ => return unsupported() }
-            }
-        };
-        let value = if project_instructions {
-            let Some(listing) = crate::opencode_proxy::without_memory_instruction(value) else {
-                return unsupported();
-            };
-            listing
-        } else {
-            let Value::Object(mut server) = value else { return unsupported() };
-            server.remove("memoryEnabled");
-            Value::Object(server)
-        };
-        for name in [
-            header::CONTENT_ENCODING,
-            header::CONTENT_DISPOSITION,
-            header::CONTENT_RANGE,
-            header::ACCEPT_RANGES,
-            header::ETAG,
-            header::LAST_MODIFIED,
-        ] {
-            headers.remove(name);
-        }
-        headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
-        return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
-    }
-    if (project_remote_status || project_remote_meta) && status.is_success() {
-        return super::relay_admin::project_remote_admin_response(
-            &app,
-            &g,
-            &principal,
-            status,
-            headers,
-            response,
-            project_remote_status,
-        )
-        .await;
-    }
     if panel_viewport_call && status.is_success() {
         if headers.contains_key(header::CONTENT_ENCODING) {
             return endpoint_error(Status::BAD_GATEWAY, "unreachable");

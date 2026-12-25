@@ -1,23 +1,24 @@
 //! Which paths a paired device reaches, shared by the HTTPS gate and the saved-server relay.
 use axum::http::Method;
 
-/// A paired computer reaches what a paired browser does: everything but the host's own routes. What
-/// belongs to a browser (its login, push subscription and host memory opt-in) has its own rules.
+/// A paired computer reaches what a paired browser does. What belongs to a browser (its login,
+/// logout and push subscription) stays with browsers.
 pub(crate) fn paired_server_path(path: &str, method: &Method) -> bool {
     let within = |root: &str| path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'));
     if within("/api/auth") {
-        return path == "/api/auth/status" && matches!(*method, Method::GET | Method::HEAD);
+        return path == "/api/auth/status" && matches!(*method, Method::GET | Method::HEAD)
+            || path == "/api/auth/password" && *method == Method::POST;
     }
     (path.starts_with("/api/") || path.starts_with("/workspaces/"))
         && !within("/api/push")
-        && !within("/api/memory")
         && !is_host_only_path(path, method)
 }
 
-/// What stays on the host for every paired device.
+/// What a paired session never reaches by itself: the local login and bootstrap, pairing exchange,
+/// another server's relay and relayed pages.
 pub(crate) fn is_host_only_path(path: &str, method: &Method) -> bool {
-    // Paired browsers can clear their device cookie.
-    if path == "/api/auth/logout" && *method == Method::POST {
+    // Paired browsers clear their device cookie; any paired device sets the host's password.
+    if matches!(path, "/api/auth/logout" | "/api/auth/password") && *method == Method::POST {
         return false;
     }
     // Paired browsers manage their own Web Push subscription and resolve opaque route tokens.
@@ -28,31 +29,19 @@ pub(crate) fn is_host_only_path(path: &str, method: &Method) -> bool {
     {
         return false;
     }
-    if (path == crate::service::SHUTDOWN_PATH || path == "/api/server/restart") && *method == Method::POST {
-        return false;
-    }
-    // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
-    if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
-        return false;
-    }
+    // A code, a proof or the CLI's secret claims a pairing; `paired_approval_route` is the gate's
+    // exception for approving one.
     if matches!(
         path,
-        "/login"
-            | "/api/auth/login"
-            | "/api/auth/token"
-            | "/api/auth/password"
-            | "/api/auth/logout"
-            | "/api/server/update"
-            | "/api/server/restart"
-    ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
+        "/login" | "/api/remote-control/pair" | "/api/remote-control/server-pair" | "/api/remote-control/local-pair"
+    ) || path.starts_with(super::APPROVAL_ROOT)
+        || (path.starts_with("/api/auth/") && path != "/api/auth/status")
     {
         return true;
     }
     const LOCAL_ONLY_PREFIXES: &[&str] = &[
         "/auth/",
         "/api/backends/",
-        "/api/host/",
-        "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
         "/sidecars/",
@@ -107,7 +96,7 @@ pub(crate) fn route_path(uri: &axum::http::Uri) -> Option<String> {
 
 #[cfg(test)]
 #[test]
-fn a_paired_computer_reaches_everything_but_the_hosts_own_routes() {
+fn a_paired_computer_reaches_the_hosts_administration() {
     for (method, path) in [
         (Method::GET, "/api/meta"),
         (Method::GET, "/api/auth/status"),
@@ -118,6 +107,17 @@ fn a_paired_computer_reaches_everything_but_the_hosts_own_routes() {
         (Method::POST, "/api/server/restart"),
         (Method::GET, "/api/remote-control/status"),
         (Method::GET, "/api/native-developer/channel"),
+        (Method::GET, "/api/memory/settings"),
+        (Method::POST, "/api/memory"),
+        (Method::POST, "/api/auth/password"),
+        (Method::GET, "/api/remote-control/devices"),
+        (Method::POST, "/api/remote-control/pairings"),
+        (Method::PUT, "/api/remote-control/previews"),
+        (Method::POST, "/api/remote-control/start"),
+        (Method::POST, "/api/remote-control/stop"),
+        (Method::DELETE, "/api/remote-control"),
+        (Method::GET, "/api/server/update"),
+        (Method::POST, "/api/server/update"),
     ] {
         assert!(paired_server_path(path, &method), "{method} {path}");
     }
@@ -125,16 +125,15 @@ fn a_paired_computer_reaches_everything_but_the_hosts_own_routes() {
         (Method::POST, "/api/auth/status"),
         (Method::POST, "/api/auth/logout"),
         (Method::POST, "/api/auth/token"),
-        (Method::GET, "/api/memory/settings"),
-        (Method::POST, "/api/memory"),
         (Method::GET, "/api/push/status"),
         (Method::PUT, "/api/push/subscription"),
         (Method::GET, "/api/backends/a/api/meta"),
         (Method::GET, "/api/remote-servers/ssh-hosts"),
-        (Method::POST, "/api/remote-control/pairings"),
-        (Method::POST, "/api/remote-control/start"),
-        (Method::POST, "/api/server/update"),
-        (Method::GET, "/api/server/restart"),
+        (Method::POST, "/api/remote-control/pair"),
+        (Method::POST, "/api/remote-control/server-pair"),
+        (Method::POST, "/api/remote-control/local-pair"),
+        (Method::POST, "/api/remote-control/device-requests"),
+        (Method::POST, "/api/remote-control/device-requests/claim"),
         (Method::GET, "/sidecars/docs/"),
         (Method::GET, "/previews/token/"),
         (Method::GET, "/login"),

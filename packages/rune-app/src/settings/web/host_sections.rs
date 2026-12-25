@@ -111,50 +111,19 @@ pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>
     body
 }
 
-pub(super) fn remote_view(
-    s: &State,
-    prefs: &Preferences,
-    remote_ready: bool,
-    layers: &mut Vec<El>,
-) -> El {
+pub(super) fn remote_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
-    let transport_issue = prefs.transport_lost()
-        || !prefs.can_retry()
-        || prefs
-            .backend
-            .as_ref()
-            .is_some_and(|b| !ServerOwner::backend_verified(b));
     col()
         .full_width()
         .separate(Space::Sm)
-        .children(
-            (!remote_ready && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
-                rune_theme_codenomad::feedback::retry_row(
-                    t("rune.connect_error"),
-                    layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        |s: &mut State| {
-                            s.settings.shared.borrow_mut().retry_general();
-                            s.settings.web.scope.retry();
-                            (s.wake)();
-                        },
-                    ),
-                )
-            }),
-        )
         .child(panel.remote.view_gated(
             &s.settings.shared,
-            remote_ready,
             layers,
             |s: &mut State| {
                 let paired = !pairing_required(s);
                 let panel = &mut s.settings.web;
-                (paired
-                    && panel.shown
-                    && panel.section == Section::Remote
-                    && panel.remote_ready(&s.settings.shared.borrow()))
-                .then_some(&mut panel.remote)
+                (paired && panel.shown && panel.section == Section::Remote)
+                    .then_some(&mut panel.remote)
             },
             approval_access,
             |s: &mut State| &mut s.settings.web.remote,

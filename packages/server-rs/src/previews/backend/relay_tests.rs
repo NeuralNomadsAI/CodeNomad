@@ -18,7 +18,7 @@ fn encoded_names_pass_and_encoded_routes_do_not_escape() {
         "/api/workspaces/%2",
         "/api//meta/%252e",
         "/api/backends/other/api/meta",
-        "/api/remote-control/pairings",
+        "/api/remote-control/pair",
     ] {
         assert!(!allowed(&Method::GET, path), "{path}");
     }
@@ -37,7 +37,7 @@ fn permission_review_and_diff_headers_are_scoped_to_session_permission_routes() 
                 .append(axum::http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(), value.parse().unwrap());
         }
         let target = origin.join(path).unwrap();
-        let req = relay_request(&client, &method, target, "fixture", &headers, false).build().unwrap();
+        let req = relay_request(&client, &method, target, "fixture", &headers).build().unwrap();
         let get = |name: &str| req.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
         (get(REVIEW), get(DIFF), get("x-codenomad-permission-other"))
     };

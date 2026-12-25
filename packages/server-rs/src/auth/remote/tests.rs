@@ -91,7 +91,7 @@ async fn multi_origin_pairing_binds_cookie_to_selected_origin_and_refuses_foreig
     ));
 
     // 1. Local status lists both non-loopback directOrigins and excludes loopback.
-    let status = devices::status(State(app.clone()), None).await.0;
+    let status = devices::status(State(app.clone())).await.0;
     assert_eq!(status["directOrigins"], json!([first, second]));
 
     // 2. Local pairing link issued for the second origin targets that exact origin.

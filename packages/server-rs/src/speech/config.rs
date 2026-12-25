@@ -337,7 +337,7 @@ fn conversation_provider(
     Some(VoiceConversationProviderSettings { provider, api_key, model, voice })
 }
 
-pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<Value, ()> {
+pub(super) fn capabilities_json(settings: &Settings) -> Result<Value, ()> {
     let server = settings.owner(Kind::Config, "server");
     let speech = parse_server_speech(&server).map_err(|_| ())?;
     let registry = Registry::load(settings, &server);
@@ -347,7 +347,7 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     let stt_configured = stt.api_key.is_some();
     let tts_configured = tts.api_key.is_some();
     let configured = if separate { stt_configured && tts_configured } else { stt_configured || tts_configured };
-    let desktop_engine = is_local && has_desktop_identity(settings);
+    let desktop_engine = has_desktop_identity(settings);
 
     let mut out = Map::new();
     out.insert("available".into(), json!(true));

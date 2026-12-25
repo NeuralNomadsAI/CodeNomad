@@ -2295,7 +2295,7 @@
   "remoteAccess.restart.errorManual": "请选择“完全退出”，然后重新打开应用以应用更改。",
   "remoteAccess.sections.addresses.label": "可访问地址",
   "remoteAccess.sections.listeningMode.label": "监听模式",
-  "remoteAccess.sections.serverPassword.label": "服务器密码（仅本机）",
+  "remoteAccess.sections.serverPassword.label": "服务器密码",
   "remoteAccess.subtitle": "使用下面的地址从其他设备打开 CodeNomad。",
   "remoteAccess.title": "远程连接到 CodeNomad",
   "remoteAccess.toggle.caption.locked": "绑定到 {host}",

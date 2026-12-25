@@ -36,12 +36,12 @@ use crate::{App, Error, error};
 #[cfg(test)]
 use document::owner;
 use document::{Doc, Location, Unreadable};
+pub(crate) use normalize::server_log_level;
 #[cfg(test)]
 use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_server, sanitize_server,
     speech_pairing,
 };
-pub(crate) use normalize::{check_memory_patch, server_log_level};
 pub(crate) use publish::publish_with_order;
 #[cfg(test)]
 use publish::sanitized;

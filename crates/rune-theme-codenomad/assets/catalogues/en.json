@@ -2295,7 +2295,7 @@
   "remoteAccess.restart.errorManual": "Choose Quit Completely, then reopen the app to apply the change.",
   "remoteAccess.sections.addresses.label": "Reachable addresses",
   "remoteAccess.sections.listeningMode.label": "Listening mode",
-  "remoteAccess.sections.serverPassword.label": "Server password (this machine only)",
+  "remoteAccess.sections.serverPassword.label": "Server password",
   "remoteAccess.subtitle": "Use the addresses below to open CodeNomad from another device.",
   "remoteAccess.title": "Connect to CodeNomad remotely",
   "remoteAccess.toggle.caption.locked": "Binding to {host}",

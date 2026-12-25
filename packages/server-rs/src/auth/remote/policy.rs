@@ -32,11 +32,13 @@ pub(crate) fn is_no_store_account_path(path: &str) -> bool {
     percent_encoding::percent_decode_str(path).decode_utf8().ok().is_some_and(|decoded| matches_raw(&decoded))
 }
 
-pub(super) fn status(paired: bool) -> Response {
-    Json(if paired {
-        json!({"authenticated":true,"username":"codenomad","passwordUserProvided":true})
-    } else {
-        json!({"authenticated":false,"pairingRequired":true})
+/// `paired` is the host's `(username, passwordUserProvided)`.
+pub(super) fn status(paired: Option<(String, bool)>) -> Response {
+    Json(match paired {
+        Some((username, provided)) => {
+            json!({"authenticated":true,"username":username,"passwordUserProvided":provided})
+        }
+        None => json!({"authenticated":false,"pairingRequired":true}),
     })
     .into_response()
 }
@@ -110,15 +112,6 @@ pub(super) fn host_matches_origin(origin: &str, host: &str) -> bool {
     let has_port =
         if expected.starts_with('[') { expected.rsplit_once("]:").is_some() } else { expected.contains(':') };
     !has_port && host.strip_suffix(":443").is_some_and(|bare| expected.eq_ignore_ascii_case(bare))
-}
-
-pub(super) fn memory_relay_route(path: &str, method: &Method) -> bool {
-    (path == "/api/memory" && *method == Method::POST)
-        || (path == "/api/memory/settings" && matches!(*method, Method::GET | Method::HEAD | Method::PUT))
-}
-
-pub(super) fn server_memory_allowed(server_authenticated: bool, paired_server: bool, ingress: bool) -> bool {
-    server_authenticated && paired_server && !ingress
 }
 
 pub(super) fn preview_control(path: &str, method: &Method) -> bool {

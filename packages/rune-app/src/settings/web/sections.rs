@@ -84,8 +84,6 @@ pub(super) fn body(
     layers: &mut Vec<El>,
 ) -> El {
     let panel = &s.settings.web;
-    let local = panel.local(prefs);
-    let remote_ready = panel.remote_ready(prefs);
     match panel.section {
         Section::General => {
             let system_dark = cx.system_dark();
@@ -229,7 +227,6 @@ pub(super) fn body(
             &s.settings.shared,
             panel.servers_support(prefs),
             layers,
-            local,
             panel.scope.sidecars_allowed(prefs),
             |s: &mut State| &mut s.settings.web.sidecars,
         ),
@@ -274,9 +271,7 @@ pub(super) fn body(
             }))
             .children(panel.push.view(notification_permission())),
         Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
-        Section::Remote if panel.can_open_section(prefs, Section::Remote) => {
-            host_sections::remote_view(s, prefs, remote_ready, layers)
-        }
+        Section::Remote => host_sections::remote_view(s, prefs, layers),
         Section::ConfigFiles => host_sections::config_files_view(s, prefs, layers),
         Section::Advanced => col()
             .full_width()
@@ -311,8 +306,7 @@ pub(super) fn body(
                 let panel = &mut s.settings.web;
                 (paired && panel.shown && panel.section == Section::Info).then_some(&mut panel.info)
             },
-            remote_ready.then_some(open_remote_from_info),
+            Some(open_remote_from_info),
         ),
-        Section::Remote => rune::el(),
     }
 }

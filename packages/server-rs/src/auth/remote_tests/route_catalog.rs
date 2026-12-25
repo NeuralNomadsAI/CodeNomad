@@ -8,7 +8,7 @@ use axum::{
 use uuid::Uuid;
 
 #[tokio::test]
-async fn paired_browser_and_computer_reach_mounted_routes_while_host_only_stays_closed() {
+async fn paired_browser_and_computer_reach_the_app_surface_and_host_administration() {
     let dir = TempDir(crate::shared::test_dir("remote-browser-routes"));
     let root = dir.0.join("project");
     std::fs::create_dir_all(&root).unwrap();
@@ -60,8 +60,6 @@ async fn paired_browser_and_computer_reach_mounted_routes_while_host_only_stays_
         // Mount real 200 handlers for host-only paths absent from the shared
         // routers so the assertions below prove `auth::remote::admit` rejects them with 404.
         let host_only_probe = axum::Router::new()
-            .route("/api/remote-control/start", axum::routing::post(|| async { Status::OK }))
-            .route("/api/remote-control", axum::routing::delete(|| async { Status::OK }))
             .route("/sidecars/sc_1", axum::routing::get(|| async { Status::OK }))
             .route("/api/push/register", axum::routing::post(|| async { Status::OK }));
         let router = crate::shared_routes(&CancellationToken::new(), &crate::host::relaunch::ShutdownIntent::new())
@@ -217,12 +215,13 @@ async fn paired_browser_and_computer_reach_mounted_routes_while_host_only_stays_
             assert_eq!(scripts_inspect.status(), Status::BAD_REQUEST, "{mode} {label} POST /api/panel-scripts/inspect");
         }
 
-        // 3. Strictly host-only routes remain 404 for both paired browser and paired server device.
+        // 3. Host administration is admitted; local login, bootstrap, relayed pages and browser push are not.
+        for path in ["/api/remote-control/devices", "/api/remote-control/status"] {
+            assert_eq!(browser_req(Method::GET, path.into(), None).await.unwrap().status(), Status::OK, "{path}");
+            assert_eq!(server_req(Method::GET, path.into(), None, true).await.unwrap().status(), Status::OK, "{path}");
+        }
         for (method, path) in [
-            (Method::POST, "/api/remote-control/start"),
-            (Method::DELETE, "/api/remote-control"),
             (Method::POST, "/api/auth/token"),
-            (Method::POST, "/api/auth/password"),
             (Method::POST, "/api/auth/login"),
             (Method::GET, "/login"),
             (Method::GET, "/auth/token"),
@@ -232,9 +231,6 @@ async fn paired_browser_and_computer_reach_mounted_routes_while_host_only_stays_
             assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
             assert_eq!(server_req(method.clone(), path.into(), None, true).await.unwrap().status(), Status::NOT_FOUND);
         }
-        let devices = "/api/remote-control/devices";
-        assert_eq!(browser_req(Method::GET, devices.into(), None).await.unwrap().status(), Status::NOT_FOUND);
-        assert_eq!(server_req(Method::GET, devices.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
         let aliases = "/api/remote-servers/ssh-hosts";
         assert_eq!(
             browser_req(Method::GET, aliases.into(), None).await.unwrap().status(),

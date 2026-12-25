@@ -4,7 +4,7 @@ Wer Zugriff auf CodeNomad hat, kann über OpenCode Befehle auf dem Computer ausf
 
 ## Was ein gekoppeltes Gerät tun kann {#paired-device-access}
 
-Ein gekoppeltes Gerät kann Prompts senden, Dateien lesen und Berechtigungen erteilen, und es ist nicht auf den Tab beschränkt, den Sie erwarten. Koppeln Sie nur Geräte und Personen, denen Sie den ganzen Computer anvertrauen. Siehe [was verfügbar ist](remote-control.md#remote-surface).
+Ein gekoppeltes Gerät hat dieselben Rechte wie die App auf dem Computer: Es kann Ihre Agenten ausführen, Dateien lesen, Einstellungen und das Serverpasswort ändern sowie Geräte koppeln oder widerrufen. Koppeln Sie nur Geräte und Personen, denen Sie den ganzen Computer anvertrauen. Siehe [was verfügbar ist](remote-control.md#remote-surface).
 
 Um ein Gerät auszusperren, öffnen Sie **Einstellungen → Remote-Zugriff → Fernsteuerung → Gekoppelte Geräte** und wählen Sie **Widerrufen**.
 
@@ -31,7 +31,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 ```
 
 2. Öffnen Sie in einem Browser auf demselben Computer `<Local Connection URL>/auth/token#<token>`, mit der ausgegebenen Adresse und dem Wert nach `CODENOMAD_BOOTSTRAP_TOKEN:`. Geben Sie diese Ausgabe nicht weiter.
-3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
+3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort**.
 4. Wählen Sie **Passwort festlegen** oder, falls eines vorhanden ist, **Passwort ändern**. Geben Sie es zweimal ein, mindestens acht Zeichen, und wählen Sie **Passwort speichern**.
 
 Das Token gilt einmal, 60 Sekunden lang und nicht von einem anderen Gerät. Ist es abgelaufen, starten Sie den Server neu, um ein neues zu erhalten.
