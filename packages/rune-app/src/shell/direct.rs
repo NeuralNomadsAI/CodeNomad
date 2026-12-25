@@ -406,7 +406,11 @@ impl Host {
         self.list_error = false;
         self.thread_in_flight = None;
         self.thread_error = None;
-        self.read_in_flight = None;
+        // A read mark which never arrived is sent again.
+        if let Some(read) = self.read_in_flight.take() {
+            self.last_read_sent.remove(&read.thread_id);
+        }
+        self.call = call::Call::default();
         self.push_route_in_flight = None;
         self.forms.drop_flights();
         self.images.drop_flights();
