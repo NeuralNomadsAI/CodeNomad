@@ -26,7 +26,7 @@ before(async () => {
   const built = await buildHelp({ content, output })
   assert.deepEqual(built.problems.filter((problem) => !TRANSLATION_PROBLEMS.has(problem.kind)), [])
   site = built.site
-  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4" }
+  const types = { ".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4" }
   server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost")
@@ -76,7 +76,6 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
     if (size === "mobile") {
       assert.equal(await page.locator('.topics').getAttribute('open'), null)
       assert.equal(await page.locator('.outline details').getAttribute('open'), null)
-      assert.ok(await page.locator('.table-scroll').evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), 'wide tables scroll locally')
       assert.ok(await page.locator('pre').evaluateAll((elements) => elements.every(element => getComputedStyle(element).overflowX === 'auto')), 'code blocks allow local horizontal scrolling')
       for (const selector of ['#help-query', '.search-controls button']) assert.ok((await page.locator(selector).boundingBox()).height >= 44)
     }
@@ -160,12 +159,14 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
 test("all English articles fit mobile and desktop widths", async (ctx) => {
   const page = await browser.newPage({ colorScheme: "light" })
   try {
+    let wideTables = 0
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       for (const slug of site.sections.flatMap(section => section.pages)) {
         await page.goto(`${base}en/${slug}.html`)
         assert.equal(await page.locator("article h1").count(), 1, slug)
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${slug} overflows at ${width}px`)
+        if (width === 390) wideTables += await page.locator('.table-scroll').evaluateAll((elements) => elements.filter((element) => element.scrollWidth > element.clientWidth).length)
         // Table columns keep whole words: a word outside code never spans two lines.
         const splitWords = await page.evaluate(() => {
           const split = []
@@ -191,6 +192,7 @@ test("all English articles fit mobile and desktop widths", async (ctx) => {
         }
       }
     }
+    assert.ok(wideTables > 0, 'wide tables scroll locally')
   } finally { await page.close() }
 })
 
@@ -327,11 +329,38 @@ test("the home tour plays muted on wide screens, and narrow screens or reduced m
   }
 })
 
+test("Copy page copies the page's Markdown, announces it, and needs JavaScript", async () => {
+  for (const locale of ["en", "he"]) for (const width of [1440, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] })
+    try {
+      const page = await context.newPage()
+      const chrome = JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8")).copyPage
+      await page.goto(`${base}${locale}/install.html`)
+      const button = page.getByRole("button", { name: chrome.label })
+      assert.ok((await button.boundingBox()).height >= 44, "44px target")
+      assert.equal(await button.evaluate((element) => getComputedStyle(element).borderRadius), "0px")
+      await button.click()
+      await page.waitForFunction((copied) => document.querySelector(".page-actions [role=status]").textContent === copied, chrome.copied)
+      // The system clipboard may use CRLF.
+      assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n"), await (await page.request.get(`${base}${locale}/install.md`)).text())
+      await page.route("**/install.md", (route) => route.fulfill({ status: 503, body: "" }))
+      await button.click()
+      await page.waitForFunction((failure) => document.querySelector(".page-actions [role=status]").textContent === failure, chrome.failure)
+    } finally { await context.close() }
+  }
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  try {
+    const page = await context.newPage()
+    await page.goto(`${base}en/install.html`)
+    assert.equal(await page.locator(".page-actions").isVisible(), false)
+  } finally { await context.close() }
+})
+
 test('search counts every match and lets the keyboard reach the last one', async () => {
   const page = await browser.newPage()
   try {
     const entries = Array.from({ length: 31 }, (_, i) => ({
-      title: 'Topic', heading: `Section ${i + 1}`, excerpt: '', href: `index.html#section-${i + 1}`,
+      title: 'Topic', heading: `Section ${i + 1}`, text: '', href: `index.html#section-${i + 1}`,
     }))
     await page.route('**/search-index.json', route => route.fulfill({ json: entries }))
     await page.goto(`${base}en/`)

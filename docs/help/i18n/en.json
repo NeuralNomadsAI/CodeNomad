@@ -17,14 +17,18 @@
   "brand": "Help",
   "tagline": "An OpenCode workspace, across projects, sessions, and worktrees.",
   "sections": {
-    "start": "Start here",
-    "workflows": "Workflows",
-    "opencode-setup": "OpenCode setup",
-    "remote-access": "Remote access",
-    "customize": "Customize",
-    "extensions": "Extensions",
-    "desktop": "Desktop",
+    "start": "Get started",
+    "work": "Work with agents",
+    "delegate": "Delegate",
+    "anywhere": "From anywhere",
+    "configure": "Set up",
+    "server": "Server and network",
     "help": "Get help"
+  },
+  "copyPage": {
+    "label": "Copy page",
+    "copied": "Copied",
+    "failure": "Copy failed"
   },
   "onThisPage": "On this page",
   "skipToContent": "Skip to content",

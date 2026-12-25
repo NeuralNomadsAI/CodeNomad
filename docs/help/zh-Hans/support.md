@@ -1,79 +1,35 @@
 # 错误报告与源码构建
 
-通过仓库报告错误、查看当前版本和贡献。[故障排查指南](troubleshooting.md)介绍报告问题前的安全恢复。
+遇到问题？先看[故障排查](troubleshooting.md)，然后报告问题。
 
 ## 报告错误 {#report-a-bug}
 
-1. 打开**设置 → 信息 → 诊断**。
-2. 选择**报告错误**打开 GitHub 问题表单。
-3. 检查预填版本/客户端信息。添加最小复现、预期行为和实际结果，然后通过 GitHub 提交。
+1. 打开 **设置 → 信息 → 诊断**。
+2. 选择 **报告错误**，打开 GitHub 上的表单。
+3. 写明你做了什么、预期结果和实际情况，检查文字后提交。
 
-该操作会预填 CodeNomad 和 OpenCode 版本（包括与已安装版本不同的运行中服务版本）、客户端操作系统和运行时、窗口上下文、界面来源、服务器操作系统和架构。在浏览器中也包括用户代理。请在 GitHub 上提交前检查草稿。
+表单中已填入你的 CodeNomad 和 OpenCode 版本、系统和应用详情。**复制到剪贴板** 和 **下载 .txt** 提供更完整的报告，其中可能包含本地路径和网络地址：附加前请删除私密内容，并检查截图和日志中是否有机密。
 
-如需更多诊断，**复制到剪贴板**或**下载 .txt**会生成单独报告。该完整报告可能包含本地路径和网络地址：附件前请检查并脱敏。即使自动诊断报告排除了认证秘密，截图或日志片段仍可能包含秘密。
+## 社区与发行版 {#community}
 
-## 社区与版本 {#community}
-
-| 资源 | 用途 |
+| 位置 | 用途 |
 | --- | --- |
-| [CodeNomad 仓库](https://github.com/NeuralNomadsAI/CodeNomad) | 源码、项目活动和文档。 |
-| [问题](https://github.com/NeuralNomadsAI/CodeNomad/issues) | 提交可复现错误或功能请求前，先搜索已有报告。 |
-| [拉取请求](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | 审查提议更改或协调贡献。 |
-| [下载页面](download.md) | 适用于你所用平台的最新稳定桌面构建。 |
-| [最新版本](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 稳定下载产物。 |
-| [所有版本](https://github.com/NeuralNomadsAI/CodeNomad/releases) | 已发布预览和发行说明。 |
-| [Neural Nomads](https://github.com/NeuralNomadsAI) | 项目组织。 |
-| [MIT 许可证](../../../LICENSE) | 许可条款。 |
+| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | 先搜索，再报告错误或提出功能请求。 |
+| [拉取请求](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | 关注和提议改动。 |
+| [下载](download.md) | 最新稳定版。 |
+| [全部发行版](https://github.com/NeuralNomadsAI/CodeNomad/releases) | 预览版和发行说明。 |
+| [源代码](https://github.com/NeuralNomadsAI/CodeNomad) | [MIT 许可证](../../../LICENSE)。 |
 
-若问题涉及原生 OpenCode 配置而非 CodeNomad 控件，请参阅 [OpenCode 文档](https://opencode.ai/v2/docs/)和[上游版本](https://github.com/anomalyco/opencode/releases)。
+OpenCode 自身的配置，请参阅 [OpenCode 文档](https://opencode.ai/v2/docs/)。
 
 ## 从源码构建 {#build-from-source}
 
-在 Windows 上，请安装 Visual Studio Build Tools、MSVC C++ 工具链以及 `nasm`（用于构建 `codenomad-rs` / `aws-lc-sys`）。在 macOS 上，请安装 Xcode 命令行工具（`xcode-select --install`）。使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.opencode-bun` 固定的 OpenCode 内置 Bun（用于打包和帮助脚本；无需 Node.js）。Linux 需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
-
-```sh
-git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
-cd CodeNomad
-export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
-bun install --frozen-lockfile --ignore-scripts
-cargo build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo build --locked --manifest-path packages/server-rs/Cargo.toml
-```
-
-打包请参阅 BUILD.md 的 [WebAssembly 包](../../../BUILD.md#web--webassembly-bundle)或 [Android APK](../../../BUILD.md#android-apk-arm64)完整命令。`CARGO_TARGET_DIR` 必须为绝对路径；网页打包需要 `--wasm`，Android 打包需要 `--lib` 和 `--abi`。
-
-原生打包需要相应目标工具；优先在目标操作系统构建。
+克隆[仓库](https://github.com/NeuralNomadsAI/CodeNomad)的 `dev` 分支，然后按照 [BUILD.md](../../../BUILD.md) 中各平台的工具和命令操作。
 
 ### 构建与验证 {#build-and-validate}
 
-| 命令，在仓库根目录运行 | 用途 |
-| --- | --- |
-| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | 构建桌面客户端（`codenomad-rune`）。 |
-| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | 构建独立 Rust 服务器（`codenomad-rs`）。 |
-| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | 构建用于浏览器和移动端访问的 WebAssembly 客户端。 |
-| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | 构建 Android arm64 应用库（由 `scripts/rune/bundle-android.mjs` 打包）。 |
-| `cargo test --locked --workspace` | 运行 Rust 客户端与共享 crate 测试。 |
-| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | 运行 Rust 服务器测试。 |
-| `cargo fmt --all -- --check` | 检查 Rust 工作区代码格式（服务器使用 `--manifest-path packages/server-rs/Cargo.toml`）。 |
-| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | 运行 Clippy 正确性与可疑代码检查。 |
-| `cargo run --locked -p rune-style-policy` | 验证主题令牌与样式策略合规性。 |
-| `bun run test:help` | 验证所有公共帮助语言和链接。 |
-| `bun run build:help` | 将独立公共帮助构建到 `dist/help`。 |
+改动需要运行的检查见 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
 
-帮助构建不需要运行 CodeNomad 或 OpenCode 服务。打包详情参阅 [BUILD.md](../../../BUILD.md)，范围验证和 PR 约定参阅 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
+## 代码结构与贡献 {#contribute}
 
-## 软件包分工与贡献 {#contribute}
-
-| 软件包 / crate | 职责 |
-| --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | 桌面、WebAssembly、Android 和 iOS 客户端、控件与适配器。 |
-| `packages/server-rs`（`codenomad-rs`） | Rust 服务器：工作区/API/Git 控件、OpenCode 连接、认证、远程控制、事件和语音。 |
-| `crates/rune-theme-codenomad` | 主题令牌、共享界面组件、Markdown/数学公式渲染和十语种文案目录。 |
-| `crates/codenomad-*` | 客户端协议（`codenomad-client`）、PsychoScript 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |
-| `crates/rune-style-policy` | 构建期主题与样式策略检查器。 |
-
-1. 实现重叠工作之前，先在相关问题中讨论范围。
-2. 从 `dev` 创建分支，保持更改集中。
-3. 运行受影响区域的检查，随行为更新用户帮助，并以 `dev` 为 PR 目标。
-
-公共帮助源码位于 `docs/help/<locale>/`。翻译时保留每个英语标题的显式 ID、层级和顺序；翻译标题不得破坏深链接。[帮助维护契约](../../../dev-docs/USER_HELP.md)说明严格完整性检查和静态发布流程。
+先在 Issue 中讨论你的想法，然后向 `dev` 发起拉取请求；如果行为有变化，请同时更新帮助页面。[CONTRIBUTING.md](../../../CONTRIBUTING.md) 介绍了项目的结构。

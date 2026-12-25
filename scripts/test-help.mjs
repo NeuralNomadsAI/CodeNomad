@@ -81,14 +81,33 @@ function checkTour(html, chrome) {
   assert.deepEqual(html.match(/<figure class="tour">[\s\S]*?<\/figure>/g), [`<figure class="tour"><video autoplay muted loop playsinline controls preload="metadata" width="1280" height="720" poster="../assets/media/codenomad-tour-poster.jpg" aria-label="${escapeHtml(chrome.tour.label)}"><source src="../assets/media/codenomad-tour.mp4" type="video/mp4" media="${TOUR_MEDIA}"></video><img src="../assets/media/codenomad-tour-poster.jpg" alt="${escapeHtml(chrome.tour.poster)}" width="1280" height="720"><figcaption><a href="${TOUR_URL}">${escapeHtml(chrome.tour.caption)}</a></figcaption></figure>`])
 }
 
+// Runs the real help-search.js on a built index with just enough DOM to type a query and read its results.
+async function searcher(output, locale) {
+  const entries = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))
+  const element = () => ({ children: [], listeners: {}, value: "", append(...children) { this.children.push(...children) }, replaceChildren() { this.children = [] }, addEventListener(type, listener) { this.listeners[type] = listener } })
+  const input = element(), button = element(), panel = element(), status = element(), list = element()
+  const parts = { input, button, ".search-results": panel, ".search-status": status, ul: list }
+  const host = { dataset: { strings: JSON.stringify(JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8")).search) }, querySelector: (selector) => parts[selector] }
+  const document = { documentElement: { lang: locale }, querySelector: () => host, createElement: element, addEventListener() {} }
+  runInNewContext(await readFile(resolve(root, "docs/help/help-search.js"), "utf8"), { document, fetch: async () => ({ ok: true, json: async () => entries }) })
+  input.listeners.focus()
+  await new Promise(setImmediate)
+  return (query) => {
+    input.value = query
+    input.listeners.input()
+    return list.children.map(({ children: [link] }) => ({ href: link.href, title: link.children[0].textContent, excerpt: link.children[1].textContent }))
+  }
+}
+
 async function checkSearch(output, locale) {
   const entries = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))
   assert.ok(entries.length, "search index must contain headings")
   for (const entry of entries) {
-    assert.ok(entry.title && entry.heading && typeof entry.excerpt === "string")
-    assert.match(entry.href, /^[a-z0-9-]+\.html#[a-z0-9-]+$/)
+    assert.ok(entry.title && typeof entry.heading === "string" && typeof entry.text === "string")
+    assert.match(entry.href, /^[a-z0-9-]+\.html(?:#[a-z0-9-]+)?$/)
     const [page, id] = entry.href.split("#")
-    assert.ok((await readFile(join(output, locale, page), "utf8")).includes(`id="${id}"`), `invalid search target: ${entry.href}`)
+    const html = await readFile(join(output, locale, page), "utf8")
+    assert.ok(!id || html.includes(`id="${id}"`), `invalid search target: ${entry.href}`)
   }
 }
 
@@ -102,9 +121,9 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.equal((html.match(/aria-current="page"/g) ?? []).length, 2, "one current link in each CSS-exclusive navigation")
   assert.match(html, new RegExp(`href="${page}\.html" aria-current="page"`))
   assert.ok(!/\{#[^}]*\}/.test(html), "heading suffixes must not be visible")
-  const scripts = ["help-search", ...(page === "download" ? ["help-download"] : [])].map((name) => `<script src="../assets/${name}.js" defer></script>`)
+  const scripts = ["help-search", "help-copy", ...(page === "download" ? ["help-download"] : [])].map((name) => `<script src="../assets/${name}.js" defer></script>`)
   // HTML tag names are case-insensitive: every script start counts, and only the exact owned tags pass.
-  assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b/gi) ?? [], scripts, "only the owned search script, plus the download script on the download page")
+  assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b/gi) ?? [], scripts, "only the owned scripts, plus the download script on the download page")
   assert.ok(!/<(?:iframe|audio|embed|object|track)\b|\bon\w+\s*=/i.test(html), "page content must be static")
   const media = html.match(/<(?:video|source)\b[^>]*>/gi) ?? []
   if (media.length) {
@@ -118,6 +137,8 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.ok(!/<[a-z][^>]*\sstyle\s*=/i.test(html), "no inline styles")
   assert.match(html, /<nav class="site-links" aria-label="[^"]*"><a href="download\.html">/, "the header Download link opens the download page")
   assert.match(html, /class="help-search" hidden/)
+  assert.match(html, /class="page-actions" hidden/, "Copy page is hidden without JavaScript")
+  assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${page}.md">`), "the page links its Markdown")
   // Funding URLs come only from funding.json, inside the {{funding}} block of the sponsor page.
   const blocks = html.match(/<ul class="funding">[\s\S]*?<\/ul>/g) ?? []
   if (blocks.length) {
@@ -146,7 +167,7 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
       continue
     }
     assert.ok(!url.startsWith("/"), `project Pages links must stay relative: ${url}`)
-    assert.ok(!url.includes(".md"), `Markdown link not converted: ${url}`)
+    assert.ok(url === `${page}.md` || !url.includes(".md"), `Markdown link not converted: ${url}`)
     const [path, fragment] = url.split("#")
     const target = path ? resolve(dirname(file), decodeURIComponent(path)) : file
     const bytes = await readFile(target)
@@ -158,10 +179,11 @@ test("declared help pages have translations, stable heading ids, links, images a
   const site = await readSite(content)
   assert.deepEqual(site.locales, LOCALES, "help must support the app's ten locales")
   assert.deepEqual(site.sections.map((section) => section.pages), [
-    ["index", "download", "install", "server"], ["projects", "conversations", "history", "files", "permissions", "missions", "playbooks"],
-    ["opencode", "providers", "integrations"], ["remote-control", "remote-access", "security", "mobile"],
-    ["settings", "shortcuts", "voice"], ["extensions"], ["desktop", "browser-sidecars", "updates"], ["troubleshooting", "support", "sponsor"],
-  ], "all approved pages must remain reachable in their eight groups")
+    ["index", "concepts", "download", "install"], ["conversations", "projects", "files", "permissions", "history", "browser-sidecars"],
+    ["missions", "playbooks"], ["direct", "remote-control", "mobile", "voice"],
+    ["providers", "opencode", "integrations", "extensions", "settings", "shortcuts", "desktop", "updates"],
+    ["server", "remote-access", "security"], ["troubleshooting", "support", "sponsor"],
+  ], "all approved pages must remain reachable in their seven groups")
   assert.deepEqual(funding, [{ id: "github-sponsors", name: "GitHub Sponsors", url: "https://github.com/sponsors/pascalandr" }, { id: "ko-fi", name: "Ko-fi", url: "https://ko-fi.com/pascalandr" }], "the published funding channels")
   if (onlyLocale) assert.ok(site.locales.includes(onlyLocale), `unsupported locale: ${onlyLocale}`)
   const output = await temporary(ctx)
@@ -212,7 +234,7 @@ test("the page check rejects extra, duplicate and inline scripts in any letter c
       "<sCrIpT>alert(1)</sCrIpT>",
     ]) {
       await writeFile(file, original.replace("</head>", `${extra}\n</head>`))
-      await assert.rejects(checkHtml(output, "en", page, LOCALES), /only the owned search script/, `${page}: ${extra}`)
+      await assert.rejects(checkHtml(output, "en", page, LOCALES), /only the owned scripts/, `${page}: ${extra}`)
     }
     await writeFile(file, original)
   }
@@ -240,7 +262,7 @@ test("generic media is shared, H1 titles label translated navigation, and Markdo
   assert.ok(!french.includes('&amp;amp;'))
 })
 
-test("search excerpts separate table cells, list items and paragraphs without splitting inline text", async (ctx) => {
+test("search text separates table cells, list items and paragraphs without splitting inline text", async (ctx) => {
   const { source, output } = await fixture(ctx)
   for (const locale of LOCALES) {
     const file = join(source, locale, "index.md")
@@ -249,8 +271,39 @@ test("search excerpts separate table cells, list items and paragraphs without sp
   assert.deepEqual((await buildHelp({ content: source, output })).problems, [])
   for (const locale of LOCALES) {
     const entries = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))
-    assert.equal(entries.find(entry => entry.href === "index.html#details").excerpt, "Capability Local desktop Direct browser 账户 本地 远程 First Second Third Fourth Fifth inline & text", locale)
+    assert.equal(entries.find(entry => entry.href === "index.html#details").text, "Capability Local desktop Direct browser 账户 本地 远程 First Second Third Fourth Fifth inline & text", locale)
   }
+})
+
+test("search wants every word in a section or its titles, ranks titles first and shows the place found", async (ctx) => {
+  const { source, output } = await fixture(ctx)
+  const filler = "Lorem ipsum dolor sit amet. ".repeat(20)
+  await writeFile(join(source, "en/index.md"), `# Guide\n\n## Start {#start}\n\n## Devices {#devices}\n\n${filler}Revoke it here. ${filler}Your phone too.\n\n## Revoke access {#revoke}\n\nRemove the phone.\n\n## Phones {#phones}\n\nNothing.\n\n## Screens {#screens}\n\n撤销手机的访问权限。\n`)
+  await writeFile(join(source, "en/conversations.md"), "# Phone\n\nPairing.\n\n## Requests {#requests}\n\nMore.\n")
+  await buildHelp({ content: source, output })
+  const search = await searcher(output, "en")
+  const hrefs = (query) => search(query).map((result) => result.href)
+
+  const [first, second, ...rest] = search("phone  REVOKE")
+  assert.deepEqual([first.href, second.href, rest], ["index.html#revoke", "index.html#devices", []], "both words, in any order, far apart")
+  assert.match(second.excerpt, /^….*Revoke it here\./, "the excerpt shows the place found, past the first 240 characters")
+  assert.deepEqual(hrefs("phone"), ["index.html#phones", "conversations.html", "conversations.html#requests", "index.html#devices", "index.html#revoke"], "heading, then page title, then text")
+  assert.equal(search("pairing")[0].title, "Phone", "a page lead is searchable and has no section name")
+  assert.deepEqual(hrefs("机的访"), ["index.html#screens"], "text without spaces matches as a substring")
+  assert.deepEqual(hrefs("revoke nowhere"), [])
+})
+
+test("each page serves its Markdown with absolute links and without ids or directives, and llms.txt lists it", async (ctx) => {
+  const { source, output } = await fixture(ctx)
+  const sample = "Keep `[a](b.md) {#x}` as written.\n\n```md\n## Sample {#sample}\n{{release}}\n[b](index.md)\n```\n"
+  await writeFile(join(source, "en/index.md"), `# Guide\n\n[Talk](conversations.md#requests), [here](#start), [OpenCode](https://opencode.ai/v2/docs/) and [Windows](release:rune-windows-x64).\n\n{{tour-video}}\n\n![Logo](../images/CodeNomad-Icon.png)\n\n## Start {#start}\n\n${sample}`)
+  await buildHelp({ content: source, output })
+  assert.equal(await readFile(join(output, "en/index.md"), "utf8"), `# Guide\n\n[Talk](${HELP_BASE_URL}en/conversations.html#requests), [here](${HELP_BASE_URL}en/#start), [OpenCode](https://opencode.ai/v2/docs/) and [Windows](${LATEST_RELEASE}).\n\n![Logo](${HELP_BASE_URL}assets/media/CodeNomad-Icon.png)\n\n## Start\n\n${sample}`)
+  const llms = await readFile(join(output, "llms.txt"), "utf8")
+  assert.match(llms, /^# CodeNomad help\n\n> [^\n]+\n\n## Get started\n\n- \[Guide\]\(https:\/\/[^)]+\/en\/index\.md\)\n- \[en concepts\]/)
+  const listed = [...llms.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1])
+  const pages = (await readSite(source)).sections.flatMap((section) => section.pages)
+  assert.deepEqual(listed, pages.map((page) => `${HELP_BASE_URL}en/${page}.md`))
 })
 
 test("English fallback is visibly marked in the selected language, and strict validation records the missing translation", async (ctx) => {
@@ -318,7 +371,7 @@ test("chrome rejects missing, empty, non-string and missing-section values", asy
     (value) => { value.search.label = "" },
     (value) => { value.search.label = 1 },
     (value) => { value.search = null },
-    (value) => { delete value.sections.extensions },
+    (value) => { delete value.sections.work },
   ]) {
     const value = structuredClone(original); change(value)
     await writeFile(join(directory, "i18n/en.json"), JSON.stringify(value))
@@ -341,6 +394,8 @@ test("rebuild removes owned stale pages, locale files and media but preserves un
   }
   await buildHelp({ content: source, output })
   await assert.rejects(readFile(join(output, "en/support.html")))
+  await assert.rejects(readFile(join(output, "en/support.md")))
+  assert.ok(!(await readFile(join(output, "llms.txt"), "utf8")).includes("support.md"))
   await assert.rejects(readFile(join(output, "he/index.html")))
   assert.deepEqual(await readdir(join(output, "assets/media")), [])
   assert.ok((await readFile(join(output, "assets/help-download.js"), "utf8")).includes("detectDownloadPlatform"), "the rebuild copies the download script again")
@@ -360,7 +415,7 @@ test("images cannot escape the repository directly or through symlinks; search t
   await writeFile(file, original)
   await buildHelp({ content: source, output })
   await checkSearch(output, "en")
-  await writeFile(join(output, "en/search-index.json"), JSON.stringify([{ title: "bad", heading: "bad", excerpt: "", href: "index.html#missing" }]))
+  await writeFile(join(output, "en/search-index.json"), JSON.stringify([{ title: "bad", heading: "bad", text: "", href: "index.html#missing" }]))
   await assert.rejects(checkSearch(output, "en"), /invalid search target/)
 })
 

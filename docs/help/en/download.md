@@ -18,11 +18,11 @@ On desktop, the automatic button and the table below download the latest stable 
 | Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Android app](mobile.md#android-app). |
 | iPhone and iPad | [Latest release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Unsigned `CodeNomad-ios-<version>-unsigned.ipa`; see [iPhone and iPad installation](mobile.md#ios-app). |
 
-Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. On Linux, embedded previews require an X11 window; native Wayland windows are unsupported. [Platform details](install.md#desktop-downloads).
+Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Agents can open and read web pages in previews on every system; [clicking, typing and screenshots](browser-sidecars.md#signins-automation) need Windows. On Linux, embedded previews require an X11 window; native Wayland windows are unsupported. [Platform details](install.md#desktop-downloads).
 
 ## Standalone Rust server {#standalone-server}
 
-For a headless CodeNomad installation, download the archive for your platform. Each archive contains `codenomad-rs`, and its web interface.
+For a headless CodeNomad installation, download the archive for your platform. Each archive contains `codenomad-rs` and its web interface.
 
 | Platform | Download |
 | --- | --- |

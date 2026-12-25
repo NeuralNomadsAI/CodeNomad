@@ -1,94 +1,57 @@
 # CodeNomad
 
-面向开发者的原生 Rust OpenCode 客户端：由 `codenomad-rs` 支持的桌面、浏览器和移动工作区，适用于管理多个代理、项目、长对话和 Git 工作树。
+CodeNomad 是一款与 OpenCode 智能体协作的应用。在电脑、浏览器或手机上，并排打开多个项目和对话。
 
 [下载 CodeNomad](download.md)
 
 {{tour-video}}
 
-## 将长时间工作交给任务 {#missions}
+## 获得第一个回答 {#read-this-first}
 
-描述预期结果，协调员会规划任务、委派给 OpenCode 对话并报告结果。可选择一次性、定时或按事件启动。在表单中创建的任务默认处于暂停状态；启用 **自动启动** 可在创建后启动。代理创建的任务会立即启动，有计划时除外。参阅[任务](missions.md)。参阅[剧本](playbooks.md)。
+1. [安装 CodeNomad](install.md)并打开。如果缺少 OpenCode，请在 **设置 → OpenCode** 中安装。
+2. 在空白标签页中选择 **浏览**，然后选中项目文件夹。
+3. 打开 **设置 → 提供商**，[连接一个模型提供商](providers.md#connect)。
+4. 回到项目中，选择 **新建会话**，然后在消息框下方选择模型。
+5. 写下你的要求，按 Enter。
+
+智能体在你打开的文件夹中工作：它可以在那里读取、修改文件并运行命令。如果希望先批准编辑和命令，请把对话切换为[受监督](permissions.md#conversation-mode)。
+
+## 已经在用 OpenCode？ {#from-opencode}
+
+打开同一个文件夹：你的对话、提供商和配置都已经在那里。CodeNomad 与终端使用同一个 OpenCode 服务，因此在一边开始的对话可以在另一边继续。需要 OpenCode 2.6.7 或更高版本。要选择它使用哪个安装版本，请参阅 [OpenCode 设置](opencode.md)。
+
+## 查找你需要的内容 {#explore-by-task}
+
+- **与智能体交谈**：[对话、模型、撤销和命令](conversations.md)
+- **回应智能体的请求**：[权限和问题](permissions.md)
+- **检查智能体的工作**：[文件、更改和提交](files.md)、[网页预览](browser-sidecars.md)
+- **同时运行多个智能体而不冲突**：[项目和工作树](projects.md)
+- **查找或清理旧对话**：[历史记录](history.md)
+- **连接模型和工具**：[提供商](providers.md)、[MCP、插件和技能](integrations.md)、[扩展](extensions.md)
+- **按自己的习惯调整**：[设置](settings.md)、[快捷键](shortcuts.md)、[语音](voice.md)
+- **在服务器上运行**：[独立服务器](server.md)、[网络和 TLS](remote-access.md)、[安全](security.md)
+- **解决问题**：[故障排查](troubleshooting.md)、[报告错误](support.md)
+
+## 把长时间的工作交给任务 {#missions}
+
+只需描述一次想要的结果。协调者把工作拆分成子任务，交给其他智能体，再向你汇报。任务可以运行一次、按计划运行，或在项目中有变化时运行。参阅[任务](missions.md)和[剧本](playbooks.md)。
 
 ## 用手机继续工作 {#phone-access}
 
-远程控制通过一次性链接或二维码，将手机、平板或另一台电脑与运行中的 CodeNomad 后端配对，无需开放入站网络端口。你可以在手机上跟进对话、回答问题和权限请求；项目、凭据和智能体执行都保留在主机上。参阅[远程控制](remote-control.md)和[移动访问](mobile.md)。
+扫描二维码，即可把手机、平板或另一台电脑连接到你电脑上运行的 CodeNomad。你可以跟进对话、回答问题、发送新请求，而工作仍在你的电脑上进行。参阅[远程控制](remote-control.md)和[移动访问](mobile.md)。
 
 ## 在长历史记录中找到方向 {#large-histories}
 
-搜索对话的完整已存储历史，或对所打开项目及其工作树中的结果进行排序，需要时还可包含工具输出和思考内容。消息时间线可在长会话中跳转，而无需加载中间的每条消息。参阅[历史记录、搜索与清理](history.md)。
+搜索一个对话或整个项目中说过的所有内容，并用时间线跳到任意位置。参阅[历史记录](history.md)。
 
-## 请先阅读 {#read-this-first}
+## 关闭后哪些内容仍在运行 {#state-and-scope}
 
-CodeNomad 将工作区连接到一个共享的 OpenCode 后台服务。会话和消息属于 OpenCode；标签页、输入框草稿和布局属于 CodeNomad 客户端。关闭标签页会在 CodeNomad 中关闭该项目，但会话继续在 OpenCode 中运行，重新打开项目即可再次找到。关闭 CodeNomad 也不等于停止 OpenCode。
+- **标签页**：其中的对话会继续。重新打开文件夹即可找到它们。
+- **窗口**：对话、任务和已连接的手机继续运行。
+- **全部**：选择 **文件 → 完全退出**，同时停止 CodeNomad 服务器。任务和手机访问要等下次启动才恢复。OpenCode 本身继续运行。
 
-1. 查看[主机要求](install.md#requirements)和 [OpenCode 设置](opencode.md)。
-2. [打开项目](projects.md)，然后选择对话的智能体、模型和思考控件。
-3. 更改凭据、重启服务或删除历史记录之前，先检查受影响的范围。其他客户端可能也在使用同一个原生服务。
+## 选择使用方式 {#choose-your-client}
 
-公共帮助站点无需 CodeNomad、其后端或登录即可使用。桌面的 **帮助 → CodeNomad 帮助** 和命令面板中的**打开帮助**会以当前界面语言单独打开该站点。更改语言不会翻译已存储的对话。
-
-即使在已保存的远程项目中，桌面应用也会打开原生 **设置** 窗口。浏览器和移动应用在主视图内显示设置。**设置 → 提供商** 等路径在两种视图中指向同一分类。
-
-若要在准备好的主机上运行独立浏览器工作区，请参阅[服务器指南](server.md)，了解如何运行 `codenomad-rs` 及其认证/TLS 要求：
-
-```sh
-codenomad-rs serve --generate-token
-```
-
-## 选择客户端 {#choose-your-client}
-
-| 功能 | 本地桌面 | 直接浏览器 (WASM) | Android 应用与远程控制 |
-| --- | --- | --- | --- |
-| 项目、对话、文件和历史记录 | 后端的文件夹和原生会话 | 所连接服务器的文件夹和会话 | 主机授权的工作区界面（Android 使用系统文件选择器处理附件和保存文件） |
-| 设置与窗口 | 原生设置窗口及多个桌面窗口 | 内嵌设置 | 移动端和网页端使用内嵌设置；桌面应用使用原生窗口 |
-| 会话浏览器预览 | Windows、macOS 和 Linux 上的原生 WebView（WebView2、WKWebView、WebKitGTK） | 支持时使用 iframe | Android 应用中使用 Android WebView；主机允许网页预览时在浏览器中使用 iframe |
-| 原生桌面/浏览器自动化 | 已打开的窗口和预览，包括连接到服务器的其他电脑上的窗口 | 不能代替原生桌面自动化 | 已配对电脑上的桌面应用窗口；手机和浏览器无法自动化 |
-| 认证 | 本地初始化或密码会话 | 通过主机回环连接使用密码；其他设备使用[直接 HTTPS 配对](remote-control.md#direct-https) | 通过远程控制或直接 HTTPS [使用链接或二维码配对](mobile.md#connect) |
-| 安装和更新 | 支持签名应用内更新的原生应用 | 由 `codenomad-rs` 提供的网页应用 | 支持应用内更新的 Android `arm64` APK、侧载的 iPhone/iPad 应用或移动浏览器 |
-
-有关具体限制，请参阅[网页预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动访问](mobile.md)。项目路径在连接的主机上解析。
-
-## 了解状态的归属 {#state-and-scope}
-
-| 术语 | 在 CodeNomad 中的含义 |
-| --- | --- |
-| 项目标签页 / 工作区 / 实例 | CodeNomad 与显式打开的文件夹之间的连接；多个标签页可以使用共享服务。 |
-| 对话 / 会话 | 与其目录关联的原生 OpenCode 历史记录和执行。 |
-| 会话族 | 一个对话及其递归子会话；涉及移动、活动 和任务控件。 |
-| 工作树 | 选择用于浏览或放置会话的、归属已确认的仓库检出目录。浏览它不会移动对话。 |
-| Location | OpenCode 按目录划分的原生运行时上下文；关闭项目标签页时 CodeNomad 不会卸载它，其生命周期由 OpenCode 管理。 |
-| CodeNomad 后端 | 提供工作区、Git、认证和客户端连接的服务器。其账户和环境决定后端的文件系统访问权限。 |
-| 配置 | 服务器配置目录中的 CodeNomad 设置；全局/项目 OpenCode 设置各有其原生作用域。 |
-| 窗口 | 拥有各自的标签页、导航、草稿和恢复视图。原生历史记录是共享的，并非为每个窗口复制。 |
-| 桌面数据配置文件 | 在设置中选择的原生/客户端存储；不会自动隔离 OpenCode 会话或所有共享配置。 |
-
-工作区根目录限制 CodeNomad 可打开的文件夹，并非智能体沙箱。公开主机或允许广泛的工具访问之前，请阅读[安全](security.md)。
-
-## 按任务查找 {#explore-by-task}
-
-| 任务 | 指南 |
-| --- | --- |
-| 安装或提供工作区服务 | [安装](install.md)、[服务器参考](server.md)、[网络与 TLS](remote-access.md) |
-| 跨检出目录和对话工作 | [项目](projects.md)、[对话](conversations.md)、[文件](files.md) |
-| 查找历史记录或安全清理 | [历史记录](history.md) |
-| 设置对话权限或回应请求 | [权限模式](permissions.md#conversation-mode)、[问题与权限](permissions.md) |
-| 协调有界任务或计划工作 | [任务](missions.md) |
-| 配置执行和集成 | [OpenCode](opencode.md)、[提供商](providers.md)、[集成](integrations.md) |
-| 连接另一台设备 | [远程控制](remote-control.md)、[安全](security.md)、[移动设备](mobile.md) |
-| 调整工作区 | [设置](settings.md)、[快捷键](shortcuts.md)、[语音](voice.md)、[扩展](extensions.md) |
-| 管理原生应用 | [桌面](desktop.md)、[浏览器预览与 SideCar](browser-sidecars.md)、[更新](updates.md) |
-| 诊断或贡献 | [故障排查](troubleshooting.md)、[错误报告与源码构建](support.md)、[赞助 CodeNomad](sponsor.md) |
-
-## 监控工作而不更改它 {#monitor-work}
-
-状态面板显示活动会话的提供商用量和原生后台 Shell。对话状态和子会话活动标明正在工作、压缩和等待输入的会话。监控后台 Shell 不同于发送输入框 Shell 请求，也不同于使用单独托管的终端 SideCar。
-
-1. 打开所选对话 Location 的**状态 → 后台 Shell**（未选择对话时则为当前工作区）。
-2. 明确转入后台且仍在运行的命令各占一行，配有低调的状态指示；长命令会截断显示。点击命令，或将焦点移到命令上并按 Enter 或空格键，即可打开其输出窗口。
-3. 将指针悬停在命令上、通过键盘聚焦或在触摸屏上长按，可查看完整命令和状态，以及可用的文件夹、Shell、PID、退出代码和开始/结束日期。按 Escape 或点击外部区域可关闭详情。
-4. 垃圾桶按钮位于命令框外侧的右边。对于运行中的 Shell，选择**停止并移除**并确认；如果已结束的条目仍在显示，选择**移除**并确认。垃圾桶按钮直接操作 Shell，不会打开其输出。
-
-移除正在运行的 Shell 会停止该进程；关闭其输出窗口则不会。
-
-如果结果不确定，请在重试修改操作前刷新权威状态；不要仅因错过通知或事件就再次提交。
+- **桌面应用**：功能齐全，在存放项目的电脑上使用。
+- **浏览器**：连接到运行 CodeNomad 的电脑，自己的设备上无需安装任何东西。
+- **手机**：使用 [Android 或 iPhone 应用](mobile.md)，或手机浏览器，以同样的方式连接。

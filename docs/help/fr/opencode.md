@@ -1,83 +1,82 @@
 # Configuration d’OpenCode
 
-## Sélectionner ou installer la CLI {#select-cli}
+CodeNomad fait travailler vos agents avec OpenCode, installé sur l’ordinateur qui exécute le serveur CodeNomad. Toutes ses applications partagent un même service OpenCode.
 
-1. Utilisez l’application de bureau ou ouvrez la **Local Connection URL** affichée dans un navigateur sur le serveur. Un navigateur [jumelé en HTTPS](remote-control.md) convient aussi. Ouvrez **Paramètres → OpenCode** et sélectionnez **Cet ordinateur** si le sélecteur de serveur est visible. Choisissez l’exécutable dans la carte **Binaire OpenCode**, sous **Version d’OpenCode**.
-2. Conservez la sélection automatique ou dépliez **Choisir un autre binaire…**, saisissez le chemin de l’exécutable et choisissez **Ajouter**.
-3. Utilisez **Vérifier l’état et les mises à jour**. Si OpenCode manque, choisissez **Installer et démarrer OpenCode** ; vérifiez d’abord l’hôte et la portée d’installation.
-4. Si la configuration propose **Connecter et continuer**, utilisez-le après résolution du problème signalé.
+## Choisir ou installer la ligne de commande {#select-cli}
 
-**Installer pour l’utilisateur et configurer le PATH** change la configuration du terminal de cet utilisateur ; ouvrez ensuite un nouveau terminal. Dans un navigateur, saisissez un chemin d’exécutable sur le serveur.
+1. Ouvrez **Paramètres → OpenCode**. Choisissez **Cet ordinateur** si une liste **Serveur** s’affiche.
+2. Regardez **Version d’OpenCode**. S’il manque OpenCode, choisissez **Installer et démarrer OpenCode**.
+3. Choisissez **Vérifier l’état et les mises à jour**, puis **Connecter et continuer** si c’est proposé.
 
-Lorsqu’un OpenCode plus ancien apparaît en premier dans le PATH, l’action proposée dépend de son mode d’installation. Pour OpenCode 1.x installé avec npm, **Remplacer OpenCode {version} par OpenCode 2** demande une confirmation, retire ce paquet npm et installe OpenCode 2 dans le même dossier npm ; le dossier de données d’OpenCode est conservé, et OpenCode 2 importe lui-même les conversations 1.x. Un OpenCode plus ancien ou inutilisable installé autrement (winget, Homebrew, manuellement) n’est jamais modifié : **Installer OpenCode 2 pour CodeNomad** installe OpenCode 2 dans le dossier npm de l’utilisateur à côté de lui, et CodeNomad utilise ensuite cette copie. Si cette ancienne commande se trouve elle-même dans le dossier npm de l’utilisateur (par exemple un lien dans `~/.local/bin`), ou si ce dossier n’est pas accessible en écriture, la configuration en indique la raison au lieu de proposer l’action : déplacez ou renommez la commande, ou corrigez les droits du dossier, puis choisissez **Vérifier l’état et les mises à jour**. La commande `opencode` d’un terminal peut encore lancer l’ancienne version. Un exécutable personnalisé explicitement sélectionné n’est jamais remplacé.
+Pour utiliser une autre installation, ouvrez **Choisir un autre binaire…** sous **Binaire OpenCode**, saisissez son chemin sur cet ordinateur et choisissez **Ajouter**. Cela fonctionne dans l’application de bureau, dans un navigateur sur cet ordinateur et dans un [navigateur appairé](remote-control.md).
 
-La carte **Version d’OpenCode** affiche **Service en cours** séparément quand sa version diffère de **Version installée** ou est inconnue. **Détails des versions** indique la version minimale et, si elle diffère, la version recommandée.
+**Installer pour l’utilisateur et configurer le PATH** modifie la configuration de votre terminal ; ouvrez ensuite un nouveau terminal.
 
-## Versions requises, recommandées et non vérifiées {#versions}
+### Un OpenCode plus ancien passe en premier {#older-opencode}
 
-| Classification | Exigence actuelle | Signification |
-| --- | --- | --- |
-| Minimum | OpenCode **2.6.7** | Requis pour cette version de CodeNomad. Les conversations enregistrées par les versions antérieures restent lisibles après la mise à jour. |
-| Recommandée | Voir **Détails des versions**. | Recommandation du serveur CodeNomad connecté. |
-| Non vérifiée | Version plus récente ou personnalisée non entièrement validée | Non rejetée simplement parce que non testée ; les contrats API réels du service connecté sont vérifiés. |
+| Action proposée | Ce qu’elle fait |
+| --- | --- |
+| **Remplacer OpenCode {version} par OpenCode 2** | Pour une version 1.x installée avec npm. Après votre confirmation, elle la supprime et installe OpenCode 2 au même endroit. Vos données OpenCode sont conservées, et OpenCode 2 importe les conversations 1.x. |
+| **Installer OpenCode 2 pour CodeNomad** | Pour une copie plus ancienne installée autrement. Elle reste intacte ; votre terminal peut continuer à la lancer. |
 
-## Hôte, WSL et portée du service partagé {#execution-host}
-
-Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. Sur un [serveur autonome](server.md), **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
-
-Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer en arrière-plan son enregistrement d’espace de travail sur le serveur. **Restaurer l’état précédent** rouvre les onglets à partir de l’état enregistré côté client ; quitter la page du navigateur peut libérer les anciens enregistrements. Le service OpenCode partagé reste actif même si le serveur CodeNomad s’arrête. Rouvrez le projet pour retrouver ses sessions. Voir [Projets](projects.md).
-
-## Lancer au démarrage {#login-start}
-
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de démarrer le serveur CodeNomad (et OpenCode) en arrière-plan à l’ouverture de session, même lorsque la fenêtre CodeNomad est fermée. L’option est désactivée par défaut, prend effet à la prochaine ouverture de session et s’applique à votre compte sur la machine exécutant le serveur CodeNomad. Une mise à jour de CodeNomad actualise l’enregistrement automatiquement. Sur un [serveur autonome](server.md), seul OpenCode démarre, et Windows ne le relance pas après un plantage.
-
-| Système | Ce qui démarre CodeNomad | Après un plantage |
-| --- | --- | --- |
-| Windows | Une tâche planifiée masquée pour votre compte, sans mot de passe ni droits administrateur. | Relancé avec temporisation. |
-| macOS | Un LaunchAgent. | Relancé par macOS. |
-| Linux | Un service utilisateur systemd lancé à la connexion, sans activer lingering. | Relancé par systemd. |
-
-La désactivation retire uniquement cette tâche, ce LaunchAgent ou ce service ; le serveur CodeNomad et OpenCode en cours d’exécution continuent de tourner. **Indisponible sur ce système.** s’affiche lorsque le serveur CodeNomad tourne dans WSL ou sur un système sans démarrage de session.
+Si aucune des deux n’est possible, CodeNomad indique quelle commande ou quel dossier corriger ; choisissez ensuite **Vérifier l’état et les mises à jour**. Un exécutable personnalisé que vous avez sélectionné n’est jamais remplacé.
 
 ## Mettre à jour, redémarrer ou recharger {#maintenance}
 
-1. Dans **Paramètres → OpenCode**, choisissez **Serveur** lorsque des serveurs distants sont configurés (**Cet ordinateur** par défaut), puis choisissez **Vérifier l’état et les mises à jour**.
-2. Pour remplacer les fichiers CLI installés, choisissez **Mettre à jour vers OpenCode {version}** si proposé. Attendez la fin.
-3. Vérifiez l’état du service actif. Utilisez **Redémarrer le service partagé** seulement pour activer volontairement l’installation sélectionnée pour tous les clients connectés.
-4. Pour redémarrer le processus sans rien installer, développez **Dépannage** et choisissez **Redémarrer le service OpenCode** pour redémarrer immédiatement.
+1. Dans **Paramètres → OpenCode**, choisissez **Vérifier l’état et les mises à jour**.
+2. Choisissez **Mettre à jour vers OpenCode {version}** quand c’est proposé, et attendez. Le service en cours n’est pas redémarré.
+3. Pour utiliser la nouvelle version, choisissez **Redémarrer le service partagé**.
 
-Sélectionnez un **Serveur** distant enregistré pour gérer son moteur OpenCode, ses mises à jour, son service partagé et **Lancer au démarrage**. Pour choisir l’exécutable, ouvrez CodeNomad sur cet hôte et utilisez sa carte **Binaire OpenCode**. Le niveau de journalisation se règle aussi sur cet hôte ; ses journaux s’ouvrent d’ici.
-
-CodeNomad transmet le niveau de journalisation enregistré en démarrant le service OpenCode partagé. Le niveau enregistré par OpenCode lui-même est prioritaire.
-
-| Action | Portée et effet |
+| Action | Effet |
 | --- | --- |
-| Mettre à jour la CLI | Change l’exécutable installé pris en charge ; ne redémarre pas implicitement le démon actif. |
-| Redémarrer le service | Remplace le processus partagé et interrompt le travail actif de tous les clients OpenCode connectés ; l’historique reste. |
-| Recharger la configuration OpenCode | Conserve le processus. Annule les demandes d’autorisation et formulaires en attente, ferme les terminaux interactifs et peut interrompre le travail actif de tous les clients connectés. Les commandes Shell en arrière-plan continuent de s’exécuter. |
+| **Redémarrer le service partagé**, ou **Redémarrer le service OpenCode** sous **Dépannage** | Agit sur toutes les applications connectées à cet OpenCode et interrompt leur travail. L’historique des conversations reste. |
+| **Recharger la configuration OpenCode** sous **Dépannage** | Garde le processus. Annule les demandes de permission et les questions en attente, ferme les terminaux interactifs et peut interrompre le travail, dans toutes les applications connectées. Les commandes en arrière-plan continuent. |
 
-Utilisez **Recharger la configuration OpenCode**, sous **Dépannage** lorsque le service actif le prend en charge, lorsqu’une configuration enregistrée ou un plugin installé reste indisponible. L’action démarre immédiatement et peut interrompre le travail actif de tous les clients connectés. CodeNomad n’utilisera pas une CLI sélectionnée plus ancienne pour rétrograder un démon actif plus récent.
+Rechargez quand un réglage enregistré ou un plugin installé n’apparaît pas. **Redémarrer le service OpenCode** et **Recharger la configuration OpenCode** démarrent tous deux dès le clic.
 
-## Environnement de session {#session-environment}
+Choisissez un serveur enregistré dans **Serveur** pour gérer son OpenCode d’ici. Pour changer son exécutable ou son niveau de journalisation, ouvrez CodeNomad sur cet ordinateur-là.
 
-1. Ouvrez **Paramètres → Avancé** et développez **Variables d'environnement**.
-2. Ajoutez des remplacements, ou sélectionnez une variable enregistrée pour modifier sa valeur puis choisissez **Enregistrer**, ou retirez-la. Les noms enregistrés sont en lecture seule.
-3. Envoyez le prochain prompt, commande personnalisée ou demande shell de session via CodeNomad pour appliquer l’environnement courant à cette conversation.
+## Versions requise, recommandée et non vérifiées {#versions}
 
-C’est un réglage de profil de configuration. Simplement ouvrir/lire une conversation ou enregistrer les paramètres ne modifie pas une session native. Retirer un remplacement restaure la valeur héritée de l’hôte d’exécution, ou la supprime si elle y est absente.
+- Requise : OpenCode 2.6.7 ou plus récent. Les conversations enregistrées par des versions antérieures restent lisibles.
+- Recommandée : affichée sous **Détails des versions** quand elle diffère de la version requise.
+- Versions plus récentes ou personnalisées : acceptées tant qu’elles offrent ce dont CodeNomad a besoin.
 
-L’environnement contrôle les lancements shell locaux suivants de cette session native. Les processus déjà actifs gardent leur environnement. Il ne reconfigure **pas** les fournisseurs, serveurs MCP/LSP, terminaux indépendants ni shells en arrière-plan propres à une Location. Les prompts en file ne capturent pas chacun leur environnement, et un autre client OpenCode peut remplacer celui de la même session. Ne supposez pas que les sessions enfants créées entièrement dans OpenCode reçoivent une mise à jour CodeNomad au moment de l’envoi.
+**Service en cours** apparaît à côté de **Version installée** quand les deux diffèrent.
 
-Les variables autorisées sont aussi transmises au démarrage d’un service arrêté ; se connecter à un démon existant ne change pas son environnement de processus. Si le serveur CodeNomad tourne dans WSL, les valeurs sont combinées avec l’environnement Linux.
+## Lancer au démarrage {#login-start}
+
+**Paramètres → OpenCode → Lancer au démarrage** démarre le serveur CodeNomad et OpenCode quand vous ouvrez une session sur votre ordinateur, même quand CodeNomad est fermé. L’option est désactivée par défaut et prend effet à votre prochaine ouverture de session. Sur un [serveur autonome](server.md), seul OpenCode démarre.
+
+| Système | Ce qui le démarre | Après un plantage |
+| --- | --- | --- |
+| Windows | Une tâche planifiée masquée, sans droits d’administrateur | Relancé, sauf l’OpenCode d’un serveur autonome |
+| macOS | Un LaunchAgent | Relancé |
+| Linux | Un service utilisateur systemd, démarré à votre ouverture de session | Relancé |
+
+La désactiver retire cette entrée ; ce qui tourne continue de tourner. **Indisponible sur ce système.** apparaît là où ce n’est pas pris en charge, par exemple dans WSL.
+
+## Environnement des conversations {#session-environment}
+
+Définissez des variables pour les commandes que les agents lancent.
+
+1. Ouvrez **Paramètres → Avancé → Variables d’environnement**.
+2. Ajoutez une variable, ou changez une valeur et choisissez **Enregistrer**.
+3. Envoyez votre prochain message. La conversation utilise les nouvelles valeurs à partir de là.
+
+Supprimer une variable rétablit la valeur propre à l’ordinateur. Les processus en cours gardent les valeurs avec lesquelles ils ont démarré. Ces variables ne configurent ni les fournisseurs, ni les serveurs MCP ou LSP, ni les terminaux à part, ni les commandes en arrière-plan. Elles s’appliquent aussi quand CodeNomad démarre un service OpenCode arrêté, pas à un service déjà en marche.
 
 ## Modifier les fichiers de configuration natifs {#configuration-files}
 
-1. Ouvrez **Paramètres → Fichiers de configuration** et sélectionnez **Fichier**.
+1. Ouvrez **Paramètres → Fichiers de configuration** et choisissez un **Fichier** : le `opencode.json` ou `opencode.jsonc` global.
 2. Vérifiez le chemin affiché, modifiez, puis choisissez **Enregistrer**.
-3. Utilisez **Recharger** pour relire le fichier ; ce n’est pas **Recharger la configuration OpenCode**.
 
-L’éditeur de configuration ouvre `opencode.json` et `opencode.jsonc` dans le répertoire global indiqué par le service OpenCode connecté. Vérifiez la cible à l’aide du chemin affiché.
+Gardez une copie avant de gros changements. Une erreur de syntaxe est signalée avec sa ligne mais n’empêche pas d’enregistrer, et les changements faits ailleurs ne sont pas fusionnés. Si un enregistrement signale un conflit ou une écriture partielle, votre brouillon reste : copiez vos modifications avant de choisir **Recharger**, qui relit le fichier sans recharger OpenCode.
 
-Enregistrer écrit le fichier comme texte ; cela ne valide pas toute la configuration native et ne redémarre/recharge pas OpenCode. Coordonnez vos modifications avec les autres clients : cette interface ne propose pas de fusion des changements externes. Gardez une copie avant de remplacer une configuration importante. Changer de fichier ou recharger un brouillon modifié demande s’il faut l’abandonner.
+## Windows et WSL {#execution-host}
 
-Consultez [Intégrations](integrations.md), [Fournisseurs](providers.md), [Missions](missions.md) et la [documentation OpenCode](https://opencode.ai/v2/docs/) pour les procédures propres à la configuration.
+Sous Windows, CodeNomad a besoin d’un OpenCode pour Windows : il ne peut pas en lancer un installé dans WSL. Pour travailler dans WSL, lancez-y le [serveur CodeNomad](server.md).
+
+La seule exception : un serveur autonome Windows peut démarrer un exécutable WSL avec **Lancer au démarrage**, si `server.opencodeBinary` contient déjà son chemin.
+
+Voir aussi [Fournisseurs](providers.md), [Intégrations](integrations.md) et la [documentation d’OpenCode](https://opencode.ai/v2/docs/).

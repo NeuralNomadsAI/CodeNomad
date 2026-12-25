@@ -18,13 +18,17 @@
   "tagline": "Ein OpenCode-Arbeitsbereich für Projekte, Sitzungen und Worktrees.",
   "sections": {
     "start": "Hier beginnen",
-    "workflows": "Arbeitsabläufe",
-    "opencode-setup": "OpenCode einrichten",
-    "remote-access": "Fernzugriff",
-    "customize": "Anpassen",
-    "extensions": "Erweiterungen",
-    "desktop": "Desktop",
+    "work": "Mit Agenten arbeiten",
+    "delegate": "Delegieren",
+    "anywhere": "Von überall",
+    "configure": "Einrichten",
+    "server": "Server und Netzwerk",
     "help": "Hilfe erhalten"
+  },
+  "copyPage": {
+    "label": "Seite kopieren",
+    "copied": "Kopiert",
+    "failure": "Seite konnte nicht kopiert werden"
   },
   "onThisPage": "Auf dieser Seite",
   "skipToContent": "Zum Inhalt springen",
