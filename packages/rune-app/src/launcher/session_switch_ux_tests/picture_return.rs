@@ -50,6 +50,12 @@ fn picture_answer(id: &str, name: &str, text: Option<&str>) -> (String, Value) {
     ("ses-cold".into(), answer)
 }
 
+/// A text long enough to hold a place with or without the picture above it.
+fn long_text() -> String {
+    let lines: Vec<_> = (0..40).map(|at| format!("answer line {at:02}")).collect();
+    lines.join("\n\n")
+}
+
 /// The turns added after the history: `answers`, then messages enough to scroll past them.
 fn history(gates: &Gates, answers: Vec<(String, Value)>) {
     let mut turns = gates.turns.lock().unwrap();
@@ -145,11 +151,10 @@ fn drawn_top(rt: &Runtime<State>, key: &str) -> f64 {
 fn a_place_below_a_picture_comes_back_without_loading_it() {
     crate::platform::block_on(async {
         let gates = Gates::default();
-        let lines: Vec<_> = (0..40).map(|at| format!("answer line {at:02}")).collect();
         let answers = vec![
             // The text keeps the two tool blocks in rows of their own.
             picture_answer("above", "above.png", Some("between the pictures")),
-            picture_answer("shot", "tall.png", Some(&lines.join("\n\n"))),
+            picture_answer("shot", "tall.png", Some(&long_text())),
         ];
         history(&gates, answers);
         gates.reads_open.store(true, SeqCst);
@@ -210,16 +215,27 @@ fn a_place_below_a_picture_comes_back_without_loading_it() {
 
 /// The sizes saved for `session`, an empty list when none is.
 fn saved_sizes(disk: &[u8], session: &str) -> Value {
+    match saved(disk, session, 9) {
+        Value::Null => json!([]),
+        sizes => sizes,
+    }
+}
+
+/// The field `at` of what is saved for `session`.
+fn saved(disk: &[u8], session: &str, at: usize) -> Value {
     let entries: Vec<Vec<Value>> = serde_json::from_slice(disk).unwrap();
     let entry = entries.into_iter().find(|entry| entry[2] == session);
-    entry.unwrap().get(9).cloned().unwrap_or_else(|| json!([]))
+    entry.unwrap().get(at).cloned().unwrap_or_default()
 }
 
 #[test]
 fn a_picture_which_no_longer_draws_loses_its_saved_size() {
     crate::platform::block_on(async {
         let gates = Gates::default();
-        history(&gates, vec![picture_answer("shot", "tall.png", None)]);
+        history(
+            &gates,
+            vec![picture_answer("shot", "tall.png", Some(&long_text()))],
+        );
         gates.reads_open.store(true, SeqCst);
         let (backend, _server, _frames) = ux_fixture(gates).await;
         backend.attest_server().await.unwrap();
@@ -250,7 +266,7 @@ fn a_picture_which_no_longer_draws_loses_its_saved_size() {
 
         // The same picture, cut short: it is admitted and cannot be decoded.
         let gates = Gates::default();
-        let mut answer = picture_answer("shot", "tall.png", None);
+        let mut answer = picture_answer("shot", "tall.png", Some(&long_text()));
         answer.1["content"][0]["state"]["content"][0]["uri"] =
             json!(format!("data:image/png;base64,{}", &TALL[..64]));
         history(&gates, vec![answer]);
@@ -264,6 +280,7 @@ fn a_picture_which_no_longer_draws_loses_its_saved_size() {
         frames(&mut rt, start, 20).await;
         choose(&mut rt, start, "ses-a").await;
         let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        assert_eq!(saved(&disk, "ses-cold", 8)[0], "shot", "the place stays");
         assert_eq!(saved_sizes(&disk, "ses-cold"), json!([]));
     });
 }
