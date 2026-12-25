@@ -148,17 +148,12 @@ pub(crate) fn mount_scrim_picker<S: 'static>(
 /// Neutral pill badge shown inline beside picker option titles (e.g. `Subagent`).
 pub(crate) fn picker_badge(label: &str, dark: bool) -> El {
     let t = tokens(dark);
-    let size = t.number("font-size-xs").px();
-    let style = TextStyle::new(size, t.number("font-weight-medium").px())
-        .lh((size * t.number("line-height-normal").px()).ceil());
     crate::chip::Chip::new(label)
         .tone(crate::chip::ChipTone::Custom {
             bg: t.color("surface-secondary"),
             fg: t.color("text-muted"),
             border: Some(t.color("border-base")),
         })
-        .padding(6.0, 1.0)
-        .font(style)
         .hide_inner_text()
         .build_for(dark)
         .a11y_hidden()

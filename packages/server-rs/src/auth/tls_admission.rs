@@ -14,7 +14,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub const PER_ADDRESS_ANONYMOUS: usize = 16;
+/// Opening a project tab starts some thirty requests at once, each on its own connection.
+pub const PER_ADDRESS_ANONYMOUS: usize = 64;
 pub const ANONYMOUS: usize = 128;
 pub const TOTAL: usize = 1024;
 
@@ -132,16 +133,16 @@ mod tests {
     #[test]
     fn idle_anonymous_connections_never_lock_out_a_new_one() {
         let gate = Arc::new(Gate::default());
-        let idle: Vec<_> = (0..32).map(|_| connect(&gate, "10.0.0.5")).collect();
+        let idle: Vec<_> = (0..2 * PER_ADDRESS_ANONYMOUS).map(|_| connect(&gate, "10.0.0.5")).collect();
         assert_eq!(gate.open(), PER_ADDRESS_ANONYMOUS);
-        assert_eq!(idle.iter().filter(|c| c.2.is_cancelled()).count(), 32 - PER_ADDRESS_ANONYMOUS);
-        assert!(idle[..16].iter().all(|c| c.2.is_cancelled()), "oldest closed first");
+        assert_eq!(idle.iter().filter(|c| c.2.is_cancelled()).count(), PER_ADDRESS_ANONYMOUS);
+        assert!(idle[..PER_ADDRESS_ANONYMOUS].iter().all(|c| c.2.is_cancelled()), "oldest closed first");
         // A paired device from the same address is admitted and, once bound,
         // is outside the anonymous budget.
         let device = connect(&gate, "10.0.0.5");
         assert!(device.0.is_some() && !device.2.is_cancelled());
         *device.1.lock().unwrap() = Some(uuid::Uuid::new_v4());
-        let more: Vec<_> = (0..40).map(|_| connect(&gate, "10.0.0.5")).collect();
+        let more: Vec<_> = (0..2 * PER_ADDRESS_ANONYMOUS).map(|_| connect(&gate, "10.0.0.5")).collect();
         assert!(!device.2.is_cancelled(), "a bound connection is never evicted");
         assert!(more.last().unwrap().0.is_some());
         drop(more);
