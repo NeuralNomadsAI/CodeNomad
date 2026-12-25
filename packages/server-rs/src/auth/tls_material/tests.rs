@@ -172,16 +172,23 @@ async fn the_pinned_leaf_corrects_a_wrong_recalled_key() {
     let _ = (fs::remove_dir_all(dir), fs::remove_dir_all(other));
 }
 
-#[test]
-fn an_unreadable_key_is_replaced_and_a_read_error_is_not() {
-    let dir = crate::shared::test_dir("tls-unreadable");
+#[tokio::test]
+async fn unusable_keys_are_replaced_and_a_read_error_is_not() {
+    let dir = crate::shared::test_dir("tls-unusable");
     material(&settings(&dir, "")).unwrap();
-    fs::write(dir.join("server-key.pem"), "truncated").unwrap();
-    material(&settings(&dir, "")).unwrap();
-    assert!(KeyPair::from_pem(&read(&dir, "server-key.pem")).is_ok());
-    fs::write(dir.join("server-key.pem"), [0xff_u8]).unwrap();
+    for content in [&b"truncated"[..], &[0xff]] {
+        for name in ["ca-key.pem", "server-key.pem"] {
+            fs::write(dir.join(name), content).unwrap();
+        }
+        Listener::open(settings(&dir, ""), &[]).await.unwrap();
+        for name in ["ca-key.pem", "server-key.pem"] {
+            assert!(KeyPair::from_pem(&read(&dir, name)).is_ok());
+        }
+    }
+    // A directory in its place: a read error other than an absent file.
+    fs::remove_file(dir.join("server-key.pem")).unwrap();
+    fs::create_dir(dir.join("server-key.pem")).unwrap();
     assert!(material(&settings(&dir, "")).is_err());
-    assert_eq!(fs::read(dir.join("server-key.pem")).unwrap(), [0xff_u8]);
     let _ = fs::remove_dir_all(dir);
 }
 

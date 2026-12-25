@@ -108,13 +108,16 @@ fn authority(key: &KeyPair, former: &str) -> Result<String, Failure> {
 /// The key saved at `path`, or a new one saved there when the file is absent or holds none. The
 /// flag says the key is new.
 fn kept_key(path: &Path) -> Result<(KeyPair, bool), Failure> {
-    match fs::read_to_string(path) {
-        Ok(pem) => {
-            if let Ok(key) = KeyPair::from_pem(&pem) {
+    match fs::read(path) {
+        Ok(bytes) => {
+            if let Some(key) = std::str::from_utf8(&bytes).ok().and_then(|pem| KeyPair::from_pem(pem).ok()) {
                 return Ok((key, false));
             }
             // A new key is the only way to start; applications paired with the former one are cut.
-            eprintln!("TLS: {} holds no readable private key and is replaced", path.display());
+            let warning = format!("TLS: {} holds no readable private key and is replaced", path.display());
+            // The desktop application drops the server's stderr; `--log-destination stdout` has no log file.
+            eprintln!("{warning}");
+            crate::host::log_file::warn("app", &warning);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
