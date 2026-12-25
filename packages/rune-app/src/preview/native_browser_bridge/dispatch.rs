@@ -546,7 +546,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         .note_activity(&backend, &page, tx);
     let first_navigation = if registration.is_empty() || registration != old.0 {
         1
-    } else if reveal {
+    } else if reveal && !awaits_content(s, &page) {
         old.1.max(1)
     } else {
         old.1 + 1
