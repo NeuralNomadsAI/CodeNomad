@@ -579,7 +579,7 @@ async fn until(done: impl Fn() -> bool) {
 }
 
 #[test]
-fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not() {
+fn a_lost_connection_keeps_a_conversation_and_an_undo_keeps_only_its_position() {
     use crate::chat::reading::Bookmark;
     crate::platform::block_on(async {
         let (backend, frames) = events().await;
@@ -645,11 +645,8 @@ fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not
                 .peek_warm_session(&backend, "server", "/repo", "ses-1")
                 .is_none()
         );
-        assert!(
-            cache
-                .get_for_filter(&scope("/repo", "ses-1"), None)
-                .is_none()
-        );
+        let hit = cache.get_for_filter(&scope("/repo", "ses-1"), None);
+        assert!(hit.is_some_and(|(snap, _)| snap.messages.is_empty() && snap.bookmark == at));
         run.abort();
     });
 }

@@ -1,5 +1,6 @@
 #[cfg(test)]
 use super::Cache;
+use super::store::position_only;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::{Message, State, chat::reading::Bookmark, platform};
 use codenomad_client::{Receiver, bounded};
@@ -48,44 +49,36 @@ impl DiskPayload {
             .iter()
             .rev()
             .filter_map(|entry| {
-                if entry
-                    .fence
-                    .as_ref()
-                    .is_some_and(|fence| !fence.is_current())
-                {
-                    return None;
-                }
-                let disk = entry.disk.as_ref()?;
-                if disk.messages.is_empty() && disk.holds_place() {
-                    return None;
-                }
-                Some(Self {
+                Self {
                     scope: entry.scope.clone(),
                     fence: entry.fence.clone(),
-                    disk: disk.clone(),
-                })
+                    disk: entry.disk.clone()?,
+                }
+                .writable()
             })
             .take(MAX_DISK_SESSIONS)
             .collect();
         payloads.reverse();
         payloads
     }
+
+    /// Rows whose history changed since they were read are not written; where it was read is.
+    /// Asked again as the file is encoded, off the thread which hears of changes.
+    fn writable(mut self) -> Option<Self> {
+        if self.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+            self.fence = None;
+            self.scope.placement.clear();
+            self.disk = position_only(self.disk.bookmark);
+        }
+        (!self.disk.messages.is_empty() || !self.disk.holds_place()).then_some(self)
+    }
 }
 
 pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
     let rows: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| {
-            if entry
-                .fence
-                .as_ref()
-                .is_some_and(|fence| !fence.is_current())
-            {
-                return None;
-            }
-            if entry.disk.messages.is_empty() && entry.disk.holds_place() {
-                return None;
-            }
+        .into_iter()
+        .filter_map(DiskPayload::writable)
+        .map(|entry| {
             let place = match &entry.disk.bookmark {
                 Bookmark::Latest => Value::Null,
                 Bookmark::Message { id, offset } => json!([id, offset]),
@@ -97,7 +90,7 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
-            Some(json!([
+            json!([
                 scope.server,
                 scope.root,
                 scope.session,
@@ -108,7 +101,7 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 // Read by position: an application without these fields ignores them.
                 entry.disk.cut_at,
                 place
-            ]))
+            ])
         })
         .collect();
     for start in 0..rows.len() {
@@ -268,6 +261,7 @@ pub(crate) fn poll(s: &mut State) {
     {
         cache.disk.saving = None;
     }
+    cache.drop_outdated_rows();
     if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
         let payloads = DiskPayload::from_entries(&cache.entries);
         let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));

@@ -487,6 +487,11 @@ fn hydrate_cold_preview(
         // That undo is then why the placement differs.
         (may_restore && (!moved || undone)).then_some((shown, true))
     });
+    // The rows of another placement are gone, where the conversation was read is not.
+    let cached_snapshot = cached_snapshot.or_else(|| {
+        let scope = cache_scope.as_ref().filter(|_| moved)?;
+        s.session_snapshots.get_for_filter(scope, filter_header)
+    });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
     {

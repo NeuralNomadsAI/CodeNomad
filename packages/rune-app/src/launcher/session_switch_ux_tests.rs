@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod after_a_turn;
 mod cold_progressive;
 mod kept_page;
 mod live_return;
@@ -38,6 +39,8 @@ struct Gates {
     unreadable_around: Arc<std::sync::atomic::AtomicBool>,
     /// The answer of a conversation still being written.
     reply: live_return::Reply,
+    /// Messages of new turns, as (conversation, row).
+    turns: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
     /// This workspace's history can never be read.
     blocked: Arc<std::sync::atomic::AtomicBool>,
     /// The window around a place reaches the latest message.
@@ -397,6 +400,13 @@ async fn ux_fixture(
                         })],
                     };
                     rows.extend(gates.reply.row(id));
+                    let turns = gates.turns.lock().unwrap().clone();
+                    rows.extend(
+                        turns
+                            .into_iter()
+                            .filter(|(of, _)| of == id)
+                            .map(|turn| turn.1),
+                    );
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
                     if let Some(boundary) = revert.as_deref() {
                         let cut = rows
@@ -532,6 +542,17 @@ async fn ux_fixture(
                             body.as_bytes(),
                         )
                         .await;
+                    return;
+                }
+                if let Some(rest) = path.rsplit_once("/api/session/").map(|(_, r)| r)
+                    && let Some(id) = rest.strip_suffix("/prompt")
+                {
+                    let body = request.body.clone();
+                    let row = json!({"id": body["id"], "type": "user",
+                        "time": {"created": 1_700_000_200_000u64}, "text": body["text"]});
+                    gates.turns.lock().unwrap().push((id.into(), row));
+                    let data = json!({"data": {"id": body["id"], "sessionID": id}});
+                    request.reply(200, data).await;
                     return;
                 }
                 if path.ends_with("/revert/stage") {
