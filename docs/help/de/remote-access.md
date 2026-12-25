@@ -73,6 +73,7 @@ Laden Sie nach einem Update des Servers offene Tabs und Fenster neu. Wenn Sie di
 - Trennen Sie mehrere Adressen durch Kommas. Geben Sie Schema, Host und gegebenenfalls einen abweichenden Port an, ohne Pfade, Zugangsdaten oder Platzhalter. Ein ungültiger Eintrag verhindert den Start des Servers.
 - Für den Direktzugriff funktionieren nur HTTPS-Adressen.
 - Fügen Sie bei einem erzeugten Zertifikat den Namen oder die IP, die der Proxy verwendet, bei Bedarf zu `CLI_TLS_SANS` hinzu.
+- Ein Proxy ohne ALPN-Protokoll, etwa nginx, erhält dasselbe Zertifikat wie die CodeNomad-Apps: das erste, und das läuft ab. Damit er den Server prüfen kann, [stellen Sie ein eigenes Zertifikat bereit](#custom-certificates).
 
 ## Vertrauenswürdiges TLS einrichten {#tls}
 
@@ -98,7 +99,9 @@ Ohne eigenes Zertifikat erzeugt CodeNomad eines im Ordner `tls/` seiner [Konfigu
 
 Geben Sie `tls/ca-key.pem` und `tls/server-key.pem` niemals weiter.
 
-Das Serverzertifikat gilt 30 Tage und wird beim Start erneuert, wenn noch drei Tage oder weniger verbleiben. Über direktes HTTPS gekoppelte CodeNomad-Apps müssen dann [erneut gekoppelt](remote-control.md#re-pair) werden; Browser, die der Zertifizierungsstelle vertrauen, brauchen nichts. Die Zertifizierungsstelle gilt 365 Tage und wird beim ersten Start nach ihrem Ablauf ersetzt: Jeder Browser muss dann der neuen vertrauen.
+Das Serverzertifikat gilt 820 Tage und wird beim Start mit demselben Schlüssel erneuert, wenn noch drei Tage oder weniger verbleiben. Über direktes HTTPS gekoppelte CodeNomad-Apps bleiben gekoppelt, und Browser, die der Zertifizierungsstelle vertrauen, brauchen nichts. Die Zertifizierungsstelle gilt zehn Jahre. Vor ihrem Ablauf stellt CodeNomad mit demselben Schlüssel eine neue aus: Kopieren Sie die neue `tls/ca-cert.pem` in jeden Browser, bevor die dort hinterlegte abläuft.
+
+Wenn ein Schlüssel abgeflossen sein könnte, löschen Sie `tls/server-key.pem` und `tls/ca-key.pem` und starten Sie neu. [Koppeln Sie dann die Apps erneut](remote-control.md#re-pair) und ersetzen Sie in jedem Browser die alte Zertifizierungsstelle.
 
 ## Einen Remote-Server speichern {#saved-servers}
 

@@ -35,7 +35,7 @@ En un servidor sin pantalla, ejecuta `codenomad-rs pair`: consulta [Servidor sin
 ### Detalles y límites {#direct-https-details}
 
 - El enlace sigue la misma regla de un solo uso y cinco minutos, y sustituye a cualquier enlace sin usar.
-- Las aplicaciones de CodeNomad comprueban un certificado generado usando el enlace. Si el certificado cambia, vuelve a emparejar. Los navegadores necesitan un [certificado de confianza](remote-access.md#tls) o muestran una advertencia.
+- Las aplicaciones de CodeNomad comprueban un certificado generado usando el enlace. Siguen emparejadas cuando se renueva; si se sustituye la clave del servidor, vuelve a emparejar. Los navegadores necesitan un [certificado de confianza](remote-access.md#tls) o muestran una advertencia.
 - Estos dispositivos usan solo su dirección HTTPS. **Detener control remoto** no los desconecta.
 - Un navegador conserva un emparejamiento por nombre de host: emparejar otro puerto con el mismo nombre lo sustituye.
 

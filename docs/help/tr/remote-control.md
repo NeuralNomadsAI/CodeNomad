@@ -35,7 +35,7 @@ Ekransız bir sunucuda bunun yerine `codenomad-rs pair` çalıştırın: bkz. [Y
 ### Ayrıntılar ve sınırlar {#direct-https-details}
 
 - Bağlantı aynı tek kullanımlık, beş dakikalık kurala uyar ve kullanılmamış bağlantının yerini alır.
-- CodeNomad uygulamaları, üretilen sertifikayı bağlantıyla kontrol eder. Sertifika değişirse yeniden eşleştirin. Tarayıcılar [güvenilir bir sertifika](remote-access.md#tls) ister veya uyarı gösterir.
+- CodeNomad uygulamaları, üretilen sertifikayı bağlantıyla kontrol eder. Sertifika yenilendiğinde eşleşmiş kalırlar; sunucunun anahtarı değiştirilirse yeniden eşleştirin. Tarayıcılar [güvenilir bir sertifika](remote-access.md#tls) ister veya uyarı gösterir.
 - Bu cihazlar yalnızca HTTPS adreslerini kullanır. **Uzaktan Kontrolü durdur** onların bağlantısını kesmez.
 - Bir tarayıcı ana bilgisayar adı başına tek eşleştirme tutar: aynı addaki başka bir portu eşleştirmek onun yerini alır.
 

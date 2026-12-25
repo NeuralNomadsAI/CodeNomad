@@ -35,7 +35,7 @@ Sur un serveur sans écran, lancez plutôt `codenomad-rs pair` : voir [Serveur s
 ### Détails et limites {#direct-https-details}
 
 - Le lien suit la même règle, un seul usage pendant cinq minutes, et remplace tout lien non utilisé.
-- Les applications CodeNomad vérifient un certificat généré à l’aide du lien. Si le certificat change, appairez de nouveau. Les navigateurs ont besoin d’un [certificat de confiance](remote-access.md#tls), sinon ils affichent un avertissement.
+- Les applications CodeNomad vérifient un certificat généré à l’aide du lien. Elles restent appairées quand il est renouvelé ; si la clé du serveur est remplacée, appairez de nouveau. Les navigateurs ont besoin d’un [certificat de confiance](remote-access.md#tls), sinon ils affichent un avertissement.
 - Ces appareils n’utilisent que leur adresse HTTPS. **Arrêter le contrôle à distance** ne les déconnecte pas.
 - Un navigateur garde un seul appairage par nom d’hôte : appairer un autre port sur le même nom le remplace.
 

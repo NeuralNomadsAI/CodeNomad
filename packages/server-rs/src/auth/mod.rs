@@ -12,6 +12,7 @@ pub mod password;
 pub mod remote;
 pub mod tls;
 pub mod tls_admission;
+mod tls_material;
 
 use crate::shared::panic_guard::Lock;
 use axum::{

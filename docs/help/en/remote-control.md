@@ -35,7 +35,7 @@ On a server without a screen, run `codenomad-rs pair` instead: see [Headless ser
 ### Details and limits {#direct-https-details}
 
 - The link follows the same one-use, five-minute rule and replaces any unused link.
-- The CodeNomad apps check a generated certificate using the link. If the certificate changes, pair again. Browsers need a [trusted certificate](remote-access.md#tls) or show a warning.
+- The CodeNomad apps check a generated certificate using the link. They stay paired when it is renewed; if the server's key is replaced, pair again. Browsers need a [trusted certificate](remote-access.md#tls) or show a warning.
 - These devices use only their HTTPS address. **Stop Remote Control** does not disconnect them.
 - One browser keeps one pairing per host name: pairing another port on the same name replaces it.
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{
     EXPECTED_SERVER, IDENTITY_CHALLENGE, PROOF,
-    credentials::{Secret, profile, saved_origin},
+    credentials::{Secret, connecting_origin, profile},
     deny, enabled,
     endpoints::{endpoint_error, ssh_failure},
     guard, id_ok, proof, refused, sound_proof, ssh,
@@ -417,7 +417,7 @@ pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, re
     if !id_ok(&id) || !enabled(&app) {
         return refused();
     }
-    let Some(dest) = saved_origin(&app, &id) else { return refused() };
+    let Some(dest) = connecting_origin(&app, &id) else { return refused() };
     let lane = app.previews.owners.lane(&id);
     let Some(admitted) = lane.admit(Some(&dest)) else { return refused() };
     let action = async {

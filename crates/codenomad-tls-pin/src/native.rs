@@ -5,6 +5,7 @@ use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
+    server::ParsedCertificate,
 };
 use sha2::{Digest, Sha256};
 
@@ -26,6 +27,16 @@ impl TlsPin {
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth()
     }
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// The SHA-256 of a certificate's public key (SubjectPublicKeyInfo).
+pub fn key_of(certificate: &CertificateDer<'_>) -> Option<String> {
+    let parsed = ParsedCertificate::try_from(certificate).ok()?;
+    Some(hex_digest(parsed.subject_public_key_info().as_ref()))
 }
 
 pub fn is_pin_mismatch(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -59,13 +70,19 @@ impl ServerCertVerifier for Verifier {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if format!("{:x}", Sha256::digest(leaf.as_ref())) != self.pin.as_str() {
+        let key = key_of(leaf);
+        if hex_digest(leaf.as_ref()) == self.pin.as_str() {
+            // The pin names these bytes, so their key is the server's, whatever was recalled.
+            if key.is_some() {
+                *self.pin.known_key() = key;
+            }
+        } else if key.is_none() || key != self.pin.key() {
             return Err(MISMATCH);
         }
         Ok(ServerCertVerified::assertion())
     }
 
-    // The fingerprint identifies the leaf; these verify proof of possession of its key.
+    // The fingerprint identifies the leaf or its key; these verify proof of possession of that key.
     fn verify_tls12_signature(
         &self,
         message: &[u8],

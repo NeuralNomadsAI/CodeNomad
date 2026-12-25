@@ -73,6 +73,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 - 多个地址用逗号分隔。给出协议、主机和任何非默认端口，不含路径、凭据或通配符。条目无效会导致服务器无法启动。
 - 直接访问只支持 HTTPS 地址。
 - 使用生成的证书时，如有需要，把代理使用的名称或 IP 添加到 `CLI_TLS_SANS`。
+- 不发送 ALPN 协议的代理（如 nginx）收到的证书与 CodeNomad 应用相同：即会过期的第一张证书。若要让代理验证服务器，请[提供自己的证书](#custom-certificates)。
 
 ## 配置受信任的 TLS {#tls}
 
@@ -98,7 +99,9 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 绝不要分享 `tls/ca-key.pem` 或 `tls/server-key.pem`。
 
-服务器证书有效期 30 天，当剩余天数不超过三天时，在启动时续期。此时通过直接 HTTPS 配对的 CodeNomad 应用必须[重新配对](remote-control.md#re-pair)；信任该颁发机构的浏览器无需任何操作。颁发机构有效期 365 天，过期后首次启动时替换：每个浏览器都必须信任新的颁发机构。
+服务器证书有效期为 820 天；启动时若剩余三天或更短，会沿用同一密钥续期。通过直接 HTTPS 配对的 CodeNomad 应用保持配对，信任该机构的浏览器无需任何操作。证书颁发机构有效期为十年。到期前，CodeNomad 会用同一密钥签发新的证书颁发机构：请在浏览器现有的那个到期前，把新的 `tls/ca-cert.pem` 复制到每个浏览器。
+
+如果密钥可能已经泄露，请删除 `tls/server-key.pem` 和 `tls/ca-key.pem` 并重启。然后[重新配对应用](remote-control.md#re-pair)，并在每个浏览器中替换旧的证书颁发机构。
 
 ## 保存远程服务器 {#saved-servers}
 

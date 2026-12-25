@@ -40,7 +40,7 @@ Si un worktree ne peut pas s’ouvrir, ouvrez directement son dossier. Ne forcez
 | **Se reconnecter à CodeNomad** | Saisissez le nom d’utilisateur et le mot de passe, puis **Se connecter**. Laissez la page ouverte pour garder vos brouillons. |
 | **Appairer à nouveau cet appareil** | Voir [l’appairage](#pairing). |
 | **Instance déconnectée** | Choisissez **Fermer l’onglet**, vérifiez le serveur, puis rouvrez le dossier. |
-| Erreur de nom ou de confiance du certificat | Comparez l’adresse au certificat et faites confiance à son émetteur. Si le certificat généré par CodeNomad a changé, appairez de nouveau. Voir [les certificats](remote-access.md#generated-certificates). |
+| Erreur de nom ou de confiance du certificat | Comparez l’adresse au certificat et faites confiance à son émetteur. Si la clé du certificat généré par CodeNomad a été remplacée, appairez de nouveau. Voir [les certificats](remote-access.md#generated-certificates). |
 | Connexion refusée | Vérifiez l’adresse, le port, le réglage HTTP ou HTTPS et le pare-feu. |
 
 ## Appairage du Contrôle à distance {#pairing}

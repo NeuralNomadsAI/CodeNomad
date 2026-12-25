@@ -73,6 +73,7 @@ Sunucuyu güncelledikten sonra açık sekmeleri ve pencereleri yeniden yükleyin
 - Birkaç adresi virgülle ayırın. Yol, kimlik bilgisi veya joker olmadan şemayı, ana bilgisayar adını ve varsayılan olmayan portu yazın. Geçersiz bir girdi sunucunun başlamasını engeller.
 - Doğrudan erişim için yalnızca HTTPS adresleri çalışır.
 - Üretilen sertifika kullanıyorsanız, gerekirse proxy'nin kullandığı adı veya IP'yi `CLI_TLS_SANS` değerine ekleyin.
+- nginx gibi ALPN protokolü göndermeyen bir proxy, CodeNomad uygulamalarıyla aynı sertifikayı alır: süresi dolan ilk sertifika. Sunucuyu doğrulaması için [kendi sertifikanızı sağlayın](#custom-certificates).
 
 ## Güvenilir TLS yapılandırın {#tls}
 
@@ -98,7 +99,9 @@ Kendi sertifikanız yoksa CodeNomad, [yapılandırmasının](server.md#storage) 
 
 `tls/ca-key.pem` veya `tls/server-key.pem` dosyalarını asla paylaşmayın.
 
-Sunucu sertifikası 30 gün geçerlidir ve üç gün veya daha az kaldığında bir açılışta yenilenir. Doğrudan HTTPS ile eşleştirilmiş CodeNomad uygulamaları o zaman [yeniden eşleştirilmelidir](remote-control.md#re-pair); yetkiliye güvenen tarayıcıların bir şey yapması gerekmez. Yetkili 365 gün geçerlidir ve süresi dolduktan sonraki ilk açılışta değiştirilir: o zaman her tarayıcının yenisine güvenmesi gerekir.
+Sunucu sertifikası 820 gün geçerlidir ve üç gün veya daha az kaldığında bir açılışta aynı anahtarla yenilenir. Doğrudan HTTPS ile eşleştirilmiş CodeNomad uygulamaları eşleşmiş kalır; yetkiliye güvenen tarayıcıların bir şey yapması gerekmez. Yetkili on yıl geçerlidir. Süresi dolmadan önce CodeNomad aynı anahtarla yenisini verir: tarayıcıdakinin süresi dolmadan yeni `tls/ca-cert.pem` dosyasını her tarayıcıya kopyalayın.
+
+Bir anahtar sızmış olabilirse `tls/server-key.pem` ve `tls/ca-key.pem` dosyalarını silip yeniden başlatın. Ardından [uygulamaları yeniden eşleştirin](remote-control.md#re-pair) ve her tarayıcıda eski yetkiliyi değiştirin.
 
 ## Uzak bir sunucuyu kaydedin {#saved-servers}
 
