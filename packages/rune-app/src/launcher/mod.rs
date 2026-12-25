@@ -96,8 +96,8 @@ pub(crate) use connection::{
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
     dismiss_recent_menu, persist_tab_name, poll_session_menu, recent_menu_open, recent_menu_state,
-    remember_kept_recent, remember_sidecar_recent, remove_recent, remove_sidecar_recent,
-    rename_recent,
+    remember_kept_recent, remember_recent_with_name, remember_sidecar_recent, remove_recent,
+    remove_sidecar_recent, rename_recent,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use placement::place;
@@ -277,8 +277,10 @@ pub struct Launcher {
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
-    /// Folders a replaced local server dropped, by workspace ID: true until opened again.
+    /// Folders a restarted server dropped, by workspace ID: true until opened again.
     lost_projects: std::collections::HashMap<String, bool>,
+    /// Workspaces a server announced as closed: none is opened again.
+    closed_projects: HashSet<String>,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -505,10 +507,6 @@ impl Launcher {
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
     }
-    /// Whether a replaced server dropped this workspace.
-    pub(crate) fn lost_project(&self, id: &str) -> bool {
-        self.lost_projects.contains_key(id)
-    }
     pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -701,6 +699,7 @@ impl Launcher {
             adopt_recovered_for: None,
             resume_after_job: false,
             lost_projects: Default::default(),
+            closed_projects: HashSet::new(),
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,

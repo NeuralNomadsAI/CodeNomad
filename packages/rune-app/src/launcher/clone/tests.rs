@@ -389,6 +389,51 @@ fn connected_launcher(server: &CloneServer) -> State {
 }
 
 #[test]
+fn a_saved_server_tab_clones_on_that_server_and_keeps_this_computers_parent() {
+    let home = clone_server(None, None);
+    let remote = clone_server(None, None);
+    let mut s = connected_launcher(&home);
+    let profile = serde_json::from_value(serde_json::json!({
+        "id": "srv-remote", "name": "Remote", "baseUrl": "https://remote.invalid"
+    }))
+    .unwrap();
+    let selection = launcher::saved_server::Selection::fixture_connected(
+        profile,
+        attest_backend(remote.addr),
+        "srv-clone-persist".into(),
+    );
+    launcher::saved_server::activate(s.screen.launcher_mut().unwrap(), Some(selection));
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.update(|s, tx| {
+        assert!(open(s, tx));
+        choose_clone_parent(s, PARENT.to_owned());
+        set_repository_url_for_test(s, REPOSITORY);
+        submit(s, tx);
+    });
+    assert_eq!(
+        remote.paths.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        "clone"
+    );
+    wait_for(|| {
+        rt.update(|s, tx| {
+            poll(s, tx);
+        });
+        rt.state
+            .screen
+            .launcher()
+            .unwrap()
+            .clone
+            .in_flight
+            .is_none()
+    });
+    assert_eq!(home.paths.try_recv(), Err(mpsc::TryRecvError::Empty));
+    assert_eq!(
+        crate::settings::last_clone_parent(&rt.state).as_deref(),
+        Some("/srv/initial-parent")
+    );
+}
+
+#[test]
 fn clone_exact_browse_requests_parent_of_suggested_destination() {
     let server = clone_server(None, None);
     let s = connected_launcher(&server);

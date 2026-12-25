@@ -203,50 +203,66 @@ pub(crate) fn open_from_strip(s: &mut State, tx: &mut Tx) {
     open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
 }
 
+/// This computer's SideCars belong to its own tabs; a saved server's are listed through it.
+fn offers_host_sidecars(s: &State) -> bool {
+    s.screen.launcher().is_none_or(|l| l.saved_server.is_none()) && settings::can_pick_sidecar(s)
+}
+
 pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
     let launcher = s.screen.launcher();
+    // A saved server's tab lists that server's projects; this computer's are on the New tab page.
+    let remote = launcher.and_then(|l| l.saved_server.as_ref());
     let host_server = launcher.and_then(crate::launcher::saved_server::host_server_id);
-    let recent_rows = if launcher.is_some_and(crate::launcher::device_tabs::paired) {
+    let recent_rows = if remote.is_some() {
+        settings::decode_recent_folders(crate::launcher::current_recent_rows(s).unwrap_or_default())
+    } else if launcher.is_some_and(crate::launcher::device_tabs::paired) {
         Vec::new()
     } else {
         crate::settings::recent_folders(s)
     };
-    if let Some(ui) = &s.workspace {
-        for (index, w) in ui.open_recent_workspaces() {
-            if w.matches_primary_host(host_server) && !w.folder.trim().is_empty() {
-                let key = directory_browser::normalize_folder_key(&w.folder);
-                if seen.insert(key) {
-                    let label = w
-                        .project_name
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| codenomad_client::server_path_basename(&w.folder))
-                        .to_owned();
-                    let last_accessed = recent_rows
-                        .iter()
-                        .find(|(folder, _, _)| {
-                            codenomad_client::same_server_path(folder, &w.folder)
-                        })
-                        .and_then(|(_, ts, _)| *ts);
-                    entries.push(RecentEntry {
-                        kind: RecentKind::Local,
-                        key: format!("local:{}", w.folder),
-                        label,
-                        display_path: recent::display_path(&w.folder),
-                        path: w.folder.clone(),
-                        open_tab_index: Some(index),
-                        open_elsewhere: false,
-                        last_accessed,
-                    });
-                }
-            }
+    let open: Vec<(usize, String, Option<String>)> = match &s.workspace {
+        Some(ui) if remote.is_some() => workspace::workspace_recent_folders(s)
+            .into_iter()
+            .filter(|(_, _, temporary, _)| !temporary)
+            .filter_map(|(folder, name, _, tab)| Some((ui.device_tab_index(&tab?)?, folder, name)))
+            .collect(),
+        Some(ui) => ui
+            .open_recent_workspaces()
+            .filter(|(_, w)| w.matches_primary_host(host_server))
+            .map(|(index, w)| (index, w.folder.clone(), w.project_name.clone()))
+            .collect(),
+        None => Vec::new(),
+    };
+    for (index, folder, project_name) in open {
+        if !folder.trim().is_empty()
+            && seen.insert(directory_browser::normalize_folder_key(&folder))
+        {
+            let label = project_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
+                .to_owned();
+            let last_accessed = recent_rows
+                .iter()
+                .find(|(recent, _, _)| codenomad_client::same_server_path(recent, &folder))
+                .and_then(|(_, ts, _)| *ts);
+            entries.push(RecentEntry {
+                kind: RecentKind::Local,
+                key: format!("local:{folder}"),
+                label,
+                display_path: recent::display_path(&folder),
+                path: folder,
+                open_tab_index: Some(index),
+                open_elsewhere: false,
+                last_accessed,
+            });
         }
     }
     let local_launcher = launcher.filter(|l| l.saved_server.is_none());
-    let host_projects = launcher.map_or(&[][..], crate::launcher::saved_server::host_projects);
+    let projects = launcher.map_or(&[][..], |l| l.projects.as_slice());
     for (folder, last_accessed, saved_name) in recent_rows {
         if folder.trim().is_empty() {
             continue;
@@ -259,7 +275,7 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             continue;
         }
         let key = directory_browser::normalize_folder_key(&folder);
-        if crate::workspace::local_temporary_recent_folder(s, &folder) {
+        if crate::workspace::temporary_recent_folder(s, &folder) {
             continue;
         }
         if seen.insert(key) {
@@ -275,7 +291,7 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
                 .to_owned();
-            let open_elsewhere = host_projects
+            let open_elsewhere = projects
                 .iter()
                 .any(|project| codenomad_client::same_server_path(&project.path, &folder));
             entries.push(RecentEntry {
@@ -336,10 +352,17 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             let recent::RecentKind::Device(target) = row.kind else {
                 continue;
             };
-            if target.profile.is_empty()
-                && (target.sidecar
-                    || !seen.insert(directory_browser::normalize_folder_key(&row.path)))
+            // A saved server's tab keeps only what this computer opened on that server.
+            if remote.is_some_and(|p| p.profile.id != target.profile) {
+                continue;
+            }
+            if (target.profile.is_empty() || remote.is_some())
+                && !target.sidecar
+                && !seen.insert(directory_browser::normalize_folder_key(&row.path))
             {
+                continue;
+            }
+            if target.profile.is_empty() && target.sidecar {
                 continue;
             }
             if target.sidecar
@@ -363,7 +386,7 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             });
         }
     }
-    if settings::can_pick_sidecar(s) {
+    if offers_host_sidecars(s) {
         let open_sidecars: Vec<(usize, &str)> = s
             .workspace
             .as_ref()
@@ -434,29 +457,14 @@ pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
             crate::launcher::remote_sidecars::open_device(s, target, tx);
         }
         RecentKind::Local | RecentKind::Device(_) => {
-            let remote = |s: &State| {
-                s.screen
-                    .launcher()
-                    .is_some_and(|l| l.saved_server.is_some())
-            };
-            if remote(s) {
-                if s.workspace
-                    .as_ref()
-                    .is_none_or(workspace::Ui::active_is_blank)
-                {
-                    crate::launcher::saved_server::back(s, tx);
-                } else {
-                    workspace::new_tab(s, tx);
-                }
-            }
-            if (remote(s) || !directory_browser::open_workspace_folder(s, &entry.path, tx))
+            if !directory_browser::open_workspace_folder(s, &entry.path, tx)
                 && let Some(target) = return_focus
             {
                 tx.return_focus(target, tx.focus_visible());
             }
         }
         RecentKind::SideCar => {
-            if settings::can_pick_sidecar(s) && workspace::can_new(s) {
+            if offers_host_sidecars(s) && workspace::can_new(s) {
                 workspace::open_sidecar_tab(s, &entry.path, tx);
             } else if let Some(target) = return_focus {
                 tx.return_focus(target, tx.focus_visible());

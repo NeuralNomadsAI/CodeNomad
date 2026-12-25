@@ -14,7 +14,7 @@ Wählen Sie in einem leeren Tab einen dieser Wege:
 
 Einen leeren Tab erhalten Sie mit **+** oder Ctrl+N (Cmd+N unter macOS).
 
-Wenn Sie unter **Durchsuchen** einen Server wählen, sehen Sie dessen Ordner, nicht die Ihres Geräts. Siehe [Ein entferntes Projekt in einem Tab öffnen](remote-access.md#remote-project-tabs).
+Wenn Sie unter **Durchsuchen** einen Server wählen, sehen Sie dessen Ordner, nicht die Ihres Geräts. Siehe [Ein entferntes Projekt in einem Tab öffnen](remote-access.md#remote-project-tabs). **Git-Repo klonen** und **Temporärer Tab** arbeiten dann auch auf diesem Server.
 
 ### Ein Repository klonen {#clone-repository}
 
@@ -31,7 +31,7 @@ Die Option **Zielordner zuerst entfernen, falls er bereits existiert.** löscht 
 
 ## Den Starter für neue Tabs verwenden {#new-instance-launcher}
 
-Um ein zuletzt verwendetes Projekt oder ein SideCar zu öffnen, ohne Ihren Tab zu verlassen, klicken Sie mit der rechten Maustaste auf **+**, drücken Sie lange darauf oder klicken Sie auf den kleinen Pfeil in seiner Ecke. Per Tastatur fokussieren Sie **+** und drücken Alt+Down. Tippen Sie zum Filtern, verwenden Sie die Pfeiltasten und dann Enter. Esc schließt den Starter.
+Um ein zuletzt verwendetes Projekt oder ein SideCar zu öffnen, ohne Ihren Tab zu verlassen, klicken Sie mit der rechten Maustaste auf **+**, drücken Sie lange darauf oder klicken Sie auf den kleinen Pfeil in seiner Ecke. Per Tastatur fokussieren Sie **+** und drücken Alt+Down. Tippen Sie zum Filtern, verwenden Sie die Pfeiltasten und dann Enter. Esc schließt den Starter. In einem Tab eines gespeicherten Servers zeigt er die Projekte und SideCars dieses Servers und öffnet sie dort.
 
 ## Jeder Unterhaltung einen eigenen Worktree geben {#select-create-worktree}
 

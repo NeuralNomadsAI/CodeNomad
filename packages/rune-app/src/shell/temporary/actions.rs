@@ -1,19 +1,17 @@
 use super::{
     InFlightAbandon, PendingCreate, PendingDiscard, PendingKeep, PendingReconcile, QueuedAbandon,
-    dialog, host_supports_temporary,
+    dialog, supports_temporary,
 };
-use crate::{
-    State, backend::Backend, launcher, platform, shell::blocked_by_higher_modal, workspace,
-};
+use crate::{State, backend::Backend, platform, shell::blocked_by_higher_modal, workspace};
 use codenomad_client::bounded;
 use rune::Tx;
 
 pub(super) fn trigger_reconnect_reconcile(s: &mut State) {
-    if !workspace::has_temporary_tabs(s) || !host_supports_temporary(s) {
+    if !workspace::has_temporary_tabs(s) || !supports_temporary(s) {
         return;
     }
     let Some((backend, connection_generation)) = s.screen.launcher().and_then(|l| {
-        (l.saved_server.is_none() && !l.authentication_required)
+        (!l.authentication_required)
             .then(|| Some((l.connection.clone()?, l.connection_generation())))
             .flatten()
     }) else {
@@ -38,15 +36,13 @@ pub(super) fn trigger_reconnect_reconcile(s: &mut State) {
 }
 
 pub(crate) fn can_create(s: &State) -> bool {
-    if s.temporary.in_flight() || !workspace::input_ready(s) || !host_supports_temporary(s) {
+    if s.temporary.in_flight() || !workspace::input_ready(s) || !supports_temporary(s) {
         return false;
     }
     let Some(l) = s.screen.launcher() else {
         return false;
     };
-    if l.saved_server.is_none()
-        && (l.connection.is_none() || l.authentication_required || l.pending)
-    {
+    if l.authentication_required || l.pending {
         return false;
     }
     match &s.workspace {
@@ -58,7 +54,7 @@ pub(crate) fn can_create(s: &State) -> bool {
 }
 
 pub(crate) fn create(s: &mut State, tx: &mut Tx) -> bool {
-    if !can_create(s) || !launcher::saved_server::use_home(s, tx) {
+    if !can_create(s) {
         return false;
     }
     let Some((backend, connection_generation)) = s

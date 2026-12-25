@@ -185,6 +185,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                         temporary_retained,
                     } = event
                     {
+                        l.closed_projects.insert(workspace_id.clone());
                         if l.pending {
                             if l.stopped_during_pending.len() < 128
                                 || l.stopped_during_pending.contains_key(workspace_id)
@@ -248,6 +249,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             }
             relayed |= crate::workspace::deliver_detached_events(s, &stopped);
         }
+        #[cfg(target_arch = "wasm32")]
         let relayed_server = s
             .screen
             .launcher()
@@ -292,9 +294,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
         }
-        if let Some(folders) = temporary_folders
-            && !relayed_server
-        {
+        if let Some(folders) = temporary_folders {
             s.temporary.bump_reconcile_epoch();
             relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
         }
@@ -332,7 +332,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 overflow_reconcile = true;
             }
         }
-        if reconcile_temporary && !relayed_server {
+        if reconcile_temporary {
             let reconcile = s.temporary.trigger_reconnect_reconcile_fn();
             reconcile(s);
         }

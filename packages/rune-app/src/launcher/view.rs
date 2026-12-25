@@ -205,7 +205,7 @@ fn version_footer(s: &State, l: &launcher::Launcher, scope: &Rc<()>) -> Option<E
 }
 
 fn top_actions(s: &State, scope: &Rc<()>, switch_blocked: bool) -> Option<El> {
-    let temp_action = s.temporary.host_supports_temporary(s).then(|| {
+    let temp_action = s.temporary.supports_temporary(s).then(|| {
         theme::top_action_button(
             "new-temporary-tab",
             &icons::HOURGLASS,
@@ -222,7 +222,7 @@ fn top_actions(s: &State, scope: &Rc<()>, switch_blocked: bool) -> Option<El> {
             }),
         )
     });
-    let clone_action = launcher::clone::host_supports_clone(s).then(|| {
+    let clone_action = launcher::clone::supports_clone(s).then(|| {
         theme::top_action_button(
             launcher::clone::CLONE_BUTTON_KEY,
             &theme::GIT_BRANCH,

@@ -24,7 +24,7 @@ use {
 use crate::{
     State,
     backend::Backend,
-    launcher, platform,
+    platform,
     shell::{notifications, status_usage},
     strings::{locale, t},
     workspace::StashedTemporary,
@@ -196,8 +196,8 @@ impl Host {
         self.reconcile_epoch = self.reconcile_epoch.wrapping_add(1);
     }
 
-    pub(crate) fn host_supports_temporary(&self, s: &State) -> bool {
-        host_supports_temporary(s)
+    pub(crate) fn supports_temporary(&self, s: &State) -> bool {
+        supports_temporary(s)
     }
 
     pub(crate) fn can_create(&self, s: &State) -> bool {
@@ -255,11 +255,11 @@ fn emit_temporary_error(s: &mut State, title_key: &'static str, err: &TemporaryE
     );
 }
 
-fn host_supports_temporary(s: &State) -> bool {
+/// The server of the tab on screen is the one that creates and owns its temporary folders.
+fn supports_temporary(s: &State) -> bool {
     s.screen
         .launcher()
-        .filter(|l| l.saved_server.is_none() || l.project.is_none())
-        .and_then(launcher::saved_server::host)
+        .and_then(|l| l.connection.as_ref())
         .is_some_and(|backend| backend.client.supports("temporary-workspaces"))
 }
 

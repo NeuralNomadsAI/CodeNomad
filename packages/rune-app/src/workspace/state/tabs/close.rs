@@ -55,8 +55,7 @@ pub(in crate::workspace::state) fn close_with_uuid(
             return false;
         }
         s.screen.launcher().is_some_and(|l| {
-            l.saved_server.is_none()
-                && !l.authentication_required
+            !l.authentication_required
                 && l.connection.as_ref().is_some_and(|backend| {
                     backend.client.supports("temporary-workspaces")
                         && !(l.server_id.is_none() && backend.client.needs_capability_recheck())
