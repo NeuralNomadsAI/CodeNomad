@@ -54,7 +54,7 @@ pub(super) async fn choose(rt: &mut Runtime<State>, start: Instant, id: &str) {
 }
 
 /// Opens `ses-cold` on an older message, as "Open conversation" of a history search does.
-async fn open_result(rt: &mut Runtime<State>, start: Instant, backend: &super::Backend) {
+pub(super) async fn open_result(rt: &mut Runtime<State>, start: Instant, backend: &super::Backend) {
     let project = rt
         .state
         .screen

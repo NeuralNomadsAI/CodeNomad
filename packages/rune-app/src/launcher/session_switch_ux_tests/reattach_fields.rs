@@ -1,4 +1,5 @@
 //! What the person is using stays theirs when the local server is killed or replaced.
+use super::reading_position::{assert_same_place, open_result, place, run};
 use super::reconnect::{frame, open, opened};
 use super::{Gates, SETTLE_DEADLINE, ux_fixture, ux_state};
 use crate::{State, backend::Backend};
@@ -39,88 +40,122 @@ fn asking(
     crate::platform::block_on(async {
         let gates = Gates::default();
         asked(&gates).store(true, Ordering::SeqCst);
-        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
-        backend.attest_server().await.unwrap();
-        let (mut state, initial) = ux_state(&backend);
-        let base = backend.base.clone();
-        let host = crate::platform::LocalHost::fixture(move || {
-            let renewed = "renewed_session_token_012345678901234567890";
-            crate::platform::ManagedRenewal::Renewed(
-                Backend::connect_with_session_cookie(&base, "codenomad_session_test", renewed)
-                    .unwrap(),
-            )
-        });
-        let signals = host.signals();
-        let launcher = state.screen.launcher_mut().unwrap();
-        launcher.server_id = Some("ux-switch-fixture".into());
-        launcher.host = Some(host);
-        let project = launcher.project.clone().unwrap();
-        let mut ui = crate::workspace::Ui::new();
-        ui.fixture_ready();
-        state.workspace = Some(ui);
-        crate::workspace::opened(&mut state, &project);
-        crate::workspace::bound_with_adopt(&mut state, &initial, false);
-        crate::git::connected_placed(&mut state, &initial, "root");
-        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
-        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
-        let start = Instant::now();
-        open(&mut rt, start, "ses-warm").await;
-        for _ in 0..5 {
-            frame(&mut rt, start).await;
-        }
+        let mut local = on_local_server(gates.clone()).await;
+        before(&mut local.rt, &gates);
+        reattach(&mut local, &gates, server).await;
+        after(&mut local.rt);
+    });
+}
 
-        before(&mut rt, &gates);
+/// The window on a conversation of a local server.
+struct Local {
+    rt: Runtime<State>,
+    start: Instant,
+    /// Has the host report another server, or a renewed sign-in with a replaced one.
+    change: Box<dyn Fn(bool)>,
+    backend: Backend,
+    _server: codenomad_client::Receiver<()>,
+    _frames: codenomad_client::Sender<serde_json::Value>,
+}
 
-        let former = rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .connection
-            .clone()
-            .unwrap();
-        let replaced = matches!(server, Server::Replaced | Server::Another);
-        gates
-            .closed
-            .store(matches!(server, Server::Closed), Ordering::SeqCst);
-        gates.restarted.store(replaced, Ordering::SeqCst);
-        gates
-            .another
-            .store(matches!(server, Server::Another), Ordering::SeqCst);
+async fn on_local_server(gates: Gates) -> Local {
+    let (backend, _server, _frames) = ux_fixture(gates).await;
+    backend.attest_server().await.unwrap();
+    let (mut state, initial) = ux_state(&backend);
+    let base = backend.base.clone();
+    let host = crate::platform::LocalHost::fixture(move || {
+        let renewed = "renewed_session_token_012345678901234567890";
+        crate::platform::ManagedRenewal::Renewed(
+            Backend::connect_with_session_cookie(&base, "codenomad_session_test", renewed).unwrap(),
+        )
+    });
+    let signals = host.signals();
+    let change = Box::new(move |replaced| {
         signals.changed.store(true, Ordering::SeqCst);
         signals.replaced.store(replaced, Ordering::SeqCst);
-        let deadline = Instant::now() + SETTLE_DEADLINE;
-        loop {
-            frame(&mut rt, start).await;
-            let launcher = rt.state.screen.launcher().unwrap();
-            let renewed = launcher
-                .connection
-                .as_ref()
-                .is_some_and(|b| !b.client.same_connection(&former.client));
-            let folder = launcher.project.as_ref().map(|p| p.id.as_str());
-            let settled = match server {
-                Server::Another => rt.state.screen.is_launcher(),
-                Server::Same => renewed && folder == Some("owned"),
-                Server::Replaced => renewed && folder == Some("reopened"),
-                Server::Closed => renewed && rt.state.phase == crate::Phase::Failed,
-            };
-            if settled {
-                break;
-            }
-            assert!(Instant::now() < deadline, "not reattached");
-        }
-        while matches!(server, Server::Same | Server::Replaced)
-            && !gates.deleted.lock().unwrap().contains("ses-warm")
-            && !(opened(&rt, "ses-warm") && rt.state.phase == crate::Phase::Ready)
-        {
-            assert!(Instant::now() < deadline, "the conversation was not bound");
-            frame(&mut rt, start).await;
-        }
-        for _ in 0..10 {
-            frame(&mut rt, start).await;
-        }
-        after(&mut rt);
     });
+    let launcher = state.screen.launcher_mut().unwrap();
+    launcher.server_id = Some("ux-switch-fixture".into());
+    launcher.host = Some(host);
+    let project = launcher.project.clone().unwrap();
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_ready();
+    state.workspace = Some(ui);
+    crate::workspace::opened(&mut state, &project);
+    crate::workspace::bound_with_adopt(&mut state, &initial, false);
+    crate::git::connected_placed(&mut state, &initial, "root");
+    crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+    let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+    let start = Instant::now();
+    open(&mut rt, start, "ses-warm").await;
+    for _ in 0..5 {
+        frame(&mut rt, start).await;
+    }
+
+    Local {
+        rt,
+        start,
+        change,
+        backend,
+        _server,
+        _frames,
+    }
+}
+
+async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
+    let Local {
+        rt, start, change, ..
+    } = local;
+    let start = *start;
+    let former = rt
+        .state
+        .screen
+        .launcher()
+        .unwrap()
+        .connection
+        .clone()
+        .unwrap();
+    let replaced = matches!(server, Server::Replaced | Server::Another);
+    gates
+        .closed
+        .store(matches!(server, Server::Closed), Ordering::SeqCst);
+    gates.restarted.store(replaced, Ordering::SeqCst);
+    gates
+        .another
+        .store(matches!(server, Server::Another), Ordering::SeqCst);
+    let shown = crate::workspace::active_session(&rt.state).map(str::to_owned);
+    let shown = shown.expect("no conversation on screen");
+    change(replaced);
+    let deadline = Instant::now() + SETTLE_DEADLINE;
+    loop {
+        frame(rt, start).await;
+        let launcher = rt.state.screen.launcher().unwrap();
+        let renewed = launcher
+            .connection
+            .as_ref()
+            .is_some_and(|b| !b.client.same_connection(&former.client));
+        let folder = launcher.project.as_ref().map(|p| p.id.as_str());
+        let settled = match server {
+            Server::Another => rt.state.screen.is_launcher(),
+            Server::Same => renewed && folder == Some("owned"),
+            Server::Replaced => renewed && folder == Some("reopened"),
+            Server::Closed => renewed && rt.state.phase == crate::Phase::Failed,
+        };
+        if settled {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not reattached");
+    }
+    while matches!(server, Server::Same | Server::Replaced)
+        && !gates.deleted.lock().unwrap().contains(&shown)
+        && !(opened(rt, &shown) && rt.state.phase == crate::Phase::Ready)
+    {
+        assert!(Instant::now() < deadline, "the conversation was not bound");
+        frame(rt, start).await;
+    }
+    for _ in 0..10 {
+        frame(rt, start).await;
+    }
 }
 
 fn type_text(rt: &mut Runtime<State>, text: &str) {
@@ -375,4 +410,39 @@ fn a_project_closed_meanwhile_takes_the_palette_with_it() {
         },
         |rt| assert_eq!(palette_query(&rt.state), ""),
     );
+}
+
+/// Reattaches under a reader who is `reading` somewhere above the end.
+fn keeps_the_place(server: Server, older_page: bool) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(older_page, Ordering::SeqCst);
+        let mut local = on_local_server(gates.clone()).await;
+        let (rt, start) = (&mut local.rt, local.start);
+        if older_page {
+            open_result(rt, start, &local.backend).await;
+            assert!(rt.state.history_detached, "not on an older page");
+        } else {
+            run(rt, start, 200, 180.0).await;
+            run(rt, start, 800, 0.0).await;
+        }
+        let saved = place(rt);
+        reattach(&mut local, &gates, server).await;
+        run(&mut local.rt, local.start, 1_500, 0.0).await;
+        assert_same_place(&local.rt, &saved);
+    });
+}
+
+#[test]
+fn a_reader_stays_where_they_read() {
+    for server in [Server::Replaced, Server::Same] {
+        keeps_the_place(server, false);
+    }
+}
+
+#[test]
+fn a_reader_of_an_older_page_stays_there() {
+    for server in [Server::Replaced, Server::Same] {
+        keeps_the_place(server, true);
+    }
 }
