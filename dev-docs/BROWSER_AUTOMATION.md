@@ -15,6 +15,10 @@ it once per conversation and server run and never removes it, so a user's remova
 stands. A turn of OpenCode's TUI, of a subagent or of a schedule reads the guide
 from its second model request.
 
+The guide starts with the one call that opens a page, so an agent asked for the
+preview neither loads the skill nor inspects windows first. Keep that call first
+when adding notes.
+
 `tabs.list({})` returns an empty inventory until the session has a preview.
 `tabs.open({url, focus?})` creates the primary preview without selecting its project
 or conversation; the same renderer appears when the owning tab shows that
