@@ -77,11 +77,11 @@ fn answer(mut stream: TcpStream, live: Live, seen: &Seen) {
     let _ = stream.read_exact(&mut body);
     let reply = |stream: &mut TcpStream, status: &str, body: Value| {
         let body = body.to_string();
-        let _ = write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
+        let _ = stream.write_all((head + &body).as_bytes());
     };
     if head.contains("/api/speech/capabilities") {
         reply(&mut stream, "200 OK", capabilities());
@@ -94,11 +94,11 @@ fn answer(mut stream: TcpStream, live: Live, seen: &Seen) {
             reply(&mut stream, "503 Service Unavailable", json!({}));
             return;
         };
-        let _ = write!(
-            stream,
+        let accepted = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
             accept_key(key)
         );
+        let _ = stream.write_all(accepted.as_bytes());
         converse(&mut stream, live, seen);
         seen.closed.fetch_add(1, Ordering::SeqCst);
     }
