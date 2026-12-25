@@ -201,6 +201,17 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
         },
       })
 
+      // Every round is its own generation. Without reported usage the counts are estimated.
+      meterVoiceTurn({
+        ctx: { chatSessionId, userId: params.userId, agentSessionId },
+        modelId: result.model || process.env.ULTRON_VOICE_MODEL?.trim() || "qwen3:8b",
+        provider: "ultron",
+        ...(round > 0 ? { eventType: "TOOL_CALL" as const } : {}),
+        usage: result.usage,
+        promptText: messages.map((m) => m.content ?? "").join("\n"),
+        completionText: result.content,
+      })
+
       if (result.toolCalls.length === 0) {
         return stripThinkingContent(result.content)
       }
@@ -304,20 +315,6 @@ export function createUltronSession(params: CreateVoiceSessionParams): VoiceSess
       speakText = sanitizeSpeechText(speakText)
       transcript.push(`[assistant] ${speakText}`)
       responseCb(speakText)
-
-      meterVoiceTurn({
-        ctx: { chatSessionId, userId: params.userId, agentSessionId },
-        modelId: process.env.ULTRON_VOICE_MODEL?.trim() || "qwen3:8b",
-        provider: "ultron",
-        usage: {
-          promptTokens: 0,
-          completionTokens: 0,
-          totalTokens: 0,
-          usageSource: "PROVIDER_REPORTED"
-        },
-        promptText: llmUserText,
-        completionText: speakText,
-      })
 
       await speakSentences(speakText)
     } catch (err) {

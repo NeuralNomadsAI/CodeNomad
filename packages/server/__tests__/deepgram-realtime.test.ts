@@ -150,6 +150,14 @@ mock.module("../../../server/ws-socket-registry", () => ({
   getUserIdFromSessionId: mock((sessionId: string) => sessionId.replace("voice_", "")),
 }))
 
+const savedMessages: Array<{ role: string; content: string }> = []
+const actualQueries = await import("../src/lib/tokidapp-queries")
+mock.module("../src/lib/tokidapp-queries", () => ({
+  ...actualQueries,
+  findMessagesBySession: mock(async () => []),
+  createMessage: mock(async (m: { role: string; content: string }) => { savedMessages.push(m) }),
+}))
+
 // ── Import after mock.module ─────────────────────────────────
 
 import type { DeepgramSession } from "../src/plugins/tokidapp/concierge/deepgram-realtime"
@@ -433,6 +441,57 @@ describe("deepgram-realtime: voice-chat union (AC-S2-9)", () => {
 
     expect(session.pendingTextInjections).not.toContain("background context")
     endDeepgramSession("voice_consume_test")
+  })
+})
+
+describe("deepgram-realtime: speech is recorded once", () => {
+  const originalFetch = globalThis.fetch
+  let release: () => void = () => {}
+  let requests: any[] = []
+
+  beforeEach(() => {
+    MockWebSocket.reset()
+    savedMessages.length = 0
+    requests = []
+    globalThis.fetch = mock(async (_url: any, init?: any) => {
+      requests.push(JSON.parse(init.body))
+      await new Promise<void>((resolve) => { release = resolve })
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok", tool_calls: null } }] }), { status: 200 })
+    }) as any
+  })
+
+  afterEach(() => {
+    release()
+    globalThis.fetch = originalFetch
+  })
+
+  const userLines = (messages: Array<{ role: string; content: string }>) =>
+    messages.filter((m) => m.role === "user").map((m) => m.content)
+
+  test("across the client, transcript, LLM context and database", async () => {
+    const { session, userTranscripts } = await createTestSession({ chatSessionId: "chat_once" })
+    sayThenPause("what time is it?")
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(userTranscripts).toEqual(["what time is it?"])
+    expect(session.transcript.filter((l) => l.startsWith("[user]"))).toEqual(["[user] what time is it?"])
+    expect(userLines(savedMessages)).toEqual(["what time is it?"])
+    expect(requests).toHaveLength(1)
+    expect(userLines(requests[0].messages)).toEqual(["what time is it?"])
+    endDeepgramSession(session.sessionId)
+  })
+
+  test("when it arrives while a reply is being generated", async () => {
+    const { session } = await createTestSession()
+    sayThenPause("first question")
+    sayThenPause("second question")
+    release()
+    await new Promise((r) => setTimeout(r, 20))
+    sayThenPause("third question")
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(userLines(requests.at(-1).messages)).toEqual(["first question", "second question", "third question"])
+    endDeepgramSession(session.sessionId)
   })
 })
 

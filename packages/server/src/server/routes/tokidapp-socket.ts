@@ -1,13 +1,13 @@
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT, enrichAttachmentWithVision, isWsTransportSessionKey, parseVoiceEngine, parseVoiceLocale, resolveStarworldSessionId, sendOrchestratorStateForSession } from "./tokidapp-shared"
-import { TERMINAL_VOICE_ENGINE, clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
+import { clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
 import { registerTokidappSocket, tokidappSessionId, unregisterTokidappSocket } from "../ws-socket-registry"
 import type { WsSocketRef } from "../ws-socket-registry"
 import { askUserConfirm, askUserPickMany, askUserPickOne, askUserSlider, askUserText } from "../../plugins/tokidapp/concierge/interactive-tools"
 import { bridge } from "./nomadworks-bridge"
-import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInputAudio, resetInputAudio, sendAudioChunk } from "../../plugins/tokidapp/concierge/openai-realtime"
+import { clearAudioBuffer, commitAudioBuffer, hasEnoughInputAudio, resetInputAudio } from "../../plugins/tokidapp/concierge/openai-realtime"
 import { clearEngineAttempts, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startUltronVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
-import { createOrnithSession, getOrnithSession, handleOrnithMessage } from "../../plugins/tokidapp/concierge/ornith-realtime"
+import { createOrnithSession } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import fs from "fs"
 import { getVoiceSession } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
@@ -19,6 +19,7 @@ import { processExecution } from "../../plugins/tokidapp/workflow-executor"
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 import { routeMessage } from "./tokidapp-router"
+import { interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
 
 // Tracks sessions that have already received the greeting so reconnects
 // (client WS drop/reconnect, pong timeout) don't re-send the greeting and
@@ -219,29 +220,7 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
           }
 
           if (msg.type === "voice_interrupt") {
-            if (getActiveVoiceEngine(sessionId) === "deepgram") {
-              const dgSession = getDeepgramSession(sessionId)
-              if (dgSession?.connected && dgSession.responseInProgress) {
-                dgSession.responseInProgress = false
-              }
-            } else if (getActiveVoiceEngine(sessionId) === "local") {
-              // Local engine: no response cancellation needed (LLM-based)
-            } else if (getActiveVoiceEngine(sessionId) === "ornith") {
-              const ornithSess = getOrnithSession(sessionId)
-              if (ornithSess?.connected && ornithSess.responseInProgress) {
-                ornithSess.responseInProgress = false
-                const next = ornithSess.pendingResponseQueue.shift()
-                if (next) next()
-              }
-            } else {
-              const sess = getRealtimeSession(sessionId)
-              if (sess?.responseInProgress && sess.connected) {
-                sess.ws.send(JSON.stringify({ type: "response.cancel" }))
-                sess.responseInProgress = false
-                const next = sess.pendingResponseQueue.shift()
-                if (next) next()
-              }
-            }
+            interruptVoiceResponse(sessionId)
             clearAudioBuffer(sessionId)
             socketRef.send(JSON.stringify({ type: "voice_interrupted" }))
             return
@@ -262,7 +241,7 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
                 }
               }
               socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
-            } else if (getActiveVoiceEngine(sessionId) === "local") {
+            } else if (["ultron", "local"].includes(getActiveVoiceEngine(sessionId))) {
               // Flush STT buffer + commit any pending utterance before ack
               const localSess = getVoiceSession(sessionId)
               try {
@@ -296,33 +275,7 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
           }
 
           if (msg.type === "audio" && msg.data) {
-            // Browser tier has no server session — nothing to route audio to.
-            if (getActiveVoiceEngine(sessionId) === TERMINAL_VOICE_ENGINE) return
-            if (getActiveVoiceEngine(sessionId) === "deepgram") {
-              const dgSession = getDeepgramSession(sessionId)
-              if (dgSession?.connected) {
-                ;(dgSession as any).sendAudio?.(msg.data)
-              } else {
-                deepgramPreSessionAudio.enqueue(sessionId, msg.data)
-              }
-            } else if (getActiveVoiceEngine(sessionId) === "local") {
-              // Local engine: route audio to the orchestrator session
-              const localSession = getVoiceSession(sessionId)
-              if (localSession) {
-                localSession.sendAudio(msg.data)
-              }
-            } else if (getActiveVoiceEngine(sessionId) === "ornith") {
-              // Ornith: route audio to the ornith session
-              const ornithSess = getOrnithSession(sessionId)
-              if (ornithSess?.connected) {
-                handleOrnithMessage(ornithSess, JSON.stringify({
-                  type: "input_audio_buffer.append",
-                  audio: msg.data,
-                }))
-              }
-            } else {
-              sendAudioChunk(sessionId, msg.data)
-            }
+            routeVoiceAudio(sessionId, msg.data)
             return
           }
 

@@ -8,6 +8,8 @@
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { openAiUsage } from "../../../lib/ai-usage"
+import type { ResolvedUsage } from "../../../lib/ai-usage"
 import { loadSettingsEnv } from "../../../model-sync/tester-provider-settings"
 
 const DEFAULT_BASE = "http://127.0.0.1:9978"
@@ -43,6 +45,8 @@ export interface UltronChatResult {
   content: string
   toolCalls: UltronToolCall[]
   model?: string
+  /** Token counts, when the sidecar reported any. */
+  usage?: ResolvedUsage | null
 }
 
 function readEnvFileValue(file: string, name: string): string | undefined {
@@ -219,12 +223,14 @@ export async function ultronChat(
       content: typeof message.content === "string" ? message.content : "",
       toolCalls,
       model: typeof data.model === "string" ? data.model : model,
+      usage: openAiUsage({ usage: data.usage }),
     }
   }
 
   if (!res.body) throw new Error("Ultron chat stream: empty body")
 
   let content = ""
+  let usage: ResolvedUsage | null = null
   const toolCalls: UltronToolCall[] = []
   const toolArgBuffers = new Map<number, { id: string; name: string; args: string }>()
   const reader = res.body.getReader()
@@ -248,6 +254,8 @@ export async function ultronChat(
       } catch {
         continue
       }
+      // Usage arrives on a last chunk that has no choices
+      usage = openAiUsage({ usage: json.usage }) ?? usage
       const delta = json.choices?.[0]?.delta
       if (!delta) continue
       if (typeof delta.content === "string" && delta.content) {
@@ -277,7 +285,7 @@ export async function ultronChat(
     }
   }
 
-  return { content, toolCalls, model }
+  return { content, toolCalls, model, usage }
 }
 
 export interface UltronSynthResult {

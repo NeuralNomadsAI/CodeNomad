@@ -165,32 +165,29 @@ export async function createDeepgramSession(
   let pendingDeepgramUtterance = ""
   const DEEPGRAM_SILENCE_TIMEOUT_MS = 4000
 
-  function commitDeepgramUtterance() {
-    const sanitized = sanitizeAsrText(pendingDeepgramUtterance)
-    pendingDeepgramUtterance = ""
-    if (session.silenceTimer != null) {
-      clearTimeout(session.silenceTimer)
-      session.silenceTimer = null
-    }
-    if (!sanitized.trim()) return
+  /** Record a final transcript once, as it arrives: client, transcript, LLM context and DB. */
+  function recordUserSpeech(text: string) {
+    onUserTranscript?.(text)
+    session.transcript.push(`[user] ${text}`)
+    session.conversation.push({ role: "user", content: text, timestamp: Date.now() })
 
-    console.log("[deepgram-realtime] Silence-committed transcript:", sanitized.slice(0, 120))
-    onUserTranscript?.(sanitized)
-    session.transcript.push(`[user] ${sanitized}`)
-    session.conversation.push({
-      role: "user",
-      content: sanitized,
-      timestamp: Date.now(),
-    })
-
+    // Persist user message to DB (fire-and-forget)
     if (session.chatSessionId) {
       const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-      createMessage({ id: msgId, sessionId: session.chatSessionId!, role: "user", content: sanitized }).catch((err) => {
+      createMessage({ id: msgId, sessionId: session.chatSessionId, role: "user", content: text }).catch((err) => {
         console.error("[deepgram-realtime] Failed to persist user transcript:", err.message)
       })
     }
+  }
 
-    processUserMessage(session, sanitized, onAudioDelta, onTextDelta, onError, onResponseDone)
+  /** Answer everything said since the last pause. The speech itself is already recorded. */
+  function commitDeepgramUtterance() {
+    const utterance = pendingDeepgramUtterance
+    pendingDeepgramUtterance = ""
+    if (!utterance) return
+
+    console.log("[deepgram-realtime] Silence-committed transcript:", utterance.slice(0, 120))
+    processUserMessage(session, utterance, onAudioDelta, onTextDelta, onError, onResponseDone)
   }
 
   function resetDeepgramSilenceTimer() {
@@ -214,29 +211,12 @@ export async function createDeepgramSession(
       const sanitized = sanitizeAsrText(text)
       if (!sanitized.trim()) return
 
-      // Buffer the latest final transcript and reset silence timer
-      pendingDeepgramUtterance = sanitized
+      // Deepgram finalizes long speech in segments; the pause ends the utterance, not the segment
+      pendingDeepgramUtterance = `${pendingDeepgramUtterance} ${sanitized}`.trim()
       resetDeepgramSilenceTimer()
 
       console.log("[deepgram-realtime] User transcript:", sanitized.slice(0, 120))
-      // Notify callbacks with partial/final status
-      onUserTranscript?.(sanitized)
-      session.transcript.push(`[user] ${sanitized}`)
-
-      // Add to conversation context
-      session.conversation.push({
-        role: "user",
-        content: sanitized,
-        timestamp: Date.now(),
-      })
-
-      // Persist user message to DB (fire-and-forget)
-      if (session.chatSessionId) {
-        const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-        createMessage({ id: msgId, sessionId: session.chatSessionId!, role: "user", content: sanitized }).catch((err) => {
-          console.error("[deepgram-realtime] Failed to persist user transcript:", err.message)
-        })
-      }
+      recordUserSpeech(sanitized)
 
       // Do NOT process through LLM yet — wait for silence timeout
     },
@@ -421,8 +401,8 @@ async function processUserMessage(
   onResponseDone?: () => void,
 ): Promise<void> {
   if (session.responseInProgress) {
-    console.log("[deepgram-realtime] Response already in progress, queuing for session:", session.sessionId)
-    session.pendingTextInjections.push(userText)
+    // Callers have already added the message to the conversation, so the next turn sees it.
+    console.log("[deepgram-realtime] Response already in progress for session:", session.sessionId)
     return
   }
 

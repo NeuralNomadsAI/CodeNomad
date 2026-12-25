@@ -4,12 +4,12 @@ import type { VoiceRealtimeSocket } from "./tokidapp-shared"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
 import type { AuthManager } from "../../auth/manager"
 import { authenticateVoiceUpgrade } from "./voice-socket-auth"
-import { TERMINAL_VOICE_ENGINE, clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
+import { clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
 import { bridge } from "./nomadworks-bridge"
-import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInputAudio, resetInputAudio, sendAudioChunk } from "../../plugins/tokidapp/concierge/openai-realtime"
+import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInputAudio, resetInputAudio } from "../../plugins/tokidapp/concierge/openai-realtime"
 import { clearEngineAttempts, descendVoiceEngine, markEngineAttempted, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startUltronVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
-import { createOrnithSession, getOrnithSession, handleOrnithMessage } from "../../plugins/tokidapp/concierge/ornith-realtime"
+import { createOrnithSession, getOrnithSession } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import { getVoiceSession } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
@@ -18,6 +18,7 @@ import { injectionDebounceTimers, pendingInjectionPayloads } from "./tokidapp-in
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 import { routeMessage } from "./tokidapp-router"
+import { interruptVoiceResponse, routeVoiceAudio } from "./voice-input-routing"
 
 const voiceSockets = new Map<string, VoiceRealtimeSocket>()
 
@@ -211,36 +212,7 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
         // Barge-in: cancel the current assistant response so the user can
         // interrupt mid-speech. Clear the audio buffer to discard any
         // residual playback capture.
-        if (getActiveVoiceEngine(sessionId) === "deepgram") {
-          const dgSession = getDeepgramSession(sessionId)
-          if (dgSession?.connected && dgSession.responseInProgress) {
-            dgSession.responseInProgress = false
-          }
-        } else if (getActiveVoiceEngine(sessionId) === "ultron") {
-          const ultronSession = getVoiceSession(sessionId)
-          if (ultronSession?.connected) ultronSession.stop()
-        } else if (getActiveVoiceEngine(sessionId) === "local") {
-          const localSession = getVoiceSession(sessionId)
-          if (localSession?.connected) {
-            localSession.stop()
-          }
-        } else if (getActiveVoiceEngine(sessionId) === "ornith") {
-          const ornithSess = getOrnithSession(sessionId)
-          if (ornithSess?.connected && ornithSess.responseInProgress) {
-            ornithSess.responseInProgress = false
-            const next = ornithSess.pendingResponseQueue.shift()
-            if (next) next()
-          }
-        } else {
-          const sess = getRealtimeSession(sessionId)
-          if (sess && sess.responseInProgress) {
-            sess.ws.send(JSON.stringify({ type: "response.cancel" }))
-            sess.responseInProgress = false
-            // Drain any queued responses
-            const next = sess.pendingResponseQueue.shift()
-            if (next) next()
-          }
-        }
+        interruptVoiceResponse(sessionId)
         clearAudioBuffer(sessionId)
         console.log("[voice-ws] voice_interrupt — cancelled assistant response")
         socketRef.send(JSON.stringify({ type: "voice_interrupted" }))
@@ -309,40 +281,7 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
       }
 
       if (msg.type === "audio" && msg.data) {
-        // Browser tier has no server session — nothing to route audio to.
-        if (getActiveVoiceEngine(sessionId) === TERMINAL_VOICE_ENGINE) return
-        if (getActiveVoiceEngine(sessionId) === "deepgram") {
-          // Deepgram: route audio directly to the STT connection
-          const dgSession = getDeepgramSession(sessionId)
-          if (dgSession?.connected) {
-            ;(dgSession as any).sendAudio?.(msg.data)
-          } else {
-            // Queue in pre-session buffer until session is live
-            deepgramPreSessionAudio.enqueue(sessionId, msg.data)
-          }
-        } else if (getActiveVoiceEngine(sessionId) === "ultron") {
-          const ultronSession = getVoiceSession(sessionId)
-          ultronSession?.sendAudio(msg.data)
-        } else if (getActiveVoiceEngine(sessionId) === "local") {
-          // Local engine: route audio to the orchestrator session
-          const localSession = getVoiceSession(sessionId)
-          if (localSession) {
-            localSession.sendAudio(msg.data)
-          }
-        } else if (getActiveVoiceEngine(sessionId) === "ornith") {
-          // Ornith: route audio to the ornith session
-          const ornithSess = getOrnithSession(sessionId)
-          if (ornithSess?.connected) {
-            // Audio is handled via handleAudioBuffer → handleAudioCommit
-            handleOrnithMessage(ornithSess, JSON.stringify({
-              type: "input_audio_buffer.append",
-              audio: msg.data,
-            }))
-          }
-        } else {
-          // OpenAI Realtime: buffer audio chunks
-          sendAudioChunk(sessionId, msg.data)
-        }
+        routeVoiceAudio(sessionId, msg.data)
         return
       }
 
