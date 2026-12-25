@@ -13,6 +13,8 @@ enum Server {
     Replaced,
     /// Another installation answers on the address.
     Another,
+    /// The same server again, where someone closed the project.
+    Closed,
 }
 
 /// A conversation with a pending question on a local server, which `before` uses; the server then
@@ -22,9 +24,21 @@ fn reattaching(
     before: impl FnOnce(&mut Runtime<State>, &Gates),
     after: impl FnOnce(&mut Runtime<State>),
 ) {
+    asking(server, |gates| &gates.question, before, after);
+}
+
+type Asked = fn(&Gates) -> &std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+/// [`reattaching`], with `asked` pending in the conversation instead.
+fn asking(
+    server: Server,
+    asked: Asked,
+    before: impl FnOnce(&mut Runtime<State>, &Gates),
+    after: impl FnOnce(&mut Runtime<State>),
+) {
     crate::platform::block_on(async {
         let gates = Gates::default();
-        gates.question.store(true, Ordering::SeqCst);
+        asked(&gates).store(true, Ordering::SeqCst);
         let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
         backend.attest_server().await.unwrap();
         let (mut state, initial) = ux_state(&backend);
@@ -65,7 +79,10 @@ fn reattaching(
             .connection
             .clone()
             .unwrap();
-        let replaced = !matches!(server, Server::Same);
+        let replaced = matches!(server, Server::Replaced | Server::Another);
+        gates
+            .closed
+            .store(matches!(server, Server::Closed), Ordering::SeqCst);
         gates.restarted.store(replaced, Ordering::SeqCst);
         gates
             .another
@@ -85,6 +102,7 @@ fn reattaching(
                 Server::Another => rt.state.screen.is_launcher(),
                 Server::Same => renewed && folder == Some("owned"),
                 Server::Replaced => renewed && folder == Some("reopened"),
+                Server::Closed => renewed && rt.state.phase == crate::Phase::Failed,
             };
             if settled {
                 break;
@@ -117,9 +135,19 @@ fn focused_path(rt: &mut Runtime<State>) -> Option<String> {
 
 /// Types "ab" where `focus` puts the keyboard, reattaches, then types "X" after moving left once.
 fn survives(server: Server, focus: fn(&mut Runtime<State>), read: fn(&State) -> String) {
+    survives_asked(server, |gates| &gates.question, focus, read);
+}
+
+fn survives_asked(
+    server: Server,
+    asked: Asked,
+    focus: fn(&mut Runtime<State>),
+    read: fn(&State) -> String,
+) {
     let typed_in = std::cell::RefCell::new(None);
-    reattaching(
+    asking(
         server,
+        asked,
         |rt, _| {
             focus(rt);
             rt.frame(1.0 / 60.0);
@@ -187,6 +215,15 @@ fn answer_text(s: &State) -> String {
     let drafts = &s.agent.as_ref().unwrap().drafts;
     let draft = drafts.iter().find(|((form, _), _)| form == "frm_note");
     draft.map_or_else(String::new, |(_, d)| d.edit.text.clone())
+}
+fn reason(rt: &mut Runtime<State>) {
+    click(rt, "reason-per_1");
+}
+fn reason_text(s: &State) -> String {
+    let reasons = &s.agent.as_ref().unwrap().reasons;
+    reasons
+        .get("per_1")
+        .map_or_else(String::new, |edit| edit.text.clone())
 }
 fn direct(rt: &mut Runtime<State>) {
     click(rt, "direct-inbox-toggle");
@@ -316,5 +353,26 @@ fn a_question_settled_meanwhile_does_not_stay_on_screen() {
             gates.question.store(false, Ordering::SeqCst);
         },
         |rt| assert!(rt.find("field-note").is_none(), "a stale question stayed"),
+    );
+}
+
+/// The reason for denying is a field like any other.
+#[test]
+fn the_reason_for_denying_keeps_the_keyboard() {
+    for server in [Server::Replaced, Server::Same] {
+        survives_asked(server, |gates| &gates.permission, reason, reason_text);
+    }
+}
+
+#[test]
+fn a_project_closed_meanwhile_takes_the_palette_with_it() {
+    reattaching(
+        Server::Closed,
+        |rt, _| {
+            palette(rt);
+            rt.frame(1.0 / 60.0);
+            type_text(rt, "ab");
+        },
+        |rt| assert_eq!(palette_query(&rt.state), ""),
     );
 }

@@ -60,6 +60,7 @@ impl UnconfirmedPrompt {
             edit,
             draft,
             optimistic_running: None,
+            refocus: false,
             command: None,
             edited: false,
             stashed: false,

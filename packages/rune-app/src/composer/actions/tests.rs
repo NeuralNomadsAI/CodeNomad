@@ -670,3 +670,46 @@ fn renew_scope_unblocks_stale_message_prune_confirmation() {
     assert!(crate::chat::message_actions::poll(&mut s, &mut tx));
     assert!(!s.transcript_display.messages.pending());
 }
+
+#[test]
+fn a_failed_send_owes_the_keyboard_only_to_the_field_which_had_it() {
+    for (focused, moved, touch, owed) in [
+        (true, false, false, true),
+        (false, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+    ] {
+        let (sender, receiver) = codenomad_client::bounded(1);
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.commands = Some(sender);
+        s.draft = TextEdit::new("Original");
+        s.shell.touch_override = touch;
+        let size = if touch {
+            (390.0, 800.0)
+        } else {
+            (900.0, 700.0)
+        };
+        let mut rt = Runtime::new(s, crate::view, size, Env::new(false, 1.0));
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.shell.touch(), touch);
+        rt.update(|_, tx| {
+            tx.focus(if focused { "composer" } else { "history" }, false);
+        });
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| send(s, tx, false));
+        if moved {
+            rt.state.renew_scope();
+        }
+        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+            panic!("expected prompt")
+        };
+        acknowledge(&mut rt.state, &prompt.id.unwrap(), PromptOutcome::Rejected);
+        assert_eq!(rt.state.draft.text, "Original");
+        assert_eq!(
+            rt.state.composer.owes_focus, owed,
+            "focused {focused}, moved {moved}, touch {touch}"
+        );
+    }
+}

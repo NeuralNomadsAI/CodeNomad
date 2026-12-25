@@ -37,6 +37,10 @@ struct Gates {
     dead: Arc<std::sync::atomic::AtomicBool>,
     /// Another installation answers.
     another: Arc<std::sync::atomic::AtomicBool>,
+    /// ses-warm asks one permission.
+    permission: Arc<std::sync::atomic::AtomicBool>,
+    /// Someone closed the project: the same server lists no folder.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -498,6 +502,14 @@ async fn ux_fixture(
                 {
                     let note = json!({"key": "note", "title": "Note", "type": "string"});
                     json!({"data": [{"id": "frm_note", "sessionID": "ses-warm", "title": "Note", "fields": [note]}]})
+                } else if path.ends_with("/api/session/ses-warm/permission")
+                    && gates.permission.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!({"data": [{"id": "per_1", "sessionID": "ses-warm", "action": "bash", "resources": ["ls"]}]})
+                } else if path == "/api/workspaces"
+                    && gates.closed.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!([])
                 } else if path.starts_with("/api/direct/threads") {
                     let thread = json!({
                         "id": "dth_a", "target": {"sessionId": "ses-a", "directory": "/private"},

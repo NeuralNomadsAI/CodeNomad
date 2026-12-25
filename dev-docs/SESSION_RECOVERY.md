@@ -263,6 +263,12 @@ replacing the object drops its focus. A
 [real reattachment](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_fields.rs)
 checks each field.
 
+What came from the former connection dies with it: requests in flight, their
+answers and their busy states. A kept permission or question is
+[answered only once read again](../packages/rune-app/src/agent/reauthentication_tests.rs),
+in the dock and in Direct. A failed send gives the keyboard back only to a
+message field which had it, on the same screen, and never on touch.
+
 ## Why can a queued prompt stay visible with its actions disabled?
 
 After an inbox read fails, [the queue](../packages/rune-app/src/chat/queue.rs)

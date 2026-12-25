@@ -124,6 +124,8 @@ pub(crate) struct Host {
     pub(super) generation: u64,
     pub(super) threads: Vec<DirectThreadSummary>,
     pub(super) details: HashMap<String, DirectThread>,
+    /// Threads kept from a former connection and not read since.
+    pub(super) unread: HashSet<String>,
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
     files: files::Files,
@@ -177,6 +179,7 @@ impl Default for Host {
             generation: 0,
             threads: Vec::new(),
             details: HashMap::new(),
+            unread: HashSet::new(),
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
             files: files::Files::default(),
@@ -405,7 +408,10 @@ impl Host {
         self.thread_error = None;
         self.read_in_flight = None;
         self.push_route_in_flight = None;
-        self.talk = None;
+        self.forms.drop_flights();
+        self.images.drop_flights();
+        // Nothing answers a question before its thread is read again.
+        self.unread = self.details.keys().cloned().collect();
         self.list_dirty = true;
         if let View::Thread(id) = &self.view {
             self.thread_dirty = Some(id.clone());
@@ -432,6 +438,7 @@ impl Host {
         }
         sort_summaries(&mut self.threads);
         let tid = thread.id.clone();
+        self.unread.remove(&tid);
         self.forms.sync(&thread);
         self.details.insert(tid.clone(), thread);
         self.bump_thread_revision(&tid);

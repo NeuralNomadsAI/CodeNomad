@@ -252,6 +252,7 @@ impl Ui {
             replacement.permissions = std::mem::take(&mut self.permissions);
             replacement.selected = std::mem::take(&mut self.selected);
             replacement.dock_collapsed = self.dock_collapsed;
+            replacement.mark_unread();
         } else {
             self.retain_edit_provenance();
         }

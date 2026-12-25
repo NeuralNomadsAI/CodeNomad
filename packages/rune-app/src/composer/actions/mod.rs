@@ -671,6 +671,18 @@ struct PendingSend {
     stashed: bool,
     recallable: bool,
     received: bool,
+    /// The message field had the keyboard when this left, and nothing on screen moved since.
+    refocus: bool,
+}
+
+impl Owner {
+    /// What is on screen changed: the keyboard is no longer owed to the message field.
+    pub(crate) fn forget_focus(&mut self) {
+        self.owes_focus = false;
+        if let Some(send) = &mut self.sending {
+            send.refocus = false;
+        }
+    }
 }
 
 impl PendingSend {

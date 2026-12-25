@@ -103,7 +103,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                     s.composer.shell_mode = true;
                 }
                 s.composer.restored = true;
-                s.composer.owes_focus = true;
+                s.composer.owes_focus = send.refocus;
             }
             s.command_receipts.hold(send.id, command);
             s.composer.announce_unconfirmed = true;
@@ -121,7 +121,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                 s.composer.shell_mode = true;
             }
             s.composer.restored = true;
-            s.composer.owes_focus = true;
+            s.composer.owes_focus = send.refocus;
         }
         if matches!(outcome, PromptOutcome::Unconfirmed) {
             s.command_receipts.hold(send.id, command);
@@ -143,7 +143,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         };
         s.composer.unconfirmed = Some(unconfirmed);
         s.composer.restored = true;
-        s.composer.owes_focus = true;
+        s.composer.owes_focus = send.refocus;
         s.composer.announce_unconfirmed = true;
         let note = s.workspace_hooks.composer().note_unconfirmed;
         note(s, attempted);
@@ -199,7 +199,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         recall::replace_edit(s, send.edit);
         s.composer.draft = send.draft;
         s.composer.restored = true;
-        s.composer.owes_focus = true;
+        s.composer.owes_focus = send.refocus;
     }
     if s.phase.running() && send.optimistic_running == Some(s.composer.running_revision) {
         s.phase = optimistic_phase(&s.phase, false);
