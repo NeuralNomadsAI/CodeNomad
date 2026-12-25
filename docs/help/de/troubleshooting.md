@@ -40,7 +40,7 @@ Lässt sich ein Worktree nicht öffnen, öffnen Sie seinen Ordner direkt. Lösch
 | **Erneut bei CodeNomad anmelden** | Geben Sie Benutzername und Passwort ein und wählen Sie **Anmelden**. Lassen Sie die Seite offen, um Ihre Entwürfe zu behalten. |
 | **Dieses Gerät erneut koppeln** | Siehe [Kopplung](#pairing). |
 | **Instanz getrennt** | Wählen Sie **Tab schließen**, prüfen Sie den Server und öffnen Sie dann den Ordner erneut. |
-| Fehler zu Zertifikatsname oder Vertrauen | Prüfen Sie die Adresse gegen das Zertifikat und vertrauen Sie seinem Aussteller. Hat sich das von CodeNomad erzeugte Zertifikat geändert, koppeln Sie erneut. Siehe [Zertifikate](remote-access.md#generated-certificates). |
+| Fehler zu Zertifikatsname oder Vertrauen | Prüfen Sie die Adresse gegen das Zertifikat und vertrauen Sie seinem Aussteller. Wurde der Schlüssel des von CodeNomad erzeugten Zertifikats ersetzt, koppeln Sie erneut. Siehe [Zertifikate](remote-access.md#generated-certificates). |
 | Verbindung abgelehnt | Prüfen Sie Adresse, Port, HTTP- oder HTTPS-Einstellung und Firewall. |
 
 ## Kopplung der Fernsteuerung {#pairing}

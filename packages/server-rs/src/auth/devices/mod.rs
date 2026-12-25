@@ -164,7 +164,7 @@ pub struct Devices {
     pending_preview_revocations: HashSet<Uuid>,
     preview_revoke_wanted: u64,
     preview_revoke_done: u64,
-    pairing_pin: Option<(String, Vec<String>)>,
+    pairing_pin: Option<(codenomad_tls_pin::TlsPin, Vec<String>)>,
     tokens: HashMap<Uuid, (bool, CancellationToken)>,
     written: HashMap<Uuid, Instant>,
     failures: u32,
@@ -638,11 +638,13 @@ impl Devices {
 
     fn issue_with_base(&mut self, origin: Option<String>, base: &str) -> Result<Value, Fail> {
         let code = URL_SAFE_NO_PAD.encode(entropy::<24>()?);
-        let fragment = match (&origin, &self.pairing_pin) {
-            (Some(origin), Some((pin, origins))) if origins.contains(origin) => {
-                format!("{code}{}{pin}", codenomad_tls_pin::PAIRING_PIN_SEPARATOR)
-            }
-            _ => code.clone(),
+        let pin = match (&origin, &self.pairing_pin) {
+            (Some(origin), Some((pin, origins))) if origins.contains(origin) => Some(pin),
+            _ => None,
+        };
+        let fragment = match pin {
+            Some(pin) => format!("{code}{}{}", codenomad_tls_pin::PAIRING_PIN_SEPARATOR, pin.as_str()),
+            None => code.clone(),
         };
         let expires_at = crate::shared::time::rfc3339_millis(Timestamp::now() + SignedDuration::from_mins(5));
         let id = Uuid::new_v4();
@@ -651,6 +653,10 @@ impl Devices {
         self.notify_sweep();
         let mut reply = pairing_link(base, &fragment, expires_at);
         reply["id"] = json!(id);
+        // Beside the link, which older applications read strictly: newer ones add it themselves.
+        if let Some(key) = pin.and_then(codenomad_tls_pin::TlsPin::key) {
+            reply["tlsKey"] = json!(key);
+        }
         Ok(reply)
     }
     fn prepare_exchange(

@@ -337,6 +337,7 @@ pub(super) fn start_saved_pairing_job(
                 .await);
             }
         };
+        let _ = crate::platform::paired_device::remember_key(store_dir.as_deref(), &saved);
         Ok(Reply::Paired(
             backend,
             projects,

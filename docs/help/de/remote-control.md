@@ -35,7 +35,7 @@ Auf einem Server ohne Bildschirm führen Sie stattdessen `codenomad-rs pair` aus
 ### Details und Grenzen {#direct-https-details}
 
 - Für den Link gilt dieselbe Regel: einmalig, fünf Minuten, und er ersetzt jeden unbenutzten Link.
-- Die CodeNomad-Apps prüfen ein erzeugtes Zertifikat anhand des Links. Ändert sich das Zertifikat, koppeln Sie erneut. Browser brauchen ein [vertrauenswürdiges Zertifikat](remote-access.md#tls), sonst zeigen sie eine Warnung.
+- Die CodeNomad-Apps prüfen ein erzeugtes Zertifikat anhand des Links. Sie bleiben gekoppelt, wenn es erneuert wird; wird der Schlüssel des Servers ersetzt, koppeln Sie erneut. Browser brauchen ein [vertrauenswürdiges Zertifikat](remote-access.md#tls), sonst zeigen sie eine Warnung.
 - Diese Geräte verwenden nur ihre HTTPS-Adresse. **Fernsteuerung beenden** trennt sie nicht.
 - Ein Browser behält pro Hostname eine Kopplung: Das Koppeln eines anderen Ports unter demselben Namen ersetzt sie.
 

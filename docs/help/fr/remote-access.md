@@ -73,6 +73,7 @@ Après avoir mis à jour le serveur, rechargez les onglets et les fenêtres ouve
 - Séparez les adresses par des virgules. Indiquez le schéma, l’hôte et le port s’il n’est pas celui par défaut, sans chemin, identifiants ni caractère joker. Une entrée non valide empêche le serveur de démarrer.
 - Seules les adresses HTTPS fonctionnent pour l’accès direct.
 - Avec un certificat généré, ajoutez au besoin à `CLI_TLS_SANS` le nom ou l’IP qu’utilise le proxy.
+- Un proxy qui n’envoie aucun protocole ALPN, comme nginx, reçoit le même certificat que les applications CodeNomad : le premier, qui expire. Pour qu’il vérifie le serveur, [fournissez votre propre certificat](#custom-certificates).
 
 ## Configurer un TLS de confiance {#tls}
 
@@ -98,7 +99,9 @@ Sans certificat à vous, CodeNomad en crée un dans le dossier `tls/` de sa [con
 
 Ne partagez jamais `tls/ca-key.pem` ni `tls/server-key.pem`.
 
-Le certificat du serveur dure 30 jours et est renouvelé à un démarrage quand il reste trois jours ou moins. Les applications CodeNomad appairées en HTTPS direct doivent alors être [appairées de nouveau](remote-control.md#re-pair) ; les navigateurs qui font confiance à l’autorité n’ont rien à faire. L’autorité dure 365 jours et est remplacée au premier démarrage après son expiration : chaque navigateur doit alors faire confiance à la nouvelle.
+Le certificat du serveur dure 820 jours et est renouvelé, avec la même clé, à un démarrage quand il reste trois jours ou moins. Les applications CodeNomad appairées en HTTPS direct restent appairées, et les navigateurs qui font confiance à l’autorité n’ont rien à faire. L’autorité dure dix ans. Avant son expiration, CodeNomad en émet une nouvelle avec la même clé : copiez le nouveau `tls/ca-cert.pem` dans chaque navigateur avant l’expiration de celui qu’il détient.
+
+Si une clé a pu fuiter, supprimez `tls/server-key.pem` et `tls/ca-key.pem`, puis redémarrez. [Appairez ensuite de nouveau les applications](remote-control.md#re-pair) et remplacez l’ancienne autorité dans chaque navigateur.
 
 ## Enregistrer un serveur distant {#saved-servers}
 

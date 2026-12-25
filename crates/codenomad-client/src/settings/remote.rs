@@ -667,7 +667,7 @@ fn pairing_result(value: &Value, origin: &Url) -> Result<Pairing> {
         .ok_or(Error::InvalidResponse)?
         .to_owned();
     Ok(Pairing {
-        url: raw.to_owned(),
+        url: codenomad_tls_pin::keyed_link(raw, value["tlsKey"].as_str()),
         id: value["id"]
             .as_str()
             .filter(|id| device_id(id))

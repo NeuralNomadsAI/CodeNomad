@@ -40,7 +40,7 @@ If a worktree cannot be opened, open its folder directly. Do not force-delete it
 | **Sign in to CodeNomad again** | Enter the username and password, then **Sign in**. Leave the page open to keep your drafts. |
 | **Pair this device again** | See [pairing](#pairing). |
 | **Instance Disconnected** | Choose **Close Tab**, check the server, then open the folder again. |
-| Certificate name or trust error | Check the address against the certificate and trust its issuer. If CodeNomad's generated certificate changed, pair again. See [certificates](remote-access.md#generated-certificates). |
+| Certificate name or trust error | Check the address against the certificate and trust its issuer. If the key of CodeNomad's generated certificate was replaced, pair again. See [certificates](remote-access.md#generated-certificates). |
 | Connection refused | Check the address, port, HTTP or HTTPS setting and firewall. |
 
 ## Remote Control pairing {#pairing}

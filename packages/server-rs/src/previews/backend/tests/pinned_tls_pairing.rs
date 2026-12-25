@@ -15,7 +15,7 @@ use super::relay_app;
 use crate::settings::Kind;
 
 #[tokio::test]
-async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
+async fn pinned_profile_follows_the_server_key_and_refuses_another_on_relay() {
     use axum::{
         Json, Router,
         routing::{get, post},
@@ -23,9 +23,10 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     use rustls::pki_types::PrivatePkcs8KeyDer;
     use sha2::{Digest, Sha256};
 
-    // Both leaves present the same key. The pin must identify the certificate, not the key.
+    // A renewed leaf keeps the server's key; a replacement has another.
     let key = rcgen::KeyPair::generate().unwrap();
-    let accept = |cert: rcgen::Certificate| {
+    let other = rcgen::KeyPair::generate().unwrap();
+    let accept = |cert: rcgen::Certificate, key: &rcgen::KeyPair| {
         let der = cert.der().clone();
         let pin = format!("{:x}", Sha256::digest(der.as_ref()));
         let cfg = rustls::ServerConfig::builder()
@@ -34,17 +35,21 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
             .unwrap();
         (tokio_rustls::TlsAcceptor::from(Arc::new(cfg)), pin)
     };
-    let leaf =
-        |name: &str| accept(rcgen::CertificateParams::new(vec![name.to_owned()]).unwrap().self_signed(&key).unwrap());
-    let (original, pin) = leaf("original.test");
-    let (replacement, new_pin) = leaf("replacement.test");
+    let leaf = |name: &str, key: &rcgen::KeyPair| {
+        accept(rcgen::CertificateParams::new(vec![name.to_owned()]).unwrap().self_signed(key).unwrap(), key)
+    };
+    let (original, pin) = leaf("original.test", &key);
+    let (renewed, _) = leaf("renewed.test", &key);
+    let (replacement, new_pin) = leaf("replacement.test", &other);
     let root_key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::default();
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let root = params.self_signed(&root_key).unwrap();
     let issuer = rcgen::Issuer::new(params, root_key);
-    let (supplied, _) =
-        accept(rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().signed_by(&key, &issuer).unwrap());
+    let (supplied, _) = accept(
+        rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().signed_by(&key, &issuer).unwrap(),
+        &key,
+    );
     let ca = reqwest::Certificate::from_pem(root.pem().as_bytes()).unwrap();
     let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer_address = peer.local_addr().unwrap();
@@ -198,6 +203,10 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let isolated = from_guest(&content.origin().ascii_serialization()).send().await.unwrap();
     assert_eq!(isolated.status(), Status::OK);
     assert_eq!(from_guest("null").send().await.unwrap().status(), Status::NOT_FOUND);
+    let stored = super::super::credentials::read_credential_file(&app).unwrap();
+    assert!(stored["servers"]["pinned"]["tlsKey"].is_string());
+    rotate.send(renewed).unwrap();
+    assert_eq!(request.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
     rotate.send(replacement).unwrap();
     assert!(!preview_request.send().await.unwrap().status().is_success());
     app.previews.remote.close();
@@ -321,7 +330,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let replacement_origin = format!("https://localhost:{}", peer_address.port());
     let old_destination = saved_origin(&app, "pinned").unwrap();
     let old_credential = saved["servers"]["pinned"].clone();
-    let (candidate, candidate_pin) = leaf("localhost");
+    let (candidate, candidate_pin) = leaf("localhost", &key);
     rotate.send(candidate).unwrap();
     let stage = |id: &str, code: &str| {
         let expected = (id == "pinned").then(|| current_profile.clone());

@@ -73,6 +73,7 @@ Después de actualizar el servidor, recarga las pestañas y ventanas abiertas. S
 - Separa varias direcciones con comas. Indica el esquema, el host y el puerto si no es el predeterminado, sin rutas, credenciales ni comodines. Una entrada no válida impide que el servidor arranque.
 - Para el acceso directo solo sirven las direcciones HTTPS.
 - Con un certificado generado, añade a `CLI_TLS_SANS` el nombre o la IP que usa el proxy, si hace falta.
+- Un proxy que no envía ningún protocolo ALPN, como nginx, recibe el mismo certificado que las aplicaciones de CodeNomad: el primero, que caduca. Para que verifique el servidor, [usa tu propio certificado](#custom-certificates).
 
 ## Configurar TLS de confianza {#tls}
 
@@ -98,7 +99,9 @@ Si no tienes certificado propio, CodeNomad crea uno en la carpeta `tls/` de su [
 
 Nunca compartas `tls/ca-key.pem` ni `tls/server-key.pem`.
 
-El certificado del servidor dura 30 días y se renueva en un arranque cuando le quedan tres días o menos. Entonces hay que [volver a emparejar](remote-control.md#re-pair) las aplicaciones de CodeNomad emparejadas por HTTPS directo; los navegadores que confían en la autoridad no necesitan nada. La autoridad dura 365 días y se sustituye en el primer arranque tras caducar: entonces cada navegador debe confiar en la nueva.
+El certificado del servidor dura 820 días y se renueva, con la misma clave, en un arranque cuando le quedan tres días o menos. Las aplicaciones de CodeNomad emparejadas por HTTPS directo siguen emparejadas, y los navegadores que confían en la autoridad no necesitan nada. La autoridad dura diez años. Antes de que caduque, CodeNomad emite una nueva con la misma clave: copia el nuevo `tls/ca-cert.pem` en cada navegador antes de que caduque el que tiene.
+
+Si una clave puede haberse filtrado, borra `tls/server-key.pem` y `tls/ca-key.pem` y reinicia. Después [vuelve a emparejar las aplicaciones](remote-control.md#re-pair) y sustituye la autoridad antigua en cada navegador.
 
 ## Guardar un servidor remoto {#saved-servers}
 

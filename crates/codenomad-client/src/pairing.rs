@@ -177,6 +177,13 @@ pub fn classify_connect_input(raw: &str) -> ConnectInput {
         if url.host_str().is_none() {
             return ConnectInput::InvalidPairing;
         }
+        if let Some(pin) = &tls_pin
+            && let Some((_, key)) = url
+                .query_pairs()
+                .find(|(name, _)| name == codenomad_tls_pin::PAIRING_KEY_PARAMETER)
+        {
+            pin.learn(&key);
+        }
         let origin = url.origin().ascii_serialization();
         let base = format!("{origin}/");
         return ConnectInput::Pairing(PairingLink {
@@ -489,6 +496,28 @@ mod tests {
                 ConnectInput::InvalidPairing
             );
         }
+    }
+
+    #[test]
+    fn a_link_names_the_server_key_outside_what_older_applications_read() {
+        let (pin, key) = ("ab".repeat(32), "cd".repeat(32));
+        let former = format!("https://192.168.1.20:9898/remote-pair#code&tlsPin={pin}");
+        let keyed = codenomad_tls_pin::keyed_link(&former, Some(&key));
+        assert_ne!(keyed, former);
+        // Older applications read the fragment alone.
+        assert_eq!(
+            keyed.split_once('#').map(|(_, fragment)| fragment),
+            former.split_once('#').map(|(_, fragment)| fragment)
+        );
+        let link = parse_pairing_link(&keyed).unwrap();
+        assert_eq!(link.code(), "code");
+        assert_eq!(link.tls_pin.unwrap().key(), Some(key.as_str()));
+        assert_eq!(
+            parse_pairing_link(&former).unwrap().tls_pin.unwrap().key(),
+            None
+        );
+        let unusable = parse_pairing_link(&former.replace('#', "?tlsKey=short#")).unwrap();
+        assert_eq!(unusable.tls_pin.unwrap().key(), None);
     }
 
     #[test]

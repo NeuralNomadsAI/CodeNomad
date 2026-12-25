@@ -242,7 +242,10 @@ pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
     }
     let origin = value["origin"].as_str()?.to_owned();
     let credential = value["credential"].as_str()?.to_owned();
-    let tls_pin = serde_json::from_value(value["tlsPin"].take()).ok()?;
+    let tls_pin: Option<TlsPin> = serde_json::from_value(value["tlsPin"].take()).ok()?;
+    if let (Some(pin), Some(key)) = (&tls_pin, value["tlsKey"].as_str()) {
+        pin.learn(key);
+    }
     SavedPairing::new(origin, credential, tls_pin)
 }
 
@@ -285,6 +288,9 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
             "tlsPin".into(),
             serde_json::Value::String(pin.as_str().to_owned()),
         );
+        if let Some(key) = pin.key() {
+            map.insert("tlsKey".into(), serde_json::Value::String(key.to_owned()));
+        }
     }
     let payload = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(io::Error::other)?;
     let mut opts = OpenOptions::new();
@@ -307,6 +313,20 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
     if let Err(err) = mutation_lock(dir).and_then(|_lock| fs::rename(&tmp, &dest)) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
+    }
+    Ok(())
+}
+
+/// Rewrites the pairing a connection just verified, to keep the server key it taught; a pairing
+/// changed or removed meanwhile is left alone.
+pub(crate) fn remember_key(override_dir: Option<&Path>, verified: &SavedPairing) -> io::Result<()> {
+    if verified
+        .tls_pin
+        .as_ref()
+        .is_some_and(|pin| pin.key().is_some())
+        && load(override_dir).as_ref() == Some(verified)
+    {
+        save(override_dir, verified)?;
     }
     Ok(())
 }
@@ -468,6 +488,29 @@ mod tests {
         );
 
         clear(Some(&temp.0), &saved).unwrap();
+        assert_eq!(load(Some(&temp.0)), None);
+    }
+
+    #[test]
+    fn a_learned_key_survives_a_restart_and_older_files_load() {
+        let temp = TempDir::new();
+        let pin = TlsPin::try_from("a".repeat(64)).unwrap();
+        let saved = SavedPairing::new(
+            "https://192.168.1.20:9898".into(),
+            "secretDeviceToken_0123456789_abcdef".into(),
+            Some(pin.clone()),
+        )
+        .unwrap();
+        save(Some(&temp.0), &saved).unwrap();
+        let key_of =
+            |dir: &Path| load(Some(dir)).and_then(|saved| saved.tls_pin?.key().map(str::to_owned));
+        assert_eq!(key_of(&temp.0), None);
+        pin.learn(&"b".repeat(64));
+        remember_key(Some(&temp.0), &saved).unwrap();
+        assert_eq!(key_of(&temp.0), Some("b".repeat(64)));
+        // A pairing removed meanwhile stays removed.
+        clear(Some(&temp.0), &saved).unwrap();
+        remember_key(Some(&temp.0), &saved).unwrap();
         assert_eq!(load(Some(&temp.0)), None);
     }
 

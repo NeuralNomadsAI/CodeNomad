@@ -18,7 +18,7 @@ use super::{
     Generation, PROOF,
     credentials::{
         Credential, Destination, Secret, Ssh, credentials_path, erase_credential, normalize, profile,
-        read_credential_file, saved_origin,
+        read_credential_file, recall_key, remember_key, saved_origin,
     },
     deny, enabled, guard, id_ok,
     pairing::{StagedProfile, commit_pairing_profile, listed_profile, profile_matches, redeem_pairing},
@@ -155,6 +155,7 @@ fn publish_generation(
 ) -> Result<Arc<Generation>, ssh::Error> {
     let server = server_id(meta)?;
     let identity = credential.digest();
+    remember_key(app, id, &dest);
     let mut live = app.previews.owners.generations.lock().unwrap();
     if app.previews.owners.closed.is_cancelled() || !enabled(app) || saved_origin(app, id).as_ref() != Some(&dest) {
         return Err(ssh::Error::Identity);
@@ -264,6 +265,9 @@ pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Respon
     let skip = body.skip_tls_verify;
     if body.tls_pin.is_some() && (origin.scheme() != "https" || skip) {
         return endpoint_error(Status::BAD_REQUEST, "invalid");
+    }
+    if let Some(pin) = &body.tls_pin {
+        recall_key(&app, pin);
     }
     let Ok(client) = super::super::proxy::pinned_client(&app, &origin, skip, true, body.tls_pin.as_ref()).await else {
         return Json(json!({
@@ -596,6 +600,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             origin: dest.scope(),
             skip_tls_verify: dest.skip,
             tls_pin: dest.tls_pin.clone(),
+            tls_key: dest.tls_pin.as_ref().and_then(|pin| pin.key()).map(str::to_owned),
             server_id: target_identity.clone(),
             ssh_key: forward.as_deref().and_then(ssh::Tunnel::host_key).map(|key| URL_SAFE_NO_PAD.encode(key)),
             legacy_identity: saved.legacy_identity,

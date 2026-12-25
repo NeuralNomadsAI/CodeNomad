@@ -69,6 +69,8 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks"] }
 
 [dev-dependencies]
+# The application's own client, against the listener.
+codenomad-client = { path = "../../crates/codenomad-client" }
 tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
