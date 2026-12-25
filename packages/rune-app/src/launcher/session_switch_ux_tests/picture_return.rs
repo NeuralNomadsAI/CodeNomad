@@ -1,9 +1,9 @@
-//! A picture in an open tool block, at the top of the view: coming back keeps the place.
+//! Pictures in open tool blocks: coming back keeps the place.
 use super::reading_position::{assert_same_place, choose, open, place, run};
 use super::{Gates, ux_fixture};
 use crate::{State, chat::reading::Bookmark};
 use rune::Runtime;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{sync::atomic::Ordering::SeqCst, time::Instant};
 
 /// 40 by 400 pixels.
@@ -37,17 +37,23 @@ fn top(rt: &Runtime<State>) -> Option<(String, f32)> {
     }
 }
 
-fn history(gates: &Gates) {
-    let mut turns = gates.turns.lock().unwrap();
-    let picture = json!({"type": "file", "name": "tall.png", "mime": "image/png",
+/// An answer holding the picture `name` in an open tool block, then `text`.
+fn picture_answer(id: &str, name: &str, text: Option<&str>) -> (String, Value) {
+    let picture = json!({"type": "file", "name": name, "mime": "image/png",
         "uri": format!("data:image/png;base64,{TALL}")});
-    turns.push((
-        "ses-cold".into(),
-        json!({"id": "shot", "type": "assistant",
-            "time": {"created": 1_700_000_200_000u64, "completed": 1_700_000_200_000u64},
-            "content": [{"type": "tool", "id": "read", "name": "read",
-                "state": {"status": "completed", "content": [picture]}}]}),
-    ));
+    let mut content = vec![json!({"type": "tool", "id": "read", "name": "read",
+        "state": {"status": "completed", "content": [picture]}})];
+    content.extend(text.map(|text| json!({"type": "text", "text": text})));
+    let answer = json!({"id": id, "type": "assistant",
+        "time": {"created": 1_700_000_200_000u64, "completed": 1_700_000_200_000u64},
+        "content": content});
+    ("ses-cold".into(), answer)
+}
+
+/// The turns added after the history: `answers`, then messages enough to scroll past them.
+fn history(gates: &Gates, answers: Vec<(String, Value)>) {
+    let mut turns = gates.turns.lock().unwrap();
+    turns.extend(answers);
     for at in 0..14 {
         let text = format!("after the picture {at}\nsecond line\nthird line");
         turns.push((
@@ -63,7 +69,7 @@ fn a_place_inside_a_picture_comes_back() {
     for below in [183.0, 283.0] {
         crate::platform::block_on(async {
             let gates = Gates::default();
-            history(&gates);
+            history(&gates, vec![picture_answer("shot", "tall.png", None)]);
             gates.reads_open.store(true, SeqCst);
             let (backend, _server, _frames) = ux_fixture(gates).await;
             backend.attest_server().await.unwrap();
@@ -116,4 +122,84 @@ fn a_place_inside_a_picture_comes_back() {
             assert_same_place(&rt, &left);
         });
     }
+}
+
+/// Where the element keyed `key` is drawn, from the top of the window.
+fn drawn_top(rt: &Runtime<State>, key: &str) -> f64 {
+    fn find(node: &Value, key: &str) -> Option<f64> {
+        if node["key"] == key {
+            return node["bounds"][1].as_f64();
+        }
+        let children = node["children"].as_array();
+        let fields = node.as_object().into_iter().flat_map(|map| map.values());
+        children
+            .into_iter()
+            .flatten()
+            .chain(fields)
+            .find_map(|child| find(child, key))
+    }
+    let tree = serde_json::from_str(&format!("{}", rt.accessibility_json())).unwrap();
+    find(&tree, key).expect("the element is drawn")
+}
+#[test]
+fn a_place_below_a_picture_comes_back_without_loading_it() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let lines: Vec<_> = (0..40).map(|at| format!("answer line {at:02}")).collect();
+        let answers = vec![
+            // The text keeps the two tool blocks in rows of their own.
+            picture_answer("above", "above.png", Some("between the pictures")),
+            picture_answer("shot", "tall.png", Some(&lines.join("\n\n"))),
+        ];
+        history(&gates, answers);
+        gates.reads_open.store(true, SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-cold").await;
+        frames(&mut rt, start, 10).await;
+        // Above the picture, so that it loads; then down into the text after it.
+        let shot = |rt: &Runtime<State>| top(rt).filter(|(id, _)| id == "shot");
+        for _ in 0..400 {
+            if picture_height(&rt) > 300.0 && shot(&rt).is_none() {
+                break;
+            }
+            rt.wheel(700.0, 420.0, 40.0);
+            frames(&mut rt, start, 1).await;
+        }
+        assert!(picture_height(&rt) > 300.0, "the picture is displayed");
+        for _ in 0..400 {
+            if shot(&rt).is_some_and(|(_, offset)| offset <= -700.0) {
+                break;
+            }
+            rt.wheel(700.0, 420.0, -40.0);
+            frames(&mut rt, start, 1).await;
+        }
+        frames(&mut rt, start, 20).await;
+        let left = place(&rt);
+        assert_eq!(left.0, "shot");
+        let text = drawn_top(&rt, "fragment-shot:0");
+        // Leaving records the place and what its message holds.
+        choose(&mut rt, start, "ses-a").await;
+        let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        drop(rt);
+
+        let mut rt = open(&backend, Some(&disk));
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-a").await;
+        choose(&mut rt, start, "ses-cold").await;
+        frames(&mut rt, start, 20).await;
+        assert_eq!(
+            rt.state.transcript_display.pictures.image_count(),
+            0,
+            "no picture is on screen"
+        );
+        assert_same_place(&rt, &left);
+        let now = drawn_top(&rt, "fragment-shot:0");
+        assert!(
+            (now - text).abs() < 1.0,
+            "the text moved from {text} to {now}"
+        );
+    });
 }

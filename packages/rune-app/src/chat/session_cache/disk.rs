@@ -2,6 +2,7 @@
 use super::Cache;
 use super::store::position_only;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
+use crate::chat::media::MAX_SAVED;
 use crate::{Message, State, chat::reading::Bookmark, platform, platform::storage::Store};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
@@ -44,6 +45,7 @@ pub(super) struct DiskPayload {
     scope: Scope,
     fence: Option<codenomad_client::backend::HistoryFence>,
     disk: super::Snapshot,
+    sizes: Vec<(u64, [u32; 2])>,
 }
 
 impl DiskPayload {
@@ -56,6 +58,7 @@ impl DiskPayload {
                     scope: entry.scope.clone(),
                     fence: entry.fence.clone(),
                     disk: entry.disk.clone()?,
+                    sizes: entry.sizes.clone(),
                 }
                 .writable()
             })
@@ -68,7 +71,11 @@ impl DiskPayload {
     /// Rows whose history changed since they were read are not written; where it was read is.
     /// Asked again as the file is encoded, off the thread which hears of changes.
     fn writable(mut self) -> Option<Self> {
-        if self.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+        if let Some(fence) = self.fence.as_ref().filter(|fence| !fence.is_current()) {
+            // A lost stream leaves the history as it was; after a change only the position stays.
+            if !fence.history_current() {
+                self.sizes.clear();
+            }
             self.fence = None;
             self.scope.placement.clear();
             self.disk = position_only(self.disk.bookmark);
@@ -93,7 +100,7 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
-            json!([
+            let mut saved = json!([
                 scope.server,
                 scope.root,
                 scope.session,
@@ -104,7 +111,13 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
                 // Read by position: an application without these fields ignores them.
                 entry.disk.cut_at,
                 place
-            ])
+            ]);
+            if let Some(fields) = saved.as_array_mut()
+                && !entry.sizes.is_empty()
+            {
+                fields.push(json!(entry.sizes));
+            }
+            saved
         })
         .collect();
     for start in 0..rows.len() {
@@ -115,6 +128,21 @@ pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
         }
     }
     b"[]".to_vec()
+}
+
+/// Absent from a file written without them.
+fn decode_sizes(value: &Value) -> Vec<(u64, [u32; 2])> {
+    let sizes: Vec<(u64, [u32; 2])> = serde_json::from_value(value.clone()).unwrap_or_default();
+    sizes
+        .into_iter()
+        .filter(|(_, [width, height])| {
+            codenomad_client::files::images::transcript_dimensions(
+                *width as usize,
+                *height as usize,
+            )
+        })
+        .take(MAX_SAVED)
+        .collect()
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
@@ -201,6 +229,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                 }),
                 warm_bytes: 0,
                 bytes,
+                sizes: decode_sizes(&value[9]),
             })
         })
         .collect()
@@ -307,9 +336,11 @@ pub(crate) fn flush(s: &mut State) {
     };
     let cache = &mut *s.session_snapshots;
     let wait = std::time::Duration::from_secs(2);
-    // An earlier write must not land after this one.
-    if let Some(saving) = cache.disk.saving.take() {
-        let _ = platform::block_on(async { tokio::time::timeout(wait, saving.recv()).await });
+    // Writes are not ordered: one started beside an earlier one could be replaced by it.
+    if let Some(saving) = cache.disk.saving.take()
+        && platform::block_on(async { tokio::time::timeout(wait, saving.recv()).await }).is_err()
+    {
+        return;
     }
     // Before the file was read, what is held would replace the other conversations in it.
     if cache.disk.started && cache.disk.loading.is_none() && std::mem::take(&mut cache.disk.dirty) {

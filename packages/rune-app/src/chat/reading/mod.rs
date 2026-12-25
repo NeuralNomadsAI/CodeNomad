@@ -117,14 +117,6 @@ struct ResizeAnchor {
     manual_seq: u64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct ShortRow {
-    id: String,
-    /// Where the row's top was to be, and where it could be, from the top of the view.
-    kept: f32,
-    held: f32,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ReplayDelta {
     Vertical(f32),
@@ -194,9 +186,6 @@ pub(crate) struct Reading {
     queue_layout_seq: u64,
     content_layout_seq: u64,
     resize_anchor: Option<ResizeAnchor>,
-    /// A kept place deeper than its row was tall: taken again if the row grows before the view
-    /// moves, as when a picture of unknown size arrives.
-    short_row: Option<ShortRow>,
     frame_restore_epoch: u64,
     diagonal_token: u64,
     frame_restore: Option<FrameRestore>,
@@ -260,7 +249,6 @@ impl Default for Reading {
             queue_layout_seq: 0,
             content_layout_seq: 0,
             resize_anchor: None,
-            short_row: None,
             frame_restore_epoch: 0,
             diagonal_token: 0,
             frame_restore: None,

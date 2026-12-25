@@ -87,6 +87,9 @@ struct Entry {
     disk: Option<Snapshot>,
     warm_bytes: usize,
     bytes: usize,
+    /// The sizes of the pictures of the message holding the position, by slot: its first drawing
+    /// after a restart reserves them.
+    sizes: Vec<(u64, [u32; 2])>,
 }
 
 pub(crate) struct Cache {
@@ -232,7 +235,30 @@ fn shown_filter(s: &State) -> Option<String> {
         .unwrap_or_else(|| crate::settings::window_filter_header(s))
 }
 
+/// The message a position is in.
+fn held_message(bookmark: &crate::chat::reading::Bookmark) -> Option<&str> {
+    match bookmark {
+        crate::chat::reading::Bookmark::Message { id, .. } => Some(id),
+        crate::chat::reading::Bookmark::Latest => None,
+    }
+}
+
+/// Records `place`, and the sizes of the pictures its message holds.
 fn record(s: &mut State, place: Place) {
+    // For an undone message only the position stays.
+    let sized = held_message(&place.bookmark)
+        .filter(|_| !place.history_changed)
+        .map(|message| {
+            let sizes = s.transcript_display.pictures.sizes_of(message);
+            (place.scope.clone(), sizes)
+        });
+    record_rows(s, place);
+    if let Some((scope, sizes)) = sized {
+        s.session_snapshots.keep_sizes(&scope, sizes);
+    }
+}
+
+fn record_rows(s: &mut State, place: Place) {
     if place.history_changed {
         s.session_snapshots.keep_position_only(
             &place.scope,

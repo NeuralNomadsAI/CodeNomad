@@ -18,6 +18,7 @@ mod budget;
 mod full_res;
 mod gallery;
 mod poll;
+mod sizes;
 pub(crate) mod standalone;
 mod view;
 mod visibility;
@@ -27,6 +28,7 @@ pub(in crate::chat) use gallery::GalleryScope;
 use gallery::{Gallery, PictureFetch, PreviewItem, PreviewSession};
 pub(in crate::chat) use poll::poll_in_view;
 pub(crate) use poll::reconcile_preview;
+pub(in crate::chat) use sizes::{MAX_SAVED, slot};
 pub use view::attachment_chip;
 pub(in crate::chat) use view::presentation_active;
 pub(super) use view::{preview, tool, tool_file_owner};
@@ -66,8 +68,7 @@ pub(crate) struct Pictures {
     local_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
     gallery_stack: RefCell<Vec<Option<Gallery>>>,
     images: HashMap<String, Entry>,
-    /// Sizes of the pictures let go: their place is kept when they are drawn again.
-    sizes: HashMap<String, [u32; 2]>,
+    sizes: sizes::Sizes,
     waiting: VecDeque<String>,
     preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
@@ -229,17 +230,23 @@ impl Pictures {
     }
 
     fn reserved_size(&self, key: &str) -> Option<[u32; 2]> {
-        let kept = self.images.get(key).and_then(|entry| entry.last_size);
-        kept.or_else(|| self.sizes.get(key).copied())
+        let kept = self.sizes.note(key, None);
+        let live = self.images.get(key).and_then(|entry| entry.last_size);
+        live.or(kept)
+    }
+
+    /// The message row whose pictures are drawn next, `None` once it is built.
+    pub(in crate::chat) fn drawing(&self, row: Option<&str>) {
+        self.sizes.drawing(row);
+    }
+
+    /// The sizes of the pictures of the message row `row`, by slot.
+    pub(in crate::chat) fn sizes_of(&self, row: &str) -> Vec<(u64, [u32; 2])> {
+        self.sizes.of(row)
     }
 
     pub(crate) fn clear(&mut self) {
-        for (key, entry) in self.images.drain() {
-            let decoded = entry.image.as_ref().and_then(attachment::decoded_size);
-            if let Some(size) = decoded.or(entry.last_size) {
-                self.sizes.insert(key, size);
-            }
-        }
+        self.images.clear();
         self.waiting.clear();
         self.local_rects.borrow_mut().clear();
         self.cache = None;

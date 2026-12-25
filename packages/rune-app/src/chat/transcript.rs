@@ -221,15 +221,23 @@ pub fn rows(s: &State, touch: bool) -> El {
                 .then(|| s.messages.get(i))
                 .flatten()
                 .and_then(|row| {
-                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                    // A row not yet measured is placed from its estimate: one shorter than the
+                    // depth to restore would land the view past it.
+                    let depth = s.reader.as_ref().and_then(|r| r.kept_depth(&row.id));
+                    depth.map(|depth| depth + 1.0).or_else(|| {
+                        row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                    })
                 })
         },
         estimates_version,
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 if i < committed {
+                    let pictures = &s.transcript_display.pictures;
+                    pictures.drawing(Some(&s.messages[i].id));
                     let (body, nonempty) =
                         build_message_with_groups(s, &s.messages, i, None, &groups, touch, false);
+                    pictures.drawing(None);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
                     #[cfg(not(test))]

@@ -1,5 +1,5 @@
 use super::{
-    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor, ShortRow,
+    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor,
     rearm_replay_on_layout_change,
 };
 use crate::State;
@@ -234,7 +234,6 @@ impl Reading {
         self.clear_active_jump();
         self.lookup = None;
         self.resize_anchor = None;
-        self.short_row = None;
         self.measured_reply = None;
         self.reply_hold_armed = false;
         self.paging_key_clock = None;
@@ -270,9 +269,6 @@ impl Reading {
         is_after_anchor: impl FnOnce(&str, &str) -> bool,
     ) -> Option<(String, f32)> {
         let cur = self.scroll_state.get();
-        if let Some(offset) = self.grown_short_row(id, top, rect) {
-            return Some((id.into(), offset));
-        }
         if let Some(anchor) = &self.resize_anchor
             && (cur.manual_seq != anchor.manual_seq
                 || anchor
@@ -305,13 +301,6 @@ impl Reading {
                 let actual = rect[1] - top;
                 if let Some(target_visible) = target_visible {
                     let floor = -(rect[3] - rect[3].min(target_visible)).max(0.0);
-                    if anchor.height.is_none() {
-                        self.short_row = Some(ShortRow {
-                            id: id.into(),
-                            kept: anchor.offset,
-                            held: floor,
-                        });
-                    }
                     if anchor.offset < floor - 0.5 || anchor.rescued {
                         anchor.offset = floor;
                         anchor.height = Some(rect[3]);
@@ -380,42 +369,6 @@ impl Reading {
         None
     }
 
-    /// The offset to take again once `id` is tall enough for the place it was to keep.
-    fn grown_short_row(&mut self, id: &str, top: f32, rect: [f32; 4]) -> Option<f32> {
-        let short = self.short_row.as_ref().filter(|short| short.id == id)?;
-        let cur = self.scroll_state.get();
-        if (rect[1] - top - short.held).abs() > 0.5 {
-            // Still on its way there, or moved since.
-            if !self
-                .resize_anchor
-                .as_ref()
-                .is_some_and(|anchor| anchor.settling)
-            {
-                self.short_row = None;
-            }
-            return None;
-        }
-        if rect[3] + short.kept <= 0.5 {
-            return None;
-        }
-        let kept = self.short_row.take()?.kept;
-        self.top = Some((id.into(), kept, rect[3]));
-        self.top_manual_seq = cur.manual_seq;
-        self.resize_anchor = Some(ResizeAnchor {
-            id: id.into(),
-            offset: kept,
-            height: Some(rect[3]),
-            may_rescue: false,
-            rescued: false,
-            clamped: true,
-            settling: true,
-            observed: None,
-            settle_seq: Some(cur.seq + 1),
-            manual_seq: cur.manual_seq,
-        });
-        Some(kept)
-    }
-
     pub(super) fn record_first_below_top(
         &mut self,
         revision: u64,
@@ -463,8 +416,6 @@ impl Reading {
     pub(super) fn record(&mut self, id: &str, top: f32, [_, y, _, height]: [f32; 4]) {
         self.jump_in_flight = None;
         if Self::hits_probe(top, [0.0, y, 0.0, height]) {
-            // Another message at the top: the reader has left the short one.
-            self.short_row.take_if(|short| short.id != id);
             self.top = Some((id.into(), y - top, height));
             self.top_manual_seq = self.scroll_state.get().manual_seq;
         }

@@ -247,7 +247,7 @@ impl Pictures {
         let mut changed = false;
         self.access_tick = self.access_tick.wrapping_add(1);
         let tick = self.access_tick;
-        for entry in self.images.values_mut() {
+        for (key, entry) in &mut self.images {
             if entry_in_view(entry, view) {
                 entry.last_seen = tick;
             } else if entry.request.is_some() {
@@ -279,6 +279,8 @@ impl Pictures {
                     entry.last_size = None;
                 } else if let Some(size) = decoded {
                     entry.last_size = Some(size);
+                    // The entry goes with its element: the size stays.
+                    self.sizes.note(key, Some(size));
                 }
                 entry.settled = true;
                 changed = true;

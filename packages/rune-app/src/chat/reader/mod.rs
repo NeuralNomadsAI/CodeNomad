@@ -339,6 +339,14 @@ impl Reader {
         self.pending_scroll
     }
 
+    /// How far into `message` the place to restore is.
+    pub(crate) fn kept_depth(&self, message: &str) -> Option<f32> {
+        match &self.bookmark {
+            Bookmark::Message { id, offset } if id == message && *offset < 0.0 => Some(-offset),
+            _ => None,
+        }
+    }
+
     pub(crate) fn awaits_history_width(&self) -> bool {
         self.pending_scroll && self.bookmark_width > 0.0
     }
