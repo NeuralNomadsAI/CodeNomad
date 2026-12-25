@@ -143,14 +143,16 @@ fn reopened(in_background: bool) {
         }
         // `opened` is already true while the restored scroll is still
         // deferred (`pending_scroll`); poll until the reader is back at the
-        // saved place instead of assuming a fixed number of frames.
+        // saved place and stays there, so a later jump still fails.
         let deadline = Instant::now() + SETTLE_DEADLINE;
-        while place(&rt) != saved {
+        let mut steady = 0;
+        while steady < 10 {
             assert!(
                 Instant::now() < deadline,
-                "the reader did not return to the saved place"
+                "the reader did not stay at the saved place"
             );
             frame(&mut rt, start).await;
+            steady = if place(&rt) == saved { steady + 1 } else { 0 };
         }
         assert_eq!(rt.scroll_at_bottom("history"), Some(false));
         assert_eq!(place(&rt), saved);
