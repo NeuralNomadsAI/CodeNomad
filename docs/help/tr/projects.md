@@ -14,7 +14,7 @@ Boş bir sekmede şunlardan birini yapın:
 
 Boş sekme açmak için **+** düğmesini seçin veya Ctrl+N'ye basın (macOS'ta Cmd+N).
 
-**Gözat** altında bir sunucu seçtiğinizde cihazınızın değil, o sunucunun klasörlerini görürsünüz. Bkz. [Uzak bir projeyi sekmede açma](remote-access.md#remote-project-tabs).
+**Gözat** altında bir sunucu seçtiğinizde cihazınızın değil, o sunucunun klasörlerini görürsünüz. Bkz. [Uzak bir projeyi sekmede açma](remote-access.md#remote-project-tabs). **Git Deposunu Klonla** ve **Geçici sekme** de bu durumda o sunucuda çalışır.
 
 ### Depo klonlayın {#clone-repository}
 
@@ -31,7 +31,7 @@ Boş sekme açmak için **+** düğmesini seçin veya Ctrl+N'ye basın (macOS'ta
 
 ## Yeni sekme başlatıcısını kullanın {#new-instance-launcher}
 
-Sekmenizden ayrılmadan son bir projeyi veya bir SideCar'ı açmak için **+** düğmesine sağ tıklayın, uzun basın veya köşesindeki küçük oka tıklayın. Klavyeden **+** düğmesine odaklanıp Alt+Aşağı ok tuşlarına basın. Filtrelemek için yazın, ok tuşlarını ve ardından Enter'ı kullanın. Esc başlatıcıyı kapatır.
+Sekmenizden ayrılmadan son bir projeyi veya bir SideCar'ı açmak için **+** düğmesine sağ tıklayın, uzun basın veya köşesindeki küçük oka tıklayın. Klavyeden **+** düğmesine odaklanıp Alt+Aşağı ok tuşlarına basın. Filtrelemek için yazın, ok tuşlarını ve ardından Enter'ı kullanın. Esc başlatıcıyı kapatır. Kayıtlı bir sunucunun sekmesinde, o sunucunun projelerini ve SideCar'larını listeler ve orada açar.
 
 ## Her konuşmaya kendi worktree'sini verin {#select-create-worktree}
 

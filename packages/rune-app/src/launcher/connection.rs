@@ -10,6 +10,8 @@ pub(super) use pairing::{finish_pairing, restore_saved_pairing};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pairing::{open_url, pairing_error_key, show_password_field};
 pub use projects_refresh::refresh_projects;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use projects_refresh::refresh_with_attempts;
 pub(super) use projects_refresh::{
     ProjectsRefresh, poll_boot, poll_projects_refresh, start_projects_refresh,
 };

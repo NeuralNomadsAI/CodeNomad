@@ -136,14 +136,9 @@ pub fn hidden_temporary_recent_folders(s: &State) -> Vec<String> {
         .collect()
 }
 
-fn primary_host_backend_scope(s: &State) -> (Option<String>, Option<String>) {
-    s.screen
-        .launcher()
-        .map_or((None, None), |l| l.primary_backend_scope())
-}
-
-pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
-    let (backend_id, server_id) = primary_host_backend_scope(s);
+/// Whether `folder` is a temporary folder of the server on screen.
+pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
+    let (backend_id, server_id) = current_backend_scope(s);
     let matches = |w: &Workspace| {
         w.backend_id == backend_id
             && (backend_id.is_none() || w.server_id == server_id)
@@ -155,7 +150,7 @@ pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
                 && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
         }) || ui.closed.iter().any(|w| w.temporary && matches(w))
     }) || s.screen.launcher().is_some_and(|l| {
-        l.host_projects()
+        l.projects
             .iter()
             .any(|p| p.temporary && same_folder(&p.path, folder))
     })

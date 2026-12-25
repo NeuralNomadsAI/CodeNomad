@@ -10,9 +10,7 @@ pub(super) use connect::{can_request_access, request_access};
 pub(crate) use connect::{reconnect, restore};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use host::rebind_home_server;
-pub(crate) use host::{
-    has_restorable_home, host, host_projects, host_server_id, host_version_meta,
-};
+pub(crate) use host::{has_restorable_home, host, host_server_id, host_version_meta};
 pub(super) use host::{home_connection, set_home_version_meta};
 #[cfg(test)]
 pub(crate) use selection::activate;

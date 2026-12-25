@@ -62,7 +62,19 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     let clear_label = (!menu.query.text.is_empty()).then(|| t("sessionList.status.clear"));
 
     let now_ms = recent::now_epoch_ms();
-    let source_prefix = format!("{} ·", t("folderSelection.browseMenu.thisComputer"));
+    // Folder rows are on the server of the tab on screen.
+    let source = s
+        .screen
+        .launcher()
+        .and_then(|l| l.saved_server.as_ref())
+        .map(|selected| {
+            codenomad_client::settings::servers::display_name(
+                &selected.profile,
+                &crate::settings::remote_servers_snapshot(s),
+            )
+        })
+        .unwrap_or_else(|| t("folderSelection.browseMenu.thisComputer").to_owned());
+    let source_prefix = format!("{source} ·");
     let sidecar_subtitle = t("folderSelection.recent.sidecar");
     let open_elsewhere_label = t("folderSelection.recent.openElsewhere");
 
@@ -99,12 +111,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     Some(source_prefix.as_str()),
                     entry.display_path.as_str(),
                     true,
-                    format!(
-                        "{} · {} · {}",
-                        entry.label,
-                        t("folderSelection.browseMenu.thisComputer"),
-                        entry.path
-                    ),
+                    format!("{} · {source} · {}", entry.label, entry.path),
                 ),
                 RecentKind::SideCar => (
                     &launcher_theme::SIDECAR,

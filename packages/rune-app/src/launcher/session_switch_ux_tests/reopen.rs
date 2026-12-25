@@ -134,3 +134,49 @@ fn reopened(in_background: bool) {
         assert_eq!(rt.state.draft.text, "typed before the restart");
     });
 }
+
+/// The connection to a saved server survives its restart: the panels move to the folder's new ID.
+#[test]
+fn a_restarted_saved_server_moves_the_panels_to_the_reopened_folder() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.server_id = Some("ux-switch-fixture".into());
+        launcher.saved_server = Some(saved_server::Selection::fixture_connected(
+            serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "baseUrl": "https://studio.example",
+            }))
+            .unwrap(),
+            backend.clone(),
+            "ux-switch-fixture".into(),
+        ));
+        let project = launcher.project.clone().unwrap();
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        state.workspace = Some(ui);
+        crate::workspace::opened(&mut state, &project);
+        crate::workspace::bound_with_adopt(&mut state, &initial, false);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        open(&mut rt, start, "ses-warm").await;
+
+        rt.state.draft = TextEdit::new("typed before the restart");
+        gates.restarted.store(true, Ordering::SeqCst);
+        rt.update(|s, _| {
+            let launcher = s.screen.launcher_mut().unwrap();
+            launcher.lose_saved_server_project();
+        });
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        while folder(&rt) != Some("reopened") || !opened(&rt, "ses-warm") {
+            assert!(Instant::now() < deadline, "the folder was not opened again");
+            frame(&mut rt, start).await;
+        }
+        assert_eq!(rt.state.files.as_ref().unwrap().workspace_id(), "reopened");
+        assert_eq!(rt.state.draft.text, "typed before the restart");
+    });
+}
