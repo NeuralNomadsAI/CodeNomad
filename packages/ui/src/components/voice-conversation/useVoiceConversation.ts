@@ -1,8 +1,10 @@
 import { onCleanup } from "solid-js"
 import { voiceConversationStore } from "./store"
-import { RealtimeVoiceClient, setOnPlaybackQueueEmpty, clearAudioQueue } from "../../lib/realtime-voice"
+import { ConversationRecorder } from "../../lib/conversation-recorder"
+import { RealtimeVoiceClient, setConversationRecorder, setOnPlaybackQueueEmpty, clearAudioQueue } from "../../lib/realtime-voice"
 import { DEFAULT_CONVERSATION_VOICE, conversationVoiceRequest } from "../../lib/conversation-voice"
 import { createUtteranceCollector } from "./utterance-collector"
+import { tGlobal } from "../../lib/i18n"
 import { loadSpeechCapabilities } from "../../stores/speech"
 import { showToastNotification } from "../../lib/notifications"
 import {
@@ -26,14 +28,16 @@ import type {
  *
  * Integrates with:
  *  - RealtimeVoiceClient (WS → OpenAI Realtime API)
- *  - MediaRecorder (session recording → Vercel Blob)
+ *  - ConversationRecorder (both sides → CodeNomad server)
  */
 export function useVoiceConversation(options: VoiceConversationOptions): VoiceConversationApi {
   let client: RealtimeVoiceClient | null = null
-  let recordingChunks: BlobPart[] = []
-  let mediaRecorder: MediaRecorder | null = null
+  let recorder: ConversationRecorder | null = null
+  let recordedSessionId: string | undefined
   let recordingTimer: ReturnType<typeof setInterval> | null = null
   let responseInProgress = false
+  /** Changes when a conversation ends, so that one still starting can tell. */
+  let conversation = 0
   const utterances = createUtteranceCollector((text) => {
     options.onTranscript?.({ id: crypto.randomUUID(), role: "user", text, timestamp: Date.now() })
   })
@@ -44,6 +48,9 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
     const { state } = voiceConversationStore
     if (state() !== "idle" && state() !== "error") return
 
+    // Left over from a conversation that failed
+    endSession()
+    const starting = conversation
     voiceConversationStore.setState("connecting")
     voiceConversationStore.setLastError(null)
 
@@ -55,6 +62,11 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
 
       // 3. Get microphone permission early (so we fail fast)
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Ended while the user was being asked for the microphone
+      if (starting !== conversation) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
 
       // 4. Skip conversation-mode TTS — the Realtime API produces native audio
       //    output. Enabling the separate conversation-speech TTS (which reads
@@ -64,24 +76,29 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
       // 5. Create RealtimeVoiceClient with custom callbacks
       const { engine, voice } = conversationVoiceRequest(options.voice?.() ?? DEFAULT_CONVERSATION_VOICE)
       utterances.nextUtterance()
-      client = new RealtimeVoiceClient(
+      const current: RealtimeVoiceClient = new RealtimeVoiceClient(
         options.instanceId,
         // onStateChange
         (newState) => {
+          if (client !== current) return
           // The server may still report on the reply that pausing cancelled
           if (voiceConversationStore.state() === "paused") return
           // Map RealtimeVoiceState to our VoiceConversationState
           switch (newState) {
             case "idle":
+              // The connection is gone
+              endSession()
               voiceConversationStore.setState("idle")
               break
             case "connected":
               // Agent done speaking — listening will re-trigger via playback callback
               break
             case "recording":
+              recorder?.resume()
               voiceConversationStore.setState("listening")
               break
             case "speaking":
+              recorder?.resume()
               voiceConversationStore.setState("speaking")
               responseInProgress = true
               utterances.flush()
@@ -95,7 +112,8 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         },
         // onTranscript — receives ASR text or agent text deltas
         (text, speaker) => {
-          const finished = utterances.add(text, speaker, client?.engine ?? engine)
+          if (client !== current) return
+          const finished = utterances.add(text, speaker, current.engine)
           if (finished && !responseInProgress) {
             responseInProgress = true
             stopCaptureForAgentResponse()
@@ -103,7 +121,10 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         },
         // onError
         (message: string) => {
+          if (client !== current) return
           utterances.flush()
+          // Until it recovers, as it can by falling back to another engine
+          recorder?.pause()
           voiceConversationStore.setLastError(message)
           voiceConversationStore.setState("error")
           showToastNotification({ title: "Voice conversation failed", message, variant: "error", duration: 8000 })
@@ -111,6 +132,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         engine,
         voice,
       )
+      client = current
 
       // 6. Register playback-empty callback for VAD loop
       setOnPlaybackQueueEmpty(() => {
@@ -121,15 +143,16 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         startCaptureAfterAgentResponse()
       })
 
-      // 7. Start MediaRecorder for session recording
-      startSessionRecording(stream)
-
-      // 8. Release the mic stream (client will re-acquire via getUserMedia)
+      // 7. Release the mic stream (client will re-acquire via getUserMedia)
       stream.getTracks().forEach((t) => t.stop())
 
+      // 8. Record what the client captures and plays
+      startSessionRecording()
+
       // 9. Start the voice session
-      await client.startRecording()
+      await current.startRecording()
     } catch (err) {
+      if (starting !== conversation) return
       const message = err instanceof Error ? err.message : "Failed to start voice conversation"
       voiceConversationStore.setLastError(message)
       voiceConversationStore.setState("error")
@@ -156,11 +179,13 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
   function pauseConversation() {
     voiceConversationStore.setState("paused")
     client?.pause()
+    recorder?.pause()
   }
 
   function resumeConversation() {
     if (voiceConversationStore.state() === "paused") {
       voiceConversationStore.setState("listening")
+      recorder?.resume()
       responseInProgress = false
       utterances.nextUtterance()
       startCaptureAfterAgentResponse()
@@ -168,27 +193,28 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
   }
 
   async function stopConversation(): Promise<void> {
-    utterances.flush()
-    // Stop MediaRecorder and upload recording
-    await finalizeRecording()
-
-    // Disconnect realtime voice
-    if (client) {
-      client.disconnect()
-      client = null
-    }
+    endSession()
 
     // Disable conversation mode
     if (isConversationModeEnabled(options.instanceId)) {
       toggleConversationMode(options.instanceId)
     }
 
-    // Cleanup
-    setOnPlaybackQueueEmpty(null)
-    clearAudioQueue()
-    responseInProgress = false
-
     voiceConversationStore.setState("idle")
+  }
+
+  /** Disconnect, microphone first, and save the recording in the background. */
+  function endSession() {
+    conversation++
+    utterances.flush()
+    const ended = client
+    client = null
+    if (ended) {
+      setOnPlaybackQueueEmpty(null)
+      ended.disconnect()
+      responseInProgress = false
+    }
+    void finalizeRecording()
   }
 
   // ── Interruption (user clicks during speaking) ──
@@ -206,51 +232,38 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
 
   // ── Session recording ──
 
-  function startSessionRecording(stream: MediaStream) {
-    recordingChunks = []
+  function startSessionRecording() {
+    // A draft has no session yet, so nothing could find its recording again
+    if (!options.sessionId || options.sessionId === "__no_session_draft__") return
+    recordedSessionId = options.sessionId
+    voiceConversationStore.setRecordingDuration(0)
     try {
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : "audio/webm"
-      mediaRecorder = new MediaRecorder(stream, { mimeType })
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) recordingChunks.push(e.data)
-      }
-      mediaRecorder.start()
+      const started = new ConversationRecorder()
+      recorder = started
+      setConversationRecorder(started)
       voiceConversationStore.setIsRecording(true)
-
-      const startTime = Date.now()
       recordingTimer = setInterval(() => {
-        voiceConversationStore.setRecordingDuration((Date.now() - startTime) / 1000)
+        voiceConversationStore.setRecordingDuration(started.durationMs / 1000)
       }, 1000)
     } catch (err) {
+      // The conversation goes on without a recording
       console.error("[useVoiceConversation] Failed to start recording:", err)
     }
   }
 
-  function stopSessionRecording() {
-    if (mediaRecorder && mediaRecorder.state !== "inactive") {
-      mediaRecorder.stop()
-    }
-    if (recordingTimer) {
-      clearInterval(recordingTimer)
-      recordingTimer = null
-    }
-    voiceConversationStore.setIsRecording(false)
-  }
-
   async function finalizeRecording() {
-    stopSessionRecording()
+    const ended = recorder
+    if (!ended) return
+    recorder = null
+    setConversationRecorder(null)
+    if (recordingTimer) clearInterval(recordingTimer)
+    recordingTimer = null
+    voiceConversationStore.setIsRecording(false)
 
-    if (recordingChunks.length === 0 || !options.sessionId) return
-
-    const blob = new Blob(recordingChunks, { type: "audio/webm" })
-    // The store ticks in seconds for the on-screen counter; the wire and the
-    // TokiDAPPAudioRecording.durationMs column are milliseconds. Convert here
-    // rather than at the route — the portal's recorder already posts ms, so the
-    // endpoint must not have to guess which unit a given client meant.
-    const duration = voiceConversationStore.recordingDuration()
-    const durationMs = Math.round(duration * 1000)
+    const sessionId = recordedSessionId
+    const recording = await ended.stop().catch(() => null)
+    if (!recording || !sessionId) return
+    const { audio, durationMs } = recording
 
     try {
       // Step 1: Upload raw audio to CodeNomad server
@@ -258,10 +271,10 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         method: "POST",
         headers: {
           "Content-Type": "audio/webm",
-          "X-Session-Id": options.sessionId ?? "",
+          "X-Session-Id": sessionId,
           "X-Duration": durationMs.toString(),
         },
-        body: blob,
+        body: audio,
       })
       if (!audioRes.ok) throw new Error(`Audio upload failed: ${audioRes.status}`)
       const { blobUrl } = await audioRes.json()
@@ -272,7 +285,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           blobUrl,
-          sessionId: options.sessionId,
+          sessionId,
           duration: durationMs.toString(),
         }),
       })
@@ -282,7 +295,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
 
       voiceConversationStore.addRecording({
         id: data.id,
-        sessionId: options.sessionId ?? "",
+        sessionId,
         blobUrl: data.blobUrl,
         durationMs,
         transcript: "",
@@ -290,6 +303,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
       })
     } catch (err) {
       console.error("[useVoiceConversation] Failed to upload recording:", err)
+      showToastNotification({ message: tGlobal("voiceConversation.error.upload"), variant: "error" })
     }
   }
 
@@ -314,12 +328,10 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
   // ── Cleanup on component unmount ──
 
   onCleanup(() => {
-    stopSessionRecording()
-    setOnPlaybackQueueEmpty(null)
-    if (client) {
-      client.disconnect()
-      client = null
-    }
+    const wasActive = client !== null
+    endSession()
+    // The state is shared: the next prompt would show a conversation that has ended
+    if (wasActive) voiceConversationStore.setState("idle")
   })
 
   return {

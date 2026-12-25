@@ -31,7 +31,8 @@ export function registerRecordingRoutes(app: FastifyInstance, starGuardJwtHandle
 
   app.register(async (instance) => {
     // Accept raw audio/webm body without breaking JSON parser on parent scope.
-    instance.addContentTypeParser("audio/webm", { parseAs: "buffer" }, (_req, body, done) => done(null, body))
+    // The default limit of 1 MB is only a few minutes of speech.
+    instance.addContentTypeParser("audio/webm", { parseAs: "buffer", bodyLimit: 200 * 1024 * 1024 }, (_req, body, done) => done(null, body))
 
     // Upload raw audio → returns { blobUrl }
     instance.post("/api/tokidapp/recordings/audio", async (request, reply) => {

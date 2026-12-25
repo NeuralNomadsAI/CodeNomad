@@ -124,3 +124,15 @@ test("a generated file keeps only the last part of its name", async () => {
   expect(generated).toHaveLength(16)
   for (const file of generated) expect(path.dirname(file)).toEndWith(path.join("public", "generated"))
 })
+
+test("a voice conversation of many minutes can be saved and played back", async () => {
+  const { registerRecordingRoutes } = await import("../routes/tokidapp-uploads")
+  const app = Fastify()
+  registerRecordingRoutes(app)
+  const audio = Buffer.alloc(5 * 1024 * 1024, 1)
+  const saved = await app.inject({ method: "POST", url: "/api/tokidapp/recordings/audio", headers: { "content-type": "audio/webm" }, payload: audio })
+  expect(saved.statusCode).toBe(200)
+  const played = await app.inject({ method: "GET", url: saved.json().blobUrl })
+  expect(played.rawPayload.length).toBe(audio.length)
+  await app.close()
+})

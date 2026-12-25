@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { after, beforeEach, describe, it } from "node:test"
 
-import { RealtimeVoiceClient, enqueueAudioChunk, setOnPlaybackQueueEmpty } from "./realtime-voice"
+import type { ConversationRecorder } from "./conversation-recorder"
+import { RealtimeVoiceClient, enqueueAudioChunk, setConversationRecorder, setOnPlaybackQueueEmpty } from "./realtime-voice"
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 const saved = Object.fromEntries(["WebSocket", "AudioContext", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
@@ -141,5 +142,27 @@ describe("pausing a voice conversation", () => {
     assert.equal(drained, 1)
     setOnPlaybackQueueEmpty(null)
     client.disconnect()
+  })
+
+  it("hands the microphone and what is played to the recorder, and not while paused", async () => {
+    const log: string[] = []
+    setConversationRecorder({
+      setMicrophone: (stream: MediaStream | null) => log.push(stream ? "microphone on" : "microphone off"),
+      playReply: () => log.push("reply"),
+      stopReply: () => log.push("reply cut"),
+    } as unknown as ConversationRecorder)
+    await ready()
+    const audio = { type: "audio", data: Buffer.from([0, 0, 1, 0]).toString("base64") }
+    socket.receive(audio)
+    await settle()
+    client.pause()
+    socket.receive(audio)
+    await settle()
+    assert.deepEqual(log, ["microphone on", "reply", "microphone off", "reply cut"])
+    await client.startRecording()
+    await ready()
+    assert.equal(log[log.length - 1], "microphone on")
+    client.disconnect()
+    setConversationRecorder(null)
   })
 })
