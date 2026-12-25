@@ -103,6 +103,9 @@ pub(super) struct Remote {
     disabled_info_open: bool,
     previews_info_open: bool,
     approval_draft: approval::Draft,
+    /// The pairing requests of a selected saved server.
+    approval: approval::Approval,
+    approval_recheck: Option<Recheck>,
     rename_draft: Option<(String, TextEdit)>,
     direct_origin: Option<String>,
     direct_origin_open: bool,
@@ -383,16 +386,12 @@ impl Remote {
         self.direct_origin
             .as_deref()
             .or_else(|| {
-                self.server
-                    .is_local()
-                    .then(|| self.direct.recommended_origin())
-                    .flatten()
-                    .filter(|origin| {
-                        status
-                            .direct_origins
-                            .iter()
-                            .any(|entry| entry.as_str() == *origin)
-                    })
+                self.direct.recommended_origin().filter(|origin| {
+                    status
+                        .direct_origins
+                        .iter()
+                        .any(|entry| entry.as_str() == *origin)
+                })
             })
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }

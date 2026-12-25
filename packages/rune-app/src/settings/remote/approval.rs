@@ -25,6 +25,8 @@ pub(in crate::settings) struct Approval {
     dirty: bool,
     read_failed: bool,
     flight: Option<Receiver<(Option<Error>, Result<Snapshot, Error>)>>,
+    /// The read in flight repeats a confirmed one: a decision does not wait for it.
+    quiet: bool,
     error: Option<Error>,
     notified: Option<String>,
 }
@@ -143,6 +145,7 @@ impl Approval {
         decision: Option<(String, Option<String>)>,
     ) {
         self.dirty = false;
+        self.quiet = false;
         let (out, input) = bounded(1);
         self.flight = Some(input);
         let (backend, wake) = (backend.clone(), wake.clone());
@@ -160,11 +163,22 @@ impl Approval {
         });
     }
 
+    pub(super) fn reread(&mut self, wake: &Waker) {
+        if self.online
+            && !self.dirty
+            && self.flight.is_none()
+            && let Some(backend) = self.backend.clone()
+        {
+            self.load(&backend, wake, None);
+            self.quiet = true;
+        }
+    }
+
     fn ready(&self, backend: &Backend, id: &str) -> bool {
         self.owner.as_ref() == Some(&stamp(backend))
             && !self.dirty
             && !self.read_failed
-            && self.flight.is_none()
+            && (self.flight.is_none() || self.quiet)
             && self.online
             && self
                 .snapshot
@@ -200,6 +214,7 @@ fn pending_card<S: 'static>(
     let ready = prefs.can_retry() && !prefs.transport_lost() && state.ready(backend, &pending.id);
     let id = pending.id.clone();
     let owner = stamp(backend);
+    let selected = !remote.server.is_local();
     let edit_id = id.clone();
     let empty = TextEdit::default();
     let code = if remote.approval_draft.id == id {
@@ -241,15 +256,22 @@ fn pending_card<S: 'static>(
             };
             remote.approval_draft = Draft::default();
             let mut prefs = shared.borrow_mut();
-            if prefs.can_retry()
-                && !prefs.transport_lost()
-                && let (Some(backend), Some(wake)) = (
-                    prefs.device_approval.backend.clone(),
-                    prefs.main_wake.clone(),
-                )
+            let online = prefs.can_retry() && !prefs.transport_lost();
+            let wake = prefs
+                .window_wake
+                .clone()
+                .filter(|_| selected)
+                .or_else(|| prefs.main_wake.clone());
+            let approval = if selected {
+                &mut remote.approval
+            } else {
+                &mut prefs.device_approval
+            };
+            if online
+                && let (Some(backend), Some(wake)) = (approval.backend.clone(), wake)
                 && stamp(&backend) == owner
             {
-                prefs.device_approval.decide(&backend, &wake, &id, code);
+                approval.decide(&backend, &wake, &id, code);
             }
         };
         if approve {
@@ -281,6 +303,15 @@ fn pending_card<S: 'static>(
     )
 }
 
+/// The selected server's requests. With the app's own one selected, those this window watches.
+pub(super) fn shown<'a>(remote: &'a super::Remote, prefs: &'a Preferences) -> &'a Approval {
+    if remote.server.is_local() {
+        &prefs.device_approval
+    } else {
+        &remote.approval
+    }
+}
+
 pub(super) fn inline_view<S: 'static>(
     remote: &super::Remote,
     shared: &Rc<RefCell<Preferences>>,
@@ -288,7 +319,7 @@ pub(super) fn inline_view<S: 'static>(
     edit: fn(&mut S) -> &mut super::Remote,
 ) -> Vec<El> {
     let prefs = shared.borrow();
-    let state = &prefs.device_approval;
+    let state = shown(remote, &prefs);
     if state.saved_name.is_some() {
         return Vec::new();
     }
@@ -314,7 +345,7 @@ pub(super) fn view<S: 'static>(
     edit: fn(&mut S) -> &mut super::Remote,
 ) -> Option<El> {
     let prefs = shared.borrow();
-    let state = &prefs.device_approval;
+    let state = shown(remote, &prefs);
     let backend = state.backend.as_ref()?;
     let mut list = col()
         .full_width()
