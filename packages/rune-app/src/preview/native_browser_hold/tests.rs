@@ -1,17 +1,13 @@
 use std::time::Duration;
 
-use codenomad_client::{
-    bounded,
-    http::random_uuid_v4,
-    native_browser::{Elsewhere, HoldState},
-};
+use codenomad_client::{bounded, http::random_uuid_v4};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
-    sync::{Notify, watch},
+    sync::watch,
 };
 
-use super::lease::{Link, RENEW, hold_retry_delay, maintain, serve, serve_retry_delay};
+use super::lease::{RENEW, hold_retry_delay, maintain, serve, serve_retry_delay};
 use super::{ViewHold, docked_target, sync, target};
 use crate::{State, backend::Backend, platform};
 
@@ -121,8 +117,7 @@ fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
     );
     sync(&mut s);
     let (_, hold) = s.preview.native_browser_hold.0.first().unwrap();
-    let state = hold.0.as_ref().unwrap().status.borrow().clone();
-    assert_eq!((state.idle, state.has_preview), (true, false));
+    assert_eq!(*hold.0.as_ref().unwrap().status.borrow(), (true, false));
     assert!(s.preview.owners.get(session).is_some());
 
     let mut next = target(&s).unwrap();
@@ -140,21 +135,21 @@ fn retargeting_one_hold_releases_its_old_binding() {
         let mut s = shown(&format!("http://{}/", listener.local_addr().unwrap()));
         let mut first = target(&s).unwrap();
         let mut hold = ViewHold::default();
-        hold.sync(Some(first.clone()), None, HoldState::default(), &s.wake);
+        hold.sync(Some(first.clone()), None, (false, false));
         let (put, body) = request(&listener).await;
         assert_eq!(body["sessionId"], "ses_first");
         let old = put.strip_prefix("PUT ").unwrap();
         s.stream_offline = true;
-        hold.sync(target(&s), None, HoldState::default(), &s.wake);
+        hold.sync(target(&s), None, (false, false));
         assert_eq!(request(&listener).await.0, format!("DELETE {old}"));
 
         s.stream_offline = false;
-        hold.sync(target(&s), None, HoldState::default(), &s.wake);
+        hold.sync(target(&s), None, (false, false));
         let (put, _) = request(&listener).await;
         first.session = "ses_second".into();
         crate::workspace::bound(&mut s, &first);
         s.composer.picker.bind(first);
-        hold.sync(target(&s), None, HoldState::default(), &s.wake);
+        hold.sync(target(&s), None, (false, false));
         let (a, b) = (request(&listener).await, request(&listener).await);
         assert!([&a.0, &b.0].contains(&&put.replacen("PUT ", "DELETE ", 1)));
         assert_eq!(
@@ -164,7 +159,7 @@ fn retargeting_one_hold_releases_its_old_binding() {
 
         s.screen.launcher_mut().unwrap().connection =
             Some(Backend::unauthenticated("https://remote.invalid/").unwrap());
-        hold.sync(target(&s), None, HoldState::default(), &s.wake);
+        hold.sync(target(&s), None, (false, false));
         assert!(request(&listener).await.0.starts_with("DELETE "));
         s.screen.show_launcher();
         assert!(target(&s).is_none());
@@ -269,7 +264,7 @@ fn a_saved_server_project_is_held_behind_the_local_relay() {
         s.composer.picker.bind(relayed);
 
         let mut hold = ViewHold::default();
-        hold.sync(target(&s), None, HoldState::default(), &s.wake);
+        hold.sync(target(&s), None, (false, false));
         let (put, body) = request(&listener).await;
         assert!(
             put.starts_with("PUT /api/backends/a/api/native-browser/holds/"),
@@ -289,28 +284,14 @@ fn lease_renews_with_same_id_and_waits_for_the_last_put_before_release() {
         )))
         .unwrap();
         let (tx, rx) = bounded(1);
-        let (priority, status) = watch::channel(HoldState {
-            has_preview: true,
-            ..Default::default()
-        });
-        let link = Link {
-            status,
-            answer: watch::channel(Default::default()).0,
-            renew: Default::default(),
-            wake: std::sync::Arc::new(|| {}),
-        };
+        let (priority, status) = watch::channel((false, true));
         let id = random_uuid_v4().unwrap();
         let task = tokio::spawn(async move {
-            maintain(&backend, &id, rx, Duration::from_millis(50), link).await
+            maintain(&backend, &id, rx, Duration::from_millis(50), status).await
         });
         let put = request(&listener).await;
         assert_eq!(request(&listener).await, put);
-        priority
-            .send(HoldState {
-                idle: true,
-                ..Default::default()
-            })
-            .unwrap();
+        priority.send((true, false)).unwrap();
         let (renew, body) = request(&listener).await;
         assert_eq!(renew, put.0);
         assert_eq!(
@@ -378,83 +359,6 @@ fn closing_window_sends_release_before_returning() {
 }
 
 #[test]
-fn a_preview_moves_to_the_computer_that_asks_and_closes_on_the_other() {
-    use super::super::{MAIN_WINDOW_ID, active_tab_key, session, toggle_active_session};
-    const SESSION: &str = "ses_first";
-    let office = || {
-        Some(Elsewhere {
-            computer: "OFFICE".into(),
-            url: "http://localhost:4100/shop".into(),
-            title: "Shop".into(),
-        })
-    };
-    let mut s = shown("http://127.0.0.1:9/");
-    let backend = target(&s).unwrap();
-    let holds = &mut s.preview.native_browser_hold;
-    holds.seed_passive_hold_for_test("tab", backend);
-    holds.answer_for_test(SESSION, None, office());
-    let mut rt = rune::Runtime::new(
-        s,
-        |_, _| rune::el(),
-        (960.0, 640.0),
-        rune::Env::new(true, 1.0),
-    );
-
-    // Opening the preview offers the other computer's instead of starting a second one.
-    rt.update(toggle_active_session);
-    let preview = &rt.state.preview;
-    assert!(super::super::is_showing_for_active_session(&rt.state));
-    assert!(preview.owners.get(SESSION).is_none());
-    // The offer leaves with the page it stands for.
-    let holds = &mut rt.state.preview.native_browser_hold;
-    holds.answer_for_test(SESSION, None, None);
-    session::follow_other_computer(&mut rt.state);
-    assert!(!super::super::is_showing_for_active_session(&rt.state));
-
-    let holds = &mut rt.state.preview.native_browser_hold;
-    holds.answer_for_test(SESSION, None, office());
-    rt.update(toggle_active_session);
-    rt.update(session::open_here);
-    let preview = &rt.state.preview;
-    assert_eq!(
-        preview.sessions[SESSION].target_url,
-        "http://localhost:4100/shop"
-    );
-    let owner = preview.owners.get(SESSION).unwrap();
-    assert_eq!(owner.window, MAIN_WINDOW_ID);
-    assert_eq!(owner.instance_id, active_tab_key(&rt.state));
-    let opened = owner.opened;
-    // The other computer keeps its page until this one can show it.
-    let reported = |s: &State| super::reconcile::state(s, SESSION, true, true).page;
-    assert_eq!(reported(&rt.state).unwrap().opened, opened);
-    let entry = |s: &mut State, error| s.preview.sessions.get_mut(SESSION).unwrap().error = error;
-    entry(&mut rt.state, Some("previews off".into()));
-    assert!(reported(&rt.state).is_none());
-    entry(&mut rt.state, None);
-
-    // The answer to an earlier renewal does not close the page that just opened here.
-    session::follow_other_computer(&mut rt.state);
-    assert!(rt.state.preview.owners.get(SESSION).is_some());
-    let holds = &mut rt.state.preview.native_browser_hold;
-    holds.answer_for_test(SESSION, Some(opened), office());
-    session::follow_other_computer(&mut rt.state);
-    assert!(rt.state.preview.owners.get(SESSION).is_none());
-    assert!(!super::super::is_showing_for_active_session(&rt.state));
-}
-
-#[test]
-fn only_a_link_to_the_other_computer_itself_opens_in_the_preview() {
-    use super::super::host_link;
-    let mut s = shown("http://127.0.0.1:9/");
-    let link = "http://localhost:4100/shop";
-    assert_eq!(host_link(&s, link), None);
-    s.screen.launcher_mut().unwrap().connection =
-        Some(Backend::unauthenticated("https://office.test/").unwrap());
-    assert_eq!(host_link(&s, link).as_deref(), Some(link));
-    assert_eq!(host_link(&s, "https://example.org/"), None);
-}
-
-#[test]
 fn hold_and_serve_back_off_and_cancel_promptly() {
     assert_eq!(hold_retry_delay(RENEW, 0), Duration::from_secs(15));
     assert_eq!(hold_retry_delay(RENEW, 1), Duration::from_secs(15));
@@ -483,9 +387,7 @@ fn hold_and_serve_back_off_and_cancel_promptly() {
         let id = random_uuid_v4().unwrap();
         let serve_backend = backend.clone();
         let serve_id = id.clone();
-        let task = tokio::spawn(async move {
-            serve(&serve_backend, &serve_id, rx, None, &Notify::new()).await
-        });
+        let task = tokio::spawn(async move { serve(&serve_backend, &serve_id, rx, None).await });
         // Reply with 500 so `serve` enters its 500ms backoff sleep.
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut buf = [0u8; 2048];

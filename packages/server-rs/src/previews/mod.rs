@@ -381,11 +381,6 @@ async fn remove(State(app): State<Shared>, Path(token): Path<String>) -> Result<
     Ok(Status::NO_CONTENT)
 }
 
-/// Whether an address means another machine on another computer.
-pub(crate) fn names_this_computer(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| url.host_str().is_some_and(proxy::loopback_host))
-}
-
 fn id(value: &str) -> Option<Uuid> {
     let token = value.parse::<Uuid>().ok()?;
     (token.hyphenated().to_string() == value).then_some(token)

@@ -216,7 +216,7 @@ fn navigation_redirects_stay_under_the_issued_preview_capability() {
         assert!(!response(location).contains_key(header::LOCATION));
     }
 }
-pub(super) fn loopback_host(host: &str) -> bool {
+fn loopback_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     matches!(host, "localhost" | "0.0.0.0" | "::")
         || host.ends_with(".localhost")

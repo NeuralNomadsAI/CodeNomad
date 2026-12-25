@@ -35,7 +35,6 @@ pub(super) struct Window {
     notify: Notify,
     ended: CancellationToken,
     has_preview: AtomicBool,
-    renew: AtomicBool,
     last_used: AtomicU64,
 }
 
@@ -66,11 +65,6 @@ impl Window {
             probe.report_ownership = false;
         }
         self.has_preview.store(has_preview, Ordering::Release);
-    }
-
-    pub(super) fn ask_renewal(&self) {
-        self.renew.store(true, Ordering::Release);
-        self.notify.notify_one();
     }
 
     pub(super) fn last_used(&self) -> u64 {
@@ -112,7 +106,7 @@ impl Window {
         }
     }
 
-    pub(super) async fn next(&self) -> Option<Value> {
+    async fn next(&self) -> Option<Value> {
         tokio::time::timeout(POLL, async {
             loop {
                 let notified = self.notify.notified();
@@ -122,9 +116,6 @@ impl Window {
                 if let Some(request) = self.pending.lock().unwrap().as_mut().and_then(|pending| pending.request.take())
                 {
                     return Some(request);
-                }
-                if self.renew.swap(false, Ordering::AcqRel) {
-                    return Some(json!({ "renew": true }));
                 }
                 tokio::select! {
                     biased;

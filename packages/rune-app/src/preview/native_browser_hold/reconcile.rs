@@ -1,10 +1,7 @@
 //! Target resolution and session-hold reconciliation across connected project tabs.
 use std::time::Instant;
 
-use codenomad_client::{
-    http::is_loopback_http_url,
-    native_browser::{HoldState, Page},
-};
+use codenomad_client::http::is_loopback_http_url;
 
 use super::{ViewHold, same_target};
 use crate::{State, backend::Backend};
@@ -86,37 +83,7 @@ pub(in crate::preview) fn docked_target(
     None
 }
 
-/// What the server learns of this window's hold on `session`. Its page counts once it can show:
-/// until then, another computer keeps the one it has.
-pub(super) fn state(s: &State, session: &str, idle: bool, has_preview: bool) -> HoldState {
-    use super::super::{detached, native_browser_views};
-    let shown = super::super::active_session_id(s).as_deref() == Some(session);
-    let preview = s
-        .preview
-        .owners
-        .get(session)
-        .zip(s.preview.sessions.get(session))
-        .filter(|(_, entry)| has_preview && entry.error.is_none() && entry.can_navigate_resolved());
-    HoldState {
-        idle,
-        has_preview,
-        watched: shown.then(rune::last_input).flatten(),
-        page: preview.map(|(owner, entry)| Page {
-            url: entry.target_url.clone(),
-            title: if detached::is_detached(s, session) {
-                s.preview.detached.as_ref().map(|d| &d.platform)
-            } else {
-                native_browser_views::platform(s, session)
-            }
-            .and_then(|host| host.webview()?.title())
-            .unwrap_or_default(),
-            opened: owner.opened,
-        }),
-    }
-}
-
 pub(crate) fn sync(s: &mut State) {
-    super::super::session::follow_other_computer(s);
     super::super::detached::sync_authority(s);
     let delivery = s
         .preview
@@ -219,8 +186,7 @@ pub(crate) fn sync(s: &mut State) {
                             && same_target(&scoped_backend(project, &backend.session), &backend)
                     })
             });
-        let state = state(s, &backend.session, idle, has_preview);
-        hold.sync(Some(backend), delivery.clone(), state, &s.wake);
+        hold.sync(Some(backend), delivery.clone(), (idle, has_preview));
         next.push((tab, hold));
     }
     s.preview.native_browser_hold.0 = next;
