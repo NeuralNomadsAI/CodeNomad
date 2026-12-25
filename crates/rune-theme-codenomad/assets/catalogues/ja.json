@@ -1191,7 +1191,7 @@
   "markdown.codeBlock.wrap.disable": "折り返しを無効にする",
   "markdown.codeBlock.wrap.enable": "折り返しを有効にする",
   "markdown.copy": "コピー",
-  "markdown.link.fileOpens": "ファイルのプレビューで開きます。Ctrl+クリック（macOS では ⌘+クリック）または中クリックでブラウザーで開きます。",
+  "markdown.link.fileOpens": "ファイルのプレビューで開きます。",
   "markdown.link.openMissing": "見つかりません: {path}",
   "markdown.link.pathOpens": "ファイルのプレビューで表示できる場合はそこで開き、それ以外はシステムで開きます。Ctrl+クリック（macOS では ⌘+クリック）または中クリックでシステムで開きます。",
   "markdown.link.previewOpens": "Web プレビューで開きます。Ctrl+クリック（macOS では ⌘+クリック）または中クリックでブラウザーで開きます。",

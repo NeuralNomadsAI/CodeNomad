@@ -1191,7 +1191,7 @@
   "markdown.codeBlock.wrap.disable": "Disable word wrap",
   "markdown.codeBlock.wrap.enable": "Enable word wrap",
   "markdown.copy": "Copy",
-  "markdown.link.fileOpens": "Opens in the file preview. Ctrl+click (⌘-click on macOS) or middle-click opens it in your browser.",
+  "markdown.link.fileOpens": "Opens in the file preview.",
   "markdown.link.openMissing": "Not found: {path}",
   "markdown.link.pathOpens": "Opens in the file preview when it can show it, otherwise with your system. Ctrl+click (⌘-click on macOS) or middle-click opens it with your system.",
   "markdown.link.previewOpens": "Opens in the web preview. Ctrl+click (⌘-click on macOS) or middle-click opens it in your browser.",
