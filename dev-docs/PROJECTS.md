@@ -159,26 +159,28 @@ lists the host's own projects.
    occupied, [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
    needs room for another tab.
 
-**Why can native Retry take two clicks?** Trace one tab with an open
-conversation, an agent and no pending send, permission write or launcher job.
+**When does a saved server's folder reopen on its own?** Trace one tab with
+an open conversation, an agent and no pending send, permission write or
+launcher job. The missing workspace surfaces in one of two ways:
 
-- **Absence already known.** After a connection loss and a failed history
-  read, the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
-  can confirm absence and emit `WorkspaceMissing`. The [native handler](../packages/rune-app/src/chat/events/connection.rs)
-  marks the agent's scope missing and sets `Failed`. With a connection
-  and no sign-in required, **Retry** can now reopen the folder directly.
-- **Absence discovered on Retry.** The first click [reconnects the saved
-  server](../packages/rune-app/src/launcher/saved_server/connect.rs).
-  For an open project, the [reauthentication path](../packages/rune-app/src/launcher/poll.rs)
-  sees the missing ID, marks the scope missing and returns to `Failed`.
-  The second click requests the new workspace.
+- After a connection loss and a failed history read, the
+  [reader](../crates/codenomad-client/src/recovery/reader/sync.rs) confirms
+  absence and emits `WorkspaceMissing` to the
+  [native handler](../packages/rune-app/src/chat/events/connection.rs).
+- After a [reconnection to the saved
+  server](../packages/rune-app/src/launcher/saved_server/connect.rs), the
+  [reauthentication path](../packages/rune-app/src/launcher/poll.rs) no longer
+  sees the ID.
+
+Either way [`reopen_lost`](../packages/rune-app/src/launcher/poll.rs) requests a
+new workspace. An ID announced by `workspace.stopped` waits for **Retry**.
 
 [`reopen_missing`](../packages/rune-app/src/launcher/projects.rs) captures
 the active tab. Given an expected installation ID, `restore_on` [reads the
 server ID](../crates/codenomad-client/src/catalog/meta.rs) again before
 creating the workspace. A mismatch stops the open; an unauthorized relay
 result requests sign-in. The [native tests](../packages/rune-app/src/launcher/tests/reauth.rs)
-start with an injected empty inventory. On the next Retry they check
+start with an injected empty inventory. On reopening they check
 `GET /api/meta` before `POST /api/workspaces` on a loopback server and
 verify `unsent prompt` under `ses-1` with and without a saved profile.
 
@@ -193,8 +195,11 @@ created after the restart remains intact.
 An empty tab presents Browse and Recent tabs. The server address and recent
 search fields sit above their independently scrolling lists. Browse retains
 the primary host's computers and paired devices while a server connects. The
-primary host owns the address field, Clone, Temporary tab, the version footer
-and the fixed `SideCars` shortcut. A source click changes `Recent tabs`;
+primary host owns the address field, the version footer and the fixed
+`SideCars` shortcut. A tab of a saved server works on that server: Clone,
+Temporary tab and the **New tab** launcher use its connection. Clone and
+Temporary tab appear when it advertises `workspace-clone` and
+`temporary-workspaces`. A source click changes `Recent tabs`;
 the server icon in its header reveals the name and address on demand.
 Each computer and server has a folder action. That action, `Ctrl+O`,
 re-clicking the active source or the empty-state browse button opens the native folder picker on desktop local hosts or
@@ -212,7 +217,9 @@ live backend record outside the window yields the Open elsewhere indicator.
 The triangle in the lower corner of **+** and the **+** context action
 open the searchable **New tab** launcher. With **+** focused, Down,
 Alt+Down, Menu and Shift+F10 also open it. It offers **Temporary** when
-available. Both Recent tabs and the New tab launcher exclude registered temporary folders
+available. In a tab of a saved server it lists that server's projects and
+SideCars, plus what this computer opened there, and opens them on that
+connection. Both Recent tabs and the New tab launcher exclude registered temporary folders
 (`packages/rune-app/src/shell/tab_strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
@@ -251,8 +258,8 @@ requires a complete record with a policy and path matching the key and a
 valid access timestamp
 (`packages/server-rs/src/settings/remote_project_history.rs`).
 The clone dialog suggests the repository name under the chosen parent, else
-the saved `lastCloneParent` or the parent of the most recent project folder.
-A typed destination is passed to the backend (`packages/rune-app/src/launcher/clone.rs`).
+the saved `lastCloneParent` (this computer only) or the parent of the most
+recent project folder. A typed destination is passed to the backend (`packages/rune-app/src/launcher/clone.rs`).
 
 ### Project occurrences
 
@@ -327,11 +334,13 @@ captures live state and stops if `busy` or `close_blocked` applies.
    the tab open. If the checks pass, ordinary close releases the workspace.
    Standalone **Keep** skips the close step.
 
-**Which host owns the folder?** The backend registers CodeNomad-created direct
+**Which host owns the folder?** The server of the tab on screen creates the
+folder and reconciles its temporary marks. Its backend registers CodeNomad-created direct
 children of `temporary-workspaces`. **Keep** unregisters the folder. For primary
 host scopes (`backend_id` absent, `external` or `web`), a successful response
 [records the folder and custom name](../packages/rune-app/src/launcher/menus/recent_folders.rs)
-on the original backend even if a saved server is now active.
+on the original backend even if a saved server is now active. For a saved
+server, the recent entry is recorded while its connection is still on screen.
 `temporary_not_temporary` skips the recents update.
 
 An unopened, inactive temporary tab can queue its close after restoration

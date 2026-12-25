@@ -43,8 +43,6 @@ use normalize::{
     speech_pairing,
 };
 pub(crate) use publish::publish_with_order;
-#[cfg(test)]
-use publish::sanitized;
 pub use routes::routes;
 #[cfg(test)]
 use routes::{RECENT_FOLDERS_REVISION, SERVER_PROFILES_REVISION, patch_state, read_state};

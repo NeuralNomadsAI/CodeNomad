@@ -346,6 +346,9 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         s.phase = Phase::Failed;
+        if let Some(l) = s.screen.launcher_mut() {
+            l.lose_saved_server_project();
+        }
     }
 }
 

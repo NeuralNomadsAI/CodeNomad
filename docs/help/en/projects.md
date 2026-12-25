@@ -14,7 +14,7 @@ In an empty tab, do one of these:
 
 To get an empty tab, choose **+** or press Ctrl+N (Cmd+N on macOS).
 
-When you choose a server under **Browse**, you see its folders, not those of your device. See [Open a remote project in a tab](remote-access.md#remote-project-tabs).
+When you choose a server under **Browse**, you see its folders, not those of your device. See [Open a remote project in a tab](remote-access.md#remote-project-tabs). **Clone repository** and **Temporary tab** then work on that server too.
 
 ### Clone a repository {#clone-repository}
 
@@ -31,7 +31,7 @@ The option **Remove the destination folder first if it already exists.** deletes
 
 ## Use the new tab launcher {#new-instance-launcher}
 
-To open a recent project or a SideCar without leaving your tab, right-click or long-press **+**, or click the small arrow in its corner. From the keyboard, focus **+** and press Alt+Down. Type to filter, use the arrow keys, then Enter. Esc closes the launcher.
+To open a recent project or a SideCar without leaving your tab, right-click or long-press **+**, or click the small arrow in its corner. From the keyboard, focus **+** and press Alt+Down. Type to filter, use the arrow keys, then Enter. Esc closes the launcher. In a tab of a saved server, it lists that server's projects and SideCars and opens them there.
 
 ## Give each conversation its own worktree {#select-create-worktree}
 
