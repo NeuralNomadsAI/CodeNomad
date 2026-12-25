@@ -21,6 +21,27 @@ fn selected_builtin_does_not_dispatch_an_identically_named_custom_command() {
 }
 
 #[test]
+fn commands_matched_by_name_come_before_those_matched_by_description() {
+    let mut rt = runtime();
+    let mut release = named("release");
+    release.description = "Commit and push".into();
+    let commands = &mut rt.state.composer.picker.commands.items;
+    commands.extend([release, named("telecom")].map(Item::Command));
+    rt.paste("/com");
+    rt.frame(0.0);
+    let names: Vec<_> = rt
+        .state
+        .composer
+        .picker
+        .entries
+        .iter()
+        .map(Item::label)
+        .collect();
+    assert_eq!(names[..2], ["compact", "telecom"]);
+    assert!(names[2..].contains(&"release"));
+}
+
+#[test]
 fn held_enter_completes_a_command_without_executing_it() {
     let mut rt = runtime();
     let (sender, receiver) = bounded(1);
