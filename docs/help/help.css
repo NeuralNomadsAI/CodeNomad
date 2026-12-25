@@ -33,7 +33,8 @@
 .search-controls { display: flex; }
 .search-controls input { min-inline-size: 0; flex: 1; }
 .search-controls input::-webkit-search-cancel-button { display: none; }
-.search-controls input, .search-controls button { font: inherit; color: var(--text); background: var(--canvas); border: 1px solid var(--border); border-radius: 0; min-block-size: 44px; padding: .4rem .6rem; }
+.search-controls input, .search-controls button, .page-actions button { font: inherit; color: var(--text); background: var(--canvas); border: 1px solid var(--border); border-radius: 0; min-block-size: 44px; padding: .4rem .6rem; }
+.page-actions { display: flex; justify-content: end; align-items: center; gap: .75rem; margin-block-end: .75rem; font-size: .875rem; }
 .search-controls input:focus-visible, .search-controls button:focus-visible { outline-offset: -3px; }
 .search-results { position: absolute; inset-inline: 0; inset-block-start: 100%; z-index: 4; background: var(--canvas); border: 1px solid var(--border); max-block-size: 50vh; max-block-size: 50dvh; overflow: auto; }
 .search-status { padding: .6rem; margin: 0; font-size: .875rem; }
@@ -176,7 +177,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1r
   .funding a { display: block; }
 }
 @media print {
-  .site-header, .sidebar, .outline, footer, .skip-link, .download-primary, .tour video { display: none; }
+  .site-header, .sidebar, .outline, footer, .skip-link, .page-actions, .download-primary, .tour video { display: none; }
   article .tour img { display: block; }
   .layout { display: block; padding: 0; }
   :root { --canvas: white; --text: black; --muted: #333; --accent: #222; --code: #eee; }

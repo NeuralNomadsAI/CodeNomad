@@ -18,13 +18,17 @@
   "tagline": "プロジェクト、セッション、ワークツリーをつなぐ OpenCode ワークスペース。",
   "sections": {
     "start": "はじめに",
-    "workflows": "ワークフロー",
-    "opencode-setup": "OpenCode の設定",
-    "remote-access": "リモートアクセス",
-    "customize": "カスタマイズ",
-    "extensions": "拡張機能",
-    "desktop": "デスクトップ",
+    "work": "エージェントと作業する",
+    "delegate": "任せる",
+    "anywhere": "どこからでも",
+    "configure": "セットアップ",
+    "server": "サーバーとネットワーク",
     "help": "ヘルプを利用する"
+  },
+  "copyPage": {
+    "label": "ページをコピー",
+    "copied": "コピーしました",
+    "failure": "ページをコピーできませんでした"
   },
   "onThisPage": "このページの内容",
   "skipToContent": "本文へスキップ",

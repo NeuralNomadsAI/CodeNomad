@@ -1,127 +1,117 @@
 # Fournisseurs et comptes
 
-L’authentification des fournisseurs appartient au service OpenCode connecté, pas à l’appareil du navigateur ni à un projet CodeNomad. Les préférences d’affichage des modèles, les quotas d’abonnement et les choix de recherche web ont des portées différentes.
+Connectez les services qui font tourner vos modèles, puis suivez ce qu’il leur reste. Les connexions sont enregistrées par le serveur OpenCode : elles valent pour tous vos projets et pour les autres applications qui l’utilisent.
 
 ## Connecter un fournisseur de modèles ou de recherche {#connect}
 
-1. Ouvrez un espace de travail, puis **Paramètres → Fournisseurs**. **Modèles** est déplié au départ ; dépliez **Recherche web** pour les fournisseurs de recherche. **Images** regroupe les réglages d'images. **Voix** les [fournisseurs vocaux](#voice).
-2. Dans ce groupe, choisissez **Sélectionner un fournisseur**, puis **Connecter**. Pour un fournisseur de modèles déjà présent dans la liste, utilisez **Ajouter un compte** (+) dans sa ligne, y compris pour sa première connexion.
-3. Pour un fournisseur de modèles, effectuez la **Méthode d'authentification** native proposée : clé API, OAuth ou commande. Pour OAuth, utilisez **Ouvrir la page d'autorisation** et ne soumettez un code d’autorisation que si demandé. Les fournisseurs de recherche se connectent avec une clé API.
-4. Vérifiez la ligne du fournisseur configuré après la fin.
+1. Avec un dossier ouvert, ouvrez **Paramètres → Fournisseurs**.
+2. Sous **Modèles**, choisissez un fournisseur dans **Sélectionner un fournisseur**, puis **Connecter**.
+3. Choisissez une **Méthode d’authentification** si on vous la demande : clé API, OAuth ou commande. Avec OAuth, utilisez **Ouvrir la page d’autorisation**, et ne collez un code que s’il est demandé.
+4. Dans une conversation, ouvrez le sélecteur **Modèle** et choisissez un modèle.
 
-Les intégrations de recherche seules apparaissent sous **Recherche web**, pas **Modèles**. Enregistrer l’authentification ne choisit pas un modèle et ne change pas le fournisseur de recherche par défaut. Le serveur OpenCode actif enregistre les clés API et identifiants OAuth. Le navigateur reçoit des métadonnées de connexion, pas les secrets enregistrés. Une connexion issue de variables d’environnement est en lecture seule ici : modifiez son environnement propriétaire au lieu de tenter de la déconnecter ici.
+Ne partagez ni le lien ni le code d’autorisation. Une connexion qui vient d’une variable d’environnement est en lecture seule ici : modifiez plutôt la variable.
 
-Ne publiez pas le lien ou code d’autorisation dans les diagnostics.
+Les fournisseurs de recherche se connectent de la même façon sous **Recherche web**, avec une clé API.
 
-## Sélectionner et gérer les comptes {#accounts}
+## Choisir les modèles affichés {#models}
 
-1. Dans la ligne du fournisseur, utilisez **Compte actif** pour sélectionner un identifiant enregistré.
-2. Utilisez **Ajouter un compte** pour authentifier une autre connexion.
-3. Pour gérer un autre compte enregistré, sélectionnez-le d’abord, puis utilisez **Renommer le compte** ou **Supprimer le compte**. Le renommage utilise **Nom du compte** et **Enregistrer** ; **Supprimer le compte** agit immédiatement, sans confirmation.
+- Dans le sélecteur **Modèle**, cherchez par nom et utilisez **Ajouter aux favoris**. Les favoris et les modèles récents viennent en premier.
+- Pour raccourcir la liste, choisissez **Gérer les modèles** à côté d’un fournisseur et décochez les cases. **Tout afficher** les fait revenir. Les modèles sont seulement masqués dans CodeNomad.
+- Certains modèles proposent des niveaux de **Réflexion**, choisis à côté du modèle. Le choix s’applique à vos messages suivants.
 
-La sélection, le renommage et la suppression affectent cette intégration dans tout le service OpenCode, y compris d’autres projets et clients. Retirer un identifiant peut les priver d’authentification ; cela ne supprime pas l’historique et ne révoque pas le compte distant du fournisseur. Les connexions d’environnement ne peuvent pas être sélectionnées comme identifiants enregistrés modifiables ni retirées ici.
+## Choisir et gérer les comptes {#accounts}
+
+Vous pouvez enregistrer plusieurs connexions pour un même fournisseur.
+
+- **Ajouter un compte** (+) en ajoute une.
+- **Compte actif** choisit celle qui est utilisée.
+- **Renommer le compte** et **Supprimer le compte** agissent sur le compte actif.
+
+**Supprimer le compte** agit aussitôt, sans confirmation. Un changement fait ici vaut pour tous les projets et applications qui utilisent ce serveur OpenCode. Supprimer une connexion n’efface ni vos conversations ni votre compte chez le fournisseur.
 
 ### Limites de la sélection automatique {#automatic-selection}
 
-Avec plusieurs identifiants enregistrés sur une intégration prise en charge, **Sélection automatique du compte** active volontairement la sélection par quota avant l’admission du prochain prompt/de la prochaine commande personnalisée via CodeNomad. Ce réglage est propre à chaque intégration dans la configuration CodeNomad ; la sélection de compte résultante s’applique à tout le service.
+**Sélection automatique du compte** apparaît dès qu’un fournisseur a deux comptes enregistrés et la prend en charge. CodeNomad passe alors à un autre compte à mesure que les quotas s’épuisent.
 
-| Intégration admissible | Type de compte admissible |
+| Fournisseur | Comptes entre lesquels il peut basculer |
 | --- | --- |
-| OpenAI / Codex | Comptes d’abonnement Codex OAuth par navigateur/appareil, pas les clés OpenAI à l’usage ni la méthode de connexion ChatGPT dont OpenAI ne fournit pas l’utilisation. |
-| OpenCode Go | Clé Go, ou connexion/clé OpenCode Console utilisée pour le **fournisseur Go uniquement** ; les modèles payants Console restent manuels. |
-| Anthropic | Connexion OAuth Claude Pro/Max d’OpenCode, **pas** la connexion Claude Code. |
-| Google | Connexion OAuth `gemini-cli` ou `antigravity` d’OpenCode (Antigravity exige un projet enregistré) ; le quota est vérifié par modèle ou famille de modèles. |
-| GitHub Copilot | OAuth avec quota de requêtes premium lisible ; les identifiants de points d’accès d’entreprise ne sont pas des candidats lisibles. |
-| Offres de codage | À clé : `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
+| OpenAI | Connexions par abonnement Codex (pas les clés API, ni la connexion ChatGPT sans chiffres d’utilisation) |
+| OpenCode Go | Clés Go, ou connexions et clés OpenCode Console pour Go seulement |
+| Anthropic | La connexion Claude Pro/Max d’OpenCode (pas celle de Claude Code) |
+| Google | Connexions `gemini-cli` ou `antigravity` ; le quota est vérifié par famille de modèles |
+| GitHub Copilot | Connexions dont les requêtes premium sont lisibles (pas Enterprise) |
+| Formules de codage | Clés Z.AI, Zhipu AI, Kimi for Coding et MiniMax |
 
-Avant un prompt ou une commande personnalisée et après un refus de quota, CodeNomad ne quitte qu'un compte saturé. À la fin de chaque étape d'un tour, il change aussi dès qu'une fenêtre du compte courant est utilisée à 95 %, vers un compte sous les 95 %. S'il n'y en a aucun, il épuise le compte courant, puis prend le suivant qui a encore du quota. Un compte que vous choisissez vous-même à 95 % ou plus est conservé jusqu'à saturation. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console, Claude et Google peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé. Tant que trois conversations ou plus travaillent sur ce fournisseur, la marge est de 90 % au lieu de 95 %.
+- CodeNomad quitte un compte plein avant votre prochain message ou après un refus pour quota.
+- Pendant qu’un agent travaille, il quitte aussi un compte à 95 % d’une fenêtre de quota, ou à 90 % avec trois conversations ou plus sur ce fournisseur. Un compte que vous choisissez vous-même au-delà reste jusqu’à ce qu’il soit plein.
+- Un compte dont le quota restant est inconnu peut être essayé pour OpenCode Go, Console, Anthropic et Google.
 
-Quand un tour s’arrête sur un refus de quota et que la réinitialisation est annoncée dans moins de 26 heures, CodeNomad relance la conversation une fois à cette heure-là. Pour un fournisseur qui prend en charge **Sélection automatique du compte**, l’option doit être activée ; tout autre fournisseur, natif ou de plugin, ne demande aucun réglage. L’heure vient du lecteur d’utilisation du fournisseur ou de son erreur. D’ici là, un avis dans la conversation indique cette heure, et **Annuler** abandonne la relance. CodeNomad ne relance jamais une conversation de sous-agent ou de Mission, un tour que vous avez arrêté, une conversation où quelque chose s’est passé depuis, ni une dont le modèle a changé. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
+### Quand un quota est épuisé {#quota-restart}
 
-Avec **Sélection automatique du compte**, CodeNomad change aussi de compte pendant la pause qu'OpenCode marque avant une nouvelle tentative. La pause garde sa durée : pour utiliser le nouveau compte tout de suite, arrêtez le tour et renvoyez. Quand un tour échoue sur un refus de quota, CodeNomad change de compte et relance la conversation une fois, sans message visible.
+La conversation affiche **Quota épuisé**. Si la réinitialisation est annoncée dans les 26 heures, CodeNomad relance la conversation à ce moment-là, et **Annuler** sur l’avis l’en empêche. Les fournisseurs du tableau ci-dessus ont besoin que **Sélection automatique du compte** soit activée, ce qui demande deux comptes enregistrés ; les autres n’ont besoin de rien.
 
-Quand le quota est épuisé, l’en-tête de la session affiche **Quota épuisé** et un compte à rebours. Au-dessus de la zone de saisie, un avis indique l’heure locale de la prochaine tentative automatique et le fournisseur s’il est connu. Cet avis disparaît à la fin de l’attente et ne figure pas dans l’historique.
+Si **Sélection automatique du compte** est activée et qu’un autre compte est libre, CodeNomad bascule et relance aussitôt.
 
-## Visibilité des modèles, favoris et Réflexion {#models}
-
-1. Choisissez **Gérer les modèles** à côté d’un fournisseur de modèles.
-2. Recherchez par nom ou identifiant et changez la visibilité de chaque modèle avec sa case. **Tout afficher** et **Tout masquer** agissent sur toute la liste du fournisseur dans le sélecteur.
-3. Dans le sélecteur **Modèle** d’une conversation, recherchez par nom de modèle, nom de fournisseur ou `provider_id/model_id`, et utilisez **Ajouter aux favoris** ou **Retirer des favoris** ; **Afficher tous les modèles** quitte le filtrage limité aux favoris. Quand la recherche est vide et que le filtrage limité aux favoris est désactivé, les modèles éligibles apparaissent une seule fois sous **Favoris**, puis sous **Récents** (du choix le plus récent au plus ancien), puis dans leur groupe de fournisseur ; les modèles masqués ou absents ne sont pas affichés et un modèle actuel indisponible reste dans son groupe de fournisseur. Lorsqu’une recherche est saisie, le bouton de filtrage par favoris est désactivé (effacez la recherche pour le basculer) et le modèle actuel reste affiché.
-4. Utilisez **Réflexion** dans la zone de saisie pour les variantes exposées par le modèle sélectionné.
-
-La visibilité et les favoris organisent les sélecteurs de CodeNomad ; ils ne désinstallent pas les modèles, ne retirent pas les identifiants et n’empêchent pas les autres clients OpenCode de les utiliser. Réflexion sélectionne une variante pour les envois suivants, pas la visibilité du raisonnement déjà présent. Restaurez les modèles masqués avec **Gérer les modèles → Tout afficher**.
+Les sous-agents, les conversations de Mission, les tours que vous avez arrêtés et les conversations qui ont avancé depuis ne sont pas relancés. Après un échec, regardez la conversation avant de renvoyer quelque chose.
 
 ## Utilisation, comptes de tokens et connexions expirées {#usage}
 
-Utilisez **Utilisation** dans le panneau droit pour les fenêtres de quota du fournisseur de la conversation active, leurs réinitialisations et les soldes pris en charge. Ces lectures diffèrent des **Tokens** par message et des estimations de coût : un quota d’abonnement n’est pas une facture calculée sur la transcription visible. Une lecture manquante, périmée ou inconnue n’est ni une utilisation nulle ni une preuve de capacité restante. **Solde de crédits du fournisseur** dans **Paramètres → Avancé** contrôle l’affichage complémentaire du solde.
+**Utilisation** dans le panneau droit montre les fenêtres de quota, les heures de réinitialisation et les soldes communiqués par le fournisseur de la conversation ouverte. Une mesure absente ne signifie ni que l’utilisation est nulle ni qu’il reste de la capacité, et les coûts des tokens affichés sous les messages ne sont pas votre facture.
 
-La [FAQ Antigravity](https://antigravity.google/docs/faq/) de Google indique que l’utilisation de logiciels tiers avec une connexion Antigravity enfreint ses conditions et peut entraîner la suspension ou la clôture du compte.
+**Paramètres → Avancé → Solde de crédits du fournisseur** (désactivé par défaut) ajoute les soldes de crédits.
 
-Pour les modèles payants de l’intégration `opencode`, **OpenCode Console** affiche les **Requêtes** sur **24 heures**, **7 jours** et **30 jours**, telles que Console les fournit. **Requêtes par modèle · 30 jours** indique chaque modèle et son fournisseur. Les compteurs couvrent le compte Console connecté et sont formatés selon la langue de l’application. **Budgets des comptes de service** affiche **Budgets indisponibles.** Avec **Solde de crédits du fournisseur** activé, le solde de crédits Console apparaît sous **Crédits**. OpenCode Go utilise son propre lecteur de quota.
+La [FAQ d’Antigravity](https://antigravity.google/docs/faq/) de Google indique qu’utiliser un logiciel tiers avec une connexion Antigravity enfreint ses conditions et peut entraîner la suspension ou la résiliation du compte.
 
-Rétablissez une connexion OAuth Console invalide ou expirée via son propriétaire, même si une clé API est aussi enregistrée.
+### Ce que montrent certains fournisseurs {#usage-details}
 
-En cas d’erreur de connexion Console (401 ou 403), vérifiez la connexion, son identifiant d’organisation et son autorisation **Usage › Read** dans **Paramètres → Fournisseurs**, puis actualisez **Utilisation**. OAuth exige `https://opencode.ai/console`.
-
-Pour les modèles gratuits OpenCode (`big-pickle` et identifiants finissant par `-free`), **Utilisation** affiche une seule barre : les requêtes gratuites du compte Console connecté sur les dernières 24 heures de Console, sur une référence de **800** ; les limites réelles peuvent varier. Le compteur inclut les autres clients du compte et n’a pas d’heure de réinitialisation. Avec **Solde de crédits du fournisseur** activé, le solde de crédits Console apparaît sous **Crédits**. Connectez OpenCode Console via **Paramètres → Fournisseurs** pour suivre les requêtes des modèles gratuits.
-
-L’utilisation gratuite et les compteurs Console payants servent uniquement à l’affichage ; la sélection automatique de compte utilise ses propres lecteurs et règles.
-
-OpenAI ne fournit pas l’utilisation pour l’une des méthodes de connexion ChatGPT : Utilisation l’indique au lieu d’afficher les fenêtres de quota. Choisissez [Consulter l’utilisation ChatGPT](https://chatgpt.com/settings/usage) pour consulter l’utilisation des applications et gérer leur accès à votre forfait et à vos crédits dans ChatGPT.
-
-Claude via `anthropic`/`claude` utilise l’OAuth Anthropic d’OpenCode. **Claude Agent** (`claude-agent`) et `claude-code` lisent la connexion Claude Code de cet ordinateur (`CLAUDE_CODE_OAUTH_TOKEN`, sinon `CLAUDE_CONFIG_DIR` ou `~/.claude`), qui peut différer du compte qu’utilise Claude Agent.
-
-Pour OpenRouter, **Plafond de la clé** affiche le montant restant en USD par rapport au plafond de dépenses de la clé ; une clé sans plafond n’a pas cette ligne. L’utilisation emploie le `baseURL` configuré du fournisseur, préfixe de chemin compris, ou `https://openrouter.ai/api/v1` s’il est absent. Utilisez un nom d’hôte HTTPS public sans identifiants, port explicite, paramètres ni fragment ; les adresses IP et localhost sont refusés. Une URL invalide ou une passerelle sans `/key` rend la lecture indisponible ; la clé reste à la destination configurée et les redirections sont refusées.
-
-Pour GitHub Copilot, **Utilisation** affiche la consommation sous la forme **utilisés / plafond utilisés**, ou les crédits consommés d’un quota illimité lorsque GitHub les fournit ; sinon, **Illimité**. Les connexions Enterprise utilisent `https://api.<hôte>/copilot_internal/user` à partir de l’hôte ou de l’URL HTTPS racine de la connexion enregistrée. Utilisez un nom d’hôte qualifié sans identifiants, port explicite (même `:443`), chemin au-delà de `/`, paramètres ni fragment ; les adresses IP et localhost sont refusés avant l’envoi du jeton. Les redirections sont refusées. Les connexions Enterprise restent exclues de la sélection automatique des comptes.
-
-Kimi prend en charge `kimi-code-plan-cn`, `kimi-code-plan-global`, `kimi-for-coding` et `kimi`. Les plafonds disponibles sur cinq heures, hebdomadaires, **Mensuel** et **Code mensuel** indiquent le pourcentage utilisé.
-
-Les plafonds mensuels suivent la date de réinitialisation du fournisseur ; un compte `kimi-for-coding` ayant épuisé l’un d’eux est indisponible pour la sélection automatique, même si une fenêtre plus courte dispose encore de capacité.
-
-Les clés API OpenCode Go affichent les pourcentages utilisés et les réinitialisations disponibles. La connexion OpenCode Console lit aussi le solde du portefeuille en USD si les droits de facturation le permettent. Activez **Solde de crédits du fournisseur** pour afficher ce solde séparé (désactivé par défaut) ; les quotas Go et Extra Usage restent distincts. Un solde seul laisse le quota inconnu pour la sélection automatique.
-
-Pour **L'utilisation est temporairement indisponible.** ou **Impossible de joindre OpenCode Console.**, vérifiez la connexion réseau et actualisez **Utilisation**.
-
-Si une clé OpenCode Go a expiré, créez-en une dans [OpenCode Console](https://opencode.ai/console/login), sous **Account → Personal API keys**, puis remplacez la clé enregistrée via la connexion du fournisseur.
-
-### Variables d’environnement d’utilisation facultatives {#usage-environment}
-
-Fournissez un jeton d’accès Cursor actuel avec les variables ci-dessous. Les lectures Enterprise nécessitent l’autorisation de lire les données du tableau de bord de l’équipe ; l’[API Admin](https://cursor.com/docs/account/teams/admin-api) utilise une clé d’administration distincte. Actualisez un jeton expiré et redémarrez le backend avec l’environnement mis à jour.
-
-Définissez ces variables dans l’environnement du **serveur CodeNomad**, avant son lancement. Redémarrez ce serveur pour appliquer les changements.
-
-| Intégration d’utilisation | Variable d’environnement |
+| Fournisseur | À savoir |
 | --- | --- |
-| Cursor | `CURSOR_ACCESS_TOKEN`, avec repli sur `CURSOR_TOKEN` |
+| OpenCode Console | Les requêtes sur 24 heures, 7 jours et 30 jours, puis par modèle. |
+| Modèles OpenCode gratuits | Vos requêtes gratuites sur 24 heures, rapportées à une référence de 800 ; la limite réelle peut différer. |
+| OpenAI | Une des méthodes de connexion ChatGPT n’a pas de chiffres d’utilisation : choisissez **Consulter l’utilisation ChatGPT**. |
+| Claude | `anthropic` lit la connexion d’OpenCode. `claude-agent` et `claude-code` lisent la connexion Claude Code sur l’ordinateur qui exécute CodeNomad, qui peut être un autre compte. |
+| OpenRouter | **Plafond de la clé** n’apparaît que pour une clé avec une limite de dépense. Une URL de base personnalisée doit être une adresse HTTPS publique. |
+| GitHub Copilot | Quantité utilisée et totale, ou **Illimité**. |
+| Kimi | Plafonds sur cinq heures, par semaine et par mois. |
+
+- Pour une erreur 401 ou 403 d’OpenCode Console, vérifiez la connexion, son identifiant d’organisation et sa permission **Usage > Read**.
+- Pour une clé OpenCode Go expirée, créez-en une nouvelle dans [OpenCode Console](https://opencode.ai/console/login) sous **Account → Personal API keys**, puis connectez-la de nouveau.
+- Pour **L’utilisation est temporairement indisponible.** ou **Impossible de joindre OpenCode Console.**, vérifiez le réseau et actualisez.
+
+### Variables d’environnement facultatives pour l’utilisation {#usage-environment}
+
+Certaines mesures d’utilisation demandent qu’une variable soit définie pour le serveur CodeNomad avant son démarrage. Redémarrez le serveur après un changement.
+
+| Utilisation | Variable |
+| --- | --- |
+| Cursor | `CURSOR_ACCESS_TOKEN`, ou `CURSOR_TOKEN` |
 | Ollama Cloud | `OLLAMA_CLOUD_COOKIE` |
-| Utilisation complémentaire OpenCode Go | `OPENCODE_GO_WORKSPACE_ID` et `OPENCODE_GO_AUTH_COOKIE` ensemble |
-| ZenMux | `ZENMUX_PLATFORM_API_KEY` — clé de plateforme, distincte de la clé d’inférence |
+| OpenCode Go (utilisation supplémentaire) | `OPENCODE_GO_WORKSPACE_ID` et `OPENCODE_GO_AUTH_COOKIE` ensemble |
+| ZenMux | `ZENMUX_PLATFORM_API_KEY` (pas la clé utilisée pour les modèles) |
 | exe.dev | `EXE_DEV_USAGE_TOKEN` |
-| Command Code | Repli `COMMAND_CODE_API_KEY` si aucun identifiant natif n’est disponible |
+| Command Code | `COMMAND_CODE_API_KEY`, quand aucune connexion enregistrée n’est disponible |
 
-Gardez les jetons/cookies hors de l’historique shell, des captures et des rapports.
+Pour l’utilisation d’équipe de Cursor, votre compte doit avoir le droit de lire le tableau de bord de l’équipe. Gardez les jetons et les cookies hors de l’historique du shell, des captures d’écran et des rapports.
 
-## Recherche web par défaut et remplacement Projet {#web-search}
+## Recherche web par défaut et choix par projet {#web-search}
 
-1. Dans **Paramètres → Fournisseurs**, dépliez **Recherche web** et connectez l’intégration de recherche avec sa clé API si elle en nécessite une.
-2. Choisissez **Recherche par défaut** pour la configuration Global.
-3. Utilisez **Pour le projet courant** pour la remplacer dans la Location active. Survolez ou focalisez ce sélecteur pour voir **Recherche dans ce projet** avec le résultat effectif.
+1. Dans **Paramètres → Fournisseurs**, ouvrez **Recherche web** et connectez un fournisseur de recherche s’il lui faut une clé.
+2. Choisissez **Recherche par défaut** pour tous les projets.
+3. Utilisez **Pour le projet courant** pour choisir autre chose dans un projet.
 
-Les changements s’enregistrent automatiquement. **Par défaut / hérité** utilise la configuration héritée ou le choix natif enregistré ; un remplacement Projet l’emporte sur Global. **Désactivé** coupe la recherche à la portée sélectionnée ; **Fournisseur automatique** demande la sélection automatique native. **Déconnecter** retire une clé de recherche enregistrée ; une connexion fournie par une variable d’environnement est indiquée en lecture seule et n’a pas de **Déconnecter**.
-
-Les identifiants de recherche restent globaux au service même si le choix du fournisseur est propre au Projet. Enregistrer une clé ne la sélectionne pas comme recherche par défaut. Pour la configuration native, voir la [documentation OpenCode](https://opencode.ai/v2/docs/) et la [configuration d’OpenCode](opencode.md).
+Les changements s’enregistrent tout seuls. **Désactivé** coupe la recherche, **Fournisseur automatique** laisse OpenCode choisir, et **Par défaut / hérité** garde ce qui est configuré ailleurs. Enregistrer une clé ne la sélectionne pas, et les clés sont communes à tous les projets. **Déconnecter** supprime une clé enregistrée.
 
 ## Fournisseurs vocaux {#voice}
 
-Dans **Paramètres → Fournisseurs**, dépliez **Voix**. On y trouve **OpenAI**, **Gemini** et les services compatibles avec l’API vocale d’OpenAI que vous ajoutez, chacun avec l’état de sa clé, ce qu’il sait faire et ses actions. L’ajout et la modification ouvrent une boîte de dialogue ; effacer une clé ou retirer un service demande confirmation. Ce sont des réglages du serveur CodeNomad, disponibles sans projet ouvert, entre lesquels [Voix](voice.md#configure) choisit.
+Sous **Voix** dans **Paramètres → Fournisseurs**, ajoutez OpenAI, Gemini ou un service compatible avec l’API vocale d’OpenAI. Ce sont des réglages du serveur CodeNomad, qui ne demandent aucun projet ouvert. [Voix](voice.md#configure) permet de choisir entre eux.
 
-## Génération et stockage d'images {#images}
+## Génération et stockage des images {#images}
 
-1. Dans **Paramètres → Fournisseurs**, dépliez **Images**.
-2. **Génération d'images** est sur **Activée, modèle automatique** tant que vous ne la changez pas : choisissez plutôt l'un des modèles d'image proposés par vos fournisseurs connectés, ou **Désactivée** pour la désactiver dans la configuration Globale.
-3. Cochez **Stocker les images une seule fois** pour conserver chaque image jointe ou générée une seule fois, au lieu de la recopier dans chaque message qui l'utilise.
+Ouvrez **Images** dans **Paramètres → Fournisseurs**. Les deux réglages valent pour tous les projets.
 
-Les changements sont enregistrés automatiquement dans la configuration OpenCode Globale et s'appliquent à tous les projets. Ce sont des fonctions expérimentales d'OpenCode : **Images** n'affiche que les réglages pris en charge par la version d'OpenCode connectée. Les agents ne disposent de l'outil d'image que si un fournisseur connecté propose un modèle d'image. **Stocker les images une seule fois** s'applique aux nouveaux messages. Si le fichier de configuration OpenCode du projet décide de **Stocker les images une seule fois**, la case affiche la valeur appliquée dans le projet et l'enregistrement l'écrit aussi dans ce fichier. Si l'enregistrement masquait d'autres réglages OpenCode, **Images** reste en lecture seule ; modifiez les options dans le fichier de configuration indiqué par l'infobulle de l'avertissement.
+- **Génération d’images** est sur **Activée, modèle automatique**. Choisissez un modèle, ou **Désactivée**. Les agents n’ont l’outil d’image que tant qu’un fournisseur connecté propose un modèle d’image.
+- **Stocker les images une seule fois** garde une seule copie de chaque nouvelle image jointe ou générée, au lieu d’une dans chaque message.
 
-Pour créer, comparer et affiner des images dans une conversation dédiée, consultez [Créer des images avec l’extension Design](extensions.md#design).
+Ce sont deux fonctions expérimentales d’OpenCode, affichées seulement si votre version d’OpenCode les a. Si un autre fichier de configuration prend le dessus, ou si l’enregistrement masquait d’autres réglages, **Images** vous dit quel fichier modifier.
+
+Pour créer et affiner des images dans une conversation, voir [l’extension Design](extensions.md#design).

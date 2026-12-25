@@ -1,123 +1,87 @@
 # Dateien und Git
 
-Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale Änderungen und Commit-Verlauf. Eine Zeile auszuwählen ist etwas anderes, als deren zentrale Leseansicht zu öffnen.
+Lesen und bearbeiten Sie die Dateien Ihres Projekts, prüfen Sie, was Agenten geändert haben, und committen Sie es. Öffnen Sie **Dateien** im rechten Panel: **Arbeitsbereich** zeigt die Dateien, **Änderungen** alles noch nicht Committete und **Commits** den Verlauf.
 
-## Checkout durchsuchen {#browse-workspace}
+## Dateien durchsehen {#browse-workspace}
 
-1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich**.
-2. Wählen Sie **Worktree ansehen**, wenn Sie einen anderen Checkout wünschen; klappen Sie Ordner nach Bedarf auf.
-3. Klicken Sie eine Dateizeile zur Auswahl an. Verwenden Sie deren Augenaktion, um die zentrale Vorschau auch ohne aktive Sitzung zu öffnen oder zu schließen. Das Schließen der Vorschau führt zur Projektansicht zurück; das Starten oder Auswählen einer Unterhaltung schließt sie.
-4. Verwenden Sie **Aktualisieren**, wenn der sichtbare Schnappschuss erneut geprüft werden soll.
+1. Wählen Sie **Arbeitsbereich** und öffnen Sie Ordner.
+2. Wählen Sie bei einer Datei die Augen-Schaltfläche, um sie neben der Unterhaltung zu lesen. Wählen Sie sie erneut, um die Datei zu schließen.
 
-| Modus | Liest | Wirkung auf die Unterhaltung |
-| --- | --- | --- |
-| Arbeitsbereich | Dateien im durchsuchten Checkout | Keine Sitzungsverschiebung und kein Branch-Checkout |
-| Änderungen | Änderungen im Index und Arbeitsbaum | Git-Änderungen erfolgen nur über ausdrückliche Aktionen |
-| Commits | Seitenweiser Commit-Verlauf und Revisionsinhalte | Schreibgeschützter Verlauf; kein Checkout |
+Um einen anderen Worktree zu lesen, wählen Sie ihn unter **Worktree ansehen**. Die Unterhaltung bleibt, wo sie ist.
 
-Aufgeklappte Ordner bleiben bei Moduswechseln erhalten. Sichtbare Arbeitsbereichsordner übernehmen auf dem Backend-Host erstellte, bearbeitete, umbenannte oder gelöschte Dateien von selbst, bei andauernder Aktivität höchstens alle fünf Sekunden; eingeklappte Ordner und andere Worktrees werden erst erneut gelesen, wenn Sie sie anzeigen.
+Dateien und Ordner haben Aktionen wie **Pfad kopieren**. In der Desktop-App können Sie sie bei einem Projekt auf diesem Computer auch mit Ihrem System öffnen.
 
-Von Git ignorierte Dateien und Ordner bleiben standardmäßig sichtbar. Aktivieren Sie **Einstellungen → Erweitert → .gitignore-Dateien beachten**, um sie im Arbeitsbereich und in der `@`-Dateisuche auszublenden. `.ignore`-Regeln (einschließlich `!`-Negationen) gelten immer für die `@`-Dateisuche und haben Vorrang vor `.gitignore`.
+### Details zur Dateiliste {#file-list-details}
 
-Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md). Unter Android öffnen das Anhängen von Gerätedateien sowie das Speichern von Anhängen oder Diagnosen die native Android-Systemdateiauswahl (Storage Access Framework).
-
-Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen** bearbeiten Sie den Text, mit **Diagramm anzeigen** sehen Sie den aktuellen Entwurf; Speichern bleibt ausdrücklich erforderlich. Es gelten dieselben [Mermaid-Formate und Grenzen](conversations.md#mermaid).
-
-Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. Mit **Quellcode anzeigen** bearbeiten Sie den Text, mit **HTML-Vorschau** sehen Sie den aktuellen Entwurf. Die Vorschau bleibt offline: Sie lädt keine externen oder benachbarten Dateien, und ihre Links verlassen die Seite nicht.
+- Änderungen auf dem Datenträger erscheinen in geöffneten Ordnern von selbst, höchstens alle fünf Sekunden. **Aktualisieren** prüft sofort.
+- Von Git ignorierte Dateien werden angezeigt. Um sie auszublenden, aktivieren Sie **Einstellungen → Erweitert → .gitignore-Dateien beachten**.
 
 ## Text in Dateien suchen {#search-file-contents}
 
-1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich** für den Ordner oder das Worktree, das Sie durchsuchen möchten. Das funktioniert auch ohne aktive Sitzung.
-2. Geben Sie eine einzelne Zeile literalen Unicode-Texts in **In Dateien suchen…** ein (Leerzeichen bleiben erhalten, bis zu 512 Bytes) und schalten Sie bei Bedarf **Groß-/Kleinschreibung beachten** ein.
-3. Drücken Sie **Enter** oder wählen Sie **Suchen**, um die Suche zu starten. Wählen Sie während der Suche **Abbrechen**, um sie zu stoppen.
-4. Wählen Sie eine Ergebniszeile aus, um die Datei im Quelltext-Reader an der passenden 1-basierten Zeile zu öffnen.
+Tippen Sie im **Arbeitsbereich** in **In Dateien suchen…** und drücken Sie Enter. Wählen Sie ein Ergebnis, um die Datei an dieser Zeile zu öffnen. **Zurück zu Dateien** behält Ihre Ergebnisse, und **Ergebnisse anzeigen** holt sie wieder hervor.
 
-Die Ergebnisse zählen übereinstimmende Zeilen (bis zu 100 Zeilen pro Suche), nicht einzelne Vorkommen innerhalb einer Zeile. Jede Zeile hebt Treffer in einem Auszugsbudget von 400 Bytes hervor (das für einen längeren ersten Treffer erweitert werden kann); ein Auszug kann dennoch gekürzt sein, selbst wenn die Suche selbst nicht gekürzt wurde. Stoppt das Suchbudget oder das 100-Zeilen-Limit die Suche vorzeitig, zeigt CodeNomad einen Hinweis auf gekürzte Ergebnisse.
+Die Suche nimmt eine Zeile exakten Textes mit bis zu 512 Bytes, auf Wunsch mit **Groß-/Kleinschreibung beachten**. Sie liefert bis zu 100 passende Zeilen und sagt Ihnen, wenn Ergebnisse abgeschnitten wurden.
 
-Beim Öffnen eines Ergebnisses bleiben Ihr Nachrichtenentwurf, ungespeicherte Dateientwürfe, der Dateibaum in **Arbeitsbereich** und die Suchergebnisse erhalten, wenn Sie den Reader schließen. Verwenden Sie **Zurück zu Dateien**, um zum Dateibaum zurückzukehren und die Ergebnisse über **Ergebnisse anzeigen** griffbereit zu halten, oder **Suche leeren**, um Suchanfrage und Ergebnisse zu löschen. Unterstützt der verbundene Server keine Textsuche oder ist er ausgelastet, meldet CodeNomad die Nichtverfügbarkeit ohne lokalen Fallback. Die Suche innerhalb einer geöffneten Datei (**Strg/Cmd+F**) bleibt getrennt.
+## Bearbeiten und speichern {#edit-save}
 
-## Quelltext bearbeiten und sicher speichern {#edit-save}
+1. Öffnen Sie eine Textdatei. Bei Markdown, HTML oder Mermaid (`.mmd`) wählen Sie **Quellcode anzeigen**.
+2. Bearbeiten Sie sie und wählen Sie dann **Speichern** oder drücken Sie Ctrl+S (Cmd+S unter macOS). Ändern können Sie das unter [Tastenkürzel](shortcuts.md).
 
-1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.
-2. Wählen Sie für Markdown **Quellcode anzeigen** zum Bearbeiten oder **Markdown-Vorschau** zum Lesen der Darstellung.
-3. Bearbeiten Sie und wählen Sie **Speichern** oder drücken Sie **Ctrl/Cmd+S**, während der Editor fokussiert ist. Ändern oder löschen Sie **Datei speichern** unter [Tastenkürzel](shortcuts.md).
-4. Wurde die Datei extern geändert, prüfen Sie die Überschreibbestätigung; wählen Sie **Abbrechen**, um den Entwurf ohne Überschreiben dieser Änderung zu behalten.
+Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, bevor es sie überschreibt. Wählen Sie **Abbrechen**, um Ihren Entwurf zu behalten und die Datei unangetastet zu lassen. Speichern stagt und committet nichts.
 
-Wenn die Desktop-App ein Wiederherstellungsfenster für Entwürfe öffnet, sichern Sie die aufgeführten Änderungen vor dem Schließen mit **Kopieren**.
+### Details zu Entwürfen {#file-drafts}
 
-Speichern schreibt die tatsächliche Datei im durchsuchten Checkout einschließlich eines verknüpften Worktrees; es sendet keinen Prompt und staged/committet die Änderung nicht. Der Konfliktdialog lautet **Die Datei wurde vom Agenten geändert. Die Änderungen des Agenten überschreiben?**; behandeln Sie Änderungen jedes externen Schreibers mit derselben Sorgfalt. Beim Speichern wird die Dateiversion vor dem Ersetzen geprüft; wird dabei eine Änderung erkannt, wird das Speichern abgelehnt und Ihr Entwurf bleibt erhalten, sodass Sie **Aktualisieren** oder erneut **Speichern** können.
+- In der Desktop-App können Sie mit **Schwebendes Fenster** lesen oder bearbeiten, während Sie chatten. **In Unterhaltung andocken** holt die Datei zurück.
+- Ist **Vorherigen Zustand wiederherstellen** aktiviert, kommen nicht gespeicherte Entwürfe nach einem Neustart zurück, bis zu 32 Dateien und insgesamt 256 KiB.
+- Lässt sich ein Entwurf beim Schließen eines Fensters nicht behalten, können Sie ihn in einem separaten Fenster mit **Kopieren** sichern.
+- **Aktualisieren** fragt, bevor es einen Entwurf verwirft.
 
-Wenn **Vorherigen Zustand wiederherstellen** aktiviert ist, öffnen Sie nach einem Neustart dieselbe Datei im selben Projekt und Worktree, um Ihren Entwurf wiederherzustellen. Hat sich die Datei auf dem Datenträger geändert, behält CodeNomad den Entwurf und weist auf den Konflikt hin. Das Original ändert sich nur beim ausdrücklichen Speichern. Jedes Desktop-Fenster behält bis zu 32 Dateientwürfe mit insgesamt höchstens 256 KiB. Das Schließen eines Fensters wird auch mit ungespeicherten Dateientwürfen fortgesetzt; Änderungen, die nicht gesichert werden konnten, öffnen sich in einem separaten Wiederherstellungsfenster mit **Kopieren**. **Aktualisieren** fragt nach, bevor ein Entwurf verworfen wird.
+## Andere Dateien und Diffs ansehen {#preview-limits}
 
-Das Schließen der Leseansicht über die abschließende Schließen-Schaltfläche führt zur Unterhaltung zurück; das Eingabefeld bleibt darunter verfügbar. Wird die Seitenleiste mit **Rechte Seitenleiste** ausgeblendet oder ist das Fenster zu schmal für sie, bleibt die Leseansicht mit der frei gewordenen Breite geöffnet; erneutes Einblenden lässt sie unverändert. Ein Sitzungs-/Worktree-Wechsel leert die ausgewählte Leseansicht und garantiert kein Speichern ihres Entwurfs. Eine Browser-Vorschau ersetzt die Leseansicht; eine Datei zu öffnen setzt diese Ansicht auf Chat-Modus zurück.
-
-Wählen Sie unter Windows, macOS und Linux in der Symbolleiste der Leseansicht **Schwebendes Fenster**, um die Dateileseansicht auszulagern, während die Unterhaltung im Hauptfenster verfügbar bleibt. Wählen Sie **In Unterhaltung andocken** oder schließen Sie das schwebende Dokumentfenster, um die Leseansicht ohne Schreiben der Datei wieder anzudocken und denselben Entwurf zu behalten; das Schließen eines schwebenden Web-Vorschau-Fensters schließt diese Vorschau. Ein Wechsel zu einem anderen Projekt-Tab blendet das schwebende Fenster aus; die Rückkehr zu seinem zugehörigen Tab zeigt es wieder an, solange die Leseansicht geöffnet bleibt.
-
-Das Ersetzen und Schließen der Leseansicht betrifft nur den aktuellen Projekt-Tab. Mehrere Tabs desselben Projekts können unterschiedliche Dateien lesen oder eine Datei neben Chat-, Web- oder Missionsinhalten bereithalten. Die Auswahl zwischen Quelltext und Darstellung, die Editorauswahl und die Scrollposition bleiben bei Tab-Wechseln erhalten, solange Ziel und Modell im Speicher bleiben. Der Dateien-Modus wird pro Tab wiederhergestellt; Diff- und Zeilenumbruch-Einstellungen bleiben gemeinsam.
-
-Die Quelltextansicht merkt sich den Zeilenumbruch über Dateien und Projekt-Tabs hinweg und stellt ihn mit dem Fensterzustand wieder her.
-Beim erneuten Öffnen einer kürzlich angezeigten Quelldatei im selben Projekt-Tab werden Auswahl und Scrollposition wiederhergestellt.
-Beim Aktualisieren der Datei oder Ändern der Ansichtsgröße bleibt die erste sichtbare Quellzeile im Blick.
-
-## Schreibgeschützte und begrenzte Vorschauen {#preview-limits}
-
-Wählen Sie in der gerenderten Markdown-Vorschau die Überschrift eines Detailabschnitts, um ihn auf- oder zuzuklappen. Details sind standardmäßig eingeklappt, sofern die Datei sie nicht mit `open` kennzeichnet. Relative Links öffnen die verlinkte Datei in der Leseansicht, externe `http`/`https`- und `mailto`-Links im Systembrowser.
-
-1. Öffnen Sie ein Bild, eine Binärdatei oder historische Änderung mit der Augenaktion.
-2. Verwenden Sie bei Diffs nach Bedarf **Zur geteilten Ansicht wechseln** / **Zur einheitlichen Ansicht wechseln**, Zeilenumbruch und die Steuerung unveränderter Bereiche.
-3. Schließen Sie die Leseansicht, um zum Chat zurückzukehren.
-
-| Inhalt | Verfügbares Verhalten |
+| Datei | Was Sie sehen |
 | --- | --- |
-| Arbeitsbereichstext einschließlich Markdown-Quelltext | Mit explizitem Speichern bearbeitbar |
-| Workspace-`.html` / `.htm` | Gerenderte Offline-Vorschau; **Quellcode anzeigen** zum Bearbeiten |
-| Arbeitsbereichsbild | Schreibgeschützte Vorschau. Mit **+** und **−** zoomen, durch Ziehen verschieben und mit **An Fenster anpassen** die Ansicht zurücksetzen. |
-| Andere Binärinhalte | Schreibgeschützter Hinweis auf nicht verfügbare Vorschau |
-| Text-Diff aus Änderungen/Commits | Schreibgeschützter Vergleich, kein Editor für eine der Seiten |
-| Git-Bild-Diff | Vorher-/Nachher-Bilder aus exakt den verglichenen Revisionen |
+| Markdown | Eine formatierte Seite. Links zu anderen Dateien öffnen sich im Lesebereich, Weblinks in Ihrem Browser. |
+| HTML | Auf dem Desktop und im Browser eine offline gerenderte Seite: Sie lädt keine weitere Datei, und ihre Links führen nicht aus ihr heraus. |
+| Mermaid | Ein Diagramm mit [denselben Grenzen wie in Antworten](conversations.md#mermaid). |
+| Bild | **+** und **-** zoomen, Ziehen verschiebt, **An Fenster anpassen** setzt zurück. |
+| Andere Binärdatei | Keine Vorschau. |
 
-Vorschaulesevorgänge sind begrenzt; große/nicht unterstützte Inhalte sind gegebenenfalls nicht verfügbar, statt unbegrenzt geladen zu werden. Für historische Bildvorschauen wird niemals ersatzweise die aktuelle Worktree-Datei verwendet. Öffnen Sie die Datei gegebenenfalls mit einer geeigneten externen Anwendung, ohne nur für eine Vorschau ihre Revision zu ändern.
+Dateien über 5 MiB lassen sich nicht in der Vorschau anzeigen.
 
-## Stagen, Unstagen und Committen {#stage-commit}
+## Änderungen prüfen und committen {#stage-commit}
 
-1. Wählen Sie **Änderungen** und prüfen Sie **Gestagte Änderungen** und **Änderungen**.
-2. Verwenden Sie **Datei stagen** / **Datei unstagen**, wählen Sie mehrere Zeilen für die entsprechende Auswahlaktion oder ziehen Sie Zeilen zwischen den Abschnitten.
-3. Geben Sie oben in **Gestagte Änderungen** eine Nachricht ein und wählen Sie **Commit erstellen**.
+**Änderungen** und **Commits** brauchen eine geöffnete Unterhaltung.
 
-Wählen Sie **Ersetzen**, um den daneben angezeigten Commit im angegebenen Branch zu ändern. **Ersetzen** überspringt die Git-Commit-Hooks und ist bei einem losgelösten HEAD nicht verfügbar. Ändert sich HEAD, aktualisiert CodeNomad den Worktree und behält den Nachrichtenentwurf. Prüfen Sie das aktualisierte Ziel, bevor Sie erneut **Ersetzen** wählen.
+1. Wählen Sie **Änderungen** und dann bei einer Datei die Augen-Schaltfläche, um ihr Diff zu lesen.
+2. Wählen Sie **Datei stagen**, um sie in den nächsten Commit aufzunehmen, oder ziehen Sie sie nach **Gestagte Änderungen**. **Datei unstagen** nimmt sie heraus, ohne Ihre Änderung zu verlieren.
+3. Schreiben Sie oben unter **Gestagte Änderungen** eine Nachricht und wählen Sie **Commit erstellen**. Nur gestagter Inhalt wird committet.
 
-Tabs für das Wurzelverzeichnis eines Worktrees und seine Unterordner nutzen denselben Git-Index. Liegen gestagte Änderungen außerhalb des geöffneten Ordners, wird **Commit erstellen** abgelehnt. Öffnen Sie das Wurzelverzeichnis des Worktrees, um die Änderungen zu prüfen und zu committen.
+Um eine Änderung zu verwerfen, öffnen Sie das Menü der Datei und wählen Sie **Änderungen verwerfen**. Das lässt sich nicht rückgängig machen, und eine neue Datei wird gelöscht. Das Verwerfen einer gestagten Datei verwirft auch ihre übrigen Änderungen; die Rückfrage weist darauf hin.
 
-Eingeklappte Abschnittsköpfe bleiben Ablageziele. Einklappen oder Moduswechsel bewahren deren Zustand und den Commit-Nachrichtenentwurf. Ein langer Abschnitt zeigt seine ersten 200 Dateien, dann eine Zeile wie **480 Dateien nicht angezeigt** mit **200 weitere anzeigen**, um die nächsten an Ort und Stelle einzublenden; die Abschnittszähler bleiben vollständige Summen, und die aktuelle, in der Vorschau geöffnete und ausgewählte Dateien bleiben angezeigt. Umschalt-Klick-Bereiche umfassen nur angezeigte Zeilen, sodass eine Sammelaktion nie eine Datei einschließt, die Sie nicht sehen. Stagen/Unstagen ändert den Index im durchsuchten Worktree; Committen erfasst ausschließlich gestagte Inhalte. Unstagen verwirft die Änderung im Worktree nicht.
+Prüfen Sie vor dem Commit die gestagten Dateien, besonders während Agenten arbeiten.
 
-Prüfen Sie gestagte Dateien vor dem Commit, besonders wenn Agenten oder andere Clients dort ebenfalls schreiben.
+### Details und Grenzen {#commit-details}
 
-Jeder Worktree behält seinen eigenen Entwurf für die Commit-Nachricht. Beim Verwerfen vorgemerkter Änderungen nennt die Bestätigung auch betroffene nicht vorgemerkte Änderungen, die der Leerzeichenfilter ausblendet.
+- Um mehrere Dateien gemeinsam zu stagen, wählen Sie sie mit Ctrl oder Shift und Klick aus (Cmd unter macOS).
+- **Ersetzen** ändert den letzten Commit des daneben angezeigten Branches (Amend). Dabei werden Git-Hooks übersprungen; nötig ist ein Branch, kein Detached HEAD.
+- Eine lange Liste zeigt 200 Dateien und dann **200 weitere anzeigen**. Sammelaktionen erfassen nur die sichtbaren Dateien.
+- Jeder Worktree behält seine eigene Commit-Nachricht.
+- Ist Ihr Projekt ein Ordner innerhalb eines Repositorys, wird **Commit erstellen** abgelehnt, solange Dateien außerhalb davon gestagt sind. Öffnen Sie das ganze Repository, um sie zu committen.
 
 ## Commit-Verlauf lesen {#commit-history}
 
-1. Wählen Sie **Commits** und einen Commit, um dessen Nachricht und geänderte Dateien zu lesen.
-2. Verwenden Sie **Geladene Commits filtern…** für die geladene Menge oder **Ältere Commits laden** für eine weitere Seite.
-3. Öffnen Sie eine geänderte Datei mit ihrer Augenaktion.
+Wählen Sie **Commits**, dann einen Commit und bei einer seiner Dateien die Augen-Schaltfläche. Jede Datei wird mit dem ersten Eltern-Commit verglichen. Es wird nichts ausgecheckt.
 
-Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit oder einer leeren Basis beim Wurzel-Commit. HEAD und Sitzungszuordnung bleiben erhalten. Der Filter durchsucht die bereits geladenen Commits. Aktualisieren Sie nach neuen Commits, um vom aktuellen Verlauf auszugehen; bestehende Seiten behalten ihren Ausgangspunkt.
+**Geladene Commits filtern…** durchsucht nur die bereits aufgelisteten Commits. **Ältere Commits laden** lädt weitere, und **Aktualisieren** zeigt neue.
 
 ## Leerraum und Zeilenenden {#whitespace-line-endings}
 
-1. Öffnen Sie **Einstellungen → Erweitert → Reine Leerraumänderungen ausblenden**.
-2. Deaktivieren Sie dies, wenn Sie nicht gestagte reine Leerraumänderungen prüfen müssen, die in Änderungen fehlen.
-3. Prüfen Sie vor dem Commit den tatsächlichen Diff und die gestagten Inhalte.
+**Einstellungen → Erweitert → Reine Leerraumänderungen ausblenden** ist aktiviert. **Änderungen** lässt dann nicht gestagte Dateien weg, die sich nur in Leerraum oder Zeilenenden unterscheiden, und Diffs ignorieren Einrückungen und Leerzeichen am Zeilenende. Deaktivieren Sie die Option, um sie zu sehen. Gestagte, neue, gelöschte, umbenannte und binäre Dateien werden immer aufgeführt, und Commits verwenden immer den echten Inhalt.
 
-Die Einstellung ist standardmäßig aktiviert. Sie blendet hauptsächlich passende nicht gestagte Änderungen verfolgter Textdateien aus der Änderungsliste, Zählung, Auswahl, Sammel-Staging und Ziehaktionen aus. Ausgeblendete Dateien bleiben ungestagt. Gestagte Dateien bleiben sichtbar, ebenso nicht verfolgte, hinzugefügte/gelöschte/umbenannte und binäre Dateien.
-
-Gits Listenerkennung kann innere Leerzeichen, reine CRLF-Änderungen und hinzugefügte oder entfernte abschließende Zeilenumbrüche ignorieren. Bei aktiviertem **Reine Leerraumänderungen ausblenden** ignoriert der Diff-Betrachter Einrückungen und nachgestellte Leerzeichen oder Tabs. Ist die Option aus, vergleicht CodeNomad die ungekürzten Zeilen: Wird ein nachgestelltes Leerzeichen durch einen Tab ersetzt, markiert CodeNomad die Zeile als geändert. Staging und Commit verwenden unabhängig von der Anzeige den tatsächlichen Inhalt.
-
-Der Diff-Betrachter normalisiert Zeilenenden und entfernt vor dem Zeilenvergleich eine anfängliche Byte-Reihenfolge-Markierung, unabhängig von der Leerzeicheneinstellung. Haben sich nur diese Bytes geändert, zeigt CodeNomad einen Hinweis statt hervorgehobener Zeilen. Prüfen Sie die Dateibytes, wenn es auf die genauen Unterschiede ankommt.
+Diffs heben weder Zeilenenden noch eine Byte-Order-Mark hervor. Hat sich sonst nichts geändert, weist ein Hinweis darauf hin.
 
 ## Git initialisieren {#initialize-git}
 
-1. Öffnen Sie **Änderungen** oder **Commits** in einem Ordner ohne Repository.
-2. Wählen Sie **Git initialisieren**; dies erfolgt sofort ohne Bestätigung.
-3. Warten Sie auf die Projekt-/Sitzungsaktualisierung und stagen/committen Sie anschließend ausdrücklich, wenn Sie bereit sind.
+Öffnen Sie in einem Ordner, der kein Repository ist, **Änderungen** oder **Commits** und wählen Sie **Git initialisieren**. Es läuft sofort im geöffneten Ordner und erstellt keinen ersten Commit.
 
-Die Initialisierung erstellt `.git` im ausdrücklich geöffneten Ordner; sie initialisiert kein übergeordnetes Verzeichnis und erstellt keinen ersten Commit. Fehlt Git im Backend, bleiben verzeichnisgebundene Unterhaltungen und das Durchsuchen des Arbeitsbereichs möglich, aber Initialisierung und Git-Vorgänge sind nicht verfügbar. Siehe [Projekte](projects.md).
+Dafür muss [Git auf dem Computer installiert](install.md#requirements) sein, auf dem Ihr Projekt liegt.

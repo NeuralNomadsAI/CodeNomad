@@ -1,129 +1,102 @@
-# Tarayıcı önizlemeleri ve SideCars
+# Tarayıcı önizlemeleri ve SideCar'lar
 
-Iframe önizlemeleri ve SideCars, DNS takma adları dahil CodeNomad'ın kendi dinleme adreslerine ve bağlantı noktalarına bağlantıları reddeder. Uygulamanızın sunucusu için ayrı bir bağlantı noktası kullanın.
+Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi web araçlarınızı sekme olarak açın.
 
-## Bir oturum tarayıcısı açın {#session-browser}
+## Web önizlemesi açın {#session-browser}
 
-1. Konuşmanın araç çubuğunda **Web önizlemesini aç** öğesini seçin.
-2. Önizleme araç çubuğundaki **Önizleme URL'si** alanına kimlik bilgisi içermeyen bir `http://` veya `https://` adresi girin. **Git** seçeneğini kullanın veya Enter’a basın. Araç çubuğunda **Geri**, **İleri** ve **Yenile** seçeneklerini kullanın.
-3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini kullanın. Kayıtlı URL’yi yüklemek için önizlemeyi aynı sekme ve konuşmada yeniden açın.
+1. Konuşmanın başlığında **Web önizlemesini aç** seçeneğini seçin.
+2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
+3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
 
-Uzak önizlemelerde service worker devre dışıdır.
+Konuşmada tıkladığınız bağlantılar kendi tarayıcınızda açılır. Birini önizlemek için adresini **Önizleme URL'si** alanına kopyalayın.
 
-Konuşmadaki bir `localhost` veya `127.0.0.1` bağlantısına tıklamak, bağlantıyı sistem tarayıcısında açar; orada adres kendi cihazınızı gösterir. Proje sunucusunda önizlemek için **Web önizlemesini aç** seçeneğini kullanın ve URL’yi oraya girin.
+Önce sayfadaki çalışmanızı kaydedin: önizlemeyi veya sekmesini kapatmak ya da yeniden yüklemek gönderilmemiş girdiyi kaybettirebilir. Masaüstü uygulamasında **Kayan pencere** önizlemeyi kenara alır, **Konuşmaya yerleştir** geri getirir. O pencereyi kapatmak önizlemeyi kapatır.
 
-Önizlemeyi kapatmadan veya **Burada aç** seçeneğini kullanmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Yüzen önizlemeyi taşımak, sunucuyu değiştirmek veya uzak önizlemeye yeniden bağlanmak sayfayı yeniden yükleyebilir.
+### Neyi değiştireceğinizi gösterin {#preview-comments}
 
-Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Konuşmaya yerleştir** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Ajanlar, kayan pencere simge durumuna küçültülse bile önizlemeyi kullanabilir. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir. Önizlemeyi ayırıp yeniden sabitlediğinizde sayfa çalışmaya devam eder. Gönderilmemiş form verileri, seçilen dosyalar ve aracının tarayıcı sekmesi korunur.
+Masaüstünde ve tarayıcıda **Yorum modu**'nu açın, bir öğe seçin, notunuzu yazın ve **Yorum ekle** seçeneğini seçin. Not taslağınıza eklenir.
 
-Başlangıçta geri yükleme açıksa önizlemesi açık olan bir sekmeyi seçtiğinizde konuşma yeniden bağlanınca sayfa tekrar yüklenebilir. CodeNomad, pencerenin ortak depolama sınırı içinde geçmişteki konumu ve oturum başına en fazla 64 URL’yi kaydeder. Sayfa yeniden yükleneceği için kapatmadan önce form verilerini kaydedin.
+### Ekran boyutunu değiştirin {#templates}
 
-Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapattığınızda, sunucu bağlantısını kestiğinizde ya da uygulamadan çıktığınızda sayfa kapanır ve kaydedilmemiş çalışmalar kaybolur. Dahili yükleme adreslerini gizli tutun.
+Masaüstünde ve tarayıcıda **Viewport boyutu** şunları sunar:
 
-Önizlemeyi kapattığınızda o sunucudaki oturumun adresi ve geçmişi korunur. Önizleme açıkken sekmeyi kapatırsanız aynı önizleme başka bir sekmede de seçili olmadığı sürece ikisi de silinir. Kayıtlı adres bir sunucuyla ilişkilendirilmemişse adresi istediğiniz sunucuda yeniden girin.
-
-Etkin bir konuşmada **Web önizlemesini aç** görünür kalır. Uzak önizleme erişimi ana makinenin ilkesine bağlıdır.
-
-Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
-
-Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** bölümünde **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak erişimi engeller, etkin önizlemeleri ve WebSocket bağlantılarını sonlandırır. **Web önizlemesini aç** düğmesi görünür kalır. Eşleştirilmiş tarayıcıda oturumu kapatmak cihaz çerezini temizler ve o cihazın önizleme erişimini iptal eder. Cihazın erişimini [ana makinede **İptal et**](remote-control.md#paired-devices) ile de sonlandırabilirsiniz.
-
-## Paylaşılan oturum açma işlemleri ve otomasyon sınırları {#signins-automation}
-
-Masaüstü otomasyonu yeniden başlatması (`codenomad.act`, `restart`), incelenen profili, yapılandırmayı ve derlemeyi yeniden açar. Özgün pencere geri yüklenirse yeniden incelenir; yüklenmezse araç pencerenin bulunmadığını bildirir ve başka bir pencereyi incelemez. Yeniden bağlanma sırasında başarıyla tamamlanan inceleme önceliklidir.
-
-Yeniden başlatma iptal edilirse `codenomad.inspect` ile `targets: true` kullanarak açık pencereleri listeleyin, ardından istediğiniz pencereyi `target` değeriyle inceleyin.
-
-Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındaki projeler/oturumlar arasında çerezleri, oturum açma bilgilerini ve site depolamasını paylaşır; bunlar güvenilir CodeNomad arayüzünden ayrıdır. Önizlemede siteden çıkış yapmak aynı depoyu kullanan diğer önizlemeleri etkiler. Belgeler, formlar, oturum depolaması, gezinme geçmişi ve otomasyon bağlantıları her oturuma aittir.
-
-Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Aynı sunucuda doğrudan bağlanan yerleşik önizleme sayfayı açık tutar. Yüzen önizleme kayıtlı adreste yerleşik olarak yeniden açılır. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
-
-Aynı oturumun önizlemesi birden çok pencerede açıksa otomasyon önce erişilebilir bir sayfayı, sonra etkin bir önizlemeyi, son olarak da en son kullandığı pencereyi tercih eder.
-
-Proje masaüstü uygulamasına bağlıyken ajanlar OpenCode'un tarayıcı araçlarıyla (2.6.7 veya üzeri) kendi oturumlarının önizlemesini açabilir, sayfalarda gezinebilir ve anlık görüntü alabilir. Proje veya konuşma değiştiğinde önizleme aynı sayfayı korur. Windows'ta giriş ve PNG yakalama arka planda da çalışır. WebView2, önizleme gizliyken bir işlemi reddederse tekrar denemeden önce önizlemeyi gösterip sayfayı inceleyin. Yerel bir önizlemede OpenCode WSL'de çalışsa bile `localhost` bu bilgisayarı ifade eder. Kayıtlı uzak projenin önizlemesi o projenin sunucusundan geçer; burada `localhost` uzak sunucudur.
-
-Ajan önizlemede işlem yapmadan veya ekran görüntüsü almadan önce bir anlık görüntü alır. Önizleme değişirse komut başka bir önizlemeyi kullanmak yerine durur.
-
-Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile gömülü önizlemedeki bir forma dosya ekleyebilir. Araç, OpenCode'un çalıştığı bilgisayardan en fazla sekiz dosya (toplam 5 MiB) kabul eder ve bu dosyaları okuma izni gerektirir.
-
-| İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
-| --- | --- | --- | --- |
-| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü, yerel giriş, PNG yakalama ve dosya alanından yükleme. JavaScript (`browser.evaluate`) doğrudan önizlemelerde kullanılabilir. | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
-| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux, X11 penceresi gerekli) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü ve betikle seçim. Yerel fare ve klavye girişi, PNG yakalama, dosya yükleme ve JavaScript değerlendirmesi desteklenmez. | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
-| Android uygulaması | Gömülü Android WebView önizlemesi | Yerel masaüstü önizleme hedefi yok | Kullanılabilir önizleme alanına sığar |
-| Web tarayıcısı / uzak görünüm | Alternatif iframe görünümü | Yerel masaüstü önizleme hedefi yok | Yalnızca boyutlar |
-
-Önizleme araç çubuğunda **Yorum modu**nu açın (masaüstü ve web önizlemelerinde kullanılabilir), sayfada bir öğe seçin, notunuzu yazın ve konuşma taslağına eklemek için **Yorum ekle**yi seçin. Tarayıcı görünümünde iframe yerleştirmeyi engelleyen siteleri harici bir tarayıcıda açın.
-
-Masaüstünde yeni sekmeler aynı önizlemede açılır. **Geri** önceki sayfaya döner. Doğrudan web önizlemesinde oturum açma gibi açılır pencereler ve bir aracının açtığı ek URL’ler, kendi tarayıcı sekmesi kimliğine sahip ayrı yüzen alt pencerelerde (oturum başına en fazla sekiz adet) açılır; böylece ilk sayfadaki form bilgileri korunur. Ana önizlemeyi kapatmak alt pencerelerini de kapatır. Uzak önizlemeler ve SideCar’lar tek görünümde kalır. Windows’ta site tarafından başlatılan açılır pencereler ve yeni sekme istekleri için kullanıcı hareketi gerekir.
-
-Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. Masaüstü önizleme indirmeleri, indirme klasörüne kaydedilir ve mevcut dosyalar korunur; sonucu elle açın. Android’de uzak önizlemeler indirmeleri engeller; kısıtlanmamış önizleme uygun indirme adreslerini sistemde açılmak üzere iletir. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
-
-İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
-
-## Altı görünüm alanı şablonundan birini seçin {#templates}
-
-1. Önizleme araç çubuğundaki kompakt **Viewport boyutu** tetikleyicisini açın (geçerli cihaz simgesi ve ok olarak gösterilir).
-2. İşaretçiyle veya ok tuşları ve Enter ile listeden hazır ayar seçin (`Escape` listeyi kapatır ve odağı geri verir). İstediğiniz yöne göre dikey veya yatay hazır ayarı seçin.
-3. Masaüstü önizlemelerinde mobil öykünmeye girerken, değiştirirken veya çıkarken yeniden yükleme beklenir.
-
-- **Duyarlı viewport** kullanılabilir önizleme alanını kullanır.
+- **Duyarlı viewport**: tüm kullanılabilir alan
 - **Masaüstü viewport'u (1440 x 900)**
-- **Tablet viewport'u (768 x 1024)**
-- **Tablet yatay (1024 x 768)**
-- **Mobil viewport (390 x 844)**
-- **Mobil yatay (844 x 390)**
+- **Tablet viewport'u (768 x 1024)** ve **Tablet yatay (1024 x 768)**
+- **Mobil viewport (390 x 844)** ve **Mobil yatay (844 x 390)**
 
-Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, dokunma ve DPR 2,75 uygular. macOS ve Linux’ta mobil WebKit kimliğini uygular ve CSS görünüm alanını uygulamanın yakınlaştırmasından bağımsız ayarlar; yerel yoğunluk ve giriş sınırları geçerlidir. Üç platformda da mobil benzetim açıldığında, değiştiğinde veya kapandığında sayfa yenilenir. Tarayıcı iframe’inde yalnızca boyut değişir. Bu profiller yerleşim için referans sağlar; telefon klavyeleri, sistem çubukları ve mobil işletim sistemi metin ayarlarını kapsamaz. Hazır ayarı değiştirmeden önce sayfadaki çalışmayı kaydedin.
+Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını da sanır; bunlara geçmek veya bunlardan çıkmak sayfayı yeniden yükler. Tarayıcıda yalnızca boyut değişir. Telefon klavyeleri ve sistem çubukları benzetilmez.
+
+### Ayrıntılar ve sınırlar {#preview-details}
+
+- Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
+- Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
+- Başka bir sekme aynı konuşmanın önizlemesini gösteriyorsa **Sekmeye git** seçeneğini veya onu taşımak için **Burada aç** seçeneğini seçin.
+- Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
+- Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
+- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
+- Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun.
+
+## Ajanlar neler yapabilir {#signins-automation}
+
+Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3000 adresini aç ve kayıt formunu kontrol et." Siz başka yerde çalışırken bile kendi konuşmasının önizlemesini kullanır. Bunun için projenin açık olduğu masaüstü uygulaması ve OpenCode'un tarayıcı araçları (2.6.7 veya sonrası) gerekir.
+
+| Ajan eylemi | Windows | macOS ve Linux |
+| --- | --- | --- |
+| Sayfa açma, okuma, açılır listeden seçme | Var | Var |
+| Tıklama, yazma, ekran görüntüsü alma | Var | Yok |
+| Konsol ve ağ iletilerini okuma | Var | Yok |
+| Forma dosya ekleme | Var | Yok |
+| JavaScript çalıştırma | Uzak önizlemeler dışında var | Yok |
+
+- Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
+- Windows, gizli bir önizlemede bir eylemi reddederse önizlemeyi gösterip yeniden isteyin.
+- Masaüstünde, bir sitenin açılır pencereleri ve ajanın açtığı ek sayfalar, konuşma başına en fazla sekiz olmak üzere kendi pencerelerini alır. Uzak önizlemeler ve SideCar'lar tek görünümde kalır.
 
 ## SideCar kaydedin {#register-sidecar}
 
-1. Web aracını CodeNomad arka ucunun ana bilgisayarında ayrı olarak başlatıp `127.0.0.1:<port>` adresinde dinlemesini sağlayın.
-2. **Ayarlar → SideCars** öğesini açın. **Ad** ve **Port** öğesini girin; türetilen **Temel yol** öğesini (`/sidecars/<id>`) kontrol edin.
-3. **Protokol** öğesini yukarı akış hizmetiyle eşleşecek şekilde ayarlayın ve **Ön ek modu** öğesini seçin.
-4. **SideCar ekle** seçeneğini, ardından çalışan hizmetin yanındaki **Önizlemeyi aç** seçeneğini kullanın. [proje sekmeleri](projects.md#open-project).
+SideCar, sizin çalıştırdığınız ve CodeNomad'ın bir sekmede açtığı bir web aracıdır; örneğin bir düzenleyici veya terminal.
 
-SideCar’lar, kayıtlı bir sunucuda çalışsalar bile açıldıkları cihazın **Son sekmeler** listesinde görünür.
+1. Aracı CodeNomad'ı çalıştıran bilgisayarda, `127.0.0.1` ve bir port dinleyecek şekilde başlatın.
+2. **Ayarlar → SideCars** bölümünü açın veya boş bir sekmede **Gözat** altından **SideCars** seçeneğini seçin. **Ad** ve **Port** girin.
+3. **Protokol**'ü ayarlayın: **HTTPS** seçili gelir, sıradan bir araç için **HTTP** seçin. **Ön ek modu**'nu ayarlayın.
+4. **SideCar ekle**, sonra **Önizlemeyi aç** seçeneğini seçin. Daha sonra [yeni sekme başlatıcısından](projects.md#new-instance-launcher) veya **Son sekmeler** listesinden açın.
 
-| Seçim | Kesin etki |
+Yalnızca koduna güvendiğiniz araçları ekleyin. SideCar korumalı alanda çalışmaz: sayfası, oturum açmış erişiminizle CodeNomad'ı kullanabilir.
+
+| Ön ek modu | Aracın `/sidecars/<id>/path` için aldığı |
 | --- | --- |
-| HTTPS (varsayılan biçim) | CodeNomad, `https://127.0.0.1:<port>` olarak yukarı akışa bağlanır. |
-| HTTP | CodeNomad hizmete `http://127.0.0.1:<port>` üzerinden bağlanır. Genel CodeNomad bağlantısı kendi TLS ayarını korur. |
-| Ön eki çıkar (varsayılan) | `/sidecars/<id>/path`, `/path` olarak üst hizmete iletilir. |
-| Ön eki koru | `/sidecars/<id>/path` değişmeden yukarı yönde iletilir. Hizmetin kendi temel yolunu eşleşecek şekilde yapılandırın. |
+| **Ön eki çıkar** (varsayılan) | `/path` |
+| **Ön eki koru** | `/sidecars/<id>/path`. Aracın temel yolunu buna uyacak şekilde ayarlayın. |
 
-Kayıt, istemcilerin paylaştığı sunucu yapılandırmasıdır; hizmeti yüklemez veya başlatmaz. Port, görüntüleyen dizüstü/telefon üzerinde değil, arka uç ana bilgisayarındadır. Kaydı kaldırmak ayrı başlatılmış süreci durdurmaz. Sekmeyi kapatmak da durdurmaz.
+### Ayrıntılar ve sınırlar {#sidecar-details}
 
-Erişilemiyorsa sunucudaki işlemi ve bağlantı noktasını denetleyin. HTML yükleniyor ama kaynaklar veya WebSocket bağlantıları çalışmıyorsa aracın temel yolunu ve önek modunu kontrol edin. Kaydı düzeltmek için **Ayarlar → SideCars** bölümündeki mevcut SideCar satırında **Düzenle** seçeneğini kullanın. Kaynak hizmeti geri döngü adresine bağlı tutun. SideCar uygulamaları, sunucu hesabının yetkileriyle terminal veya dosya erişimi sunabilir; kullanıcılarına ve yapılandırmalarına güvendiğinizden emin olun.
+- CodeNomad aracı başlatmaz veya durdurmaz. SideCar'ı kaldırmak veya sekmesini kapatmak aracı çalışır bırakır.
+- Ulaşılamıyorsa süreci ve portu kontrol edin. Sayfa stilleri veya canlı güncellemeleri olmadan yükleniyorsa temel yolu ve ön ek modunu kontrol edin, sonra **Düzenle** seçeneğini seçin.
+- SideCar'ları başka cihazlardan kullanmak için **SideCars'ı HTTPS üzerinden aç** seçeneğini açın ve [doğrudan HTTPS üzerinden eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. [Uzaktan Kontrol](remote-control.md#remote-surface) bunları engeller.
+- Başka bir sunucunun SideCar'larını yönetmek için **Ayarlar → SideCars** içindeki **Sunucu** seçicisini kullanın. CodeNomad'a erişimi olmayan yalıtılmış sekmelerde açılırlar.
+- CodeNomad kendi oturum çerezlerini araca asla göndermez. Önizlemeler ve SideCar'lar CodeNomad'ın kendi portlarını gösteremez.
 
-SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenilir bir uzantısıdır: sayfası CodeNomad'ın kendi kaynağıyla (origin) çalışır, bu nedenle betikleri oturum açmış erişiminizle CodeNomad'ı kullanabilir. Yalnızca koduna güvendiğiniz hizmetleri kaydedin. CodeNomad kendi oturum açma çerezlerini hizmete iletmez; hizmetin kendi çerezleri ise korunur.
+## OpenVSCode Server tarifi {#openvscode}
 
-SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları varsayılan olarak ana makinenin geri döngü adresini kullanır. Bunları başka bir cihazdan açmak için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın ve [doğrudan HTTPS ile eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. [Uzaktan Kontrol tüneli](remote-control.md#remote-surface) bu sayfaları ve WebSocket bağlantılarını engeller. Eşleştirilmiş cihazlar kayıt API’sini (`/api/sidecars`) kullanmaya devam edebilir. Web önizlemeleri (`/previews/`) kendi erişim belirteçlerini kullanır ve etkin oldukları sürece erişilebilir.
-
-Boş bir sekmede **Gözat → SideCars**, ana bilgisayarın ayarlarını açar. **Sunucu** ile bilgisayarı değiştirip o bilgisayarda SideCar ekleyebilir, düzenleyebilir veya silebilirsiniz. Uzak SideCar’lar CodeNomad’a veya çerezlerine erişimi olmayan yalıtılmış önizleme sekmelerinde açılır.
-
-## OpenVSCode Sunucu tarifi {#openvscode}
-
-1. Arka uç ana bilgisayarda Docker'ı geri döngüye bağlı hizmetle çalıştırın:
+1. Düzenleyiciyi CodeNomad'ı çalıştıran bilgisayarda, bir Linux veya macOS kabuğunda çalıştırın:
 
 ```sh
 docker run -it --init -p 127.0.0.1:8000:3000 -v "${HOME}:${HOME}:cached" -e HOME=${HOME} gitpod/openvscode-server --server-base-path /sidecars/vscode
 ```
 
-2. **Ad** `VSCode`, **Port** `8000`, **Protokol** `HTTP`, **Ön ek modu** **Ön eki koru** olacak şekilde kaydedin.
-3. Görüntülenen temel yolun `/sidecars/vscode` olduğunu doğrulayın ve ardından SideCar'yi açın.
+2. **Ad** `VSCode`, **Port** `8000`, **HTTP** ve **Ön eki koru** ile bir SideCar ekleyin.
 
-Bu kabuk örneği ana dizininizi kapsayıcıya bağlar; düzenleyici yalnızca daha dar bir konuma erişmeli ise onu bağlayın. Hizmetin `--server-base-path` değeri kayıtla tam eşleşmelidir. İşiniz bitince kapsayıcıyı ayrıca durdurun; SideCar silmek kapsayıcıyı veya dosyalarını kaldırmaz.
+Temel yol, komuttaki gibi `/sidecars/vscode` olmalıdır. Bu komut düzenleyiciye tüm ev klasörünüzü verir; yeterliyse daha küçük bir klasör bağlayın.
 
-## ttyd terminal tarifi {#ttyd}
+## ttyd terminali tarifi {#ttyd}
 
-1. Arka uç ana bilgisayarında geri döngüye bağlı yazılabilir bir kabuk terminali başlatın:
+1. CodeNomad'ı çalıştıran bilgisayarda bir terminal başlatın:
 
 ```sh
-ttyd --interface 127.0.0.1 --writable zsh
+ttyd --interface 127.0.0.1 --writable --check-origin zsh
 ```
 
-2. **Ad** `Terminal`, **Port** `7681`, **Protokol** `HTTP`, **Ön ek modu** **Ön eki çıkar** olacak şekilde kaydedin.
-3. SideCar'yi görüntülenen `/sidecars/terminal` temel yolunda açın.
+2. **Ad** `Terminal`, **Port** `7681`, **HTTP** ve **Ön eki çıkar** ile bir SideCar ekleyin.
 
-Terminal, ttyd'yi başlatan hesabın ayrıcalıklarıyla çalışır. `zsh` kullanılamıyorsa farklı bir kabuk seçin. Ttyd'nin varsayılanını değiştirdiyseniz gerçek bağlantı noktasını kullanın ve işiniz bittiğinde ttyd'yi ayrı olarak durdurun. CodeNomad erişimini doğrulayın ve koruyun; yazılabilir bir terminal bir korumalı alan değildir.
+Terminal, ttyd'yi başlatan hesabın haklarına sahiptir ve o bilgisayardaki her program ona bağlanabilir. `--check-origin` seçeneğini koruyun: onsuz o bilgisayarda açık bir web sayfası da bağlanabilir. `zsh` yoksa başka bir kabuk kullanın; CodeNomad'a erişimi de koruma altında tutun.

@@ -1,103 +1,106 @@
 # Fehlerbehebung
 
-## Desktop-Startprobleme {#desktop-launch}
+Finden Sie die Meldung oder das Symptom und folgen Sie dann den Schritten.
+
+## Ein Ordner lässt sich nicht öffnen {#opencode-runtime}
+
+### Öffnen fehlgeschlagen · Ordner oder Sitzung prüfen {#opening-failed}
+
+1. Prüfen Sie, ob der Ordner auf dem Computer, auf dem CodeNomad läuft, noch vorhanden ist.
+2. Prüfen Sie, ob OpenCode installiert ist: Wählen Sie unter **Einstellungen → OpenCode** **OpenCode installieren und starten**, falls angeboten.
+
+### OpenCode-Update erforderlich · installiert {version}, mindestens {minimum} {#opencode-update-required}
+
+Wählen Sie **OpenCode-Einstellungen öffnen**, aktualisieren Sie OpenCode und wählen Sie dann **Erneut versuchen**. Siehe [OpenCode einrichten](opencode.md).
+
+### OpenCode antwortet noch immer nicht {#opencode-service}
+
+1. Wählen Sie unter **Einstellungen → OpenCode** **Status und Updates prüfen**.
+2. Wählen Sie **Verbinden und fortfahren** oder **Gemeinsamen Dienst neu starten**, je nachdem, was angeboten wird.
+
+Ein [Neustart unterbricht die Arbeit in jeder verbundenen App](opencode.md#maintenance).
+
+Unter Windows kann CodeNomad kein in WSL installiertes OpenCode ausführen: [Führen Sie CodeNomad innerhalb von WSL aus](opencode.md#execution-host) oder installieren Sie OpenCode unter Windows.
+
+## Git fehlt {#git-and-workspaces}
+
+**Git ist für CodeNomad nicht verfügbar.** [Installieren Sie Git](install.md#requirements) auf dem Computer, auf dem Ihre Ordner liegen, wählen Sie dann **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut. Ein nur in WSL installiertes Git zählt unter Windows nicht.
+
+**Dieser Ordner ist kein Git-Repository.** Wählen Sie [**Git initialisieren**](files.md#initialize-git), wenn Sie Worktrees, Änderungen und Commits möchten. Unterhaltungen funktionieren auch ohne.
+
+Lässt sich ein Worktree nicht öffnen, öffnen Sie seinen Ordner direkt. Löschen Sie ihn nicht erzwungen, um das Problem zu beheben: Sie würden seine nicht committeten Dateien verlieren.
+
+## Anmeldung und Verbindung {#login-and-tls}
+
+| Was Sie sehen | Was zu tun ist |
+| --- | --- |
+| **Verbindung fehlgeschlagen · Adresse und Passwort prüfen** | Prüfen Sie Adresse und Passwort des Servers und ob der Server läuft. |
+| **Erneut bei CodeNomad anmelden** | Geben Sie Benutzername und Passwort ein und wählen Sie **Anmelden**. Lassen Sie die Seite offen, um Ihre Entwürfe zu behalten. |
+| **Dieses Gerät erneut koppeln** | Siehe [Kopplung](#pairing). |
+| **Instanz getrennt** | Wählen Sie **Tab schließen**, prüfen Sie den Server und öffnen Sie dann den Ordner erneut. |
+| Fehler zu Zertifikatsname oder Vertrauen | Prüfen Sie die Adresse gegen das Zertifikat und vertrauen Sie seinem Aussteller. Hat sich das von CodeNomad erzeugte Zertifikat geändert, koppeln Sie erneut. Siehe [Zertifikate](remote-access.md#generated-certificates). |
+| Verbindung abgelehnt | Prüfen Sie Adresse, Port, HTTP- oder HTTPS-Einstellung und Firewall. |
+
+## Kopplung der Fernsteuerung {#pairing}
+
+1. [Erstellen Sie auf dem Computer, auf dem CodeNomad läuft, einen neuen Link](remote-control.md#start-and-pair).
+2. Öffnen Sie ihn oder scannen Sie seinen QR-Code auf dem anderen Gerät, bevor er abläuft. Jeder Link gilt einmal.
+3. Wählen Sie **Verbindung prüfen**.
+
+Ein Gerät, das widerrufen oder zu lange nicht genutzt wurde, muss [erneut gekoppelt](remote-control.md#re-pair) werden.
+
+## Die App startet nicht {#desktop-launch}
 
 ### macOS-Quarantäne {#macos-quarantine}
 
-macOS kann den ersten Start eines Downloads unter Quarantäne blockieren, etwa ohne Apple-Notarisierung. Vergleichen Sie das Archiv mit der offiziellen Veröffentlichung, bevor Sie es freigeben.
+macOS kann einen heruntergeladenen Build beim ersten Mal blockieren. Prüfen Sie, ob er aus dem offiziellen Release stammt, bevor Sie ihn zulassen.
 
-1. Prüfen Sie Download-Herkunft und installierten App-Pfad.
-2. Ist die App unter `/Applications/CodeNomad.app` installiert, entfernen Sie ihr Quarantäneattribut:
+Erscheint die Meldung **Nicht geöffnet**, öffnen Sie **Systemeinstellungen → Datenschutz & Sicherheit**, wählen Sie bei CodeNomad **Dennoch öffnen** und bestätigen Sie. Oder entfernen Sie das Quarantäne-Kennzeichen:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
-3. Starten Sie erneut. Bei der Meldung **Not Opened** können Sie nach dem blockierten Start stattdessen in **System Settings → Privacy & Security** für CodeNomad **Open Anyway** wählen und mit Ihrem Administratorpasswort bestätigen.
-
-Dies ändert das macOS-Quarantäneattribut dieser Anwendung. Es repariert keinen beschädigten Download und macht keine unbekannte Programmdatei vertrauenswürdig.
+Das repariert keinen beschädigten Download und macht eine unbekannte Datei nicht sicher.
 
 ### Linux-Grafik und FUSE {#linux-graphics}
 
-Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie den Entpacken-und-Ausführen-Modus (ersetzen Sie `x64` auf ARM64-Hosts durch `arm64`); siehe [Linux-Installation](install.md#linux-install):
+Ohne FUSE starten Sie das AppImage so (auf ARM-Computern `arm64` verwenden):
 
 ```sh
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Wenn sich das Linux-Fenster nicht öffnet oder leer bleibt, prüfen Sie die Grafiktreiber. Installieren Sie unter Debian oder Ubuntu den Vulkan-Loader und passende Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`). Starten Sie CodeNomad zur Diagnose mit bevorzugtem CPU-Start:
+Öffnet sich das Fenster nicht oder bleibt es leer, prüfen Sie Ihre Grafiktreiber (unter Debian oder Ubuntu `libvulkan1` und `mesa-vulkan-drivers`) oder versuchen Sie, ohne Grafikkarte zu zeichnen:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
-Geeignete undurchsichtige Fenster bleiben beim CPU-Renderer, bis ein Bild eine GPU-Funktion benötigt. Transparente Fenster können die GPU weiterhin verwenden. Startet der lokale `codenomad-rs` nicht, öffnen Sie das AppImage im Terminal, lesen Sie die Startfehler und prüfen Sie Architektur und glibc-Version.
+Starten Sie das AppImage aus einem Terminal, um Fehler zu lesen. Prüfen Sie, ob die Datei zu Ihrem Prozessor passt. Siehe [Unter Linux installieren](install.md#linux-install).
 
-## Git und Arbeitsbereichsverfügbarkeit {#git-and-workspaces}
+## Ein Plugin, eine Erweiterung oder die Timeline fehlt {#providers-and-addons}
 
-1. Prüfen Sie Git im `PATH` des Backend-Kontos, nicht nur in der Agenten-Shell.
-2. Installieren Sie fehlendes Git für diesen Host/dieses Konto und starten Sie das CodeNomad-Backend neu, damit es die aktualisierte Umgebung erbt.
-3. Öffnen/aktualisieren Sie den Arbeitsbereich erneut und prüfen Sie den Repository-Status.
-
-Verzeichnisgebundene Unterhaltungen bleiben ohne Git verfügbar, Worktree-/Git-Steuerungen nicht. Unter Windows genügt nur in WSL installiertes Git nicht für das Windows-Backend. Ein bekannter Ordner ohne Repository kann **Git initialisieren** anbieten; eine fehlende Git-Programmdatei ist ein anderer Zustand und muss zuerst behoben werden. Siehe [Anforderungen](install.md#requirements) und [Dateien](files.md).
-
-Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, öffnen Sie ausdrücklich dessen physischen Ordner, statt beliebige Pfade zu versuchen oder nativen Speicher zu bearbeiten. Erzwungenes Worktree-Entfernen kann nicht committete Dateien zerstören; verwenden Sie es nicht zur Verbindungsreparatur.
-
-## OpenCode-Laufzeit und WSL {#opencode-runtime}
-
-Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
-
-1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
-2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.6.7**.
-3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
-
-Ist OpenCode älter als das Minimum, zeigt das Öffnen eines Projekts beide Versionen und bietet **OpenCode-Einstellungen öffnen** an.
-
-**OpenCode-Dienst neu starten** unter **Fehlerbehebung** startet sofort neu. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. **OpenCode-Konfiguration neu laden** wird ebenfalls sofort ausgeführt; der Prozess läuft weiter, geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
-
-Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localhost-Weiterleitung. Dienstlebenszyklus läuft in Linux; CodeNomad muss dessen Loopback-Endpunkt weiterhin von Windows erreichen. Bearbeiten Sie niemals Dienstregistrierung/Datenbank und senden Sie aus Windows keine Signale an geratene Linux-Prozess-IDs.
-
-## Anmeldung, TLS und direkte Verbindung {#login-and-tls}
-
-| Symptom | Sichere Prüfung und Wiederherstellung |
+| Was Sie sehen | Was zu tun ist |
 | --- | --- |
-| **Erneut bei CodeNomad anmelden** | Geben Sie unter Loopback-HTTP die Anmeldedaten ein und wählen Sie **Anmelden**. [Koppeln Sie erneut](remote-control.md#re-pair), wenn die Verbindung gekoppelt war. Die offene Seite behält Entwürfe. |
-| Server nicht erreichbar | Backend-Lauf prüfen und ausgegebene Adresse/tatsächlichen Port verwenden. |
-| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie im Browser IP oder Hostnamen gegen die SANs des Zertifikats und vertrauen Sie der ausstellenden CA. Ändert sich in CodeNomad ein angeheftetes generiertes Zertifikat, koppeln Sie erneut mit einem neuen Link. Siehe [Generierte lokale CA](remote-access.md#generated-certificates). |
-| Direktverbindung verweigert | Effektive HTTP-/HTTPS-Bindung, Firewall und Routing prüfen. |
+| Ein hinzugefügtes Plugin ist fehlgeschlagen oder zeigt **Nicht bestätigt** | Prüfen Sie Name, Version und den Zugriff auf die Registry vom Computer, auf dem OpenCode läuft, und suchen Sie dann im Log nach der Referenz aus seinem Tooltip. **Nicht bestätigt** erscheint auch bei einem deaktivierten Plugin. |
+| Eine installierte Erweiterung fehlt | Schalten Sie sie in der [Panel-Anpassung](extensions.md) ein. |
+| **Vollständige Zeitleiste nicht verfügbar** | Wählen Sie **Erneut versuchen**. |
 
-Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Einstellungen gespeicherte Passwörter bleiben erhalten. Siehe [Sicherheit](security.md), [TLS-/Bindungsregeln](remote-access.md) und [Server-Referenz](server.md).
+Siehe auch [Anbieter](providers.md) und [Integrationen](integrations.md).
 
-## Fernsteuerungskopplung {#pairing}
+## Der Verlauf lässt sich nicht lesen {#history-and-requests}
 
-1. Erstellen Sie auf dem Host einen neuen Link für die ursprüngliche Verbindung ([Fernsteuerung](remote-control.md#start-and-pair) oder [direktes HTTPS](remote-control.md#direct-https)). Scannen Sie den QR-Code oder öffnen Sie den Link vor Ablauf auf dem vorgesehenen Gerät.
-2. Zeigt der Client **Dieses Gerät erneut koppeln**, koppeln Sie vom Host aus und wählen dann **Verbindung prüfen** im Client.
+- **Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.** Betreiben Sie CodeNomad auf demselben System, zum Beispiel innerhalb von WSL.
+- **Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.** [Aktualisieren Sie CodeNomad](updates.md).
 
-Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen erneute Kopplung. Beim Schließen der Desktop-Fenster laufen Server und Fernsteuerung weiter; **Datei → Vollständig beenden** stoppt beide, und ein aktivierter Dienst setzt beim nächsten App-Start fort. Nur auf dem Host verfügbare Oberflächen und Widerruf erläutert [Fernsteuerung](remote-control.md).
+Bis dahin werden nur die neuesten Nachrichten angezeigt.
 
-## Anbieter-, Plugin- und Erweiterungszustand {#providers-and-addons}
-
-- Hinzugefügtes Plugin fehlgeschlagen oder **Nicht bestätigt** — Prüfen Sie Paketname, Version und Registry-Zugriff des OpenCode-Hosts. Suchen Sie im OpenCode-Protokoll nach der Fehlerreferenz aus dem Plugin-Tooltip. **Nicht bestätigt** erscheint auch für ein deaktiviertes Plugin.
-- Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung.
-- **Vollständige Zeitleiste nicht verfügbar** — Wählen Sie **Erneut versuchen**.
-
-Siehe [Anbieter](providers.md), [Integrationen](integrations.md) und [Erweiterungen](extensions.md).
-
-## Verlauf, offene Anfragen und Bereinigung {#history-and-requests}
-
-Vollverlaufssuche ist nicht auf aktuell geladene Verlaufszeilen begrenzt. Ein Anzeigefilter verbirgt Inhalte ohne Löschung; [Verlauf](history.md) unterscheidet Suche, Komprimierung, technische Bereinigung und Löschung.
-
-Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiterer Löschung. Abbrechen macht bereits versandte Stapel nicht rückgängig. Reparieren Sie Verlauf nicht durch Bearbeitung der nativen Datenbank.
-
-- **Verlauf nicht lesbar: CodeNomad muss auf demselben System wie OpenCode laufen.** OpenCode läuft in WSL oder auf einem anderen Computer: Starten Sie CodeNomad in demselben System.
-- **Verlauf nicht lesbar: Aktualisieren Sie CodeNomad für diese OpenCode-Version.** Dieses OpenCode speichert Unterhaltungen in einer Form, die Ihr CodeNomad nicht liest: Aktualisieren Sie CodeNomad.
-
-In beiden Fällen werden nur die neuesten Nachrichten angezeigt.
+Wurde eine Bereinigung abgebrochen oder nur teilweise ausgeführt, lesen Sie ihren Fortschritt, bevor Sie eine neue starten: Das Abbrechen macht bereits Gesendetes nicht rückgängig. Bearbeiten Sie niemals die Datenbank von OpenCode. Siehe [Verlauf](history.md).
 
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
-2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
-3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
+- **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen** zeigt das Ende des Logs. **OpenCode Log-Level** zeichnet mehr Details auf.
+- **Einstellungen → Info → Diagnose** bietet **Fehler melden**, **In Zwischenablage kopieren** und **.txt herunterladen**.
 
-Ausführliche Logs können Pfade, Ausgaben und Anwendungsdaten offenlegen. Schwärzen Sie Zugangsdaten, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungsinhalte vor Teilen von Logs/Aufnahmen. Der vollständige Diagnosebericht enthält Pfade/Adressen; das vorausgefüllte Fehlerformular schließt sie bewusst aus. Siehe [Fehler melden](support.md#report-a-bug).
+Entfernen Sie Passwörter, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungstext, bevor Sie Logs oder einen Bericht weitergeben. Siehe [Fehler melden](support.md#report-a-bug).

@@ -18,13 +18,17 @@
   "tagline": "连接项目、会话和工作树的 OpenCode 工作区。",
   "sections": {
     "start": "从这里开始",
-    "workflows": "工作流程",
-    "opencode-setup": "设置 OpenCode",
-    "remote-access": "远程访问",
-    "customize": "自定义",
-    "extensions": "扩展",
-    "desktop": "桌面应用",
+    "work": "与智能体协作",
+    "delegate": "委派任务",
+    "anywhere": "随时随地",
+    "configure": "设置",
+    "server": "服务器与网络",
     "help": "获取帮助"
+  },
+  "copyPage": {
+    "label": "复制页面",
+    "copied": "已复制",
+    "failure": "无法复制页面"
   },
   "onThisPage": "本页内容",
   "skipToContent": "跳到正文",
