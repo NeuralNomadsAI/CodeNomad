@@ -15,6 +15,8 @@ pub enum Target {
 pub struct Reading {
     pub generation: u64,
     pub target: Option<Target>,
+    /// The screen keeps rows which stop before the latest message while this is read.
+    pub older_page: bool,
 }
 
 pub struct Demand {
@@ -32,6 +34,7 @@ pub fn open() -> (Demand, Observer) {
     let reading = Arc::new(Mutex::new(Reading {
         generation: 0,
         target: Some(Target::Latest),
+        older_page: false,
     }));
     (
         Demand {
@@ -47,10 +50,17 @@ pub fn open() -> (Demand, Observer) {
 
 impl Demand {
     pub fn publish(&self, target: Option<Target>) -> u64 {
+        self.publish_over(target, false)
+    }
+
+    /// [`Self::publish`], saying whether the screen keeps an older page meanwhile: live rows then
+    /// wait for the read, as on any older page.
+    pub fn publish_over(&self, target: Option<Target>, older_page: bool) -> u64 {
         let generation = {
             let mut reading = self.reading.lock().unwrap();
             reading.generation = reading.generation.wrapping_add(1);
             reading.target = target;
+            reading.older_page = older_page;
             reading.generation
         };
         let _ = self.wake.try_send(());

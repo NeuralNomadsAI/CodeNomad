@@ -522,6 +522,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
     workspace::outlines::poll(s, timeline::conversation_shown(s));
+    if conversation_visible && s.pending_selection().is_none() {
+        chat::session_cache::record_place(s, now, tx);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());

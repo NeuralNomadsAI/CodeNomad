@@ -110,7 +110,14 @@ fn an_other_session_preflight_applies_filters_at_completion() {
         false,
     );
     reply
-        .try_send(Ok((backend, "Other".into(), "root".into(), result, row)))
+        .try_send(Ok((
+            backend,
+            "Other".into(),
+            "root".into(),
+            result,
+            row,
+            None,
+        )))
         .unwrap();
     let mut rt = Runtime::new(s, view, (900., 600.), Env::new(false, 1.0));
     rt.update(|s, tx| {

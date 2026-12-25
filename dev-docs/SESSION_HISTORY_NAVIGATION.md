@@ -274,6 +274,18 @@ and agent (`packages/rune-app/src/chat/reader/pages.rs`).
 First/Latest and [edge paging](#earlier-messages-are-missing-at-the-top) use
 bounded reads. A jump can stay local when the current window contains the endpoint.
 For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
+The reading position is kept with the
+[saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation).
+In memory the copy holds the older page itself; the disk keeps the last messages
+and the position. The position is recorded once the view settles: closing the
+application sends nothing. Reopening reads the window around it; one which
+reaches the latest message is admitted while the answer is still streaming. An
+older page shown before its read keeps that read owed, through failures and
+reconnections, until a read replaces it or the end is asked for; live messages
+wait for it. A message asked for, such as a search result, wins over the saved
+position. An undo, redo, revert commit or cleanup drops the saved rows; until
+the conversation is opened again only the position is recorded, without any row
+or history identity, so it survives any later change and can show no message.
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
@@ -316,7 +328,8 @@ admits prefetch, two reads can overlap the placement check:
 - The fast tail requests the last 12 messages (`limit=12&order=desc`).
 - The [latest window](../crates/codenomad-client/src/backend/window.rs)
   supplies the larger history page. A hydrated [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
-  can still prefetch this window while skipping the fast tail.
+  can still prefetch this window while skipping the fast tail. Neither read is
+  made when the saved position is on a message.
 
 While placement is still in flight,
 [`poll_pending_prefetch`](../packages/rune-app/src/launcher/selection.rs)
@@ -368,7 +381,8 @@ When the window gives up and the screen has no row for the conversation, the
 tail once, then for the undo boundary from the session
 (`prefetch_last_messages`). It stays a provisional preview: the window replaces
 it and finds the bookmark untouched. A bookmark on an older message gets no
-preview; rows a filter hides stay hidden. Once the window says nothing will ever
+preview, unless the conversation is opened on it with no row on screen and that
+read fails; rows a filter hides stay hidden. Once the window says nothing will ever
 read the history, the client stops retrying. It is asked again only when its
 rows are dropped or the user retries, and, for a reply it caught under way, when
 a failed read reports again: the live reader does not hold that row. That reading

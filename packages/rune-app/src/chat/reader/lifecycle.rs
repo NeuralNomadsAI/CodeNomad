@@ -70,7 +70,7 @@ impl Reader {
         self.live_rows.clear();
         self.bookmark = current;
         self.drain();
-        self.generation = self.request.publish(Some(target));
+        self.generation = self.request.publish_over(Some(target), self.gap);
     }
 
     pub(crate) fn resuming_latest(&self) -> bool {
@@ -119,6 +119,14 @@ impl Reader {
         let manual_seq = reading.manual_scroll_seq();
         self.resume(current);
         self.resume_manual_seq = Some(manual_seq);
+    }
+
+    /// Reads the history around the saved place of a conversation being opened; rows already
+    /// `shown` there hold it meanwhile.
+    pub(crate) fn resume_place(&mut self, place: Bookmark, reading: &Reading, shown: bool) {
+        self.resume_watching(place, reading);
+        self.pending_scroll = shown;
+        self.opening_place = !shown;
     }
 
     pub(crate) fn reuse_search_resume(
@@ -175,6 +183,7 @@ impl Reader {
         self.tail_fallback = None;
         self.live_rows = Default::default();
         self.installed = true;
+        self.opening_place = false;
         self.read_again = false;
         self.unreadable = false;
         self.pending_placement = false;
@@ -212,13 +221,13 @@ impl Reader {
         self.settling = false;
         self.offline_send = false;
         self.unreadable = unreadable;
-        if unreadable {
+        // An older page still on screen stays owed its read, as the client holds live rows for it.
+        if unreadable && !self.gap {
             // A resume left pending would reload, and hold the view, on the next message.
             self.resume_pending = false;
             self.filter_target = None;
             self.pending_placement = false;
             self.cold_initial = false;
-            self.gap = false;
             self.reconnect_sync_pending = false;
         }
         if self.provisional_empty {
@@ -570,6 +579,22 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
                 && width > reader.bookmark_width + 0.5
             {
                 reader.width_grew_while_deferred = true;
+            }
+            // Kept rows may have been scrolled further: retry from where the reader is.
+            let shown = |place: &Bookmark| matches!(place, Bookmark::Message { id, .. } if s.messages.iter().any(|row| &row.id == id));
+            if !reader.resume_oldest
+                && !reader.resume_latest
+                && !reader.awaiting_anchor
+                && shown(&reader.bookmark)
+                && let Some(live) = s
+                    .transcript_display
+                    .reading()
+                    .live_bookmark_fresh(history_bounds, reader.gap)
+                && shown(&live)
+            {
+                reader.bookmark = live;
+                reader.bookmark_width = width;
+                reader.width_grew_while_deferred = false;
             }
             reader.restart_resume();
         } else {

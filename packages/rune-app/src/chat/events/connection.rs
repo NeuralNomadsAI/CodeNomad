@@ -289,6 +289,10 @@ fn reset_history(s: &mut State, unbind_pictures: bool) {
         .map(|(b, w, s)| (b.to_owned(), w.to_owned(), s.to_owned()))
     {
         s.saved_form_drafts.remove_session(&ws, &ses);
+        // A deleted conversation, unlike one cut short, has no place left to keep.
+        if unbind_pictures {
+            s.session_snapshots.remove_session(&ws, &ses);
+        }
     }
     s.loading_from_connected_workspace = false;
     s.transcript_display.messages.invalidate_boundary();
@@ -366,6 +370,7 @@ pub(super) fn handle_content_failed(s: &mut State, unreadable: bool) {
             .note_content_layout_change();
         if let Some(reader) = &mut s.reader {
             reader.anchor_in_place(chat::reading::Bookmark::Latest);
+            reader.set_gap(false);
         }
         crate::timeline::structure_changed(s);
     }
