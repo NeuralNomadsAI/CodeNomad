@@ -196,7 +196,7 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
-                let can_manage_tunnel = is_local && status.can_manage_tunnel();
+                let can_manage_tunnel = status.can_manage_tunnel();
                 let mut actions = layout::action_row();
                 let mut has_action = false;
                 if status.enabled || starting {

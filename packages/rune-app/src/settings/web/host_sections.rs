@@ -111,7 +111,7 @@ pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>
     body
 }
 
-pub(super) fn remote_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
+pub(super) fn remote_view(s: &State, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
     col()
         .full_width()

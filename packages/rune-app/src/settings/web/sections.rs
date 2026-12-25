@@ -271,7 +271,7 @@ pub(super) fn body(
             }))
             .children(panel.push.view(notification_permission())),
         Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
-        Section::Remote => host_sections::remote_view(s, prefs, layers),
+        Section::Remote => host_sections::remote_view(s, layers),
         Section::ConfigFiles => host_sections::config_files_view(s, prefs, layers),
         Section::Advanced => col()
             .full_width()

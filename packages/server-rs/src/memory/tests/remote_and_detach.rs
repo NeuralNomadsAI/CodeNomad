@@ -16,6 +16,7 @@ async fn memory_setting_disconnect_cleans_up_its_queued_lock() {
     let handler = tokio::spawn(routes::settings(
         axum::extract::State(app),
         axum::Extension(crate::auth::Principal(cancel.clone())),
+        None,
         axum::http::Method::PUT,
         headers,
         axum::body::Bytes::from_static(br#"{"enabled":false}"#),
@@ -148,8 +149,13 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
     let principal = crate::auth::Principal(tokio_util::sync::CancellationToken::new());
-    let handler =
-        tokio::spawn(routes::operation(axum::extract::State(app.clone()), axum::Extension(principal), headers, body));
+    let handler = tokio::spawn(routes::operation(
+        axum::extract::State(app.clone()),
+        axum::Extension(principal),
+        None,
+        headers,
+        body,
+    ));
 
     // Wait until the detached task publishes its lock candidate, proving `tokio::spawn` started.
     wait_for_memory_lock_candidate(&base).await;
