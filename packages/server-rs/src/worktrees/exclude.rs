@@ -29,7 +29,8 @@ pub(crate) async fn add(directory: &Path, anchor: &Path, folder: &str) -> Result
     if found.not_a_repository() {
         return Ok(Exclusion::NotRepository);
     }
-    let text = found.text();
+    // A lossy path would list a folder which does not exist.
+    let Ok(text) = std::str::from_utf8(&found.bytes) else { return Ok(Exclusion::Unavailable) };
     // The prefix is an empty line at the top of a checkout.
     let [common, exclude, prefix] = text.lines().collect::<Vec<_>>()[..] else { return Ok(Exclusion::Unavailable) };
     if found.code != 0 {
