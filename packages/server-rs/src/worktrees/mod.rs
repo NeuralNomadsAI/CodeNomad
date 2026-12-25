@@ -1,6 +1,7 @@
 //! The checkouts a workspace owns: its folder and linked worktrees (`inventory`,
 //! `linked`), location ownership (`ownership`) and the deletion fence (`fence`).
 mod exact_root_cache;
+pub(crate) mod exclude;
 pub mod fence;
 #[cfg(test)]
 pub(crate) mod fence_test_trace;

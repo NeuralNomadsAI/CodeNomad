@@ -261,6 +261,11 @@ selection.
 - Creation is `POST /api/session` with the title `Design`, the location and the
   marker. When the Supervised preference supplies a rule block, it is sent with
   it and confirmed with `permission_mode::confirm_root`.
+- A successful `open` or `new` adds the location's `.codenomad/design/` to the
+  repository's `info/exclude` (`packages/server-rs/src/worktrees/exclude.rs`)
+  without holding the reply. `status` of the displayed Design conversation does
+  the same and reports `gitExclusion`: `excluded`, `not-repository` or
+  `unavailable`.
 
 ## Coordination and checks
 
