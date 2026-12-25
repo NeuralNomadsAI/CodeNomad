@@ -504,9 +504,9 @@ fn ask_again(s: &State, deletion: &mut Deletion) {
     });
 }
 
-/// Nothing will tell any more: the project is closed, or its connection is not to be used.
+/// Nothing will tell any more: the project is closed, or another server answers at its address.
+/// A revoked attestation only lasts until the server is checked again, so it abandons nothing.
 fn abandoned(s: &State, deletion: &Deletion) -> bool {
     !shown(s, &deletion.owner) && workspace::project_binding(s, &deletion.owner).is_none()
-        || deletion.backend.client.attestation_revoked()
         || deletion.backend.client.server_identity_mismatch()
 }
