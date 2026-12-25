@@ -312,10 +312,10 @@ impl Engine {
         if run.own {
             self.guide(app, &endpoint, run, &session).await?;
         }
-        if !run.opened {
+        if run.opened.is_none() {
             // The agent first finishes what it does for the Mission before this one.
             if !run.own {
-                match observe::rest(app, &endpoint, &self.principal.0, &session, stop.clone()).await {
+                match observe::rest(app, &endpoint, &self.principal.0, &session, stop.clone(), None).await {
                     Ok(seen) if seen.at_rest() => self.guide(app, &endpoint, run, &session).await?,
                     Ok(_) | Err(Unread::Stopped) => return Ok(()),
                     Err(Unread::Gone) => return self.lose(run).await,
@@ -343,7 +343,7 @@ impl Engine {
             return Ok(());
         }
         let (stop_id, failed) = (stop.id.clone(), run.own && stop.ending == Ending::Failed);
-        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, Some(stop)).await {
+        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, Some(stop), run.opened).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
             Err(Unread::Gone) => return self.lose(run).await,
