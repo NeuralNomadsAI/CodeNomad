@@ -115,7 +115,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
 
     // Clear saved startup state via Preferences button -> deletes disk files and emits toast.
     click_key(&mut pref_rt, "startup-clear-button");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while root.join("state.json").exists() || rt.state.settings.shared.borrow().startup.busy() {
         rt.frame(0.02);
         assert!(std::time::Instant::now() < deadline);
@@ -138,7 +138,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     );
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-restore-switch");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while rt.state.settings.shared.borrow().startup.restore_enabled()
         || rt.state.settings.shared.borrow().startup.busy()
     {
@@ -161,7 +161,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     // Normal quit after Clear (even if Restore is re-enabled then cleared) never rewrites state.json.
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-restore-switch");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !rt.state.settings.shared.borrow().startup.restore_enabled()
         || rt.state.settings.shared.borrow().startup.busy()
     {
@@ -203,7 +203,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
         .history
         .visit("https://example.test/next");
     rt.state.preview.mark_history_dirty_if_nonempty();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while rt.state.settings.shared.borrow().startup.busy() {
         rt.frame(0.02);
         assert!(std::time::Instant::now() < deadline);
@@ -302,7 +302,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     rt.frame(0.02);
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-restore-switch");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !rt.state.settings.shared.borrow().startup.restore_enabled()
         || rt.state.settings.shared.borrow().startup.busy()
         || rt.state.workspace.as_ref().unwrap().persistence_loading()

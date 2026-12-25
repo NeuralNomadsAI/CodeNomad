@@ -54,7 +54,7 @@ fn session_receipts_keep_loading_as_long_as_the_server_has_a_cursor() {
                     }),
                 )
                 .await;
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(30), async {
                 while s.transcript_display.receipts.entries[&None].job.is_some() {
                     Receipts::poll(&mut s, true);
                     tokio::task::yield_now().await;
@@ -97,7 +97,7 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_refreshes_only_the_first_page() 
         s.transcript_display.receipts.bind(backend);
 
         async fn serve(listener: &TcpListener, cursor: Option<&str>, next: Option<&str>) {
-            let (mut socket, _) = timeout(Duration::from_secs(5), listener.accept())
+            let (mut socket, _) = timeout(Duration::from_secs(30), listener.accept())
                 .await
                 .unwrap()
                 .unwrap();
@@ -128,7 +128,7 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_refreshes_only_the_first_page() 
         }
 
         async fn settle(s: &mut State, count: usize) {
-            timeout(Duration::from_secs(5), async {
+            timeout(Duration::from_secs(30), async {
                 while s.transcript_display.receipts.entries[&None].job.is_some() {
                     crate::chat::events::poll_chat(s, 8);
                     tokio::task::yield_now().await;

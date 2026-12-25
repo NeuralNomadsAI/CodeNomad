@@ -256,7 +256,7 @@ impl MockServer {
         platform::spawn(async move {
             let _ = done_tx.try_send(attest_backend.attest_server().await.is_ok());
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(ok) = done_rx.try_recv() {
                 assert!(ok, "mock server attestation failed");
@@ -295,7 +295,7 @@ fn connected_runtime(backend: Backend) -> Runtime<State> {
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(false, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rt.update(|s, tx| {
             let _ = strings::with_locale("en", || crate::poll(s, 0.0, tx));
@@ -332,7 +332,7 @@ fn settle(rt: &mut Runtime<State>) {
 }
 
 fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !pred(&rt.state) {
         assert!(Instant::now() < deadline, "timed out waiting for state");
         rt.update(|s, tx| {

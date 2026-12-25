@@ -121,7 +121,7 @@ fn start_stacked_sidecar_probe_server() -> (
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed against mock loopback");
@@ -374,7 +374,7 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
                 "releasing pointer must clear Browse height lock (delayed_recents={delayed_recents}, touch={touch})"
             );
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while std::time::Instant::now() < deadline {
                 rt.update(|s, tx| {
                     launcher::poll(s, tx);

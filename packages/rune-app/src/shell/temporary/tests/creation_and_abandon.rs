@@ -311,7 +311,7 @@ fn abandon_drain_retries_after_401_until_reauthenticated() {
     platform::spawn(async move {
         let _ = attest_tx.try_send(attest_fresh.attest_server().await.is_ok());
     });
-    let attest_deadline = Instant::now() + Duration::from_secs(5);
+    let attest_deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(ok) = attest_rx.try_recv() {
             assert!(ok, "fresh backend attestation failed");

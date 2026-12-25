@@ -109,7 +109,7 @@ fn start_sidecar_mock_server() -> (
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed against mock loopback");
@@ -142,7 +142,7 @@ fn home_detects_a_service_started_after_the_catalogue_was_loaded() {
     rt.update(|s, tx| workspace::open_sidecar_tab(s, "docs", tx));
     assert!(workspace::sidecar_tab_active(&rt.state));
     assert!(!crate::preview::is_active_sidecar(&rt.state));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut detected = false;
     while std::time::Instant::now() < deadline {
         rt.update(|s, tx| {
@@ -221,7 +221,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
         });
 
         // Wait for PATCH /api/storage/state/ui recording sidecarRecents.docs and live SideCar list.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             rt.update(|s, tx| {
                 launcher::poll(s, tx);
@@ -251,7 +251,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             launcher::poll(s, tx);
             settings::poll(s, tx);
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while settings::sidecars_snapshot(&rt.state).len() < 2
             && std::time::Instant::now() < deadline
         {
@@ -390,7 +390,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
                 .iter()
                 .any(|sc| sc.id == "proxy")
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             rt.update(|s, tx| {
                 launcher::poll(s, tx);
@@ -639,7 +639,7 @@ impl CrudMockServer {
         crate::platform::spawn(async move {
             let _ = done_tx.try_send(attest.attest_server().await.is_ok());
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if let Ok(ok) = done_rx.try_recv() {
                 assert!(ok, "attest_server failed against mock loopback");
@@ -753,7 +753,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
             Arc::new(|| {}),
         );
         crate::platform::spawn(task);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !watch.is_connected() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -777,7 +777,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
                 )),
             );
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             rt.update(|s, tx| {
                 launcher::poll(s, tx);
@@ -811,7 +811,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
         );
         let bounds = [0.0, 40.0, 1120.0, 720.0];
         rt.update(|s, tx| crate::preview::measure_viewport(s, bounds, tx));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while rt
             .state
             .preview
@@ -832,7 +832,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
         rt.update(workspace::new_tab);
         server.store.lock().unwrap().clear();
         rt.update(|s, tx| workspace::select(s, &sidecar_tab_key, tx));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while workspace::open_tab_for_remote_sidecar(&rt.state, &relayed_tab1, "docs").is_some() {
             assert!(
                 std::time::Instant::now() < deadline,

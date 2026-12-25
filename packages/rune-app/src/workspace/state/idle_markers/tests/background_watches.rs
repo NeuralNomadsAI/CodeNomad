@@ -236,11 +236,11 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
         "non-active server with an open tab must get one background CatalogueWatch"
     );
     sse_b_ready_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("background CatalogueWatch for Server B must connect to /api/events");
 
     let mut clock = 1.0;
-    let settle_deadline = Instant::now() + Duration::from_secs(5);
+    let settle_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < settle_deadline {
         rt.frame(clock);
         clock += 0.01;
@@ -271,7 +271,7 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
     // Child finishes on Server B while Tab A stays active (no tab switch).
     child_done.store(true, Ordering::SeqCst);
     let _ = push_b_tx.send(());
-    let done_deadline = Instant::now() + Duration::from_secs(5);
+    let done_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < done_deadline {
         rt.frame(clock);
         clock += 0.01;

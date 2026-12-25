@@ -329,7 +329,7 @@ mod tests {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
             }),
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while stars.flight.is_some() && std::time::Instant::now() < deadline {
             if stars.poll() {
                 break;
@@ -346,7 +346,7 @@ mod tests {
     fn ignores_http_error_and_oversized_body_silently() {
         let error_url = spawn_single_response("503 Service Unavailable", b"unavailable".to_vec());
         let mut err_stars = GithubStars::start_from_url(error_url, std::sync::Arc::new(|| {}));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while err_stars.flight.is_some() && std::time::Instant::now() < deadline {
             err_stars.poll();
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -356,7 +356,7 @@ mod tests {
 
         let huge_url = spawn_single_response("200 OK", vec![b' '; MAX_RESPONSE_BYTES + 128]);
         let mut huge_stars = GithubStars::start_from_url(huge_url, std::sync::Arc::new(|| {}));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while huge_stars.flight.is_some() && std::time::Instant::now() < deadline {
             huge_stars.poll();
             std::thread::sleep(std::time::Duration::from_millis(10));

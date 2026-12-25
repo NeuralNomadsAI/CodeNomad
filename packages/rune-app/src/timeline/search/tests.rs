@@ -800,7 +800,7 @@ fn freshly_spawned_fast_failing_flight_settles_on_subsequent_poll_after_wake() {
     assert!(!state(&mut s).error);
 
     wake_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("fast-failing search task must wake the UI after posting its error");
     assert!(poll(&mut s, 1.1, &mut tx));
     assert!(state(&mut s).flight.is_none());

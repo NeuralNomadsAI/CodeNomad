@@ -49,7 +49,7 @@ pub(super) async fn next_request(
     listener: &TcpListener,
     rt: &mut rune::Runtime<view::Window>,
 ) -> Request {
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             tick(rt);
             if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {

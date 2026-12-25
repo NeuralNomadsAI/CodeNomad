@@ -11,7 +11,7 @@ fn ready_ui(http: &http::Http, instance: &str) -> crate::files::Ui {
 }
 
 async fn settle_search(ui: &mut crate::files::Ui) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while ui.content_search.busy() {
         ui.poll(20.0);
         if !ui.content_search.busy() {

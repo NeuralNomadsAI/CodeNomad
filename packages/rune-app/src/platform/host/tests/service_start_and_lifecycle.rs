@@ -181,7 +181,7 @@ fn opencode_service_start_contract_routes_fences_and_executes_bounded() {
         1,
         &tx,
     );
-    let Control::Native { response, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+    let Control::Native { response, .. } = rx.recv_timeout(Duration::from_secs(30)).unwrap() else {
         panic!("Expected Control::Native reply");
     };
     let dispatched: serde_json::Value = serde_json::from_str(

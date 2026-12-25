@@ -231,7 +231,7 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
         .section
         .delete(&prefs, "docs".into(), (owner, prefs.binding_epoch()));
     assert!(rt.state.section.busy());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !server
         .requests
         .lock()

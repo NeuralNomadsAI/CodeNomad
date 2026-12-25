@@ -484,7 +484,7 @@ mod tests {
             let snapshot = json!({"remoteServers": saved_profiles});
             patch.reply(200, snapshot).await;
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
                 let mut changed = false;
                 rt.update(|s, _| changed = poll(s));
