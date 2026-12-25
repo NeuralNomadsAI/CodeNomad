@@ -19,7 +19,7 @@ Değişikliklerin çoğu hemen uygulanır. Özel renkler, yazı tipleri, ses sa�
 | **Uzak Erişim** | Diğer cihazlarınızdan erişim | [Uzaktan Kontrol](remote-control.md#start-and-pair), [doğrudan erişim](remote-access.md#enable-direct-access) |
 | **Sunucular** | Kaydettiğiniz diğer CodeNomad sunucuları | [Kayıtlı sunucular](remote-access.md#saved-servers) |
 | **OpenCode** | Hangi OpenCode'un çalıştığı, güncellemeleri ve logları, başlangıçta başlatma | [OpenCode](opencode.md) |
-| **Provider'lar** | Hesaplar, modeller, web araması ve görseller | [Sağlayıcılar](providers.md#connect) |
+| **Sağlayıcılar** | Hesaplar, modeller, web araması ve görseller | [Sağlayıcılar](providers.md#connect) |
 | **Görevler** | Yeni Görevlerin varsayılanları, alt ajan derinliği | [Görevler](missions.md#agents-models) |
 | **İstatistikler** | OpenCode'un kaydettiği tokenlar ve maliyet | [Kapsam](#settings-scope) |
 | **SideCars** | Sekmede açılan kendi web araçlarınız | [SideCars](browser-sidecars.md#register-sidecar) |
@@ -64,7 +64,7 @@ Bellek, ajanların yararlı bilgileri ve tercihleri bir konuşmadan diğerine ta
 2. **Hakkınızda** (her proje) veya **Proje** (seçili proje ve worktree'leri) seçeneğini seçin, ardından kayıtları listelemek için kayıt sayısını açın.
 3. Bir kayıt seçin; **Başlık**, **Tür** veya **Metin** alanını değiştirip **Kaydet** seçeneğini seçin. Kaydı bırakmak için menüsünde **Unut** seçeneğini seçin.
 
-**Düzenle** onay ister, ardından kayıtları kontrol edip yinelenenleri birleştiren yeni bir konuşma açar.
+**Derle topla** onay ister, ardından kayıtları kontrol edip yinelenenleri birleştiren yeni bir konuşma açar.
 
 - **Unut**, ajanların bir kaydı kullanmasını engeller, ancak yerel Git geçmişi metnini saklar.
 - Eşleşen başlıklı veya çok benzer metinli yeni bir kayıt eskisinin yerini alır. Git önceki metni saklar.
@@ -125,8 +125,8 @@ Konuşmadaki **Mesaj içeriği**, [ne kadar ayrıntı göreceğinizi](history.md
 
 | Seçenek | Varsayılan | Etkisi |
 | --- | --- | --- |
-| **Boş session'ları otomatik temizle** | Açık | Bir konuşma oluşturmak projedeki [boş olanları siler](history.md#delete-scrub). |
-| **Subagent boşta işaretlerini koru** | Açık | Görülmemiş işaretini beş saniye yerine siz bakana kadar tutar. |
+| **Boş oturumları otomatik temizle** | Açık | Bir konuşma oluşturmak projedeki [boş olanları siler](history.md#delete-scrub). |
+| **Alt ajan boşta işaretlerini koru** | Açık | Görülmemiş işaretini beş saniye yerine siz bakana kadar tutar. |
 | **İkinci başlatmada mevcut pencereye odaklan** | Kapalı | Yalnızca masaüstü uygulaması. |
 | **Sağlayıcı kredi bakiyesi** | Kapalı | **Kullanım** bölümüne kredi bakiyelerini ekler. |
 | **Yalnızca boşluk değişikliklerini gizle** | Açık | Yalnızca [boşluk değişikliği](files.md#whitespace-line-endings) olan unstaged dosyalar **Değişiklikler** listesinden çıkar; toplu işlemleri de onları atlar. |

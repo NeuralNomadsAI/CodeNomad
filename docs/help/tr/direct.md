@@ -20,7 +20,7 @@ Görsel veya dosya göndermek için yapıştırın, sürükleyip bırakın ya da
 
 ### Ayrıntılar ve sınırlar {#reply-details}
 
-- Bir mesajda **Başarısız** yazıyorsa **Tekrar dene** seçeneğini seçin.
+- Bir mesajda **Başarısız** yazıyorsa **Tekrar dene** seçeneğini seçin. Bu düğme yoksa dosyaları yeniden ekleyip mesajı tekrar gönderin.
 - CodeNomad en fazla 128 konu ve konu başına 200 mesaj tutar. En eskileri silinir.
 - Telefonunuzda uyarı almak için [anlık bildirimler](settings.md#notifications) altındaki **Doğrudan mesajlar** seçeneğini açın.
 
@@ -61,9 +61,9 @@ O bilgisayarda veya [eşleştirilmiş bir cihazda](remote-control.md#start-and-p
 1. **Ayarlar → Sohbet** bölümünü açın ve [Telegram](#telegram), [Discord](#discord) veya [Slack](#slack) kısmını genişletin.
 2. Botu oluşturun, belirtecini yapıştırın ve **Doğrula ve kaydet** seçeneğini seçin.
 3. **Eşleştirme kodu oluştur** seçeneğini seçin ve kodu bota gönderin.
-4. **Bağlı Direct konuları** altında bir **Direct konusu** seçin ve **Konuyu bağla** seçeneğini seçin. **Test gönder** ile deneyin.
+4. **Bağlı Doğrudan konuları** altında bir **Doğrudan konusu** seçin ve **Konuyu bağla** seçeneğini seçin. **Test gönder** ile deneyin.
 
-Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek için **Gelişmiş** altında **Yeni Doğrudan ileti dizilerini otomatik yansıt** seçeneğini açın ve o sohbeti orada seçin.
+Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek için **Gelişmiş** altında **Yeni Doğrudan konularını otomatik yansıt** seçeneğini açın ve o sohbeti orada seçin.
 
 ### Telegram {#telegram}
 
@@ -81,7 +81,7 @@ Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek iç
 
 Ajanın mesajını yanıtlayın veya düğmelerine dokunun. Bot hangi konuyu kastettiğinizi anlayamazsa onun mesajlarından birini yanıtlayın (Slack'te ajanın ileti dizisinin içinde). Botlar yalnızca metin alır.
 
-Soru formu her seferinde bir soru olarak sorulur. Kendi yanıtınızı yazmak için soru mesajına yanıt verin ya da **Other answer…** seçeneğini seçip ardından yanıtınızı gönderin. Koşullu alan içerenler gibi bazı formlar CodeNomad'da yanıtlanmalıdır. İzinler ve sizi bekleyen Görev kararları yalnızca CodeNomad'da yanıtlanır.
+Soru formu her seferinde bir soru olarak sorulur. Kendi yanıtınızı yazmak için soru mesajına yanıt verin ya da **Başka yanıt…** seçeneğini seçip ardından yanıtınızı gönderin. Koşullu alan içerenler gibi bazı formlar CodeNomad'da yanıtlanmalıdır. İzinler ve sizi bekleyen Görev kararları yalnızca CodeNomad'da yanıtlanır.
 
 ### Ayrıntılar ve sınırlar {#chat-limits}
 

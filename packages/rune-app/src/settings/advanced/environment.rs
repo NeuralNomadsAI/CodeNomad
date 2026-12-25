@@ -248,17 +248,12 @@ impl Editor {
                 );
             if prefs.environment_failed() && (self.submitted || !prefs.environment_ready()) {
                 let shared = shared.clone();
-                body = body.child(
-                    layout::action_row()
-                        .child(rune_theme_codenomad::feedback::inline_error(t(
-                            "settings.preferenceSaveFailed",
-                        )))
-                        .child(layout::button(
-                            t("sessionList.loadError.retry"),
-                            false,
-                            move |s| shared.borrow_mut().refresh_environment(edit(s).submitted),
-                        )),
-                );
+                body = body.child(rune_theme_codenomad::feedback::retry_row(
+                    t("settings.preferenceSaveFailed"),
+                    layout::button(t("sessionList.loadError.retry"), false, move |s| {
+                        shared.borrow_mut().refresh_environment(edit(s).submitted)
+                    }),
+                ));
             } else if document.is_none() {
                 body = body.child(
                     text(t("rune.loading"))

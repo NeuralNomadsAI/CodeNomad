@@ -66,7 +66,7 @@ impl Preferences {
             || self.memory.has_unconfirmed_write();
         #[cfg(mobile)]
         {
-            base || self.opencode_install.has_unresolved_write()
+            base || self.opencode_install.has_unresolved_write() || self.refusal_restart_unconfirmed
         }
         #[cfg(not(mobile))]
         {

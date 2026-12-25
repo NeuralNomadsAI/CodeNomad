@@ -118,7 +118,7 @@ use rune::{Tx, edit::TextEdit};
 pub use sessions::back;
 pub(crate) use sessions::{
     bind_search, can_close_session, choose_after, choose_child_ticket, choose_destination,
-    choose_mission_conversation,
+    choose_mission_conversation, clear_conversation_only,
 };
 pub use sessions::{
     can_change_session, can_open_child_session, can_visit, choose, close_session, create,
@@ -261,7 +261,7 @@ pub struct Launcher {
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
-    opencode_update: Option<opencode_update::Outdated>,
+    opencode_update: Option<opencode_update::Refusal>,
     pub creation_uncertain: bool,
     pub creation_uncertain_linked: Option<String>,
     pub openings: crate::workspace::opening::Openings,

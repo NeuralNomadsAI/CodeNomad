@@ -2,13 +2,13 @@
 
 Sprechen Sie, statt zu tippen, lassen Sie sich Antworten vorlesen oder unterhalten Sie sich mit einem Sprachassistenten. Unter Windows und Android können Diktat und Wiedergabe die Sprachfunktionen des Geräts nutzen, ohne API-Schlüssel. Um mit einem Agenten in einem Thread oder per Anruf zu sprechen, siehe [Direkt](direct.md#talk).
 
-## Sprache einrichten {#configure}
+## Sprachfunktionen einrichten {#configure}
 
 Ein Sprachanbieter ist ein Dienst, der Ihre Worte aufschreibt, Text vorliest oder Gespräche führt.
 
-1. Öffnen Sie **Einstellungen → Anbieter**, klappen Sie **Sprache** auf, wählen Sie **OpenAI**, **Gemini** oder **Kompatibler Dienst** und dann **Verbinden**.
+1. Öffnen Sie **Einstellungen → Anbieter**, klappen Sie **Sprachfunktionen** auf, wählen Sie **OpenAI**, **Gemini** oder **Kompatibler Dienst** und dann **Verbinden**.
 2. Geben Sie den **API-Schlüssel** ein. Ein kompatibler Dienst fragt außerdem nach Name, Basis-URL und Modellen. Wählen Sie **Weiter**.
-3. Wählen Sie unter **Einstellungen → Sprache**, was unter **Diktat**, **Wiedergabe** und **Gespräch** verwendet werden soll.
+3. Wählen Sie unter **Einstellungen → Sprachfunktionen**, was unter **Diktat**, **Wiedergabe** und **Gespräch** verwendet werden soll.
 
 **OpenAI** kann alle drei. **Gemini** führt nur Gespräche. Ein kompatibler Dienst ist jeder andere Dienst mit einer OpenAI-kompatiblen Sprach-API.
 
@@ -38,14 +38,14 @@ Mit **Esc** brechen Sie ab. Auch ein Wechsel der Unterhaltung oder das Verlassen
 
 ### Details und Grenzen {#dictate-details}
 
-- **Prompt-Spracheingabe** unter **Einstellungen → Sprache** (standardmäßig ein) legt fest, ob das Diktat angeboten wird.
+- **Prompt-Spracheingabe** unter **Einstellungen → Sprachfunktionen** (standardmäßig ein) legt fest, ob das Diktat angeboten wird.
 - Bearbeiten Sie den Entwurf, während die Worte aufgeschrieben werden, wählen Sie **Transkription einfügen** oder **Transkription verwerfen**.
 - Mit Hex oder der Spracherkennung eines Smartphones erscheinen die neuesten Worte über dem Eingabefeld, während Sie sprechen.
 - Eine Aufnahme stoppt nach 120 Sekunden oder nach etwa 49 Sekunden, wenn in den Desktop- oder Mobil-Apps ein Sprachanbieter verwendet wird.
 
 ### Eine Engine auf diesem Gerät wählen {#desktop-dictation}
 
-Wählen Sie unter **Einstellungen → Sprache → Diktat** der Desktop- oder Android-App, wer Ihre Worte aufschreibt. Solange Sie nicht wählen, wird der Anbieter des Servers verwendet oder, falls es keinen gibt, das Diktat des Geräts.
+Wählen Sie unter **Einstellungen → Sprachfunktionen → Diktat** der Desktop- oder Android-App, wer Ihre Worte aufschreibt. Solange Sie nicht wählen, wird der Anbieter des Servers verwendet oder, falls es keinen gibt, das Diktat des Geräts.
 
 | Engine | Wohin Ihre Stimme geht |
 | --- | --- |
@@ -53,6 +53,8 @@ Wählen Sie unter **Einstellungen → Sprache → Diktat** der Desktop- oder And
 | **Hex (lokal)**, auf Computern | Bleibt auf diesem Computer. |
 | **Windows-Diktat** | An die [Online-Spracherkennung von Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **System**, unter Android 12 oder neuer mit Erkennung auf dem Gerät | Bleibt auf dem Smartphone. |
+
+In den Desktop- und Mobil-Apps kann OpenAI Ihre Worte schon beim Sprechen anzeigen: Tragen Sie unter **Einstellungen → Anbieter** als **Transkriptionsmodell** `gpt-live-transcribe` ein. Die Minute kostet mehr als mit `gpt-transcribe`, und Ihre Stimme wird beim Sprechen gesendet, auch wenn Sie danach abbrechen.
 
 Ein Browser verwendet den Anbieter des Servers.
 
@@ -69,13 +71,13 @@ Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angeze
 
 Wählen Sie bei einer Antwort eines Agenten **Nachricht vorlesen**; mit **Wiedergabe stoppen** beenden Sie das Vorlesen.
 
-Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden Windows und Android die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprache → Wiedergabe**.
+Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden Windows und Android die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprachfunktionen → Wiedergabe**.
 
 Bei einem Anbieter können Sie außerdem die **Stimme**, den **Wiedergabemodus** (**Streaming**, die Voreinstellung, beginnt, sobald Audio eintrifft; **Gepuffert** wartet auf alles) und das **Ausgabeformat** (MP3, die Voreinstellung, WAV, Opus oder AAC) festlegen.
 
 ## Sprachgespräch {#conversation}
 
-Sprechen Sie über die Unterhaltung, in der Sie sich befinden. Wählen Sie eines unter **Einstellungen → Sprache → Gespräch**:
+Sprechen Sie über die Unterhaltung, in der Sie sich befinden. Wählen Sie eines unter **Einstellungen → Sprachfunktionen → Gespräch**:
 
 - **Diktat und Wiedergabe**: Sie diktieren, und eine kurze gesprochene Zusammenfassung jeder Antwort wird Ihnen vorgelesen. Dafür braucht es nur eine Vorlesestimme.
 - **Gemini Live** oder **OpenAI Realtime**: Ein Live-Assistent hört zu und antwortet. Er braucht den Schlüssel dieses Anbieters und ein **Gesprächsmodell**.

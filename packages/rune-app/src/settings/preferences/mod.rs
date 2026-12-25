@@ -92,6 +92,11 @@ pub(crate) struct Preferences {
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
     pub(super) announced_update: Option<String>,
+    /// OpenCode actions of Settings that ended: a folder refusal reads the service again.
+    pub(crate) opencode_actions: u64,
+    /// A Restart asked from a folder refusal and not confirmed by a status yet.
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    pub(crate) refusal_restart_unconfirmed: bool,
     palette_preview: Option<(bool, Option<&'static str>, ColorSchemeColors)>,
     local_locale: Option<&'static str>,
     binding_epoch: u64,

@@ -28,7 +28,7 @@ Der Agent arbeitet in dem Ordner, den Sie geöffnet haben: Er kann dort Dateien 
 - **Mehrere Agenten ohne Konflikte laufen lassen**: [Projekte und Worktrees](projects.md)
 - **Alte Unterhaltungen finden oder aufräumen**: [Verlauf](history.md)
 - **Modelle und Werkzeuge verbinden**: [Anbieter](providers.md), [MCP, Plugins und Skills](integrations.md), [Erweiterungen](extensions.md)
-- **Alles anpassen**: [Einstellungen](settings.md), [Tastenkürzel](shortcuts.md), [Sprache](voice.md)
+- **Alles anpassen**: [Einstellungen](settings.md), [Tastenkürzel](shortcuts.md), [Sprachfunktionen](voice.md)
 - **Auf einem Server betreiben**: [eigenständiger Server](server.md), [Netzwerk und TLS](remote-access.md), [Sicherheit](security.md)
 - **Ein Problem lösen**: [Fehlerbehebung](troubleshooting.md), [Fehler melden](support.md)
 
@@ -42,7 +42,7 @@ Scannen Sie einen QR-Code, um ein Smartphone, ein Tablet oder einen anderen Comp
 
 ## Sich in langen Verläufen zurechtfinden {#large-histories}
 
-Durchsuchen Sie alles, was in einer Unterhaltung oder im ganzen Projekt gesagt wurde, und springen Sie mit der Timeline an jede Stelle. Siehe [Verlauf](history.md).
+Durchsuchen Sie alles, was in einer Unterhaltung oder im ganzen Projekt gesagt wurde, und springen Sie mit der Zeitleiste an jede Stelle. Siehe [Verlauf](history.md).
 
 ## Was beim Schließen weiterläuft {#state-and-scope}
 

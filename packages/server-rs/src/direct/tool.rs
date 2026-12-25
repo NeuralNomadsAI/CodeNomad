@@ -15,8 +15,8 @@ pub fn definition() -> Value {
     serde_json::from_str(DEFINITION).expect("the shared tool definition")
 }
 
-/// The JSON the call returns, or its error. `reaches` is asked before a publication only: whether a `direct-probe`
-/// would say that this server takes the conversation.
+/// The JSON the call returns, or its error. `reaches` is asked before a publication only: whether this server
+/// takes the conversation.
 pub async fn call(
     app: &Shared,
     session: &str,

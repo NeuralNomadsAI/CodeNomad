@@ -1,5 +1,5 @@
 //! Authenticated user HTTP routes (`/api/direct/*`) and the tool's bridge modes
-//! (`direct-probe`, `direct-publish`, `direct-read`).
+//! (`direct-publish`, `direct-read`).
 use axum::{
     Extension, Json, Router,
     body::Bytes,

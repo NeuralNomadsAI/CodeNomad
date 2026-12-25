@@ -1,4 +1,4 @@
-use super::{find_node, has_state, render_form, state_with_form, tap};
+use super::{find_node, form_work, has_state, render_form, state_with_form, tap};
 use crate::{agent_api::Form, agent_forms};
 use rune::{Env, Runtime};
 use serde_json::json;
@@ -170,13 +170,14 @@ fn empty_custom_default_blank_custom_empty_option_us_hyphen_date_and_single_pass
             .map(|i| format!("row{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let t0 = std::time::Instant::now();
+        form_work::CUSTOM_ENTRIES.take();
         let mut prt = Runtime::new(state, render_form, (420.0, 520.0), Env::new(false, 1.0));
         prt.frame(0.0);
         prt.frame(1.0 / 60.0);
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(2),
-            "oversized custom paste across 64 multiselect options must bail out cleanly in render"
+        assert_eq!(
+            form_work::CUSTOM_ENTRIES.take(),
+            0,
+            "oversized custom paste across 64 multiselect options must bail out before parsing"
         );
     });
 }
@@ -336,12 +337,16 @@ fn checkbox_custom_dedup_unpadded_local_dt_normalization_literal_quotes_optional
             })],
         };
         let (state, _rx) = state_with_form(big_opt_form);
-        let t0 = std::time::Instant::now();
         let mut brt = Runtime::new(state, render_form, (420.0, 2600.0), Env::new(false, 1.0));
         brt.frame(0.0);
+        let laid_out: usize = brt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text.map(|t| t.len()))
+            .sum();
         assert!(
-            t0.elapsed() < std::time::Duration::from_secs(2),
-            "10x100KiB option descriptions must render quickly via bounded previews"
+            laid_out < 10_000,
+            "10x100KiB option descriptions must lay out bounded previews only (got {laid_out} bytes)"
         );
         let btree = brt.accessibility_json();
         let opt0_key = agent_forms::string_option_key("choice", "opt_0");

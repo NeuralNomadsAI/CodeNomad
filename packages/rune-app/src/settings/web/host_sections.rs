@@ -129,11 +129,9 @@ pub(super) fn remote_view(
         .separate(Space::Sm)
         .children(
             (!remote_ready && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(layout::button(
+                rune_theme_codenomad::feedback::retry_row(
+                    t("rune.connect_error"),
+                    layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
                         |s: &mut State| {
@@ -141,7 +139,8 @@ pub(super) fn remote_view(
                             s.settings.web.scope.retry();
                             (s.wake)();
                         },
-                    ))
+                    ),
+                )
             }),
         )
         .child(panel.remote.view_gated(
@@ -179,21 +178,18 @@ pub(super) fn config_files_view(s: &State, prefs: &Preferences, layers: &mut Vec
     {
         col()
             .full_width()
-            .child(
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        |s: &mut State| {
-                            s.settings.shared.borrow_mut().retry_general();
-                            s.settings.web.scope.retry();
-                            (s.wake)();
-                        },
-                    )),
-            )
+            .child(rune_theme_codenomad::feedback::retry_row(
+                t("rune.connect_error"),
+                layout::button(
+                    t("sessionList.loadError.retry"),
+                    !prefs.can_retry(),
+                    |s: &mut State| {
+                        s.settings.shared.borrow_mut().retry_general();
+                        s.settings.web.scope.retry();
+                        (s.wake)();
+                    },
+                ),
+            ))
             .children(panel.config_files.has_editor().then(|| {
                 panel
                     .config_files
@@ -202,18 +198,13 @@ pub(super) fn config_files_view(s: &State, prefs: &Preferences, layers: &mut Vec
                     })
             }))
     } else if panel.scope.config_files_failed(prefs) {
-        layout::action_row()
-            .child(rune_theme_codenomad::feedback::inline_error(t(
-                "rune.connect_error",
-            )))
-            .child(layout::button(
-                t("sessionList.loadError.retry"),
-                false,
-                |s: &mut State| {
-                    s.settings.web.scope.retry();
-                    (s.wake)();
-                },
-            ))
+        rune_theme_codenomad::feedback::retry_row(
+            t("rune.connect_error"),
+            layout::button(t("sessionList.loadError.retry"), false, |s: &mut State| {
+                s.settings.web.scope.retry();
+                (s.wake)();
+            }),
+        )
     } else if panel.scope.config_files_unsupported(prefs) {
         rune_theme_codenomad::feedback::inline_error(t("settings.configFiles.errors.loadList"))
     } else {

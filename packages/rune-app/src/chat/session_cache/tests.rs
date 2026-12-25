@@ -316,6 +316,7 @@ fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
         crate::chat::reading::Bookmark::Latest,
         nothing.clone(),
         None,
+        false,
     );
     assert!(
         cache
@@ -578,7 +579,7 @@ async fn until(done: impl Fn() -> bool) {
 }
 
 #[test]
-fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not() {
+fn a_lost_connection_keeps_a_conversation_and_an_undo_keeps_only_its_position() {
     use crate::chat::reading::Bookmark;
     crate::platform::block_on(async {
         let (backend, frames) = events().await;
@@ -644,11 +645,8 @@ fn a_lost_connection_keeps_a_conversation_with_its_position_but_an_undo_does_not
                 .peek_warm_session(&backend, "server", "/repo", "ses-1")
                 .is_none()
         );
-        assert!(
-            cache
-                .get_for_filter(&scope("/repo", "ses-1"), None)
-                .is_none()
-        );
+        let hit = cache.get_for_filter(&scope("/repo", "ses-1"), None);
+        assert!(hit.is_some_and(|(snap, _)| snap.messages.is_empty() && snap.bookmark == at));
         run.abort();
     });
 }
@@ -673,9 +671,11 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
         at.clone(),
         filter.clone(),
         None,
+        false,
     );
     s.messages = vec![row("m1", "one".into())];
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.transcript_display.bind(&backend.base, "ws-1", "ses-1");
     let screen = |s: &mut crate::State, scope: Scope| {
         let mut reader = Reader::fixture_open().0;
         reader.snapshot_scope = Some(Box::new((scope, backend.history_fence())));
@@ -706,4 +706,104 @@ fn only_the_screen_showing_a_saved_copy_moves_its_position() {
 
     screen(&mut s, saved.clone());
     assert_eq!(left_at(&mut s), Some(Bookmark::Latest));
+}
+
+#[test]
+fn an_answer_still_being_written_is_kept_where_the_reader_stopped_on_it() {
+    let at = crate::chat::reading::Bookmark::Message {
+        id: "reply".into(),
+        offset: -12.0,
+    };
+    // Still being written.
+    let reply: Row = Message {
+        completed: false,
+        ..(*row("reply", "so far".into())).clone()
+    }
+    .into();
+    let mut cache = Cache::default();
+    cache.save(
+        scope("/repo", "ses-1"),
+        "ws-1",
+        None,
+        &[row("prompt", "go".into()), reply],
+        false,
+        None,
+        at.clone(),
+    );
+    let copy = cache.get(&scope("/repo", "ses-1")).unwrap();
+    assert!(copy.holds_place(), "it is shown at once on coming back");
+    assert_eq!(copy.bookmark, at);
+}
+
+#[test]
+fn an_older_page_left_at_the_end_gives_way_to_the_messages_kept_on_disk() {
+    use crate::chat::reading::Bookmark;
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let fence = backend.history_fence();
+    let target = scope("/repo", "ses-1");
+    let at = Bookmark::Message {
+        id: "m1".into(),
+        offset: 0.0,
+    };
+    let mut cache = Cache::default();
+    for (id, place, older) in [("m9", Bookmark::Latest, false), ("m1", at, true)] {
+        cache.save_filtered(
+            target.clone(),
+            "ws-1",
+            Some(fence.clone()),
+            &[row(id, id.into())],
+            true,
+            None,
+            place,
+            None,
+            None,
+            older,
+        );
+    }
+    cache.keep_position(&target, "ws-1", &fence, Bookmark::Latest);
+    let (copy, _) = cache.get_for_filter(&target, None).unwrap();
+    assert!(copy.holds_place());
+    assert_eq!(copy.messages[0].id, "m9");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inside() -> crate::chat::reading::Bookmark {
+    crate::chat::reading::Bookmark::Message {
+        id: "msg-1".into(),
+        offset: -4.0,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_change_of_history_drops_only_the_rows_of_the_conversation_read() {
+    let (here, elsewhere) = (scope("/checkout", "ses-a"), scope("/other", "ses-a"));
+    let mut written = Cache::default();
+    for scope in [&here, &elsewhere] {
+        let rows = [row("msg-1", "words".into())];
+        written.save(scope.clone(), "owned", None, &rows, false, None, inside());
+    }
+    // Read back from disk, an entry belongs to no workspace yet.
+    let mut cache = Cache::default();
+    cache.load_disk_bytes_for_test(&written.encode_disk_bytes_for_test());
+
+    cache.drop_rows("owned", "ses-a", Some(&here));
+    assert!(cache.get(&here).unwrap().messages.is_empty());
+    assert_eq!(cache.get(&elsewhere).unwrap().messages.len(), 1);
+    // Put back, its position is no more this workspace's than before.
+    assert!(cache.entries.iter().all(|entry| entry.workspace.is_none()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_position_already_kept_is_not_written_again() {
+    let mut cache = Cache::default();
+    let scope = scope("/checkout", "ses-a");
+    let latest = crate::chat::reading::Bookmark::Latest;
+    cache.keep_position_only(&scope, Some("owned"), latest);
+    assert_eq!(cache.disk_changes(), 0);
+    for _ in 0..3 {
+        cache.keep_position_only(&scope, Some("owned"), inside());
+    }
+    assert_eq!(cache.disk_changes(), 1);
 }

@@ -32,8 +32,8 @@ pub(super) const MAX_STATES: usize = 2048;
 pub(super) const MAX_NESTING: usize = 32;
 pub(super) const MAX_AST_NODES: usize = 1024;
 pub(super) const MAX_COMPILE_WORK: usize = 4096;
-const MAX_MATCH_STEPS: usize = 200_000;
-const MAX_SINGLE_MATCH_STEPS: usize = 50_000;
+pub(crate) const MAX_MATCH_STEPS: usize = 200_000;
+pub(crate) const MAX_SINGLE_MATCH_STEPS: usize = 50_000;
 const MAX_CACHE_ENTRIES: usize = 64;
 const MAX_PATTERN_CACHE_BYTES: usize = 64 * 1024;
 const MAX_MATCH_CACHE_ENTRIES: usize = 256;
@@ -58,6 +58,8 @@ impl MatchBudget {
     }
 
     pub(super) fn consume(&mut self, cost: usize) -> bool {
+        #[cfg(test)]
+        super::form_work::add(&super::form_work::REGEX_STEPS, cost.min(self.remaining));
         if cost > self.remaining {
             self.remaining = 0;
             false

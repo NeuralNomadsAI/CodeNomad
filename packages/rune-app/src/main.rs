@@ -84,6 +84,8 @@ struct State {
     #[cfg(not(target_arch = "wasm32"))]
     direct_authentication: Box<chat::authentication::Recovery>,
     input_scope: std::rc::Rc<()>,
+    /// What input_scope was renewed for.
+    surface: Option<screen::Surface>,
     #[cfg(target_arch = "wasm32")]
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
@@ -287,6 +289,7 @@ fn init() -> State {
         #[cfg(not(target_arch = "wasm32"))]
         direct_authentication: Default::default(),
         input_scope: std::rc::Rc::new(()),
+        surface: None,
         #[cfg(target_arch = "wasm32")]
         web_composer_input_epoch: 0,
         rejected_edit: Box::new(TextEdit::new("")),
@@ -522,6 +525,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
     workspace::outlines::poll(s, timeline::conversation_shown(s));
+    if conversation_visible && s.pending_selection().is_none() {
+        chat::session_cache::record_place(s, now, tx);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());

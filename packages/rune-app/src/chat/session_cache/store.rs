@@ -13,7 +13,13 @@ impl Cache {
             max_warm_bytes,
             #[cfg(not(target_arch = "wasm32"))]
             disk: super::disk::Disk::default(),
+            seen: None,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn disk_changes(&self) -> usize {
+        self.disk.changes
     }
 
     #[cfg(test)]
@@ -76,6 +82,7 @@ impl Cache {
             bookmark,
             None,
             None,
+            false,
         );
     }
 
@@ -91,92 +98,70 @@ impl Cache {
         bookmark: crate::chat::reading::Bookmark,
         filter_header: Option<String>,
         cut_at: Option<String>,
+        // The rows do not reach the latest message.
+        older_page: bool,
     ) {
-        let mut warm_messages = Vec::new();
-        let mut warm_bytes = 0;
-        for row in rows.iter().rev() {
-            if !valid_row_id(&row.id)
-                || !matches!(
-                    row.role.as_str(),
-                    "user" | "assistant" | "shell" | "compaction" | "system"
-                )
-                || !row.completed
-                || (row.body.is_empty() && row.parts.is_empty())
-            {
-                continue;
-            }
-            let row_bytes = warm_weight(row);
-            if warm_messages.len() == MAX_WARM_ROWS
-                || warm_bytes + row_bytes > MAX_WARM_BYTES_PER_SESSION
-            {
-                break;
-            }
-            warm_messages.push(row.clone());
-            warm_bytes += row_bytes;
+        // An answer still being written is kept where the reader stopped on it.
+        let at = match &bookmark {
+            crate::chat::reading::Bookmark::Message { id, .. } => Some(id.as_str()),
+            crate::chat::reading::Bookmark::Latest => None,
+        };
+        let candidates: Vec<&Row> = rows
+            .iter()
+            .filter(|row| {
+                valid_row_id(&row.id)
+                    && matches!(
+                        row.role.as_str(),
+                        "user" | "assistant" | "shell" | "compaction" | "system"
+                    )
+                    && (row.completed || at == Some(row.id.as_str()))
+                    && (!row.body.is_empty() || !row.parts.is_empty())
+            })
+            .collect();
+        // The newest rows, or those around a place they do not reach.
+        let mut range = warm_range(&candidates, candidates.len().saturating_sub(1));
+        if let Some(place) = candidates
+            .iter()
+            .position(|row| at == Some(row.id.as_str()))
+            && !range.contains(&place)
+        {
+            range = warm_range(&candidates, place);
         }
-        warm_messages.reverse();
+        let ends_early = older_page || range.end < candidates.len();
+        let warm_messages: Vec<Row> = candidates[range].iter().map(|row| (*row).clone()).collect();
+        let warm_bytes = warm_messages.iter().map(warm_weight).sum::<usize>();
         let warm = (!warm_messages.is_empty() || (rows.is_empty() && !can_older)).then(|| {
             let can_older = can_older || warm_messages.len() < rows.len();
-            let bookmark = match bookmark {
-                crate::chat::reading::Bookmark::Message { id, offset }
-                    if warm_messages.iter().any(|row| row.id == id) =>
-                {
-                    crate::chat::reading::Bookmark::Message { id, offset }
-                }
-                _ => crate::chat::reading::Bookmark::Latest,
-            };
             Snapshot {
                 can_older,
                 messages: warm_messages,
                 avail_tokens,
                 hydrated: true,
-                bookmark,
+                ends_early,
+                bookmark: bookmark.clone(),
                 filter_header,
                 cut_at: cut_at.clone(),
             }
         });
 
-        let mut disk_messages = Vec::new();
-        let mut disk_bytes = 0;
-        for row in rows.iter().rev() {
-            if !valid_row_id(&row.id)
-                || !matches!(row.role.as_str(), "user" | "assistant")
-                || !row.completed
-                || row.body.is_empty()
-            {
-                continue;
-            }
-            let row_bytes = weight(row);
-            if disk_messages.len() == MAX_ROWS || disk_bytes + row_bytes > MAX_BYTES_PER_SESSION {
-                break;
-            }
-            disk_messages.push(
-                Message {
-                    id: row.id.clone(),
-                    role: row.role.clone(),
-                    body: row.body.clone(),
-                    completed: true,
-                    parts: Vec::new(),
-                    usage: None,
-                }
-                .into(),
-            );
-            disk_bytes += row_bytes;
-        }
-        disk_messages.reverse();
-        let disk = (!disk_messages.is_empty()).then(|| {
-            let can_older = can_older || disk_messages.len() < rows.len();
-            Snapshot {
-                can_older,
-                messages: disk_messages,
-                avail_tokens,
-                hydrated: false,
-                bookmark: crate::chat::reading::Bookmark::Latest,
-                filter_header: None,
-                cut_at,
-            }
-        });
-
+        // An older page is not the prose to show after a restart: what is kept stays.
+        let disk = if older_page {
+            let kept = self
+                .entries
+                .iter()
+                .find(|entry| {
+                    scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
+                })
+                .and_then(|entry| entry.disk.clone());
+            let mut disk = kept.unwrap_or_else(|| position_only(bookmark.clone()));
+            disk.bookmark = bookmark;
+            (!disk.messages.is_empty() || !disk.holds_place()).then_some(disk)
+        } else {
+            latest_prose(rows, can_older, avail_tokens, bookmark, cut_at)
+        };
+        let disk_bytes: usize = disk
+            .as_ref()
+            .map_or(0, |disk| disk.messages.iter().map(weight).sum());
         self.entries
             .retain(|entry| !entry.scope.same_session(&scope));
         if warm.is_some() || disk.is_some() {
@@ -270,23 +255,25 @@ impl Cache {
             if !fence.matches_backend_connection(candidate) || !fence.content_current() {
                 return None;
             }
-        } else if entry.workspace.is_some() {
+        } else if entry.workspace.is_some() && !entry.scope.placement.is_empty() {
             return None;
         }
         let expected_filter = candidate.window_filter();
         let mut copy = match entry.warm.as_ref() {
-            Some(warm) => {
-                (warm.hydrated && warm.filter_header == expected_filter).then(|| warm.clone())?
-            }
+            Some(warm) if warm.hydrated && warm.filter_header == expected_filter => warm.clone(),
+            // Rows of another filter are not shown; where the reader was still holds.
+            Some(_) => entry.disk.clone().filter(|snap| !snap.holds_place())?,
             None => entry
                 .disk
                 .clone()
-                .filter(|snap| !snap.messages.is_empty())?,
+                .filter(|snap| !snap.messages.is_empty() || !snap.holds_place())?,
         };
         // Nothing undone is painted. Rows read under a fence which still holds were cut where they
         // were read; any other copy shows where it ends by holding the boundary.
         let vouched = entry.fence.as_ref().is_some_and(|fence| fence.is_current());
         match candidate.known_undo() {
+            // No row to cut: it only says where to read.
+            _ if copy.messages.is_empty() && !copy.holds_place() => Some(copy),
             Some(id) if !vouched || copy.messages.iter().any(|row| row.id == id) => {
                 copy.cut_at_undo(&id).then_some(copy)
             }
@@ -306,10 +293,11 @@ impl Cache {
         scope: &Scope,
         filter_header: Option<&str>,
     ) -> Option<(Snapshot, bool)> {
-        let index = self.entries.iter().position(|entry| {
-            scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
-        })?;
-        let entry = self.entries.remove(index)?;
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| scope.finds(&entry.scope))?;
+        let mut entry = self.entries.remove(index)?;
         if entry
             .fence
             .as_ref()
@@ -317,7 +305,7 @@ impl Cache {
         {
             #[cfg(not(target_arch = "wasm32"))]
             self.disk.invalidated();
-            return None;
+            entry = entry.position_alone()?;
         }
         let current = entry.fence.as_ref().is_none_or(|fence| fence.is_current());
         let snapshot = entry
@@ -339,42 +327,171 @@ impl Cache {
         })
     }
 
-    /// Moves the reading position of a conversation kept here, its rows untouched.
-    pub(super) fn keep_position(
-        &mut self,
-        scope: &Scope,
-        filter_header: Option<&str>,
-        bookmark: crate::chat::reading::Bookmark,
-    ) {
-        if let Some(warm) = self
-            .entries
-            .iter_mut()
-            .find(|entry| {
-                scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
-            })
-            .and_then(|entry| entry.warm.as_mut())
-            && warm.filter_header.as_deref() == filter_header
-            && match &bookmark {
-                crate::chat::reading::Bookmark::Latest => true,
-                crate::chat::reading::Bookmark::Message { id, .. } => {
-                    warm.messages.iter().any(|row| row.id == *id)
-                }
-            }
-        {
-            warm.bookmark = bookmark;
+    /// Whether the reader is elsewhere than the position kept: nothing else is worth a write.
+    pub(super) fn moved(&self, scope: &Scope, to: &crate::chat::reading::Bookmark) -> bool {
+        let kept = self.entries.iter().find(|entry| scope.finds(&entry.scope));
+        match kept.and_then(|entry| entry.disk.as_ref().or(entry.warm.as_ref())) {
+            Some(snapshot) => !snapshot.bookmark.near(to),
+            None => *to != crate::chat::reading::Bookmark::Latest,
         }
     }
 
-    /// `true` when a copy from another placement was dropped.
-    pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|entry| {
-            !scope.same_session(&entry.scope) || entry.scope.placement == scope.placement
-        });
-        let dropped = self.entries.len() != before;
-        if dropped {
-            self.trim_storage();
+    /// Moves the reading position of a conversation, its rows untouched. One whose rows cannot be
+    /// kept, offline or previewed, keeps the position alone.
+    pub(super) fn keep_position(
+        &mut self,
+        scope: &Scope,
+        workspace: &str,
+        fence: &codenomad_client::backend::HistoryFence,
+        bookmark: crate::chat::reading::Bookmark,
+    ) {
+        let older = matches!(bookmark, crate::chat::reading::Bookmark::Message { .. });
+        let alone = || position_only(bookmark.clone());
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| scope.finds(&entry.scope));
+        let Some(index) = index else {
+            if older {
+                self.insert(Entry {
+                    scope: scope.clone(),
+                    workspace: Some(workspace.into()),
+                    fence: Some(fence.clone()),
+                    warm: None,
+                    disk: Some(alone()),
+                    warm_bytes: 0,
+                    bytes: size_of::<Entry>(),
+                });
+                #[cfg(not(target_arch = "wasm32"))]
+                self.disk.changed();
+            }
+            return;
+        };
+        let entry = &mut self.entries[index];
+        // At the end, a position alone says nothing.
+        if !older && entry.scope.placement.is_empty() {
+            self.entries.remove(index);
             #[cfg(not(target_arch = "wasm32"))]
+            self.disk.changed();
+            return;
+        }
+        // An older page is not what to show at the end: the messages kept on disk are.
+        if !older && entry.warm.as_ref().is_some_and(|warm| warm.ends_early) {
+            entry.bytes = entry
+                .bytes
+                .saturating_sub(entry.warm_bytes)
+                .max(size_of::<Entry>());
+            (entry.warm, entry.warm_bytes) = (None, 0);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let written = entry
+            .disk
+            .as_ref()
+            .is_some_and(|disk| disk.bookmark == bookmark);
+        if let Some(warm) = &mut entry.warm {
+            warm.bookmark = bookmark.clone();
+        }
+        match &mut entry.disk {
+            Some(disk) => disk.bookmark = bookmark.clone(),
+            None if older => entry.disk = Some(alone()),
+            None => return,
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !written {
+            self.disk.changed();
+        }
+    }
+    /// Keeps where a conversation was read and nothing of it: no row, identity or fence comes in.
+    pub(super) fn keep_position_only(
+        &mut self,
+        scope: &Scope,
+        workspace: Option<&str>,
+        bookmark: crate::chat::reading::Bookmark,
+    ) {
+        let message = matches!(bookmark, crate::chat::reading::Bookmark::Message { .. });
+        let mut same = self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope.same_session(scope));
+        // Asked at every sync: only a change is worth a write.
+        let unchanged = match (same.next(), same.next()) {
+            (None, _) => !message,
+            (Some(entry), None) => {
+                message
+                    && entry.scope.placement.is_empty()
+                    && entry
+                        .disk
+                        .as_ref()
+                        .is_some_and(|disk| disk.bookmark.near(&bookmark))
+            }
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.entries
+            .retain(|entry| !entry.scope.same_session(scope));
+        if let Some(entry) = Entry::alone(scope, workspace, bookmark) {
+            self.insert(entry);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.disk.changed();
+    }
+
+    /// The rows of the entries `lost` picks go, where they were read stays. `true` when one did.
+    fn keep_positions_of(&mut self, lost: impl Fn(&Entry) -> bool) -> bool {
+        if !self.entries.iter().any(&lost) {
+            return false;
+        }
+        self.entries = std::mem::take(&mut self.entries)
+            .into_iter()
+            .filter_map(|entry| {
+                if lost(&entry) {
+                    entry.position_alone()
+                } else {
+                    Some(entry)
+                }
+            })
+            .collect();
+        self.trim_storage();
+        true
+    }
+
+    /// A history which changes off screen writes nothing by itself: the rows read before it go,
+    /// from the file too. Only the newest entries, which the file holds, are looked at each time.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn drop_outdated_rows(&mut self) {
+        let outdated = |entry: &Entry| {
+            entry
+                .fence
+                .as_ref()
+                .is_some_and(|fence| !fence.history_current())
+        };
+        let newest = self.entries.iter().rev().take(super::MAX_DISK_SESSIONS);
+        if newest.into_iter().any(outdated) && self.keep_positions_of(outdated) {
+            self.disk.invalidated();
+        }
+    }
+
+    /// The history of a conversation changed: its copies go, where it was read stays. `read` is
+    /// the scope it is read under, which tells it from the same session of another server or folder.
+    pub(crate) fn drop_rows(&mut self, workspace: &str, session: &str, read: Option<&Scope>) {
+        self.keep_positions_of(|entry| {
+            entry.scope.session == session
+                && read.is_none_or(|scope| scope.same_session(&entry.scope))
+                && entry.workspace.as_deref().is_none_or(|id| id == workspace)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.disk.invalidated();
+    }
+
+    /// `true` when the rows of a copy from another placement were dropped.
+    pub(crate) fn invalidate_mismatched_placement(&mut self, scope: &Scope) -> bool {
+        let dropped = self.keep_positions_of(|entry| {
+            scope.same_session(&entry.scope) && !scope.finds(&entry.scope)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if dropped {
             self.disk.invalidated();
         }
         dropped
@@ -410,5 +527,127 @@ impl Cache {
         self.entries.clear();
         self.entries.shrink_to_fit();
         self.disk = super::disk::Disk::default();
+    }
+}
+
+/// The rows of a copy around `anchor`, within its bounds.
+fn warm_range(rows: &[&Row], anchor: usize) -> std::ops::Range<usize> {
+    let Some(mut bytes) = rows.get(anchor).map(|row| warm_weight(row)) else {
+        return 0..0;
+    };
+    if bytes > MAX_WARM_BYTES_PER_SESSION {
+        return 0..0;
+    }
+    let (mut from, mut to) = (anchor, anchor + 1);
+    loop {
+        let held = (from, to);
+        let next = [(to < rows.len()).then_some(to), from.checked_sub(1)];
+        for index in next.into_iter().flatten() {
+            let size = warm_weight(rows[index]);
+            if to - from < MAX_WARM_ROWS && bytes + size <= MAX_WARM_BYTES_PER_SESSION {
+                bytes += size;
+                if index == to {
+                    to += 1;
+                } else {
+                    from -= 1;
+                }
+            }
+        }
+        if held == (from, to) {
+            return from..to;
+        }
+    }
+}
+
+/// The last messages as text, which the disk keeps.
+fn latest_prose(
+    rows: &[Row],
+    can_older: bool,
+    avail_tokens: Option<u64>,
+    bookmark: crate::chat::reading::Bookmark,
+    cut_at: Option<String>,
+) -> Option<Snapshot> {
+    let mut messages = Vec::new();
+    let mut bytes = 0;
+    for row in rows.iter().rev() {
+        if !valid_row_id(&row.id)
+            || !matches!(row.role.as_str(), "user" | "assistant")
+            || !row.completed
+            || row.body.is_empty()
+        {
+            continue;
+        }
+        let row_bytes = weight(row);
+        if messages.len() == MAX_ROWS || bytes + row_bytes > MAX_BYTES_PER_SESSION {
+            break;
+        }
+        messages.push(
+            Message {
+                id: row.id.clone(),
+                role: row.role.clone(),
+                body: row.body.clone(),
+                completed: true,
+                parts: Vec::new(),
+                usage: None,
+            }
+            .into(),
+        );
+        bytes += row_bytes;
+    }
+    messages.reverse();
+    (!messages.is_empty()).then(|| Snapshot {
+        can_older: can_older || messages.len() < rows.len(),
+        messages,
+        avail_tokens,
+        hydrated: false,
+        ends_early: false,
+        bookmark,
+        filter_header: None,
+        cut_at,
+    })
+}
+
+impl Entry {
+    /// What stays of a conversation whose rows cannot be vouched for: where it was read, which
+    /// does not depend on the identity of its history. The end needs nothing kept.
+    fn alone(
+        scope: &Scope,
+        workspace: Option<&str>,
+        bookmark: crate::chat::reading::Bookmark,
+    ) -> Option<Self> {
+        matches!(bookmark, crate::chat::reading::Bookmark::Message { .. }).then(|| Self {
+            scope: Scope {
+                placement: String::new(),
+                ..scope.clone()
+            },
+            workspace: workspace.map(Into::into),
+            fence: None,
+            warm: None,
+            disk: Some(position_only(bookmark)),
+            warm_bytes: 0,
+            bytes: size_of::<Self>(),
+        })
+    }
+
+    fn position_alone(&self) -> Option<Self> {
+        let copy = self.disk.as_ref().or(self.warm.as_ref())?;
+        Self::alone(
+            &self.scope,
+            self.workspace.as_deref(),
+            copy.bookmark.clone(),
+        )
+    }
+}
+
+pub(super) fn position_only(bookmark: crate::chat::reading::Bookmark) -> Snapshot {
+    Snapshot {
+        messages: Vec::new(),
+        can_older: true,
+        avail_tokens: None,
+        hydrated: false,
+        ends_early: false,
+        bookmark,
+        filter_header: None,
+        cut_at: None,
     }
 }

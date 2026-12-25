@@ -20,7 +20,7 @@ On n’approuve pas les permissions depuis un fil : [approuvez-les dans la conve
 
 ### Détails et limites {#reply-details}
 
-- Si un message affiche **Échec**, choisissez **Réessayer**.
+- Si un message affiche **Échec**, choisissez **Réessayer**. Sans ce bouton, joignez de nouveau les fichiers et renvoyez le message.
 - CodeNomad conserve jusqu’à 128 fils et 200 messages par fil. Les plus anciens sont supprimés.
 - Pour être alerté sur votre téléphone, activez **Messages Fil direct** sous [Notifications push](settings.md#notifications).
 
@@ -33,7 +33,7 @@ Aucun assistant vocal ne s’interpose entre vous et l’agent. Cela utilise vot
 ### Détails et limites {#talk-details}
 
 - Dans un fil, la dictée **Système** demande Android 13 ou une version plus récente sur un téléphone.
-- Avec **Dictée Windows**, Windows tape vos paroles dans le champ de réponse : appuyez sur Entrée pour les envoyer. Utilisez un casque, sinon ce que dit votre haut-parleur risque d’être tapé aussi. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
+- Avec **Saisie vocale Windows**, Windows tape vos paroles dans le champ de réponse : appuyez sur Entrée pour les envoyer. Utilisez un casque, sinon ce que dit votre haut-parleur risque d’être tapé aussi. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
 - **Échap** abandonne les mots pas encore envoyés, puis arrête la lecture.
 
 ## Appeler pour passer vos fils en revue {#voice-call}
@@ -81,7 +81,7 @@ Choisissez **Ouvrir Slack Apps** et créez une application avec le Socket Mode a
 
 Répondez au message de l’agent ou touchez ses boutons. Si le bot ne sait pas de quel fil vous parlez, répondez à l’un de ses messages (dans Slack, à l’intérieur du fil de l’agent). Les bots n’acceptent que du texte.
 
-Un formulaire est posé une question à la fois. Pour taper votre propre réponse, répondez au message de la question, ou choisissez **Other answer…** puis envoyez votre réponse. Certains formulaires, par exemple avec des champs conditionnels, doivent être remplis dans CodeNomad. Les permissions et les décisions de Mission qui vous attendent ne se traitent que dans CodeNomad.
+Un formulaire est posé une question à la fois. Pour taper votre propre réponse, répondez au message de la question, ou choisissez **Autre réponse…** puis envoyez votre réponse. Certains formulaires, par exemple avec des champs conditionnels, doivent être remplis dans CodeNomad. Les permissions et les décisions de Mission qui vous attendent ne se traitent que dans CodeNomad.
 
 ### Détails et limites {#chat-limits}
 

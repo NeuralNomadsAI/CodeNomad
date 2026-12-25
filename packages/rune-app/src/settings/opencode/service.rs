@@ -1,12 +1,15 @@
 //! OpenCode service status metadata and lifecycle actions (`GET /api/opencode/update`,
 //! `POST /api/opencode/service` for Connect, Restart, and Reload configuration).
-use crate::backend::Backend;
+use super::StatusReply;
+use crate::{backend::Backend, platform};
 use codenomad_client::{
+    Receiver, Sender, TryRecvError,
     backend::read_json,
+    bounded,
     history::Result,
     settings::{
         LegacyReplacement, OpenCodeStatus, parse_legacy_replacement,
-        servers::check_relayed_response,
+        servers::{RemoteAdmissionError, check_relayed_response, relay_error},
     },
 };
 use serde_json::{Value, json};
@@ -187,7 +190,148 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
     Ok(ParsedStatus { status, extras })
 }
 
+/// The shared service as last read, for a folder refused because of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Service {
+    /// Nothing is installed.
+    Missing,
+    /// The installed release is below the minimum.
+    Outdated {
+        version: String,
+        minimum: String,
+        running: bool,
+    },
+    /// Refused for what two releases cannot tell: an existing text says it.
+    Unusable { said: &'static str, running: bool },
+    /// A recent enough release is installed: the running service is behind.
+    Restart { version: String, restartable: bool },
+    /// Recent enough and nothing runs: opening a folder starts it.
+    Stopped(String),
+    /// Recent enough and running.
+    Ready(String),
+}
+
+impl Service {
+    /// Nothing was installed, or the running service was seen too old: seeing a recent enough one
+    /// later is what an installation or a restart does.
+    pub(crate) fn is_behind(&self) -> bool {
+        matches!(
+            self,
+            Self::Missing
+                | Self::Restart { .. }
+                | Self::Outdated { running: true, .. }
+                | Self::Unusable { running: true, .. }
+        )
+    }
+
+    /// `None` when the server could not tell.
+    fn of(parsed: &ParsedStatus) -> Option<Self> {
+        let (status, extras) = (&parsed.status, &parsed.extras);
+        let installed = status.current.clone();
+        let ready = extras.raw_state == "ready";
+        Some(match extras.service_state.as_deref() {
+            Some("ready" | "restart_available") => {
+                Self::Ready(status.running.clone().or(installed).unwrap_or_default())
+            }
+            Some("error") => return None,
+            Some("restart_required") if ready => Self::Restart {
+                version: installed.unwrap_or_default(),
+                restartable: extras.can_restart,
+            },
+            Some("stopped") | None if ready => Self::Stopped(installed.unwrap_or_default()),
+            service => {
+                let running = matches!(service, Some("restart_required" | "incompatible"));
+                let said = match extras.raw_state.as_str() {
+                    "update_required" => {
+                        return Some(Self::Outdated {
+                            version: installed.unwrap_or_default(),
+                            minimum: status.minimum.clone().unwrap_or_default(),
+                            running,
+                        });
+                    }
+                    "missing" => return Some(Self::Missing),
+                    "error" => "settings.opencode.setup.error",
+                    // Recent enough, and the running service lacks what CodeNomad needs.
+                    _ => "settings.opencode.setup.update_required",
+                };
+                Self::Unusable { said, running }
+            }
+        })
+    }
+}
+
+/// The shared service as the server sees it, without asking the registry.
+pub(crate) async fn read_service(backend: &Backend) -> Option<Service> {
+    Service::of(&read_status(backend, Some("local")).await.ok()?)
+}
+
+/// The Restart of Settings, asked for from the refusal itself.
+pub(crate) struct Restart {
+    _cancel: Sender<()>,
+    reply: Receiver<StatusReply>,
+}
+
+pub(crate) enum Restarted {
+    Done(Option<Service>),
+    /// The saved server the request is relayed through refused it.
+    Relay(RemoteAdmissionError),
+    Failed,
+}
+
+impl Restart {
+    pub(crate) fn start(backend: Backend, wake: rune::Waker) -> Self {
+        let (_cancel, reply) = spawn_action(backend, ServiceAction::Restart, wake);
+        Self { _cancel, reply }
+    }
+
+    pub(crate) fn outcome(&self) -> Option<Restarted> {
+        match self.reply.try_recv() {
+            Ok(Ok(parsed)) => Some(Restarted::Done(Service::of(&parsed))),
+            Ok(Err(admission)) => Some(admission.map_or(Restarted::Failed, Restarted::Relay)),
+            Err(TryRecvError::Closed) => Some(Restarted::Failed),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
+/// Runs a service action: Settings and a folder refusal send it the same way.
+pub(super) fn spawn_action(
+    backend: Backend,
+    action: ServiceAction,
+    wake: rune::Waker,
+) -> (Sender<()>, Receiver<StatusReply>) {
+    let (sender, receiver) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let relayed = backend.client.relayed();
+    #[cfg(mobile)]
+    let marker_gen = platform::storage::android_startup_generation();
+    platform::spawn(async move {
+        #[cfg(mobile)]
+        if platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+            .await
+            .is_err()
+        {
+            if sender.send(Err(None)).await.is_ok() {
+                wake();
+            }
+            return;
+        }
+        if let Some(result) =
+            platform::reads::cancellable(&cancelled, run_service_action(&backend, action)).await
+        {
+            let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+            if sender.send(mapped).await.is_ok() {
+                wake();
+            }
+        }
+    });
+    (cancel, receiver)
+}
 pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<ParsedStatus> {
+    read_status(backend, recheck.then_some("recheck")).await
+}
+
+async fn read_status(backend: &Backend, flag: Option<&str>) -> Result<ParsedStatus> {
     let mut request = backend
         .client
         .get(format!("{}api/opencode/update", backend.base));
@@ -199,8 +343,8 @@ pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<Par
     {
         request = request.fetch_cache_no_store();
     }
-    if recheck {
-        request = request.query(&[("recheck", "1")]);
+    if let Some(flag) = flag {
+        request = request.query(&[(flag, "1")]);
     }
     let response = check_relayed_response(backend, request.send().await?, false).await?;
     parse_status(read_json(response).await?)
@@ -223,6 +367,80 @@ pub(super) async fn run_service_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_reads_as_what_a_refused_folder_waits_for() {
+        let of = |state: &str, service: &str| {
+            Service::of(
+                &parse_status(json!({"state": state, "serviceState": service,
+                    "currentVersion": "2.6.7", "daemonVersion": "2.4.2",
+                    "minimumVersion": "2.6.7", "canRestart": true}))
+                .unwrap(),
+            )
+        };
+        let restart = of("ready", "restart_required").unwrap();
+        assert_eq!(
+            restart,
+            Service::Restart {
+                version: "2.6.7".into(),
+                restartable: true
+            }
+        );
+        assert!(restart.is_behind());
+        assert!(
+            of("update_required", "restart_required")
+                .unwrap()
+                .is_behind()
+        );
+        assert!(!of("update_required", "stopped").unwrap().is_behind());
+        assert_eq!(
+            of("ready", "stopped"),
+            Some(Service::Stopped("2.6.7".into()))
+        );
+        assert_eq!(of("ready", "ready"), Some(Service::Ready("2.4.2".into())));
+        assert_eq!(of("ready", "error"), None);
+        assert_eq!(of("missing", ""), Some(Service::Missing));
+        for (state, service, said) in [
+            ("ready", "incompatible", "update_required"),
+            ("error", "", "error"),
+        ] {
+            assert_eq!(
+                of(state, service),
+                Some(Service::Unusable {
+                    said: match said {
+                        "error" => "settings.opencode.setup.error",
+                        _ => "settings.opencode.setup.update_required",
+                    },
+                    running: service == "incompatible",
+                })
+            );
+        }
+    }
+    #[test]
+    fn a_failed_release_lookup_keeps_the_offered_update() {
+        let status = |extra: Value| {
+            let mut data = json!({"state": "update_required", "currentVersion": "2.4.2",
+                "binaryPath": "/bin/opencode"});
+            data.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_status(data).unwrap()
+        };
+        let mut panel = super::super::Status::default();
+        panel.set_parsed_status(
+            Some(status(
+                json!({"latestVersion": "2.6.7", "canUpgrade": true}),
+            )),
+            false,
+        );
+        panel.set_parsed_status(
+            Some(status(json!({"checkError": "update_check_failed"}))),
+            true,
+        );
+        let shown = panel.value.unwrap();
+        assert!(shown.check_failed && shown.can_upgrade);
+        assert_eq!(shown.latest.as_deref(), Some("2.6.7"));
+    }
 
     #[test]
     fn parses_connect_restart_reload_and_incompatibility_flags() {

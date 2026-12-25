@@ -239,34 +239,28 @@ pub(super) fn content(
             {
                 col()
                     .full_width()
-                    .child(
-                        layout::action_row()
-                            .child(rune_theme_codenomad::feedback::inline_error(t(
-                                "rune.connect_error",
-                            )))
-                            .child(layout::button(
-                                t("sessionList.loadError.retry"),
-                                !prefs.can_retry(),
-                                |s: &mut Window| {
-                                    s.shared.borrow_mut().retry_general();
-                                    s.host_support.retry();
-                                },
-                            )),
-                    )
+                    .child(rune_theme_codenomad::feedback::retry_row(
+                        t("rune.connect_error"),
+                        layout::button(
+                            t("sessionList.loadError.retry"),
+                            !prefs.can_retry(),
+                            |s: &mut Window| {
+                                s.shared.borrow_mut().retry_general();
+                                s.host_support.retry();
+                            },
+                        ),
+                    ))
                     .children(s.config_files.has_editor().then(|| {
                         s.config_files
                             .view(layers, &s.shared, |s: &mut Window| &mut *s.config_files)
                     }))
             } else if s.host_support.config_files_failed(prefs) {
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        false,
-                        |s: &mut Window| s.host_support.retry(),
-                    ))
+                rune_theme_codenomad::feedback::retry_row(
+                    t("rune.connect_error"),
+                    layout::button(t("sessionList.loadError.retry"), false, |s: &mut Window| {
+                        s.host_support.retry()
+                    }),
+                )
             } else if s.host_support.config_files_unsupported(prefs) {
                 rune_theme_codenomad::feedback::inline_error(t(
                     "settings.configFiles.errors.loadList",

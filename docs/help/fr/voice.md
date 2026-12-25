@@ -51,8 +51,10 @@ Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Androi
 | --- | --- |
 | Un fournisseur vocal | Par le serveur CodeNomad jusqu’à ce service. |
 | **Hex (local)**, sur ordinateur | Elle reste sur cet ordinateur. |
-| **Dictée Windows** | À la [reconnaissance vocale en ligne de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
+| **Saisie vocale Windows** | À la [reconnaissance vocale en ligne de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **Système**, sur Android 12 ou plus récent avec reconnaissance sur l’appareil | Elle reste sur le téléphone. |
+
+Dans les applications de bureau et mobiles, OpenAI peut afficher vos mots pendant que vous parlez : dans **Paramètres → Fournisseurs**, saisissez `gpt-live-transcribe` comme **Modèle de transcription**. La minute coûte plus cher qu’avec `gpt-transcribe`, et votre voix est envoyée pendant que vous parlez, même si vous annulez ensuite.
 
 Un navigateur utilise le fournisseur du serveur.
 
@@ -61,7 +63,7 @@ Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la t
 #### Détails et limites {#engine-details}
 
 - Hex demande Windows (x64 ou arm64), macOS 15 ou plus récent sur puce Apple, ou Linux (x64 ou arm64) avec glibc 2.36 ou plus récent, comme Ubuntu 24.04. Il détecte [la langue que vous parlez](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), quelle que soit la langue de l’application, et reste chargé trois minutes.
-- **Dictée Windows** : cliquez une fois sur le micro. Windows affiche sa propre barre et gère l’arrêt et la langue.
+- **Saisie vocale Windows** : cliquez une fois sur le micro. Windows affiche sa propre barre et gère l’arrêt et la langue.
 - **Système** écoute dans la langue de l’application, ou celle du téléphone. Si la langue manque, Android 13 ou plus récent propose de la télécharger ; réessayez une fois qu’elle est installée.
 - Si le moteur que vous avez enregistré est indisponible, choisissez-en un autre.
 

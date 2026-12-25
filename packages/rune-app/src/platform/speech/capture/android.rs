@@ -31,13 +31,12 @@ pub(super) fn recognize(
 pub(super) fn start(
     rate: u32,
     max_audio_bytes: usize,
-    // Hex, which previews from it, runs on computers only.
-    _tail: Tail,
+    tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     pcm::spawn(wake, move |control, started| {
         let rate = pcm::capture_rate(rate);
-        let mut pcm = Pcm::new(rate, max_audio_bytes);
+        let mut pcm = Pcm::new(rate, max_audio_bytes).tailed(tail);
         let mut waiting = true;
         let ended = android::stream_input(rate, false, |chunk| {
             if !chunk.is_empty() && std::mem::take(&mut waiting) {

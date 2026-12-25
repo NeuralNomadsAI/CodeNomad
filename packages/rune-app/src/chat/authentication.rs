@@ -560,7 +560,11 @@ pub(crate) fn poll(s: &mut State) -> bool {
                     s.phase = crate::Phase::Reconnecting;
                     crate::settings::connected(s, &backend);
                     if let Some(agent) = &mut s.agent {
-                        agent.reauthenticate(crate::agent::start(backend.clone(), s.wake.clone()));
+                        // Signed in anew, maybe as someone else: nothing pending stays on screen.
+                        agent.reauthenticate(
+                            crate::agent::start(backend.clone(), s.wake.clone()),
+                            false,
+                        );
                     }
                     crate::transport::start_bound(s, backend);
                 }

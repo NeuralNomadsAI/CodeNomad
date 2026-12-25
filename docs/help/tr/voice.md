@@ -6,7 +6,7 @@ Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konu
 
 Ses sağlayıcısı, sözlerinizi yazıya döken, metni sesli okuyan veya konuşan bir hizmettir.
 
-1. **Ayarlar → Provider'lar** bölümünü açın, **Ses** kısmını genişletin, **OpenAI**, **Gemini** veya **Uyumlu hizmet** seçeneğini seçin, sonra **Bağlan** seçeneğine basın.
+1. **Ayarlar → Sağlayıcılar** bölümünü açın, **Ses** kısmını genişletin, **OpenAI**, **Gemini** veya **Uyumlu hizmet** seçeneğini seçin, sonra **Bağlan** seçeneğine basın.
 2. **API anahtarı** girin. Uyumlu hizmet ayrıca ad, temel URL ve modeller ister. **Devam et** seçeneğini seçin.
 3. **Ayarlar → Ses** bölümünde **Dikte**, **Oynatma** ve **Sohbet** altında neyin kullanılacağını seçin.
 
@@ -53,6 +53,8 @@ Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümün
 | Bilgisayarlarda **Hex (yerel)** | Bu bilgisayarda kalır. |
 | **Windows dikte** | [Microsoft'un çevrimiçi konuşma tanıma hizmetine](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | Cihazda tanıma bulunan Android 12 veya sonrasında **Sistem** | Telefonda kalır. |
+
+Masaüstü ve mobil uygulamalarda OpenAI, siz konuşurken sözlerinizi gösterebilir: **Ayarlar → Sağlayıcılar** bölümünde **Transkripsiyon modeli** olarak `gpt-live-transcribe` yazın. Dakikası `gpt-transcribe` modelinden pahalıdır ve sonradan iptal etseniz bile sesiniz siz konuşurken gönderilir.
 
 Tarayıcı sunucunun sağlayıcısını kullanır.
 

@@ -199,6 +199,13 @@ taken back: the chat always shows the question being answered. Forms with
 conditional, hidden or external fields, or more than 21 options, say to open CodeNomad. Settling the
 Form anywhere redraws the message with the answer and without buttons.
 
+What the three bridges write themselves follows the app's saved language
+(`ui.settings.locale`, English when unset or unknown), read at each use:
+[`direct/bridge_text.rs`](../packages/server-rs/src/direct/bridge_text.rs) serves
+the catalogues' `bridges.` messages and the few app messages they reuse, listed
+in [`build.rs`](../packages/server-rs/build.rs). A message already sent keeps its
+language until it is redrawn.
+
 In Rune, [`shell/direct/forms.rs`](../packages/rune-app/src/shell/direct/forms.rs)
 holds the drafts and renders the fields through the dock's
 [`form_view`](../packages/rune-app/src/agent/form_view.rs). `FormHost` selects

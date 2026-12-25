@@ -114,6 +114,11 @@ impl Images {
         self.messages.retain(|_, message| keep(&message.thread));
     }
 
+    /// Reads of the former connection are dropped, so what is on screen is read again.
+    pub(super) fn drop_flights(&mut self) {
+        self.messages.retain(|_, message| message.read.is_none());
+    }
+
     pub(super) fn clear(&mut self) {
         self.pictures.clear();
         self.messages.clear();

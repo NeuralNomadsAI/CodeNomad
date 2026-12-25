@@ -162,13 +162,6 @@ fn outline_matches_recorded_plugin_results_in_inline_and_split_layouts() {
             false,
             "s1",
             None,
-            LayoutMode::Basic,
-            r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":""},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read"},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read"}],"checkpoints":[{"after":-1,"through":7,"digest":"5a75c4fc990f30a637c1d26c0d8873ddd53312eee7204ad56a24c8f63fe5ea21","changed":true}],"total":7,"cursor":null}"#.to_owned(),
-        ),
-        (
-            false,
-            "s1",
-            None,
             LayoutMode::Layout,
             r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1,"layout":"TR"},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2,"layout":"T"},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪","layout":"XXXX"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":"","layout":"XX"},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read","layout":"T-TX","omitted":{"reasoning":0,"text":0,"continues":true}},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read","layout":"X-X","omitted":{"reasoning":1,"text":0,"continues":false}}],"checkpoints":[{"after":-1,"through":7,"digest":"931eba1325ab12a89fed60b9f26a08114d102cc19eb61f945a2e447df01d5cbf","changed":true}],"total":7,"cursor":null}"#.to_owned(),
         ),
@@ -187,13 +180,6 @@ fn outline_matches_recorded_plugin_results_in_inline_and_split_layouts() {
             Some("r3"),
             LayoutMode::Tools,
             r#"{"status":"outline","entries":[{"id":"r1","seq":1,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"},{"id":"r2","seq":2,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"}],"checkpoints":[{"after":-1,"through":2,"digest":"c0e7b3d1b3f81f374750b5fd143558353bc4bc0f1cb2ea0c6804bbfbdeab3561","changed":true}],"total":2,"cursor":null}"#.to_owned(),
-        ),
-        (
-            true,
-            "s1",
-            None,
-            LayoutMode::Basic,
-            r#"{"status":"outline","entries":[{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb.🧪"},{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":""},{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read"},{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read"}],"checkpoints":[{"after":-1,"through":7,"digest":"d513e7d9227d55f9681bbb7901c38c12ebe6a9c82b7f204ed8569713129f7f6a","changed":true}],"total":7,"cursor":null}"#.to_owned(),
         ),
         (
             true,

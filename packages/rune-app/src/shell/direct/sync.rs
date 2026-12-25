@@ -35,7 +35,24 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         _ => false,
     };
     if !same {
-        s.shell.direct.reset_for_backend(current.clone());
+        let local = s.screen.launcher().is_some_and(|l| l.local_connection());
+        let former = s.shell.direct.bound.as_ref();
+        if local
+            && former
+                .zip(current.as_ref())
+                .is_some_and(|(a, b)| a.same_server(b))
+        {
+            // Words said but not acknowledged return to their field.
+            for (tid, flight) in std::mem::take(&mut s.shell.direct.send_in_flight) {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
+            }
+            super::talk::end(s);
+            s.shell.direct.renew_backend(current.clone());
+        } else {
+            s.shell.direct.reset_for_backend(current.clone());
+        }
         s.direct_call.dismiss();
         changed = true;
     }

@@ -9,6 +9,8 @@ Find the message or the symptom, then follow the steps.
 1. Check that the folder still exists on the computer running CodeNomad.
 2. Check that OpenCode is installed: in **Settings → OpenCode**, choose **Install and start OpenCode** if it is offered.
 
+When OpenCode is not installed, opening a project says so and offers **Open OpenCode Settings**. Choose **Install and start OpenCode** there, then the project opens by itself.
+
 ### OpenCode update required · installed {version}, minimum {minimum} {#opencode-update-required}
 
 Choose **Open OpenCode Settings**, update OpenCode, then **Retry**. See [OpenCode setup](opencode.md).

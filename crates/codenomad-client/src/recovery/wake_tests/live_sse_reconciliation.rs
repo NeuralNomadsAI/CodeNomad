@@ -303,8 +303,8 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
                 }
             }
 
-            // 3. An Around target landing on the live tail (newer: null) must still reject a
-            // snapshot invalidated by a concurrent live delta and re-read cleanly.
+            // 3. An Around target landing on the live tail (newer: null) is admitted like an opening
+            // at the end, a live delta during the read included, and that delta follows it.
             while snapshots.try_recv().is_ok() {}
             demand_tx.publish(None);
             demand_tx.publish(Some(demand::Target::Around("message-00599".into())));
@@ -328,35 +328,18 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
                 "unexpected status request: {req}"
             );
             write_json(&mut status, r#"{"id":"session","time":{}}"#).await;
-            // Must NOT admit stale tail snapshot; retries around after the 200 ms quiet delay.
-            let (mut retry_tail, req, body) = accept_window(&listener).await;
-            assert!(
-                req.starts_with("POST /api/workspaces/workspace/session-history/window")
-                    && body.contains("\"kind\":\"around\"")
-                    && body.contains("\"message-00599\""),
-                "expected retry around request for invalidated live tail, got {req} {body}"
-            );
-            while let Ok((_, _, ev)) = snapshots.try_recv() {
-                assert!(
-                    !matches!(ev, Event::ReaderSync { .. }),
-                    "stale live-tail snapshot must not have been admitted: {ev:?}"
-                );
-            }
-            let fresh_tail = r#"{"status":"window","latest":true,"older":{"kind":"before","messageID":"message-00599"},"newer":null,"messages":[{"id":"message-00599","type":"user","text":"tail row"},{"id":"message-00600","type":"assistant","content":[{"type":"text","text":"live reply"}]}]}"#;
-            write_json(&mut retry_tail, fresh_tail).await;
-            let (mut status, req, _) = accept_window(&listener).await;
-            assert!(
-                req.starts_with("GET /workspaces/workspace/instance/api/session/session"),
-                "unexpected status request: {req}"
-            );
-            write_json(&mut status, r#"{"id":"session","time":{}}"#).await;
+            let mut admitted = false;
             loop {
-                if let Event::ReaderSync { page, .. } = snapshots.recv().await.unwrap().2 {
-                    assert_eq!(page.rows.len(), 2);
-                    assert_eq!(page.rows[1].id, "message-00600");
-                    break;
+                match snapshots.recv().await.unwrap().2 {
+                    Event::ReaderSync { page, .. } => {
+                        assert_eq!(page.rows.len(), 1);
+                        admitted = true;
+                    }
+                    Event::Message(row) if row.id == "message-00600" => break,
+                    _ => {}
                 }
             }
+            assert!(admitted, "the live row came without the window");
 
             // 4. A real history boundary (session.revert.committed) arriving during an in-flight
             // Target::Around read must still abort the read immediately and switch to Latest.

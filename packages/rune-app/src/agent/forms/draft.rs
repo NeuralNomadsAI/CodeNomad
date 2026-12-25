@@ -70,6 +70,8 @@ pub(super) fn parse_custom_entries(text: &str) -> Vec<CustomEntry> {
         // Keep comma/newline-separated custom entries verbatim (preserving quotes and backslashes,
         // matching Solid's `split(",").map(trim)`).
         let value = string_constraints::trim_es(&text[start..content_end]).to_string();
+        #[cfg(test)]
+        crate::agent::form_work::add(&crate::agent::form_work::CUSTOM_ENTRIES, 1);
         entries.push(CustomEntry {
             start,
             content_end,

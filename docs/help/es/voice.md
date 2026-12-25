@@ -54,6 +54,8 @@ En **Configuración → Voz → Dictado** de la aplicación de escritorio o de A
 | **Dictado de Windows** | Al [reconocimiento de voz en línea de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **Sistema**, en Android 12 o posterior con reconocimiento en el dispositivo | Se queda en el teléfono. |
 
+En las aplicaciones de escritorio y móviles, OpenAI puede mostrar tus palabras mientras hablas: en **Configuración → Proveedores**, escribe `gpt-live-transcribe` como **Modelo de transcripción**. Cada minuto cuesta más que con `gpt-transcribe`, y tu voz se envía mientras hablas, aunque luego canceles.
+
 Un navegador usa el proveedor del servidor.
 
 Hex funciona sin conexión. Elige **Activar Hex** tras comprobar el tamaño de descarga indicado. Puedes cancelar la activación y reanudarla.

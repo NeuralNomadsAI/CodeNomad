@@ -20,7 +20,7 @@ Los permisos no se aprueban desde un hilo: [apruébalos en la conversación](per
 
 ### Detalles y límites {#reply-details}
 
-- Si un mensaje muestra **Error**, elige **Reintentar**.
+- Si un mensaje muestra **Error**, elige **Reintentar**. Si no aparece ese botón, vuelve a adjuntar los archivos y envía el mensaje de nuevo.
 - CodeNomad conserva hasta 128 hilos y 200 mensajes por hilo. Los más antiguos se eliminan.
 - Para recibir avisos en el teléfono, activa **Mensajes directos** en [Notificaciones push](settings.md#notifications).
 
@@ -61,7 +61,7 @@ En ese equipo o en un [dispositivo emparejado](remote-control.md#start-and-pair)
 1. Abre **Configuración → Chat** y despliega [Telegram](#telegram), [Discord](#discord) o [Slack](#slack).
 2. Crea el bot, pega su token y elige **Verificar y guardar**.
 3. Elige **Crear código de vinculación** y envía el código al bot.
-4. En **Hilos Direct vinculados**, escoge un **Hilo Direct** y elige **Vincular hilo**. **Enviar prueba** lo comprueba.
+4. En **Hilos de Directo vinculados**, escoge un **Hilo de Directo** y elige **Vincular hilo**. **Enviar prueba** lo comprueba.
 
 Para enviar automáticamente los hilos nuevos a tu chat o canal predeterminado, activa **Reflejar automáticamente nuevos hilos directos** en **Avanzado** y elige ahí ese chat.
 
@@ -81,7 +81,7 @@ Elige **Abrir Slack Apps** y crea una aplicación con Socket Mode activado. Pega
 
 Responde al mensaje del agente o toca sus botones. Si el bot no sabe a qué hilo te refieres, responde a uno de sus mensajes (en Slack, dentro del hilo del agente). Los bots solo admiten texto.
 
-Un formulario de preguntas se hace pregunta a pregunta. Para escribir tu propia respuesta, responde al mensaje de la pregunta, o elige **Other answer…** y después envíala. Algunos formularios, como los que tienen campos condicionales, hay que contestarlos en CodeNomad. Los permisos y las decisiones de Misiones pendientes solo se contestan en CodeNomad.
+Un formulario de preguntas se hace pregunta a pregunta. Para escribir tu propia respuesta, responde al mensaje de la pregunta, o elige **Otra respuesta…** y después envíala. Algunos formularios, como los que tienen campos condicionales, hay que contestarlos en CodeNomad. Los permisos y las decisiones de Misiones pendientes solo se contestan en CodeNomad.
 
 ### Detalles y límites {#chat-limits}
 

@@ -400,6 +400,8 @@ impl Chip {
         }
         let mut el = badge
             .build(&k)
+            // The size of its text, even in a column, which stretches its children.
+            .w_fit()
             .h_fit()
             .px(resolved.px)
             .py(resolved.py)
@@ -471,6 +473,7 @@ impl Chip {
         }
 
         let mut chip = row()
+            .w_fit()
             .center_y()
             .px(resolved.px)
             .py(resolved.py)

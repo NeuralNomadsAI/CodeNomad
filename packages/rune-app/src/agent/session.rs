@@ -243,9 +243,19 @@ impl Ui {
             .map(codenomad_client::http::Http::is_local_endpoint)
     }
 
-    pub(crate) fn reauthenticate(&mut self, handle: Handle) {
-        self.retain_edit_provenance();
+    /// `same_conversation` keeps the pending requests on screen, with what is being typed in
+    /// them, until they are read again; no reply leaves before that read.
+    pub(crate) fn reauthenticate(&mut self, handle: Handle, same_conversation: bool) {
         let mut replacement = Self::new(handle);
+        if same_conversation {
+            replacement.forms = std::mem::take(&mut self.forms);
+            replacement.permissions = std::mem::take(&mut self.permissions);
+            replacement.selected = std::mem::take(&mut self.selected);
+            replacement.dock_collapsed = self.dock_collapsed;
+            replacement.mark_unread();
+        } else {
+            self.retain_edit_provenance();
+        }
         replacement.drafts = std::mem::take(&mut self.drafts);
         replacement.reasons = std::mem::take(&mut self.reasons);
         replacement.external_request_dirs = std::mem::take(&mut self.external_request_dirs);

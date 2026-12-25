@@ -15,7 +15,7 @@ pub(super) struct Partial {
     /// The dictation the words belong to: no other one shows them.
     occurrence: Option<Rc<()>>,
     words: String,
-    /// Words transcribed on this computer while it records; dropping it ends them.
+    /// Words heard while it records, by Hex or by the live transcription; dropping it ends Hex's.
     local: Option<Receiver<CaptureEvent>>,
 }
 
@@ -27,10 +27,7 @@ impl Partial {
             use crate::platform::{self, speech::hex::preview};
             let (events, local) = codenomad_client::bounded(1);
             platform::spawn(preview::follow(tail, events, wake));
-            Self {
-                local: Some(local),
-                ..Self::default()
-            }
+            Self::reading(local)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -39,7 +36,14 @@ impl Partial {
         }
     }
 
-    /// The next words transcribed on this computer.
+    pub(super) fn reading(words: Receiver<CaptureEvent>) -> Self {
+        Self {
+            local: Some(words),
+            ..Self::default()
+        }
+    }
+
+    /// The next words heard while it records.
     pub(super) fn next_local(&self) -> Option<String> {
         match self.local.as_ref()?.try_recv() {
             Ok(CaptureEvent::Partial(words)) => Some(words),

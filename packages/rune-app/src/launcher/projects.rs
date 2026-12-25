@@ -121,7 +121,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     };
     open_path(s, folder, tx);
 }
-fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
+pub(super) fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
     if !crate::workspace::input_ready(s) {
         return;
     }
@@ -393,4 +393,20 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
         Ok(Reply::RestoredProject(project, rows?, bound?))
     });
     l.pending_restore_intent = Some(intent);
+}
+
+impl Launcher {
+    /// Fields beside a folder start over, unless it is the one on screen, opened again after a
+    /// replaced server.
+    pub(super) fn reset_folder_fields(&mut self, project: &Project) {
+        let in_place = self.project.as_ref().is_some_and(|old| {
+            self.lost_project(&old.id)
+                && codenomad_client::same_server_path(&old.path, &project.path)
+        });
+        if !in_place {
+            self.folder = TextEdit::new(&project.path);
+            self.search = TextEdit::new("");
+            self.recent_query = TextEdit::new("");
+        }
+    }
 }

@@ -85,7 +85,7 @@ pub(super) fn message(
                 theme::ChoiceAction {
                     id: c.id.clone(),
                     label: c.label.clone(),
-                    disabled: sending,
+                    disabled: sending || s.shell.direct.unread.contains(&msg.thread_id),
                     invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
                         if s.current_scope(&scope) {
                             submit_choice_reply(

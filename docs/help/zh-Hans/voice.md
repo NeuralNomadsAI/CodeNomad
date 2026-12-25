@@ -51,8 +51,10 @@
 | --- | --- |
 | 语音提供商 | 经 CodeNomad 服务器发送到该服务。 |
 | **Hex（本地）**，用于电脑 | 留在本机。 |
-| **Windows 听写** | 发送到[微软的在线语音识别](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f)。 |
+| **Windows 语音键入** | 发送到[微软的在线语音识别](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f)。 |
 | **系统**，Android 12 或更高版本且支持设备端识别 | 留在手机上。 |
+
+在桌面和移动应用中，OpenAI 可以在你说话时显示文字：在 **设置 → 提供商** 中，将 **转写模型** 填为 `gpt-live-transcribe`。它每分钟的费用高于 `gpt-transcribe`，而且你的声音会在说话时发送，即使随后取消也是如此。
 
 浏览器使用服务器的提供商。
 
@@ -61,7 +63,7 @@ Hex 可离线工作。查看显示的下载大小后选择 **启用 Hex**。启�
 #### 细节与限制 {#engine-details}
 
 - Hex 需要 Windows（x64 或 arm64）、Apple 芯片上的 macOS 15 或更高版本，或 glibc 2.36 或更高版本的 Linux（x64 或 arm64），例如 Ubuntu 24.04。它会检测[你所说的语言](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)，与应用语言无关，并保持加载三分钟。
-- **Windows 听写**：点击麦克风一次。Windows 会显示自己的工具栏，并负责停止和语言。
+- **Windows 语音键入**：点击麦克风一次。Windows 会显示自己的工具栏，并负责停止和语言。
 - **系统** 以应用语言或手机语言聆听。如果缺少该语言，Android 13 或更高版本会请求下载；安装后重试。
 - 如果保存的引擎不可用，请另选一个。
 

@@ -113,6 +113,12 @@ pub(crate) fn go_offline(s: &mut State) {
     search::invalidate(s);
 }
 
+impl Timeline {
+    pub(crate) fn carry_search(&mut self, former: &mut Self) {
+        self.search = std::mem::take(&mut former.search);
+    }
+}
+
 pub(crate) fn observe(s: &mut State, event: &Event) {
     if matches!(event, Event::HistoryInvalidated | Event::SessionDeleted)
         && let Some(backend) = s.transcript_display.timeline.backend.clone()
@@ -138,7 +144,14 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             if !same {
                 let width = t.width;
                 let outline_lane = t.outline_lane.clone();
+                // No former backend: the search was carried over to the folder opened again.
+                let search = t
+                    .backend
+                    .as_ref()
+                    .is_none_or(|old| old.same_conversation(backend))
+                    .then(|| std::mem::take(&mut t.search));
                 *t = Timeline::default();
+                t.search = search.unwrap_or_default();
                 t.width = width;
                 t.outline_lane = outline_lane;
                 t.changed = has_messages;
@@ -155,6 +168,8 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             t.backend = Some(backend.clone());
             t.refresh = true;
             if !same {
+                // Results of the former connection are read again.
+                search::rebound(s);
                 if had_paging {
                     s.paging = false;
                 }

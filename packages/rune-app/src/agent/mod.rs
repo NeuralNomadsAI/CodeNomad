@@ -6,12 +6,16 @@ mod focus;
 pub(crate) mod form_view;
 #[cfg(test)]
 mod form_view_tests;
+#[cfg(test)]
+mod form_work;
 pub(crate) mod forms;
 mod forms_sync;
 mod permission_diff;
 mod permissions_sync;
 mod poll;
 mod question_keys;
+#[cfg(test)]
+mod reauthentication_tests;
 mod session;
 #[cfg(test)]
 mod shortcut_tests;
@@ -303,6 +307,9 @@ pub struct Ui {
     pub(crate) external_permission_ids:
         std::collections::HashMap<String, std::collections::HashSet<String>>,
     pub(crate) external_permission_ids_known: bool,
+    /// Requests kept across a reauthentication: (is a form, ID), and whether the conversation's
+    /// own read lists it.
+    unread: std::collections::HashMap<(bool, String), bool>,
     pub(crate) forms_dir_coverage: Vec<(String, u64)>,
     pub(crate) forms_session_coverage: Box<std::collections::HashMap<String, u64>>,
     pub(crate) external_perms_dir_coverage: Vec<(String, u64)>,
@@ -646,6 +653,7 @@ impl Ui {
             external_form_ids_known: false,
             external_permission_ids: std::collections::HashMap::new(),
             external_permission_ids_known: false,
+            unread: Default::default(),
             forms_dir_coverage: Vec::new(),
             forms_session_coverage: Box::default(),
             external_perms_dir_coverage: Vec::new(),

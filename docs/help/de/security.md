@@ -70,7 +70,7 @@ Prüfen Sie [Erweiterungen](extensions.md), bevor Sie sie installieren.
 
 ## Zugangsdaten und Diagnosen vertraulich halten {#privacy}
 
-OpenCode speichert Ihre Anbieterverbindungen und Unterhaltungen. CodeNomad sendet Anbieterschlüssel nicht an den Browser. Wer Ihre Daten erhält, steht unter [Anbieter](providers.md) und [Sprache](voice.md#privacy).
+OpenCode speichert Ihre Anbieterverbindungen und Unterhaltungen. CodeNomad sendet Anbieterschlüssel nicht an den Browser. Wer Ihre Daten erhält, steht unter [Anbieter](providers.md) und [Sprachfunktionen](voice.md#privacy).
 
 - Fügen Sie niemals Passwörter, Tokens, Kopplungslinks oder Cookies in Issues, Screenshots oder geteilte Logs ein.
 - Laden Sie Ihren Konfigurationsordner nicht hoch: `auth.json`, `runtime.json`, private Schlüssel und die Tunnel-Identität sind Geheimnisse. Verschlüsseln Sie dessen Sicherungen.

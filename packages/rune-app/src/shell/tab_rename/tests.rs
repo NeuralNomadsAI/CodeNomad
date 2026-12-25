@@ -476,7 +476,7 @@ fn open_workspace_guards_local_vs_remote_and_palette_registration() {
 }
 
 #[test]
-fn palette_and_rename_dismiss_on_project_install_and_auth_renewal() {
+fn palette_and_rename_dismiss_on_project_install_and_refused_renewal() {
     // 1. Project installed in empty tab dismisses an open palette.
     let mut rt = runtime(workspace_state(1));
     rt.update(|s, tx| workspace::new_tab(s, tx));
@@ -522,7 +522,8 @@ fn palette_and_rename_dismiss_on_project_install_and_auth_renewal() {
         assert!(command_palette::is_open(&rt.state));
         let before_gen = workspace_open::generation_for_test(&rt.state);
         assert!(settings::authentication_required(&mut rt.state, &expired));
-        assert!(!command_palette::is_open(&rt.state));
+        // The conversation stays on screen while the sign-in is renewed, so does the palette.
+        assert!(command_palette::is_open(&rt.state));
         assert_ne!(
             workspace_open::generation_for_test(&rt.state),
             before_gen,
@@ -531,12 +532,16 @@ fn palette_and_rename_dismiss_on_project_install_and_auth_renewal() {
         // Stale errors tagged with the cancelled generation are dropped by poll().
         workspace_open::inject_error_for_test(&rt.state, before_gen, "Old", "stale error");
         assert!(!workspace_open::poll(&mut rt.state));
-        // Clearing authentication_required after renewal must not resurface the closed palette.
-        rt.update(|s, _| {
-            if let Some(l) = s.screen.launcher_mut() {
-                l.authentication_required = false;
-            }
-        });
+        // A refused renewal leaves the conversation, and what was open over it, for good.
+        let start = std::time::Instant::now();
+        while !rt.state.screen.is_launcher() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "not refused"
+            );
+            std::thread::yield_now();
+            rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+        }
         settle(&mut rt);
         assert!(!command_palette::is_open(&rt.state));
         assert!(rt.find("command-palette-query").is_none());

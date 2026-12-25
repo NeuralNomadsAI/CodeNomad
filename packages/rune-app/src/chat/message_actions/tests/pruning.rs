@@ -390,6 +390,7 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             configured: true,
             provider: "openai".into(),
             supports_stt: true,
+            supports_live_stt: false,
             supports_tts: true,
             supports_streaming_tts: streaming,
             stt_model: "whisper-1".into(),

@@ -9,6 +9,8 @@ Finden Sie die Meldung oder das Symptom und folgen Sie dann den Schritten.
 1. Prüfen Sie, ob der Ordner auf dem Computer, auf dem CodeNomad läuft, noch vorhanden ist.
 2. Prüfen Sie, ob OpenCode installiert ist: Wählen Sie unter **Einstellungen → OpenCode** **OpenCode installieren und starten**, falls angeboten.
 
+Ist OpenCode nicht installiert, weist das Öffnen eines Projekts darauf hin und bietet **OpenCode-Einstellungen öffnen** an. Wählen Sie dort **OpenCode installieren und starten**, danach öffnet sich das Projekt von selbst.
+
 ### OpenCode-Update erforderlich · installiert {version}, mindestens {minimum} {#opencode-update-required}
 
 Wählen Sie **OpenCode-Einstellungen öffnen**, aktualisieren Sie OpenCode und wählen Sie dann **Erneut versuchen**. Siehe [OpenCode einrichten](opencode.md).
@@ -79,7 +81,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Starten Sie das AppImage aus einem Terminal, um Fehler zu lesen. Prüfen Sie, ob die Datei zu Ihrem Prozessor passt. Siehe [Unter Linux installieren](install.md#linux-install).
 
-## Ein Plugin, eine Erweiterung oder die Timeline fehlt {#providers-and-addons}
+## Ein Plugin, eine Erweiterung oder die Zeitleiste fehlt {#providers-and-addons}
 
 | Was Sie sehen | Was zu tun ist |
 | --- | --- |

@@ -2,8 +2,8 @@
 //! matching `packages/ui/src/components/mission-comparison-report.tsx`.
 use super::{sections::local_section, view::Scoped};
 use crate::{
-    missions::{directory::Panel, task_rows::role_label},
-    strings::t,
+    missions::directory::Panel,
+    strings::{role_label, t},
 };
 use codenomad_client::missions::{CompareArtifact, Profiles, compare_model_names};
 use rune::El;

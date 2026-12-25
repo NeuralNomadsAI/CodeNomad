@@ -19,7 +19,7 @@ mod tests;
 pub use active::{ActiveCursorRejected, ActiveSessions};
 pub use filter::{FilterCursor, FilterPage};
 pub use inventory::{InventoryPage, InventoryScope, Member};
-pub use projects::CreationRefused;
+pub use projects::{CreationRefused, RefusedOpenCode};
 pub use session_create::CreateRejected;
 use session_create::session_at;
 

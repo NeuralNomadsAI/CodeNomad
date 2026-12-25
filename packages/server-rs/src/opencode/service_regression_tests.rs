@@ -126,6 +126,22 @@ async fn d4_new_selection_does_not_inherit_pending_discovery_error() {
 }
 
 #[tokio::test]
+async fn opening_a_folder_finds_opencode_installed_since_the_start() {
+    let Some(dir) = sandbox().await else { return };
+    let (app, _) = test_app(&dir, &dir.join("absent-opencode").to_string_lossy());
+    let folder = dir.to_str().unwrap();
+    let refusal = crate::workspaces::open(&app, folder).await.unwrap_err();
+    assert!(refusal.contains("ENOENT"), "{refusal}");
+    let running = spawn_daemon("2.6.7", 22, true).await;
+    let installed = cli(&dir.join("installed"), "opencode", &running.url);
+    assert!(app.settings.patch(settings::Kind::Config, "server", &json!({"opencodeBinary": installed})).is_ok());
+    let _ = crate::workspaces::open(&app, folder).await;
+    let connected = app.native.acquire(Instant::now() + daemon::TIMEOUT).await;
+    running.task.abort();
+    assert_eq!(connected.unwrap().pid, 22);
+}
+
+#[tokio::test]
 async fn d5_existing_workspace_follows_adopted_binary() {
     let Some(dir) = sandbox().await else { return };
     let a = spawn_daemon("2.6.7", 11, true).await;

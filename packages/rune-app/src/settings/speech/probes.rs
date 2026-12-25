@@ -10,14 +10,6 @@ use codenomad_client::{
 };
 use rune::Waker;
 
-pub(super) fn permission_error_key() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "promptInput.voiceInput.error.permissionDenied"
-    } else {
-        "promptInput.voiceInput.error.permission"
-    }
-}
-
 pub(in crate::settings) enum TestInputPhase {
     Idle,
     Recording {
@@ -115,7 +107,7 @@ impl Speech {
                 };
             }
             Err(platform::speech::CaptureError::PermissionDenied) => {
-                self.test_input_error = Some(permission_error_key());
+                self.test_input_error = Some(platform::speech::permission_error_key());
             }
             Err(_) => {
                 self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
@@ -233,7 +225,7 @@ impl Speech {
                     self.test_input_error = Some("settings.speech.testInput.empty");
                 }
                 (Err(platform::speech::CaptureError::PermissionDenied), _) => {
-                    self.test_input_error = Some(permission_error_key());
+                    self.test_input_error = Some(platform::speech::permission_error_key());
                 }
                 _ => {
                     self.test_input_error = Some("promptInput.voiceInput.error.transcribe");

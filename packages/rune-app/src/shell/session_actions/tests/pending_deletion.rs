@@ -1,6 +1,7 @@
 //! What the lists show between the confirmation and OpenCode's answer.
 use super::super::{
     actions::confirm_delete, fixture_favorites, poll, request_bulk_delete, request_delete,
+    toggle_archive,
 };
 use super::{state_with_sessions, under_way, waiting};
 use crate::{State, catalog::Session, shell::sidebar::visible_session_ids, strings, workspace};
@@ -277,6 +278,38 @@ fn a_lost_answer_is_settled_by_reading_the_conversation() {
 }
 
 #[test]
+fn a_deletion_confirmed_while_the_server_is_checked_again_is_still_sent() {
+    let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let deleted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent = deleted.clone();
+    let base = serve(move |method, path| match (method, session_id(path)) {
+        ("DELETE", "second") => {
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            (204, String::new())
+        }
+        ("GET", _) if path == "/api/meta" => {
+            match checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => (200, r#"{"serverId":"server","apiContract":1}"#.into()),
+                _ => (400, "{}".into()),
+            }
+        }
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let s = state_with_sessions(&base);
+    let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    crate::platform::block_on(backend.attest_server()).unwrap();
+    assert!(crate::platform::block_on(backend.attest_server()).is_err());
+    assert!(backend.client.attestation_revoked());
+    let mut rt = runtime(s);
+
+    delete(&mut rt, "second");
+    run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
+    assert!(deleted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(visible_session_ids(&rt.state), ["first"]);
+    assert!(rt.state.notifications.queued_messages().is_empty());
+}
+
+#[test]
 fn a_refusal_needs_no_second_read_unlike_the_relays_own_403() {
     let base = serve(move |method, path| match (method, session_id(path)) {
         // The saved-server relay, after forwarding the request.
@@ -534,4 +567,21 @@ fn a_selected_parent_is_not_sent_once_its_selected_child_is_refused() {
     run_until(&mut rt, |s| s.session_actions.deletions.is_empty());
     assert_eq!(*sent.lock().unwrap(), ["ses_child"]);
     assert_eq!(rt.state.notifications.queued_messages().len(), 1);
+}
+
+#[test]
+fn archiving_the_focused_row_moves_the_focus_to_the_next_one() {
+    let base = serve(|method, _| match method {
+        "PATCH" => (204, String::new()),
+        _ => (200, r#"{"data":[]}"#.into()),
+    });
+    let mut s = state_with_sessions(&base);
+    s.screen.launcher_mut().unwrap().sessions = rows(&["first", "second", "third"]);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("session-second", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| toggle_archive(s, "second".into(), tx));
+    run_until(&mut rt, |s| s.session_actions.archive_writes.is_empty());
+    assert_eq!(visible_session_ids(&rt.state), ["first", "third"]);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("session-third")));
 }

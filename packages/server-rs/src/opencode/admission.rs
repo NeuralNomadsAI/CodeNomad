@@ -9,16 +9,22 @@ use super::daemon::Endpoint;
 
 pub const MINIMUM_VERSION: &str = "2.6.7";
 
-/// Why no connection: an unsupported daemon (HTTP 426 on workspace creation) or any other failure.
+/// Why no connection: an unsupported daemon or no OpenCode at all (HTTP 426 on workspace creation),
+/// or any other failure.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    Unsupported { actual: String, reason: &'static str },
+    Unsupported {
+        actual: String,
+        reason: &'static str,
+    },
+    /// The OpenCode to run is not on this host.
+    Missing(String),
     Failed(String),
 }
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Refusal::Failed(message) => f.write_str(message),
+            Refusal::Failed(message) | Refusal::Missing(message) => f.write_str(message),
             Refusal::Unsupported { actual, reason } => {
                 let why = match *reason {
                     "native_contract" => format!("requires OpenCode {MINIMUM_VERSION} or later"),
@@ -30,9 +36,14 @@ impl fmt::Display for Refusal {
         }
     }
 }
+/// What `Lifecycle` reports: every connection asks for the status first.
 impl From<String> for Refusal {
     fn from(message: String) -> Self {
-        Refusal::Failed(message)
+        if message.starts_with("Host OpenCode service status failed: code ENOENT: ") {
+            Refusal::Missing(message)
+        } else {
+            Refusal::Failed(message)
+        }
     }
 }
 

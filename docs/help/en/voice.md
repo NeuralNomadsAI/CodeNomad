@@ -54,6 +54,8 @@ In **Settings → Voice → Dictation** of the desktop or Android app, pick who 
 | **Windows dictation** | To [Microsoft's online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **System**, on Android 12 or later with on-device recognition | Stays on the phone. |
 
+In the desktop and mobile apps, OpenAI can show your words while you speak: in **Settings → Providers**, enter `gpt-live-transcribe` as its **Transcription model**. It costs more per minute than `gpt-transcribe`, and your voice is sent as you speak, even if you then cancel.
+
 A browser uses the server's provider.
 
 Hex works offline. Choose **Activate Hex** after checking the download size shown. You can cancel and resume the activation.

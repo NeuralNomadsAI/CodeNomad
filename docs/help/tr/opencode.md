@@ -8,7 +8,7 @@ CodeNomad, ajanlarınızı CodeNomad sunucusunu çalıştıran bilgisayarda kuru
 2. **OpenCode sürümü** satırına bakın. OpenCode yoksa **OpenCode'u kur ve başlat** seçeneğini seçin.
 3. **Durumu ve güncellemeleri denetle** seçeneğini, ardından sunuluyorsa **Bağlan ve devam et** seçeneğini seçin.
 
-Başka bir kurulumu kullanmak için **OpenCode İkili Dosyası** altındaki **Başka bir binary seç…** seçeneğini açın, o bilgisayardaki yolunu girin ve **Ekle** seçeneğini seçin. Bu; masaüstü uygulamasında, o bilgisayardaki bir tarayıcıda ve [eşleştirilmiş bir tarayıcıda](remote-control.md) çalışır.
+Başka bir kurulumu kullanmak için **OpenCode İkili Dosyası** altındaki **Başka bir ikili dosya seç…** seçeneğini açın, o bilgisayardaki yolunu girin ve **Ekle** seçeneğini seçin. Bu; masaüstü uygulamasında, o bilgisayardaki bir tarayıcıda ve [eşleştirilmiş bir tarayıcıda](remote-control.md) çalışır.
 
 **Kullanıcı için kur ve PATH'i yapılandır** terminal ayarlarınızı değiştirir; sonrasında yeni bir terminal açın.
 

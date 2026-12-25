@@ -9,6 +9,8 @@
 1. 检查该文件夹在运行 CodeNomad 的电脑上是否仍然存在。
 2. 检查是否已安装 OpenCode：在 **设置 → OpenCode** 中，如果出现 **安装并启动 OpenCode**，请选择它。
 
+未安装 OpenCode 时，打开项目会给出提示，并提供 **打开 OpenCode 设置**。在那里选择 **安装并启动 OpenCode**，随后项目会自动打开。
+
 ### 需要更新 OpenCode · 已安装 {version}，最低要求 {minimum} {#opencode-update-required}
 
 选择 **打开 OpenCode 设置**，更新 OpenCode，然后选择 **重试**。参阅 [OpenCode 设置](opencode.md)。

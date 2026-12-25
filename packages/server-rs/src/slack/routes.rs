@@ -18,7 +18,12 @@ use super::{
     store::{ConfigUpdate, StoreError, VerifiedBot},
     worker::emit_status_updated,
 };
-use crate::{Error, Shared, auth::Principal, direct::model::valid_thread_id, shared::fastify};
+use crate::{
+    Error, Shared,
+    auth::Principal,
+    direct::{bridge_text, model::valid_thread_id},
+    shared::fastify,
+};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
@@ -338,9 +343,11 @@ async fn post_test(
         .as_deref()
         .and_then(|tid| app.direct.get_thread(tid).ok())
         .and_then(|t| t.label.or_else(|| (!t.title.trim().is_empty()).then_some(t.title)));
+    let texts = bridge_text::current(&app);
+    let service = ("service", "Slack");
     let text = match label {
-        Some(name) => format!("CodeNomad ({name}): Slack connection test OK."),
-        None => "CodeNomad: Slack connection test OK.".to_owned(),
+        Some(name) => texts.format("bridges.testThread", &[service, ("name", name.as_str())]),
+        None => texts.format("bridges.test", &[service]),
     };
     let test_base = app.slack.test_api_base();
     let posted = api::post_message(

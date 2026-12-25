@@ -9,6 +9,8 @@ Busca el mensaje o el síntoma y sigue los pasos.
 1. Comprueba que la carpeta sigue existiendo en el equipo que ejecuta CodeNomad.
 2. Comprueba que OpenCode está instalado: en **Configuración → OpenCode**, elige **Instalar e iniciar OpenCode** si se ofrece.
 
+Si OpenCode no está instalado, al abrir un proyecto se indica y se ofrece **Abrir Configuración de OpenCode**. Elige allí **Instalar e iniciar OpenCode** y luego el proyecto se abre solo.
+
 ### Actualización de OpenCode necesaria · instalada {version}, mínima {minimum} {#opencode-update-required}
 
 Elige **Abrir Configuración de OpenCode**, actualiza OpenCode y pulsa **Reintentar**. Consulta [Configurar OpenCode](opencode.md).
@@ -85,7 +87,7 @@ Inicia la AppImage desde un terminal para leer los errores. Comprueba que el arc
 | --- | --- |
 | Un plugin que añadiste falló o muestra **Sin confirmar** | Comprueba su nombre, versión y acceso al registro desde el equipo que ejecuta OpenCode, y busca en el registro la referencia de su etiqueta emergente. **Sin confirmar** aparece también en un plugin desactivado. |
 | Falta una extensión instalada | Actívala en la [personalización de paneles](extensions.md). |
-| **Cronología completa no disponible** | Elige **Reintentar**. |
+| **Línea de tiempo completa no disponible** | Elige **Reintentar**. |
 
 Consulta también [Proveedores](providers.md) e [Integraciones](integrations.md).
 

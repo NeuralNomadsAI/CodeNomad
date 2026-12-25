@@ -41,7 +41,7 @@ function assertPolicy(config) {
   assert.deepEqual(Object.keys(npm.groups), ["opencode-sdk"],
     "only related families share a group")
   assert.deepEqual(npm.groups, {
-    "opencode-sdk": versionGroup(["@opencode/client", "@opencode/schema", "@opencode/plugin"]),
+    "opencode-sdk": versionGroup(["@opencode/client", "@opencode/schema"]),
   })
 }
 

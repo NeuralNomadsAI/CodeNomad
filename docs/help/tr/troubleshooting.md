@@ -9,6 +9,8 @@
 1. Klasörün CodeNomad'ı çalıştıran bilgisayarda hâlâ var olduğunu kontrol edin.
 2. OpenCode'un kurulu olduğunu kontrol edin: **Ayarlar → OpenCode** bölümünde sunuluyorsa **OpenCode'u kur ve başlat** seçeneğini seçin.
 
+OpenCode kurulu değilse proje açıldığında bu belirtilir ve **OpenCode Ayarlarını Aç** sunulur. Orada **OpenCode'u kur ve başlat** seçeneğini belirleyin, ardından proje kendiliğinden açılır.
+
 ### OpenCode güncellemesi gerekli · yüklü {version}, en az {minimum} {#opencode-update-required}
 
 **OpenCode Ayarlarını Aç** seçeneğini seçin, OpenCode'u güncelleyin, sonra **Yeniden dene** seçeneğine basın. Bkz. [OpenCode kurulumu](opencode.md).
@@ -37,7 +39,7 @@ Bir worktree açılamıyorsa klasörünü doğrudan açın. Bunu düzeltmek içi
 | **Bağlantı başarısız · Adresi ve parolayı kontrol edin** | Sunucunun adresini, parolasını ve çalışıp çalışmadığını kontrol edin. |
 | **CodeNomad’a yeniden giriş yapın** | Kullanıcı adını ve parolayı girin, sonra **Giriş yap**. Taslaklarınızı korumak için sayfayı açık bırakın. |
 | **Bu cihazı yeniden eşleştirin** | [Eşleştirme](#pairing) bölümüne bakın. |
-| **Instance Bağlantısı Kesildi** | **Sekmeyi Kapat** seçeneğini seçin, sunucuyu kontrol edin, sonra klasörü yeniden açın. |
+| **Örnek Bağlantısı Kesildi** | **Sekmeyi Kapat** seçeneğini seçin, sunucuyu kontrol edin, sonra klasörü yeniden açın. |
 | Sertifika adı veya güven hatası | Adresi sertifikayla karşılaştırın ve sertifikayı veren kuruma güvenin. CodeNomad'ın ürettiği sertifika değiştiyse yeniden eşleştirin. Bkz. [sertifikalar](remote-access.md#generated-certificates). |
 | Bağlantı reddedildi | Adresi, portu, HTTP veya HTTPS ayarını ve güvenlik duvarını kontrol edin. |
 

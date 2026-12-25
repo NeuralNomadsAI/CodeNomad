@@ -46,7 +46,6 @@ updates:
         patterns:
           - "@opencode/client"
           - "@opencode/schema"
-          - "@opencode/plugin"
         update-types:
           - minor
           - patch

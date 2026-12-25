@@ -20,12 +20,31 @@ mod sources;
 mod tests;
 
 pub use recent_menu::overlays;
+pub(super) use remote::needs_inline_panel;
 pub(crate) use sources::host_display;
 pub(super) use sources::{saved_servers_supported, still_saved};
 
 const GITHUB_URL: &str = "https://github.com/NeuralNomadsAI/CodeNomad";
 const DISCORD_URL: &str =
     "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945";
+
+/// The local server does not come back by itself: the header of a project says so too.
+fn server_away(scope: &Rc<()>) -> El {
+    col()
+        .full_width()
+        .separate(Space::Xs)
+        .child(rune_theme_codenomad::feedback::inline_error(t(
+            "instanceShell.connection.disconnected",
+        )))
+        .child(
+            rune_theme_codenomad::layout::button_tx(
+                t("sessionList.loadError.retry"),
+                false,
+                screen::action_tx(scope, crate::retry_connection),
+            )
+            .key("connection-retry"),
+        )
+}
 
 fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key != rune::Key::Escape || event.mods != rune::Mods::default() {
@@ -232,14 +251,32 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let busy = l.pending || l.managed_renewal.is_some();
     let viewport_width = theme::viewport_width(cx, s.shell.width());
     let stacked = theme::is_stacked(viewport_width);
-    let hero = hero_section(s);
+    let mut hero = hero_section(s);
+    // A saved server's card shows its own failure.
+    let mut failure = if l.saved_server.is_some() {
+        None
+    } else if l.server_unavailable && !busy {
+        Some(server_away(&scope))
+    } else {
+        launcher::opencode_update::failure(l, &scope)
+    };
+    // A folder that stayed closed looks like lost work: say why where one looks first.
+    if launcher::opencode_update::is_refused(l)
+        && let Some(notice) = failure.take()
+    {
+        hero = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(hero)
+            .child(notice);
+    }
 
-    let status = if l.saved_server.is_none() && (busy || l.error.is_some()) {
+    let status = if l.saved_server.is_none() && (busy || failure.is_some()) {
         let mut block = col().full_width().separate(Space::Xs);
         if busy {
             block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
         }
-        block = block.children(launcher::opencode_update::failure(l, &scope));
+        block = block.children(failure);
         Some(block)
     } else {
         None

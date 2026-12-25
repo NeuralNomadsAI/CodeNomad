@@ -34,17 +34,6 @@ pub(super) struct TaskMarks<S> {
     pub acknowledge: TaskSelect<S>,
 }
 
-pub(super) fn role_label(role: &str) -> Cow<'static, str> {
-    if role.is_empty() {
-        return Cow::Borrowed("");
-    }
-    let key = format!("missions.control.profiles.role.{role}");
-    match catalogue::message(locale(), &key) {
-        Some(label) => Cow::Borrowed(label),
-        None => Cow::Owned(role.to_owned()),
-    }
-}
-
 pub(super) struct TaskRows {
     rows: Vec<Rc<Task>>,
     keys: HashMap<String, usize>,

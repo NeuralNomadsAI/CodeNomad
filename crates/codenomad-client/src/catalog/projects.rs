@@ -5,8 +5,18 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Default)]
 pub struct CreationRefused {
-    /// The installed and minimum OpenCode releases, when OpenCode must be updated first.
-    pub opencode_update: Option<(String, String)>,
+    /// Set when OpenCode is what must be dealt with first.
+    pub opencode: Option<RefusedOpenCode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusedOpenCode {
+    Missing,
+    /// Must be updated, with the minimum release when its own is what is refused.
+    Outdated {
+        installed: String,
+        minimum: Option<String>,
+    },
 }
 impl std::fmt::Display for CreationRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -29,8 +39,20 @@ async fn creation_response(response: reqwest::Response) -> Result<Value> {
                 .filter(|v| !v.is_empty() && v.len() <= 64 && !v.contains(char::is_control))
                 .map(str::to_owned)
         };
-        let opencode_update = version("actualVersion").zip(version("minimumVersion"));
-        return Err(CreationRefused { opencode_update }.into());
+        let by_release = data["reason"]
+            .as_str()
+            .is_none_or(|reason| reason == "native_contract");
+        let opencode = if data["reason"] == "missing" {
+            Some(RefusedOpenCode::Missing)
+        } else {
+            version("actualVersion")
+                .zip(version("minimumVersion"))
+                .map(|(installed, minimum)| RefusedOpenCode::Outdated {
+                    installed,
+                    minimum: by_release.then_some(minimum),
+                })
+        };
+        return Err(CreationRefused { opencode }.into());
     }
     if response.status() != reqwest::StatusCode::BAD_REQUEST {
         return read_json(response).await;

@@ -9,6 +9,8 @@
 1. CodeNomad を実行しているコンピューターに、フォルダーがまだあるか確認します。
 2. OpenCode がインストールされているか確認します。**設定 → OpenCode** で、表示されていれば **OpenCode をインストールして起動** を選びます。
 
+OpenCode がインストールされていない場合、プロジェクトを開くとその旨が表示され、**OpenCode 設定を開く** を選べます。そこで **OpenCode をインストールして起動** を選ぶと、その後プロジェクトは自動で開きます。
+
 ### OpenCode の更新が必要です · インストール済み {version}、最小 {minimum} {#opencode-update-required}
 
 **OpenCode 設定を開く** を選び、OpenCode を更新してから、**再試行** を選びます。[OpenCode のセットアップ](opencode.md) を参照してください。

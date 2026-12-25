@@ -1,5 +1,5 @@
 use super::{
-    super::{detail::Snapshot, directory::Panel, task_rows::role_label},
+    super::{detail::Snapshot, directory::Panel},
     BodyStatus,
     compare_view::render_compare_artifact,
     current_task_report,
@@ -8,7 +8,7 @@ use super::{
     task_history_reports,
     view::Scoped,
 };
-use crate::strings::{locale, t};
+use crate::strings::{locale, role_label, t};
 use codenomad_client::missions::{
     CompareArtifact, ContentSelector, FullTaskReport, Profiles, Report, ReportOutcome, Task,
     TaskStatus,

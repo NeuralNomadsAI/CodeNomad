@@ -9,6 +9,8 @@
 1. בדקו שהתיקייה עדיין קיימת במחשב שמריץ את CodeNomad.
 2. בדקו ש־OpenCode מותקן: ב**הגדרות** ← **OpenCode**, בחרו **התקנה והפעלה של OpenCode** אם זה מוצע.
 
+כאשר OpenCode אינו מותקן, פתיחת פרויקט מציינת זאת ומציעה **פתח הגדרות OpenCode**. בחרו שם **התקנה והפעלה של OpenCode**, ואז הפרויקט נפתח מעצמו.
+
 ### נדרש עדכון של OpenCode · מותקנת {version}, מינימום {minimum} {#opencode-update-required}
 
 בחרו **פתח הגדרות OpenCode**, עדכנו את OpenCode, ואז **ניסיון חוזר**. ראו [הגדרת OpenCode](opencode.md).

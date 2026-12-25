@@ -241,6 +241,11 @@ impl Reading {
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
+        // A row drawn again starts shorter than it ends: a height kept from before would read as a
+        // narrower row and move the place.
+        if let Some((_, _, height)) = &mut self.top {
+            *height = 0.0;
+        }
         self.rows_bounds = rune_theme_codenomad::layout::DrawnRect::new([0.0; 4]);
         self.live_rows.borrow_mut().clear();
     }

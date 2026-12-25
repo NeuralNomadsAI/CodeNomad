@@ -20,7 +20,7 @@ Berechtigungen werden nicht in einem Thread freigegeben: [Geben Sie sie in der U
 
 ### Details und Grenzen {#reply-details}
 
-- Zeigt eine Nachricht **Fehlgeschlagen**, wählen Sie **Erneut versuchen**.
+- Zeigt eine Nachricht **Fehlgeschlagen**, wählen Sie **Erneut versuchen**. Fehlt diese Schaltfläche, hängen Sie die Dateien erneut an und senden Sie die Nachricht noch einmal.
 - CodeNomad behält bis zu 128 Threads und 200 Nachrichten pro Thread. Die ältesten werden entfernt.
 - Um auf dem Smartphone benachrichtigt zu werden, aktivieren Sie **Direktnachrichten** unter [Push-Benachrichtigungen](settings.md#notifications).
 
@@ -44,7 +44,7 @@ Der Anruf erreicht auch Ihre anderen Unterhaltungen: Fragen Sie nach ihrem Statu
 
 Der Assistent sendet Nachrichten, ohne Sie um Bestätigung zu bitten. Berechtigungen kann er nicht freigeben.
 
-Für den Anruf ist **Gemini Live** oder **OpenAI Realtime** nötig, [eingerichtet unter Sprache](voice.md#conversation). Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen.
+Für den Anruf ist **Gemini Live** oder **OpenAI Realtime** nötig, [eingerichtet unter Sprachfunktionen](voice.md#conversation). Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen.
 
 ### Details und Grenzen {#voice-call-details}
 
@@ -61,9 +61,9 @@ Auf diesem Computer oder einem [gekoppelten Gerät](remote-control.md#start-and-
 1. Öffnen Sie **Einstellungen → Chat** und klappen Sie [Telegram](#telegram), [Discord](#discord) oder [Slack](#slack) auf.
 2. Erstellen Sie den Bot, fügen Sie sein Token ein und wählen Sie **Prüfen und speichern**.
 3. Wählen Sie **Kopplungscode erstellen** und senden Sie den Code an den Bot.
-4. Wählen Sie unter **Verknüpfte Direct-Threads** einen **Direct-Thread** und dann **Thread verknüpfen**. **Test senden** prüft die Verbindung.
+4. Wählen Sie unter **Verknüpfte Direkt-Threads** einen **Direkt-Thread** und dann **Thread verknüpfen**. **Test senden** prüft die Verbindung.
 
-Um neue Threads automatisch an Ihren Standard-Chat oder -Kanal zu senden, aktivieren Sie unter **Erweitert** die Option **Neue Direct-Threads automatisch spiegeln** und wählen Sie dort diesen Chat.
+Um neue Threads automatisch an Ihren Standard-Chat oder -Kanal zu senden, aktivieren Sie unter **Erweitert** die Option **Neue Direkt-Threads automatisch spiegeln** und wählen Sie dort diesen Chat.
 
 ### Telegram {#telegram}
 
@@ -81,7 +81,7 @@ Wählen Sie **Slack Apps öffnen** und erstellen Sie eine App mit aktiviertem So
 
 Antworten Sie auf die Nachricht des Agenten oder tippen Sie auf ihre Schaltflächen. Erkennt der Bot nicht, welchen Thread Sie meinen, antworten Sie auf eine seiner Nachrichten (in Slack innerhalb des Threads des Agenten). Die Bots verstehen nur Text.
 
-Ein Fragenformular wird Frage für Frage gestellt. Um eine eigene Antwort zu tippen, antworten Sie auf die Nachricht mit der Frage, oder wählen Sie **Other answer…** und senden Sie dann Ihre Antwort. Manche Formulare, etwa solche mit bedingten Feldern, müssen in CodeNomad beantwortet werden. Berechtigungen und Entscheidungen in Missionen, die auf Sie warten, beantworten Sie nur in CodeNomad.
+Ein Fragenformular wird Frage für Frage gestellt. Um eine eigene Antwort zu tippen, antworten Sie auf die Nachricht mit der Frage, oder wählen Sie **Andere Antwort…** und senden Sie dann Ihre Antwort. Manche Formulare, etwa solche mit bedingten Feldern, müssen in CodeNomad beantwortet werden. Berechtigungen und Entscheidungen in Missionen, die auf Sie warten, beantworten Sie nur in CodeNomad.
 
 ### Details und Grenzen {#chat-limits}
 
