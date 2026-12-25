@@ -710,8 +710,11 @@ pub fn opened(s: &mut State, project: &Project) {
     item.background_only = false;
     item.catalogue.schedule(ui.clock);
     ui.changed();
-    s.command_palette.dismiss();
-    s.tab_rename.dismiss();
+    // A folder opened again in place keeps what is open over it.
+    if s.surface_moved() {
+        s.command_palette.dismiss();
+        s.tab_rename.dismiss();
+    }
 }
 
 pub(crate) fn clear_failed_background_restore(s: &mut State) {

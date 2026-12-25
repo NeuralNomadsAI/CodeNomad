@@ -39,6 +39,14 @@ impl<L> Screen<L> {
         };
     }
 }
+/// What the fields, menus and panels on screen belong to.
+#[derive(PartialEq)]
+pub(crate) struct Surface {
+    chat: bool,
+    server: String,
+    folder: String,
+    session: Option<String>,
+}
 #[derive(Clone)]
 pub enum Editor {
     Address,
@@ -111,6 +119,33 @@ impl State {
         self.workspace_open.cancel();
         #[cfg(target_arch = "wasm32")]
         self.rotate_composer_input();
+        self.surface = self.surface();
+    }
+    /// Renews the scope when the screen moved. A conversation bound again, by a reconnection or
+    /// after a replaced server, keeps its fields, menus and panels.
+    pub(crate) fn renew_scope_if_moved(&mut self) {
+        if self.surface_moved() {
+            return self.renew_scope();
+        }
+        self.transcript_display.messages.cancel_revert_read();
+        if let Some(a) = self.agent.as_mut() {
+            a.clear_rendered_request();
+        }
+    }
+    pub(crate) fn surface_moved(&self) -> bool {
+        self.surface.is_none() || self.surface != self.surface()
+    }
+    fn surface(&self) -> Option<Surface> {
+        let launcher = self.screen.launcher()?;
+        if self.launcher_replaces_project() {
+            return None;
+        }
+        Some(Surface {
+            chat: !self.screen.is_launcher(),
+            server: launcher.server_id.clone()?,
+            folder: launcher.project.as_ref()?.path.clone(),
+            session: crate::workspace::active_session(self).map(str::to_owned),
+        })
     }
     #[cfg(target_arch = "wasm32")]
     pub fn rotate_composer_input(&mut self) {
@@ -158,7 +193,7 @@ impl State {
     }
     pub fn show_chat(&mut self) {
         self.screen.show_chat();
-        self.renew_scope();
+        self.renew_scope_if_moved();
     }
     pub fn editor(&mut self, scope: &Rc<()>, target: Editor) -> &mut TextEdit {
         *self.rejected_edit = TextEdit::new("");

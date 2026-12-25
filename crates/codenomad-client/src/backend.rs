@@ -98,6 +98,13 @@ impl Backend {
             && self.client.same_connection(&next.client)
     }
 
+    /// Whether `next` binds this conversation again: the same server and session. A replaced server
+    /// gives the folder a new ID.
+    pub fn same_conversation(&self, next: &Self) -> bool {
+        let server = self.client.server_identity();
+        server.is_some() && server == next.client.server_identity() && self.session == next.session
+    }
+
     pub fn record_message_created(&self, message_id: &str, created_ms: u64) {
         self.client
             .record_message_created(&self.session, message_id, created_ms);

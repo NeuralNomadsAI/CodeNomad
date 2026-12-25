@@ -103,6 +103,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                     s.composer.shell_mode = true;
                 }
                 s.composer.restored = true;
+                s.composer.owes_focus = true;
             }
             s.command_receipts.hold(send.id, command);
             s.composer.announce_unconfirmed = true;
@@ -120,6 +121,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                 s.composer.shell_mode = true;
             }
             s.composer.restored = true;
+            s.composer.owes_focus = true;
         }
         if matches!(outcome, PromptOutcome::Unconfirmed) {
             s.command_receipts.hold(send.id, command);
@@ -141,6 +143,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         };
         s.composer.unconfirmed = Some(unconfirmed);
         s.composer.restored = true;
+        s.composer.owes_focus = true;
         s.composer.announce_unconfirmed = true;
         let note = s.workspace_hooks.composer().note_unconfirmed;
         note(s, attempted);
@@ -196,6 +199,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         recall::replace_edit(s, send.edit);
         s.composer.draft = send.draft;
         s.composer.restored = true;
+        s.composer.owes_focus = true;
     }
     if s.phase.running() && send.optimistic_running == Some(s.composer.running_revision) {
         s.phase = optimistic_phase(&s.phase, false);
@@ -314,4 +318,22 @@ pub fn reconcile(s: &mut State) {
     for id in confirmed {
         confirm_unconfirmed_id(s, &id);
     }
+}
+
+/// A send that failed hands its text back: the field gets the keyboard again, unless it went
+/// elsewhere since the send left it on the conversation.
+pub(crate) fn return_focus(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if !s.composer.owes_focus {
+        return false;
+    }
+    let left = matches!(tx.focused(), None | Some("history")) && s.composer_active();
+    if left && s.composer_editing_locked() {
+        return false;
+    }
+    s.composer.owes_focus = false;
+    if left {
+        s.draft.focused = true;
+        tx.focus("composer", false);
+    }
+    left
 }

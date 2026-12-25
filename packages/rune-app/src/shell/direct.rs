@@ -284,6 +284,12 @@ pub(crate) fn invalidate(s: &mut State, thread_id: Option<&str>) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn draft_text(s: &State) -> String {
+    let draft = s.shell.direct.active_draft();
+    draft.map_or_else(String::new, |d| d.text.clone())
+}
+
 pub(crate) fn active_backend(s: &State) -> Option<Backend> {
     s.screen
         .launcher()
@@ -386,6 +392,24 @@ impl Host {
             self.push_conversation = None;
         }
         self.list_dirty = self.bound.is_some();
+    }
+
+    /// The same local server under a renewed sign-in: the view and the replies being written stay,
+    /// and lists are read again. A reply still in flight keeps its ID for its retry.
+    fn renew_backend(&mut self, next: Option<Backend>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.bound = next;
+        self.list_in_flight = None;
+        self.list_error = false;
+        self.thread_in_flight = None;
+        self.thread_error = None;
+        self.read_in_flight = None;
+        self.push_route_in_flight = None;
+        self.talk = None;
+        self.list_dirty = true;
+        if let View::Thread(id) = &self.view {
+            self.thread_dirty = Some(id.clone());
+        }
     }
 
     fn bump_thread_revision(&mut self, thread_id: &str) {

@@ -7,6 +7,7 @@ use std::{
 };
 
 mod cold_progressive;
+mod reattach_fields;
 mod reconnect;
 mod reopen;
 mod selection;
@@ -30,6 +31,12 @@ struct Gates {
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The server was replaced: it lists no folder and opens one under a new ID.
     restarted: Arc<std::sync::atomic::AtomicBool>,
+    /// ses-warm asks one question.
+    question: Arc<std::sync::atomic::AtomicBool>,
+    /// The server dies before it answers a send.
+    dead: Arc<std::sync::atomic::AtomicBool>,
+    /// Another installation answers.
+    another: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gates {
@@ -469,6 +476,13 @@ async fn ux_fixture(
                     return;
                 }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
+                if header.starts_with("post")
+                    && path.ends_with("/prompt")
+                    && gates.dead.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    gates.record("prompt-dropped");
+                    return;
+                }
                 let value = if path == "/api/workspaces" && restarted {
                     if request.header.starts_with("POST") {
                         json!({
@@ -479,10 +493,30 @@ async fn ux_fixture(
                     } else {
                         json!([])
                     }
+                } else if path.ends_with("/api/session/ses-warm/form")
+                    && gates.question.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let note = json!({"key": "note", "title": "Note", "type": "string"});
+                    json!({"data": [{"id": "frm_note", "sessionID": "ses-warm", "title": "Note", "fields": [note]}]})
+                } else if path.starts_with("/api/direct/threads") {
+                    let thread = json!({
+                        "id": "dth_a", "target": {"sessionId": "ses-a", "directory": "/private"},
+                        "title": "Release", "unreadCount": 0, "needsReply": false,
+                        "createdAt": 1, "updatedAt": 2, "messageCount": 0, "messages": []
+                    });
+                    if path.ends_with("/dth_a") {
+                        json!({"thread": thread})
+                    } else {
+                        json!({"threads": [thread]})
+                    }
                 } else if path == "/api/meta" {
                     json!({
                         "apiContract": 1,
-                        "serverId": "ux-switch-fixture",
+                        "serverId": if gates.another.load(std::sync::atomic::Ordering::SeqCst) {
+                            "another-server"
+                        } else {
+                            "ux-switch-fixture"
+                        },
                         "capabilities": ["history-prefetch", "conversation-permissions", "missions"]
                     })
                 } else if path == "/api/panel-scripts" {

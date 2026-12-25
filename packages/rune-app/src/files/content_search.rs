@@ -170,6 +170,13 @@ impl ContentSearch {
         }
     }
 
+    /// Takes over the field of a former search of this conversation: its text, caret and focus.
+    pub(super) fn adopt_query(&mut self, former: Self) {
+        self.query = former.query;
+        self.last_query = former.last_query;
+        self.case_sensitive = former.case_sensitive;
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }

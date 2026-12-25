@@ -7,6 +7,7 @@ mod send;
 mod tests;
 mod unconfirmed;
 
+pub(super) use reconcile::return_focus;
 pub use reconcile::{acknowledge, reconcile, settle_pending};
 pub(crate) use reconcile::{confirm_shell, confirm_unconfirmed_id, confirmed_rows, observe_shell};
 pub use send::{can_send, send};
@@ -85,6 +86,7 @@ pub struct Owner {
     draft_check: recover_draft::Check,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
+    owes_focus: bool,
     pub attachments_missing: bool,
     pub(crate) no_session_bound: bool,
     pub(crate) recall: Option<super::recall::Recall>,
@@ -191,6 +193,7 @@ impl Default for Owner {
             draft_check: Default::default(),
             restored_command: None,
             restored: false,
+            owes_focus: false,
             attachments_missing: false,
             no_session_bound: false,
             recall: None,

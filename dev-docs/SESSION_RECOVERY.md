@@ -252,6 +252,17 @@ worktree. Compare the [client merge](../crates/codenomad-client/src/agent_api/te
 with the [visible Forms](../packages/rune-app/src/agent/tests/global_forms_scan.rs)
 and [tab markers](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
 
+## What stays on screen when the local server is killed or replaced?
+
+The same server, folder and conversation bound again keep their fields: focus,
+caret, menus, search panels, pending questions and Direct replies.
+[`renew_scope_if_moved`](../packages/rune-app/src/screen.rs) and
+[`Backend::same_conversation`](../crates/codenomad-client/src/backend.rs) tell
+this apart from opening something else. A field's `TextEdit` is edited in place:
+replacing the object drops its focus. A
+[real reattachment](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_fields.rs)
+checks each field.
+
 ## Why can a queued prompt stay visible with its actions disabled?
 
 After an inbox read fails, [the queue](../packages/rune-app/src/chat/queue.rs)

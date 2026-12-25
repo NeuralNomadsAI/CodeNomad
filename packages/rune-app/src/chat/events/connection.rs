@@ -88,7 +88,7 @@ fn relay_stream_pin_mismatch_opens_launcher_for_repair() {
 }
 
 pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferences: bool) {
-    s.renew_scope();
+    s.renew_scope_if_moved();
     s.conversation_client_id = Some(backend.client_id.clone());
     s.conversation_stream_connected = false;
     s.status_permissions.bind(&backend);
