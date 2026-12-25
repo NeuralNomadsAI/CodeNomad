@@ -46,7 +46,7 @@ pub(crate) use publish::publish_with_order;
 #[cfg(test)]
 use publish::sanitized;
 pub use routes::routes;
-pub(crate) use routes::{RECENT_FOLDERS_REVISION, forget_device_tabs, notify_device_tabs_changed};
+pub(crate) use routes::{forget_device_tabs, notify_device_tabs_changed};
 #[cfg(test)]
 use routes::{SERVER_PROFILES_REVISION, patch_state, read_state};
 

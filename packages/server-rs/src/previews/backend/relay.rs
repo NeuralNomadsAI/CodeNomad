@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    EXPECTED_SERVER, PROOF,
+    EXPECTED_SERVER, IDENTITY_CHALLENGE, PROOF,
     credentials::{Secret, profile, saved_origin},
     deny, enabled,
     endpoints::{endpoint_error, ssh_failure},
@@ -21,12 +21,7 @@ use super::{
         auth_status, control_request, settle_reused_connection, transport_failure, verified_destination, verify_forward,
     },
 };
-use crate::{
-    Shared,
-    auth_types::Principal,
-    sessions::long_write::{LONG_WRITE, is_long_write},
-    settings::RECENT_FOLDERS_REVISION,
-};
+use crate::{Shared, auth_types::Principal, sessions::long_write::LONG_WRITE};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
@@ -100,41 +95,21 @@ fn device_approval_saved_relay_allows_only_the_paired_surface() {
     assert!(allowed(&Method::POST, "/api/remote-control/pairings"));
 }
 
-fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
-    let (id, rest) = path.strip_prefix(prefix)?.split_once('/')?;
-    (!id.is_empty()).then_some(rest)
-}
-
-fn session_instance_tail(path: &str) -> Option<&str> {
-    let rest = after_id(path, "/workspaces/")?.strip_prefix("instance/api/session/")?;
-    let (session, tail) = rest.split_once('/')?;
-    (!matches!(session, "" | "active" | "global")).then_some(tail.strip_suffix('/').unwrap_or(tail))
-}
-
-pub(super) fn relay_permission_review_response_header(
-    method: &Method,
-    path: &str,
-    upstream: &HeaderMap,
-    out: &mut HeaderMap,
-) {
-    if *method != Method::GET {
-        return;
-    }
-    let is_permission_read = session_instance_tail(path).is_some_and(|tail| {
-        tail == "permission" || tail.strip_prefix("permission/").is_some_and(|id| !id.is_empty() && !id.contains('/'))
-    });
-    if !is_permission_read {
-        return;
-    }
-    let mut values = upstream.get_all("x-codenomad-permission-review").into_iter();
-    if values.next().is_some_and(|value| value == crate::opencode::controls::REVIEW_V2_HEADER)
-        && values.next().is_none()
-    {
-        out.insert(
-            "x-codenomad-permission-review",
-            axum::http::HeaderValue::from_static(crate::opencode::controls::REVIEW_V2_HEADER),
-        );
-    }
+/// CodeNomad's and OpenCode's own headers pass both ways, new ones included. The rest names each
+/// hop's identity, proof or pairing.
+fn feature_header(name: &str) -> bool {
+    ["x-codenomad-", "x-opencode-", "x-frame-"].iter().any(|prefix| name.starts_with(prefix))
+        && !matches!(
+            name,
+            PROOF
+                | EXPECTED_SERVER
+                | IDENTITY_CHALLENGE
+                | "x-codenomad-remote-control"
+                | "x-codenomad-server-request"
+                | "x-codenomad-server-pairing"
+                | "x-codenomad-device-request"
+                | "x-codenomad-local-pair"
+        )
 }
 
 pub(super) fn relay_request(
@@ -144,48 +119,7 @@ pub(super) fn relay_request(
     server: &str,
     headers: &HeaderMap,
 ) -> reqwest::RequestBuilder {
-    use crate::sessions::history::{OUTLINE_TOOLS_HEADER, wants_outline_tools};
-
-    const CALENDAR_MISSION: &str = "x-codenomad-calendar-mission";
-    const PERMISSION_DIFF: &str = "x-codenomad-permission-diff";
-    const PERMISSION_REVIEW: &str = "x-codenomad-permission-review";
-    let route = after_id(target.path(), "/api/workspaces/");
-    let instance_tail = session_instance_tail(target.path());
-    let outline = method == Method::POST && route == Some("session-history/outline") && wants_outline_tools(headers);
-    let calendar = method == Method::GET && route == Some("missions/calendars");
-    let recent_patch = method == Method::PATCH && target.path() == UI_STATE;
-    let permission_summary = method == Method::GET && instance_tail == Some("permission");
-    let permission_reply = method == Method::POST
-        && instance_tail.is_some_and(|tail| {
-            tail.strip_prefix("permission/")
-                .and_then(|rest| rest.strip_suffix("/reply"))
-                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-        });
     let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, server);
-    if recent_patch {
-        for value in headers.get_all(RECENT_FOLDERS_REVISION) {
-            request = request.header(RECENT_FOLDERS_REVISION, value);
-        }
-    }
-    if outline {
-        request = request.header(OUTLINE_TOOLS_HEADER, "1");
-    }
-    if calendar && let Some(value) = headers.get(CALENDAR_MISSION) {
-        request = request.header(CALENDAR_MISSION, value);
-    }
-    if permission_summary {
-        let mut diffs = headers.get_all(PERMISSION_DIFF).into_iter();
-        if diffs.next().is_some_and(|value| value == "summary-v1") && diffs.next().is_none() {
-            request = request.header(PERMISSION_DIFF, "summary-v1");
-        }
-    }
-    if permission_reply {
-        for name in [PERMISSION_REVIEW, PERMISSION_DIFF] {
-            for value in headers.get_all(name) {
-                request = request.header(name, value);
-            }
-        }
-    }
     for name in [
         "accept",
         "accept-language",
@@ -195,23 +129,14 @@ pub(super) fn relay_request(
         "if-none-match",
         "if-modified-since",
         "last-event-id",
-        "x-codenomad-client-id",
-        "x-codenomad-location",
-        "x-codenomad-media",
-        "x-codenomad-history-placement",
-        "x-codenomad-session-placement",
-        "x-codenomad-session-directory",
-        "x-codenomad-user-files",
-        "x-codenomad-window-filter",
-        "x-codenomad-pending-reconciliation",
-        "x-codenomad-human-answer",
-        "x-codenomad-preview-channel",
-        "x-opencode-directory",
-        "x-opencode-workspace",
+        "prefer",
     ] {
         if let Some(value) = headers.get(name) {
             request = request.header(name, value);
         }
+    }
+    for (name, value) in headers.iter().filter(|(name, _)| feature_header(name.as_str())) {
+        request = request.header(name, value);
     }
     request
 }
@@ -398,22 +323,12 @@ pub(super) async fn business(
         }
         request.send().await.map_err(transport_failure)
     };
-    let relay_timeout = if method == Method::POST && path == "/api/server/update" {
-        Duration::from_secs(180)
-    } else if method == Method::POST && path.starts_with("/api/native-developer/") {
-        // A screenshot's upload can use its command's whole time; the window gives up at its end.
-        crate::host::native_parent::DEFAULT_DEADLINE
-    } else if workspace_route.is_some_and(|route| is_long_write(method.as_str(), route)) {
-        // The destination answers when OpenCode does.
-        LONG_WRITE
-    } else {
-        Duration::from_secs(30)
-    };
     let response = tokio::select! {
         biased;
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
-        result = tokio::time::timeout(relay_timeout, call) => match result {
+        // The caller sets the deadline of its own request and leaves when it ends.
+        result = tokio::time::timeout(LONG_WRITE, call) => match result {
             Ok(Ok(res)) if g.current(&app) => res,
             Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
             _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
@@ -421,21 +336,6 @@ pub(super) async fn business(
     };
     let status = response.status();
     let mut headers = HeaderMap::new();
-    if method == Method::GET && path == UI_STATE {
-        for value in response.headers().get_all(RECENT_FOLDERS_REVISION) {
-            headers.append(RECENT_FOLDERS_REVISION, value.clone());
-        }
-    }
-    if method == Method::GET
-        && after_id(&path, "/api/workspaces/").and_then(|route| after_id(route, "worktrees/")) == Some("git-status")
-    {
-        for name in ["x-codenomad-git-status-truncated", "x-codenomad-git-status-limit"] {
-            if let Some(value) = response.headers().get(name) {
-                headers.insert(name, value.clone());
-            }
-        }
-    }
-    relay_permission_review_response_header(&method, &path, response.headers(), &mut headers);
     for name in [
         "content-type",
         "content-encoding",
@@ -445,19 +345,13 @@ pub(super) async fn business(
         "etag",
         "last-modified",
         "retry-after",
-        "x-codenomad-before-dispatch",
-        "x-codenomad-pre-dispatch",
-        "x-codenomad-history-placement",
-        "x-codenomad-session-placement",
-        "x-codenomad-session-directory",
-        "x-frame-format",
-        "x-frame-width",
-        "x-frame-height",
-        "x-frame-seq",
     ] {
         if let Some(value) = response.headers().get(name) {
             headers.insert(name, value.clone());
         }
+    }
+    for (name, value) in response.headers().iter().filter(|(name, _)| feature_header(name.as_str())) {
+        headers.append(name.clone(), value.clone());
     }
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());

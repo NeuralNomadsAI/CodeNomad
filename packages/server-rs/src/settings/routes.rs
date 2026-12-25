@@ -23,7 +23,7 @@ use crate::{App, Error, Shared, error, shared::fastify, unavailable};
 const SERVER_PROFILES: &[&str] = &["remoteServers"];
 
 pub(super) const SERVER_PROFILES_REVISION: &str = "x-codenomad-server-profiles-revision";
-pub(crate) const RECENT_FOLDERS_REVISION: &str = "x-codenomad-recent-folders-revision";
+pub(super) const RECENT_FOLDERS_REVISION: &str = "x-codenomad-recent-folders-revision";
 
 pub fn routes() -> Router<Shared> {
     let unavailable = || async { unavailable() };
