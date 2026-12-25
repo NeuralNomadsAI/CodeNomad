@@ -1,7 +1,8 @@
 use super::{
     Cache, Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_WARM_BYTES_PER_SESSION, MAX_WARM_ROWS,
-    Scope, Snapshot, valid_row_id, warm_weight, weight,
+    Scope, Snapshot, held_message, valid_row_id, warm_weight, weight,
 };
+use crate::chat::media::{MAX_SAVED, slot};
 use crate::{Message, backend::Backend, history::Row};
 
 impl Cache {
@@ -14,7 +15,13 @@ impl Cache {
             #[cfg(not(target_arch = "wasm32"))]
             disk: super::disk::Disk::default(),
             seen: None,
+            still_at: 0.0,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn disk_writes(&self) -> usize {
+        self.disk.writes
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -162,6 +169,15 @@ impl Cache {
         let disk_bytes: usize = disk
             .as_ref()
             .map_or(0, |disk| disk.messages.iter().map(weight).sum());
+        // The history page read after a restart records the position before anything is drawn.
+        let bookmark_of = warm.as_ref().or(disk.as_ref()).map(|copy| &copy.bookmark);
+        let message = bookmark_of.and_then(held_message);
+        let sizes = self
+            .entries
+            .iter()
+            .find(|entry| entry.scope.same_session(&scope) && entry.message() == message)
+            .map(|entry| entry.sizes.clone())
+            .unwrap_or_default();
         self.entries
             .retain(|entry| !entry.scope.same_session(&scope));
         if warm.is_some() || disk.is_some() {
@@ -174,6 +190,7 @@ impl Cache {
                 disk,
                 warm_bytes,
                 bytes,
+                sizes,
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -361,6 +378,7 @@ impl Cache {
                     disk: Some(alone()),
                     warm_bytes: 0,
                     bytes: size_of::<Entry>(),
+                    sizes: Vec::new(),
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 self.disk.changed();
@@ -383,6 +401,9 @@ impl Cache {
                 .max(size_of::<Entry>());
             (entry.warm, entry.warm_bytes) = (None, 0);
         }
+        if entry.message() != held_message(&bookmark) {
+            entry.sizes.clear();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let written = entry
             .disk
@@ -401,6 +422,55 @@ impl Cache {
             self.disk.changed();
         }
     }
+    /// Adds what is drawn of the message holding the position to the sizes kept with it.
+    pub(super) fn keep_sizes(&mut self, scope: &Scope, drawn: Vec<(u64, [u32; 2])>) {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| scope.finds(&entry.scope))
+        else {
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let before = entry.sizes.clone();
+        for (slot, size) in drawn {
+            match entry.sizes.iter_mut().find(|kept| kept.0 == slot) {
+                Some(kept) => kept.1 = size,
+                None => entry.sizes.push((slot, size)),
+            }
+        }
+        entry.sizes.truncate(MAX_SAVED);
+        #[cfg(not(target_arch = "wasm32"))]
+        if entry.sizes != before {
+            self.disk.changed();
+        }
+    }
+
+    /// The size saved for the picture of `storage_key`, in the conversation `session`.
+    pub(super) fn saved_size_in(&self, session: &str, storage_key: &str) -> Option<[u32; 2]> {
+        let mut entries = self.entries.iter().rev();
+        let entry = entries.find(|entry| entry.scope.session == session)?;
+        let wanted = slot(storage_key);
+        let mut sizes = entry.sizes.iter();
+        sizes.find(|kept| kept.0 == wanted).map(|kept| kept.1)
+    }
+
+    /// A picture which cannot be drawn has no place to reserve.
+    pub(in crate::chat) fn forget_size(&mut self, slot: u64) {
+        let mut forgotten = false;
+        for entry in &mut self.entries {
+            let before = entry.sizes.len();
+            entry.sizes.retain(|kept| kept.0 != slot);
+            forgotten |= entry.sizes.len() != before;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if forgotten {
+            self.disk.changed();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = forgotten;
+    }
+
     /// Keeps where a conversation was read and nothing of it: no row, identity or fence comes in.
     pub(super) fn keep_position_only(
         &mut self,
@@ -419,6 +489,7 @@ impl Cache {
             (Some(entry), None) => {
                 message
                     && entry.scope.placement.is_empty()
+                    && entry.sizes.is_empty()
                     && entry
                         .disk
                         .as_ref()
@@ -626,7 +697,13 @@ impl Entry {
             disk: Some(position_only(bookmark)),
             warm_bytes: 0,
             bytes: size_of::<Self>(),
+            sizes: Vec::new(),
         })
+    }
+
+    fn message(&self) -> Option<&str> {
+        let copy = self.disk.as_ref().or(self.warm.as_ref())?;
+        held_message(&copy.bookmark)
     }
 
     fn position_alone(&self) -> Option<Self> {

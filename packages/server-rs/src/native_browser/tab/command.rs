@@ -47,7 +47,15 @@ pub(super) fn default_option(key: &str, value: &Value) -> bool {
     }
 }
 
+/// `tabs.open` without an address shows the tab's preview as the application's button does.
+pub(super) fn reveals(kind: &str, action: &Value) -> bool {
+    kind == "tabs.open" && (action["url"].is_null() || action["url"] == "about:blank")
+}
+
 pub(super) fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
+    if reveals(kind, action) {
+        return Ok(json!({"action": "open"}));
+    }
     let req_ref = |field: &str, msg: &str| {
         action[field].as_str().map(clean_ref).filter(|r| !r.is_empty()).ok_or_else(|| failure("operation_failed", msg))
     };

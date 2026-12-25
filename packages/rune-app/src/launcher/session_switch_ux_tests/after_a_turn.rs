@@ -8,7 +8,7 @@ use rune::{Env, Runtime, TextEdit};
 use serde_json::{Value, json};
 use std::time::Instant;
 
-fn open(backend: &super::Backend, store: &Store, disk: Option<&str>) -> Runtime<State> {
+pub(super) fn open(backend: &super::Backend, store: &Store, disk: Option<&str>) -> Runtime<State> {
     let (mut state, initial) = ux_state(backend);
     state
         .workspace
@@ -25,7 +25,7 @@ fn open(backend: &super::Backend, store: &Store, disk: Option<&str>) -> Runtime<
     Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0))
 }
 
-async fn store() -> Store {
+pub(super) async fn store() -> Store {
     let profile = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
     std::fs::create_dir(&profile).unwrap();
     Store::open(profile.join("rune")).await.unwrap()

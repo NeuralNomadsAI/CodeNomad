@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::diagnostics::{Diagnostics, ResponseBodyPlan};
-use super::command::{clean_ref, command, default_option, fields};
+use super::command::{clean_ref, command, default_option, fields, reveals};
 use super::protocol::{is_page_moved, map_error, success, unavailable, unsupported};
 use super::{
     MANUAL_ATTACHMENT, MAX_FILE_BYTES, NO_TAB, Page, Tab, URL_GUIDANCE, check_state, failure, key_refusal, matches_url,
@@ -282,7 +282,7 @@ impl Tab<'_> {
             0
         });
         let page = &mut self.pages[at];
-        if page.target.is_some() && page.details["popupCapable"] == true {
+        if page.target.is_some() && page.details["popupCapable"] == true && !reveals("tabs.open", action) {
             let mut open = match command("tabs.open", action, &Value::Null) {
                 Ok(command) => command,
                 Err(err) => return err,
@@ -478,6 +478,8 @@ impl Page<'_> {
             Err(err) => return err,
         };
         let prev_tab_id = self.id.clone();
+        // A revealed page keeps its ID and document; a new one has neither yet.
+        let revealing = reveals(kind, action);
         let response = self.dispatch(command, owners).await;
         let mut done = match response {
             Ok(value) => value,
@@ -494,7 +496,9 @@ impl Page<'_> {
         };
         if matches!(kind, "tabs.open" | "navigate" | "back" | "forward" | "reload") {
             // A navigation counts as a new document, even under the same witness.
-            self.document = None;
+            if !revealing {
+                self.document = None;
+            }
             self.refresh(owners).await;
             if self.target.is_none()
                 || done["registration"].as_str() != self.registration.as_deref()
@@ -502,7 +506,7 @@ impl Page<'_> {
             {
                 return failure("document_changed", "The preview that loaded is no longer available.");
             }
-            if kind == "tabs.open" {
+            if kind == "tabs.open" && !revealing {
                 self.id = tab_id();
                 self.diagnostics.forget();
             }
@@ -566,7 +570,13 @@ impl Page<'_> {
                     {"id": format!("file_{}", Uuid::new_v4()), "name": "screenshot.png", "mime": "image/png", "data": data}
                 ]}})
             }
-            _ => success(self.tab()),
+            _ => {
+                let mut tab = self.tab();
+                if let Some(error) = done["loadError"].as_str() {
+                    tab["loadError"] = json!(error);
+                }
+                success(tab)
+            }
         }
     }
 }
