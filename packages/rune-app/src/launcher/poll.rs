@@ -413,6 +413,7 @@ pub(super) fn apply_connected_with_meta(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
+    l.unconfirmed_projects.clear();
     l.remote_recents = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
@@ -508,11 +509,7 @@ pub(super) fn apply_connected_with_meta(
                 let mut ids = crate::workspace::server_project_ids(s, saved_server.as_deref());
                 if let Some(l) = s.screen.launcher_mut() {
                     ids.extend(l.project.as_ref().map(|project| project.id.clone()));
-                    ids.retain(|id| {
-                        live_ids.as_ref().is_none_or(|live| !live.contains(id))
-                            && !l.closed_projects.contains(id)
-                    });
-                    l.lost_projects.extend(ids.into_iter().map(|id| (id, true)));
+                    l.lose_unlisted(ids, live_ids.as_ref());
                 }
             }
             let waiting = s.screen.launcher().is_some_and(|l| {

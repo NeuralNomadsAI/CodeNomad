@@ -95,6 +95,11 @@ pub(in crate::launcher) fn poll_projects_refresh(s: &mut State) -> bool {
                 if l.error == Some("rune.list_error") {
                     l.error = None;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let ids = std::mem::take(&mut l.unconfirmed_projects);
+                    l.lose_unlisted(ids, Some(&live_ids));
+                }
             }
             let live: std::collections::HashSet<&str> =
                 live_ids.iter().map(String::as_str).collect();

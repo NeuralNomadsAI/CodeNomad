@@ -323,7 +323,8 @@ fn bind_at(
         s.messages.clear();
         s.can_older = false;
     } else if let Some(agent) = &mut s.agent {
-        if !agent.uses_connection(&b) {
+        // A restarted saved server gives the folder a new ID over the same connection.
+        if reopened || !agent.uses_connection(&b) {
             agent.reauthenticate(
                 crate::agent::start(b.clone(), s.wake.clone()),
                 same_conversation,
@@ -339,7 +340,7 @@ fn bind_at(
                 }
             }
         }
-    } else if s.files.as_ref().is_none_or(|ui| !ui.uses_connection(&b)) {
+    } else if reopened || s.files.as_ref().is_none_or(|ui| !ui.uses_connection(&b)) {
         crate::files::bind(s, &b);
     } else if matches!(s.phase, Phase::Failed | Phase::Reconnecting) {
         crate::git::close_preview(s);

@@ -1,6 +1,8 @@
 use super::{Launcher, Reply, Restored, State, TextEdit, Tx};
 use crate::catalog::{Project, SessionMissing};
 use codenomad_client::settings::servers::RemoteAdmissionError;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashSet;
 
 impl Launcher {
     pub(crate) fn set_project(&mut self, project: Option<Project>) {
@@ -399,6 +401,17 @@ impl Launcher {
     /// Whether a restarted server dropped this workspace.
     pub(crate) fn lost_project(&self, id: &str) -> bool {
         self.lost_projects.contains_key(id)
+    }
+
+    /// Folders missing from the server's list, unless announced as closed, open again once on screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn lose_unlisted(&mut self, ids: Vec<String>, live: Option<&HashSet<String>>) {
+        let closed = &self.closed_projects;
+        self.lost_projects.extend(
+            ids.into_iter()
+                .filter(|id| live.is_none_or(|live| !live.contains(id)) && !closed.contains(id))
+                .map(|id| (id, true)),
+        );
     }
 
     /// A saved server no longer lists the folder on screen: it restarted, so the folder opens

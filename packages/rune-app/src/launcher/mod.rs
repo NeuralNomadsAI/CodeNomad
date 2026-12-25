@@ -281,6 +281,8 @@ pub struct Launcher {
     lost_projects: std::collections::HashMap<String, bool>,
     /// Workspaces a server announced as closed: none is opened again.
     closed_projects: HashSet<String>,
+    /// Folders of a saved server whose stream came back: its next list says which it dropped.
+    unconfirmed_projects: Vec<String>,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     next_selection_occurrence: u64,
@@ -700,6 +702,7 @@ impl Launcher {
             resume_after_job: false,
             lost_projects: Default::default(),
             closed_projects: HashSet::new(),
+            unconfirmed_projects: Vec::new(),
             connection_generation: 0,
             pending_connection_generation: 0,
             next_selection_occurrence: 0,

@@ -332,6 +332,19 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 overflow_reconcile = true;
             }
         }
+        // The stream of a saved server came back: a restart may have dropped its folders.
+        #[cfg(not(target_arch = "wasm32"))]
+        if previous > 0 && generation != previous && generation % 2 == 1 {
+            let server = s.screen.launcher().and_then(|l| l.saved_server.as_ref());
+            if let Some(id) = server.map(|server| server.profile.id.clone()) {
+                let ids = crate::workspace::server_project_ids(s, Some(&id));
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.unconfirmed_projects = ids;
+                    l.projects_refresh = None;
+                    super::connection::start_projects_refresh(l);
+                }
+            }
+        }
         if reconcile_temporary {
             let reconcile = s.temporary.trigger_reconnect_reconcile_fn();
             reconcile(s);
