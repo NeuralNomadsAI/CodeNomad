@@ -18,7 +18,7 @@ pub fn parse_https_port(input: &str) -> Option<Option<u16>> {
     }
 }
 
-/// A host-only `server` setting the desktop applies at its next launch.
+/// A `server` setting the desktop applies at its next launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectSetting {
     ListeningMode(ListeningMode),

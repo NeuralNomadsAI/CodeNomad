@@ -28,8 +28,8 @@ pub use navigation::{
 };
 pub(crate) use navigation::{move_tab, server_browse_slot};
 pub use recents::{
-    hidden_temporary_recent_folders, local_temporary_recent_folder, remove_closed_recent,
-    rename_folder, rename_tab, workspace_recent_folders,
+    hidden_temporary_recent_folders, remove_closed_recent, rename_folder, rename_tab,
+    temporary_recent_folder, workspace_recent_folders,
 };
 pub(super) use sidecar::poll_sidecar_activation;
 #[cfg(all(test, not(target_arch = "wasm32")))]

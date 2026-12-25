@@ -93,6 +93,10 @@ impl DirectAccess {
                     .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    pub(super) fn writing(&self) -> bool {
+        self.mode_flight.is_some() || self.password_flight.is_some()
+    }
+
     #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.mode_flight.is_some() || self.password_flight.is_some() || self.unconfirmed
@@ -160,7 +164,7 @@ impl DirectAccess {
 
     fn displayed_mode(&self) -> Option<ListeningMode> {
         let meta = self.meta.as_ref()?;
-        if meta.listening_locked || !meta.local_request {
+        if meta.listening_locked {
             return Some(meta.listening_mode);
         }
         self.confirmed_mode.as_ref().map(|(_, mode)| *mode)

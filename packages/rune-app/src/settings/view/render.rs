@@ -118,13 +118,11 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             });
             (key, status, controls)
         };
-        if let Some(editor) = prefs.memory.editor_view(
-            &s.memory_editor,
-            |s: &mut Window| &mut *s.memory_editor,
-            |s: &mut Window, action| {
-                super::super::memory::review_action(&mut s.shared.borrow_mut(), action)
-            },
-        ) {
+        if let Some(editor) =
+            super::super::memory::dialog(&s.shared, &s.memory_editor, |s: &mut Window| {
+                &mut *s.memory_editor
+            })
+        {
             layers.push(editor);
         }
         let palette_saving = s.general.busy(&prefs);
@@ -249,7 +247,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 if s.section == Section::OpenCode {
                     s.check_opencode(Some(false));
                 } else if s.section == Section::General {
-                    s.shared.borrow_mut().memory.invalidate();
+                    s.shared.borrow_mut().invalidate_memory();
                 }
             }
         })

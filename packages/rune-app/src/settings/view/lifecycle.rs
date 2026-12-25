@@ -1,4 +1,4 @@
-use super::{Section, Window, chrome, layout, t, view};
+use super::{Section, ServerPicker, Window, chrome, layout, t, view};
 use rune::{AppSpec, Cx, El, col};
 use rune_theme_codenomad::layout::Layout;
 
@@ -58,9 +58,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     s.section == Section::Notifications && !s.closing,
                     prefs.window_wake.as_ref(),
                 );
-                let environment = s
-                    .environment
-                    .poll(&mut prefs, s.section == Section::Advanced && !s.closing);
                 let changed = prefs.poll();
                 let fonts = prefs.resolved_font_families();
                 let fonts_changed = s.seen_fonts.as_ref() != Some(&fonts);
@@ -132,9 +129,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 ) {
                     s.confirm_close = None;
                 }
-                let editor_changed = prefs
-                    .memory
-                    .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
+                let editor_changed = prefs.poll_memory_editor(&mut s.memory_editor);
                 let mut config_changed = false;
                 if let Some(wake) = prefs.window_wake.clone() {
                     config_changed = s.host_support.poll(&prefs, &wake, !s.closing);
@@ -158,6 +153,49 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     false
                 };
                 let servers_support = s.servers_support(&prefs);
+                let shown = s.confirm_close.is_none() && !s.closing;
+                let server_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    let page = matches!(
+                        s.section,
+                        Section::General
+                            | Section::Advanced
+                            | Section::Voice
+                            | Section::Providers
+                            | Section::Missions
+                    );
+                    let before = s.server_settings.destination().map(std::rc::Rc::as_ptr);
+                    let changed = s.server_settings.poll(
+                        &mut prefs,
+                        servers_support,
+                        page && !s.closing,
+                        &wake,
+                    );
+                    // A list or a confirmation opened for one server does not carry to another.
+                    if s.server_settings.destination().map(std::rc::Rc::as_ptr) != before {
+                        s.missions.close();
+                    }
+                    changed
+                });
+                s.server_settings
+                    .sync_memory(&mut prefs, &mut s.memory_editor);
+                let environment = s
+                    .server_settings
+                    .with_prefs(&mut prefs, |prefs| {
+                        s.environment
+                            .poll(prefs, s.section == Section::Advanced && !s.closing)
+                    })
+                    .unwrap_or(false);
+                if shown {
+                    match s.section {
+                        Section::OpenCode => s.opencode.follow(&mut prefs, servers_support),
+                        Section::Remote | Section::Conversation => {
+                            s.remote.follow(&mut prefs, servers_support)
+                        }
+                        Section::Info => s.info.follow(&mut prefs, servers_support),
+                        Section::ConfigFiles => s.config_files.follow(&mut prefs, servers_support),
+                        _ => false,
+                    };
+                }
                 if let Some(wake) = prefs.window_wake.clone() {
                     let capable = s.host_support.config_files(&prefs);
                     config_changed |= s.config_files.poll_with_servers(
@@ -193,18 +231,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             | s.opencode
                                 .step_with_servers(&mut prefs, servers_support, &wake)
                     });
-                if s.section == Section::Remote
-                    && s.confirm_close.is_none()
-                    && !s.closing
-                    && !s.remote.holds_server()
-                    && let Some(target) = prefs.server_request.take()
-                {
-                    crate::settings::opencode::remote::ServerPicker::choose(
-                        &mut *s.remote,
-                        &mut prefs,
-                        target,
-                    );
-                }
                 let remote_changed = s.confirm_close.is_none()
                     && !s.closing
                     && prefs
@@ -246,20 +272,27 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     ) | leave
                 });
                 let missions_changed = prefs.window_wake.clone().is_some_and(|wake| {
-                    s.missions.poll(
-                        &mut prefs,
-                        &wake,
-                        s.section == Section::Missions && s.confirm_close.is_none() && !s.closing,
-                    )
+                    let visible =
+                        s.section == Section::Missions && s.confirm_close.is_none() && !s.closing;
+                    s.server_settings
+                        .with_prefs(&mut prefs, |prefs| s.missions.poll(prefs, &wake, visible))
+                        .unwrap_or(false)
                 });
                 let speech_changed = prefs.window_wake.clone().is_some_and(|wake| {
                     s.speech.sound.shown =
                         s.section == Section::Providers && s.confirm_close.is_none() && !s.closing;
-                    s.speech.poll(
-                        &mut prefs,
-                        &wake,
-                        s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
-                    )
+                    let visible =
+                        s.section == Section::Voice && s.confirm_close.is_none() && !s.closing;
+                    // Playback mode and format stay this device's, also under another server.
+                    if visible && s.server_settings.destination().is_some() {
+                        prefs.show_speech(true);
+                    }
+                    s.server_settings
+                        .with_prefs(&mut prefs, |prefs| s.speech.poll(prefs, &wake, visible))
+                        .unwrap_or_else(|| {
+                            s.speech.close();
+                            false
+                        })
                 });
                 let leave_servers = s.section == Section::Servers
                     && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
@@ -322,6 +355,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     | editor_changed
                     | environment
                     | config_changed
+                    | server_changed
                     | deferred_changed
                     | memory_restored
                     | recording_ended
@@ -341,6 +375,15 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.pending_section.take().is_some() {
                 s.sync_general_memory();
             } else if s.general.dismiss_overlay() {
+            } else if matches!(
+                s.section,
+                Section::General
+                    | Section::Advanced
+                    | Section::Voice
+                    | Section::Providers
+                    | Section::Missions
+            ) && s.server_settings.dismiss_picker()
+            {
             } else if event.mods == rune::Mods::default()
                 && s.section == Section::OpenCode
                 && s.opencode.dismiss_overlays()
@@ -351,7 +394,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();
             } else if s.section == Section::General
-                && (s.shared.borrow_mut().memory.dismiss_overlay()
+                && (s.shared.borrow_mut().dismiss_memory_overlay()
                     || s.data_profiles.dismiss_overlay())
             {
             } else if s.section == Section::Missions && s.missions.cancel_confirm() {
@@ -364,7 +407,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::ConfigFiles && s.config_files.dismiss_picker() {
             } else if s.section == Section::Info && s.info.dismiss_picker() {
             } else {
-                let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
+                let cancelled = s.shared.borrow_mut().cancel_memory_cleanup_confirmation();
                 if !cancelled {
                     s.request_close(tx);
                 }

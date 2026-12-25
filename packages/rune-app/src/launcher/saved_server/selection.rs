@@ -103,6 +103,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.detached_reconcile_trailing = false;
     l.failed_detached_workspaces.clear();
     l.projects_refresh = None;
+    l.unconfirmed_projects.clear();
     l.projects_stale = false;
     l.remote_recents = Default::default();
     l.remote_recents.requested = l.saved_server.is_some() && l.connection.is_some();

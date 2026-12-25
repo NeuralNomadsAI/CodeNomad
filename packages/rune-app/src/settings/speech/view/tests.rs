@@ -21,7 +21,7 @@ fn audit_prefs_voice_unsupported_capabilities_end_conversation_loading() {
             chrome::render(cx, false, None, |_| {
                 crate::strings::with_locale("en", || {
                     let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
-                    s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
+                    s.0.view(&s.1, &s.1, true, &mut Vec::new(), speech, |_, _| {})
                 })
             })
         },
@@ -102,9 +102,14 @@ fn dictation_card_names_its_problem_and_every_card_opens_the_providers() {
                     crate::strings::with_locale("en", || {
                         let mut layers = Vec::new();
                         let speech: fn(&mut Harness) -> &mut Speech = |h| &mut h.speech;
-                        let body = s
-                            .speech
-                            .view(&s.shared, true, &mut layers, speech, |_, _| {});
+                        let body = s.speech.view(
+                            &s.shared,
+                            &s.shared,
+                            true,
+                            &mut layers,
+                            speech,
+                            |_, _| {},
+                        );
                         layout::with_overlays(body, layers)
                     })
                 })

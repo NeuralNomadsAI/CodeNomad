@@ -1,4 +1,8 @@
-use crate::{State, platform, settings::ServerOwner, strings};
+use crate::{
+    State, platform,
+    settings::{Preferences, ServerOwner},
+    strings,
+};
 use codenomad_client::{
     Receiver, TryRecvError,
     backend::Backend,
@@ -8,6 +12,7 @@ use codenomad_client::{
 };
 use rune::Tx;
 use std::{
+    cell::RefCell,
     rc::Rc,
     sync::{
         Arc,
@@ -62,6 +67,8 @@ impl Intent {
 
 pub(in crate::settings) struct Run {
     intent: Intent,
+    /// The preferences of the server whose memory asked.
+    prefs: Rc<RefCell<Preferences>>,
     owner: Rc<()>,
     expected_server: Option<String>,
     expected_drop_gen: (u64, u64),
@@ -111,15 +118,20 @@ async fn attest_and_authorize(
     authorized(backend, intent, expected_server, expected_drop_gen)
 }
 
-fn owner(s: &State, intent: &Intent) -> Option<Backend> {
+fn owner(s: &State, prefs: &Rc<RefCell<Preferences>>, intent: &Intent) -> Option<Backend> {
     let launcher = s.screen.launcher()?;
     let backend = launcher.connection.as_ref()?;
     let project = launcher.project.as_ref()?;
-    let prefs = s.settings.shared.borrow();
+    let home = Rc::ptr_eq(prefs, &s.settings.shared);
+    let prefs = prefs.borrow();
+    let tab = prefs.server_choices.project(&prefs.provider_target);
     (intent.token_valid()
-        && prefs.memory.visible
-        && prefs.memory.active_scope(prefs.provider_target.as_ref()) == intent.scope
-        && backend.client_id == intent.connection
+        && prefs.memory.shown()
+        && prefs.memory.active_scope(tab) == intent.scope
+        // A saved server's memory is reviewed over its picker's connection and tidied over the
+        // tab's own connection to that server.
+        && (backend.client_id == intent.connection
+            || (!home && tab.is_some_and(|tab| tab.backend().client_id == backend.client_id)))
         && project.id == intent.workspace
         && s.workspace.as_ref().and_then(|ui| ui.active_session()) == intent.session.as_deref()
         && !launcher.pending
@@ -136,7 +148,7 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(mut run) = s.settings.memory_cleanup.take() {
         let intent = &run.intent;
         let current = s.current_scope(&run.owner)
-            && owner(s, intent).is_some_and(|b| {
+            && owner(s, &run.prefs, intent).is_some_and(|b| {
                 authorized(
                     &b,
                     intent,
@@ -159,7 +171,7 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         };
         match reply {
             Reply::Checked(backend)
-                if current && s.settings.shared.borrow().memory.cleanup_current(intent) =>
+                if current && run.prefs.borrow().memory.cleanup_current(intent) =>
             {
                 let (workspace, directory) = (intent.workspace.clone(), intent.directory.clone());
                 let title = strings::t("settings.memory.tidy");
@@ -196,16 +208,11 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Reply::Created(backend)
                 if current
                     && drop_stamp(&backend) == run.expected_drop_gen
-                    && s.settings.shared.borrow().memory.cleanup_current(intent) =>
+                    && run.prefs.borrow().memory.cleanup_current(intent) =>
             {
                 let scope = intent.scope;
-                s.settings
-                    .shared
-                    .borrow_mut()
-                    .memory
-                    .cleanup_prompting(intent);
-                let (prompt_token, prompt_token_gen) =
-                    s.settings.shared.borrow().memory.prompt_token();
+                run.prefs.borrow_mut().memory.cleanup_prompting(intent);
+                let (prompt_token, prompt_token_gen) = run.prefs.borrow().memory.prompt_token();
                 let prompt_valid = Arc::new(AtomicBool::new(true));
                 run.prompt_guard = Some(prompt_valid.clone());
                 let (check_intent, expected, drop_gen) = (
@@ -276,34 +283,32 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .is_some_and(|guard| guard.load(Ordering::SeqCst)) =>
             {
                 if confirmed {
-                    s.settings
-                        .shared
-                        .borrow_mut()
-                        .memory
-                        .cleanup_succeeded(intent);
+                    run.prefs.borrow_mut().memory.cleanup_succeeded(intent);
                 } else {
-                    s.settings.shared.borrow_mut().memory.cleanup_failed(intent);
+                    run.prefs.borrow_mut().memory.cleanup_failed(intent);
                 }
                 // Binding the conversation can revoke the Preferences transport and input scope.
                 let choose_after = s.settings.hooks.choose_session_after;
                 choose_after(s, session, run.navigation, tx);
             }
-            _ => s.settings.shared.borrow_mut().memory.cleanup_failed(intent),
+            _ => run.prefs.borrow_mut().memory.cleanup_failed(intent),
         }
         if let Some(wake) = &s.settings.shared.borrow().window_wake {
             wake();
         }
         return true;
     }
-    let Some(intent) = s.settings.shared.borrow_mut().memory.take_cleanup() else {
+    let asked = super::owners(&s.settings.shared)
+        .into_iter()
+        .find_map(|prefs| {
+            let intent = prefs.borrow_mut().memory.take_cleanup()?;
+            Some((prefs, intent))
+        });
+    let Some((prefs, intent)) = asked else {
         return false;
     };
-    let Some(backend) = owner(s, &intent) else {
-        s.settings
-            .shared
-            .borrow_mut()
-            .memory
-            .cleanup_failed(&intent);
+    let Some(backend) = owner(s, &prefs, &intent) else {
+        prefs.borrow_mut().memory.cleanup_failed(&intent);
         if let Some(wake) = &s.settings.shared.borrow().window_wake {
             wake();
         }
@@ -315,6 +320,7 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let request = intent.clone();
     s.settings.memory_cleanup = Some(Run {
         intent,
+        prefs,
         owner: s.input_scope.clone(),
         navigation: s.notifications.navigation_ticket(),
         expected_server,

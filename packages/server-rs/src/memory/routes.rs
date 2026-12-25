@@ -57,35 +57,17 @@ fn finish(remote: bool, result: Result<Value, MemoryError>, principal: &Principa
     response
 }
 
-/// `gate.ts`: on ingress, memory reaches remote browsers only (when `multiBackend` is enabled);
-/// direct HTTPS server-device requests retain their authenticated transport.
-fn server_device(channel: Option<&crate::auth::tls::Channel>, headers: &HeaderMap) -> Result<(), Response> {
-    if channel.is_some_and(|c| c.ingress) && headers.contains_key("x-codenomad-server-request") {
-        return Err(
-            (Status::NOT_FOUND, [(header::CONNECTION, "close")], Json(json!({"error": "Not found"}))).into_response()
-        );
-    }
-    Ok(())
-}
-
 pub async fn settings(
     State(app): State<Shared>,
     axum::Extension(principal): axum::Extension<Principal>,
     channel: Option<axum::Extension<crate::auth::tls::Channel>>,
-    memory_opt_in: Option<axum::Extension<crate::auth::remote::MemoryOptInRequired>>,
     method: Method,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Response> {
     let remote = channel.is_some();
-    server_device(channel.as_deref(), &headers)?;
-    let needs_opt_in = memory_opt_in.is_some();
     if method != Method::PUT {
-        let task_cancel = principal.0.clone();
-        let result = tokio::spawn(async move { service::enabled_for_ui(&app, needs_opt_in, &task_cancel).await })
-            .await
-            .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
-            .map(|e| json!({"enabled": e}));
+        let result = service::enabled(&app).map(|e| json!({"enabled": e}));
         return Ok(finish(remote, result, &principal));
     }
     let parsed = body(&headers, &bytes, 1024 * 1024)?;
@@ -100,11 +82,10 @@ pub async fn settings(
     };
     let task_app = app.clone();
     let task_cancel = principal.0.clone();
-    let result =
-        tokio::spawn(async move { service::set_enabled(&task_app, value, needs_opt_in, Some(&task_cancel)).await })
-            .await
-            .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
-            .map(|e| json!({"enabled": e}));
+    let result = tokio::spawn(async move { service::set_enabled(&task_app, value, Some(&task_cancel)).await })
+        .await
+        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
+        .map(|e| json!({"enabled": e}));
     Ok(finish(remote, result, &principal))
 }
 
@@ -112,12 +93,10 @@ pub async fn operation(
     State(app): State<Shared>,
     axum::Extension(principal): axum::Extension<Principal>,
     channel: Option<axum::Extension<crate::auth::tls::Channel>>,
-    memory_opt_in: Option<axum::Extension<crate::auth::remote::MemoryOptInRequired>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Response> {
     let remote = channel.is_some();
-    server_device(channel.as_deref(), &headers)?;
     let parsed = body(&headers, &bytes, 32 * 1024)?;
     let request =
         parsed.as_ref().and_then(Value::as_object).filter(|o| o.keys().all(|k| k == "operation" || k == "context"));
@@ -133,11 +112,9 @@ pub async fn operation(
     let task_cancel = principal.0.clone();
     // Detach execution from the HTTP request task so client disconnect never kills Git
     // mid-transaction (`kill_on_drop(true)` in `memory::git::execute`), matching `worktrees::linked::place`.
-    let needs_opt_in = memory_opt_in.is_some();
-    let result =
-        tokio::spawn(async move { service::execute_ui(&task_app, &op, ctx, needs_opt_in, Some(&task_cancel)).await })
-            .await
-            .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")));
+    let result = tokio::spawn(async move { service::execute_ui(&task_app, &op, ctx, Some(&task_cancel)).await })
+        .await
+        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")));
     Ok(finish(remote, result, &principal))
 }
 

@@ -1,6 +1,8 @@
 use super::{Launcher, Reply, Restored, State, TextEdit, Tx};
 use crate::catalog::{Project, SessionMissing};
 use codenomad_client::settings::servers::RemoteAdmissionError;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashSet;
 
 impl Launcher {
     pub(crate) fn set_project(&mut self, project: Option<Project>) {
@@ -396,6 +398,38 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
 }
 
 impl Launcher {
+    /// Whether a restarted server dropped this workspace.
+    pub(crate) fn lost_project(&self, id: &str) -> bool {
+        self.lost_projects.contains_key(id)
+    }
+
+    /// Folders missing from the server's list, unless announced as closed, open again once on screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn lose_unlisted(&mut self, ids: Vec<String>, live: Option<&HashSet<String>>) {
+        let closed = &self.closed_projects;
+        self.lost_projects.extend(
+            ids.into_iter()
+                .filter(|id| live.is_none_or(|live| !live.contains(id)) && !closed.contains(id))
+                .map(|id| (id, true)),
+        );
+        if self.lost_projects.values().any(|due| *due) {
+            (self.wake)();
+        }
+    }
+
+    /// A saved server no longer lists the folder on screen: it restarted, so the folder opens
+    /// again as after a local restart, unless that server announced it closed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn lose_saved_server_project(&mut self) {
+        if self.saved_server.is_some()
+            && let Some(project) = &self.project
+            && !self.closed_projects.contains(&project.id)
+        {
+            self.lost_projects.insert(project.id.clone(), true);
+            (self.wake)();
+        }
+    }
+
     /// Fields beside a folder start over, unless it is the one on screen, opened again after a
     /// replaced server.
     pub(super) fn reset_folder_fields(&mut self, project: &Project) {

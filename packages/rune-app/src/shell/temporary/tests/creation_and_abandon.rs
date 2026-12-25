@@ -102,6 +102,38 @@ fn launcher_button_and_shortcut_create_temporary_tabs_with_dedup_and_marker() {
 }
 
 #[test]
+fn a_saved_server_tab_creates_the_temporary_folder_on_that_server() {
+    let home = MockServer::start(vec![]);
+    let remote = MockServer::start(vec![MockReply {
+        status: "501 Not Implemented",
+        body: String::new(),
+    }]);
+    let mut rt = connected_runtime(home.backend.clone());
+    rt.update(|s, tx| {
+        let profile = serde_json::from_value(json!({
+            "id": "srv-remote", "name": "Remote", "baseUrl": "https://remote.invalid"
+        }))
+        .unwrap();
+        let selection = crate::launcher::saved_server::Selection::fixture_connected(
+            profile,
+            remote.backend.clone(),
+            "srv-temp".into(),
+        );
+        crate::launcher::saved_server::activate(s.screen.launcher_mut().unwrap(), Some(selection));
+        assert!(strings::with_locale("en", || create(s, tx)));
+    });
+    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    let created = |server: &MockServer| {
+        server
+            .requests()
+            .iter()
+            .any(|(req, _)| req == "POST /api/workspaces/temporary HTTP/1.1")
+    };
+    assert!(created(&remote));
+    assert!(!created(&home));
+}
+
+#[test]
 fn unavailable_server_degrades_gracefully_and_failed_open_abandons_folder() {
     let server = MockServer::start(vec![
         // 501 on create_temporary_folder -> graceful degradation, active tab untouched

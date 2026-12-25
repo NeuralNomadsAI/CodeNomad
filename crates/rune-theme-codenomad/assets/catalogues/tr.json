@@ -2294,7 +2294,7 @@
   "remoteAccess.restart.errorManual": "Değişikliği uygulamak için “Tamamen çık” seçeneğini seçip uygulamayı yeniden açın.",
   "remoteAccess.sections.addresses.label": "Erişilebilir adresler",
   "remoteAccess.sections.listeningMode.label": "Dinleme modu",
-  "remoteAccess.sections.serverPassword.label": "Sunucu şifresi (yalnızca bu bilgisayarda)",
+  "remoteAccess.sections.serverPassword.label": "Sunucu şifresi",
   "remoteAccess.subtitle": "CodeNomad'ı başka bir cihazdan açmak için aşağıdaki adresleri kullanın.",
   "remoteAccess.title": "CodeNomad'a uzaktan bağlan",
   "remoteAccess.toggle.caption.locked": "{host} adresine bağlanıyor",

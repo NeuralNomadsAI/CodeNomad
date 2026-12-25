@@ -14,7 +14,7 @@ Dans un onglet vide, au choix :
 
 Pour obtenir un onglet vide, choisissez **+** ou appuyez sur Ctrl+N (Cmd+N sur macOS).
 
-Quand vous choisissez un serveur sous **Parcourir**, vous voyez ses dossiers, pas ceux de votre appareil. Voir [Ouvrir un projet distant dans un onglet](remote-access.md#remote-project-tabs).
+Quand vous choisissez un serveur sous **Parcourir**, vous voyez ses dossiers, pas ceux de votre appareil. Voir [Ouvrir un projet distant dans un onglet](remote-access.md#remote-project-tabs). **Cloner un dépôt** et **Onglet temporaire** agissent alors aussi sur ce serveur.
 
 ### Cloner un dépôt {#clone-repository}
 
@@ -31,7 +31,7 @@ L’option **Supprimer d’abord le dossier de destination s’il existe déjà.
 
 ## Utiliser le lanceur de nouvel onglet {#new-instance-launcher}
 
-Pour ouvrir un projet récent ou un SideCar sans quitter votre onglet, faites un clic droit ou un appui long sur **+**, ou cliquez sur la petite flèche dans son coin. Au clavier, placez le focus sur **+** et appuyez sur Alt+Flèche bas. Tapez pour filtrer, utilisez les flèches, puis Entrée. Échap ferme le lanceur.
+Pour ouvrir un projet récent ou un SideCar sans quitter votre onglet, faites un clic droit ou un appui long sur **+**, ou cliquez sur la petite flèche dans son coin. Au clavier, placez le focus sur **+** et appuyez sur Alt+Flèche bas. Tapez pour filtrer, utilisez les flèches, puis Entrée. Échap ferme le lanceur. Dans un onglet d'un serveur enregistré, il affiche les projets et les SideCars de ce serveur et les y ouvre.
 
 ## Donner à chaque conversation son worktree {#select-create-worktree}
 

@@ -180,6 +180,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             launcher::recent::now_epoch_ms(),
                             pending.project_name.as_deref(),
                         );
+                    } else if s.screen.launcher().is_some_and(|l| {
+                        l.backend_scope() == (pending.backend_id.clone(), pending.server_id.clone())
+                    }) {
+                        // A saved server's folder is recorded as its opening is.
+                        launcher::remember_recent_with_name(
+                            s,
+                            &pending.folder,
+                            launcher::recent::now_epoch_ms(),
+                            pending.project_name.as_deref(),
+                        );
                     }
                     if pending.close_after {
                         let _ = workspace::close_after_keep(s, &pending.tab_key, tx);

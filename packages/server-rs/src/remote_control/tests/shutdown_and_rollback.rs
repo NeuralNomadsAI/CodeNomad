@@ -198,7 +198,7 @@ async fn cancel_at_lease(acquiring: bool, shutdown: ShutdownOrder, fail_write: b
         async move { app.remote_control.start(&app, Some(id)).await }
     });
     tokio::time::timeout(Duration::from_secs(5), async {
-        while app.remote_control.status(&app, true)["startsOnLaunch"] != true
+        while app.remote_control.status(&app)["startsOnLaunch"] != true
             || (acquiring && app.remote_control.lease_io.try_lock().is_ok())
         {
             tokio::task::yield_now().await;
@@ -265,7 +265,7 @@ async fn cancel_at_lease(acquiring: bool, shutdown: ShutdownOrder, fail_write: b
     .unwrap();
     let (code, body) = response_json(response).await;
     assert!(start.await.unwrap().is_err());
-    let status = app.remote_control.status(&app, true);
+    let status = app.remote_control.status(&app);
     assert_eq!(status["enabled"], false);
     assert_eq!(status["startsOnLaunch"], fail_write);
     assert!(!lease.is_owner());

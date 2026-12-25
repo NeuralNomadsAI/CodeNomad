@@ -2294,7 +2294,7 @@
   "remoteAccess.restart.errorManual": "変更を適用するには「完全に終了」を選び、アプリを開き直してください。",
   "remoteAccess.sections.addresses.label": "到達可能なアドレス",
   "remoteAccess.sections.listeningMode.label": "リッスンモード",
-  "remoteAccess.sections.serverPassword.label": "サーバーパスワード（この端末のみ）",
+  "remoteAccess.sections.serverPassword.label": "サーバーパスワード",
   "remoteAccess.subtitle": "別のデバイスから CodeNomad を開くには、以下のアドレスを使用してください。",
   "remoteAccess.title": "CodeNomad にリモート接続",
   "remoteAccess.toggle.caption.locked": "{host} で待ち受け",

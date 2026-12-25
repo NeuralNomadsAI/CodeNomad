@@ -80,7 +80,8 @@ pub(crate) struct Preferences {
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
     pub(crate) sidecars: super::sidecars::SharedSideCars,
-    pub(super) server_request: Option<super::opencode::remote::Target>,
+    pub(super) server_choices: super::tab_server::Choices,
+    pub(super) destinations: Vec<super::tab_server::ServerPreferences>,
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
@@ -168,7 +169,11 @@ impl Preferences {
     }
 
     pub(super) fn take_notification_failure(&mut self) -> bool {
-        self.config.take_notification_failure()
+        let elsewhere = self.destinations().fold(false, |any, destination| {
+            destination.borrow_mut().take_notification_failure() | any
+        });
+        elsewhere
+            | self.config.take_notification_failure()
             | self.state.take_notification_failure()
             | self.server.take_notification_failure()
             | self.memory.take_hidden_write_failure()
@@ -197,6 +202,18 @@ impl Preferences {
                     && old.client.server_identity().is_some()
                     && old.client.server_identity() == new.client.server_identity()
             });
+        // Another host's saved servers: what was recorded or picked named the previous one's.
+        let moved = self
+            .backend
+            .as_ref()
+            .zip(owner.as_ref())
+            .is_some_and(|(old, new)| old.base != new.base);
+        if moved {
+            if self.server_choices.tab_server() != super::opencode::remote::Target::Local {
+                self.provider_target = None;
+            }
+            self.server_choices = Default::default();
+        }
         self.unwatch();
         self.revoke_send_authority();
         self.park_sidecar_destination();
@@ -205,6 +222,11 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
+            for destination in self.destinations() {
+                // An entry editor still open on it lets go of its answer.
+                destination.borrow_mut().memory.bind(false);
+            }
+            self.destinations.clear();
             if let Some(previous) = &self.backend {
                 self.direct_updates
                     .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
@@ -242,6 +264,23 @@ impl Preferences {
     pub fn refresh(&mut self) {
         self.config.invalidate();
         self.state.invalidate();
+    }
+
+    /// Whether something written to this server has no answer yet.
+    pub(in crate::settings) fn awaits_answer(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.has_unconfirmed_writes();
+        // The browser warns about no lost write: only what is still on its way counts.
+        #[cfg(target_arch = "wasm32")]
+        return self.config.unsettled()
+            || self.state.unsettled()
+            || self.server.unsettled()
+            || self.visibility_draining()
+            || self.missions.config_write_in_flight()
+            || self.missions.depth_saving()
+            || self.speech.saving()
+            || self.memory.busy()
+            || self.memory.has_pending_entry_write();
     }
 
     pub(super) fn retry_general(&mut self) {
@@ -645,6 +684,11 @@ impl Preferences {
 
     pub(super) fn binding_epoch(&self) -> u64 {
         self.binding_epoch
+    }
+
+    /// Distinct for every binding of every server's preferences.
+    pub(super) fn binding_identity(&self) -> (usize, u64) {
+        (Arc::as_ptr(&self.authority) as usize, self.binding_epoch)
     }
 
     #[cfg(test)]

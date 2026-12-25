@@ -18,6 +18,7 @@ use rune_theme_codenomad::{
     settings as chrome,
     window_control::{CloseKind, close_button},
 };
+use std::{cell::RefCell, rc::Rc};
 
 fn touch_controls(s: &State, cx: &rune::Cx<State>) -> bool {
     let _ = s;
@@ -45,7 +46,7 @@ pub(in crate::settings) fn view(
     let sections: Vec<_> = Section::ORDER
         .into_iter()
         .filter(|section| match section {
-            Section::Remote | Section::Servers => panel.can_open_section(prefs, *section),
+            Section::Servers => panel.can_open_section(prefs, *section),
             Section::ConfigFiles => panel.can_open_section(prefs, Section::ConfigFiles),
             Section::Stats => super::super::stats::supported(prefs),
             _ => true,
@@ -57,7 +58,7 @@ pub(in crate::settings) fn view(
         sections::body(s, prefs, system_more, cx, touch, &mut layers)
     });
     let body = home_auth_banner(prefs, body);
-    push_dialogs(panel, prefs, &mut layers);
+    push_dialogs(panel, &s.settings.shared, prefs, &mut layers);
     let root = if narrow {
         let on_close = screen::action(&s.input_scope, close);
         let nav_items: Vec<_> = sections
@@ -174,14 +175,17 @@ fn home_auth_banner(prefs: &Preferences, body: El) -> El {
         .child(body)
 }
 
-fn push_dialogs(panel: &Panel, prefs: &Preferences, layers: &mut Vec<El>) {
-    if let Some(editor) = prefs.memory.editor_view(
-        &panel.memory_editor,
-        |s: &mut State| &mut s.settings.web.memory_editor,
-        |s: &mut State, action| {
-            super::super::memory::review_action(&mut s.settings.shared.borrow_mut(), action)
-        },
-    ) {
+fn push_dialogs(
+    panel: &Panel,
+    shared: &Rc<RefCell<Preferences>>,
+    prefs: &Preferences,
+    layers: &mut Vec<El>,
+) {
+    if let Some(editor) =
+        super::super::memory::dialog(shared, &panel.memory_editor, |s: &mut State| {
+            &mut s.settings.web.memory_editor
+        })
+    {
         layers.push(editor);
     }
     let palette_dirty = panel.general.dirty() && !panel.general.busy(prefs);

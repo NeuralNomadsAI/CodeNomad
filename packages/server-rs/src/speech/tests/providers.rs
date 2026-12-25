@@ -153,7 +153,7 @@ fn a_removed_provider_leaves_no_key_and_no_selection() {
     assert!(patch(&h, json!({"soundProviders": {"speech": null}})));
     assert!(!written(&h).contains("sk-old"));
     assert_eq!(keys(&h), [None, None]);
-    let caps = capabilities_json(&h.app.settings, true).unwrap();
+    let caps = capabilities_json(&h.app.settings).unwrap();
     assert!(caps.get("sttProvider").is_none() && caps.get("ttsProvider").is_none(), "{caps}");
 }
 
@@ -163,7 +163,7 @@ fn an_emptied_voice_returns_to_the_default() {
     assert!(patch(&h, json!({"soundProviders": {"openai": {"ttsVoice": null}}})));
     assert_eq!(resolve_tts_settings(&h.app.settings).unwrap().tts_voice, "alloy");
     // No voice is reported, so the field shows that the default speaks.
-    let caps = capabilities_json(&h.app.settings, true).unwrap();
+    let caps = capabilities_json(&h.app.settings).unwrap();
     assert!(caps["soundProviders"][0].get("ttsVoice").is_none(), "{caps}");
     assert_eq!(caps["ttsVoice"], "alloy");
 }
@@ -215,7 +215,7 @@ fn an_older_client_keeps_working_until_the_settings_are_converted() {
 fn the_environment_key_only_goes_to_the_host_url() {
     let h = harness("sound-env", "  soundProviders:\n    other: {name: Other, baseUrl: 'https://other.example/v1'}\n");
     h.app.settings.set_speech_env_for_test(Some("sk-env"), None);
-    let caps = capabilities_json(&h.app.settings, true).unwrap();
+    let caps = capabilities_json(&h.app.settings).unwrap();
     assert_eq!(caps["soundProviders"][0]["key"], "environment");
     assert_eq!(caps["soundProviders"][2]["key"], "missing");
     assert_eq!(used(&h)[0], sent("sk-env", OPENAI));
@@ -253,7 +253,7 @@ async fn no_route_or_event_returns_a_key() {
     for body in [json!({"logLevel": "INFO"}), json!({"soundProviders": {"openai": {"apiKey": "sk-new"}}})] {
         read(url.clone()).await;
         read(format!("{url}?authoritative=1")).await;
-        clean(capabilities_json(&h.app.settings, true).unwrap().to_string());
+        clean(capabilities_json(&h.app.settings).unwrap().to_string());
         let reply = client.patch(&url).json(&body).send().await.unwrap();
         assert!(reply.status().is_success());
         clean(reply.text().await.unwrap());
