@@ -176,7 +176,15 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
                 ignore_remount_bottom: false,
                 pending_scroll_commit: false,
             };
-            if next.user_moved_from(prev)
+            // A `Programmatic` shift within the height change is the view kept in place while
+            // rows are measured around it.
+            let (shift, growth) = (next.offset - prev.offset, next.max - prev.max);
+            let compensated = matches!(
+                at.source,
+                rune_theme_codenomad::timeline::ScrollSource::Programmatic
+            ) && shift * growth > 0.0
+                && shift.abs() <= growth.abs();
+            if (!compensated && next.user_moved_from(prev))
                 || (at.source == rune_theme_codenomad::timeline::ScrollSource::Direct
                     && (next.offset - prev.offset).abs() > 0.5)
             {

@@ -453,6 +453,14 @@ pub(crate) fn preserve_anchor_in_place(s: &mut State) {
     {
         return;
     }
+    // While a restored place is being laid out, the screen is not where the reader is: the
+    // same place is applied again.
+    if s.transcript_display.reading().restore_settling() {
+        if let Some(reader) = &mut s.reader {
+            reader.anchor_in_place(reader.bookmark.clone());
+        }
+        return;
+    }
     let history_bounds = s.tool_diff_preferences.history_bounds.get();
     let cached_gap = s.history_detached || s.reader.as_ref().is_some_and(|reader| reader.gap);
     let Bookmark::Message { id, offset } = s

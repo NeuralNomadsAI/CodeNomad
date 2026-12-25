@@ -354,12 +354,11 @@ pub(super) fn live_history_metrics(cx: &rune::Cx<State>) -> Option<LiveHistoryMe
     })
 }
 
-// Prepending or measuring virtual rows shifts the offset by the height change of `rows`, which
-// equals total scrollport growth unless a sibling above `rows` (such as a session banner) also
-// changed height during the same commit pass.
+// Prepending or measuring virtual rows shifts the offset by the height change of those above the
+// view: all of the scrollport's growth, or only part of that of `rows` when others change below.
 pub(super) fn layout_compensated(delta: f32, growth: f32, rows_growth: Option<f32>) -> bool {
     (growth.abs() > 0.5 && (delta - growth).abs() <= 0.5)
-        || rows_growth.is_some_and(|rg| rg.abs() > 0.5 && (delta - rg).abs() <= 0.5)
+        || rows_growth.is_some_and(|rg| delta * rg > 0.0 && delta.abs() <= rg.abs() + 0.5)
 }
 
 pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {

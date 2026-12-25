@@ -216,6 +216,20 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         }
     }
 }
+/// Whether the position on screen has had its turn to be recorded.
+#[cfg(test)]
+pub(crate) fn place_recorded(s: &State) -> bool {
+    let (Some(reader), Some((_, _, session)), Some((at, seen, None))) = (
+        &s.reader,
+        s.transcript_display.scope(),
+        &s.session_snapshots.seen,
+    ) else {
+        return false;
+    };
+    let bounds = s.tool_diff_preferences.history_bounds.get();
+    at == session && seen.near(&reader.bookmark_at(s.transcript_display.reading(), bounds))
+}
+
 /// The filter of the rows on screen.
 fn shown_filter(s: &State) -> Option<String> {
     s.reader
