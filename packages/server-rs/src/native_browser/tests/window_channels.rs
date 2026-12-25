@@ -280,9 +280,10 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
 
     let owners = ["here".to_owned(), "there".to_owned()];
     let agent_page = || async {
+        let list = json!({"action":{"type":"tabs.list"}});
         let mut tab = tab::Tab::new("ses_test", &app.native_browser);
         let (listed, (), ()) = tokio::join!(
-            tab.run(&json!({"action":{"type":"tabs.list"}}), &owners),
+            tab.run(&list, &owners),
             answer(here, "browser.probe", page("http://here.test/", false)),
             answer(there, "browser.probe", page("http://there.test/", true)),
         );
@@ -291,7 +292,8 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
     assert_eq!(agent_page().await, "http://here.test/");
     // Once the agent worked in the other computer's window, it stays there.
     let mut tab = tab::Tab::new("ses_test", &app.native_browser);
-    let (read, ()) = tokio::join!(tab.run(&json!({"action":{"type":"snapshot"}}), &owners[1..]), async {
+    let read = json!({"action":{"type":"snapshot"}});
+    let (read, ()) = tokio::join!(tab.run(&read, &owners[1..]), async {
         answer(there, "browser.probe", page("http://there.test/", true)).await;
         let snapshot = json!({"type":"ok","value":{"snapshot":"- heading","url":"http://there.test/"}});
         answer(there, "browser.execute", snapshot).await;
