@@ -1,5 +1,5 @@
 import { Combobox } from "@kobalte/core/combobox"
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { providers, fetchProviders, sessions } from "../stores/sessions"
 import { ChevronDown, ChevronRight, PlugZap, Star, Cpu, Image, Video, Brain, Music, Cloud, Gift, AlertCircle, AlertTriangle, CheckCircle, Lock, Zap, Eye, Mic, Globe, Info } from "lucide-solid"
 import type { Model, ModelStatus } from "../types/session"
@@ -155,19 +155,26 @@ export default function ModelSelector(props: ModelSelectorProps) {
   let wasFavoritesOnlyEnabled = false
   let wasCurrentModelFavorite = false
 
-  createEffect(() => {
-    if (instanceProviders().length === 0) {
-      fetchProviders(props.instanceId).catch((error) => log.error("Failed to fetch providers", error))
-    }
-    // T6 (AC-7, R7): refresh agent/workspace metadata (plugins + MCP) on the
-    // same cadence as provider fetch — no tight poll.
-    const instance = instances().get(props.instanceId)
-    if (instance) {
-      loadInstanceMetadata(instance, { force: true }).catch((error) =>
-        log.error("Failed to refresh instance metadata for banner", error),
-      )
-    }
-  })
+  // Depend on instanceId only. Both loads write signals they also read (provider list,
+  // instance metadata), so tracking them would re-fetch after every response, forever.
+  createEffect(
+    on(
+      () => props.instanceId,
+      (instanceId) => {
+        if (instanceProviders().length === 0) {
+          fetchProviders(instanceId).catch((error) => log.error("Failed to fetch providers", error))
+        }
+        // T6 (AC-7, R7): refresh agent/workspace metadata (plugins + MCP) on the
+        // same cadence as provider fetch — no tight poll.
+        const instance = instances().get(instanceId)
+        if (instance) {
+          loadInstanceMetadata(instance, { force: true }).catch((error) =>
+            log.error("Failed to refresh instance metadata for banner", error),
+          )
+        }
+      },
+    ),
+  )
 
   // Re-fetch providers when model sync completes so capability icons appear
   const handleSyncComplete = () => {
