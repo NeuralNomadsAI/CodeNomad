@@ -27,7 +27,7 @@ pub struct Stop {
 #[derive(Clone, Debug, Default)]
 pub struct Observed {
     pub stop: Option<Stop>,
-    /// Background jobs of the session and its descendants.
+    /// Background jobs of the session and its descendants, without the commands left running from before the opening.
     pub jobs: usize,
     pub inbox: usize,
     pub active: bool,

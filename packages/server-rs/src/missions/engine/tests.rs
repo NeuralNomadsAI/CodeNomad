@@ -10,9 +10,7 @@ use axum::{
     http::{Method, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use codenomad_missions::{
-    Edit, Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
-};
+use codenomad_missions::{Edit, Execution, Model, NewMission, PassOutcome, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id};
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
@@ -501,6 +499,34 @@ async fn background_work_holds_the_turn() {
     ];
     f.tick().await;
     assert_eq!(f.sends(), 1);
+}
+
+/// The agent, or the user in the same conversation, can leave a server running for days.
+#[tokio::test]
+async fn a_command_left_running_from_before_does_not_hold_the_mission() {
+    let mut f = fixture("missions-engine-left").await;
+    // The fixture opened at 2.
+    let command = |started: i64| json!({ "kind": "shell", "status": "running", "time": { "started": started } });
+    *f.fake.jobs.lock().unwrap() = vec![command(1)];
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    // The Mission started this one: its agent waits for the result.
+    *f.fake.jobs.lock().unwrap() = vec![command(3)];
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    // For the next launch, it is an earlier one.
+    {
+        let mut store = f.engine.store.lock().unwrap();
+        let pass = store.current_pass(&f.mission).unwrap().unwrap().id;
+        store.close_pass(&pass, PassOutcome::Completed, "", MissionStatus::Completed, 8).unwrap();
+        store.open_pass(&f.mission, &Trigger { kind: "manual".into(), cause: None }, 9).unwrap();
+    }
+    f.fake.jobs.lock().unwrap().push(json!({ "kind": "subagent", "status": "running", "time": { "started": 1 } }));
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    f.fake.jobs.lock().unwrap().pop();
+    f.tick().await;
+    assert_eq!(f.sends(), 2);
 }
 
 #[tokio::test]

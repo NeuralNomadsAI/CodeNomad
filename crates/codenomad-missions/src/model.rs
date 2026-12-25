@@ -179,8 +179,8 @@ pub struct Running {
     pub mission: String,
     pub pass: String,
     pub session: Option<String>,
-    /// The coordinator received the opening of this pass.
-    pub opened: bool,
+    /// When the coordinator was sent the opening of this pass.
+    pub opened: Option<i64>,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
     /// Failed turns in a row that the latest turn already answered, since the same moment.
