@@ -90,7 +90,7 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
       const sessionId = await createSessionAutoId(userId)
 
       // Mint WS URL pointing back at CodeNomad's voice WebSocket
-      const wsUrl = await resolveVoiceWsUrl(userId, token)
+      const wsUrl = await resolveVoiceWsUrl(token)
 
       return { sessionId, wsUrl }
     } catch (error) {

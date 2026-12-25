@@ -8,17 +8,6 @@
 
 const CODENOMAD_BASE = process.env.NEXT_PUBLIC_CODENOMAD_URL || '/codenomad'
 
-function looksLikeJwt(token: string): boolean {
-  return token.length > 50 && token.split('.').length === 3
-}
-
-/** Prefer JWT; fall back to userId for legacy callers. */
-function resolveVoiceWsToken(userId: string, jwt?: string | null): string {
-  const trimmed = typeof jwt === 'string' ? jwt.trim() : ''
-  if (trimmed && looksLikeJwt(trimmed)) return trimmed
-  return userId
-}
-
 /** Build a `wss://host/...` URL from host + protocol + token. */
 export function buildVoiceWsUrl(
   host: string,
@@ -91,13 +80,12 @@ export function codenomadPublicBase(): string | null {
  * Always prefer a public CodeNomad base when configured.
  * Health probe is advisory — return a URL even when the tunnel is unhealthy
  * so the client can attempt WS and surface a real connection error.
+ * `token` must be a StarGuard JWT: the socket accepts nothing else.
  */
 export async function resolveVoiceWsUrl(
-  userId: string,
-  jwt?: string | null,
+  token: string,
 ): Promise<string | null> {
-  if (!userId) return null
-  const token = resolveVoiceWsToken(userId, jwt)
+  if (!token) return null
 
   const publicBase = codenomadPublicBase()
   if (publicBase) {

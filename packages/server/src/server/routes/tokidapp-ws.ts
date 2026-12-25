@@ -18,40 +18,20 @@ export function registerTokidappWebSocket(
 
     if (!parsed.pathname.startsWith("/api/tokidapp/ws")) return
 
-    const token = parsed.searchParams.get("token") || ""
-    if (!token) {
+    const refuse = (reason: string) => {
+      console.log(`[tokidapp-ws] upgrade refused: ${reason}`)
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
       socket.destroy()
-      return
     }
 
-    const proceed = (userId: string) => {
+    // Only a signed StarGuard JWT proves who the user is. Without a configured secret nobody can connect.
+    if (!starGuardJwtHandler?.isEnabled()) return refuse("StarGuard JWTs are not enabled")
+
+    starGuardJwtHandler.verify(parsed.searchParams.get("token") || "").then((payload) => {
+      if (!payload?.userId) return refuse("missing, invalid or expired token")
       tokidappWss.handleUpgrade(request, socket, head, (ws) => {
-        attachTokidappSocket(ws, userId)
+        attachTokidappSocket(ws, payload.userId)
       })
-    }
-
-    // Prefer StarGuard JWT (chat/portal). Legacy bare userId still accepted
-    // so older clients and loopback probes keep working.
-    const looksLikeJwt = token.length > 50 && token.split(".").length === 3
-    if (starGuardJwtHandler?.isEnabled() && looksLikeJwt) {
-      starGuardJwtHandler.verify(token).then((payload) => {
-        if (!payload?.userId) {
-          console.log("[tokidapp-ws] JWT verification failed — 401")
-          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-          socket.destroy()
-          return
-        }
-        console.log("[tokidapp-ws] JWT verified OK, userId:", payload.userId)
-        proceed(payload.userId)
-      }).catch((err) => {
-        console.log("[tokidapp-ws] JWT verification error:", err?.message || err)
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-        socket.destroy()
-      })
-      return
-    }
-
-    proceed(token)
+    }).catch((err) => refuse(err?.message || String(err)))
   })
 }
