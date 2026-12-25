@@ -48,14 +48,14 @@ fn asking(
 }
 
 /// The window on a conversation of a local server.
-struct Local {
-    rt: Runtime<State>,
-    start: Instant,
+pub(super) struct Local {
+    pub(super) rt: Runtime<State>,
+    pub(super) start: Instant,
     /// Has the host report another server, or a renewed sign-in with a replaced one.
     change: Box<dyn Fn(bool)>,
     backend: Backend,
     _server: codenomad_client::Receiver<()>,
-    frames: codenomad_client::Sender<serde_json::Value>,
+    pub(super) frames: codenomad_client::Sender<serde_json::Value>,
     /// Where a replaced server listens.
     next_server: Option<(
         codenomad_client::Receiver<()>,
@@ -63,7 +63,7 @@ struct Local {
     )>,
 }
 
-async fn on_local_server(gates: Gates) -> Local {
+pub(super) async fn on_local_server(gates: Gates) -> Local {
     let down = gates.down.clone();
     let restarted = gates.restarted.clone();
     let gone = gates.gone.clone();
@@ -793,7 +793,7 @@ fn a_dialog_sends_nothing_once_the_server_stays_away() {
 }
 
 /// The server dies and a process answers again, without waiting for the window to settle.
-async fn restart(local: &mut Local, gates: &Gates, replaced: bool) {
+pub(super) async fn restart(local: &mut Local, gates: &Gates, replaced: bool) {
     gates.restarted.store(replaced, Ordering::SeqCst);
     gates.down.store(true, Ordering::SeqCst);
     local.frames.send(serde_json::json!({})).await.unwrap();

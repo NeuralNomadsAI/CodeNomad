@@ -168,14 +168,15 @@ pub(super) fn read_placement_again(
 }
 
 /// Reads a restored conversation's placement once more, as a click does, when the proof read at
-/// startup is outdated on arrival: the saved place is only read under a current one.
-pub(super) fn reread_restored(s: &mut State, id: String, title: String) {
+/// startup is outdated on arrival: the saved place is only read under a current one. Returns false
+/// when nothing can be read, for the caller to bind what it has.
+pub(super) fn reread_restored(s: &mut State, id: String, title: String) -> bool {
     let ticket = s.notifications.navigation_ticket();
     let Some(candidate) = s.screen.launcher().and_then(|l| {
         let (b, p) = (l.connection.as_ref()?, l.project.as_ref()?);
         b.history_selection_candidate(p, &id)
     }) else {
-        return;
+        return false;
     };
     let cold = ColdSelection {
         restored: true,
@@ -184,6 +185,7 @@ pub(super) fn reread_restored(s: &mut State, id: String, title: String) {
     read_placement_again(s, cold, None, None, ticket, false, None, false, false);
     crate::git::defer_panel_reads(s);
     s.renew_scope();
+    true
 }
 
 pub fn choose(s: &mut State, id: String, tx: &mut Tx) {

@@ -1,6 +1,7 @@
 //! A conversation restored under a placement proof outdated on arrival.
 use super::after_a_turn::{open, store};
 use super::reading_position::{choose, pump_until, run};
+use super::reattach_fields::{on_local_server, restart};
 use super::{Gates, ux_fixture};
 use crate::{State, chat::reading::Bookmark};
 use codenomad_client::Sender;
@@ -65,7 +66,7 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
         // The listing read beside it refuses a folder which changes under it.
         run(&mut rt, start, 500, 0.0).await;
         if outdated {
-            outdate(&mut rt, &backend, &frames, start).await;
+            outdate(&mut rt, &backend, "owned", &frames, start).await;
         }
         release.send(()).await.unwrap();
         if outdated && !matches!(meanwhile, Meanwhile::Nothing) {
@@ -73,7 +74,9 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
             pump_until(&mut rt, start, "placement asked again", again).await;
             match meanwhile {
                 Meanwhile::Nothing => {}
-                Meanwhile::OutdatedAgain => outdate(&mut rt, &backend, &frames, start).await,
+                Meanwhile::OutdatedAgain => {
+                    outdate(&mut rt, &backend, "owned", &frames, start).await;
+                }
                 Meanwhile::Click => {
                     rt.update(|s, tx| crate::launcher::choose(s, "ses-warm".into(), tx));
                 }
@@ -142,16 +145,17 @@ fn restore(rt: &mut Runtime<State>) {
 async fn outdate(
     rt: &mut Runtime<State>,
     backend: &super::Backend,
+    workspace: &str,
     frames: &Sender<Value>,
     start: Instant,
 ) {
     let proof = super::Backend {
-        workspace: "owned".into(),
+        workspace: workspace.into(),
         session: "ses-cold".into(),
         ..backend.clone()
     }
     .history_fence();
-    let frame = json!({"type": "workspace.worktreesChanged", "workspaceId": "owned"});
+    let frame = json!({"type": "workspace.worktreesChanged", "workspaceId": workspace});
     // The closed window's event stream still takes some frames.
     let deadline = Instant::now() + super::SETTLE_DEADLINE;
     while proof.placement_current() {
@@ -189,4 +193,35 @@ fn a_conversation_deleted_during_the_second_read_is_not_opened() {
 #[test]
 fn a_conversation_moved_during_the_second_read_is_not_opened() {
     restored(true, Meanwhile::Moved);
+}
+
+/// A restarted server reopens the folder under the conversation on screen, which holds its place:
+/// an outdated proof is not read again.
+#[test]
+fn a_reattachment_binds_the_conversation_on_screen_in_one_read() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let mut local = on_local_server(gates.clone()).await;
+        let (release, gate) = codenomad_client::bounded(4);
+        *gates.placement.lock().unwrap() = Some(gate);
+        let since = Instant::now();
+        restart(&mut local, &gates, true).await;
+        let (rt, start) = (&mut local.rt, local.start);
+        let asked = |_: &State| placements(&gates, since) == 1;
+        pump_until(rt, start, "placement asked", asked).await;
+        run(rt, start, 500, 0.0).await;
+        let launcher = rt.state.screen.launcher().unwrap();
+        let connection = launcher.connection.clone().unwrap();
+        outdate(rt, &connection, "reopened", &local.frames, start).await;
+        *gates.placement.lock().unwrap() = None;
+        release.send(()).await.unwrap();
+        run(rt, start, 1_500, 0.0).await;
+
+        let bound = rt.state.transcript_display.messages.backend().unwrap();
+        assert_eq!(
+            (bound.workspace.as_str(), bound.session.as_str()),
+            ("reopened", "ses-warm")
+        );
+        assert_eq!(placements(&gates, since), 1);
+    });
 }
