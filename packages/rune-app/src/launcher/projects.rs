@@ -412,6 +412,9 @@ impl Launcher {
                 .filter(|id| live.is_none_or(|live| !live.contains(id)) && !closed.contains(id))
                 .map(|id| (id, true)),
         );
+        if self.lost_projects.values().any(|due| *due) {
+            (self.wake)();
+        }
     }
 
     /// A saved server no longer lists the folder on screen: it restarted, so the folder opens

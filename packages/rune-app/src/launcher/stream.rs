@@ -56,6 +56,22 @@ pub(super) fn spawn_detached_reconcile_with(
 }
 
 impl Launcher {
+    #[cfg(test)]
+    pub(crate) fn workspace_stream_online(&self) -> bool {
+        self.detached_reconcile.is_none()
+            && self.failed_detached_workspaces.is_empty()
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+    pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
+        self.detached_reconcile.is_none()
+            && !self.failed_detached_workspaces.contains(workspace_id)
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+
     pub(crate) fn can_retry_detached_workspace(&self, s: &State, workspace_id: &str) -> bool {
         crate::workspace::has_detached_panels(s)
             && self.failed_detached_workspaces.contains(workspace_id)
@@ -332,16 +348,18 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 overflow_reconcile = true;
             }
         }
-        // The stream of a saved server came back: a restart may have dropped its folders.
+        // A saved server may have restarted while its stream was away or another server was shown.
         #[cfg(not(target_arch = "wasm32"))]
-        if previous > 0 && generation != previous && generation % 2 == 1 {
+        if generation != previous && generation % 2 == 1 {
             let server = s.screen.launcher().and_then(|l| l.saved_server.as_ref());
             if let Some(id) = server.map(|server| server.profile.id.clone()) {
                 let ids = crate::workspace::server_project_ids(s, Some(&id));
-                if let Some(l) = s.screen.launcher_mut() {
+                if !ids.is_empty()
+                    && let Some(l) = s.screen.launcher_mut()
+                {
                     l.unconfirmed_projects = ids;
                     l.projects_refresh = None;
-                    super::connection::start_projects_refresh(l);
+                    super::connection::refresh_with_attempts(l, 5);
                 }
             }
         }

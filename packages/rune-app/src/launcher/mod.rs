@@ -494,21 +494,6 @@ impl Launcher {
 }
 
 impl Launcher {
-    #[cfg(test)]
-    pub(crate) fn workspace_stream_online(&self) -> bool {
-        self.detached_reconcile.is_none()
-            && self.failed_detached_workspaces.is_empty()
-            && (self.catalogue_watch.is_none()
-                || self.workspace_stream_generation == 0
-                || self.workspace_stream_generation % 2 == 1)
-    }
-    pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
-        self.detached_reconcile.is_none()
-            && !self.failed_detached_workspaces.contains(workspace_id)
-            && (self.catalogue_watch.is_none()
-                || self.workspace_stream_generation == 0
-                || self.workspace_stream_generation % 2 == 1)
-    }
     pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {

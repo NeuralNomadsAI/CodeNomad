@@ -165,6 +165,7 @@ fn a_restarted_saved_server_moves_the_panels_to_the_reopened_folder() {
         let start = Instant::now();
         open(&mut rt, start, "ses-warm").await;
 
+        rt.state.draft = TextEdit::new("typed before the restart");
         gates.restarted.store(true, Ordering::SeqCst);
         rt.update(|s, _| {
             let launcher = s.screen.launcher_mut().unwrap();
@@ -176,5 +177,6 @@ fn a_restarted_saved_server_moves_the_panels_to_the_reopened_folder() {
             frame(&mut rt, start).await;
         }
         assert_eq!(rt.state.files.as_ref().unwrap().workspace_id(), "reopened");
+        assert_eq!(rt.state.draft.text, "typed before the restart");
     });
 }
