@@ -18,7 +18,7 @@
  */
 
 import { FastifyInstance } from 'fastify'
-import { execSync } from 'child_process'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -52,9 +52,9 @@ async function runUnderstandAnalyzer(projectRoot: string, args: string[]): Promi
     )
   }
   const uaDir = resolveUADir(projectRoot)
-  const cmd = `node "${path.join(pluginRoot, 'packages/core/dist/index.js')}" analyze "${projectRoot}" --output "${uaDir}" ${args.join(' ')}`
+  const script = path.join(pluginRoot, 'packages/core/dist/index.js')
   try {
-    return execSync(cmd, { encoding: 'utf-8', timeout: 120_000, maxBuffer: 10 * 1024 * 1024 })
+    return execFileSync('node', [script, 'analyze', projectRoot, '--output', uaDir, ...args.map(String)], { encoding: 'utf-8', timeout: 120_000, maxBuffer: 10 * 1024 * 1024 })
   } catch (err: any) {
     throw new Error(`Understand-Anything analyze failed: ${err.stderr ?? err.message}`)
   }

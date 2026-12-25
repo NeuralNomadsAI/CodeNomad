@@ -9,6 +9,7 @@ import { checkAgentReputation } from "./reputation-checker"
 import { checkTaskStatus, createLinearChain, createTask, delegateToAgent, findRepoRoot, requestApproval, voiceAskUserConfirm, voiceAskUserPickOne } from "./voice-orchestrator-tools"
 import { formatParseSummary, parseInput, resolveActions } from "./commands-router"
 import { getTokidappSocket, getUserIdFromSessionId, tokidappSessionId } from "../../../server/ws-socket-registry"
+import { destructiveVoiceRefusal } from "./voice-tool-guard"
 import { relayTaskEvent } from "./openai-realtime-relay"
 
 /** Shared by OpenAI Realtime and Ornith engines — keep signatures identical. */
@@ -22,6 +23,10 @@ export async function executeTool(
     sendFn?: (msg: string) => void  // For ClickFlow tools that need to send WS messages to client
   },
 ): Promise<string> {
+  if (isDestructiveVoiceNode(name)) {
+    console.warn(`[openai-realtime-exec] ${destructiveVoiceRefusal(name)}`)
+    return destructiveVoiceRefusal(name)
+  }
   try {
     switch (name) {
       case "investigate_codebase": {

@@ -293,7 +293,7 @@ function createVscodeShim(opts: {
         }),
       },
       openExternal: (uri: { toString(): string }) => {
-        cp.exec(`open ${JSON.stringify(String(uri.toString()))}`)
+        cp.execFile("open", [String(uri.toString())], () => {})
         return Promise.resolve(true)
       },
     },

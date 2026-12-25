@@ -8,6 +8,8 @@ import { forceRefresh as forceDigestRefresh, getDigest as getWarmDigest } from "
 import { formatParseSummary, parseInput, resolveActions } from "../../plugins/tokidapp/concierge/commands-router"
 import { handleAgentRouting } from "./tokidapp-agent-routing"
 import { listSecurityScans, listSolidityContracts, scanContract } from "../../plugins/tokidapp/concierge/security-tools"
+import { approveDestructive } from "../../plugins/tokidapp/concierge/voice-tool-guard"
+import { plainWords } from "./command-args"
 
 // ── Message Router ────────────────────────────────────────────
 
@@ -22,6 +24,12 @@ export async function routeMessage(
   taskWatchers?: Map<string, () => void>,
 ): Promise<void> {
   // ── Command Parsing (@mentions, /commands, [directives], pipelines) ──
+  const approve = async (tool: string, question: string) => {
+    if (await approveDestructive(tool, question, send)) return true
+    send(JSON.stringify({ type: "message", content: "Cancelled: it was not approved." }))
+    return false
+  }
+
   const parseResult = parseInput(content)
   const resolvedActions = resolveActions(parseResult)
   if (parseResult.hasCommands) {
@@ -57,6 +65,7 @@ export async function routeMessage(
               return
 
             case "deploy":
+              if (!(await approve("trigger_deploy", "Deploy to production?"))) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-deploy", tool: "trigger_deploy", status: "running", summary: "Deploying..." }))
               const deployResult = await triggerVercelDeploy(WORKSPACE_ROOT, send)
               send(JSON.stringify({ type: "tool_result", id: "cmd-deploy", tool: "trigger_deploy", status: "complete", summary: deployResult }))
@@ -69,6 +78,7 @@ export async function routeMessage(
               return
 
             case "commit":
+              if (!(await approve("git_commit_push", `Commit all changes as "${action.commandArgs || ""}" and push them?`))) return
               send(JSON.stringify({ type: "tool_call", id: "cmd-commit", tool: "git_commit_push", status: "running", summary: "Committing changes..." }))
               const commitResult = await gitCommitPush(action.commandArgs || "", WORKSPACE_ROOT, STARGUARD_BASE, send)
               send(JSON.stringify({ type: "tool_result", id: "cmd-commit", tool: "git_commit_push", status: "complete", summary: commitResult }))
@@ -221,7 +231,7 @@ export async function routeMessage(
               const cmd = parts[0] // status | start | restart | stop
               const name = parts[1] || "" // venue-staff, entry, bridge, etc.
               try {
-                const cmdStr = name ? `bash scripts/sidecar.sh ${cmd} ${name} 2>&1` : `bash scripts/sidecar.sh status 2>&1`
+                const cmdStr = name ? `bash scripts/sidecar.sh ${plainWords(cmd)} ${plainWords(name)} 2>&1` : `bash scripts/sidecar.sh status 2>&1`
                 const output = execSync(cmdStr, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 30000, maxBuffer: 512 * 1024 })
                 send(JSON.stringify({ type: "tool_result", id: "cmd-sidecar", tool: "sidecar_manager", status: "complete", summary: `Sidecar ${cmd}${name ? " " + name : ""}:\n${output}` }))
               } catch (err) {
@@ -253,7 +263,7 @@ export async function routeMessage(
             case "bridge": {
               const bridgeAction = (action.commandArgs || "status").trim().toLowerCase()
               try {
-                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run validator:${bridgeAction === "start" ? "sepolia" : bridgeAction} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 120000, maxBuffer: 512 * 1024 })
+                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run validator:${bridgeAction === "start" ? "sepolia" : plainWords(bridgeAction)} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 120000, maxBuffer: 512 * 1024 })
                 send(JSON.stringify({ type: "tool_result", id: "cmd-bridge", tool: "bridge_validator", status: "complete", summary: `Bridge ${bridgeAction}:\n${output}` }))
               } catch (err) {
                 send(JSON.stringify({ type: "tool_result", id: "cmd-bridge", tool: "bridge_validator", status: "error", summary: `Bridge command failed: ${(err as Error).message}` }))
@@ -263,8 +273,9 @@ export async function routeMessage(
 
             case "solidity": {
               const solAction = (action.commandArgs || "compile").trim().toLowerCase()
+              if (solAction.includes("deploy") && !(await approve("deploy_contract", `Run the contract script "${solAction}"?`))) return
               try {
-                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run ${solAction} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
+                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run ${plainWords(solAction)} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
                 send(JSON.stringify({ type: "tool_result", id: "cmd-solidity", tool: "solidity_cli", status: "complete", summary: `Solidity ${solAction}:\n${output}` }))
               } catch (err) {
                 send(JSON.stringify({ type: "tool_result", id: "cmd-solidity", tool: "solidity_cli", status: "error", summary: `Solidity command failed: ${(err as Error).message}` }))
@@ -274,8 +285,9 @@ export async function routeMessage(
 
             case "verify": {
               const verArgs = (action.commandArgs || "").trim()
+              if (!(await approve("verify_contract", `Publish contract verification for "${verArgs || "latest"}"?`))) return
               try {
-                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run verify:${verArgs || "latest"} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
+                const output = execSync(`cd "${WORKSPACE_ROOT}/solidity" && npm run verify:${plainWords(verArgs) || "latest"} 2>&1`, { cwd: WORKSPACE_ROOT, encoding: "utf-8", timeout: 300000, maxBuffer: 10 * 1024 * 1024 })
                 send(JSON.stringify({ type: "tool_result", id: "cmd-verify", tool: "verify_contract", status: "complete", summary: `Verification:\n${output}` }))
               } catch (err) {
                 send(JSON.stringify({ type: "tool_result", id: "cmd-verify", tool: "verify_contract", status: "error", summary: `Verification failed: ${(err as Error).message}` }))
@@ -486,6 +498,7 @@ export async function routeMessage(
     const result = await gitStatus(WORKSPACE_ROOT)
     send(JSON.stringify({ type: "tool_result", id: "4", tool: "git_status", status: "complete", summary: result }))
   } else if (hasWord("deploy") || hasWord("release") || hasWord("publish")) {
+    if (!(await approve("trigger_deploy", "Commit all changes, push them and deploy to production?"))) return
     send(JSON.stringify({ type: "tool_call", id: "5", tool: "git_commit_push", status: "running", summary: "Committing and pushing..." }))
     const gitResult = await gitCommitPush(content, WORKSPACE_ROOT, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "5", tool: "git_commit_push", status: "complete", summary: gitResult }))
@@ -511,6 +524,7 @@ export async function routeMessage(
     const result = await assignTask(content, STARGUARD_BASE, send)
     send(JSON.stringify({ type: "tool_result", id: "10", tool: "assign_task", status: "complete", summary: result }))
   } else if (hasWord("rollback") || lower.includes("undo deploy") || hasWord("revert")) {
+    if (!(await approve("rollback_deploy", "Discard the last commit, force-push and redeploy?"))) return
     send(JSON.stringify({ type: "tool_call", id: "11", tool: "rollback_deploy", status: "running", summary: "Rolling back deploy..." }))
     const result = await rollbackDeploy(send)
     send(JSON.stringify({ type: "tool_result", id: "11", tool: "rollback_deploy", status: "complete", summary: result }))

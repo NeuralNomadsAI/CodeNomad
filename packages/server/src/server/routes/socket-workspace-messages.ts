@@ -8,6 +8,7 @@ import { bridge } from "./nomadworks-bridge"
 import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { handleOrchestrateMessage } from "./tokidapp-orchestrate"
 import { resolveApproval, submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
+import { approveDestructive } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { resolvePrompt } from "../../plugins/tokidapp/concierge/interactive-session"
 
 /** What a connected chat or voice socket keeps between messages. */
@@ -88,7 +89,12 @@ export function handleWorkspaceMessage(ctx: SocketContext, msg: any): boolean {
 
   if (msg.type === "deploy" && msg.commitMsg) {
     ;(async () => {
-      const gitResult = await gitCommitPush(msg.commitMsg, WORKSPACE_ROOT, STARGUARD_BASE, (outgoing) => socketRef.send(outgoing))
+      const question = `Commit all changes as "${msg.commitMsg}", push them and deploy to production?`
+      if (!(await approveDestructive("trigger_deploy", question, (outgoing) => socketRef.send(outgoing)))) {
+        socketRef.send(JSON.stringify({ type: "deploy_status", status: "cancelled", commitMsg: msg.commitMsg }))
+        return
+      }
+      const gitResult = await gitCommitPush(String(msg.commitMsg), WORKSPACE_ROOT, STARGUARD_BASE, (outgoing) => socketRef.send(outgoing))
       socketRef.send(JSON.stringify({ type: "deploy_status", status: "committed", commitMsg: msg.commitMsg, commitHash: gitResult }))
 
       const deployResult = await triggerVercelDeploy(WORKSPACE_ROOT, (outgoing) => socketRef.send(outgoing))

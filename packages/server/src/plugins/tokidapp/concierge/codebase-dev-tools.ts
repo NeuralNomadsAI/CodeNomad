@@ -1,4 +1,4 @@
-import { execSync } from "child_process"
+import { execFileSync, execSync } from "child_process"
 import { fileURLToPath } from "url"
 import { formatSearchResult, searchText } from "./text-search.js"
 import * as fs from "fs"
@@ -248,10 +248,11 @@ export async function gitCommitPush(
     const diff = await captureGitDiff(workspaceRoot)
     const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: workspaceRoot, encoding: "utf-8" }).trim()
     execSync("git add -A", { cwd: workspaceRoot, encoding: "utf-8" })
-    execSync(`git commit -m "${commitMsg.replace(/"/g, '\\"')}"`, { cwd: workspaceRoot, encoding: "utf-8" })
+    // No shell: the message comes from users and models
+    execFileSync("git", ["commit", "-m", commitMsg], { cwd: workspaceRoot, encoding: "utf-8" })
 
     if (send) send(JSON.stringify({ type: "stream", delta: "Pushing to remote..." }))
-    execSync(`git push origin ${branch}`, { cwd: workspaceRoot, encoding: "utf-8", timeout: 30000 })
+    execFileSync("git", ["push", "origin", branch], { cwd: workspaceRoot, encoding: "utf-8", timeout: 30000 })
 
     const hash = execSync("git rev-parse HEAD", { cwd: workspaceRoot, encoding: "utf-8" }).trim()
 
@@ -417,12 +418,22 @@ export async function runTypeCheck(
 
 // ── Git Branch ───────────────────────────────────────────────────
 
+/** Throws unless `name` is a valid branch name, which also rules out git options such as "-f". */
+function assertBranchName(name: string, cwd: string): void {
+  try {
+    execFileSync("git", ["check-ref-format", `refs/heads/${name}`], { cwd, stdio: "ignore" })
+    if (!name.startsWith("-")) return
+  } catch { /* reported below */ }
+  throw new Error(`"${name}" is not a valid branch name`)
+}
+
 export async function gitBranchAction(
   action: string,
   branchName: string | undefined,
   workspaceRoot: string,
 ): Promise<string> {
   try {
+    if (branchName) assertBranchName(branchName, workspaceRoot)
     switch (action) {
       case "list": {
         const branches = execSync("git branch", { cwd: workspaceRoot, encoding: "utf-8" })
@@ -438,19 +449,20 @@ export async function gitBranchAction(
 
       case "create": {
         if (!branchName) return "Branch name required for create action."
-        execSync(`git checkout -b "${branchName}"`, { cwd: workspaceRoot, encoding: "utf-8" })
+        execFileSync("git", ["checkout", "-b", branchName], { cwd: workspaceRoot, encoding: "utf-8" })
         return `✅ Created and switched to branch: \`${branchName}\``
       }
 
       case "switch": {
         if (!branchName) return "Branch name required for switch action."
-        execSync(`git checkout "${branchName}"`, { cwd: workspaceRoot, encoding: "utf-8" })
+        // "--": never fall back to reverting files that share the name
+        execFileSync("git", ["checkout", branchName, "--"], { cwd: workspaceRoot, encoding: "utf-8" })
         return `✅ Switched to branch: \`${branchName}\``
       }
 
       case "delete": {
         if (!branchName) return "Branch name required for delete action."
-        execSync(`git branch -d "${branchName}"`, { cwd: workspaceRoot, encoding: "utf-8" })
+        execFileSync("git", ["branch", "-d", branchName], { cwd: workspaceRoot, encoding: "utf-8" })
         return `✅ Deleted branch: \`${branchName}\``
       }
 

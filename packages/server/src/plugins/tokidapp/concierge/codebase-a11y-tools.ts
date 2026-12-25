@@ -1,6 +1,19 @@
-import { execSync } from "child_process"
+import { execFileSync } from "child_process"
 import * as fs from "fs"
 import * as path from "path"
+
+/** Run an npx tool on a web page without a shell. These tools exit non-zero when they find problems. */
+function runPageTool(tool: string, url: string, args: string[], cwd: string, timeout: number): string {
+  const { protocol, href } = new URL(url)
+  if (protocol !== "http:" && protocol !== "https:") throw new Error("Only http and https URLs can be checked")
+  try {
+    return execFileSync("npx", [tool, href, ...args], {
+      cwd, timeout, encoding: "utf-8", maxBuffer: 10 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
+    })
+  } catch (err) {
+    return String((err as { stdout?: string }).stdout ?? "")
+  }
+}
 
 // ── Accessibility Testing Tools ──────────────────────────────────
 
@@ -12,9 +25,12 @@ export async function runA11yAudit(
   if (send) send(JSON.stringify({ type: "stream", delta: "Running accessibility audit..." }))
 
   try {
-    const output = execSync(
-      `npx lighthouse "${url}" --quiet --output=json --only-categories=accessibility --chrome-flags="--headless --no-sandbox" 2>/dev/null || true`,
-      { cwd: workspaceRoot, encoding: "utf-8", maxBuffer: 10 * 1024 * 1024, timeout: 60000 },
+    const output = runPageTool(
+      "lighthouse",
+      url,
+      ["--quiet", "--output=json", "--only-categories=accessibility", "--chrome-flags=--headless --no-sandbox"],
+      workspaceRoot,
+      60000,
     )
 
     // Parse the lighthouse JSON output
@@ -58,10 +74,7 @@ export async function checkA11yScan(
   if (send) send(JSON.stringify({ type: "stream", delta: "Scanning for accessibility violations..." }))
 
   try {
-    const output = execSync(
-      `npx axe "${url}" --show-errors 2>/dev/null || true`,
-      { cwd: workspaceRoot, encoding: "utf-8", maxBuffer: 10 * 1024 * 1024, timeout: 30000 },
-    )
+    const output = runPageTool("axe", url, ["--show-errors"], workspaceRoot, 30000)
 
     // Parse axe JSON output (look for JSON block)
     const jsonMatch = output.match(/\{"violations":\[[\s\S]*?"inapplicable":\[[\s\S]*?\]\}/)

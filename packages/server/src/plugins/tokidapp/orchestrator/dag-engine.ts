@@ -456,7 +456,7 @@ function resolveDependents(
 
 async function routeToTool(toolName: string, input: Record<string, unknown>, nodeTitle: string, ctx: DAGContext): Promise<string> {
   // These mirror the tools from the existing tokidapp.ts routeMessage
-  const { execSync } = await import('child_process')
+  const { execFileSync, execSync } = await import('child_process')
   const WORKSPACE_ROOT = process.env.CLI_WORKSPACE_ROOT || process.cwd()
 
   switch (toolName) {
@@ -464,16 +464,8 @@ async function routeToTool(toolName: string, input: Record<string, unknown>, nod
       const query = (input.query as string) || ''
       const keywords = query.replace(/investigate|find|search/gi, '').trim().split(/\s+/).filter(Boolean)
       if (keywords.length === 0) return 'Please provide search keywords.'
-      try {
-        const pattern = keywords.join('|')
-        const results = execSync(
-          `rg -l -i "${pattern}" --type ts --type tsx --type css --glob '!node_modules' --glob '!.next' --glob '!public/codenomad' 2>/dev/null | head -20`,
-          { cwd: WORKSPACE_ROOT, encoding: 'utf-8', maxBuffer: 1024 * 1024 },
-        )
-        const files = results.trim().split('\n').filter(Boolean)
-        if (files.length === 0) return `No files found for: ${keywords.join(', ')}`
-        return `Found ${files.length} file(s):\n${files.map((f) => `- ${f}`).join('\n')}`
-      } catch { return 'Search failed.' }
+      const { investigateCodebase } = await import('../concierge/codebase-dev-tools.js')
+      return await investigateCodebase(keywords.join(' '), WORKSPACE_ROOT)
     }
 
     case 'run_tests': {
@@ -523,9 +515,10 @@ async function routeToTool(toolName: string, input: Record<string, unknown>, nod
     case 'commit_push': {
       const msg = (input.commitMsg as string) || 'Auto-commit from orchestrator'
       execSync('git add -A', { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
-      execSync(`git commit -m "${msg.replace(/"/g, '\\"')}"`, { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
+      // No shell: the message comes from users and models
+      execFileSync('git', ['commit', '-m', msg], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
       const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
-      execSync(`git push origin ${branch}`, { cwd: WORKSPACE_ROOT, encoding: 'utf-8', timeout: 30000 })
+      execFileSync('git', ['push', 'origin', branch], { cwd: WORKSPACE_ROOT, encoding: 'utf-8', timeout: 30000 })
       const hash = execSync('git rev-parse HEAD', { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
       return `Committed and pushed: ${hash.slice(0, 7)} on ${branch}`
     }

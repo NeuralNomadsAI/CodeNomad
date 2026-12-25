@@ -16,13 +16,14 @@ export async function rollbackToPreviousCommit(
   triggerRedeploy = false,
 ): Promise<RollbackResult> {
   try {
-    const { execSync } = await import('child_process')
+    const { execFileSync, execSync } = await import('child_process')
     const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
     const prevHash = execSync('git rev-parse HEAD~1', { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
-    const prevMsg = execSync(`git log --oneline -1 ${prevHash}`, { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
+    const prevMsg = execFileSync('git', ['log', '--oneline', '-1', prevHash], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' }).trim()
 
-    execSync(`git reset --hard ${prevHash}`, { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
-    execSync(`git push origin ${branch} --force`, { cwd: WORKSPACE_ROOT, encoding: 'utf-8', timeout: 30000 })
+    execFileSync('git', ['reset', '--hard', prevHash], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
+    // No shell: git allows shell syntax such as $(...) in branch names
+    execFileSync('git', ['push', 'origin', branch, '--force'], { cwd: WORKSPACE_ROOT, encoding: 'utf-8', timeout: 30000 })
 
     const result: RollbackResult = {
       success: true,

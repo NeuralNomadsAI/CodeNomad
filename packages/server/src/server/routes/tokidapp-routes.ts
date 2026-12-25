@@ -10,6 +10,7 @@ import { gitCommitPush, triggerVercelDeploy } from "../../plugins/tokidapp/conci
 import os from "os"
 import path from "path"
 import { resolveVoiceWsUrl } from "../../lib/tokidapp/voice-ws-url"
+import { isDestructiveVoiceTool } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import { submitApprovalDecision } from "../../plugins/tokidapp/orchestrator/approval-queue"
 import { z } from "zod"
 
@@ -102,11 +103,17 @@ export function registerTokidappRoutes(app: FastifyInstance, starGuardJwtHandler
   // Deploy shortcut (HTTP POST, no WebSocket needed)
   const DeployBodySchema = z.object({
     commitMsg: z.string().min(1),
+    // Nobody can be asked over HTTP, so the caller states that a person approved this deploy
+    approved: z.boolean().optional(),
   })
 
   app.post("/api/tokidapp/deploy", async (request, reply) => {
     try {
       const body = DeployBodySchema.parse(request.body ?? {})
+      if (!body.approved && isDestructiveVoiceTool("trigger_deploy")) {
+        reply.code(403)
+        return { error: "This commits, pushes and deploys to production. Send approved: true once a person has approved it." }
+      }
       const send = (msg: string) => {} // no-op for HTTP path
       const gitResult = await gitCommitPush(body.commitMsg, WORKSPACE_ROOT, STARGUARD_BASE, send)
       const deployResult = await triggerVercelDeploy(WORKSPACE_ROOT, send)

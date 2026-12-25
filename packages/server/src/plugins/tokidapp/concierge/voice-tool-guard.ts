@@ -3,6 +3,7 @@
  *
  * @module voice-tool-guard
  */
+import { askUserConfirm } from "./interactive-tools"
 
 /** DAG / voice tools that mutate repo, chain, or deployments without an approval UI. */
 const DESTRUCTIVE_VOICE_TOOLS: ReadonlySet<string> = new Set([
@@ -30,4 +31,18 @@ export function destructiveVoiceRefusal(toolName: string): string {
     `Refused destructive tool "${toolName}" on the voice path. ` +
     `Approve from the Orchestration tab, or set VOICE_ALLOW_DESTRUCTIVE=true to opt in.`
   )
+}
+
+/**
+ * Ask the client to confirm a destructive action and wait for the answer.
+ * No answer counts as a no. VOICE_ALLOW_DESTRUCTIVE=true skips the question.
+ */
+export async function approveDestructive(
+  toolName: string,
+  question: string,
+  send: (message: string) => void,
+): Promise<boolean> {
+  if (!isDestructiveVoiceTool(toolName)) return true
+  const { choice } = await askUserConfirm({ question, context: "approve" }, send)
+  return choice === "yes"
 }

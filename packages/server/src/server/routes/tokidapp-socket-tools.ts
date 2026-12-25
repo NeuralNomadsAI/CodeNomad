@@ -105,11 +105,11 @@ export function handleToolMessage({ socketRef }: SocketContext, msg: any): boole
 
         if (fs.existsSync(configPath)) {
           const config = JSON.parse(fs.readFileSync(configPath, "utf-8"))
-          if (mcpServer && config.mcp?.[mcpServer]?.url) {
-            mcpUrl = config.mcp[mcpServer].url
-          }
-          // If no specific mcpServer was specified, check opencode.json agent MCP refs
-          if (!mcpUrl) {
+          if (mcpServer) {
+            // A named server gets the call or nobody does: its params and token are not for others
+            mcpUrl = config.mcp?.[mcpServer]?.url ?? null
+            if (!mcpUrl) throw new Error(`MCP server "${mcpServer}" is not configured`)
+          } else {
             // Try tools section — specific tool definitions may point to MCP servers
             for (const [, val] of Object.entries(config.mcp || {})) {
               const entry = val as { url?: string }

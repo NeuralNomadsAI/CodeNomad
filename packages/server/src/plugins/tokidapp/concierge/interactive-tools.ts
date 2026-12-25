@@ -17,6 +17,7 @@
  * @module interactive-tools
  */
 
+import { randomUUID } from "crypto"
 import {
   createPrompt,
   type InteractivePromptOption,
@@ -26,12 +27,10 @@ import {
 
 // ── Shared Helpers ─────────────────────────────────────────────
 
-let promptCounter = 0
 
 function generatePromptId(context?: string): string {
-  promptCounter++
   const prefix = context ? context.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) : 'cf'
-  return `${prefix}_${Date.now()}_${promptCounter}`
+  return `${prefix}_${randomUUID()}`
 }
 
 function isTimeout(resp: InteractivePromptResponse): boolean {
