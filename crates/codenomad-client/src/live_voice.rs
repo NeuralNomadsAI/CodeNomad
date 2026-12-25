@@ -42,7 +42,8 @@ struct Wire<E> {
     connected: Option<E>,
     parse: Box<dyn Fn(&str) -> Option<E> + Send>,
     closed: fn(LiveVoiceCloseReason) -> E,
-    /// Holds a browser's messages until its socket opens, instead of dropping them.
+    /// Holds a browser's messages until its socket opens, instead of dropping them. Those still
+    /// queued when a dictation is cancelled are never sent.
     queue_until_open: bool,
 }
 
