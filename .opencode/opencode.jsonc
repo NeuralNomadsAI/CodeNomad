@@ -474,6 +474,11 @@
       "mode": "primary",
       "prompt": "{file:agent/web_developer.md}"
     },
+    "deep_research": {
+      "description": "Deep Research \u2014 answers a question from many sources (web and this codebase) and saves a cited report as task evidence",
+      "mode": "all",
+      "prompt": "{file:agent/deep_research.md}"
+    },
     "context-scout": {
       "mcp": ["starworld-main"],
       "description": "Discovers all relevant context files for a given domain",

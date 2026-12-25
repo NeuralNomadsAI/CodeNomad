@@ -279,7 +279,7 @@ export async function executeTool(
         }
       }
       case "nomadworks_invoke": {
-        const { intent, agentType = "developer", contextDescription = "", complexity = "standard" } = JSON.parse(argsStr)
+        const { intent, agentType: requestedAgent, track: requestedTrack, contextDescription = "", complexity = "standard" } = JSON.parse(argsStr)
         const sessionId = config.sessionId || `voice_${Date.now()}`
         const context: Record<string, unknown> = {}
         if (contextDescription) context.contextDescription = contextDescription
@@ -288,11 +288,13 @@ export async function executeTool(
 
         const result = await bridge.createTaskFile({
           intent,
-          agentType,
+          agentType: requestedAgent,
+          track: requestedTrack,
           context,
           complexity,
           sessionId,
         })
+        const { agentType, track } = result
 
         try {
           const userId = sessionId ? sessionId.replace(/^voice_/, "") : null
@@ -305,6 +307,7 @@ export async function executeTool(
                 status: "created",
                 title: intent.slice(0, 120),
                 agentType,
+                track,
                 complexity,
               }))
               bridge.watchTask(result.taskId, (msg) => socket.send(msg))
@@ -312,7 +315,7 @@ export async function executeTool(
           }
         } catch { /* non-critical */ }
 
-        return `NomadWorks task created: ${result.taskId} (${agentType}, ${complexity}). Task file: ${result.taskFilePath}.`
+        return `NomadWorks task created: ${result.taskId} (${agentType}, ${track}, ${complexity}). Task file: ${result.taskFilePath}.`
       }
       case "create_task": {
         const params = JSON.parse(argsStr)

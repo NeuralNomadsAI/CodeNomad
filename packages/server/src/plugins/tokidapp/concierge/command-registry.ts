@@ -118,6 +118,14 @@ export const AGENT_REGISTRY: AgentEntry[] = [
     isPrimary: false,
   },
 
+  // ── Research (Subagent) ──
+  {
+    name: "deep_research",
+    aliases: ["researcher", "research"],
+    role: "Multi-source web and codebase research with a cited report",
+    isPrimary: false,
+  },
+
   // ── Implementation Specialists (Subagent) ──
   {
     name: "developer",
@@ -391,6 +399,14 @@ export const COMMAND_REGISTRY: CommandEntry[] = [
     description: "Create, list, or manage tasks",
     usage: "/task <action> [args]",
     examples: ["/task list", "/task create Implement login", "/task close TASK-007"],
+  },
+  {
+    name: "deep-research",
+    aliases: ["research"],
+    category: "orchestration",
+    description: "Create a deep research task: many sources, one cited report",
+    usage: "/deep-research <question>",
+    examples: ["/deep-research How do local-first apps resolve sync conflicts"],
   },
   {
     name: "scr",

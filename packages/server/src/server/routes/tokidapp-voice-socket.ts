@@ -476,7 +476,8 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
             }
             const result = await bridge.createTaskFile({
               intent: msg.intent || "",
-              agentType: msg.agentType || "developer",
+              agentType: msg.agentType,
+              track: msg.track,
               context: (msg.context as Record<string, unknown>) || {},
               sessionId: starworldSessionId,
               complexity: msg.complexity as "tiny" | "standard" | "complex" | undefined,

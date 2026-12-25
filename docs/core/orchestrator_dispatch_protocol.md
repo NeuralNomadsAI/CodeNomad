@@ -24,10 +24,10 @@
 
 ```
 Client (TokiDAPP / voice / CLI)
-  │ WS: nomadworks_invoke {intent, agentType, sessionId}
+  │ WS: nomadworks_invoke {intent, agentType, track, sessionId}
   ▼
 nomadworks-bridge.createTaskFile()
-  ├─ idempotency cache: sessionId::intent → existing taskId (no dupes)
+  ├─ idempotency cache: sessionId::track::intent → existing taskId (no dupes)
   ├─ writes tasks/todo/TASK-<slug>.md (YAML frontmatter: task_id, agentType,
   │    complexity, track, slice, status: created, progress_*)
   └─ appends to tasks/current.md (## Bridge-Initiated Tasks)
@@ -90,7 +90,7 @@ Every transition is recorded **two ways**: (a) task-file frontmatter `status:` u
 task_id: TASK-YYYY-MM-DD-NNN-<slug>
 title: "<one line>"
 complexity: tiny | standard | complex
-track: implementation | investigation | spec
+track: implementation | investigation | spec | deep_research
 slice: foundation | core | logic | ui | polish | qa | docs
 status: created            # canonical vocabulary only — see nomadworks-bridge.ts STATUS_ALIASES
 assignee: <specialist-role>
@@ -106,6 +106,16 @@ progress_message: "<one line>"
 progress_pct: 0
 ---
 ```
+
+The allowed `track` values live in `packages/server/src/server/routes/nomadworks-task-tracks.ts`; the bridge refuses others.
+
+**`deep_research` track.** Owned by the `deep_research` agent (`.opencode/agent/deep_research.md`), which gathers from many sources and saves a cited report at `evidences/<task_id>/SUMMARY.md`. It changes no code, so it needs no `logs/` or `screenshots/` and may run next to an implementation task. Ways to start one:
+
+- In a CodeNomad session: `/deep-research <question>`, or pick the `deep_research` agent.
+- TokiDAPP chat: `/deep-research <question>` or `@deep_research <question>`; voice: ask for deep research.
+- Socket: `nomadworks_invoke` with `track: "deep_research"` (`agentType` may be left out).
+
+The last two create a task file, which a session then picks up (gap 1 in Section 1.3). Web search needs OpenCode's `websearch` tool (the OpenCode provider, or `OPENCODE_ENABLE_EXA=1`); without it the agent can only open pages it knows or is given, and the report says so.
 
 ### 2.5 Handover standard protocol (message format)
 

@@ -1,5 +1,6 @@
 import fs from "fs"
 import path from "path"
+import type { TaskTrack } from "./nomadworks-task-tracks"
 
 /** Root of the repository (set by environment or cwd). */
 const REPO_ROOT = process.env.CLI_WORKSPACE_ROOT || process.cwd()
@@ -229,8 +230,8 @@ export class ProgressEventBus {
 }
 
 // ── Idempotency Cache ─────────────────────────────────────────
-// key = `${sessionId}::${intent}` — avoids duplicate task files
-export const taskCache = new Map<string, { taskId: string; taskFilePath: string }>()
+// key = `${sessionId}::${track}::${intent}` — avoids duplicate task files
+export const taskCache = new Map<string, CreateTaskResult>()
 
 // ── Active Watchers ───────────────────────────────────────────
 // key = taskId — ensures at most one watcher per task
@@ -263,7 +264,10 @@ export type AgentProgressStage =
 
 export interface CreateTaskParams {
   intent: string
-  agentType: string
+  /** Defaults to the track's own agent (see `resolveTaskRouting`). */
+  agentType?: string
+  /** Type of work. Defaults to `implementation`, or to `deep_research` for the research agent. */
+  track?: TaskTrack
   context: Record<string, unknown>
   sessionId: string
   complexity?: "tiny" | "standard" | "complex"
@@ -301,6 +305,8 @@ export interface TaskStatus {
 
 export interface CreateTaskResult {
   taskId: string
+  track: TaskTrack
+  agentType: string
   taskFilePath: string
 }
 

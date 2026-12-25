@@ -1,5 +1,6 @@
 import { BRIDGE_SECTION, CURRENT_FILE, EVIDENCES_ROOT, TODO_DIR, isTerminalStatus, normalizeStatus, resolveTaskFile, taskCache } from "./nomadworks-bridge-model"
 import type { CreateTaskParams, CreateTaskResult, TaskLane, TaskStatus } from "./nomadworks-bridge-model"
+import { deepResearchCriteria, resolveTaskRouting } from "./nomadworks-task-tracks"
 import YAML from "yaml"
 import { apiPut } from "../../plugins/tokidapp/orchestrator/starguard-client"
 import crypto from "crypto"
@@ -64,13 +65,15 @@ export function parseTaskFile(content: string, taskId: string, lane?: TaskLane):
 
 /**
  * Create a NomadWorks task file from a WS orchestration request.
- * Idempotent: same intent+sessionId returns existing result.
+ * Idempotent: same intent+track+sessionId returns existing result.
  */
 export async function createTaskFile(params: CreateTaskParams): Promise<CreateTaskResult> {
-  const { intent, agentType, context, sessionId, complexity = "standard", initialStage, initialMessage, extraFrontmatter, cacheKeyOverride } = params
+  const { intent, context, sessionId, complexity = "standard", initialStage, initialMessage, extraFrontmatter, cacheKeyOverride } = params
+
+  const { track, agentType } = resolveTaskRouting(params)
 
   // Check idempotency cache first
-  const cacheKey = cacheKeyOverride || `${sessionId}::${intent}`
+  const cacheKey = cacheKeyOverride || `${sessionId}::${track}::${intent}`
   const cached = taskCache.get(cacheKey)
   if (cached) return cached
 
@@ -82,10 +85,11 @@ export async function createTaskFile(params: CreateTaskParams): Promise<CreateTa
   const taskFilePath = path.join(TODO_DIR, filename)
   const timestamp = new Date().toISOString()
 
-  // Derive acceptance criteria from context
+  // Derive acceptance criteria from context; deep research has its own
   const contextEntries = Object.entries(context)
-  const acLines =
-    contextEntries.length > 0
+  const acLines = track === "deep_research"
+    ? deepResearchCriteria(taskId).map((criterion, i) => `- AC-${i + 1}: ${criterion}`)
+    : contextEntries.length > 0
       ? contextEntries.map(([key, val], i) => `- AC-${i + 1}: ${key}: ${String(val)}`)
       : ["- AC-1: Implement the requested functionality"]
 
@@ -99,7 +103,7 @@ export async function createTaskFile(params: CreateTaskParams): Promise<CreateTa
     `agentType: ${agentType}`,
     `title: ${JSON.stringify(intent.slice(0, 120))}`,
     `complexity: ${complexity}`,
-    "track: implementation",
+    `track: ${track}`,
     "slice: core",
     `status: created`,
     `createdAt: ${timestamp}`,
@@ -155,7 +159,7 @@ export async function createTaskFile(params: CreateTaskParams): Promise<CreateTa
     }
   }
 
-  const result: CreateTaskResult = { taskId, taskFilePath }
+  const result: CreateTaskResult = { taskId, taskFilePath, track, agentType }
   taskCache.set(cacheKey, result)
   console.log(`[nomadworks-bridge] Created task ${taskId} at ${taskFilePath}`)
   return result

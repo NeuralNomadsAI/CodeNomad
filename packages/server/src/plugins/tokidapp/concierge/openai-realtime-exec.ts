@@ -440,7 +440,7 @@ export async function executeTool(
       }
 
       case "nomadworks_invoke": {
-        const { intent, agentType = "developer", contextDescription = "", complexity = "standard" } = JSON.parse(argsStr)
+        const { intent, agentType: requestedAgent, track: requestedTrack, contextDescription = "", complexity = "standard" } = JSON.parse(argsStr)
         const workspaceRoot = config.workspaceRoot
         const sessionId = config.sessionId || `voice_${Date.now()}`
 
@@ -452,11 +452,13 @@ export async function executeTool(
 
         const result = await bridge.createTaskFile({
           intent,
-          agentType,
+          agentType: requestedAgent,
+          track: requestedTrack,
           context,
           complexity,
           sessionId,
         })
+        const { agentType, track } = result
 
         // Fan every progress event out to two places: the UI socket (Evidence /
         // Causal tabs) and the live voice conversation. Previously only the UI
@@ -473,6 +475,7 @@ export async function executeTool(
               status: "created",
               title: intent.slice(0, 120),
               agentType,
+              track,
               complexity,
             }))
           }
@@ -492,7 +495,7 @@ export async function executeTool(
           )
         }
 
-        return `NomadWorks task created: ${result.taskId} (${agentType}, ${complexity}). Task file: ${result.taskFilePath}. I am monitoring it and will tell you when it progresses, blocks, or finishes. Evidence will appear in the Evidence Browser and Causal tabs once the task completes.`
+        return `NomadWorks task created: ${result.taskId} (${agentType}, ${track}, ${complexity}). Task file: ${result.taskFilePath}. I am monitoring it and will tell you when it progresses, blocks, or finishes. Evidence will appear in the Evidence Browser and Causal tabs once the task completes.`
       }
 
       // ── Voice Orchestrator Tools (Phase 1a + 1b) ──────────

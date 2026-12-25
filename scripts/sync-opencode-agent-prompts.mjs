@@ -135,6 +135,7 @@ const MANIFEST = [
 const NATIVE_PROMPTS = new Set([
   '.opencode/agent/codenomad_agent_runner.md',
   '.opencode/agent/web_developer.md',
+  '.opencode/agent/deep_research.md',
 ]);
 
 function sha256(buf) {

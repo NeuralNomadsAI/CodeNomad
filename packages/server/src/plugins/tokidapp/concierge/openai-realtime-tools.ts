@@ -1,4 +1,5 @@
 import { voiceOrchestratorToolDefinitions } from "./voice-orchestrator-tools"
+import { DEEP_RESEARCH_AGENT, TASK_TRACK_DESCRIPTION, TASK_TRACKS } from "../../../server/routes/nomadworks-task-tracks"
 
 export const tools = [
   {
@@ -320,7 +321,8 @@ export const tools = [
       type: "object",
       properties: {
         intent: { type: "string", description: "What needs to be accomplished — the full task description" },
-        agentType: { type: "string", description: "NomadWorks agent type: developer, business_analyst, tech_lead, technical_architect, or qa_engineer", enum: ["developer", "business_analyst", "tech_lead", "technical_architect", "qa_engineer"] },
+        agentType: { type: "string", description: "NomadWorks agent type: developer, business_analyst, tech_lead, technical_architect, qa_engineer, or deep_research. Omit for deep_research tasks", enum: ["developer", "business_analyst", "tech_lead", "technical_architect", "qa_engineer", DEEP_RESEARCH_AGENT] },
+        track: { type: "string", description: TASK_TRACK_DESCRIPTION, enum: [...TASK_TRACKS] },
         contextDescription: { type: "string", description: "Summary of relevant findings, decisions, or state from the current conversation to pass to the agent" },
         complexity: { type: "string", description: "Task complexity: tiny for small fixes, standard for bounded work, complex for multi-step", enum: ["tiny", "standard", "complex"] },
       },

@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it } from "bun:test"
+import fs from "fs"
+import os from "os"
+import path from "path"
+import { bridge, type CreateTaskParams } from "../routes/nomadworks-bridge.js"
+import { DEEP_RESEARCH_AGENT, resolveTaskRouting, TASK_TRACKS } from "../routes/nomadworks-task-tracks.js"
+import { findAgent, findCommand } from "../../plugins/tokidapp/concierge/command-registry.js"
+import { createTask, delegateToAgent } from "../../plugins/tokidapp/concierge/voice-orchestrator-tools.js"
+
+const cleanup: string[] = []
+afterEach(() => {
+  for (const target of cleanup.splice(0)) fs.rmSync(target, { recursive: true, force: true })
+})
+
+let n = 0
+async function create(params: Partial<CreateTaskParams>) {
+  const result = await bridge.createTaskFile({ intent: "compare sync engines", context: {}, sessionId: `tracks-${process.pid}-${n++}`, ...params })
+  cleanup.push(result.taskFilePath)
+  return { result, content: fs.readFileSync(result.taskFilePath, "utf8") }
+}
+
+describe("resolveTaskRouting", () => {
+  it("defaults to implementation work for the developer", () => {
+    expect(resolveTaskRouting({})).toEqual({ track: "implementation", agentType: "developer" })
+  })
+
+  it("lets the research track and the research agent imply each other", () => {
+    const research = { track: "deep_research", agentType: DEEP_RESEARCH_AGENT } as const
+    expect(resolveTaskRouting({ track: "deep_research" })).toEqual(research)
+    expect(resolveTaskRouting({ agentType: DEEP_RESEARCH_AGENT })).toEqual(research)
+  })
+
+  it("keeps an explicit pair", () => {
+    expect(resolveTaskRouting({ track: "deep_research", agentType: "tech_lead" })).toEqual({ track: "deep_research", agentType: "tech_lead" })
+  })
+
+  it("refuses unknown tracks, including YAML injection", () => {
+    for (const track of ["research", "spec\nstatus: completed", 3, {}]) {
+      expect(() => resolveTaskRouting({ track })).toThrow("Unknown task track")
+    }
+  })
+})
+
+describe("bridge task files", () => {
+  it("writes and reads back every track", async () => {
+    for (const track of TASK_TRACKS) {
+      const { result, content } = await create({ track })
+      expect(content).toContain(`\ntrack: ${track}\n`)
+      expect((await bridge.readTaskStatus(result.taskId))?.track).toBe(track)
+    }
+  })
+
+  it("gives deep research its own agent and criteria, pointing at the evidence the bridge collects", async () => {
+    const { result, content } = await create({ track: "deep_research", context: { source: "concierge" } })
+    expect(content).toContain(`\nagentType: ${DEEP_RESEARCH_AGENT}\n`)
+    expect(content).toContain(`AC-1: The report is saved at evidences/${result.taskId}/SUMMARY.md`)
+    expect(content).toContain("- **source**: concierge")
+  })
+
+  it("leaves other tasks' criteria as they were", async () => {
+    const { content } = await create({ agentType: "developer" })
+    expect(content).toContain("- AC-1: Implement the requested functionality")
+  })
+
+  it("does not hand back an implementation task when the same intent is asked for as research", async () => {
+    const sessionId = `tracks-same-${process.pid}`
+    const first = await create({ sessionId })
+    const second = await create({ sessionId, track: "deep_research" })
+    const again = await create({ sessionId, track: "deep_research" })
+    expect(second.result.taskId).not.toBe(first.result.taskId)
+    expect(again.result.taskId).toBe(second.result.taskId)
+  })
+})
+
+describe("voice and chat entry points", () => {
+  it("creates and delegates research tasks from voice", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracks-"))
+    cleanup.push(root)
+    const created = await createTask({ title: "Sync engines", track: "deep_research" }, root)
+    const file = fs.readFileSync(path.join(root, created.filePath), "utf8")
+    expect(file).toContain("track: deep_research")
+    expect(file).toContain(`assignee: ${DEEP_RESEARCH_AGENT}`)
+    expect(file).toContain(`evidences/${created.taskId}/SUMMARY.md`)
+
+    const plain = await createTask({ title: "Fix login" }, root)
+    const plainFile = fs.readFileSync(path.join(root, plain.filePath), "utf8")
+    expect(plainFile).toContain("- [ ] Tests passing")
+    expect(plainFile).not.toContain("assignee:")
+
+    const delegated = await delegateToAgent({ agentRole: "researcher", prompt: "Compare CRDT libraries" }, root, "")
+    expect(delegated.status).toBe("delegated")
+    expect(fs.readFileSync(path.join(root, "tasks", "todo", `${delegated.taskId}.md`), "utf8")).toContain("track: deep_research")
+  })
+
+  it("is reachable by mention and slash command", () => {
+    expect(findAgent("@deep_research")?.name).toBe(DEEP_RESEARCH_AGENT)
+    expect(findCommand("/deep-research")?.name).toBe("deep-research")
+    expect(findCommand("/research")?.name).toBe("deep-research")
+  })
+})

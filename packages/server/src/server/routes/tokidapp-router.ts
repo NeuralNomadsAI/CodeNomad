@@ -1,4 +1,5 @@
 import { AGENT_REGISTRY, findAgent, getCommandsByCategory } from "../../plugins/tokidapp/concierge/command-registry"
+import { DEEP_RESEARCH_AGENT } from "./nomadworks-task-tracks"
 import { STARGUARD_BASE, WORKSPACE_ROOT } from "./tokidapp-shared"
 import { assignTask, generateFeature, gitBranchAction, gitCommitPush, gitStatus, investigateCodebase, listTasks, readFileContent, rollbackDeploy, runA11yAudit, runLint, runTests, runTypeCheck, scheduleTask, spawnAgent, triggerVercelDeploy } from "../../plugins/tokidapp/concierge/codebase-tools"
 import { emitCausalGraphUpdate } from "./tokidapp-causal-graph"
@@ -119,6 +120,17 @@ export async function routeMessage(
               }
               send(JSON.stringify({ type: "tool_call", id: `cmd-dispatch-${targetAgent.name}`, tool: `dispatch_${targetAgent.name}`, status: "running", summary: `Dispatching to @${targetAgent.name}...` }))
               await handleAgentRouting(targetAgent.name, instruction, dbSessionId ?? null, send, taskWatchers)
+              return
+            }
+
+            case "research":
+            case "deep-research": {
+              const question = action.commandArgs?.trim()
+              if (!question) {
+                send(JSON.stringify({ type: "error", content: "Usage: /deep-research <question>" }))
+                return
+              }
+              await handleAgentRouting(DEEP_RESEARCH_AGENT, question, dbSessionId ?? null, send, taskWatchers)
               return
             }
 

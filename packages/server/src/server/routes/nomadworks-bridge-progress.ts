@@ -178,6 +178,7 @@ export function updateTaskProgress(
       agentType: (frontmatter.agentType as string) || "developer",
       sessionId: (frontmatter.sessionId as string) || "",
       complexity: frontmatter.complexity,
+      track: frontmatter.track,
       progress_stage: stage,
       progress_message: message,
       progress_pct: frontmatter.progress_pct,
