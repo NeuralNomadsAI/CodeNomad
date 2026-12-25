@@ -96,6 +96,18 @@ impl Remote {
     }
 }
 
+impl Remote {
+    /// A request in flight keeps the chosen server.
+    pub(in crate::settings) fn holds_server(&self) -> bool {
+        self.flight.is_some()
+            || self.starting.is_some()
+            || !self.detached_mutations.is_empty()
+            || self.telegram.has_write_in_flight()
+            || self.discord.has_write_in_flight()
+            || self.slack.has_write_in_flight()
+    }
+}
+
 impl ServerPicker for Remote {
     const KEY: &'static str = "remote-server";
 
@@ -104,13 +116,7 @@ impl ServerPicker for Remote {
     }
 
     fn choose(&mut self, prefs: &mut Preferences, target: Target) {
-        if self.flight.is_some()
-            || self.starting.is_some()
-            || !self.detached_mutations.is_empty()
-            || self.telegram.has_write_in_flight()
-            || self.discord.has_write_in_flight()
-            || self.slack.has_write_in_flight()
-        {
+        if self.holds_server() {
             self.server.dismiss_picker();
             return;
         }

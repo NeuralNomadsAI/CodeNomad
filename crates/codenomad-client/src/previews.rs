@@ -200,30 +200,38 @@ pub async fn create(
     host_page: bool,
 ) -> std::result::Result<PreviewSession, PreviewError> {
     let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
-    let response = backend
-        .client
-        .post(format!("{}{}", backend.base, route(backend)))
-        .json(&json!({
-            "sessionId": session_id.trim(),
-            "url": normalized,
-            "openPage": host_page,
-        }))
-        .send()
-        .await
-        .map_err(|_| PreviewError::RequestFailed(None))?;
-    let status = response.status();
-    if status == reqwest::StatusCode::NOT_FOUND {
+    let mut body = json!({ "sessionId": session_id.trim(), "url": normalized });
+    if host_page {
+        body["openPage"] = json!(true);
+    }
+    let (status, response) = loop {
+        let response = backend
+            .client
+            .post(format!("{}{}", backend.base, route(backend)))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| PreviewError::RequestFailed(None))?;
+        let status = response.status();
+        if status != reqwest::StatusCode::NOT_FOUND {
+            break (status, response);
+        }
         // The server hides the route itself; the local host's relay names the cause.
         let off = !backend.client.relayed()
             || read_json(response)
                 .await
                 .is_ok_and(|body| body["error"] == "previews_off");
-        return Err(if off {
-            PreviewError::Off
-        } else {
-            PreviewError::RequestFailed(Some(status.as_u16()))
-        });
-    }
+        if off {
+            return Err(PreviewError::Off);
+        }
+        // An older relay refuses a field it does not know.
+        if body
+            .as_object_mut()
+            .is_none_or(|body| body.remove("openPage").is_none())
+        {
+            return Err(PreviewError::RequestFailed(Some(status.as_u16())));
+        }
+    };
     if !status.is_success() {
         return Err(PreviewError::RequestFailed(Some(status.as_u16())));
     }

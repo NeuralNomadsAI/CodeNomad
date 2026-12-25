@@ -321,14 +321,19 @@ impl Holds {
         let windows: Vec<_> = {
             let now = Instant::now();
             let registry = self.registry.lock().unwrap();
-            let held =
-                registry.views.values().filter(|hold| hold.expires > now && hold.local && hold.session == session);
-            held.filter_map(|hold| Some((hold.workspace.clone(), hold.channel.clone()?))).collect()
+            let mut held: Vec<_> = registry
+                .views
+                .values()
+                .filter(|hold| hold.expires > now && hold.local && hold.session == session)
+                .collect();
+            held.sort_unstable_by_key(|hold| std::cmp::Reverse(hold.sequence));
+            held.into_iter().filter_map(|hold| Some((hold.workspace.clone(), hold.channel.clone()?))).collect()
         };
+        let deadline = Instant::now() + PAGE_WAIT;
         for (workspace, window) in windows {
             let params = json!({"sessionID": session, "workspaceIDs": [workspace]});
             // An agent's command may hold the window for a moment.
-            let shown = tokio::time::timeout(PAGE_WAIT, async {
+            let shown = tokio::time::timeout_at(deadline, async {
                 loop {
                     if let Ok(shown) = window.call("browser.probe", params.clone(), PAGE_WAIT).await {
                         return shown;
