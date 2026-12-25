@@ -72,11 +72,11 @@ impl ServerCertVerifier for Verifier {
     ) -> Result<ServerCertVerified, Error> {
         let key = key_of(leaf);
         if hex_digest(leaf.as_ref()) == self.pin.as_str() {
-            // The pin names these bytes, so they name the server's key.
-            if let Some(key) = &key {
-                self.pin.learn(key);
+            // The pin names these bytes, so their key is the server's, whatever was recalled.
+            if key.is_some() {
+                *self.pin.known_key() = key;
             }
-        } else if key.is_none() || key.as_deref() != self.pin.key() {
+        } else if key.is_none() || key != self.pin.key() {
             return Err(MISMATCH);
         }
         Ok(ServerCertVerified::assertion())

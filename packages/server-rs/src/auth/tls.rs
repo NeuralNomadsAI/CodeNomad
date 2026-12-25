@@ -1,7 +1,6 @@
 //! The HTTPS listener: supplied or locally issued certificates in the private `tls/` folder,
 //! connection admission and serving.
 use axum::Router;
-use codenomad_tls_pin::TlsPin;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::{
@@ -31,7 +30,7 @@ pub struct Listener {
     pub addresses: Vec<crate::host::addresses::NetworkAddress>,
     pub fingerprint: String,
     /// What a pairing link pins, for a generated certificate.
-    pin: Option<TlsPin>,
+    pin: Option<String>,
     pub ingress: bool,
 }
 pub use crate::auth_types::{Channel, https_only};
@@ -119,12 +118,7 @@ impl Listener {
         let digest = |der: &CertificateDer| format!("{:x}", Sha256::digest(der.as_ref()));
         let fingerprint = digest(&tls_material::leaf(&material.chain)?);
         let pin = match &material.paired {
-            Some(chain) => {
-                let leaf = tls_material::leaf(chain)?;
-                let pin = TlsPin::try_from(digest(&leaf))?;
-                pin.learn(&codenomad_tls_pin::key_of(&leaf).ok_or("Invalid TLS certificate")?);
-                Some(pin)
-            }
+            Some(chain) => Some(digest(&tls_material::leaf(chain)?)),
             None => None,
         };
         let builder = rustls::ServerConfig::builder();
@@ -151,7 +145,7 @@ impl Listener {
             ingress,
         })
     }
-    pub(super) fn pairing_pin(&self) -> Option<(TlsPin, Vec<String>)> {
+    pub(super) fn pairing_pin(&self) -> Option<(String, Vec<String>)> {
         self.pin.clone().map(|pin| {
             let origins =
                 self.direct_origins.iter().filter(|origin| !self.proxy_origins.contains(origin)).cloned().collect();

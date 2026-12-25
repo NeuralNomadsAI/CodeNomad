@@ -32,6 +32,10 @@ pub(super) struct Material {
     pub paired: Option<String>,
 }
 
+fn chain(leaf: &str, authority: &str) -> String {
+    format!("{}\n{authority}", leaf.trim_end())
+}
+
 pub(super) fn leaf(pem: &str) -> Result<CertificateDer<'static>, Failure> {
     Ok(CertificateDer::pem_slice_iter(pem.as_bytes()).next().transpose()?.ok_or("Certificate missing")?)
 }
@@ -109,6 +113,8 @@ fn kept_key(path: &Path) -> Result<(KeyPair, bool), Failure> {
             if let Ok(key) = KeyPair::from_pem(&pem) {
                 return Ok((key, false));
             }
+            // A new key is the only way to start; applications paired with the former one are cut.
+            eprintln!("TLS: {} holds no readable private key and is replaced", path.display());
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -123,10 +129,10 @@ pub(super) fn material(s: &Settings) -> Result<Material, Failure> {
     let [key, cert, ca] = s.files.clone();
     if key.is_some() || cert.is_some() || ca.is_some() {
         let cert = fs::read_to_string(cert.ok_or("TLS certificate missing")?)?;
-        let chain = ca.map(fs::read_to_string).transpose()?.unwrap_or_default();
+        let issuers = ca.map(fs::read_to_string).transpose()?.unwrap_or_default();
         return Ok(Material {
             key: fs::read_to_string(key.ok_or("TLS key missing")?)?,
-            chain: format!("{}\n{}", cert.trim_end(), chain),
+            chain: chain(&cert, &issuers),
             paired: None,
         });
     }
@@ -186,8 +192,8 @@ pub(super) fn material(s: &Settings) -> Result<Material, Failure> {
     }
     Ok(Material {
         key: fs::read_to_string(key_path)?,
-        chain: format!("{certificate}{ca}"),
-        paired: Some(format!("{}{ca}", first.as_deref().unwrap_or(&certificate))),
+        chain: chain(&certificate, &ca),
+        paired: Some(chain(first.as_deref().unwrap_or(&certificate), &ca)),
     })
 }
 

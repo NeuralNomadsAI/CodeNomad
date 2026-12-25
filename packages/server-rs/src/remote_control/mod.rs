@@ -202,9 +202,6 @@ impl Manager {
             None => origins.first().cloned().ok_or(cli_pair::NO_PAIR_SERVER)?,
         };
         let mut pairing = devices.issue_direct(&origin).map_err(|_| "Pairing unavailable")?;
-        if let Some(url) = pairing["url"].as_str() {
-            pairing["url"] = json!(codenomad_tls_pin::keyed_link(url, pairing["tlsKey"].as_str()));
-        }
         pairing["channel"] = json!("direct");
         if address.is_none() {
             pairing["otherOrigins"] = json!(&origins[1..]);

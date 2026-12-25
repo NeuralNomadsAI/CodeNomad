@@ -203,8 +203,18 @@ async fn pinned_profile_follows_the_server_key_and_refuses_another_on_relay() {
     let isolated = from_guest(&content.origin().ascii_serialization()).send().await.unwrap();
     assert_eq!(isolated.status(), Status::OK);
     assert_eq!(from_guest("null").send().await.unwrap().status(), Status::NOT_FOUND);
-    let stored = super::super::credentials::read_credential_file(&app).unwrap();
-    assert!(stored["servers"]["pinned"]["tlsKey"].is_string());
+    let mut stored = super::super::credentials::read_credential_file(&app).unwrap();
+    let taught = stored["servers"]["pinned"]["tlsKey"].clone();
+    assert!(taught.is_string());
+    // A wrong or null stored key is replaced by the one the pinned leaf shows.
+    for wrong in [json!("0".repeat(64)), Value::Null] {
+        stored["servers"]["pinned"]["tlsKey"] = wrong;
+        std::fs::write(super::super::credentials::credentials_path(&app), stored.to_string()).unwrap();
+        let again = connect.try_clone().unwrap().json(&json!({"expected":profile})).send().await.unwrap();
+        assert_eq!(again.status(), Status::OK);
+        let repaired = super::super::credentials::read_credential_file(&app).unwrap();
+        assert_eq!(repaired["servers"]["pinned"]["tlsKey"], taught);
+    }
     rotate.send(renewed).unwrap();
     assert_eq!(request.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
     rotate.send(replacement).unwrap();

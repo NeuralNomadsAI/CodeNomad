@@ -600,7 +600,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             origin: dest.scope(),
             skip_tls_verify: dest.skip,
             tls_pin: dest.tls_pin.clone(),
-            tls_key: dest.tls_pin.as_ref().and_then(|pin| pin.key()).map(str::to_owned),
+            tls_key: dest.tls_pin.as_ref().and_then(codenomad_tls_pin::TlsPin::key),
             server_id: target_identity.clone(),
             ssh_key: forward.as_deref().and_then(ssh::Tunnel::host_key).map(|key| URL_SAFE_NO_PAD.encode(key)),
             legacy_identity: saved.legacy_identity,

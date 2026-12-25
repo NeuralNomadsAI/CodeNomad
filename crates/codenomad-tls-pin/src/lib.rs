@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(try_from = "String", into = "String")]
 pub struct TlsPin {
     leaf: String,
-    key: Arc<OnceLock<String>>,
+    key: Arc<Mutex<Option<String>>>,
 }
 
 fn sha256_hex(value: &str) -> bool {
@@ -53,32 +53,24 @@ impl TlsPin {
         &self.leaf
     }
 
-    pub fn key(&self) -> Option<&str> {
-        self.key.get().map(String::as_str)
+    pub fn key(&self) -> Option<String> {
+        self.known_key().clone()
     }
 
-    /// Records the public key read from a verified leaf, a pairing link or this device's own
-    /// storage. The first one stays; anything but a SHA-256 is ignored.
+    /// Recalls the public key from this device's own storage. A key already known stays, and
+    /// anything but a SHA-256 is ignored.
     pub fn learn(&self, key: &str) {
         if sha256_hex(key) {
-            let _ = self.key.set(key.to_owned());
+            self.known_key().get_or_insert_with(|| key.to_owned());
         }
+    }
+
+    fn known_key(&self) -> MutexGuard<'_, Option<String>> {
+        self.key.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 pub const PAIRING_PIN_SEPARATOR: &str = "&tlsPin=";
-
-/// The link's query parameter naming the server's public key. Outside the fragment, which older
-/// applications read whole.
-pub const PAIRING_KEY_PARAMETER: &str = "tlsKey";
-
-/// `url#fragment` carrying the server's public key; unchanged without one.
-pub fn keyed_link(url: &str, key: Option<&str>) -> String {
-    match key.filter(|key| sha256_hex(key)) {
-        Some(key) => url.replacen('#', &format!("?{PAIRING_KEY_PARAMETER}={key}#"), 1),
-        None => url.to_owned(),
-    }
-}
 
 /// Split a bare pairing code and its optional pin. Malformed pins never become unpinned links.
 pub fn pairing_fragment(fragment: &str) -> Option<(&str, Option<TlsPin>)> {

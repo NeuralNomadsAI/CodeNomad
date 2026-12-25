@@ -138,14 +138,15 @@ pub(super) fn recall_key(app: &crate::App, pin: &TlsPin) {
     }
 }
 
-/// Stores the key a verified connection taught beside the pin of an already saved server.
+/// Stores the key a verified connection taught beside the pin of an already saved server, when the
+/// stored one differs.
 pub(super) fn remember_key(app: &crate::App, id: &str, dest: &Destination) {
     let Some(pin) = &dest.tls_pin else { return };
     let Some(key) = pin.key() else { return };
     let _locked = app.previews.owners.credentials.lock().unwrap();
     let Ok(mut stored) = read_credential_file(app) else { return };
     let Some(record) = stored["servers"].get_mut(id) else { return };
-    if record["tlsPin"] != pin.as_str() || record.get("tlsKey").is_some() {
+    if record["tlsPin"] != pin.as_str() || record["tlsKey"] == key.as_str() {
         return;
     }
     record["tlsKey"] = json!(key);

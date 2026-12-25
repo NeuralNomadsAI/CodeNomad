@@ -73,6 +73,14 @@ async fn shown(listener: &Listener, pin: &TlsPin, browser: bool) -> Option<Certi
     }
 }
 
+/// The pin a pairing link carries is that of the leaf applications are shown.
+async fn link_pin(listener: &Listener) -> String {
+    let pin = listener.pairing_pin().unwrap().0;
+    let leaf = shown(listener, &TlsPin::try_from(pin.clone()).unwrap(), false).await.unwrap();
+    assert_eq!(format!("{:x}", Sha256::digest(leaf.as_ref())), pin);
+    pin
+}
+
 #[tokio::test]
 async fn renewal_keeps_the_keys_and_what_paired_applications_know() {
     let dir = crate::shared::test_dir("tls-renewal");
@@ -81,6 +89,8 @@ async fn renewal_keeps_the_keys_and_what_paired_applications_know() {
         assert!(read(&dir, name).starts_with("-----BEGIN RSA PRIVATE KEY-----\n"));
     }
     let kept = keys(&dir);
+    let listener = Listener::open(settings(&dir, ""), &[]).await.unwrap();
+    assert_eq!(link_pin(&listener).await, pin_of(&read(&dir, "server-cert.pem")).as_str());
     // An installed leaf near its end, paired before applications stored the key.
     let former = sign_leaf(&dir, 2);
     let paired = pin_of(&former);
@@ -90,11 +100,11 @@ async fn renewal_keeps_the_keys_and_what_paired_applications_know() {
     assert_eq!(keys(&dir), kept);
     assert!(fresh(&renewed, LEAF_DAYS - 1, &["localhost".into()]));
     assert!(!fresh(&renewed, 825, &[]), "Safari's limit");
-    assert_eq!(listener.pairing_pin().unwrap().0, paired);
+    assert_eq!(link_pin(&listener).await, paired.as_str());
 
     // Not learned yet: shown the leaf it knows, whatever its date, and learns the key from it.
     assert_eq!(shown(&listener, &paired, false).await, Some(leaf(&former).unwrap()));
-    assert_eq!(paired.key(), listener.pairing_pin().unwrap().0.key());
+    assert_eq!(paired.key(), codenomad_tls_pin::key_of(&leaf(&renewed).unwrap()));
     // Learned: the long leaf is the same server. Without the key it is not.
     assert_eq!(shown(&listener, &paired, true).await, Some(leaf(&renewed).unwrap()));
     assert_eq!(shown(&listener, &pin_of(&former), true).await, None);
@@ -104,13 +114,13 @@ async fn renewal_keeps_the_keys_and_what_paired_applications_know() {
     assert_eq!(keys(&dir), kept);
     assert!(fresh(&read(&dir, "server-cert.pem"), LEAF_DAYS - 1, &["extra.example".into()]));
     assert_ne!(serial(&read(&dir, "server-cert.pem")), serial(&renewed));
-    assert_eq!(listener.pairing_pin().unwrap().0, paired);
+    assert_eq!(link_pin(&listener).await, paired.as_str());
 
     // Deleting the key is the deliberate renewal: another key, refused until paired again.
     fs::remove_file(dir.join("server-key.pem")).unwrap();
     let listener = Listener::open(settings(&dir, ""), &[]).await.unwrap();
     assert_ne!(keys(&dir).1, kept.1);
-    assert_eq!(listener.pairing_pin().unwrap().0, pin_of(&read(&dir, "server-cert.pem")));
+    assert_eq!(link_pin(&listener).await, pin_of(&read(&dir, "server-cert.pem")).as_str());
     assert_eq!(shown(&listener, &paired, false).await, None);
     assert_eq!(shown(&listener, &paired, true).await, None);
     let _ = fs::remove_dir_all(dir);
@@ -124,10 +134,12 @@ async fn after_a_renewal_the_application_and_a_browser_both_connect() {
     let former = sign_leaf(&dir, -1);
     let listener = Listener::open(settings(&dir, ""), &[]).await.unwrap();
     let origin = listener.origin.clone();
+    let pin = listener.pairing_pin().unwrap().0;
+    assert_eq!(pin, pin_of(&former).as_str());
     let reply = [(header::SET_COOKIE, "__Host-codenomad_device=renewal_test_token")];
     let router = Router::new().fallback(move || async move { reply });
     let clients = async {
-        let link = format!("{origin}/remote-pair#code&tlsPin={}", pin_of(&former).as_str());
+        let link = format!("{origin}/remote-pair#code&tlsPin={pin}");
         let link = parse_pairing_link(&link).unwrap();
         Backend::pair(&link).await.unwrap();
         assert!(link.tls_pin.unwrap().key().is_some());
@@ -143,6 +155,33 @@ async fn after_a_renewal_the_application_and_a_browser_both_connect() {
         _ = listener.serve(router, CancellationToken::new()) => panic!("The listener stopped"),
         () = clients => {}
     }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_pinned_leaf_corrects_a_wrong_recalled_key() {
+    let (dir, other) = (crate::shared::test_dir("tls-recalled"), crate::shared::test_dir("tls-impostor"));
+    let listener = Listener::open(settings(&dir, ""), &[]).await.unwrap();
+    let impostor = Listener::open(settings(&other, ""), &[]).await.unwrap();
+    let certificate = read(&dir, "server-cert.pem");
+    let pin = pin_of(&certificate);
+    pin.learn(&codenomad_tls_pin::key_of(&leaf(&read(&other, "server-cert.pem")).unwrap()).unwrap());
+    assert!(shown(&listener, &pin, false).await.is_some());
+    assert_eq!(pin.key(), codenomad_tls_pin::key_of(&leaf(&certificate).unwrap()));
+    assert_eq!(shown(&impostor, &pin, false).await, None);
+    let _ = (fs::remove_dir_all(dir), fs::remove_dir_all(other));
+}
+
+#[test]
+fn an_unreadable_key_is_replaced_and_a_read_error_is_not() {
+    let dir = crate::shared::test_dir("tls-unreadable");
+    material(&settings(&dir, "")).unwrap();
+    fs::write(dir.join("server-key.pem"), "truncated").unwrap();
+    material(&settings(&dir, "")).unwrap();
+    assert!(KeyPair::from_pem(&read(&dir, "server-key.pem")).is_ok());
+    fs::write(dir.join("server-key.pem"), [0xff_u8]).unwrap();
+    assert!(material(&settings(&dir, "")).is_err());
+    assert_eq!(fs::read(dir.join("server-key.pem")).unwrap(), [0xff_u8]);
     let _ = fs::remove_dir_all(dir);
 }
 
