@@ -50,13 +50,25 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
         })
         .flatten();
     let Some(local_path) = local else {
-        if external {
-            return false;
+        // This computer holds no such path: the reader asks the tab's server, whatever the click.
+        let path = worktree_path.or_else(|| {
+            let (_, native, host) = scope.as_ref()?;
+            local_link_path(href, Some((native.as_str(), host.as_str())))
+        });
+        if scope.zip(path).is_some_and(|((backend, _, host), path)| {
+            files::open_session_path_at(s, &backend, host, path, line_target)
+        }) {
+            return true;
         }
-        let (Some((backend, _, host)), Some(path)) = (scope, worktree_path) else {
-            return false;
-        };
-        return files::open_session_path_at(s, &backend, host, path, line_target);
+        let names_file = project_link_path(href).is_some()
+            || href
+                .trim()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"));
+        if names_file {
+            files::notify_open_failure(s, href.trim());
+        }
+        return names_file;
     };
     let is_file_url = local_file_url_path(href).is_some();
     let fallback = (!external && !is_file_url)
@@ -242,7 +254,13 @@ pub(super) fn help_for_scope(
         return Some(format!("{}\n{suffix}", display_path(&local)));
     }
     let (native, host) = scope?;
-    path_in_scope(native, host, href).map(|_| t("markdown.link.fileOpens").into())
+    let path = local_link_path(href, scope)?;
+    let opens = t("markdown.link.fileOpens");
+    Some(if path_in_scope(native, host, href).is_some() {
+        opens.into()
+    } else {
+        format!("{}\n{opens}", display_path(&path))
+    })
 }
 
 #[cfg(test)]

@@ -64,6 +64,18 @@ fn plain(ui: &mut Ui, href: &str, tx: &mut Tx) {
 /// The scope-relative path a link names: relative to the document's directory
 /// (Markdown semantics) and never outside the browsed directory.
 fn scoped_path(target: &Target, href: &str) -> Option<String> {
+    // A document outside the project links within its own drive or filesystem.
+    if codenomad_client::files::host_path(&target.directory, &target.path) {
+        let root_len = if crate::links::is_windows_drive(&target.path) {
+            3
+        } else {
+            1
+        };
+        let root = target.path.get(..root_len)?;
+        let parent = target.path.get(..target.path.rfind('/')?.max(root_len))?;
+        return crate::links::resolve_scoped(href, parent, root)
+            .map(|rest| format!("{root}{rest}"));
+    }
     let document_directory = target
         .path
         .rsplit_once('/')

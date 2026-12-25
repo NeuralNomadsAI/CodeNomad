@@ -1191,7 +1191,7 @@
   "markdown.codeBlock.wrap.disable": "Satır kaydırmayı devre dışı bırak",
   "markdown.codeBlock.wrap.enable": "Satır kaydırmayı etkinleştir",
   "markdown.copy": "Kopyala",
-  "markdown.link.fileOpens": "Dosya önizlemesinde açılır. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama bunu tarayıcınızda açar.",
+  "markdown.link.fileOpens": "Dosya önizlemesinde açılır.",
   "markdown.link.openMissing": "Bulunamadı: {path}",
   "markdown.link.pathOpens": "Dosya önizlemesi gösterebiliyorsa orada, aksi halde sisteminizle açılır. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama onu sisteminizle açar.",
   "markdown.link.previewOpens": "Web önizlemede açılır. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama bunu tarayıcınızda açar.",

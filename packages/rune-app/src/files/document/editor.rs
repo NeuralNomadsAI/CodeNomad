@@ -188,6 +188,10 @@ impl Editor {
     pub fn editable(&self) -> bool {
         self.active
             && (self.project.is_none() || self.native_project.is_some())
+            // The server writes project files only.
+            && self.key.as_ref().is_some_and(|key| {
+                !codenomad_client::files::host_path(&key.directory, &key.path)
+            })
             && self.draft.as_ref().is_some_and(|draft| {
                 let draft = lock(draft);
                 self.revision == draft.revision && (draft.original.is_some() || draft.recovered)
