@@ -1,6 +1,7 @@
 use super::*;
 use crate::files::test_http::{Http, wait};
 use crate::missions::view::mission_status_and_tone;
+use codenomad_client::missions::RunState;
 use rune_theme_codenomad::missions::StatusTone;
 use serde_json::json;
 
@@ -72,6 +73,32 @@ fn completed_pass_changes_identity_without_an_intermediate_active_snapshot() {
     assert_eq!(completed_tone(&state), StatusTone::Completed);
     state.select("m");
     assert_eq!(completed_tone(&state), StatusTone::Idle);
+}
+
+#[test]
+fn an_open_mission_newer_than_its_row_gives_the_state() {
+    let mut state = panel();
+    let mut row = summary("m", "Mission");
+    (row.revision, row.run_state) = (1, Some(RunState::Prepared));
+    state.summaries.push(row);
+    let label = |state: &Panel| {
+        crate::strings::with_locale("en", || {
+            mission_status_and_tone(state, "m", Status::Active, None).0
+        })
+    };
+    assert_eq!(label(&state), "Prepared");
+    state.detail.snapshot = Some(snapshot(
+        json!({"root": {
+            "id": "m", "projectID": "project", "projectCanonical": "/fixture",
+            "excerpt": "Fixture", "template": "custom", "status": "completed",
+            "coordinatorSessionId": "ses_fixture", "revision": 2
+        }}),
+        vec![],
+        vec![],
+    ));
+    assert_eq!(label(&state), "Completed");
+    state.summaries[0].revision = 3;
+    assert_eq!(label(&state), "Prepared");
 }
 
 #[test]
