@@ -15,4 +15,4 @@ pub(super) use policy::cors;
 pub(crate) use policy::{direct_sidecars_allowed, is_no_store_account_path};
 
 #[cfg(test)]
-use crate::{Shared, auth::Principal, auth::devices, auth::tls};
+use crate::{Shared, auth::devices, auth::tls};
