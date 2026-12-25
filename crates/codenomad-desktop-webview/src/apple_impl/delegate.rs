@@ -349,12 +349,19 @@ define_class!(
             self.emit_load_failed(web_view, navigation);
             #[cfg(target_os = "ios")]
             {
-                // Neither a cancelled load (-999) nor one the policy interrupted (102) is a
-                // failure. Without a page to keep, show the application's error.
-                if !matches!(error.code(), -999 | 102)
+                // Neither a cancelled load nor one the policy interrupted is a failure.
+                // Without a page to keep, show the application's error.
+                let interrupted = match error.code() {
+                    -999 => error.domain().to_string() == "NSURLErrorDomain",
+                    102 => error.domain().to_string() == "WebKitErrorDomain",
+                    _ => false,
+                };
+                if !interrupted
                     && let Some(inner) = self.ivars().inner.upgrade()
                     && let Ok(mut guard) = inner.try_borrow_mut()
                     && !guard.disposed
+                    && guard.navigation
+                        == navigation.map(|navigation| std::ptr::from_ref(navigation) as usize)
                     && !guard.shows_page
                 {
                     guard.push_event(WebViewEvent::InitFailed(
@@ -560,17 +567,21 @@ impl RuneWebViewDelegate {
         message: &NSString,
         reply: std::rc::Rc<Reply>,
     ) {
-        let asks = self.ivars().inner.upgrade().is_some_and(|inner| {
-            inner
-                .try_borrow()
-                .is_ok_and(|g| !g.disposed && !g.restricted && g.kind != ViewKind::OfflineHtml)
-        });
+        let Some(inner) = self.ivars().inner.upgrade() else {
+            return;
+        };
+        let asks = inner
+            .try_borrow()
+            .is_ok_and(|g| !g.disposed && !g.restricted && g.kind != ViewKind::OfflineHtml);
         if asks {
             let title = webview_url_string(web_view)
                 .as_deref()
                 .and_then(extract_origin)
                 .unwrap_or_default();
-            super::ios::present_dialog(kind, &title, message, reply);
+            let alert = super::ios::present_dialog(kind, &title, message, reply);
+            if let Ok(mut guard) = inner.try_borrow_mut() {
+                guard.dialog = alert.as_ref().map(objc2::rc::Weak::from_retained);
+            }
         }
     }
 

@@ -126,16 +126,28 @@ impl Drop for Reply {
     }
 }
 
-pub(super) fn present_dialog(kind: Dialog, title: &str, message: &NSString, reply: Rc<Reply>) {
-    let Some((window, _)) = rune_window() else {
-        return;
+/// Takes a dialog off screen with its view; once released, its reply answers as cancelled.
+pub(super) fn dismiss(alert: &AnyObject) {
+    // SAFETY: a live `UIAlertController` on the main thread; a dismissed one ignores this.
+    let _: () = unsafe {
+        msg_send![
+            alert,
+            dismissViewControllerAnimated: false,
+            completion: None::<&Block<dyn Fn()>>,
+        ]
     };
-    let (Some(alerts), Some(actions)) = (
-        AnyClass::get(c"UIAlertController"),
-        AnyClass::get(c"UIAlertAction"),
-    ) else {
-        return;
-    };
+}
+
+/// Returns the alert it built.
+pub(super) fn present_dialog(
+    kind: Dialog,
+    title: &str,
+    message: &NSString,
+    reply: Rc<Reply>,
+) -> Option<Retained<AnyObject>> {
+    let (window, _) = rune_window()?;
+    let alerts = AnyClass::get(c"UIAlertController")?;
+    let actions = AnyClass::get(c"UIAlertAction")?;
     let labels = LABELS.get();
     // SAFETY: documented UIKit calls on the main thread. UIKit copies the handler blocks, and no
     // block holds the alert, so it is released once dismissed.
@@ -152,8 +164,8 @@ pub(super) fn present_dialog(kind: Dialog, title: &str, message: &NSString, repl
                 &*alert,
                 addTextFieldWithConfigurationHandler: None::<&Block<dyn Fn(*mut AnyObject)>>,
             ];
-            let fields: Retained<AnyObject> = msg_send![&*alert, textFields];
-            let field = elements(&fields).next();
+            let fields: Option<Retained<AnyObject>> = msg_send![&*alert, textFields];
+            let field = fields.as_deref().and_then(|fields| elements(fields).next());
             if let Some(field) = &field {
                 let _: () = msg_send![&**field, setText: *initial];
             }
@@ -200,5 +212,6 @@ pub(super) fn present_dialog(kind: Dialog, title: &str, message: &NSString, repl
                 completion: None::<&Block<dyn Fn()>>,
             ];
         }
+        Some(alert)
     }
 }

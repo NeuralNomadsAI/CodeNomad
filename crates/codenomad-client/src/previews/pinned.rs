@@ -69,14 +69,21 @@ pub(super) async fn start(
     });
     tokio::spawn(scoped(until, async move {
         let slots = Arc::new(Semaphore::new(64));
+        // Attempts to take the port back since the last connection.
+        let mut rebinds = 0;
         loop {
             let accepted = listener.accept().await;
             let Ok((socket, _)) = accepted else {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 // iOS reclaims a suspended application's listening sockets: take the port back.
+                // A bridge that cannot ends, so that loads fail instead of waiting.
                 if cfg!(target_os = "ios") {
                     drop(listener);
                     listener = loop {
+                        rebinds += 1;
+                        if rebinds > 50 {
+                            return;
+                        }
                         if let Ok(listener) = TcpListener::bind(address).await {
                             break listener;
                         }
@@ -85,6 +92,7 @@ pub(super) async fn start(
                 }
                 continue;
             };
+            rebinds = 0;
             let Ok(slot) = slots.clone().try_acquire_owned() else {
                 continue;
             };

@@ -53,6 +53,9 @@ struct Inner {
     /// A page is on screen: `WKWebView` paints nothing when a load fails.
     #[cfg(target_os = "ios")]
     shows_page: bool,
+    /// The page dialog last shown, to take off screen with the view.
+    #[cfg(target_os = "ios")]
+    dialog: Option<objc2::rc::Weak<objc2::runtime::AnyObject>>,
     /// Cookies to delete when a SideCar view closes.
     #[cfg(target_os = "ios")]
     seeded_cookies: Vec<Retained<objc2_foundation::NSHTTPCookie>>,

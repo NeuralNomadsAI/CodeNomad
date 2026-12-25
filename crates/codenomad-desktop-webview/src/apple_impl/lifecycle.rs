@@ -35,7 +35,11 @@ use std::{
 
 /// Android's restricted views have no long-press menu.
 #[cfg(target_os = "ios")]
-const NO_LONG_PRESS_MENU: &str = "document.documentElement.style.webkitTouchCallout = 'none'";
+const NO_LONG_PRESS_MENU: &str = "(() => {
+    const off = () => document.documentElement?.style?.setProperty('-webkit-touch-callout', 'none')
+    off()
+    document.addEventListener('DOMContentLoaded', off)
+})()";
 
 impl PlatformWebView {
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
@@ -83,6 +87,8 @@ impl PlatformWebView {
             popups: Vec::new(),
             #[cfg(target_os = "ios")]
             shows_page: false,
+            #[cfg(target_os = "ios")]
+            dialog: None,
             #[cfg(target_os = "ios")]
             seeded_cookies: (config.kind == ViewKind::SideCar)
                 .then(|| cookies.clone())
@@ -425,15 +431,21 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "ios")]
         {
-            let cookies = self
+            let (cookies, dialog) = self
                 .inner
                 .try_borrow_mut()
                 .map(|mut guard| {
                     guard.disposed = true;
                     guard.pending_initial_url = None;
-                    std::mem::take(&mut guard.seeded_cookies)
+                    (
+                        std::mem::take(&mut guard.seeded_cookies),
+                        guard.dialog.take(),
+                    )
                 })
                 .unwrap_or_default();
+            if let Some(dialog) = dialog.and_then(|dialog| dialog.load()) {
+                super::ios::dismiss(&dialog);
+            }
             if !cookies.is_empty()
                 && let Some(webview) = &self.webview
             {
