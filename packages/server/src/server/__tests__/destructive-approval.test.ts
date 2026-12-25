@@ -233,6 +233,24 @@ describe("owner-only actions", () => {
     expect(sent.at(-1).summary).toContain("change.txt")
   })
 
+  test("guests cannot call MCP servers, by message or by voice", async () => {
+    fs.writeFileSync(path.join(workspace, "opencode.json"), JSON.stringify({ mcp: { HyperAgent: { url: "http://hyper/mcp" } } }))
+    const socket = new FakeSocket()
+    attachTokidappSocket(socket as any, "user-guest", false)
+    socket.sent = []
+    for (const mcpServer of ["HyperAgent", undefined]) socket.receive({ type: "tool_invoke", tool: "t", mcpServer })
+    await until(() => socket.sent.length === 2)
+    expect(socket.sent.map((m) => [m.type, m.status])).toEqual([["tool_result", "error"], ["tool_result", "error"]])
+    expect(socket.sent[0].summary).toContain("Only the owner")
+
+    const run = (sessionId: string) =>
+      executeTool("mcp__HyperAgent__t", "{}", { workspaceRoot: workspace, starguardBase: "http://sg", sessionId })
+    expect(await run(guest)).toContain("Only the owner")
+    expect(calls).toEqual([])
+    expect(await run("tokidapp_user-destructive")).not.toContain("Only the owner")
+    socket.emit("close")
+  })
+
   test("both voice tool runners refuse guests, and unknown sessions, file reading and branches", async () => {
     for (const run of [executeTool, executeDeepgramTool]) {
       for (const sessionId of [guest, undefined]) {

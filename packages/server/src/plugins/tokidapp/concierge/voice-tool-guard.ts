@@ -33,7 +33,9 @@ export const OWNER_ONLY_MESSAGE = "Only the owner of this CodeNomad can do that.
 
 /** Whether `toolName` is limited to owners. VOICE_ALLOW_DESTRUCTIVE does not lift this. */
 export function requiresOwner(toolName: string): boolean {
-  return DESTRUCTIVE_VOICE_TOOLS.has(toolName.trim()) || OWNER_TOOLS.has(toolName.trim())
+  const name = toolName.trim()
+  // MCP servers are the owner's, run with the owner's credentials and can do anything
+  return name.startsWith("mcp_") || DESTRUCTIVE_VOICE_TOOLS.has(name) || OWNER_TOOLS.has(name)
 }
 
 export const VOICE_ALLOW_DESTRUCTIVE = process.env.VOICE_ALLOW_DESTRUCTIVE?.trim() === "true"

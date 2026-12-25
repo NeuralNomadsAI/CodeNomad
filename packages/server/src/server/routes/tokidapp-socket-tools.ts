@@ -1,13 +1,14 @@
 /** ClickFlow prompts, workflow executions and MCP tool calls from the TokiDAPP socket. */
 import { WORKSPACE_ROOT } from "./tokidapp-shared"
 import { askUserConfirm, askUserPickMany, askUserPickOne, askUserSlider, askUserText } from "../../plugins/tokidapp/concierge/interactive-tools"
+import { OWNER_ONLY_MESSAGE } from "../../plugins/tokidapp/concierge/voice-tool-guard"
 import fs from "fs"
 import path from "path"
 import { processExecution } from "../../plugins/tokidapp/workflow-executor"
 import type { SocketContext } from "./socket-workspace-messages"
 
 /** Handles `msg` if it is a tool or prompt message; returns whether it was one. */
-export function handleToolMessage({ socketRef }: SocketContext, msg: any): boolean {
+export function handleToolMessage({ socketRef, isOwner }: SocketContext, msg: any): boolean {
   if (msg.type === "clickflow_prompt") {
     ;(async () => {
       const promptType = msg.promptType as string | undefined
@@ -88,6 +89,11 @@ export function handleToolMessage({ socketRef }: SocketContext, msg: any): boole
       const mcpServer = msg.mcpServer as string | undefined
       const params = (msg.params as Record<string, unknown>) || {}
       const toolId = `tool_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+
+      if (!isOwner) {
+        socketRef.send(JSON.stringify({ type: "tool_result", id: toolId, tool: toolName, status: "error", summary: OWNER_ONLY_MESSAGE }))
+        return
+      }
 
       // Send running status
       socketRef.send(JSON.stringify({
