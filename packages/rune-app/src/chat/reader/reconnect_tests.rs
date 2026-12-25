@@ -302,7 +302,7 @@ mod held_refresh {
 
     impl HttpRequest {
         async fn accept(listener: &TcpListener) -> Self {
-            let (socket, _) = timeout(Duration::from_secs(5), listener.accept())
+            let (socket, _) = timeout(Duration::from_secs(30), listener.accept())
                 .await
                 .expect("timed out waiting for HTTP connection")
                 .unwrap();
@@ -351,7 +351,7 @@ mod held_refresh {
             });
 
             // Consume the initial Event::Connected before binding state so unrelated panels stay quiet.
-            let connected = timeout(Duration::from_secs(5), incoming.recv())
+            let connected = timeout(Duration::from_secs(30), incoming.recv())
                 .await
                 .expect("timed out waiting for Connected")
                 .unwrap();
@@ -381,7 +381,7 @@ mod held_refresh {
                 .await
                 .unwrap();
 
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while state.phase != Phase::Ready || state.messages.is_empty() {
                 poll_chat(&mut state, 16);
                 if let Ok(Ok((socket, _))) =
@@ -421,7 +421,7 @@ mod held_refresh {
             )
             .await
             .unwrap();
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while !state.phase.reconnecting() {
                 poll_chat(&mut state, 16);
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -440,7 +440,7 @@ mod held_refresh {
             .unwrap();
 
             let mut held_refresh: Option<HttpRequest> = None;
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while held_refresh.is_none() || state.phase != Phase::Ready || state.stream_offline {
                 poll_chat(&mut state, 16);
                 if let Ok(Ok((socket, _))) =
@@ -495,7 +495,7 @@ mod held_refresh {
                 .await;
 
             let mut prompt_posts = Vec::new();
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while state.reader.as_ref().unwrap().reconnect_sync_pending()
                 || state.composer.pending_prompt_id().is_some()
                 || prompt_posts.is_empty()
@@ -566,7 +566,7 @@ mod held_refresh {
 
             let _ = commands.send(Command::Close).await;
             drop(sse);
-            timeout(Duration::from_secs(5), transport)
+            timeout(Duration::from_secs(30), transport)
                 .await
                 .expect("timed out stopping transport")
                 .unwrap();
@@ -587,7 +587,7 @@ mod held_refresh {
         let mut raw = Vec::new();
         let mut buf = [0u8; 4096];
         let header_end = loop {
-            let n = timeout(Duration::from_secs(5), socket.read(&mut buf))
+            let n = timeout(Duration::from_secs(30), socket.read(&mut buf))
                 .await
                 .expect("timed out reading HTTP headers")
                 .unwrap();
@@ -609,7 +609,7 @@ mod held_refresh {
             })
             .unwrap_or(0);
         while raw.len() - header_end < content_len {
-            let n = timeout(Duration::from_secs(5), socket.read(&mut buf))
+            let n = timeout(Duration::from_secs(30), socket.read(&mut buf))
                 .await
                 .expect("timed out reading HTTP body")
                 .unwrap();

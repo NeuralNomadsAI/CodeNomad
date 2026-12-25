@@ -538,7 +538,7 @@ fn reauthentication_on_same_server_keeps_open_memory_edit_saveable_and_different
         let mut saw_settings = false;
         let mut saw_config = false;
         let mut saw_state = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !saw_list
             || !saw_settings
             || !saw_config

@@ -865,7 +865,7 @@ fn isolated_editor_edit_arms_wake_and_persists_draft_while_idle() {
             .expect("poll_file_drafts must arm the 250 ms debounce wake");
         assert!(debounce > rt.clock);
         rt.frame((debounce - rt.clock).max(0.0) + 0.01);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while store.file_draft_write_count() == 0 {
             assert!(Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(5)).await;

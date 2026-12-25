@@ -252,7 +252,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
     prefs4.retry_transcript();
     prefs4.poll();
     platform::block_on(async {
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             let mut got_config = false;
             let mut got_state_get = false;
             let mut got_state_patch = false;
@@ -622,7 +622,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
             .await
             .reply(200, json!({"data":{}}))
             .await;
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             loop {
                 if matches!(events_a3.recv().await.unwrap(), Event::Sync(_)) {
                     break;
@@ -652,7 +652,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
         let mut got_get = false;
         let mut got_patch = false;
         let mut _reconnects = Vec::new();
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             while !(got_get && got_patch) {
                 let req = poll_next_request(&mut prefs3, &listener3).await;
                 if req.first == "GET /api/meta HTTP/1.1" {

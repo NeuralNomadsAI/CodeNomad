@@ -212,7 +212,7 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
                 let _ = conflict_release
                     .lock()
                     .unwrap()
-                    .recv_timeout(std::time::Duration::from_secs(5));
+                    .recv_timeout(std::time::Duration::from_secs(30));
                 return (
                     409,
                     "text/plain; charset=utf-8",

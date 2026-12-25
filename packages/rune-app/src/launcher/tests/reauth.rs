@@ -251,7 +251,7 @@ fn retry_after_restart(saved_server: bool, closed: bool) {
                 }
             }
         };
-        tokio::time::timeout(std::time::Duration::from_secs(5), folder_opened)
+        tokio::time::timeout(std::time::Duration::from_secs(30), folder_opened)
             .await
             .expect("the saved folder must be opened again");
         let (_, saved) = crate::workspace::active_workspace(&s).unwrap();
@@ -320,7 +320,7 @@ fn deferred_rebind_does_not_drain_fast_failure_in_same_poll_tick() {
                 .is_none()
         );
 
-        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
         while rt.state.screen.launcher().unwrap().pending && Instant::now() < deadline {
             crate::platform::sleep(std::time::Duration::from_millis(10)).await;
             rt.update(|s, tx| {

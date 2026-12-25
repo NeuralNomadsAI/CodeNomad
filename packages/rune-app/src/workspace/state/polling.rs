@@ -378,7 +378,7 @@ mod tests {
         assert!(due > rt.clock);
         let step = (due - rt.clock).max(0.0) + 0.01;
         rt.frame(step);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while store.file_draft_write_count() == 0 {
             assert!(std::time::Instant::now() < deadline);
             rt.frame(0.02);

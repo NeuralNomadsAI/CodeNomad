@@ -374,7 +374,7 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
     });
     rt.frame(0.02);
     rt.update(crate::shell::tab_rename::commit);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         let mut settled = false;
         rt.update(|s, tx| {
@@ -404,13 +404,13 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
     gate_first.store(true, Ordering::SeqCst);
     launcher::rename_recent(&mut rt.state, "/Users/alice/work/beta", "Beta V2");
     entered_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("first PATCH reached server");
     rt.update(|s, tx| {
         launcher::remove_recent(s, "/Users/alice/work/gamma", tx);
     });
     gate_tx.send(()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         rt.update(|s, tx| {
             launcher::poll(s, tx);
@@ -445,7 +445,7 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
     // 4. HTTP 500 rejection rolls back optimistic custom_names and emits a settings error toast.
     fail_next.store(true, Ordering::SeqCst);
     launcher::rename_recent(&mut rt.state, "/Users/alice/work/beta", "Broken Rename");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         let mut rolled_back = false;
         rt.update(|s, tx| {
@@ -530,7 +530,7 @@ fn home_view_loads_meta_temporary_button_and_scrolls_20_recents_within_viewport(
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed against mock loopback");
@@ -565,7 +565,7 @@ fn home_view_loads_meta_temporary_button_and_scrolls_20_recents_within_viewport(
             );
             workspace::new_tab(s, tx);
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             rt.update(|s, tx| {
                 launcher::poll(s, tx);

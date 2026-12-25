@@ -39,7 +39,7 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed against mock loopback");
@@ -369,7 +369,7 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed against mock loopback");

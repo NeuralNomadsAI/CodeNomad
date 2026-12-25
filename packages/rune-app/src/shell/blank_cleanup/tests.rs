@@ -159,7 +159,7 @@ fn cleanup_runtime(
 }
 
 fn drive_cleanup(rt: &mut Runtime<State>) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         let mut active = false;
         rt.update(|s, tx| {

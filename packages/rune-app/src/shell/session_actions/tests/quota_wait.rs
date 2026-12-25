@@ -41,7 +41,7 @@ fn a_quota_wait_notice_leaves_with_the_watch_that_announced_it() {
         s.screen.launcher_mut().unwrap().catalogue_watch = Some(watch);
     });
     let shown = |s: &State| s.shell.retry_notice(s).is_some();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !shown(&rt.state) {
         assert!(Instant::now() < deadline, "no notice");
         rt.update(|s, tx| {

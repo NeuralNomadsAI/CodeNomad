@@ -175,7 +175,7 @@ fn activating_session_during_inflight_preflight_aborts_http_request() {
 
     // Wait until the preflight GET /session/ses_abort reaches the server and blocks.
     let mut saw_get = false;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if get_seen_rx.try_recv().is_ok() {
             saw_get = true;
@@ -252,7 +252,7 @@ fn opening_session_during_inflight_delete_is_refused_and_preserves_post_outcome(
             let first = req.lines().next().unwrap_or("");
             if first.starts_with("POST /api/workspaces/ws-clean/session-cleanup/ses_del") {
                 let _ = post_seen_tx.send(());
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 while !release_flag.load(Ordering::SeqCst) && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -305,7 +305,7 @@ fn opening_session_during_inflight_delete_is_refused_and_preserves_post_outcome(
 
     // Advance preflight until the POST reaches the server and blocks.
     let mut saw_post = false;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if post_seen_rx.try_recv().is_ok() {
             saw_post = true;

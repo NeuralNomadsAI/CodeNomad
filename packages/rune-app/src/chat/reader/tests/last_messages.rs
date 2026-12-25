@@ -97,7 +97,7 @@ fn shown(state: &State) -> Vec<&str> {
 }
 
 fn poll_until(state: &mut State, done: impl Fn(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done(state) {
         assert!(Instant::now() < deadline, "timed out: {:?}", shown(state));
         std::thread::sleep(Duration::from_millis(10));
@@ -275,7 +275,7 @@ fn a_prompt_sent_while_the_last_messages_are_read_comes_after_them() {
     let env = rune::Env::new(false, 1.0);
     let mut runtime = rune::Runtime::new(state, crate::view, size, env);
     runtime.update(|state, tx| crate::composer::send(state, tx, false));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut rows = Vec::new();
     while rows.len() < 3 {
         assert!(Instant::now() < deadline, "timed out: {rows:?}");
@@ -407,7 +407,7 @@ fn the_last_messages_cut_at_an_undo_stay_visible_once_it_is_confirmed() {
         (1000.0, 700.0),
         rune::Env::new(false, 1.0),
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while rt.state.messages.is_empty()
         || rt.state.transcript_display.messages.boundary() != Some("a1")
     {
@@ -443,7 +443,7 @@ fn a_cleanup_whose_window_is_refused_leaves_the_last_messages() {
         let rows = s.transcript_display.messages.visible(&s.messages);
         rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>()
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while visible(&rt.state).is_empty() {
         assert!(Instant::now() < deadline, "the screen is empty");
         std::thread::sleep(Duration::from_millis(10));

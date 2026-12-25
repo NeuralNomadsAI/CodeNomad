@@ -68,7 +68,22 @@ fn reopened(in_background: bool) {
             let reader = rt.state.reader.as_ref().unwrap();
             reader.bookmark_at(rt.state.transcript_display.reading(), bounds)
         };
-        let saved = place(&rt);
+        // The wheel glide and layout settle can lag the frames above on a
+        // loaded builder. Capture the place only once it stops moving, as
+        // the reopened bind recaptures it at that later point.
+        let settle_deadline = Instant::now() + SETTLE_DEADLINE;
+        let mut saved = place(&rt);
+        let mut stable = 0;
+        while stable < 3 {
+            assert!(
+                Instant::now() < settle_deadline,
+                "the reading place did not settle"
+            );
+            frame(&mut rt, start).await;
+            let current = place(&rt);
+            stable = if current == saved { stable + 1 } else { 0 };
+            saved = current;
+        }
         let tab = crate::workspace::active_workspace(&rt.state)
             .unwrap()
             .0
@@ -126,8 +141,18 @@ fn reopened(in_background: bool) {
             assert!(Instant::now() < deadline, "the folder was not opened again");
             frame(&mut rt, start).await;
         }
-        for _ in 0..10 {
+        // `opened` is already true while the restored scroll is still
+        // deferred (`pending_scroll`); poll until the reader is back at the
+        // saved place and stays there, so a later jump still fails.
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        let mut steady = 0;
+        while steady < 10 {
+            assert!(
+                Instant::now() < deadline,
+                "the reader did not stay at the saved place"
+            );
             frame(&mut rt, start).await;
+            steady = if place(&rt) == saved { steady + 1 } else { 0 };
         }
         assert_eq!(rt.scroll_at_bottom("history"), Some(false));
         assert_eq!(place(&rt), saved);

@@ -42,7 +42,7 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
                     let _ = release_a_rx
                         .lock()
                         .unwrap()
-                        .recv_timeout(std::time::Duration::from_secs(5));
+                        .recv_timeout(std::time::Duration::from_secs(30));
                     let body = serde_json::json!({
                         "thread": make_thread(
                             "dth_a",

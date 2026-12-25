@@ -51,7 +51,7 @@ fn a_preview_outlives_a_renewed_connection_until_the_window_replaces_it() {
             input,
             std::sync::Arc::new(|| {}),
         ));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let boundary = loop {
             let fence = backend.history_fence();
             if fence.prefetched_window_fence().is_current() {

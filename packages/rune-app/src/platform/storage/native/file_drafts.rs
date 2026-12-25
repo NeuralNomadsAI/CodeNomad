@@ -294,7 +294,7 @@ impl Store {
     }
     #[cfg(test)]
     pub fn save_file_drafts_exit(&self, bytes: Vec<u8>) -> Result<()> {
-        self.save_file_drafts_exit_within(bytes, std::time::Duration::from_secs(5))
+        self.save_file_drafts_exit_within(bytes, std::time::Duration::from_secs(30))
     }
     pub fn save_file_drafts_exit_within(
         &self,

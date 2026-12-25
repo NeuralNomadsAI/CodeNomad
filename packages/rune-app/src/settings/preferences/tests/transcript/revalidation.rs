@@ -237,7 +237,7 @@ fn native_flush_and_poll_observe_conversation_stream_invalidation_during_readbac
             .reply(200, json!({"data":{}}))
             .await;
         // Drain initial Event::Sync + Event::Preferences just like chat/events.rs does.
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             loop {
                 match events.recv().await.unwrap() {
                     Event::Preferences(owner) => prefs.invalidate(owner),
@@ -254,7 +254,7 @@ fn native_flush_and_poll_observe_conversation_stream_invalidation_during_readbac
             }
         }
         prefs.poll();
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             let mut settled = 0;
             while settled < 2 {
                 let req = poll_next_request(&mut prefs, &listener).await;

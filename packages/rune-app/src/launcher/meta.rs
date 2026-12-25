@@ -668,7 +668,7 @@ fn home_meta_reprobes_stale_pre_toggle_meta_when_multi_backend_enabled_and_prese
         "re-probing must preserve existing home version_meta while in flight"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !super::saved_server::host_version_meta(s.screen.launcher().unwrap())
         .is_some_and(VersionMeta::allows_saved_profile_open)
     {

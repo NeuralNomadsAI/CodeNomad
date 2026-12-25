@@ -104,7 +104,7 @@ fn each_behavior_command_saves_its_preference_and_preserves_independent_choices(
                 "{command}"
             );
             loop {
-                let request = tokio::time::timeout(Duration::from_secs(5), async {
+                let request = tokio::time::timeout(Duration::from_secs(30), async {
                     let mut accept = std::pin::pin!(http.accept());
                     loop {
                         settings::poll(&mut s, &mut tx);

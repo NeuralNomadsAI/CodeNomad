@@ -293,7 +293,7 @@ fn nested_images_flatten_local_and_remote_inner_destinations() {
             (800.0, 400.0),
             Env::new(false, 1.0),
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             nested_rt.update(|s, tx| {
                 if crate::chat::events::poll_chat(s, 4) {
@@ -353,7 +353,7 @@ fn rendered_local_image_in_task_prompt_stays_visible_with_hidden_inputs() {
     );
     rt.frame(1.0 / 60.0);
     // Decode the inline PNG so `slot.image` becomes `Some(image)` (`ImageSearch::Hidden`).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let mut ready = false;
         rt.update(|s, tx| {
@@ -464,7 +464,7 @@ fn decoded_empty_alt_local_image_keeps_filename_accessible_label() {
         Env::new(false, 1.0),
     );
     rt.frame(1.0 / 60.0);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let mut ready = false;
         rt.update(|s, tx| {

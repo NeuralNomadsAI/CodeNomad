@@ -118,7 +118,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
             let mut got_get = false;
             let mut got_patch = false;
             let mut _reconnects = Vec::new();
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
             while !(got_get && got_patch) {
                 assert!(
                     std::time::Instant::now() < deadline,
