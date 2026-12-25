@@ -175,7 +175,9 @@ fn a_kept_agent_is_not_chosen_before_its_list_is_read_again() {
 
 #[test]
 fn a_kept_list_is_never_shown_under_another_folder() {
-    let (mut ui, ..) = reattached();
-    ui.sync_catalog_scope(true, Some("/other".into()), false);
-    assert!(ui.agents.is_empty(), "the list of another folder");
+    for folder in [Some("/other".into()), None] {
+        let (mut ui, ..) = reattached();
+        ui.sync_catalog_scope(true, folder, false);
+        assert!(ui.agents.is_empty(), "the list of another folder");
+    }
 }

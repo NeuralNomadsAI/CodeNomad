@@ -686,7 +686,7 @@ impl Ui {
         // Lists kept through a reattachment stay until the new read replaces them, under their
         // own folder only.
         let kept = self.lists_kept.take();
-        if dir_changed && (kept.is_none() || kept != catalog_dir) {
+        if kept.or_else(|| self.catalog_directory.clone()) != catalog_dir {
             self.models.clear();
             self.agents.clear();
             self.provider_names.clear();

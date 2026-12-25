@@ -64,6 +64,8 @@ struct Gates {
     changes: Arc<Mutex<Vec<String>>>,
     /// The host gives up bringing a server back.
     gone: Arc<std::sync::atomic::AtomicBool>,
+    /// The server refuses the sign-in of what would change a conversation.
+    refusing: Arc<std::sync::atomic::AtomicBool>,
     /// The conversations the server lists.
     listed: Arc<Mutex<Vec<&'static str>>>,
     /// Holds the folder a replaced server is asked to open again.
@@ -603,6 +605,10 @@ async fn ux_fixture(
                     && path.contains("/instance/api/session/")
                 {
                     gates.changes.lock().unwrap().push(line.into());
+                    if gates.refusing.load(std::sync::atomic::Ordering::SeqCst) {
+                        request.reply(401, json!({})).await;
+                        return;
+                    }
                 }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
                 let value = if path == "/api/workspaces" && restarted {

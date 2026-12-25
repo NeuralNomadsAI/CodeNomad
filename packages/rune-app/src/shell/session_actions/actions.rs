@@ -174,7 +174,7 @@ pub(super) fn destination(
     let (backend, project, _) = active_scope(s)?;
     let ready = !l.server_gone()
         && !l.lost_project(&project.id)
-        && folder == project.path
+        && codenomad_client::same_server_path(folder, &project.path)
         && (server.client.same_connection(&backend.client) || server.same_server(&backend))
         && read
             .iter()

@@ -92,7 +92,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             || !s.current_scope(scope)
             || current.as_ref().is_some_and(|(backend, project, _)| {
                 let (was, now) = (&server.client, &backend.client);
-                folder != project.path
+                !codenomad_client::same_server_path(folder, &project.path)
                     || !was.same_connection(now)
                         && (now.server_identity_mismatch()
                             || now
@@ -275,17 +275,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
                 changed = true;
             }
-            // A refusal signs the window out only from the connection it would still send to.
-            Ok(Err(true))
-                if (s.session_actions.rename.as_ref())
-                    .and_then(|d| destination(s, &d.server, &d.folder, &[]))
-                    .is_some_and(|(to, _)| to.client.same_connection(&sent.client)) =>
-            {
-                s.session_actions.rename = None;
-                unauthorized_backend = unauthorized_backend.or(Some(sent));
-                changed = true;
-            }
-            Ok(Err(_)) | Err(TryRecvError::Closed) => {
+            outcome @ (Ok(Err(_)) | Err(TryRecvError::Closed)) => {
+                // A refusal signs the window out only from the connection it would still send
+                // to. The name stays: the sign-in screen is what closes the dialog.
+                if matches!(outcome, Ok(Err(true)))
+                    && (s.session_actions.rename.as_ref())
+                        .and_then(|d| destination(s, &d.server, &d.folder, &[]))
+                        .is_some_and(|(to, _)| to.client.same_connection(&sent.client))
+                {
+                    unauthorized_backend = unauthorized_backend.or(Some(sent));
+                }
                 if let Some(d) = s.session_actions.rename.as_mut() {
                     d.submitting = false;
                     d.failed = true;

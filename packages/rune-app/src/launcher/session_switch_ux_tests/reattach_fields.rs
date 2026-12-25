@@ -903,3 +903,30 @@ fn a_bulk_deletion_is_never_dropped_by_a_reattachment() {
         });
     }
 }
+
+/// A local server that is stopping may refuse the sign-in before the window knows it is gone.
+#[test]
+fn a_refused_rename_keeps_the_name_typed() {
+    use crate::shell::session_actions::open_rename;
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let mut local = on_local_server(gates.clone()).await;
+        local.rt.update(|s, tx| {
+            open_rename(s, "ses-cold".into(), "Title".into(), None, tx);
+        });
+        local.rt.frame(1.0 / 60.0);
+        type_text(&mut local.rt, "New");
+        gates.refusing.store(true, Ordering::SeqCst);
+        local.rt.key(Key::Enter.into());
+        let says = |rt: &mut Runtime<State>| {
+            let error = Some(crate::strings::t("sessionList.rename.error"));
+            rt.elements().iter().any(|e| e.text.as_deref() == error)
+        };
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        while !says(&mut local.rt) {
+            assert!(Instant::now() < deadline, "the dialog or its error is gone");
+            frame(&mut local.rt, local.start).await;
+        }
+        assert!(local.rt.find("session-rename-input").is_some());
+    });
+}

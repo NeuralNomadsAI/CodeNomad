@@ -14,6 +14,9 @@ use rune_theme_codenomad::{catalogue, form_controls, layout, shell::dialogs as t
 fn covered(s: &State) -> bool {
     let reattaching = (s.screen.launcher())
         .is_some_and(|l| l.authentication_required && l.renewing_managed_session());
+    // Of what blocks, only the renewal itself is let through.
+    #[cfg(not(target_arch = "wasm32"))]
+    let reattaching = reattaching && !crate::chat::authentication::open(s);
     !reattaching && blocked_by_higher_modal(s)
 }
 
