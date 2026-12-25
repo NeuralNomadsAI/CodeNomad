@@ -377,11 +377,18 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
         fixture_favorites(s, &["ses_child", "ses_survivor"]);
-        let owner = s.workspace.as_ref().unwrap().active_key();
-        s.preview.owners.request("ses_child", "main", owner, None);
-        s.preview
-            .owners
-            .request("ses_parent", "main", "other-server", None);
+        let owner = s.workspace.as_ref().unwrap().active_key().to_owned();
+        for (tab, session) in [
+            (owner.as_str(), "ses_child"),
+            ("other-server", "ses_parent"),
+        ] {
+            let mut page =
+                crate::preview::SessionPreview::new("https://example.test/".into(), false);
+            page.open = true;
+            s.preview
+                .sessions
+                .insert(crate::preview::PreviewKey::new(tab, session), page);
+        }
         s.session_actions.expanded.insert("ses_parent".into());
         s.session_actions.expanded.insert("ses_survivor".into());
         // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
@@ -406,8 +413,14 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
     stop.store(true, Ordering::Relaxed);
     worker.join().unwrap();
 
-    assert!(rt.state.preview.owners.get("ses_parent").is_some());
-    assert!(rt.state.preview.owners.get("ses_child").is_none());
+    let pages: Vec<_> = rt
+        .state
+        .preview
+        .sessions
+        .keys()
+        .map(|page| page.session.as_str())
+        .collect();
+    assert_eq!(pages, ["ses_parent"]);
     assert_eq!(
         workspace::active_session(&rt.state),
         Some("ses_survivor"),

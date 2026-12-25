@@ -55,21 +55,21 @@ fn navigate_remote(floating: bool, url: &str) -> (Runtime<State>, TcpListener) {
     entry.proxy_token = Some("tok".into());
     entry.proxy_capability = Some("cap".into());
     entry.resolved_url = "http://cap.preview.localhost:4999/previews/tok/a".into();
-    s.preview.sessions.insert(SESSION.into(), entry);
+    s.preview.sessions.insert(direct(), entry);
     let mut rt = runtime(s);
     rt.update(toggle_active_session);
     if floating {
         rt.update(detached::detach_active);
-        assert!(detached::is_detached(&rt.state, SESSION));
+        assert!(detached::is_detached(&rt.state, &direct()));
     }
-    assert!(rt.state.preview.sessions[SESSION].can_navigate_resolved());
-    rt.update(|s, tx| open_session_preview(s, SESSION, "direct", Some(url), None, tx));
+    assert!(rt.state.preview.sessions[&direct()].can_navigate_resolved());
+    rt.update(|s, tx| open_session_preview(s, SESSION, "direct", Some(url), tx));
     (rt, listener)
 }
 
 fn assert_same_site(floating: bool) {
     let (rt, _listener) = navigate_remote(floating, NEXT);
-    let entry = &rt.state.preview.sessions[SESSION];
+    let entry = &rt.state.preview.sessions[&direct()];
     assert_eq!(entry.target_url, NEXT);
     assert_eq!(
         (
@@ -100,7 +100,7 @@ fn floating_same_site_keeps_capability() {
 fn restored_history_reuses_the_site_and_preserves_forward() {
     let (mut rt, _listener) = navigate_remote(false, NEXT);
     rt.update(go_back);
-    let entry = &rt.state.preview.sessions[SESSION];
+    let entry = &rt.state.preview.sessions[&direct()];
     assert_eq!(entry.target_url, START);
     assert_eq!(
         entry.resolved_url,
@@ -108,7 +108,7 @@ fn restored_history_reuses_the_site_and_preserves_forward() {
     );
     assert!(entry.history.can_forward());
     rt.update(go_forward);
-    let entry = &rt.state.preview.sessions[SESSION];
+    let entry = &rt.state.preview.sessions[&direct()];
     assert_eq!(entry.target_url, NEXT);
     assert_eq!(entry.proxy_capability.as_deref(), Some("cap"));
     assert!(!entry.history.can_forward());
@@ -118,7 +118,7 @@ fn restored_history_reuses_the_site_and_preserves_forward() {
 fn changing_application_port_requires_new_capability() {
     for floating in [false, true] {
         let (rt, _listener) = navigate_remote(floating, "http://localhost:3001/b?q=1#item");
-        let entry = &rt.state.preview.sessions[SESSION];
+        let entry = &rt.state.preview.sessions[&direct()];
         assert!(entry.loading && !entry.can_navigate_resolved());
         assert!(entry.proxy_capability.is_none());
     }
@@ -130,13 +130,10 @@ fn pending_selection_hides_previous_preview() {
     s.screen = crate::Screen::Chat {
         launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
     };
-    s.preview
-        .owners
-        .request(SESSION, MAIN_WINDOW_ID, "direct", None);
-    s.preview.shown.insert(("direct".into(), SESSION.into()));
+    s.preview.shown.insert(direct());
     s.preview
         .sessions
-        .insert(SESSION.into(), SessionPreview::new(START.into(), false));
+        .insert(direct(), SessionPreview::new(START.into(), false));
     s.preview.viewport_bounds = Some([20.0, 60.0, 800.0, 500.0]);
     sync(&mut s);
     assert!(s.preview.last_visible_for_test);
@@ -146,67 +143,44 @@ fn pending_selection_hides_previous_preview() {
     assert!(!s.preview.last_visible_for_test);
 }
 
-fn conflicting_tab() -> Runtime<State> {
+#[test]
+fn a_closed_previews_address_and_history_outlive_its_tab() {
     let mut rt = runtime(test_state());
     rt.update(|s, tx| {
-        open_session_preview(s, SESSION, "owner", Some(START), None, tx);
-        open_session_preview(s, SESSION, "direct", Some(NEXT), None, tx);
-    });
-    assert!(conflict_for_active(&rt.state).is_some());
-    assert_eq!(rt.state.preview.sessions[SESSION].target_url, START);
-    rt
-}
-
-#[test]
-fn conflict_is_not_a_successful_panel_open() {
-    let rt = conflicting_tab();
-    assert!(!is_open_for_session(&rt.state, SESSION, "direct"));
-}
-
-#[test]
-fn closing_owner_never_leaves_an_unowned_visible_page() {
-    let mut rt = conflicting_tab();
-    let s = &mut rt.state;
-    s.preview.viewport_bounds = Some([20.0, 60.0, 800.0, 500.0]);
-    on_tab_closed(s, "owner");
-    assert!(!s.preview.last_visible_for_test || s.preview.owners.get(SESSION).is_some());
-}
-
-#[test]
-fn reopening_after_owner_tab_closes_restores_the_session_address_and_history() {
-    let mut rt = runtime(test_state());
-    rt.update(|s, tx| {
-        open_session_preview(s, SESSION, "owner", Some(START), None, tx);
-        open_session_preview(s, SESSION, "owner", Some(NEXT), None, tx);
-        toggle_active_session(s, tx);
-        assert!(conflict_for_active(s).is_some());
-        on_tab_closed(s, "owner");
-        assert!(s.preview.owners.get(SESSION).is_none());
-        assert!(!is_showing_for_active_session(s));
+        open_session_preview(s, SESSION, "other", Some(START), tx);
+        open_session_preview(s, SESSION, "other", Some(NEXT), tx);
+        close_page(s, &PreviewKey::new("other", SESSION));
+        on_tab_closed(s, "other");
+        assert!(s.preview.sessions.is_empty());
     });
     rt.update(toggle_active_session);
     assert!(is_open_for_session(&rt.state, SESSION, "direct"));
-    assert_eq!(rt.state.preview.sessions[SESSION].address.text, NEXT);
+    assert_eq!(rt.state.preview.sessions[&direct()].address.text, NEXT);
     rt.update(go_back);
-    assert_eq!(rt.state.preview.sessions[SESSION].address.text, START);
+    assert_eq!(rt.state.preview.sessions[&direct()].address.text, START);
 }
 
 #[test]
-fn closing_remote_owner_retains_only_logical_navigation_for_the_duplicate() {
-    let (mut rt, _listener) = navigate_remote(false, NEXT);
+fn closing_a_tab_with_an_open_page_keeps_its_address_for_the_next() {
+    let mut rt = runtime(test_state());
     rt.update(|s, tx| {
-        open_session_preview(s, SESSION, "duplicate", None, None, tx);
-        on_tab_closed(s, "direct");
-        assert!(s.preview.owners.get(SESSION).is_none());
-        assert!(!s.preview.is_target(ViewKind::WebPreview, SESSION));
-        let entry = &s.preview.sessions[SESSION];
-        assert!(entry.proxy_backend.is_none() && entry.proxy_capability.is_none());
-        assert!(entry.proxy_token.is_none() && entry.resolved_url.is_empty());
-        open_session_preview(s, SESSION, "duplicate", None, None, tx);
-        let entry = &s.preview.sessions[SESSION];
-        assert_eq!(entry.target_url, NEXT);
-        assert!(entry.history.can_back() && entry.loading && !entry.can_navigate_resolved());
+        open_session_preview(s, SESSION, "other", Some(NEXT), tx);
+        on_tab_closed(s, "other");
+        open_session_preview(s, SESSION, "direct", None, tx);
     });
+    assert_eq!(rt.state.preview.sessions[&direct()].address.text, NEXT);
+}
+
+#[test]
+fn a_second_tab_requests_its_own_address_for_a_remote_page() {
+    let (mut rt, _listener) = navigate_remote(false, NEXT);
+    rt.update(|s, tx| open_session_preview(s, SESSION, "duplicate", None, tx));
+    let sessions = &rt.state.preview.sessions;
+    let entry = &sessions[&PreviewKey::new("duplicate", SESSION)];
+    assert_eq!(entry.target_url, NEXT);
+    assert!(entry.history.can_back() && entry.loading && !entry.can_navigate_resolved());
+    assert!(entry.proxy_capability.is_none());
+    assert_eq!(sessions[&direct()].proxy_capability.as_deref(), Some("cap"));
 }
 
 fn docs() -> SideCar {
@@ -442,11 +416,11 @@ const THIRD: &str = "http://localhost:3000/c";
 fn session_back_at_b() -> Runtime<State> {
     let mut rt = runtime(test_state());
     rt.update(|s, tx| {
-        open_session_preview(s, SESSION, "direct", Some(START), None, tx);
+        open_session_preview(s, SESSION, "direct", Some(START), tx);
         for (url, can_go_forward) in [(NEXT, false), (THIRD, false), (NEXT, true)] {
             apply_session_events(
                 s,
-                SESSION,
+                &direct(),
                 vec![
                     WebViewEvent::SourceChanged(url.into()),
                     WebViewEvent::HistoryChanged {
@@ -457,7 +431,7 @@ fn session_back_at_b() -> Runtime<State> {
                 tx,
             );
         }
-        assert!(s.preview.sessions[SESSION].history.can_forward());
+        assert!(s.preview.sessions[&direct()].history.can_forward());
     });
     rt
 }
@@ -469,7 +443,7 @@ fn reopened_session_at_b() -> Runtime<State> {
     rt.update(|s, tx| {
         apply_session_events(
             s,
-            SESSION,
+            &direct(),
             vec![WebViewEvent::HistoryChanged {
                 can_go_back: false,
                 can_go_forward: false,
@@ -477,7 +451,7 @@ fn reopened_session_at_b() -> Runtime<State> {
             tx,
         );
     });
-    let entry = &rt.state.preview.sessions[SESSION];
+    let entry = &rt.state.preview.sessions[&direct()];
     assert_eq!(entry.target_url, NEXT);
     assert!(entry.can_forward(true));
     rt
@@ -487,15 +461,15 @@ fn reopened_session_at_b() -> Runtime<State> {
 fn fresh_native_history_on_reopen_keeps_saved_forward() {
     let mut rt = reopened_session_at_b();
     rt.update(go_forward);
-    assert_eq!(rt.state.preview.sessions[SESSION].target_url, THIRD);
+    assert_eq!(rt.state.preview.sessions[&direct()].target_url, THIRD);
 }
 
 fn assert_push_after_reopen(order: SourceEvent) {
     let mut rt = reopened_session_at_b();
     for event in order.split(NEXT, true, false) {
-        rt.update(|s, tx| apply_session_events(s, SESSION, vec![event], tx));
+        rt.update(|s, tx| apply_session_events(s, &direct(), vec![event], tx));
     }
-    let entry = rt.state.preview.sessions.get_mut(SESSION).unwrap();
+    let entry = rt.state.preview.sessions.get_mut(&direct()).unwrap();
     assert!(
         !entry.can_forward(true),
         "C is still available after pushState at B"
@@ -527,7 +501,7 @@ fn same_url_push_does_not_restore_the_discarded_page_on_reopen() {
     rt.update(|s, tx| {
         apply_session_events(
             s,
-            SESSION,
+            &direct(),
             vec![WebViewEvent::HistoryChanged {
                 can_go_back: true,
                 can_go_forward: false,
@@ -538,7 +512,7 @@ fn same_url_push_does_not_restore_the_discarded_page_on_reopen() {
     rt.update(close_active);
     rt.update(toggle_active_session);
     rt.update(go_forward);
-    let entry = &rt.state.preview.sessions[SESSION];
+    let entry = &rt.state.preview.sessions[&direct()];
     assert_eq!(entry.target_url, NEXT);
     assert!(entry.history.can_back() && !entry.history.can_forward());
 }

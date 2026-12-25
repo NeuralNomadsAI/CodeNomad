@@ -9,10 +9,10 @@ fn pinned_preview_requires_a_proxy_before_display() {
         Backend::connect_with_pinned_device_cookie("https://127.0.0.1:9", "fixture", Some(&pin))
             .unwrap();
     crate::settings::connected(&mut s, &backend);
-    let session = "direct-session";
+    let page = direct();
     let mut entry = SessionPreview::new("https://example.test/".into(), false);
     entry.source = Some((&backend).into());
-    s.preview.sessions.insert(session.into(), entry);
+    s.preview.sessions.insert(page.clone(), entry);
     let mut rt = Runtime::new(
         s,
         |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
@@ -21,7 +21,7 @@ fn pinned_preview_requires_a_proxy_before_display() {
     );
     rt.update(toggle_active_session);
     rt.frame(0.0);
-    let entry = &rt.state.preview.sessions[session];
+    let entry = &rt.state.preview.sessions[&page];
     assert!(entry.resolved_url.is_empty());
     assert!(entry.proxy_token.is_none());
     assert!(entry.restricted);
@@ -30,82 +30,62 @@ fn pinned_preview_requires_a_proxy_before_display() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn catalogue_delete_cleans_only_the_owning_tabs_parked_preview() {
+fn catalogue_delete_without_a_recorded_server_cleans_the_reporting_tabs_parked_preview() {
     let mut s = test_state();
     let source = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     let session = "ses_background";
-    s.preview
-        .owners
-        .request(session, MAIN_WINDOW_ID, "owner", None);
+    let page = PreviewKey::new("owner", session);
     s.preview.sessions.insert(
-        session.into(),
+        page.clone(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
-    s.preview.parked.ensure_slot(session);
+    s.preview.parked.ensure_slot(&page);
     on_catalogue_session_deleted(&mut s, session, "other-tab", &source);
-    assert!(s.preview.parked.contains_key(session));
+    assert!(s.preview.parked.contains_key(&page));
     on_catalogue_session_deleted(&mut s, session, "owner", &source);
-    assert!(!s.preview.parked.contains_key(session));
-    assert!(!s.preview.sessions.contains_key(session));
-    assert!(s.preview.owners.get(session).is_none());
+    assert!(!s.preview.parked.contains_key(&page));
+    assert!(!s.preview.sessions.contains_key(&page));
 }
 
 #[test]
-fn single_owner_conflict_and_revision_transfer_render_and_switch() {
+fn deleting_a_conversation_closes_its_page_in_every_tab_of_the_server() {
     let mut s = test_state();
-    // Tab A claims session "ses-1"
-    let (owner_a, _) = s
-        .preview
-        .owners
-        .request("ses-1", MAIN_WINDOW_ID, "tab-a", None);
-    assert_eq!(owner_a.instance_id, "tab-a");
-    s.preview.sessions.insert(
-        "ses-1".into(),
-        SessionPreview::new("http://localhost:3000/".into(), false),
-    );
-
-    // Direct tab ("direct") tries to show same session "ses-1" -> conflict!
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
-    let (owner_other, _) =
+    let source = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    for tab in ["a", "b"] {
+        let mut entry = SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false);
+        entry.source = Some((&source).into());
+        entry.open = true;
         s.preview
-            .owners
-            .request("direct-session", MAIN_WINDOW_ID, "other-tab", None);
-    s.preview.sessions.insert(
-        "direct-session".into(),
-        SessionPreview::new("http://localhost:3000/".into(), false),
-    );
+            .sessions
+            .insert(PreviewKey::new(tab, "ses"), entry);
+    }
+    on_catalogue_session_deleted(&mut s, "ses", "a", &source);
+    assert!(s.preview.sessions.is_empty());
+}
 
+#[test]
+fn two_tabs_of_a_conversation_keep_their_own_address() {
     let mut rt = Runtime::new(
-        s,
-        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        test_state(),
+        |_, _| rune::el(),
         (960.0, 640.0),
         Env::new(true, 1.0),
     );
-    rt.frame(0.0);
-    rt.frame(0.01);
-    let tree = rt.accessibility_json().to_string();
-    assert!(
-        tree.contains("Preview open in another tab"),
-        "conflict status must render: {tree}"
-    );
-    assert!(rt.find("web-preview-owner-go").is_some());
-    assert!(rt.find("web-preview-owner-transfer").is_some());
-    assert!(rt.state.preview.viewport_bounds.is_some());
-
-    // Clicking "Open here" transfers ownership to "direct" with exact revision.
-    let transfer = rt.find("web-preview-owner-transfer").unwrap();
-    rt.pointer_down(transfer.0, transfer.1);
-    rt.pointer_up(transfer.0, transfer.1);
-    rt.frame(0.02);
-
-    let new_owner = rt.state.preview.owners.get("direct-session").unwrap();
-    assert_eq!(new_owner.instance_id, "direct");
-    assert!(new_owner.revision > owner_other.revision);
-    assert!(rt.find("web-preview-owner-transfer").is_none());
-    assert!(rt.find("web-preview-viewport").is_some());
-    assert!(rt.state.preview.viewport_bounds.is_some());
+    let (a, b) = (PreviewKey::new("a", "ses"), PreviewKey::new("b", "ses"));
+    rt.update(|s, tx| {
+        open_session_preview(s, "ses", "a", Some("https://example.test/one"), tx);
+        // The second tab starts at the conversation's last address.
+        open_session_preview(s, "ses", "b", None, tx);
+        assert_eq!(
+            s.preview.sessions[&b].target_url,
+            "https://example.test/one"
+        );
+        open_session_preview(s, "ses", "b", Some("https://example.test/two"), tx);
+        open_session_preview(s, "ses", "a", None, tx);
+    });
+    let sessions = &rt.state.preview.sessions;
+    assert_eq!(sessions[&a].target_url, "https://example.test/one");
+    assert_eq!(sessions[&b].target_url, "https://example.test/two");
 }
 
 #[test]
@@ -166,28 +146,21 @@ fn sidecar_preview_renders_locked_base_and_clamps_traversal_paths() {
 }
 
 #[test]
-fn restricted_preview_never_navigates_without_proxy_token_and_close_releases_owner() {
+fn restricted_preview_never_navigates_without_proxy_token_and_close_closes_the_page() {
     let mut s = test_state();
     let mut restricted = SessionPreview::new("http://localhost:3000/".into(), true);
     assert!(!restricted.can_navigate_resolved());
     assert!(restricted.resolved_url.is_empty());
     restricted.error = Some("Connection failed".into());
-    s.preview
-        .sessions
-        .insert("direct-session".into(), restricted);
-    s.preview
-        .owners
-        .request("direct-session", MAIN_WINDOW_ID, "direct", None);
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    restricted.open = true;
+    s.preview.sessions.insert(direct(), restricted);
+    s.preview.shown.insert(direct());
     s.preview.viewport_bounds = Some([0.0, 0.0, 800.0, 600.0]);
 
     // Restricted entry without proxy_token stays hidden even when unoccluded with bounds.
     sync(&mut s);
     assert!(!s.preview.last_visible_for_test);
 
-    // Closing the active preview releases session ownership so another tab can open cleanly.
     let mut rt = Runtime::new(
         s,
         |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
@@ -196,24 +169,5 @@ fn restricted_preview_never_navigates_without_proxy_token_and_close_releases_own
     );
     rt.frame(0.0);
     rt.update(|s, tx| close_active(s, tx));
-    assert!(rt.state.preview.owners.get("direct-session").is_none());
-}
-
-#[test]
-fn closing_tab_evicts_released_unowned_sessions_from_preview_cache() {
-    let mut s = test_state();
-    s.preview.sessions.insert(
-        "ses-evict".into(),
-        SessionPreview::new("http://localhost:3000/".into(), false),
-    );
-    s.preview
-        .owners
-        .request("ses-evict", MAIN_WINDOW_ID, "tab-a", None);
-    s.preview.shown.insert(("tab-a".into(), "ses-evict".into()));
-
-    on_tab_closed(&mut s, "tab-a");
-    assert!(
-        !s.preview.sessions.contains_key("ses-evict"),
-        "released unowned preview session must be evicted when its tab closes"
-    );
+    assert!(!rt.state.preview.sessions[&direct()].open);
 }

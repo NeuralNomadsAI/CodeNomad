@@ -115,7 +115,8 @@ fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
             "ses_restore",
             &tab_key
         ));
-        let entry = &rt.state.preview.sessions["ses_restore"];
+        let page = crate::preview::PreviewKey::new(&*tab_key, "ses_restore");
+        let entry = &rt.state.preview.sessions[&page];
         assert_eq!(entry.target_url, "http://localhost:4173/two");
         assert!(entry.history.can_back());
         assert!(entry.history.can_forward());

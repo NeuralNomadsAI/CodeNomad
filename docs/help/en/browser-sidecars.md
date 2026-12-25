@@ -31,7 +31,6 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 
 - For a project on another server, `localhost` means that server. Service workers are off there.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
-- If another tab shows the same conversation's preview, choose **Go to tab**, or **Open here** to move it.
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.
 - In a browser, a site that refuses to be shown inside another page has to be opened in its own tab.

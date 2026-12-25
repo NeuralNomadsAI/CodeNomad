@@ -1,8 +1,8 @@
 //! Semantic Rune view for Web Preview and integrated SideCar surfaces (`0` style-policy violations).
 use super::{
-    ViewKind, active_session_id, close_active, conflict_for_active, focus_active_owner, go_back,
-    go_forward, is_occluded, is_showing_for_active_session, measure_viewport, open_external,
-    reload, submit_address, toggle_active_session, transfer_active_ownership,
+    ViewKind, active_page, active_session_id, close_active, go_back, go_forward, is_occluded,
+    is_showing_for_active_session, measure_viewport, open_external, reload, submit_address,
+    toggle_active_session,
 };
 use crate::{State, screen, strings::t};
 use rune::El;
@@ -151,44 +151,13 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
             tx.live_only();
         }
     };
-    if let Some(owner) = conflict_for_active(s) {
-        let rev = owner.revision;
-        let mut actions = vec![
-            layout::button_tx(
-                t("sessionPreview.owner.go"),
-                false,
-                screen::action_tx(&scope, focus_active_owner),
-            )
-            .key("web-preview-owner-go"),
-        ];
-        if owner.window == super::MAIN_WINDOW_ID {
-            actions.push(
-                layout::button_tx(
-                    t("sessionPreview.owner.transfer"),
-                    false,
-                    screen::action_tx(&scope, move |s, tx| {
-                        transfer_active_ownership(s, rev, tx);
-                    }),
-                )
-                .key("web-preview-owner-transfer"),
-            );
-        }
-        return theme::viewport_shell(
-            theme::dismiss_toolbar(t("sessionPreview.title"), close),
-            None,
-            None,
-            theme::status_card(t("sessionPreview.owner.otherTab"), None, actions),
-            measure,
-        );
-    }
-
-    let Some(session_id) = active_session_id(s) else {
+    let Some(page) = active_page(s) else {
         return rune::el();
     };
-    let Some(entry) = s.preview.sessions.get(&session_id) else {
+    let Some(entry) = s.preview.sessions.get(&page) else {
         return rune::el();
     };
-    let is_target = s.preview.is_target(ViewKind::WebPreview, &session_id);
+    let is_target = s.preview.is_target(ViewKind::WebPreview, &page);
     let native = is_target && s.preview.is_native_active();
     let can_back = entry.can_back(native);
     let can_forward = entry.can_forward(native);
@@ -216,7 +185,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         );
     }
     let edit_scope = scope.clone();
-    let edit_sid = session_id;
+    let edit_page = page;
     #[cfg(any(
         target_arch = "wasm32",
         target_os = "windows",
@@ -273,7 +242,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         screen::action_tx(&scope, reload),
         move |s: &mut State| {
             if s.current_scope(&edit_scope)
-                && let Some(preview) = s.preview.sessions.get_mut(&edit_sid)
+                && let Some(preview) = s.preview.sessions.get_mut(&edit_page)
             {
                 &mut preview.address
             } else {

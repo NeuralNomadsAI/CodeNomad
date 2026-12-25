@@ -14,6 +14,7 @@ use tokio::sync::watch;
 use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender};
 
+use super::PreviewKey;
 use crate::{backend::Backend, platform};
 
 const RECENT_ACTIVITY: Duration = Duration::from_secs(60);
@@ -69,10 +70,16 @@ impl SessionHolds {
         });
     }
 
-    pub(super) fn note_activity(&mut self, backend: &Backend, tx: &mut rune::Tx) {
+    pub(super) fn note_activity(
+        &mut self,
+        backend: &Backend,
+        page: &PreviewKey,
+        tx: &mut rune::Tx,
+    ) {
         if let Some(active) = self
             .0
             .iter_mut()
+            .filter(|(tab, _)| *tab == page.tab)
             .filter_map(|(_, hold)| hold.0.as_mut())
             .find(|hold| same_target(&hold.backend, backend))
         {
@@ -81,13 +88,14 @@ impl SessionHolds {
         }
     }
 
-    pub(super) fn has_recent_activity(&self, session: &str) -> bool {
+    pub(super) fn has_recent_activity(&self, page: &PreviewKey) -> bool {
         let now = Instant::now();
-        self.0.iter().any(|(_, hold)| {
-            hold.0.as_ref().is_some_and(|active| {
-                active.backend.session == session
-                    && active.recent_until.is_some_and(|until| until > now)
-            })
+        self.0.iter().any(|(tab, hold)| {
+            *tab == page.tab
+                && hold.0.as_ref().is_some_and(|active| {
+                    active.backend.session == page.session
+                        && active.recent_until.is_some_and(|until| until > now)
+                })
         })
     }
 

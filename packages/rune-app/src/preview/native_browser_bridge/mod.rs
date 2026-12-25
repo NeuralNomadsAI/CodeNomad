@@ -25,7 +25,7 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use serde_json::Value;
 
 use super::{
-    PlatformHost, PreviewHost, ViewKind, native_browser_hold,
+    PlatformHost, PreviewHost, PreviewKey, ViewKind, native_browser_hold,
     native_browser_page::{self, PageBegin, PageRunner},
     native_browser_upload,
 };
@@ -353,7 +353,7 @@ impl PageRunner for BridgeRunner {
 pub(super) struct Bridge {
     delivery: Delivery,
     inbox: Receiver<Message>,
-    sessions: HashMap<String, Work>,
+    pages: HashMap<PreviewKey, Work>,
     next_lease: u64,
 }
 
@@ -368,7 +368,7 @@ struct Lease {
     params: Value,
     binding: Backend,
     view: View,
-    session: String,
+    page: PreviewKey,
     registration: String,
     document: String,
     expires: Instant,
@@ -417,7 +417,7 @@ struct Navigation {
     request: Request,
     kind: NavKind,
     view: View,
-    session: String,
+    page: PreviewKey,
     registration: String,
     first_navigation: u64,
     initial_revision: u64,
@@ -453,15 +453,15 @@ impl View {
     }
 }
 
-/// The request's binding and view: the floating window serves its session first.
-/// Never falls back to the owner preview if `params["target"]` names a missing, malformed, or
+/// The request's binding, view and page: the floating window serves its page first.
+/// Never falls back to the root view if `params["target"]` names a missing, malformed, or
 /// proxied child registration.
 fn route(
     s: &State,
     params: &Value,
     binding: Option<&Backend>,
-) -> Result<(Backend, View, String), &'static str> {
-    let Some((backend, owner, tab)) = owner_route(s, params, binding) else {
+) -> Result<(Backend, View, PreviewKey), &'static str> {
+    let Some((backend, root, page)) = root_route(s, params, binding) else {
         return Err("No connected desktop window has the owning project tab");
     };
     if let Some(raw_target) = params.get("target").filter(|v| !v.is_null()) {
@@ -472,7 +472,7 @@ fn route(
         else {
             return Err("Browser preview target changed");
         };
-        let Some(host) = platform(s, &owner, &backend.session) else {
+        let Some(host) = platform(s, &root, &page) else {
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
@@ -485,23 +485,23 @@ fn route(
                     (
                         backend,
                         View::Popup {
-                            floating: owner == View::Floating,
+                            floating: root == View::Floating,
                             registration: registration.to_owned(),
                         },
-                        tab,
+                        page,
                     )
                 })
                 .ok_or("Browser preview target changed");
         }
     }
-    Ok((backend, owner, tab))
+    Ok((backend, root, page))
 }
 
-fn owner_route(
+fn root_route(
     s: &State,
     params: &Value,
     binding: Option<&Backend>,
-) -> Option<(Backend, View, String)> {
+) -> Option<(Backend, View, PreviewKey)> {
     let session = params["sessionID"].as_str()?;
     let matches = |b: &Backend| {
         b.session == session
@@ -512,18 +512,16 @@ fn owner_route(
             )
     };
     if let Some(backend) = super::detached::hold_target(s).filter(matches) {
-        return Some((
-            backend,
-            View::Floating,
-            s.preview.detached.as_ref()?.tab_key.clone(),
-        ));
+        let page = s.preview.detached.as_ref()?.page.clone();
+        return Some((backend, View::Floating, page));
     }
-    native_browser_hold::docked_target(s, session, matches).map(|(b, tab)| (b, View::Main, tab))
+    native_browser_hold::docked_target(s, session, matches)
+        .map(|(b, tab)| (b, View::Main, PreviewKey::new(tab, session)))
 }
 
-fn platform<'a>(s: &'a State, view: &View, session: &str) -> Option<&'a PlatformHost> {
+fn platform<'a>(s: &'a State, view: &View, page: &PreviewKey) -> Option<&'a PlatformHost> {
     match view {
-        View::Main => super::native_browser_views::platform(s, session),
+        View::Main => super::native_browser_views::platform(s, page),
         View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
         View::Popup {
             floating,
@@ -534,14 +532,18 @@ fn platform<'a>(s: &'a State, view: &View, session: &str) -> Option<&'a Platform
             } else {
                 View::Main
             };
-            platform(s, &owner, session)?.popup(registration)
+            platform(s, &owner, page)?.popup(registration)
         }
     }
 }
 
-fn platform_mut<'a>(s: &'a mut State, view: &View, session: &str) -> Option<&'a mut PlatformHost> {
+fn platform_mut<'a>(
+    s: &'a mut State,
+    view: &View,
+    page: &PreviewKey,
+) -> Option<&'a mut PlatformHost> {
     match view {
-        View::Main => super::native_browser_views::platform_mut(s, session),
+        View::Main => super::native_browser_views::platform_mut(s, page),
         View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
         View::Popup {
             floating,
@@ -552,18 +554,23 @@ fn platform_mut<'a>(s: &'a mut State, view: &View, session: &str) -> Option<&'a 
             } else {
                 View::Main
             };
-            platform_mut(s, &owner, session)?.popup_mut(registration)
+            platform_mut(s, &owner, page)?.popup_mut(registration)
         }
     }
 }
 
-fn doc_text<'a>(s: &State, view: &View, session: &str, raw: &'a str) -> std::borrow::Cow<'a, str> {
-    platform(s, view, session).map_or(raw.into(), |platform| platform.document().text(raw))
+fn doc_text<'a>(
+    s: &State,
+    view: &View,
+    page: &PreviewKey,
+    raw: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    platform(s, view, page).map_or(raw.into(), |platform| platform.document().text(raw))
 }
 
-fn is_target(s: &State, view: &View, session: &str) -> bool {
-    platform(s, view, session).is_some_and(|platform| {
-        platform.active_key() == Some(&(ViewKind::WebPreview, session.to_owned()))
+fn is_target(s: &State, view: &View, page: &PreviewKey) -> bool {
+    platform(s, view, page).is_some_and(|platform| {
+        platform.active_key() == Some(&(ViewKind::WebPreview, page.clone()))
     })
 }
 
@@ -576,7 +583,7 @@ impl Bridge {
         Self {
             delivery,
             inbox,
-            sessions: HashMap::new(),
+            pages: HashMap::new(),
             next_lease: 0,
         }
     }
@@ -585,15 +592,15 @@ impl Bridge {
         self.delivery.clone()
     }
 
-    pub(super) fn holds_session(&self, session: &str) -> bool {
-        self.sessions.get(session).is_some_and(|work| {
+    pub(super) fn holds_page(&self, page: &PreviewKey) -> bool {
+        self.pages.get(page).is_some_and(|work| {
             work.flight.is_some() || work.lease.as_ref().is_some_and(Lease::live)
         })
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
-        !self.sessions.is_empty()
+        !self.pages.is_empty()
     }
 }
 

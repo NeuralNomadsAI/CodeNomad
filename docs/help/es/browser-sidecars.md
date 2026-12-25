@@ -31,7 +31,6 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 
 - En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
-- Si otra pestaña muestra la vista previa de la misma conversación, elige **Ir a la pestaña**, o **Abrir aquí** para traerla.
 - Desde otro dispositivo, el botón de vista previa abre la página que la aplicación CodeNomad muestra para esta conversación en el equipo del servidor, si hay una. La página se carga por separado: lo que escribes en un lado no aparece en el otro, y los inicios de sesión no la acompañan.
 - Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.
 - En un navegador, un sitio que no permite mostrarse dentro de otra página hay que abrirlo en su propia pestaña.

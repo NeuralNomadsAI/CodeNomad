@@ -91,7 +91,7 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
     ui.fixture_store(sibling_store);
     sibling.workspace = Some(ui);
     sibling.preview.sessions.insert(
-        "ses_closed".into(),
+        crate::preview::PreviewKey::new("tab-0", "ses_closed"),
         crate::preview::SessionPreview::new("https://example.test/closed".into(), false),
     );
 

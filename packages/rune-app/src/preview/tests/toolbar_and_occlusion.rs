@@ -52,18 +52,11 @@ fn unavailable_session_preview_offers_external_open_only_for_direct_urls() {
     let mut restricted_entry = SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true);
     restricted_entry.proxy_token = Some("tok".into());
     restricted_entry.resolved_url = "https://host/previews/tok/".into();
-    restricted
-        .preview
-        .owners
-        .request("direct-session", MAIN_WINDOW_ID, "direct", None);
-    restricted
-        .preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    restricted.preview.shown.insert(direct());
     restricted
         .preview
         .sessions
-        .insert("direct-session".into(), restricted_entry);
+        .insert(direct(), restricted_entry);
     let mut rt_restricted = Runtime::new(
         restricted,
         |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
@@ -91,7 +84,7 @@ fn unavailable_session_preview_offers_external_open_only_for_direct_urls() {
 fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -119,7 +112,7 @@ fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
 fn narrow_preview_address_remains_editable() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -149,7 +142,7 @@ fn narrow_preview_address_remains_editable() {
     });
     rt.frame(0.02);
     assert!(
-        rt.state.preview.sessions["direct-session"]
+        rt.state.preview.sessions[&direct()]
             .address
             .text
             .contains('x')
@@ -162,7 +155,10 @@ fn another_sessions_native_failure_does_not_hide_the_current_address() {
     let mut s = test_state();
     s.preview.platform.ensure(
         None,
-        (ViewKind::WebPreview, "previous-session".into()),
+        (
+            ViewKind::WebPreview,
+            PreviewKey::new("direct", "previous-session"),
+        ),
         DEFAULT_PREVIEW_URL,
         false,
         None,
@@ -170,12 +166,10 @@ fn another_sessions_native_failure_does_not_hide_the_current_address() {
         s.wake.clone(),
     );
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true),
     );
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    s.preview.shown.insert(direct());
     sync(&mut s);
 
     let mut rt = Runtime::new(
@@ -192,14 +186,9 @@ fn another_sessions_native_failure_does_not_hide_the_current_address() {
 #[test]
 fn native_preview_hides_immediately_when_modal_or_overlay_opens() {
     let mut s = test_state();
-    s.preview
-        .owners
-        .request("direct-session", MAIN_WINDOW_ID, "direct", None);
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    s.preview.shown.insert(direct());
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new("http://localhost:3000/".into(), false),
     );
     s.preview.viewport_bounds = Some([20.0, 60.0, 800.0, 500.0]);
@@ -264,7 +253,6 @@ fn native_preview_hides_immediately_when_modal_or_overlay_opens() {
     });
     assert!(crate::timeline::search::is_open(&rt.state));
     assert!(is_showing_for_active_session(&rt.state));
-    assert!(rt.state.preview.owners.get("direct-session").is_some());
     assert!(!rt.state.preview.last_visible_for_test);
     rt.update(|s, _| {
         crate::timeline::search::close(s);

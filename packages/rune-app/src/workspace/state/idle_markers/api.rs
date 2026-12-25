@@ -218,7 +218,7 @@ pub(super) fn viewed_in<'a>(s: &State, entry: &'a Entry) -> Option<&'a str> {
             .preview
             .shown
             .iter()
-            .any(|(tab, id)| tab == &entry.key && id == session))
+            .any(|page| page.tab == entry.key && page.session == session))
     .then_some(session)
 }
 

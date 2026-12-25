@@ -1,5 +1,5 @@
 //! Browser-automation hold authority and project-ownership checks for floating previews.
-use super::super::{active_backend, active_tab_key, native_browser_hold, release_session_owner};
+use super::super::{active_backend, active_tab_key, close_page, native_browser_hold};
 use super::Detached;
 use crate::{State, backend::Backend};
 
@@ -73,7 +73,7 @@ pub(in crate::preview) fn sync_authority(s: &mut State) {
     match current {
         Authority::Close => {
             if let Some(detached) = super::take(s) {
-                release_session_owner(s, &detached.session_id, &detached.tab_key);
+                close_page(s, &detached.page);
             }
         }
         Authority::Suspend => {
@@ -106,9 +106,9 @@ fn authority(s: &State) -> Authority {
     let Some(detached) = s.preview.detached.as_ref() else {
         return Authority::Keep;
     };
-    if detached.tab_key != active_tab_key(s) {
+    if detached.page.tab != active_tab_key(s) {
         return match s.workspace.as_ref().map_or(TabHoldState::Live, |ui| {
-            ui.inactive_tab_hold_state(&detached.tab_key, detached.workspace_id.as_deref())
+            ui.inactive_tab_hold_state(&detached.page.tab, detached.workspace_id.as_deref())
         }) {
             TabHoldState::Closed => Authority::Close,
             TabHoldState::Suspended => Authority::Suspend,
@@ -131,7 +131,7 @@ fn authority(s: &State) -> Authority {
             .is_none_or(|ws_id| conn.workspace == ws_id)
     });
     match native_browser_hold::target(s) {
-        Some(binding) if binding.session == detached.session_id => {
+        Some(binding) if binding.session == detached.page.session => {
             Authority::update(Some(binding), true, matching_connection)
         }
         Some(binding) => {
@@ -148,7 +148,7 @@ fn authority(s: &State) -> Authority {
                     .iter()
                     .flat_map(|ui| ui.browser_projects(s))
                     .any(|(key, backend)| {
-                        key == detached.tab_key
+                        key == detached.page.tab
                             && backend.workspace == confirmed.workspace
                             && backend.base == confirmed.base
                             && backend.client.same_connection(&confirmed.client)

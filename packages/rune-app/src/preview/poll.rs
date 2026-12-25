@@ -14,7 +14,7 @@ use super::bridge;
 ))]
 use super::comment;
 use super::{
-    PreviewHost, ViewKind, WebViewEvent,
+    PreviewHost, PreviewKey, ViewKind, WebViewEvent,
     host_common::event_init_error_key,
     session::{cleanup_proxy_token, take_entry_proxy_token},
     sidecar::{poll_remote_registration, poll_sidecar_content},
@@ -22,8 +22,8 @@ use super::{
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use super::{
-    active_session_id, conflict_for_active, detached, is_showing_for_active_session,
-    native_browser_bridge, native_browser_views,
+    active_page, detached, is_showing_for_active_session, native_browser_bridge,
+    native_browser_views,
 };
 #[cfg(any(
     all(
@@ -55,22 +55,22 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= poll_remote_registration(s, tx);
     changed |= poll_sidecar_content(s);
 
-    // 1b. Drain active per-session backend proxy preview creations (remote & wasm32).
-    let flight_keys: Vec<String> = s.preview.proxy_flights.keys().cloned().collect();
-    for session_id in flight_keys {
+    // 1b. Drain active per-page backend proxy preview creations (remote & wasm32).
+    let flight_keys: Vec<PreviewKey> = s.preview.proxy_flights.keys().cloned().collect();
+    for page in flight_keys {
         let outcome = s
             .preview
             .proxy_flights
-            .get(&session_id)
+            .get(&page)
             .map(|flight| flight.rx.try_recv());
         match outcome {
             Some(Ok(Ok(created))) => {
-                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
+                let flight = s.preview.proxy_flights.remove(&page).unwrap();
                 let resolved = created.resolved_proxy_url(&flight.backend.base);
                 let mut moved = false;
-                let accepted = if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                let accepted = if let Some(entry) = s.preview.sessions.get_mut(&page)
                     && entry.proxy_request_id == flight.request_id
-                    && created.session_id == session_id
+                    && created.session_id == page.session
                 {
                     entry.loading = false;
                     entry.error = None;
@@ -94,10 +94,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     false
                 };
                 if moved {
-                    s.preview.note_history_changed(&session_id);
+                    s.preview.note_history_changed(&page);
                 }
                 if !accepted {
-                    if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                    if let Some(entry) = s.preview.sessions.get_mut(&page)
                         && entry.proxy_request_id == flight.request_id
                     {
                         entry.loading = false;
@@ -109,14 +109,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     {
                         if let Some(detached) = &mut s.preview.detached
                             && detached.platform.active_key()
-                                == Some(&(ViewKind::WebPreview, session_id.clone()))
+                                == Some(&(ViewKind::WebPreview, page.clone()))
                         {
-                            detached
-                                .platform
-                                .set_site(s.preview.sessions[&session_id].site());
+                            detached.platform.set_site(s.preview.sessions[&page].site());
                             let _ = detached.platform.navigate(&resolved);
                         } else {
-                            native_browser_views::proxy_ready(s, &session_id, &resolved);
+                            native_browser_views::proxy_ready(s, &page, &resolved);
                         }
                     }
                     #[cfg(not(any(
@@ -124,15 +122,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         target_os = "macos",
                         target_os = "linux"
                     )))]
-                    if s.preview.is_target(ViewKind::WebPreview, &session_id) {
+                    if s.preview.is_target(ViewKind::WebPreview, &page) {
                         let _ = s.preview.platform.navigate(&resolved);
                     }
                 }
                 changed = true;
             }
             Some(Ok(Err(err))) => {
-                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
-                if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                let flight = s.preview.proxy_flights.remove(&page).unwrap();
+                if let Some(entry) = s.preview.sessions.get_mut(&page)
                     && entry.proxy_request_id == flight.request_id
                 {
                     entry.loading = false;
@@ -142,8 +140,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Some(Err(codenomad_client::TryRecvError::Closed)) => {
-                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
-                if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                let flight = s.preview.proxy_flights.remove(&page).unwrap();
+                if let Some(entry) = s.preview.sessions.get_mut(&page)
                     && entry.proxy_request_id == flight.request_id
                 {
                     entry.loading = false;
@@ -166,8 +164,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let events = s.preview.platform.poll_events();
     changed |= !events.is_empty();
     match active_platform_key {
-        Some((ViewKind::SideCar, key)) => apply_sidecar_events(s, &key, events, tx),
-        Some((ViewKind::WebPreview, id)) => apply_session_events(s, &id, events, tx),
+        Some((ViewKind::SideCar, key)) => apply_sidecar_events(s, &key.session, events, tx),
+        Some((ViewKind::WebPreview, page)) => apply_session_events(s, &page, events, tx),
         Some((ViewKind::OfflineHtml, _)) | None => {}
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -177,11 +175,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if let Some(id) = active_session_id(s)
-        && s.preview.is_target(ViewKind::WebPreview, &id)
+    if let Some(page) = active_page(s)
+        && s.preview.is_target(ViewKind::WebPreview, &page)
         && is_showing_for_active_session(s)
-        && conflict_for_active(s).is_none()
-        && let Some(entry) = s.preview.sessions.get(&id)
+        && let Some(entry) = s.preview.sessions.get(&page)
         && let Some(mut target) = s.preview.platform.poll_comment(&entry.resolved_url, tx)
     {
         let valid = !entry.restricted
@@ -199,7 +196,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             });
         if valid {
-            changed |= comment::select(s, &id, target, tx);
+            changed |= comment::select(s, &page, target, tx);
         }
     }
 
@@ -263,7 +260,7 @@ pub(super) fn needs_native_wake(s: &State) -> bool {
     let parked = &preview.parked;
     if std::iter::once(&preview.platform)
         .chain(preview.detached.iter().map(|d| &d.platform))
-        .chain(parked.keys().filter_map(|id| parked.get(id)))
+        .chain(parked.keys().filter_map(|page| parked.get(page)))
         .any(|host| {
             !host.popups.is_empty() || {
                 #[cfg(target_os = "linux")]
@@ -377,28 +374,28 @@ pub(super) fn apply_sidecar_events(
 /// Applies a session view's native events, from the main window or the floating window.
 pub(super) fn apply_session_events(
     s: &mut State,
-    session_id: &str,
+    page: &PreviewKey,
     events: Vec<WebViewEvent>,
     tx: &mut Tx,
 ) {
     let previously_could_forward = s
         .preview
         .sessions
-        .get(session_id)
+        .get(page)
         .is_some_and(|entry| entry.native_history_known && entry.native_can_forward);
     let mut gained_back = false;
     let mut committed_url = None;
     for event in events {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if matches!(event, WebViewEvent::NavigationStarting(_)) {
-            comment::navigated(s, session_id);
+            comment::navigated(s, page);
         }
         match event {
             WebViewEvent::Ready
             | WebViewEvent::NavigationStarting(_)
             | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
-                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                if let Some(entry) = s.preview.sessions.get_mut(page) {
                     entry.error = Some(strings::t(event_init_error_key(err)).to_owned());
                 }
             }
@@ -416,7 +413,7 @@ pub(super) fn apply_session_events(
                 can_go_back,
                 can_go_forward,
             } => {
-                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                if let Some(entry) = s.preview.sessions.get_mut(page) {
                     gained_back |=
                         entry.native_history_known && !entry.native_can_back && can_go_back;
                     entry.native_can_back = can_go_back;
@@ -428,12 +425,12 @@ pub(super) fn apply_session_events(
             // links like any other.
             WebViewEvent::NewWindowRequested(url) => {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                let shown = if detached::is_detached(s, session_id) {
-                    detached::showing(s, session_id)
+                let shown = if detached::is_detached(s, page) {
+                    detached::showing(s, page)
                 } else {
-                    active_session_id(s).as_deref() == Some(session_id)
+                    active_page(s).as_ref() == Some(page)
                         && is_showing_for_active_session(s)
-                        && s.preview.is_target(ViewKind::WebPreview, session_id)
+                        && s.preview.is_target(ViewKind::WebPreview, page)
                         && s.preview.platform.document().visible
                 };
                 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -445,7 +442,7 @@ pub(super) fn apply_session_events(
         }
     }
 
-    let Some(entry) = s.preview.sessions.get_mut(session_id) else {
+    let Some(entry) = s.preview.sessions.get_mut(page) else {
         return;
     };
     let prev_idx = entry.history.index();
@@ -488,6 +485,6 @@ pub(super) fn apply_session_events(
         }
     }
     if url_changed || entry.history.index() != prev_idx || entry.history.len() != prev_len {
-        s.preview.note_history_changed(session_id);
+        s.preview.note_history_changed(page);
     }
 }

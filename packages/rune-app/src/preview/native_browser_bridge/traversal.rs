@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn webkit_provisional_cursor_waits_for_the_committed_entry_or_a_document_load() {
-        let mut host = PlatformHost::preview_for_test("preview");
+        let mut host = PlatformHost::preview_for_test("direct", "preview");
         let wake: Wake = Arc::new(|| {});
         let url = "https://same.test/step";
         host.document_mut().url = url.into();
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn late_history_cannot_confirm_after_a_second_move() {
-        let mut host = PlatformHost::preview_for_test("preview");
+        let mut host = PlatformHost::preview_for_test("direct", "preview");
         let wake: Wake = Arc::new(|| {});
         let (sender, read) = bounded(1);
         let mut traversal = Traversal::new();

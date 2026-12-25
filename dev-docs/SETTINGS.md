@@ -169,9 +169,9 @@ Closing the desktop window waits up to five seconds for that result before
 [releasing the pages](../packages/rune-app/src/preview/session.rs).
 
 The [preview host](../packages/rune-app/src/preview/history.rs) keeps the
-history of each owned page, including hidden and floating previews.
-Closing a preview releases its owner, so a successful clear or disabling
-restoration with successful cleanup also drops its in-memory copy.
+history of each tab's page, including hidden and floating previews.
+A successful clear, or disabling restoration with successful cleanup, also
+drops the in-memory history of closed previews.
 For another window, trace the [profile policy](../packages/rune-app/src/workspace/state/polling.rs)
 through the [two-window fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs).
 

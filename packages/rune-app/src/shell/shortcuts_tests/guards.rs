@@ -96,11 +96,12 @@ fn viewport_picker_stays_open_through_preview_sync_and_blocks_shortcuts() {
     };
     crate::workspace::bound(&mut s, &backend);
     s.show_chat();
+    let page = crate::preview::PreviewKey::new("tab-0", "session-0");
     s.preview.sessions.insert(
-        "session-0".into(),
+        page.clone(),
         crate::preview::state::SessionPreview::new("http://127.0.0.1:3000/".into(), false),
     );
-    s.preview.shown.insert(("tab-0".into(), "session-0".into()));
+    s.preview.shown.insert(page);
     let mut rt = project_runtime(s);
 
     crate::preview::fixture_open_viewport_picker(&mut rt.state);

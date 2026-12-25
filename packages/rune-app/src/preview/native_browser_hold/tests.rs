@@ -100,25 +100,21 @@ fn deleting_the_active_session_keeps_an_independent_hold_at_the_same_url() {
 fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
     let mut s = shown("http://127.0.0.1:9/");
     let session = "ses_first";
-    let tab = super::super::active_tab_key(&s);
-    s.preview
-        .owners
-        .request(session, super::super::MAIN_WINDOW_ID, &tab, None);
-    s.preview.sessions.insert(
-        session.into(),
-        super::super::SessionPreview::new("http://localhost:3000/".into(), false),
-    );
+    let page = super::super::PreviewKey::new(super::super::active_tab_key(&s), session);
+    let mut entry = super::super::SessionPreview::new("http://localhost:3000/".into(), false);
+    entry.open = true;
+    s.preview.sessions.insert(page.clone(), entry);
     // Without a native parent the renderer fails synchronously.
-    super::super::native_browser_views::prepare(&mut s, session);
+    super::super::native_browser_views::prepare(&mut s, &page);
     assert!(
-        super::super::native_browser_views::platform(&s, session)
+        super::super::native_browser_views::platform(&s, &page)
             .and_then(super::super::PreviewHost::unavailable_key)
             .is_some()
     );
     sync(&mut s);
     let (_, hold) = s.preview.native_browser_hold.0.first().unwrap();
     assert_eq!(*hold.0.as_ref().unwrap().status.borrow(), (true, false));
-    assert!(s.preview.owners.get(session).is_some());
+    assert!(s.preview.sessions[&page].open);
 
     let mut next = target(&s).unwrap();
     next.session = "ses_second".into();
@@ -126,6 +122,50 @@ fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
     s.composer.picker.bind(next);
     sync(&mut s);
     assert!(docked_target(&s, session, |_| true).is_none());
+}
+
+/// Two tabs of one folder have their own workspace, hence their own hold. The second is active.
+fn two_held_tabs() -> State {
+    let mut s = shown("http://127.0.0.1:9/");
+    s.phase = crate::Phase::Ready;
+    let first = target(&s).unwrap();
+    crate::workspace::new_tab(&mut s, &mut rune::Tx::default());
+    let project = crate::catalog::Project {
+        id: "ws-2".into(),
+        path: "/project".into(),
+        temporary: false,
+    };
+    let mut second = first.clone();
+    second.workspace = project.id.clone();
+    let launcher = s.screen.launcher_mut().unwrap();
+    launcher.connection = Some(second.clone());
+    launcher.project = Some(project.clone());
+    crate::workspace::opened(&mut s, &project);
+    crate::workspace::bound(&mut s, &second);
+    s.show_chat();
+    let holds = &mut s.preview.native_browser_hold;
+    holds.seed_passive_hold_for_test("tab-0", first);
+    holds.seed_passive_hold_for_test("tab-1", second);
+    s
+}
+
+#[test]
+fn a_closed_preview_does_not_come_before_the_active_tab() {
+    let mut s = two_held_tabs();
+    let closed = crate::preview::SessionPreview::new("https://example.test/".into(), false);
+    let page = crate::preview::PreviewKey::new("tab-0", "ses_first");
+    s.preview.sessions.insert(page, closed);
+    let served = docked_target(&s, "ses_first", |_| true);
+    assert_eq!(served.map(|(_, tab)| tab).as_deref(), Some("tab-1"));
+}
+
+#[test]
+fn each_tab_hold_serves_its_own_page_of_a_conversation() {
+    let s = two_held_tabs();
+    for (tab, workspace) in [("tab-0", "ws-1"), ("tab-1", "ws-2")] {
+        let served = docked_target(&s, "ses_first", |b| b.workspace == workspace);
+        assert_eq!(served.map(|(_, tab)| tab).as_deref(), Some(tab));
+    }
 }
 
 #[test]
@@ -311,8 +351,9 @@ fn lease_renews_with_same_id_and_waits_for_the_last_put_before_release() {
 #[test]
 fn floating_preview_holds_alone_and_refuses_the_agent_as_soon_as_authority_is_lost() {
     let mut s = shown("http://127.0.0.1:9/");
+    let page = super::super::PreviewKey::new(super::super::active_tab_key(&s), "ses_first");
     s.preview.sessions.insert(
-        "ses_first".into(),
+        page.clone(),
         super::super::SessionPreview::new("http://localhost:3000/".into(), false),
     );
     let mut rt = rune::Runtime::new(
@@ -322,7 +363,7 @@ fn floating_preview_holds_alone_and_refuses_the_agent_as_soon_as_authority_is_lo
         rune::Env::new(true, 1.0),
     );
     rt.update(super::super::detached::detach_active);
-    assert!(super::super::detached::is_detached(&rt.state, "ses_first"));
+    assert!(super::super::detached::is_detached(&rt.state, &page));
     assert_eq!(
         super::super::detached::hold_target(&rt.state).map(|b| b.session),
         Some("ses_first".to_owned())
